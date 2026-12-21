@@ -8,7 +8,7 @@ use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::avatar::person_avatar;
+use super::avatar::{person_avatar, person_avatar_filling};
 use super::reaction_picker::PickHandler;
 use crate::data::Directory;
 use crate::emoticons::emoji_presentation;
@@ -69,7 +69,7 @@ fn face(position: usize, reactor: &Reactor, ring: Hsla, directory: &Directory) -
         .p(px(FACE_RING))
         .rounded_full()
         .bg(ring)
-        .child(person_avatar(
+        .child(person_avatar_filling(
             directory,
             reactor.user_id.as_deref(),
             &reactor.display_name(),
@@ -95,6 +95,9 @@ fn reaction_emoji(glyph: &str, label: &str, size: f32, directory: &Directory) ->
     };
     match directory.image(&image.url) {
         Some(entry) => img(bounded(entry.path.clone()))
+            .id(ElementId::Name(
+                format!("reaction-emoji-{}", image.id).into(),
+            ))
             .size(px(size))
             .object_fit(ObjectFit::Contain)
             .flex_none()

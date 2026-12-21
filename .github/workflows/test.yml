@@ -7,21 +7,28 @@ name: Test
 on:
   push:
     branches: [main]
+  # ready_for_review: a draft runs no Rust jobs (see `changes` below), so it is tested once it is marked ready.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A pull request cancels its older runs. Each push to main gets its own group and always
+# finishes: a push only tests the files it changed, so a cancelled or replaced main run would
+# leave its code commit untested while later runs show green (#1141).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: 1.100.1
 
 jobs:
+  # A draft pull request skips the Rust jobs: drafts are unfinished, and the PR gate turns a PR that
+  # misses something back into a draft (CONTRIBUTING.md). Marking it ready runs them.
   # Skips the Rust jobs when only docs, the site, the cask, packaging or other workflows
   # changed (.github/scripts/code_changed.py). Skipped jobs report as skipped, which a
   # required check accepts. Pushes to main without a usable "before" and manual runs test all,
@@ -104,7 +111,7 @@ jobs:
   linux:
     name: Linux
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     # webrtc-sys compiles its C++ against the hermetic libc++ inside the libwebrtc
@@ -136,11 +143,9 @@ jobs:
   windows:
     name: Windows
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 90
-    env:
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
     defaults:
       run:
         shell: bash
@@ -165,7 +170,7 @@ jobs:
   macos:
     name: macOS check
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.macos != 'false' }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' && needs.changes.outputs.macos != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:

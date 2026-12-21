@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Jeszcze niedostępne w osobistym Teams Free: reakcja nie została wysłana"
   personal_delete_unavailable: "Jeszcze niedostępne w osobistym Teams Free: wiadomość nie została usunięta"
   personal_reply_unavailable: "Jeszcze niedostępne w osobistym Teams Free: można wysyłać tylko zwykłe wiadomości czatu"
+  personal_library_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: pobieranie z biblioteki plików nie jest obsługiwane"
+  personal_link_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: tego linku do pliku nie można pobrać"
 settings:
   search:
     no_results: Nie znaleziono ustawień
@@ -299,12 +301,19 @@ settings:
   appearance:
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
+    color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"
     theme: Motyw
     theme_detail: Motyw używany w Teams
+    theme_detail_locked_light: Ten schemat kolorów jest zawsze jasny. Duży kontrast nadal obowiązuje
+    theme_detail_locked_dark: Ten schemat kolorów jest zawsze ciemny. Duży kontrast nadal obowiązuje
     theme_follow_os: Zgodnie z motywem systemu
     theme_light: Jasny
     theme_dark: Ciemny
     theme_high_contrast: Duży kontrast
+    font: Czcionka
+    font_detail: Czcionka w Rusty Teams
+    font_teams: Czcionka Teams
+    font_system: Czcionka systemowa
     language:
       title: Język
       detail: Język Rusty Teams i kontrolek
@@ -487,6 +496,7 @@ quit:
   always_ask: Zawsze pytaj przed zakończeniem
   hang_up_and_quit: Rozłącz i zakończ
 tray:
+  back_to_meeting: Wróć do spotkania
   open: Otwórz
   quit: Zakończ
   do_not_disturb: Nie przeszkadzać
@@ -639,6 +649,7 @@ calls:
     moving_main: "Przenoszenie z powrotem do głównego spotkania"
     moving_room: "Przenoszenie do: %{room}"
     service_unreachable: "Nie udało się połączyć z usługą połączeń Teams. Sprawdź połączenie i spróbuj ponownie."
+    sign_in_needed: "Microsoft wymaga ponownego zalogowania, aby można było korzystać z połączeń i spotkań."
     captions_no_chat: "To połączenie nie ma czatu na napisy i nagranie"
     mic_default_fallback: "Nie udało się przechwycić wybranego mikrofonu podczas udostępniania dźwięku, używany jest domyślny"
     mic_unavailable_sharing: "Nie udało się przechwycić mikrofonu podczas udostępniania dźwięku, inni Cię nie słyszą"
@@ -693,7 +704,7 @@ calls:
     noise_suppression: Tłumienie szumów
     music_mode: Tryb muzyki
     mic_level: Poziom mikrofonu
-    push_to_talk: Wyciszenie wyłączone - puść Ctrl+Spacja, aby wyciszyć
+    push_to_talk: Wyciszenie wyłączone - puść %{keys}, aby wyciszyć
     hand_raised: Ręka podniesiona
     hand_position: "Ręka %{position}"
     reconnecting: Ponowne łączenie...
@@ -772,6 +783,8 @@ calls:
     err_other_outlook_rsvp: "Kalendarze Outlook tylko do odczytu nie mogą odpowiadać na zaproszenia"
     err_cancelled: "Żądanie zostało anulowane."
     partial_create: "Link do spotkania jest gotowy, ale zapis w kalendarzu nie powiódł się dla: %{calendars}: %{url}"
+    caldav_save_only: "Spotkanie zapisane, ale ten kalendarz CalDAV nie może wysłać zaproszeń: %{url}"
+    invites_unsent: "Spotkanie zapisane, ale zaproszenia nie zostały wysłane: %{url}"
     repeat_never: "Nie powtarza się"
     repeat_daily: "Codziennie"
     repeat_weekdays: "W dni powszednie"
@@ -846,6 +859,7 @@ calls:
     someone: "Ktoś"
     is_sharing: "%{name} udostępnia"
     is_sharing_whiteboard: "%{name} udostępnia tablicę"
+    is_sharing_document: "%{name} udostępnia dokument"
     ringing: "Dzwonienie"
     calling: "Dzwonienie..."
     left: "Opuszczono"
@@ -1182,6 +1196,7 @@ agents:
     command: "Polecenie"
     command_empty: "Polecenie jest puste"
     command_hint: "Prompt trafia na stdin, chyba że polecenie zawiera {prompt}."
+    answer_without_tool_limit: "Przy „Answer this” ten agent może bez pytania używać wszystkich Twoich narzędzi i serwerów MCP. Wiadomość od innej osoby może próbować go do tego skłonić."
     distro_name: "Nazwa dystrybucji"
     extra_args: "Dodatkowe argumenty"
     extra_args_hint: "Dodawane po poleceniu agenta."
@@ -1287,6 +1302,11 @@ status:
   clear_after: Wyczyść komunikat o stanie po
   show_when_messaged: Pokazuj, gdy ktoś do mnie pisze
   clear_message: Wyczyść komunikat
+downloads:
+  title: "Pobrane"
+  empty: "Pliki z czatów i kanałów, które pobierzesz, pojawią się tutaj."
+  show_in_folder: "Pokaż w folderze"
+  failed: "Zapis nie powiódł się: %{reason}"
 status_menu:
   guest_org: "%{name} (gość)"
   org_sign_in: Wystąpił problem z tą organizacją. Przełącz się, aby dowiedzieć się więcej.
@@ -1393,6 +1413,8 @@ shortcuts:
     shift: "Shift"
     up: "Strzałka w górę"
     down: "Strzałka w dół"
+    left: "Strzałka w lewo"
+    right: "Strzałka w prawo"
     enter: "Enter"
     space: "Spacja"
     page_up: "Page Up"
@@ -1448,6 +1470,10 @@ shortcuts:
     open_saved: "Otwórz Zapisane"
     open_the_lobby_list: "Otwórz listę poczekalni"
     open_the_share_menu_or_stop_sharing: "Otwórz menu udostępniania lub zakończ udostępnianie"
+    pan_shared_content_up: "Przesuń udostępnianą zawartość w górę"
+    pan_shared_content_down: "Przesuń udostępnianą zawartość w dół"
+    pan_shared_content_left: "Przesuń udostępnianą zawartość w lewo"
+    pan_shared_content_right: "Przesuń udostępnianą zawartość w prawo"
     paragraph: "Akapit"
     paste_as_plain_text: "Wklej jako zwykły tekst"
     pop_out_selected_chat: "Otwórz wybrany czat w osobnym oknie"
@@ -1518,6 +1544,7 @@ regional:
     "no": Norwegia
     pl: Polska
     se: Szwecja
+    tw: Tajwan
     us: Stany Zjednoczone
 text_viewer:
   too_large: "Ten plik jest zbyt duży do podglądu (ponad %{size})."
@@ -1632,6 +1659,8 @@ conversation:
     load_post_failed: "Nie udało się wczytać wpisu: %{error}"
     load_replies_failed: "Nie udało się wczytać wszystkich odpowiedzi: %{error}"
     message_not_found: "Nie znaleziono wiadomości"
+    link_unreadable: "Ten link nie otwiera wiadomości Teams"
+    link_other_org: "Ta wiadomość jest w %{name}. Przełącz na %{name} i otwórz link ponownie"
     no_access: "Brak dostępu do tego czatu"
     not_connected: "brak połączenia"
     posted_without_banner: "Opublikowano, ale Teams nie przyjął banera."
@@ -1666,6 +1695,9 @@ conversation:
   no_posts: "Brak wpisów w tym kanale"
 proposal:
   send_and_allow: Wyślij i zezwól na
+  pill_unreact: "usuń %{emoji}"
+  pill_delete: "usuń tę wiadomość"
+  pill_edit: "zmień tekst na"
   duration_minutes: "%{minutes} min"
   duration_hours: "%{hours} godz."
   duration_hours_minutes: "%{hours} godz. %{minutes} min"
@@ -1689,6 +1721,8 @@ proposal:
   request_changes_placeholder: "Co %{agent} ma zmienić?"
   send_feedback: "Wyślij do: %{agent}"
   revision_waiting: "Czekanie, aż %{agent} to przepisze: %{feedback}"
+  revision_unheard: "%{agent} nie jest połączony: %{feedback}"
+  write_myself: "Napisz samodzielnie"
 composer:
   emoji_gifs_stickers: "Emoji, GIF-y i naklejki"
   placeholder: Wpisz wiadomość
@@ -1800,7 +1834,10 @@ composer:
     style_heading_2: "Nagłówek 2"
     style_heading_3: "Nagłówek 3"
   mention:
+    add_someone: "Dodaj kogoś do czatu"
     channel: "Kanał"
+    everyone: "Powiadom wszystkich na czacie"
+    suggestions: "Sugestie"
     tag: "Tag"
     team: "Zespół"
   plus:
@@ -1888,6 +1925,8 @@ composer:
   upload:
     paste_failed: "Nie udało się wkleić: %{name}."
   table_edit:
+    select_row: "Zaznacz wiersz"
+    select_column: "Zaznacz kolumnę"
     insert_row_above: "Wstaw wiersz powyżej"
     insert_row_below: "Wstaw wiersz poniżej"
     insert_column_left: "Wstaw kolumnę z lewej"
@@ -2325,6 +2364,7 @@ attachments:
   limit_one: "Najwyżej %{max} załączników na wiadomość. Nie dodano 1 pliku."
   loading_image: "Wczytywanie obrazu"
   not_shared: "Twoja organizacja nie pozwala udostępniać plików w tym czacie. Inne osoby mogą być zmuszone poprosić o dostęp."
+  files_external: "Nie można wysyłać plików na czatach z osobami spoza Twojej organizacji."
   read_failed: "Nie udało się odczytać: %{name}."
   reading: "Odczytywanie..."
   sent_as_file: "%{size}, wysłano jako plik"
@@ -2458,6 +2498,7 @@ message_row:
   send_now: "Wyślij teraz"
 new_chat:
   group_name_placeholder: "Nazwa grupy (opcjonalnie)"
+  invite_email: "Zaproś %{email}"
   name: "Nazwa"
   new_group: "Nowy czat grupowy z Tobą i innymi osobami (%{count})"
   no_messages: "Brak wiadomości. Przywitaj się."
@@ -2645,6 +2686,9 @@ agent_api:
   could_not_create: "Nie udało się utworzyć: %{subject}: %{reason}"
   proposes_reply: "%{agent} proponuje odpowiedź"
   proposes_reaction: "%{agent} proponuje reakcję"
+  proposes_edit: "%{agent} proponuje edycję"
+  proposes_delete: "%{agent} proponuje usunięcie wiadomości"
+  proposes_unreact: "%{agent} proponuje usunięcie reakcji"
   headline_in: "%{title} w: %{chat}"
   reaction_to: "%{glyph} na: %{excerpt}"
   not_in_contacts: "%{name} (spoza Twoich kontaktów)"

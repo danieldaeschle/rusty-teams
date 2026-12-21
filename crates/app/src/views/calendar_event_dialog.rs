@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use app_base::format::Zone;
 use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, SIDEBAR_WIDTH};
@@ -17,12 +18,14 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use teams_core::{CalendarBodyPart, ImageRef};
 
-use crate::app_state::AppState;
+use crate::app_state::{AppEvent, AppState};
 use crate::call::week_grid::{all_day_dates, is_effective_all_day};
 use crate::i18n::{tr, tr_args};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::avatar::person_avatar;
+use crate::views::image_memory::bounded;
 use crate::window_corners::WindowCorners as _;
 
 const CARD_WIDTH: f32 = 440.;
@@ -56,17 +59,30 @@ pub enum EventPeekEvent {
     Close,
 }
 
+enum AgendaPart {
+    Blocks(Vec<Block>),
+    Image {
+        url: String,
+        link: Option<String>,
+        alt: Option<String>,
+        width: Option<u32>,
+        height: Option<u32>,
+        source: Option<ImageSource>,
+    },
+}
+
 pub struct EventPeek {
     state: Entity<AppState>,
     event: CalendarEvent,
     expanded: bool,
     /// Parsed `body_html`, keyed by the HTML it came from.
-    agenda: Option<(String, Vec<Block>)>,
+    agenda: Option<(String, Vec<AgendaPart>)>,
     collapsed: Vec<ResponseType>,
     message: Entity<InputState>,
     /// The people's addresses last asked for, so a notify that changes none of them asks nothing.
     asked_addresses: Vec<String>,
     _observation: Subscription,
+    _images: Subscription,
 }
 
 impl EventEmitter<EventPeekEvent> for EventPeek {}
@@ -100,6 +116,11 @@ impl EventPeek {
             this.request_avatars(cx);
             cx.notify();
         });
+        let images = cx.subscribe(&watched, |_, _, event: &AppEvent, cx| {
+            if matches!(event, AppEvent::Images(_)) {
+                cx.notify();
+            }
+        });
         let mut peek = EventPeek {
             state,
             event,
@@ -109,6 +130,7 @@ impl EventPeek {
             message,
             asked_addresses: Vec::new(),
             _observation: observation,
+            _images: images,
         };
         // The clicked calendar block can be a stale clone. If details are already
         // cached, enrich_calendar_event() emits no notify, so pull once now.
@@ -183,38 +205,111 @@ impl EventPeek {
         if let Some(event) = best {
             self.event = event;
         }
-        self.refresh_agenda();
+        self.refresh_agenda(cx);
     }
 
-    fn refresh_agenda(&mut self) {
-        let Some(html) = self.event.body_html.as_ref() else {
+    fn refresh_agenda(&mut self, cx: &mut Context<Self>) {
+        let Some(html) = self.event.body_html.clone() else {
             self.agenda = None;
             return;
         };
         if self
             .agenda
             .as_ref()
-            .is_some_and(|(source, _)| source == html)
+            .is_some_and(|(source, _)| *source == html)
         {
             return;
         }
-        let blocks = strip_image_placeholders(layout_blocks(&teams_core::html_to_spans(html)));
-        self.agenda = Some((html.clone(), blocks));
+        let mut parts = Vec::new();
+        let mut image_count = 0;
+        for part in teams_core::calendar_body_parts(&html) {
+            match part {
+                CalendarBodyPart::Content(spans) => {
+                    let blocks = strip_image_placeholders(layout_blocks(&spans));
+                    if !blocks.is_empty() {
+                        parts.push(AgendaPart::Blocks(blocks));
+                    }
+                }
+                CalendarBodyPart::Image {
+                    url,
+                    link,
+                    alt,
+                    width,
+                    height,
+                } => {
+                    if image_count >= MAX_CALENDAR_IMAGES {
+                        continue;
+                    }
+                    image_count += 1;
+                    let source = prepared_image_source(&url);
+                    parts.push(AgendaPart::Image {
+                        url,
+                        link,
+                        alt,
+                        width,
+                        height,
+                        source,
+                    });
+                }
+            }
+        }
+        let account_images: Vec<ImageRef> = parts
+            .iter()
+            .filter_map(|part| match part {
+                AgendaPart::Image { url, alt, .. } if teams_core::is_account_image_url(url) => {
+                    Some(ImageRef {
+                        id: url.clone(),
+                        url: url.clone(),
+                        width: None,
+                        height: None,
+                        alt: alt.clone(),
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        if !account_images.is_empty() {
+            self.state
+                .update(cx, |state, cx| state.request_images(account_images, cx));
+        }
+        self.agenda = Some((html, parts));
     }
 
     fn agenda_element(&self, cx: &App) -> Option<AnyElement> {
-        if let Some((_, blocks)) = self
-            .agenda
-            .as_ref()
-            .filter(|(_, blocks)| !blocks.is_empty())
-        {
+        if let Some((_, parts)) = self.agenda.as_ref().filter(|(_, parts)| !parts.is_empty()) {
+            let children = parts
+                .iter()
+                .enumerate()
+                .map(|(index, part)| match part {
+                    AgendaPart::Blocks(blocks) => {
+                        render_blocks(blocks, &format!("calendar-peek-agenda-{index}"), false, cx)
+                    }
+                    AgendaPart::Image {
+                        url,
+                        link,
+                        alt,
+                        width,
+                        height,
+                        source,
+                    } => self.agenda_image(
+                        url,
+                        link.as_deref(),
+                        alt.as_deref(),
+                        *width,
+                        *height,
+                        source.as_ref(),
+                        index,
+                        cx,
+                    ),
+                })
+                .collect::<Vec<_>>();
             return Some(
                 div()
                     .w_full()
                     .min_w(px(0.))
                     .text_size(px(14.))
                     .text_color(theme::text())
-                    .child(render_blocks(blocks, "calendar-peek-agenda", false, cx))
+                    .child(v_flex().w_full().gap(px(6.)).children(children))
                     .into_any_element(),
             );
         }
@@ -233,6 +328,66 @@ impl EventPeek {
                 .child(preview)
                 .into_any_element(),
         )
+    }
+
+    fn agenda_image(
+        &self,
+        url: &str,
+        link: Option<&str>,
+        alt: Option<&str>,
+        declared_width: Option<u32>,
+        declared_height: Option<u32>,
+        prepared: Option<&ImageSource>,
+        index: usize,
+        cx: &App,
+    ) -> AnyElement {
+        let directory = &self.state.read(cx).directory;
+        let cached = directory.image(url).cloned();
+        let failed = directory.image_failed(url);
+        let account = teams_core::is_account_image_url(url);
+        let (source, natural) = if let Some(entry) = cached {
+            (ImageSource::from(entry.path), entry.size)
+        } else if account {
+            if failed {
+                return agenda_image_fallback(link, alt, index);
+            }
+            return agenda_image_loading(index);
+        } else if let Some(source) = prepared {
+            (source.clone(), None)
+        } else {
+            return agenda_image_fallback(link, alt, index);
+        };
+        let (width, height) = agenda_image_size(declared_width, declared_height, natural);
+        let fallback_link = link.map(str::to_owned);
+        let fallback_alt = alt.map(str::to_owned);
+        let image = img(bounded(source))
+            .size_full()
+            .object_fit(ObjectFit::Contain)
+            .with_loading(move || agenda_image_loading(index))
+            .with_fallback(move || {
+                agenda_image_fallback(fallback_link.as_deref(), fallback_alt.as_deref(), index)
+            });
+        let frame = div()
+            .id(ElementId::Name(
+                format!("calendar-agenda-image-{index}").into(),
+            ))
+            .w(px(width))
+            .h(px(height))
+            .max_w(relative(1.))
+            .flex_none()
+            .rounded(px(6.))
+            .overflow_hidden()
+            .bg(theme::code_surface())
+            .child(image);
+        let frame = if let Some(link) = link {
+            frame.cursor_pointer().on_click({
+                let link = link.to_owned();
+                move |_, _, cx| open_link(&link, cx)
+            })
+        } else {
+            frame
+        };
+        frame.into_any_element()
     }
 
     fn toggle_expand(&mut self, cx: &mut Context<Self>) {
@@ -1361,6 +1516,170 @@ fn response_summary(event: &CalendarEvent) -> Option<String> {
 
 fn icon(name: IconName, color: Hsla) -> Icon {
     Icon::new(name).size(px(ICON_SIZE)).text_color(color)
+}
+
+const AGENDA_IMAGE_MAX_WIDTH: f32 = 360.;
+const AGENDA_IMAGE_MAX_HEIGHT: f32 = 240.;
+const MAX_CALENDAR_IMAGES: usize = 16;
+const MAX_DATA_URL_LENGTH: usize = 512 * 1024;
+const MAX_DATA_IMAGE_SIDE: u32 = 4096;
+const MAX_DATA_IMAGE_PIXELS: u64 = 4_000_000;
+
+fn agenda_image_size(
+    width: Option<u32>,
+    height: Option<u32>,
+    natural: Option<(u32, u32)>,
+) -> (f32, f32) {
+    let natural = natural.filter(|(width, height)| *width > 0 && *height > 0);
+    let (width, height) = match (
+        width.filter(|value| *value > 0),
+        height.filter(|value| *value > 0),
+    ) {
+        (Some(width), Some(height)) => (width as f32, height as f32),
+        (Some(width), None) => {
+            let ratio = natural
+                .map(|(natural_width, natural_height)| natural_height as f32 / natural_width as f32)
+                .unwrap_or(0.5);
+            (width as f32, (width as f32 * ratio).max(1.))
+        }
+        (None, Some(height)) => {
+            let ratio = natural
+                .map(|(natural_width, natural_height)| natural_width as f32 / natural_height as f32)
+                .unwrap_or(2.0);
+            ((height as f32 * ratio).max(1.), height as f32)
+        }
+        (None, None) => natural
+            .map(|(width, height)| (width as f32, height as f32))
+            .unwrap_or((240., 160.)),
+    };
+    let scale = (AGENDA_IMAGE_MAX_WIDTH / width)
+        .min(AGENDA_IMAGE_MAX_HEIGHT / height)
+        .min(1.);
+    (
+        (width * scale).round().max(48.),
+        (height * scale).round().max(32.),
+    )
+}
+
+fn prepared_image_source(url: &str) -> Option<ImageSource> {
+    if teams_core::is_account_image_url(url) {
+        return None;
+    }
+    if url
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
+    {
+        return data_url_source(url);
+    }
+    safe_remote_image_source(url)
+}
+
+fn safe_remote_image_source(raw: &str) -> Option<ImageSource> {
+    let url = url::Url::parse(raw).ok()?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let host = url.host_str()?.to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host.starts_with("localhost.")
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+    {
+        return None;
+    }
+    match url.host()? {
+        url::Host::Ipv4(ip)
+            if ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_broadcast()
+                || ip.is_multicast()
+                || ip.is_unspecified() =>
+        {
+            return None;
+        }
+        url::Host::Ipv6(ip)
+            if ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local() =>
+        {
+            return None;
+        }
+        _ => {}
+    }
+    Some(ImageSource::from(url.to_string()))
+}
+
+fn data_url_source(url: &str) -> Option<ImageSource> {
+    if url.len() > MAX_DATA_URL_LENGTH {
+        return None;
+    }
+    let bytes = teams_core::data_url_image(url)?;
+    let format = match image::guess_format(&bytes).ok()? {
+        image::ImageFormat::Png => ImageFormat::Png,
+        image::ImageFormat::Jpeg => ImageFormat::Jpeg,
+        image::ImageFormat::WebP => ImageFormat::Webp,
+        image::ImageFormat::Bmp => ImageFormat::Bmp,
+        image::ImageFormat::Ico => ImageFormat::Ico,
+        image::ImageFormat::Tiff => ImageFormat::Tiff,
+        image::ImageFormat::Pnm => ImageFormat::Pnm,
+        _ => return None,
+    };
+    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()?;
+    let (width, height) = reader.into_dimensions().ok()?;
+    if width == 0
+        || height == 0
+        || width > MAX_DATA_IMAGE_SIDE
+        || height > MAX_DATA_IMAGE_SIDE
+        || u64::from(width) * u64::from(height) > MAX_DATA_IMAGE_PIXELS
+    {
+        return None;
+    }
+    Some(ImageSource::from(Arc::new(Image::from_bytes(
+        format, bytes,
+    ))))
+}
+
+fn agenda_image_loading(index: usize) -> AnyElement {
+    div()
+        .id(ElementId::Name(
+            format!("calendar-agenda-loading-{index}").into(),
+        ))
+        .size_full()
+        .bg(theme::surface_raised())
+        .into_any_element()
+}
+
+fn agenda_image_fallback(link: Option<&str>, alt: Option<&str>, index: usize) -> AnyElement {
+    let label = alt.filter(|value| !value.is_empty()).or(link);
+    let Some(label) = label else {
+        return div().into_any_element();
+    };
+    if let Some(link) = link {
+        let link = link.to_owned();
+        let id = ElementId::Name(format!("calendar-agenda-link-{index}").into());
+        return div()
+            .id(id)
+            .w_full()
+            .cursor_pointer()
+            .text_size(px(13.))
+            .text_color(theme::accent_text())
+            .child(div().underline().child(label.to_owned()))
+            .on_click(move |_, _, cx| open_link(&link, cx))
+            .into_any_element();
+    }
+    div()
+        .w_full()
+        .text_size(px(13.))
+        .text_color(theme::text_muted())
+        .child(label.to_owned())
+        .into_any_element()
 }
 
 impl Render for EventPeek {

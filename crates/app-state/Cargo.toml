@@ -10,6 +10,7 @@ test-support = []
 
 [lib]
 name = "state"
+doctest = false
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

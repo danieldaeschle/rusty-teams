@@ -131,13 +131,13 @@ impl ConversationView {
         glyph: &str,
         cx: &mut Context<Self>,
     ) {
-        self.change_reaction(message_id, glyph, false, None, cx);
+        self.change_reaction(message_id, glyph, ReactionChange::Toggle, None, cx);
     }
     pub(super) fn change_reaction(
         &mut self,
         message_id: &str,
         glyph: &str,
-        only_add: bool,
+        change: ReactionChange,
         accepted_proposal: Option<String>,
         cx: &mut Context<Self>,
     ) -> ReactionAttempt {
@@ -166,6 +166,19 @@ impl ConversationView {
             return ReactionAttempt::MissingMessage;
         };
         let wanted = reaction_glyph(glyph);
+        if accepted_proposal.is_some()
+            && (my_user_id.is_none()
+                || self
+                    .pending_reactions
+                    .get(message_id)
+                    .is_some_and(|entries| {
+                        entries.iter().any(|(pending, _)| {
+                            emoticons::without_tone(pending) == emoticons::without_tone(&wanted)
+                        })
+                    }))
+        {
+            return ReactionAttempt::Blocked;
+        }
         let mut visible = teams_core::reactions(&record);
         apply_pending_reactions(
             &mut visible,
@@ -174,7 +187,12 @@ impl ConversationView {
             Utc::now(),
         );
         let added = !has_own_reaction(&visible, glyph, my_user_id.as_deref());
-        if only_add && !added {
+        let unchanged = match change {
+            ReactionChange::Toggle => false,
+            ReactionChange::Add => !added,
+            ReactionChange::Remove => added,
+        };
+        if unchanged {
             return ReactionAttempt::AlreadyThere;
         }
         let skin_tone = teams_core::skin_tone(&store);
@@ -205,6 +223,12 @@ impl ConversationView {
             }
             self.rebuild(false, cx);
             return ReactionAttempt::Acted;
+        }
+        if accepted_proposal
+            .as_ref()
+            .is_some_and(|id| !crate::agent_api::begin_reaction_execution(id, cx))
+        {
+            return ReactionAttempt::Blocked;
         }
         let entries = self
             .pending_reactions
@@ -261,16 +285,23 @@ impl ConversationView {
                 Ok(Err(error)) => Err(short_error(&error)),
                 Err(_) => Err("cancelled".to_owned()),
             };
+            if let Some(proposal_id) = &accepted_proposal {
+                cx.update(|cx| {
+                    if outcome.is_ok() {
+                        crate::agent_api::resolve_reaction_proposal(
+                            &conversation_id,
+                            &message_id,
+                            proposal_id,
+                            mcp::ReactionOutcome::Accepted,
+                            cx,
+                        );
+                    } else {
+                        crate::agent_api::release_reaction_execution(proposal_id, cx);
+                    }
+                });
+            }
             this.update(cx, |this, cx| {
-                this.finish_reaction(
-                    &conversation_id,
-                    &message_id,
-                    &glyph,
-                    added,
-                    accepted_proposal.as_deref(),
-                    outcome,
-                    cx,
-                )
+                this.finish_reaction(&conversation_id, &message_id, &glyph, added, outcome, cx)
             })
             .ok();
         })
@@ -283,21 +314,11 @@ impl ConversationView {
         message_id: &str,
         glyph: &str,
         added: bool,
-        accepted_proposal: Option<&str>,
         outcome: Result<(), String>,
         cx: &mut Context<Self>,
     ) {
         let wanted = reaction_glyph(glyph);
         let store = self.app.read(cx).store.clone();
-        if let Some(proposal_id) = accepted_proposal.filter(|_| outcome.is_ok()) {
-            crate::agent_api::resolve_reaction_proposal(
-                conversation_id,
-                message_id,
-                proposal_id,
-                mcp::ReactionOutcome::Accepted,
-                cx,
-            );
-        }
         if outcome.is_ok() {
             let my_user_id = self.row_context(cx).my_user_id;
             if let Some(mut record) = store

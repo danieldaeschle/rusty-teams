@@ -24,8 +24,14 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
+# The workflow runs `python3 -I`, which leaves this directory off the import path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ai_triage  # noqa: E402
+
 COMMENT_MARKER = "<!-- triage -->"
 LABEL_NEEDS_INFO = "status: needs info"
+# Authors whose issues never get a needs-info request.
+MAINTAINER_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 DEFAULT_REPOSITORY = "danieldaeschle/rusty-teams"
 
 SCOPE_AREA = {
@@ -131,6 +137,7 @@ BULLETS = {
     "distro": "Distribution and its version, for example Ubuntu 26.04 or Fedora 43.",
     "desktop": "Desktop or window manager, for example GNOME, KDE, XFCE, COSMIC, or Hyprland.",
     "wm": "Session: Wayland or X11.",
+    **ai_triage.MISSING,
 }
 
 
@@ -146,7 +153,7 @@ class Decision:
         if not self.missing:
             return None
         lines = "\n".join(f"- {BULLETS[key]}" for key in self.missing)
-        return f"{COMMENT_MARKER}\nThis report is missing environment details, so it is marked needs info.\n\nPlease add:\n\n{lines}\n"
+        return f"{COMMENT_MARKER}\nThis report is missing details, so it is marked needs info.\n\nPlease add:\n\n{lines}\n"
 
 
 def strip_asides(text: str) -> str:
@@ -301,11 +308,6 @@ def linux_facts(environment: Environment) -> tuple[list[str], list[str], list[st
     return distros, desktops, sessions
 
 
-def pr_kind_label(title: str) -> str | None:
-    kind = re.split(r"[(:!]", title, maxsplit=1)[0].strip().lower()
-    return {"fix": "bug", "feat": "enhancement", "docs": "documentation"}.get(kind)
-
-
 def decide(
     title: str,
     body: str,
@@ -317,19 +319,19 @@ def decide(
     opened: bool = True,
     current_type: str | None = None,
     asked: bool = False,
+    maintainer: bool = False,
 ) -> Decision:
     """`known` is every label in the repository. `asked` is true when this script's
-    needs-info comment is already on the issue."""
+    needs-info comment is already on the issue. `maintainer` is true when the author owns
+    the repository or works on it: their issues describe a found problem, not a report
+    that needs the reporter's setup, so they get no needs-info request."""
     files = files or []
     environment = environment_of(title, body or "", title_only=is_pull_request)
     decision = Decision()
     add: list[str] = []
 
-    if is_pull_request:
-        kind_label = pr_kind_label(title)
-        if kind_label:
-            add.append(kind_label)
-    elif opened and not current_type:
+    # A pull request gets no kind label: its title type (fix, feat, docs) already says it.
+    if not is_pull_request and opened and not current_type:
         decision.issue_type = issue_kind(title)
         if decision.issue_type:
             decision.remove.extend(label for label in ("bug", "enhancement") if label in labels)
@@ -360,7 +362,7 @@ def decide(
     issue_type = current_type or issue_kind(title)
     is_bug = not is_pull_request and (issue_type == "Bug" or (not issue_type and "bug" in labels))
     # An edit never starts a new request: the issue may have been triaged without one.
-    if is_bug and (opened or asked):
+    if is_bug and not maintainer and (opened or asked):
         missing = []
         if not version:
             missing.append("app")
@@ -396,6 +398,86 @@ def decide(
 
     decision.add = [label for label in dict.fromkeys(add) if label in known and label not in labels]
     return decision
+
+
+def merge_suggestion(
+    decision: Decision,
+    suggestion: "ai_triage.Suggestion | None",
+    labels: list[str],
+    current_type: str | None,
+    known: set[str],
+    maintainer: bool = False,
+) -> Decision:
+    """Adds what the model suggested where the rules above and the maintainers left a gap.
+
+    The model never overrides a label or type that is already there, and never adds
+    `status: accepted` or `priority: P0`: its values come from fixed lists in ai_triage.
+    """
+    if not suggestion:
+        return decision
+    if not decision.issue_type and not current_type and suggestion.issue_type:
+        decision.issue_type = suggestion.issue_type
+    current = labels + decision.add
+    add: list[str] = []
+    if not any(label.startswith("area: ") for label in current):
+        add.extend(suggestion.areas)
+    # A possible P0 gets P1 and a maintainer's look (p0_comment), never P0 itself.
+    priority = "P1" if suggestion.possible_p0 else suggestion.priority
+    if priority and not any(label.startswith("priority: ") for label in current):
+        add.append(f"priority: {priority}")
+    # A needs-info label set by a maintainer stays theirs: a bot comment would let a later edit remove it.
+    # A possible security issue must not get a public request for logs or screenshots.
+    own_request_possible = not maintainer and LABEL_NEEDS_INFO not in labels and not suggestion.possible_p0
+    if (decision.issue_type or current_type) == "Bug" and suggestion.missing and own_request_possible:
+        decision.missing += [key for key in suggestion.missing if key not in decision.missing]
+        add.append(LABEL_NEEDS_INFO)
+    decision.add += [label for label in dict.fromkeys(add) if label in known and label not in current]
+    return decision
+
+
+def with_suggestion(github: "GitHub", raw: dict, comments: list[dict], decision: Decision):
+    """The model's suggestion, the decision to apply, and the issue's labels it was made from."""
+    known = {label["name"] for label in github.paged("/labels")}
+    suggestion = ai_triage.suggest(
+        raw["title"],
+        raw.get("body") or "",
+        {label for label in known if label.startswith("area: ")},
+        os.environ.get("COPILOT_GITHUB_TOKEN", ""),
+    )
+    if not suggestion:
+        return None, decision, [label["name"] for label in raw.get("labels", [])]
+    # The model takes up to minutes: decide again on what a maintainer may have set meanwhile.
+    fresh = github.request("GET", f"/issues/{raw['number']}")
+    labels = [label["name"] for label in fresh.get("labels", [])]
+    if fresh.get("state") != "open":
+        return None, decision, labels
+    current_type = (fresh.get("type") or {}).get("name")
+    maintainer = raw.get("author_association") in MAINTAINER_ASSOCIATIONS
+    asked = any(is_request(comment) for comment in comments)
+
+    def rules(type_for_rules: str | None) -> Decision:
+        return decide(
+            fresh["title"],
+            fresh.get("body") or "",
+            labels,
+            False,
+            known=known,
+            current_type=type_for_rules,
+            asked=asked,
+            maintainer=maintainer,
+        )
+
+    decision = rules(current_type)
+    if suggestion.issue_type and not current_type and not decision.issue_type and LABEL_NEEDS_INFO not in labels:
+        # The rules could not tell the type, so they skipped the environment check of a bug: run them again with it.
+        decision = rules(suggestion.issue_type)
+    return suggestion, merge_suggestion(decision, suggestion, labels, current_type, known, maintainer), labels
+
+
+def p0_comment(repository: str, set_p1: bool) -> str:
+    owner = repository.split("/", 1)[0]
+    action = "It set `priority: P1`" if set_p1 else "It kept the priority already set"
+    return f"@{owner} The triage model thinks this may need `priority: P0`. {action}; please check."
 
 
 class GitHub:
@@ -519,6 +601,7 @@ def load(github: GitHub, number: int, is_pull_request: bool, opened: bool) -> tu
         opened=opened,
         current_type=(raw.get("type") or {}).get("name"),
         asked=any(is_request(comment) for comment in comments),
+        maintainer=raw.get("author_association") in MAINTAINER_ASSOCIATIONS,
     )
     return raw, comments, decision
 
@@ -562,9 +645,27 @@ def main() -> int:
     if raw["user"]["type"] == "Bot":
         print(f"#{number}: bot")
         return 0
+    suggestion, labels = None, []
+    if opened and not is_pull_request:
+        try:
+            suggestion, decision, labels = with_suggestion(github, raw, comments, decision)
+        except Exception as error:  # noqa: BLE001 - the rule-based labels must still be applied
+            print(f"::warning::model suggestion skipped: {type(error).__name__}")
+            suggestion = None
+    p0_note_failed = False
+    if suggestion and suggestion.possible_p0 and "priority: P0" not in labels:
+        try:
+            github.request(
+                "POST", f"/issues/{number}/comments", {"body": p0_comment(repository, "priority: P1" in decision.add)}
+            )
+        except Exception as error:  # noqa: BLE001 - the labels still go on; the failed run shows the missing note
+            print(f"::error::possible-P0 note not posted: {type(error).__name__}")
+            p0_note_failed = True
     apply(github, int(number), raw.get("node_id"), comments, decision)
     print_decision(int(number), decision)
-    return 0
+    if suggestion:
+        print(f"  model {suggestion.model}: {suggestion.reason}")
+    return 1 if p0_note_failed else 0
 
 
 if __name__ == "__main__":

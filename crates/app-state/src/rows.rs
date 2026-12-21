@@ -32,7 +32,7 @@ const POST_VISIBLE_REPLIES: usize = 3;
 
 pub const LOAD_OLDER_KEY: &str = "load-older";
 pub const LOAD_NEWER_KEY: &str = "load-newer";
-fn unknown_author() -> String {
+pub fn unknown_author() -> String {
     app_base::ui_locale::tr("state.message.unknown_author")
 }
 const TEAMS_EMOTICON_SIZE: &str = "50";
@@ -502,7 +502,11 @@ const MAX_TONE_VARIANTS: usize = 3;
 
 pub type PendingReactions = HashMap<String, Vec<(String, bool)>>;
 
-fn is_own_reaction(reaction: &ReactionInfo, wanted: &str, my_user_id: Option<&str>) -> bool {
+pub(crate) fn is_own_reaction(
+    reaction: &ReactionInfo,
+    wanted: &str,
+    my_user_id: Option<&str>,
+) -> bool {
     my_user_id.is_some()
         && reaction.user_id.as_deref() == my_user_id
         && same_reaction(&reaction_glyph(&reaction.reaction_type), wanted)

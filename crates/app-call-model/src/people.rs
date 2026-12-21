@@ -11,6 +11,7 @@ pub struct PersonRow {
     pub user_id: Option<String>,
     pub own: bool,
     pub label: Option<&'static str>,
+    pub on_hold: bool,
     pub muted: bool,
     pub mic_blocked: bool,
     pub camera_on: bool,
@@ -64,6 +65,7 @@ fn tile_row(model: &CallModel, tile: &Tile, role: Option<MeetingRole>) -> Person
         user_id: tile.user_id.clone(),
         own: false,
         label: role.map(role_label),
+        on_hold: tile.on_hold,
         muted: tile.muted,
         mic_blocked: attendee && !model.attendee_allowed(&tile.mri, Modality::Mic),
         camera_on: tile.has_video,
@@ -81,6 +83,7 @@ fn own_row(model: &CallModel, role: Option<MeetingRole>) -> Option<PersonRow> {
         user_id: None,
         own: true,
         label: role.map(role_label),
+        on_hold: false,
         muted: model.muted,
         mic_blocked: false,
         camera_on: model.camera_on,
@@ -92,6 +95,19 @@ fn own_row(model: &CallModel, role: Option<MeetingRole>) -> Option<PersonRow> {
 
 fn by_name(rows: &mut [PersonRow]) {
     rows.sort_by_cached_key(|row| (!row.own, store::name_sort_key(&row.name)));
+}
+
+/// How many people the People list shows: everyone in the call or being rung,
+/// the user included, without the lobby and bots. Same count as
+/// [`people_sections`], without building the rows.
+pub fn people_count(model: &CallModel) -> usize {
+    let others = model
+        .tiles
+        .iter()
+        .filter(|tile| !tile.mri.starts_with(BOT_PREFIX))
+        .filter(|tile| matches!(tile.state, TileState::Present | TileState::Invited))
+        .count();
+    others + usize::from(model.own_mri.is_some())
 }
 
 pub fn people_sections(model: &CallModel) -> PeopleSections {
@@ -215,6 +231,34 @@ mod tests {
         sections.groups.iter().map(|group| group.title).collect()
     }
 
+    #[test]
+    fn remote_hold_updates_gallery_and_people_without_holding_the_meeting() {
+        let mut guest = entry("guest", "Ana", Some(MeetingRole::Attendee));
+        let mut model = meeting(vec![guest.clone()]);
+        model.apply(CallUpdate::Speakers(vec![guest.mri.clone()]));
+        assert!(model.tile_speaking(&model.tiles[0]));
+        for held in [true, false] {
+            guest.on_hold = held;
+            model.apply(CallUpdate::Roster(vec![guest.clone()]));
+            let tile = model.visible_tiles()[0];
+            assert_eq!(tile.state, TileState::Present);
+            assert_eq!(model.tile_caption(tile), held.then_some("On hold"));
+            assert_eq!(model.tile_speaking(tile), !held);
+            assert_eq!(model.hold, calling::HoldState::Active);
+            let sections = people_sections(&model);
+            assert_eq!(sections.count, 2);
+            assert_eq!(people_count(&model), sections.count);
+            let row = sections
+                .groups
+                .iter()
+                .flat_map(|group| &group.rows)
+                .find(|row| row.mri == guest.mri)
+                .unwrap();
+            assert_eq!(row.on_hold, held);
+            assert!(!row.muted);
+        }
+    }
+
     fn names(group: &PeopleGroup) -> Vec<&str> {
         group.rows.iter().map(|row| row.name.as_str()).collect()
     }
@@ -232,6 +276,7 @@ mod tests {
         assert_eq!(names(&sections.groups[0]), vec!["You"]);
         assert_eq!(names(&sections.groups[1]), vec!["Ana", "bo", "Cy"]);
         assert_eq!(sections.count, 4);
+        assert_eq!(people_count(&model), sections.count);
         let presenter = meeting(vec![entry(
             "8:orgid:p",
             "Pia",
@@ -290,6 +335,7 @@ mod tests {
         assert_eq!(sections.lobby.len(), 1);
         assert_eq!(sections.lobby[0].name, "Wen");
         assert_eq!(sections.count, 3);
+        assert_eq!(people_count(&model), sections.count);
     }
 
     #[test]
@@ -301,6 +347,7 @@ mod tests {
         )]);
         let sections = people_sections(&model);
         assert_eq!(sections.count, 1);
+        assert_eq!(people_count(&model), sections.count);
         assert_eq!(sections.groups[0].title, "Organizers");
         assert_eq!(sections.groups[0].rows[0].label, Some("Organizer"));
     }

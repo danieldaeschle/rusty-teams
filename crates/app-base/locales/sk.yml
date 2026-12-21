@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: reakcia nebola odoslaná"
   personal_delete_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: správa nebola odstránená"
   personal_reply_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: možno odosielať iba obyčajné chatové správy"
+  personal_library_download_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: sťahovanie z knižnice súborov nie je podporované"
+  personal_link_download_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: tento odkaz na súbor nemožno stiahnuť"
 settings:
   search:
     no_results: Nenašli sa žiadne nastavenia
@@ -299,12 +301,19 @@ settings:
   appearance:
     color_scheme: Farebná schéma
     color_scheme_detail: Farby používané v aplikácii Rusty Teams
+    color_scheme_detail_custom: "Farby používané v aplikácii Rusty Teams. Vlastné schémy pridáte ako súbory .toml v %{path}"
     theme: Téma
     theme_detail: Téma používaná v aplikácii Teams
+    theme_detail_locked_light: Táto farebná schéma je vždy svetlá. Vysoký kontrast stále platí
+    theme_detail_locked_dark: Táto farebná schéma je vždy tmavá. Vysoký kontrast stále platí
     theme_follow_os: Prispôsobiť téme operačného systému
     theme_light: Svetlá
     theme_dark: Tmavá
     theme_high_contrast: Vysoký kontrast
+    font: Písmo
+    font_detail: Písmo aplikácie Rusty Teams
+    font_teams: Písmo Teams
+    font_system: Systémové písmo
     language:
       title: Jazyk
       detail: Jazyk aplikácie Rusty Teams a jej ovládacích prvkov
@@ -487,6 +496,7 @@ quit:
   always_ask: Pred ukončením sa vždy opýtať
   hang_up_and_quit: Ukončiť hovor a aplikáciu
 tray:
+  back_to_meeting: Späť na schôdzu
   open: Otvoriť
   quit: Ukončiť
   do_not_disturb: Nerušiť
@@ -639,6 +649,7 @@ calls:
     moving_main: "Presúvame vás späť do hlavnej schôdzky"
     moving_room: "Presúvame vás do miestnosti %{room}"
     service_unreachable: "Nepodarilo sa spojiť so službou hovorov Teams. Skontrolujte pripojenie a skúste to znova."
+    sign_in_needed: "Ak chcete používať hovory a schôdze, Microsoft vyžaduje opätovné prihlásenie."
     captions_no_chat: "Tento hovor nemá chat na titulky a nahrávanie"
     mic_default_fallback: "Vybraný mikrofón sa počas zdieľania zvuku nepodarilo zachytiť, použije sa predvolený mikrofón"
     mic_unavailable_sharing: "Počas zdieľania zvuku sa mikrofón nepodarilo zachytiť, ostatní vás nepočujú"
@@ -693,7 +704,7 @@ calls:
     noise_suppression: Potlačenie šumu
     music_mode: Hudobný režim
     mic_level: Úroveň mikrofónu
-    push_to_talk: Mikrofón je zapnutý – uvoľnením Ctrl+Space ho stíšite
+    push_to_talk: Mikrofón je zapnutý – uvoľnením klávesov %{keys} ho stíšite
     hand_raised: Zdvihnutá ruka
     hand_position: "Ruka %{position}"
     reconnecting: Znova sa pripája...
@@ -772,6 +783,8 @@ calls:
     err_other_outlook_rsvp: "Na kalendáre Outlook iba na čítanie nemožno odpovedať"
     err_cancelled: "Požiadavka bola zrušená."
     partial_create: "Odkaz na schôdzku je pripravený, ale zápis do kalendára zlyhal pre %{calendars}: %{url}"
+    caldav_save_only: "Schôdzka uložená, ale tento kalendár CalDAV nemôže posielať pozvánky: %{url}"
+    invites_unsent: "Schôdzka uložená, ale pozvánky neboli odoslané: %{url}"
     repeat_never: "Neopakuje sa"
     repeat_daily: "Denne"
     repeat_weekdays: "V pracovné dni"
@@ -846,6 +859,7 @@ calls:
     someone: "Niekto"
     is_sharing: "Používateľ %{name} zdieľa obsah"
     is_sharing_whiteboard: "Používateľ %{name} zdieľa tabuľu"
+    is_sharing_document: "Používateľ %{name} zdieľa dokument"
     ringing: "Vyzváňa"
     calling: "Volá sa..."
     left: "Odišiel"
@@ -1182,6 +1196,7 @@ agents:
     command: "Príkaz"
     command_empty: "Príkaz je prázdny"
     command_hint: "Zadanie sa odošle na štandardný vstup, pokiaľ príkaz neobsahuje {prompt}."
+    answer_without_tool_limit: "Pri „Answer this“ môže tento agent bez opýtania použiť všetky vaše nástroje a servery MCP. Správa od niekoho iného sa ho k tomu môže pokúsiť naviesť."
     distro_name: "Názov distribúcie"
     extra_args: "Ďalšie argumenty"
     extra_args_hint: "Pridajú sa za príkaz agenta."
@@ -1287,6 +1302,11 @@ status:
   clear_after: Vymazať stavovú správu po
   show_when_messaged: Zobraziť, keď mi niekto napíše
   clear_message: Vymazať správu
+downloads:
+  title: "Stiahnuté"
+  empty: "Súbory z chatov a kanálov, ktoré stiahnete, sa zobrazia tu."
+  show_in_folder: "Zobraziť v priečinku"
+  failed: "Uloženie zlyhalo: %{reason}"
 status_menu:
   guest_org: "%{name} (hosť)"
   org_sign_in: V tejto organizácii sa vyskytol problém. Prepnite sa do nej a zistite viac.
@@ -1393,6 +1413,8 @@ shortcuts:
     shift: "Shift"
     up: "Hore"
     down: "Dole"
+    left: "Doľava"
+    right: "Doprava"
     enter: "Enter"
     space: "Medzerník"
     page_up: "Page Up"
@@ -1448,6 +1470,10 @@ shortcuts:
     open_saved: "Otvoriť Uložené"
     open_the_lobby_list: "Otvoriť zoznam čakárne"
     open_the_share_menu_or_stop_sharing: "Otvoriť ponuku zdieľania alebo zastaviť zdieľanie"
+    pan_shared_content_up: "Posunúť zdieľaný obsah nahor"
+    pan_shared_content_down: "Posunúť zdieľaný obsah nadol"
+    pan_shared_content_left: "Posunúť zdieľaný obsah doľava"
+    pan_shared_content_right: "Posunúť zdieľaný obsah doprava"
     paragraph: "Odsek"
     paste_as_plain_text: "Vložiť ako obyčajný text"
     pop_out_selected_chat: "Otvoriť vybraný chat v samostatnom okne"
@@ -1518,6 +1544,7 @@ regional:
     "no": Nórsko
     pl: Poľsko
     se: Švédsko
+    tw: Taiwan
     us: Spojené štáty
 text_viewer:
   too_large: "Tento súbor je príliš veľký na zobrazenie náhľadu (viac ako %{size})."
@@ -1632,6 +1659,8 @@ conversation:
     load_post_failed: "Príspevok sa nepodarilo načítať: %{error}"
     load_replies_failed: "Nepodarilo sa načítať všetky odpovede: %{error}"
     message_not_found: "Správu sa nepodarilo nájsť"
+    link_unreadable: "Tento odkaz neotvorí správu v Teamse"
+    link_other_org: "Táto správa je v %{name}. Prepnite na %{name} a otvorte odkaz znova"
     no_access: "Nemáte prístup k tomuto chatu"
     not_connected: "nepripojené"
     posted_without_banner: "Príspevok bol odoslaný, ale Teams neprijal banner."
@@ -1666,6 +1695,9 @@ conversation:
   no_posts: "V tomto kanáli zatiaľ nie sú žiadne príspevky"
 proposal:
   send_and_allow: Odoslať a povoliť na
+  pill_unreact: "odstrániť %{emoji}"
+  pill_delete: "odstrániť túto správu"
+  pill_edit: "zmeniť text na"
   duration_minutes: "%{minutes} min"
   duration_hours: "%{hours} h"
   duration_hours_minutes: "%{hours} h %{minutes} min"
@@ -1689,6 +1721,8 @@ proposal:
   request_changes_placeholder: "Čo má agent %{agent} zmeniť?"
   send_feedback: "Odoslať agentovi %{agent}"
   revision_waiting: "Čaká sa, kým agent %{agent} text prepíše: %{feedback}"
+  revision_unheard: "%{agent} nie je pripojený: %{feedback}"
+  write_myself: "Napísať sám"
 composer:
   emoji_gifs_stickers: "Emoji, GIF-y a nálepky"
   placeholder: Napíšte správu
@@ -1800,7 +1834,10 @@ composer:
     style_heading_2: "Nadpis 2"
     style_heading_3: "Nadpis 3"
   mention:
+    add_someone: "Pridať niekoho do chatu"
     channel: "Kanál"
+    everyone: "Upozorniť všetkých v chate"
+    suggestions: "Návrhy"
     tag: "Značka"
     team: "Tím"
   plus:
@@ -1888,6 +1925,8 @@ composer:
   upload:
     paste_failed: "Nepodarilo sa vložiť %{name}."
   table_edit:
+    select_row: "Vybrať riadok"
+    select_column: "Vybrať stĺpec"
     insert_row_above: "Vložiť riadok nad"
     insert_row_below: "Vložiť riadok pod"
     insert_column_left: "Vložiť stĺpec vľavo"
@@ -1901,6 +1940,16 @@ fun_picker:
   recent: Nedávno použité
   custom: Vlastné
   all_emojis: Všetky emoji
+  category:
+    smileys: Smajlíky a emócie
+    people: Ľudia a telo
+    animals: Zvieratá a príroda
+    food: Jedlo a nápoje
+    travel: Cestovanie a miesta
+    activities: Aktivity
+    objects: Predmety
+    symbols: Symboly
+    flags: Vlajky
   search_emoji: Hľadať emoji
   search_gifs: Hľadať GIF-y
   search_stickers: Hľadať nálepky
@@ -2315,6 +2364,7 @@ attachments:
   limit_one: "V jednej správe možno priložiť najviac %{max} súborov. 1 súbor nebol pridaný."
   loading_image: "Načítava sa obrázok"
   not_shared: "Vaša organizácia nepovoľuje zdieľanie v tomto chate. Ľudia možno budú musieť požiadať o prístup."
+  files_external: "V chatoch s ľuďmi mimo vašej organizácie nie je možné odosielať súbory."
   read_failed: "Nepodarilo sa prečítať %{name}."
   reading: "Číta sa ..."
   sent_as_file: "%{size}, odoslané ako súbor"
@@ -2448,6 +2498,7 @@ message_row:
   send_now: "Odoslať teraz"
 new_chat:
   group_name_placeholder: "Názov skupiny (nepovinné)"
+  invite_email: "Pozvať %{email}"
   name: "Názov"
   new_group: "Nový skupinový chat s vami a ďalšími %{count} ľuďmi"
   no_messages: "Zatiaľ žiadne správy. Pozdravte ostatných."
@@ -2635,6 +2686,9 @@ agent_api:
   could_not_create: "Nepodarilo sa vytvoriť %{subject}: %{reason}"
   proposes_reply: "Agent %{agent} navrhuje odpoveď"
   proposes_reaction: "Agent %{agent} navrhuje reakciu"
+  proposes_edit: "%{agent} navrhuje úpravu"
+  proposes_delete: "%{agent} navrhuje odstrániť správu"
+  proposes_unreact: "%{agent} navrhuje odstrániť reakciu"
   headline_in: "%{title} v chate %{chat}"
   reaction_to: "%{glyph} k správe: %{excerpt}"
   not_in_contacts: "%{name} (nie je vo vašich kontaktoch)"

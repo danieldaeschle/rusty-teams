@@ -30,6 +30,7 @@ pub mod delivery_options;
 pub mod demo;
 pub mod demo_meetings;
 pub mod demo_profiles;
+pub mod download_actions;
 pub mod emoji;
 pub mod external_browser;
 pub mod find_in_chat;
@@ -83,6 +84,8 @@ pub mod translation_actions;
 pub mod typing;
 pub mod urgent_ack;
 mod warm_chats;
+#[cfg(windows)]
+pub mod webview_sign_in;
 
 pub use app_base::{
     APP_NAME, app_name, appearance, autostart, avatar_image, channel_files, crash_log, demo_cards,

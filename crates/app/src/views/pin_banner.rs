@@ -4,6 +4,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use app_ui_kit::layout::ROW_PADDING;
+use app_ui_kit::render::elements::emoji_text;
 
 use super::message_actions::Action;
 use super::widgets::icon;
@@ -139,7 +140,9 @@ pub fn render_pin_banner(data: PinBannerData, actions: PinBannerActions) -> AnyE
                 .truncate()
                 .text_size(px(13.))
                 .text_color(theme::text_soft())
-                .child(preview.unwrap_or_else(|| tr("conversation.pin.fallback"))),
+                .child(emoji_text(
+                    preview.unwrap_or_else(|| tr("conversation.pin.fallback")),
+                )),
         )
         .when(total > 1, |banner| {
             banner

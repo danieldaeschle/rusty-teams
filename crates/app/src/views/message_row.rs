@@ -16,7 +16,7 @@ use super::jumbo_emoji::jumbo_row;
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
 use super::message_appear::{AppearKind, appear};
-use super::profile_card::opens_profile;
+use super::profile_card::{opens_profile, opens_profile_on_avatar};
 use super::reaction_picker::PickHandler;
 use super::reaction_pills::{ReactionControls, reaction_pills};
 use super::reaction_proposal_pill::{ReactionPill, reaction_pill};
@@ -25,13 +25,14 @@ use super::toolbar_placement::{HoverChange, TimelineBounds, placed_toolbar};
 use super::translation_line::{TranslationActions, translation_line};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, run_chip};
+use crate::app_state::AppState;
 use crate::card_state::BotIdentity;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::importance::importance_label;
 use crate::render::{Block, table_preferred_width};
 use crate::rows::{
-    Corners, Delivery, MessageRow, Receipt, ScheduledState, Skeleton, bubble_corners,
+    Corners, Delivery, MessageRow, Receipt, ScheduledState, Series, Skeleton, bubble_corners,
 };
 use crate::sidebar_model::deleted_preview;
 use crate::theme;
@@ -128,7 +129,7 @@ pub struct RowActions {
     pub bot: Option<BotIdentity>,
     pub delivery: DeliveryActions,
     pub reply: RowAction,
-    pub open_context: Option<Rc<dyn Fn(Point<Pixels>, &mut App)>>,
+    pub open_context: Option<OpenMessageContext>,
     pub right_press: RightPress,
     pub context_menu: Option<AnyElement>,
     pub hovered: Option<HoverChange>,
@@ -187,19 +188,18 @@ impl RightPress {
     }
 }
 
+pub type OpenMessageContext = Rc<dyn Fn(Point<Pixels>, &Window, &mut App)>;
+
 pub fn on_right_click<E: InteractiveElement>(
     element: E,
     key: &str,
     press: RightPress,
-    open_context: Option<Rc<dyn Fn(Point<Pixels>, &mut App)>>,
+    open_context: Option<OpenMessageContext>,
     reply: RowAction,
 ) -> E {
-    let (menu, act): (bool, Box<dyn Fn(Point<Pixels>, &mut App)>) = match (open_context, reply) {
-        (Some(open_context), _) => (
-            true,
-            Box::new(move |position, cx| open_context(position, cx)),
-        ),
-        (None, Some(reply)) => (false, Box::new(move |_, cx| reply(cx))),
+    let (menu, act): (bool, OpenMessageContext) = match (open_context, reply) {
+        (Some(open_context), _) => (true, open_context),
+        (None, Some(reply)) => (false, Rc::new(move |_, _, cx| reply(cx))),
         (None, None) => return element,
     };
     // Teams on Windows opens the message menu on the release (the browser's contextmenu event); macOS and Linux
@@ -212,11 +212,11 @@ pub fn on_right_click<E: InteractiveElement>(
         !cfg!(target_os = "macos")
     };
     if !on_release {
-        return element.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+        return element.on_mouse_down(MouseButton::Right, move |event, window, cx| {
             if menu {
                 cx.stop_propagation();
             }
-            act(event.position, cx)
+            act(event.position, window, cx)
         });
     }
     let (pressed, released, released_out) = (press.clone(), press.clone(), press);
@@ -230,17 +230,25 @@ pub fn on_right_click<E: InteractiveElement>(
             }
             pressed.arm(&armed_key);
         })
-        .on_mouse_up(MouseButton::Right, move |event, _, cx| {
+        .on_mouse_up(MouseButton::Right, move |event, window, cx| {
             if released.take().as_deref() == Some(own_key.as_str()) {
                 if menu {
                     cx.stop_propagation();
                 }
-                act(event.position, cx);
+                act(event.position, window, cx);
             }
         })
         .on_mouse_up_out(MouseButton::Right, move |_, _, _| {
             released_out.clear_if(&out_key)
         })
+}
+
+pub fn is_right_aligned(own: bool, compact: bool) -> bool {
+    own && !compact
+}
+
+pub fn row_bubble_corners(own: bool, compact: bool, series: Series) -> Corners {
+    bubble_corners(is_right_aligned(own, compact), series)
 }
 
 pub fn row_spacing(has_previous: bool, compact: bool) -> f32 {
@@ -260,7 +268,7 @@ pub fn bubble_padding_y(compact: bool) -> f32 {
     }
 }
 
-const TOOLBAR_RIGHT_INSET: f32 = 0.;
+pub const TOOLBAR_RIGHT_INSET: f32 = 0.;
 
 fn separator_pill(label: &str, fill: Hsla, text_color: Hsla) -> Div {
     h_flex()
@@ -384,7 +392,8 @@ fn bubble(
     extras: BubbleExtras,
     cx: &App,
 ) -> Stateful<Div> {
-    let corners = bubble_corners(own, row.series);
+    let right_aligned = is_right_aligned(own, extras.compact);
+    let corners = row_bubble_corners(own, extras.compact, row.series);
     let jumbo = row.jumbo.as_deref().filter(|_| {
         !row.deleted && matches!(row.delivery, Delivery::Delivered | Delivery::Sending)
     });
@@ -480,12 +489,10 @@ fn bubble(
     };
     let meta_inline = has_text(row) && padded_blocks.is_some();
     // The trailing room sits at the logical end of the text, which is the visual left of a right-to-left
-    // line, so the time goes to the bottom left there instead of over the first letters. A list keeps
-    // the right: its marker column sits at the left.
-    let meta_left = meta_inline
-        && matches!(row.blocks.last(), Some(Block::Paragraph(inline)) if inline.is_rtl());
+    // line, so the time goes to the bottom left there instead of over the first letters.
+    let meta_left = meta_inline && row.blocks.last().is_some_and(Block::ends_rtl);
     if let Some(jumbo) = jumbo {
-        content = content.child(jumbo_row(&row.key, jumbo, own, directory, cx));
+        content = content.child(jumbo_row(&row.key, jumbo, right_aligned, directory, cx));
     } else if has_text(row) {
         content = content.children(message_body(
             padded_blocks.as_deref().unwrap_or(&row.blocks),
@@ -528,7 +535,7 @@ fn bubble(
             h_flex()
                 .gap(px(8.))
                 .items_end()
-                .when(jumbo.is_some() && own, |line| line.justify_end())
+                .when(jumbo.is_some() && right_aligned, |line| line.justify_end())
                 .child(if jumbo.is_some() {
                     pills
                 } else {
@@ -744,8 +751,9 @@ fn receipt_fade_in(message_key: &str, check: Div) -> AnimationElement<Div> {
     )
 }
 
-pub fn render_skeleton_row(skeleton: &Skeleton, index: usize) -> AnyElement {
-    let corners = bubble_corners(skeleton.own, Default::default());
+pub fn render_skeleton_row(skeleton: &Skeleton, index: usize, compact: bool) -> AnyElement {
+    let right_aligned = is_right_aligned(skeleton.own, compact);
+    let corners = row_bubble_corners(skeleton.own, compact, Default::default());
     let height = 14. + SKELETON_LINE_HEIGHT * f32::from(skeleton.lines);
     let shape = div()
         .w(relative(skeleton.width_ratio))
@@ -761,8 +769,8 @@ pub fn render_skeleton_row(skeleton: &Skeleton, index: usize) -> AnyElement {
         });
     let line = h_flex()
         .w_full()
-        .when(skeleton.own, |line| line.justify_end())
-        .when(!skeleton.own, |line| {
+        .when(right_aligned, |line| line.justify_end())
+        .when(!right_aligned, |line| {
             line.gap(px(AVATAR_GAP)).child(
                 div()
                     .size(px(AVATAR_SIZE))
@@ -776,7 +784,7 @@ pub fn render_skeleton_row(skeleton: &Skeleton, index: usize) -> AnyElement {
         .id(ElementId::Name(format!("row-{index}").into()))
         .w_full()
         .px(px(ROW_PADDING))
-        .pt(px(SERIES_START_GAP))
+        .pt(px(row_spacing(false, compact)))
         .child(pulse("skeleton", line))
         .into_any_element()
 }
@@ -868,20 +876,34 @@ pub(super) fn delivery_note(
     }
 }
 
-fn others_row(
+fn display_author(row: &MessageRow, directory: &Directory) -> String {
+    if row.own
+        && (row.delivery != Delivery::Delivered
+            || row.author.is_empty()
+            || row.author == crate::rows::unknown_author())
+        && let Some(me) = &directory.me
+    {
+        return me.display_name.clone();
+    }
+    row.author.clone()
+}
+
+fn left_row(
     row: &MessageRow,
     index: usize,
-    directory: &Directory,
+    app: &Entity<AppState>,
     bot: Option<&BotIdentity>,
     delivery: DeliveryActions,
     mut extras: BubbleExtras,
     cx: &App,
 ) -> Div {
+    let directory = &app.read(cx).directory;
+    let own = row.own;
     let translation = extras.translation.take();
     let agent_run = extras.agent_run.take();
     let reaction_proposal = extras.reaction_proposal.take();
     let first = !row.series.has_prev;
-    let author = bot.map_or_else(|| row.author.clone(), |bot| bot.name.clone());
+    let author = bot.map_or_else(|| display_author(row, directory), |bot| bot.name.clone());
     let profile_user = row.sender_id.as_deref().filter(|_| bot.is_none());
     let mut column = v_flex()
         .gap(px(if extras.compact { 1. } else { 2. }))
@@ -910,7 +932,7 @@ fn others_row(
             ),
         );
     }
-    column = column.child(bubble(row, index, false, directory, extras, cx));
+    column = column.child(bubble(row, index, own, directory, extras, cx));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
     column = column.children(translation_line(row, index, translation.as_ref()));
@@ -939,8 +961,9 @@ fn others_row(
         .gap(px(AVATAR_GAP))
         .items_start()
         .child(
-            opens_profile(
+            opens_profile_on_avatar(
                 div().id(ElementId::Name(format!("author-avatar-{index}").into())),
+                app,
                 profile_user.filter(|_| first),
             )
             .w(px(AVATAR_SIZE))
@@ -990,9 +1013,10 @@ pub fn render_message_row(
     row: &MessageRow,
     index: usize,
     actions: RowActions,
-    directory: &Directory,
+    app: &Entity<AppState>,
     cx: &App,
 ) -> AnyElement {
+    let directory = &app.read(cx).directory;
     if let Some(call) = &row.call {
         let selecting = actions.select.is_some();
         let card = call_card_row(row, call, index, directory, actions.call);
@@ -1051,7 +1075,7 @@ pub fn render_message_row(
         compact,
         highlighted,
     };
-    let own = row.own;
+    let right_aligned = is_right_aligned(row.own, compact);
     let spacing = px(row_spacing(row.series.has_prev, compact));
     let mut container = v_flex().w_full().px(px(ROW_PADDING));
     if let Some(day) = &row.day_header {
@@ -1060,10 +1084,10 @@ pub fn render_message_row(
     if row.new_marker {
         container = container.child(new_marker());
     }
-    let body = if own {
+    let body = if right_aligned {
         own_row(row, index, directory, delivery, extras, cx)
     } else {
-        others_row(row, index, directory, bot.as_ref(), delivery, extras, cx)
+        left_row(row, index, app, bot.as_ref(), delivery, extras, cx)
     };
     let body = match appear_kind.filter(|_| !cx.reduce_motion()) {
         Some(kind) => appear(body, &row.key, kind).into_any_element(),
@@ -1153,7 +1177,11 @@ mod highlight_tests {
 
 #[cfg(test)]
 mod density_tests {
-    use super::{META_BOTTOM_INSET, bubble_padding_y, row_spacing, runway_width};
+    use super::{
+        META_BOTTOM_INSET, bubble_padding_y, is_right_aligned, row_bubble_corners, row_spacing,
+        runway_width,
+    };
+    use crate::rows::Series;
 
     #[test]
     fn compact_density_tightens_gaps_and_bubble_padding() {
@@ -1168,6 +1196,86 @@ mod density_tests {
         assert_eq!(runway_width(2400., false), 1060.);
         assert_eq!(runway_width(800., false), 800.);
         assert_eq!(runway_width(2400., true), 2400.);
+    }
+
+    #[test]
+    fn compact_density_aligns_own_messages_and_series_corners_left() {
+        assert!(is_right_aligned(true, false));
+        assert!(!is_right_aligned(false, false));
+        assert!(!is_right_aligned(true, true));
+        assert!(!is_right_aligned(false, true));
+
+        let series = Series {
+            has_prev: true,
+            has_next: true,
+        };
+        let comfy_own = row_bubble_corners(true, false, series);
+        assert!(comfy_own.top_right < comfy_own.top_left);
+        assert!(comfy_own.bottom_right < comfy_own.bottom_left);
+
+        let compact_own = row_bubble_corners(true, true, series);
+        let compact_other = row_bubble_corners(false, true, series);
+        assert_eq!(compact_own, compact_other);
+        assert!(compact_own.top_left < compact_own.top_right);
+        assert!(compact_own.bottom_left < compact_own.bottom_right);
+    }
+
+    #[test]
+    fn compact_own_display_author_resolves_unknown_and_pending_to_me() {
+        use super::display_author;
+        use crate::data::{Directory, Person};
+        use crate::rows::{Delivery, MessageRow, Receipt, unknown_author};
+        use chrono::Utc;
+        use store::MessageImportance;
+
+        let mut directory = Directory::default();
+        directory.me = Some(Person {
+            user_id: "me".to_owned(),
+            display_name: "Dana Demo".to_owned(),
+        });
+        let base = MessageRow {
+            key: "k1".to_owned(),
+            conversation_id: "c1".to_owned(),
+            author: unknown_author(),
+            sender_id: Some("me".to_owned()),
+            application_id: None,
+            created_at: Utc::now(),
+            series: Series::default(),
+            time: "09:00".to_owned(),
+            day_header: None,
+            blocks: Vec::new(),
+            jumbo: None,
+            edited: false,
+            deleted: false,
+            reactions: Vec::new(),
+            images: Vec::new(),
+            local_images: Vec::new(),
+            sent_previews: Vec::new(),
+            files: Vec::new(),
+            link_preview: None,
+            meeting_link: None,
+            adaptive_cards: Vec::new(),
+            subject: None,
+            banner: None,
+            importance: MessageImportance::Normal,
+            new_marker: false,
+            reply_root: None,
+            delivery: Delivery::Delivered,
+            own: true,
+            receipt: Receipt::Hidden,
+            receipt_label: None,
+            forwarded: false,
+            translation: None,
+            call: None,
+        };
+        assert_eq!(display_author(&base, &directory), "Dana Demo");
+
+        let sending = MessageRow {
+            author: "You".to_owned(),
+            delivery: Delivery::Sending,
+            ..base
+        };
+        assert_eq!(display_author(&sending, &directory), "Dana Demo");
     }
 }
 

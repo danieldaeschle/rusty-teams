@@ -254,6 +254,24 @@ impl GroupMentionKind {
     }
 }
 
+impl MentionInfo {
+    /// The composer token for this stored mention. `text` is the name as it appears after `@`.
+    pub fn edit_input(&self, text: &str) -> Option<MentionInput> {
+        if let Some(user_id) = self.user_id.as_deref() {
+            return Some(MentionInput::user(user_id, text));
+        }
+        let target = self.target_id.as_deref()?;
+        match self.group_kind {
+            Some(GroupMentionKind::Channel) => Some(MentionInput::channel(target, text)),
+            Some(GroupMentionKind::Chat) => Some(MentionInput::everyone(target, text)),
+            // Team and tag mentions have no chatsvc ids at hand, so a channel edit that
+            // still carries them falls back to Graph PATCH and fails. Leave them as text
+            // until that save path exists.
+            Some(GroupMentionKind::Team) | Some(GroupMentionKind::Tag) | None => None,
+        }
+    }
+}
+
 pub fn attachments(record: &MessageRecord) -> Vec<AttachmentInfo> {
     let mut attachments: Vec<AttachmentInfo> =
         serde_json::from_str(&record.attachments_json).unwrap_or_default();
@@ -651,9 +669,15 @@ impl FileCard {
         if !(matches!(self.kind, FileKind::Image | FileKind::Video) || self.kind.is_document()) {
             return None;
         }
+        let url = crate::call_event::sharepoint_thumbnail_url(&self.open_url).or_else(|| {
+            (self.kind == FileKind::Image)
+                .then(|| chatsvc::personal::personal_file_url(&self.open_url))
+                .flatten()
+                .and_then(|url| chatsvc::personal::personal_image_url(&url))
+        })?;
         Some(ImageRef {
             id: format!("file-preview-{}", self.open_url),
-            url: crate::call_event::sharepoint_thumbnail_url(&self.open_url)?,
+            url,
             width: None,
             height: None,
             alt: Some(self.name.clone()),
@@ -1726,6 +1750,13 @@ mod tests {
             card("clip.mov", "https://example.com/clip.mov").preview(),
             None
         );
+        let ams = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example";
+        let ams_preview = card("shot.png", ams).preview().unwrap();
+        assert_eq!(
+            ams_preview.url,
+            "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example/views/original"
+        );
+        assert_eq!(card("report.pdf", ams).preview(), None);
     }
 
     #[test]
@@ -1985,5 +2016,45 @@ mod tests {
                 MentionInput::user("U2", "Bob"),
             ]
         );
+    }
+
+    #[test]
+    fn edit_input_keeps_channel_and_everyone_mentions() {
+        let channel = MentionInfo {
+            user_id: None,
+            name: "General".into(),
+            id: Some(0),
+            target_id: Some("19:channel".into()),
+            group: true,
+            group_kind: Some(GroupMentionKind::Channel),
+        };
+        assert_eq!(
+            channel.edit_input("General"),
+            Some(MentionInput::channel("19:channel", "General"))
+        );
+        let everyone = MentionInfo {
+            group_kind: Some(GroupMentionKind::Chat),
+            target_id: Some("19:chat".into()),
+            name: "Everyone".into(),
+            ..channel.clone()
+        };
+        assert_eq!(
+            everyone.edit_input("Everyone"),
+            Some(MentionInput::everyone("19:chat", "Everyone"))
+        );
+        let team = MentionInfo {
+            group_kind: Some(GroupMentionKind::Team),
+            target_id: Some("team-1".into()),
+            name: "Squad".into(),
+            ..channel.clone()
+        };
+        assert_eq!(team.edit_input("Squad"), None);
+        let tag = MentionInfo {
+            group_kind: Some(GroupMentionKind::Tag),
+            target_id: Some("tag-1".into()),
+            name: "Design".into(),
+            ..channel
+        };
+        assert_eq!(tag.edit_input("Design"), None);
     }
 }

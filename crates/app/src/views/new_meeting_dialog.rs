@@ -55,7 +55,11 @@ impl MeetingForm {
             InputState::new(window, cx).placeholder(tr("calls.meeting.title_placeholder"))
         });
         let people_state = state.clone();
-        let people = cx.new(|cx| NewChatDraft::new(people_state, window, cx).compact());
+        let people = cx.new(|cx| {
+            NewChatDraft::new(people_state, window, cx)
+                .compact()
+                .invite_by_email()
+        });
         let date = cx.new(|cx| {
             let mut picker = DatePickerState::new(window, cx).date_format(DATE_FORMAT);
             picker.set_date(start_moment.date(), window, cx);
@@ -331,6 +335,8 @@ fn open_meeting_form(
     window: &mut Window,
     cx: &mut App,
 ) {
+    // A card still waiting from Activity must not pop up over the new meeting.
+    state.update(cx, |state, _| state.drop_calendar_event_peek_target());
     let form = cx.new(|cx| MeetingForm::new(state, when, window, cx));
     if !people.is_empty() {
         let draft = form.read(cx).people.clone();

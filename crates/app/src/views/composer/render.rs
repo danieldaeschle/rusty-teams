@@ -1,5 +1,7 @@
 use super::*;
 
+use app_ui_kit::render::elements::emoji_text;
+
 use super::BUTTON_ICON_SCALE;
 use super::COMPOSER_ACTIONS_TAG;
 use super::COMPOSER_BOX_TAG;
@@ -30,7 +32,7 @@ use super::super::shortcuts::{
 use super::super::widgets::{icon, symbol};
 use super::code_language::is_code_header_token;
 use super::rule::{is_rule_token, render_rule_token};
-use super::table::{TableKey, TableLineMenu, is_table_token};
+use super::table::{SelectTableLine, TableKey, TableLineMenu, is_table_token};
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::scheduled_rows::scheduled_label;
@@ -42,7 +44,7 @@ use gpui_kit::component::{
     h_flex,
     input::{
         Backspace, Copy, Cut, Delete, Enter, Escape, IndentInline, MoveDown, MoveEnd, MoveHome,
-        MovePageDown, MovePageUp, MoveRight, MoveUp, OutdentInline, Redo, Textarea, Undo,
+        MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveUp, OutdentInline, Redo, Textarea, Undo,
     },
     popover::Popover,
     tooltip::Tooltip,
@@ -70,6 +72,13 @@ pub(super) fn looks_like_url(text: &str) -> bool {
 impl Composer {
     fn copy_or_cut(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.side_input_focused(window, cx) || self.link_editor.is_some() {
+            return;
+        }
+        if self.copy_table_line(window, cx) {
+            if cut {
+                self.clear_table_line(window, cx);
+            }
+            cx.stop_propagation();
             return;
         }
         let input = if let Some((id, cell)) = self.focused_cell(window, cx) {
@@ -238,7 +247,7 @@ impl Composer {
                                 .truncate()
                                 .text_size(px(12.))
                                 .text_color(theme::text_muted())
-                                .child(edit.excerpt.clone()),
+                                .child(emoji_text(edit.excerpt.clone())),
                         ),
                 )
                 .child(
@@ -290,7 +299,7 @@ impl Composer {
                                 .truncate()
                                 .text_size(px(12.))
                                 .text_color(theme::text_muted())
-                                .child(reply.excerpt.clone()),
+                                .child(emoji_text(reply.excerpt.clone())),
                         ),
                 )
                 .child(
@@ -369,7 +378,7 @@ impl Render for Composer {
                     picker.clone()
                 })
         });
-        let attach = can_attach.then(|| self.render_attach_button(cx));
+        let attach = (can_attach && !self.files_refused(cx)).then(|| self.render_attach_button(cx));
         let markdown_mode = self.app.read(cx).markdown_mode;
         let post_layout = self.post_layout();
         let format_open = (self.format_bar_open() || post_layout) && !markdown_mode;
@@ -405,11 +414,14 @@ impl Render for Composer {
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_format_bar(window, cx)))
         });
         let format_bar = format_open.then(|| self.render_format_bar(window, cx));
+        let table_remove = (!format_open && self.in_table(window, cx))
+            .then(|| self.compact_table_remove_button(cx));
         let actions = h_flex()
             .debug_selector(|| COMPOSER_ACTIONS_TAG.into())
             .flex_none()
             .gap(px(COMPOSER_BUTTON_INSET))
             .children(format_toggle)
+            .children(table_remove)
             .children(fun)
             .children(attach)
             .children(self.render_rewrite_button(cx))
@@ -502,7 +514,12 @@ impl Render for Composer {
                     let selected = context.is_selected();
                     if let Some(table) = tokens_composer
                         .read_with(cx, |this, _| {
-                            this.render_table_token(&token_id, width, selected)
+                            this.render_table_token(
+                                &token_id,
+                                width,
+                                selected,
+                                tokens_composer.clone(),
+                            )
                         })
                         .ok()
                         .flatten()
@@ -650,6 +667,9 @@ impl Render for Composer {
             .on_action(cx.listener(|this, _: &InsertTableColumnRight, window, cx| {
                 this.edit_table(TableEdit::InsertColumnRight, window, cx)
             }))
+            .on_action(cx.listener(|this, action: &SelectTableLine, window, cx| {
+                this.select_table_line(action, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &DeleteTableRow, window, cx| {
                 this.edit_table(TableEdit::DeleteRow, window, cx)
             }))
@@ -775,20 +795,15 @@ impl Render for Composer {
                 } else if this.popup_is_open() {
                     this.move_highlight(1, cx);
                     cx.stop_propagation();
-                } else if this.leave_quote(window, cx) {
+                } else if this.leave_quote(this.selection(cx).start, window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &MoveRight, window, cx| {
-                if this.side_input_focused(window, cx) {
-                    return;
-                }
-                if this.link_editor.is_none()
-                    && !this.cell_has_focus(window, cx)
-                    && this.leave_quote(window, cx)
-                {
-                    cx.stop_propagation();
-                }
+                this.step_out_of_quote(false, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveLeft, window, cx| {
+                this.step_out_of_quote(true, window, cx);
             }))
             .capture_action(cx.listener(|this, action: &Enter, window, cx| {
                 if this.side_input_focused(window, cx) {
@@ -804,7 +819,7 @@ impl Render for Composer {
                 } else if this.schedule.is_some() {
                     this.activate_schedule_row(window, cx);
                     cx.stop_propagation();
-                } else if this.popup_is_open() {
+                } else if this.popup_takes_enter() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
                 } else if !action.secondary && this.break_line(action.shift, window, cx) {
@@ -825,6 +840,9 @@ impl Render for Composer {
                         }),
                         cx,
                     );
+                } else if !action.shift && this.mention_is_pending() {
+                    // It would send the half-typed mention as plain text.
+                    cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
@@ -834,7 +852,7 @@ impl Render for Composer {
                 if this.table_key(TableKey::Next, window, cx) {
                     cx.stop_propagation();
                 } else if this.link_editor.is_some() {
-                } else if this.popup_is_open() {
+                } else if this.popup_takes_enter() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
                 } else if this.indent(false, window, cx) {
@@ -855,9 +873,14 @@ impl Render for Composer {
                 if this.side_input_focused(window, cx) {
                     return;
                 }
+                if this.clear_table_line(window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.link_editor.is_none()
                     && !this.cell_has_focus(window, cx)
                     && (this.undo_conversion(window, cx)
+                        || this.shorten_mention(window, cx)
                         || this.backspace_at_start(window, cx)
                         || this.enter_table_beside(true, window, cx))
                 {
@@ -866,6 +889,10 @@ impl Render for Composer {
             }))
             .capture_action(cx.listener(|this, _: &Delete, window, cx| {
                 if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if this.clear_table_line(window, cx) {
+                    cx.stop_propagation();
                     return;
                 }
                 if this.link_editor.is_none()
@@ -880,6 +907,7 @@ impl Render for Composer {
                 if this.table_picker.take().is_some()
                     || this.table_menu.take().is_some()
                     || this.code_language_menu.take().is_some()
+                    || this.table_selection.take().is_some()
                 {
                     cx.notify();
                     cx.stop_propagation();

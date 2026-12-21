@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
@@ -203,8 +204,18 @@ pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> 
     ))
 }
 
-pub fn revision_bar(agent: &str, original: &str, feedback: &str, dismiss: CardAction) -> Div {
+pub fn revision_bar(
+    agent: &str,
+    original: &str,
+    feedback: &str,
+    take_over: Option<CardAction>,
+    dismiss: CardAction,
+) -> Div {
     let original = original.to_owned();
+    let status_key = match take_over {
+        Some(_) => "proposal.revision_unheard",
+        None => "proposal.revision_waiting",
+    };
     v_flex()
         .flex_none()
         .mx(px(CARD_MARGIN_X))
@@ -227,10 +238,19 @@ pub fn revision_bar(agent: &str, original: &str, feedback: &str, dismiss: CardAc
                         .text_size(px(12.))
                         .text_color(theme::text_muted())
                         .child(tr_with(
-                            "proposal.revision_waiting",
+                            status_key,
                             &[("agent", agent), ("feedback", feedback)],
                         )),
                 )
+                .children(take_over.map(|take_over| {
+                    card_button(
+                        "revision-take-over",
+                        tr("proposal.write_myself"),
+                        theme::surface_raised(),
+                        theme::text(),
+                        take_over,
+                    )
+                }))
                 .child(dismiss_button(dismiss)),
         )
         .child(
@@ -528,7 +548,7 @@ pub fn render(
             .border_color(theme::border_strong())
             .text_size(px(12.))
             .text_color(theme::text_muted())
-            .child(quote)
+            .child(emoji_text(quote))
     });
     let subject = entry.proposal.subject.clone().map(|subject| {
         div()

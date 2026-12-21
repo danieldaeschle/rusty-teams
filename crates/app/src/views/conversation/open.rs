@@ -16,6 +16,7 @@ use crate::rows::{
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
 use crate::sidebar_model::channel_unread;
+use crate::views::shell::{UserActive, UserInputHandle};
 use chrono::{DateTime, Local, Utc};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -165,6 +166,7 @@ impl ConversationView {
                         user_id: person.user_id?,
                         name: person.display_name,
                         mail: None,
+                        aliases: Vec::new(),
                         organization: None,
                     })
                 })
@@ -511,11 +513,18 @@ impl ConversationView {
             }
             Ok(Ok(Some(_))) => self.rebuild(true, cx),
             failure => {
-                if let Ok(Err(error)) = &failure {
-                    self.notice = Some(crate::i18n::tr_with(
-                        "conversation.notice.load_post_failed",
-                        &[("error", &short_error(error))],
-                    ));
+                match &failure {
+                    Ok(Err(error)) => {
+                        self.notice = Some(crate::i18n::tr_with(
+                            "conversation.notice.load_post_failed",
+                            &[("error", &short_error(error))],
+                        ))
+                    }
+                    // The post came back empty, e.g. deleted: say so, as a chat jump does.
+                    Ok(Ok(None)) => {
+                        self.notice = Some(crate::i18n::tr("conversation.notice.message_not_found"))
+                    }
+                    _ => {}
                 }
                 if still_waiting {
                     self.back_to_threads(cx);
@@ -939,6 +948,9 @@ impl ConversationView {
             self.scroller.update(cx, |scroller, cx| {
                 scroller.reset(new_len, cx);
                 if newest_on_top {
+                    // A short feed fits the viewport. Tail mode would re-engage
+                    // on layout and chase the older-page loader down the list.
+                    scroller.stop_following();
                     scroller.scroll_to_item(0, cx);
                     return;
                 }
@@ -971,6 +983,9 @@ impl ConversationView {
                 && !scroller.splice(splice.range, splice.count, cx)
             {
                 scroller.reset(new_len, cx);
+                if newest_on_top {
+                    scroller.stop_following();
+                }
             }
             if keep_top {
                 scroller.scroll_to_item(0, cx);
@@ -1410,7 +1425,20 @@ impl ConversationView {
             }
             Selection::Channel(channel_id) => channel_unread(&state.sidebar, channel_id),
         };
-        let Some(plan) = plan_read(self.window_active, self.covered, unread, trigger) else {
+        // Refuse only when the last sample was idle too, so the next active sample retries the read.
+        let user_active = cx
+            .try_global::<UserInputHandle>()
+            .is_none_or(|input| input.0.active_now())
+            || cx
+                .try_global::<UserActive>()
+                .is_some_and(|active| *active.0.borrow());
+        let Some(plan) = plan_read(
+            self.window_active,
+            self.covered,
+            user_active,
+            unread,
+            trigger,
+        ) else {
             return;
         };
         self.app.update(cx, |state, cx| match &selection {

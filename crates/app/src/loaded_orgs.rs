@@ -66,6 +66,10 @@ impl GuestSetup {
             }
             #[cfg(windows)]
             {
+                state.browser = self
+                    .task_dialog_host
+                    .clone()
+                    .map(crate::webview_sign_in::WebViewSignIn::control);
                 state.task_dialog_host = self.task_dialog_host.clone();
             }
             state
@@ -81,11 +85,16 @@ struct Guest {
     open: Option<OpenOrg>,
 }
 
+/// How often a guest org that removed the account is checked for the end of its call.
+const GONE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
 pub struct LoadedOrgs {
     setup: GuestSetup,
     home: Entity<AppState>,
     guests: Vec<Guest>,
     shown: Entity<AppState>,
+    /// Guest orgs that removed the account while they held a call: they close when it ends.
+    gone_after_call: HashSet<String>,
     _subscription: Subscription,
 }
 
@@ -110,6 +119,7 @@ pub fn install(home: Entity<AppState>, setup: GuestSetup, cx: &mut App) -> Entit
         home: home.clone(),
         guests: Vec::new(),
         shown: home.clone(),
+        gone_after_call: HashSet::new(),
         _subscription: cx.subscribe(&home, LoadedOrgs::on_state_event),
     });
     cx.set_global(LoadedOrgsHandle(orgs.clone()));
@@ -162,6 +172,7 @@ impl LoadedOrgs {
                 open_conversation,
             }) => self.show(org, open_conversation.clone(), cx),
             AppEvent::Org(OrgRequest::Refused(tenant_id)) => self.leave_refused(tenant_id, cx),
+            AppEvent::Org(OrgRequest::Gone(tenant_id)) => self.leave_gone(tenant_id, cx),
             AppEvent::Org(OrgRequest::HangUpElsewhere) => {
                 for other in self.states().into_iter().filter(|other| *other != state) {
                     other.update(cx, |state, cx| {
@@ -192,6 +203,9 @@ impl LoadedOrgs {
         } else {
             self.open_guest(org, cx)
         };
+        // A chat of a guest org that is no longer listed (a notification from before) is not
+        // looked up in the home org.
+        let open_conversation = open_conversation.filter(|_| !org.guest || target != self.home);
         self.show_state(target, open_conversation.map(OpenTarget::Conversation), cx);
     }
 
@@ -203,10 +217,14 @@ impl LoadedOrgs {
     ) {
         if target != self.shown {
             let previous = std::mem::replace(&mut self.shown, target.clone());
-            previous.update(cx, |state, _| state.set_shown(false));
+            previous.update(cx, |state, cx| {
+                state.set_shown(false);
+                cx.notify();
+            });
             target.update(cx, |state, cx| {
                 state.set_shown(true);
                 cx.emit(AppEvent::Status);
+                cx.notify();
             });
             cx.set_global(AppHandle(target.clone()));
             if let Some(center) = crate::views::shell::notification_center(cx) {
@@ -259,6 +277,11 @@ impl LoadedOrgs {
                 open.events.take(),
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 self.setup.browser.clone(),
+                #[cfg(windows)]
+                self.setup
+                    .task_dialog_host
+                    .clone()
+                    .map(crate::webview_sign_in::WebViewSignIn::control),
             ) {
                 events.forward(guest.state.clone(), cx);
             }
@@ -279,6 +302,9 @@ impl LoadedOrgs {
             state.update(cx, |state, _| state.call_elsewhere = elsewhere);
         }
         let target = holder.unwrap_or_else(|| self.home.clone());
+        for state in &states {
+            state.read(cx).sync_call_presence();
+        }
         if let Some(center) = crate::views::shell::notification_center(cx) {
             center.update(cx, |center, cx| center.follow_call(&target, cx));
         }
@@ -290,16 +316,69 @@ impl LoadedOrgs {
         cx.defer(move |cx| crate::mac_terminate::note_calls(&target, cx));
     }
 
+    /// A call, or a call report still waiting for the engine's diagnostics, as on sign-out.
+    fn guest_busy(&self, tenant_id: &str, cx: &App) -> bool {
+        self.guests.iter().any(|guest| {
+            let state = guest.state.read(cx);
+            guest.org.id == tenant_id
+                && (state.in_call() || state.call_reports_awaiting_diagnostics())
+        })
+    }
+
     /// Microsoft refused the guest org's sign-in: back to the home org, and the guest org stops.
     fn leave_refused(&mut self, tenant_id: &str, cx: &mut Context<Self>) {
+        // A guest that removed the account closes on its own once its call report is done.
+        if self.gone_after_call.contains(tenant_id) || !self.close_guest(tenant_id, cx) {
+            return;
+        }
+        self.home
+            .update(cx, |state, cx| state.announce_refused_org(tenant_id, cx));
+        self.share_account_orgs(cx);
+    }
+
+    /// The guest org removed the account: close it if it is loaded, then drop it everywhere. A
+    /// guest in a call stays until the call and its report are done.
+    fn leave_gone(&mut self, tenant_id: &str, cx: &mut Context<Self>) {
+        if self.guest_busy(tenant_id, cx) {
+            if self.gone_after_call.insert(tenant_id.to_owned()) {
+                let tenant_id = tenant_id.to_owned();
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor().timer(GONE_POLL).await;
+                        let Ok(busy) = this.update(cx, |orgs, cx| orgs.guest_busy(&tenant_id, cx))
+                        else {
+                            return;
+                        };
+                        if !busy {
+                            let _ = this.update(cx, |orgs, cx| orgs.leave_gone(&tenant_id, cx));
+                            return;
+                        }
+                    }
+                })
+                .detach();
+            }
+            return;
+        }
+        self.gone_after_call.remove(tenant_id);
+        self.close_guest(tenant_id, cx);
+        self.home
+            .update(cx, |state, cx| state.drop_gone_org(tenant_id, cx));
+        self.share_account_orgs(cx);
+    }
+
+    /// Stops a loaded guest org and shows the home org if it was shown. False when not loaded.
+    fn close_guest(&mut self, tenant_id: &str, cx: &mut Context<Self>) -> bool {
         let Some(index) = self
             .guests
             .iter()
             .position(|guest| guest.org.id == tenant_id)
         else {
-            return;
+            return false;
         };
         let guest = self.guests.remove(index);
+        guest
+            .state
+            .update(cx, |state, _| state.clear_call_presence());
         if guest.state == self.shown {
             self.show_state(self.home.clone(), None, cx);
         }
@@ -313,9 +392,8 @@ impl LoadedOrgs {
                 state.org_unread.remove(tenant_id);
             });
         }
-        self.home
-            .update(cx, |state, cx| state.announce_refused_org(tenant_id, cx));
-        self.share_account_orgs(cx);
+        self.follow_call(cx);
+        true
     }
 
     /// The org list, the sign-in marks and the watched orgs' new chats reach the home org only.
@@ -332,8 +410,13 @@ impl LoadedOrgs {
             home.org_unread.clone(),
         );
         for guest in &self.guests {
+            // A guest kept open for its call keeps its own org, so it still knows who it is.
+            let mut list = list.clone();
+            if !list.iter().any(|org| org.id == guest.org.id) {
+                list.push(guest.org.clone());
+            }
             guest.state.update(cx, |state, cx| {
-                state.take_org_list(list.clone());
+                state.take_org_list(list);
                 state.org_sign_in = sign_in.clone();
                 for (org_id, chats) in &unread {
                     if !loaded.contains(org_id) {
@@ -372,6 +455,7 @@ pub struct MainRoot {
     shells: Vec<(Entity<AppState>, Entity<AppShell>)>,
     shown: Entity<AppShell>,
     _subscription: Subscription,
+    _focus_lost: Subscription,
 }
 
 impl MainRoot {
@@ -389,6 +473,7 @@ impl MainRoot {
             shells: vec![(state, shell.clone())],
             shown: shell,
             _subscription: cx.subscribe_in(&orgs, window, Self::on_orgs_event),
+            _focus_lost: cx.on_focus_lost(window, Self::refocus_shown_shell),
         };
         root.claim_close(window, cx);
         root
@@ -439,6 +524,13 @@ impl MainRoot {
             }
             LoadedOrgsEvent::Closed(state) => self.shells.retain(|(known, _)| known != state),
         }
+    }
+
+    /// A focused element can vanish, like a call button when the call ends; shortcuts then
+    /// still need the shell.
+    fn refocus_shown_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown
+            .update(cx, |shell, cx| shell.restore_focus(window, cx));
     }
 
     /// The platform keeps one close handler per window, the last one set: every new shell sets its
@@ -539,6 +631,161 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(orgs.read(cx).states().len(), 2);
             assert!(!home.read(cx).org_needs_sign_in(&guest));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_open_guest_org_that_removed_the_account_closes_and_leaves_the_list(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let guest = org("00000000-0000-4000-8000-00000000fab1", "Fabrikam", true);
+        let home = cx.update(|cx| {
+            cx.new(|_| {
+                let mut state = AppState::new(Arc::new(Store::open_in_memory().unwrap()), mode);
+                state.orgs.list = vec![org("home", "Contoso", false), guest.clone()];
+                state
+            })
+        });
+        let setup = GuestSetup {
+            account: Account::named("loaded-orgs-test").unwrap(),
+            mode,
+            database: Some("copy.sqlite3".into()),
+            start_org: Some(guest.clone()),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            browser: None,
+            #[cfg(windows)]
+            task_dialog_host: None,
+        };
+        let orgs = cx.update(|cx| install(home.clone(), setup, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let shown = orgs.read(cx).shown().clone();
+            assert_eq!(shown.read(cx).org(), Some(&guest));
+            // A call holds the org open until it ends, whatever the backend says next.
+            let (handle, _control) = calling::call_channel();
+            let call = crate::call::ActiveCall::new(
+                1,
+                crate::call::CallModel::meeting("Standup", false),
+                handle.commands,
+                None,
+                handle.video,
+            );
+            shown.update(cx, |state, cx| {
+                state.call = Some(call);
+                state.apply(crate::backend::BackendEvent::OrgGone(guest.id.clone()), cx)
+            });
+            // The watch of the home org may report it too: the home list drops it at once.
+            home.update(cx, |state, cx| {
+                state.apply(crate::backend::BackendEvent::OrgGone(guest.id.clone()), cx)
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(orgs.read(cx).states().len(), 2);
+            assert_eq!(home.read(cx).orgs.list, [org("home", "Contoso", false)]);
+            let shown = orgs.read(cx).shown().clone();
+            assert_eq!(shown.read(cx).org(), Some(&guest));
+            shown.update(cx, |state, cx| {
+                state.call = None;
+                cx.emit(crate::app_state::AppEvent::Call);
+            });
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(*orgs.read(cx).shown(), home);
+            assert_eq!(orgs.read(cx).states(), vec![home.clone()]);
+            assert_eq!(home.read(cx).orgs.list, [org("home", "Contoso", false)]);
+            assert!(!home.read(cx).org_needs_sign_in(&guest));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn refused_guest_waits_for_held_call_and_removal_withdraws_presence(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let guest = org("00000000-0000-4000-8000-00000000fab2", "Fabrikam", true);
+        let (home_presence, home_rx) = state::call::actions::CallPresenceHandle::new();
+        let (guest_presence, guest_rx) = state::call::actions::CallPresenceHandle::new();
+        let home = cx.update(|cx| {
+            cx.new(|_| {
+                let mut state = AppState::new(Arc::new(Store::open_in_memory().unwrap()), mode);
+                state.orgs.list = vec![org("home", "Contoso", false), guest.clone()];
+                state.set_call_presence(home_presence);
+                state
+            })
+        });
+        let setup = GuestSetup {
+            account: Account::named("loaded-orgs-presence-test").unwrap(),
+            mode,
+            database: None,
+            start_org: Some(guest.clone()),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            browser: None,
+            #[cfg(windows)]
+            task_dialog_host: None,
+        };
+        let orgs = cx.update(|cx| install(home.clone(), setup, cx));
+        cx.run_until_parked();
+
+        let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (upd_tx, _upd_rx) = tokio::sync::mpsc::unbounded_channel();
+        cx.update(|cx| {
+            let guest_state = orgs.read(cx).states()[1].clone();
+            guest_state.update(cx, |state, cx| {
+                state.set_call_presence(guest_presence);
+                let mut model =
+                    crate::call::CallModel::people("Bea", &[("8:orgid:bea".into(), "Bea".into())]);
+                model.apply(calling::CallUpdate::State(calling::CallState::Connected {
+                    since: std::time::Instant::now(),
+                }));
+                model.apply(calling::CallUpdate::Hold(calling::HoldState::Local));
+                state.held_call = Some(crate::call::ActiveCall::new(
+                    1,
+                    model,
+                    cmd_tx,
+                    None,
+                    calling::VideoHub::new(upd_tx),
+                ));
+                state.sync_call_presence();
+                assert_eq!(*guest_rx.borrow(), chatsvc::EndpointPresence::InACall);
+                assert_eq!(*home_rx.borrow(), chatsvc::EndpointPresence::Available);
+
+                // Refusal while only a held call remains must wait for the held call to finish.
+                state.apply(
+                    crate::backend::BackendEvent::GuestOrgRefused(guest.id.clone()),
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(orgs.read(cx).states().len(), 2);
+            assert_eq!(*guest_rx.borrow(), chatsvc::EndpointPresence::InACall);
+            assert_eq!(*home_rx.borrow(), chatsvc::EndpointPresence::Available);
+
+            // Removing the guest withdraws its presence back to Available without affecting home.
+            let guest_state = orgs.read(cx).states()[1].clone();
+            guest_state.update(cx, |_, cx| {
+                cx.emit(crate::app_state::AppEvent::Org(
+                    crate::org_actions::OrgRequest::Refused(guest.id.clone()),
+                ));
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(orgs.read(cx).states(), vec![home.clone()]);
+            assert_eq!(*guest_rx.borrow(), chatsvc::EndpointPresence::Available);
+            assert_eq!(*home_rx.borrow(), chatsvc::EndpointPresence::Available);
         });
     }
 }

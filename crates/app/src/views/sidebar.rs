@@ -22,6 +22,7 @@ use super::channel_admin_dialogs::{confirm_delete_channel, open_edit_channel_dia
 use super::chat_menu::{ChatMenuTarget, MenuContext, chat_menu};
 use super::create_channel_dialog::open_create_channel_dialog;
 use super::last_views::LastViews;
+use super::profile_card::previews_profile;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::section_dialog::{SectionNameTarget, open_section_name_dialog};
 use super::widgets::{count_badge, icon, menu_icon, page_header, symbol, unread_marker};
@@ -46,10 +47,11 @@ use crate::sidebar_model::{
     team_name_style, visible_channel_ids, wants_older_chats,
 };
 use crate::theme;
-use app_ui_kit::render::elements::emoji_label;
+use app_ui_kit::render::elements::{emoji_label, emoji_text};
 use gpui_kit::component::input::InputState;
 
 pub(crate) mod channel_filter_bar;
+mod chat_drop;
 pub(crate) mod chat_filter_bar;
 
 pub const SIDEBAR_SCROLL_DIVIDER: &str = "shell/islands/sidebar/divider-scroll";
@@ -406,6 +408,7 @@ pub struct SidebarView {
     filter_input: Option<Entity<InputState>>,
     filter_subscription: Option<Subscription>,
     last_views: LastViews,
+    chat_drop: Option<chat_drop::ChatDropSpot>,
     _activity_observation: Subscription,
     _subscription: Subscription,
     _agent_observation: Option<Subscription>,
@@ -443,7 +446,7 @@ fn local_preview_row(preview: &LocalPreview, color: Hsla) -> Div {
                     .text_color(theme::accent_text())
                     .child(tr("sidebar.draft_prefix")),
             )
-            .child(div().truncate().child(text.clone())),
+            .child(div().truncate().child(emoji_text(text.clone()))),
         LocalPreview::NotSent => row.child(
             div()
                 .flex_none()
@@ -473,6 +476,7 @@ impl SidebarView {
             if matches!(
                 event,
                 AppEvent::Sidebar
+                    | AppEvent::LiveMeeting
                     | AppEvent::CallHistory
                     | AppEvent::Selection
                     | AppEvent::Directory
@@ -534,6 +538,7 @@ impl SidebarView {
             filter_input: None,
             filter_subscription: None,
             last_views: LastViews::default(),
+            chat_drop: None,
             _activity_observation: activity_observation,
             _subscription: subscription,
             _agent_observation: agent_observation,
@@ -885,6 +890,10 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let drop_target = drop_target(section);
+        let live = section.collapsed
+            && section.items.iter().any(|item| {
+                item.team_id.is_some() && self.state.read(cx).running_meeting(&item.id).is_some()
+            });
         let toggle_id = section.id.clone();
         let menu_state = self.state.clone();
         h_flex()
@@ -939,6 +948,7 @@ impl SidebarView {
             .when(section.collapsed && section.unread_chats > 0, |header| {
                 header.child(count_badge(section.unread_chats, false))
             })
+            .when(live, |header| header.child(live_camera()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let id = toggle_id.clone();
                 this.state
@@ -1103,6 +1113,7 @@ impl SidebarView {
         proposal_agent: Option<&'static str>,
         directory: &Directory,
         menu: &MenuContext,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let ring = if selected {
             theme::surface_raised()
@@ -1119,6 +1130,25 @@ impl SidebarView {
         let avatar = match presence {
             Some(kind) => with_presence(avatar, kind, avatar_size, ring).into_any_element(),
             None => avatar,
+        };
+        let profile_user = match &item.avatar {
+            AvatarSpec::Single(face) if !item.is_group && item.team_id.is_none() => {
+                face.user_id.as_deref()
+            }
+            _ => None,
+        };
+        let avatar = if let Some(user_id) = profile_user {
+            previews_profile(
+                div()
+                    .id(format!("chat-profile-avatar-{}", item.id))
+                    .flex_none(),
+                &self.state,
+                user_id,
+            )
+            .child(avatar)
+            .into_any_element()
+        } else {
+            avatar
         };
         let name_style = chat_name_style(unread, selected);
         let name = div()
@@ -1209,7 +1239,7 @@ impl SidebarView {
                         .text_size(px(12.5))
                         .when(italic, |preview| preview.italic())
                         .text_color(preview_color)
-                        .child(div().truncate().child(text))
+                        .child(div().truncate().child(emoji_text(text)))
                 }),
             };
             v_flex()
@@ -1236,10 +1266,7 @@ impl SidebarView {
             title: item.title.clone(),
         };
         let menu_context = menu.clone();
-        let reorder_folder = item
-            .folder_id
-            .clone()
-            .filter(|folder_id| !is_pending_folder(folder_id));
+        let reorder_folder = chat_drop::reorder_folder(item);
         let target = ChatMenuTarget {
             id: item.id.clone(),
             title: item.title.clone(),
@@ -1288,17 +1315,12 @@ impl SidebarView {
                 cx.new(|_| DragGhost { title })
             })
             .when_some(reorder_folder, |row, folder_id| {
-                let (drop_state, target_id) = (self.state.clone(), item.id.clone());
-                row.drag_over::<DraggedChat>(|style, _, _, _| style.bg(theme::drop_background()))
-                    .on_drop(move |dragged: &DraggedChat, _, cx| {
-                        drop_state.update(cx, |state, cx| {
-                            state.drop_chat_on(&dragged.id, &target_id, &folder_id, cx)
-                        });
-                    })
+                Self::with_chat_drop_zone(row, &item.id, folder_id, cx)
             })
             .child(avatar)
             .child(lines)
             .child(more_button)
+            .children(self.chat_drop_line(&item.id, cx))
             .on_hover(move |hovered, _, cx| {
                 if *hovered {
                     warm_state.update(cx, |state, _| state.warm_chat(&warm_chat_id));
@@ -1422,11 +1444,13 @@ impl SidebarView {
                                 entry,
                                 channel,
                                 is_selected,
+                                state.running_meeting(&channel.id).is_some(),
                                 photo,
                                 row_height,
                                 compact,
                             ))
                         });
+                    let row = row.map(|row| self.with_channel_drop_zone(row, item, cx));
                     list = list
                         .child(row.unwrap_or_else(|| div().h(px(row_height)).into_any_element()));
                 } else if on_screen {
@@ -1442,6 +1466,7 @@ impl SidebarView {
                         proposal_agents.get(&item.id).copied(),
                         directory,
                         &menu,
+                        cx,
                     ));
                 } else {
                     skipped_height += row_height;
@@ -1511,13 +1536,17 @@ impl SidebarView {
         }
         list = with_spacer(list, &mut skipped_height);
         self.request_lazy_data(faces, presence_users, cx);
-        let scroll_area = div()
-            .id("chats-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scrollbar()
-            .track_scroll(&self.chats_scroll)
-            .child(list);
+        let scroll_area =
+            div()
+                .id("chats-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .track_scroll(&self.chats_scroll)
+                .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
+                    this.forget_chat_drop_on_scroll(cx)
+                }))
+                .child(list);
         with_top_edge(scroll_area, &self.chats_scroll, SIDEBAR_SCROLL_DIVIDER).into_any_element()
     }
 
@@ -1545,6 +1574,7 @@ impl SidebarView {
         entry: &SidebarTeam,
         channel: &ChannelRecord,
         selected: bool,
+        live: bool,
         team_photo: Option<&AvatarState>,
         height: f32,
         compact: bool,
@@ -1632,6 +1662,7 @@ impl SidebarView {
                         )
                     }),
             )
+            .when(live, |row| row.child(live_camera()))
             .on_click(move |_, _, cx| {
                 let selection = selection.clone();
                 state.update(cx, |state, cx| state.select(selection, cx));
@@ -1649,7 +1680,7 @@ impl SidebarView {
             .into_any_element()
     }
 
-    fn plain_header(&self, label: impl Into<SharedString>) -> impl IntoElement {
+    fn plain_header(&self, label: impl Into<SharedString>, live: bool) -> impl IntoElement {
         div()
             .h(px(SECTION_HEIGHT))
             .mt(px(SECTION_GAP))
@@ -1659,7 +1690,8 @@ impl SidebarView {
             .text_size(px(12.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_soft())
-            .child(label.into())
+            .child(div().flex_1().min_w_0().truncate().child(label.into()))
+            .when(live, |row| row.child(live_camera()))
     }
 
     fn team_block(
@@ -1676,6 +1708,11 @@ impl SidebarView {
             self.channel_filter.is_active() || team_expanded(&team_id, &self.collapsed_teams);
         let name_style = team_name_style(entry, expanded);
         let badge = team_badge(entry, expanded);
+        let live = !expanded
+            && entry
+                .channels
+                .iter()
+                .any(|channel| self.state.read(cx).running_meeting(&channel.id).is_some());
         let toggle_id = team_id.clone();
         let (team_menu_state, team_menu_id) = (self.state.clone(), team_id.clone());
         let team_menu_flags = TeamMenuState {
@@ -1726,6 +1763,7 @@ impl SidebarView {
                         )),
                 )
                 .children(badge.map(mention_badge))
+                .when(live, |row| row.child(live_camera()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.collapsed_teams.remove(&toggle_id) {
                         this.collapsed_teams.insert(toggle_id.clone());
@@ -1754,6 +1792,7 @@ impl SidebarView {
                 CHANNEL_ROW_HEIGHT,
                 self.team_channel_row(
                     channel,
+                    self.state.read(cx).running_meeting(&channel.id).is_some(),
                     is_selected(channel),
                     channel_name_style(
                         channel_shows_unread(entry, channel),
@@ -1773,6 +1812,7 @@ impl SidebarView {
                 CHANNEL_ROW_HEIGHT,
                 self.team_channel_row(
                     channel,
+                    self.state.read(cx).running_meeting(&channel.id).is_some(),
                     false,
                     channel_name_style(channel_shows_unread(entry, channel), false, false),
                     entry.channel_notifications(&channel.id),
@@ -1865,6 +1905,7 @@ impl SidebarView {
     fn team_channel_row(
         &self,
         channel: &ChannelRecord,
+        live: bool,
         is_selected: bool,
         name_style: NameStyle,
         notifications: ChannelNotifications,
@@ -1926,6 +1967,7 @@ impl SidebarView {
                     .child(channel_activity(channel)),
             )
             .children(badge.map(mention_badge))
+            .when(live, |row| row.child(live_camera()))
             .on_click(move |_, _, cx| {
                 let selection = selection.clone();
                 state.update(cx, |state, cx| state.select(selection, cx));
@@ -2009,7 +2051,7 @@ impl SidebarView {
         if !pinned.is_empty() {
             band.place(
                 SECTION_GAP + SECTION_HEIGHT,
-                self.plain_header(tr("sidebar.pinned")),
+                self.plain_header(tr("sidebar.pinned"), false),
             );
             for (entry, channel) in pinned {
                 let is_selected = selected == Some(Selection::Channel(channel.id.clone()));
@@ -2020,6 +2062,7 @@ impl SidebarView {
                         entry,
                         channel,
                         is_selected,
+                        self.state.read(cx).running_meeting(&channel.id).is_some(),
                         team_photos.get(&entry.team.id),
                         PINNED_CHANNEL_HEIGHT,
                         false,
@@ -2029,7 +2072,14 @@ impl SidebarView {
         }
         band.place(
             SECTION_GAP + SECTION_HEIGHT,
-            self.plain_header(tr("sidebar.teams")),
+            self.plain_header(
+                tr("settings.notifications.teams_channels"),
+                sidebar
+                    .teams
+                    .iter()
+                    .flat_map(|team| &team.channels)
+                    .any(|channel| self.state.read(cx).running_meeting(&channel.id).is_some()),
+            ),
         );
         let hidden_teams: Vec<&SidebarTeam> =
             sidebar.teams.iter().filter(|entry| entry.hidden).collect();
@@ -2122,6 +2172,10 @@ fn mention_badge(badge: MentionBadge) -> AnyElement {
             icon(IconName::Users, MENTION_ICON_SIZE, theme::accent_text()).into_any_element()
         }
     }
+}
+
+fn live_camera() -> impl IntoElement {
+    symbol("meeting_live", 15., theme::accent_text())
 }
 
 fn notification_badge(level: ChannelNotificationLevel) -> Option<impl IntoElement> {
@@ -2446,6 +2500,7 @@ impl ChannelWindow {
 
 impl Render for SidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.forget_ended_chat_drop(cx);
         let window_height = f32::from(window.viewport_size().height);
         let body = match self.tab {
             SidebarTab::Activity => self.activity_panel.clone().into_any_element(),
