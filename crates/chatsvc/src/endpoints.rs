@@ -291,6 +291,19 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     endpoints
 }
 
+/// authsvc of the tenant, only when discovery found its Teams front. A default would be the
+/// commercial cloud, also for a tenant in a goverment cloud
+pub async fn discovered_authz_url(session: &Session) -> Option<String> {
+    let endpoints = resolve(session).await;
+    let tenant = session.tenant().map(str::to_owned);
+    let found = ENDPOINTS
+        .lock()
+        .await
+        .get(&tenant)
+        .is_some_and(|known| known.fields.registrar.is_some());
+    found.then(|| endpoints.authz_url())
+}
+
 /// Sets the presence route of this tenant, used when the proxy refuses and presence goes to
 /// its host direct. merge_over keeps it pinned, so a later rediscovery dont bring the proxy back
 pub async fn pin_presence(session: &Session, presence: PresenceEndpoint) {

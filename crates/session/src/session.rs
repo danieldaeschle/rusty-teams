@@ -440,6 +440,14 @@ impl Session {
         Ok(results)
     }
 
+    /// Drops the token held in Rust for `scope`, the next request asks the page for a new one.
+    /// Without native requests nothing is held, the page has always its actual token
+    pub fn forget_token(&self, scope: &Scope) {
+        if let Some(native) = &self.native {
+            native.forget(scope);
+        }
+    }
+
     /// Lets the next request for every scope wait for a token again, e.g. right after sign-in.
     pub fn end_token_cooldowns(&self) {
         self.no_token_until.lock().unwrap().clear();

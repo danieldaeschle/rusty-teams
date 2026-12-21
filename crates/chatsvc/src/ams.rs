@@ -441,14 +441,24 @@ impl Ams {
         {
             return Ok(token.clone());
         }
-        let authz = crate::endpoints::resolve(&self.session).await.authz_url();
+        // only on a cloud discovery found: a guess would send a bearer of a goverment cloud to
+        // the commercial host
+        let authz = crate::endpoints::discovered_authz_url(&self.session)
+            .await
+            .ok_or_else(|| {
+                Error::UnexpectedAnswer("ams: cloud of the tenant unknown, no skype token".into())
+            })?;
+        let scope = Scope::new(SPACES, AUTHZ_SCOPE);
         // a forget can come from a other org (a guest that needs a sign-in), so one more try
         // with the actual login before the upload fails
         for _ in 0..2 {
             let started = SKYPE_GENERATION.load(Ordering::SeqCst);
+            // a held bearer can be still of the login before the forget, the page gives the actual
+            // one. Once per skype token, so not often
+            self.session.forget_token(&scope);
             let answer = self
                 .session
-                .request(Method::Post, &authz, &Scope::new(SPACES, AUTHZ_SCOPE), None)
+                .request(Method::Post, &authz, &scope, None)
                 .await?;
             let (token, lifetime) = skype_token_of(&answer.body)?;
             let now = Instant::now();
