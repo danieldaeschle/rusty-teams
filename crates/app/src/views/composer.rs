@@ -1516,8 +1516,8 @@ impl Composer {
         if self.editing.is_some() {
             self.abandon_edit(cx);
         }
-        let dropped = self.tray.clear();
-        self.discard_uploaded(dropped, cx);
+        // Replace leftover pictures; file chips stay so a running upload is not dropped.
+        self.tray.discard_images_except(&[]);
         let draft = Draft::from_markdown(text);
         self.mention_inputs.clear();
         let content =

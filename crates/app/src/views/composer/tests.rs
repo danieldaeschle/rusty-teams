@@ -1050,6 +1050,27 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_later_proposal_drops_pictures_from_the_previous_draft(cx: &mut TestAppContext) {
+        use crate::views::proposal_card::{sample_entry, sample_png};
+
+        let mut typist = typist(cx);
+        load(
+            &mut typist,
+            &sample_entry("first", &[], &[sample_png(3, 0)]),
+        );
+        assert_eq!(typist.outgoing().images.len(), 1);
+        load(&mut typist, &sample_entry("second", &[], &[]));
+        assert_eq!(typist.value(), "second");
+        assert!(typist.outgoing().images.is_empty());
+        assert_eq!(
+            typist
+                .cx
+                .update(|cx| typist.composer.read(cx).tray.items().len()),
+            0
+        );
+    }
+
+    #[gpui_kit::test]
     fn proposal_images_join_the_tray_and_big_ones_become_uploads_in_a_channel(
         cx: &mut TestAppContext,
     ) {
