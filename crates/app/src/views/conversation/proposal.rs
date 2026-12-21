@@ -345,6 +345,15 @@ impl ConversationView {
             if self.reply_target(message_id, cx).is_none() {
                 return false;
             }
+            // `begin_reply` still cancels an edit and restores the previous draft. Leave
+            // edit mode first so a reply takeover does not mix that draft back in.
+            if !self.in_feed() {
+                self.composer.update(cx, |composer, cx| {
+                    if composer.is_editing() {
+                        composer.abandon_edit(cx);
+                    }
+                });
+            }
             self.begin_reply(message_id, window, cx);
         } else if self.in_feed() {
             self.open_new_post(window, cx);
@@ -355,16 +364,15 @@ impl ConversationView {
             _ => self.composer.clone(),
         };
         composer.update(cx, |composer, cx| {
-            if composer.is_editing() {
-                composer.cancel_edit(window, cx);
-            }
             if reply_to.is_none() {
                 composer.set_reply(None, cx);
             }
             let loaded = composer.load_proposal(text, mentions, pictures, window, cx);
-            composer.save_draft_now(cx);
+            if !loaded || !composer.save_draft_now(cx) {
+                return false;
+            }
             composer.focus(window, cx);
-            loaded
+            true
         })
     }
 

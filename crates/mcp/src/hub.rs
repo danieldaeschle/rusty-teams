@@ -1035,6 +1035,15 @@ impl AgentHub {
         visible
     }
 
+    /// Drops unseen outcomes without marking a waiting revision delivered. Used when a
+    /// resumed app session already received the feedback in its prompt.
+    pub fn forget_unseen_outcomes(&self, proposal_ids: &[&str], writers: &[String]) {
+        let mut state = self.lock();
+        if state.outcomes.forget_seen(proposal_ids, writers) {
+            self.save_outcomes(&state);
+        }
+    }
+
     /// Outcomes the agent already read as events need not reach it again.
     pub fn forget_outcomes(&self, proposal_ids: &[&str], writers: &[String]) {
         let mut state = self.lock();

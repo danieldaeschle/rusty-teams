@@ -921,13 +921,17 @@ impl AgentRuns {
             self.mark_launching(run_id);
             let endpoint = mcp_bridge::endpoint(cx);
             self.spawn_chat(run_id, profile, prompt, endpoint, cx);
+            self.forget_resumed_revision_outcomes(run_id, cx);
             self.persist(cx);
             return;
         }
         let planned = self.launch_plan(&run, &prompt, cx);
         self.mark_launching(run_id);
         match planned {
-            Ok((plan, format)) => self.spawn(run_id, plan, format, cx),
+            Ok((plan, format)) => {
+                self.spawn(run_id, plan, format, cx);
+                self.forget_resumed_revision_outcomes(run_id, cx);
+            }
             Err(message) => self.finish(
                 run_id,
                 Some(RunOutcome {
@@ -986,6 +990,24 @@ impl AgentRuns {
                 run.push_step(tr("agent_run.starting"));
             }
         }
+    }
+
+    /// The resumed prompt already carries the revision feedback. Drop the matching
+    /// unseen outcomes only after the process actually started, so a failed launch
+    /// can still deliver them on the next tool call.
+    fn forget_resumed_revision_outcomes(&self, run_id: u64, cx: &App) {
+        let Some(run) = self.get(run_id) else {
+            return;
+        };
+        let Some(revisions) = self.resuming_revisions.get(&run_id) else {
+            return;
+        };
+        let proposal_ids: Vec<&str> = revisions
+            .iter()
+            .map(|revision| revision.proposal_id.as_str())
+            .collect();
+        let writers = vec![format!("session:{}", run.session_id)];
+        crate::agent_api::forget_unseen_outcomes(&proposal_ids, &writers, cx);
     }
 
     fn spawn_chat(

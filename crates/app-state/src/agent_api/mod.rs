@@ -560,6 +560,14 @@ pub fn mark_revision_delivered(conversation_id: &str, proposal_id: &str, cx: &Ap
     }
 }
 
+pub fn forget_unseen_outcomes(proposal_ids: &[&str], writers: &[String], cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx)
+            .hub
+            .forget_unseen_outcomes(proposal_ids, writers);
+    }
+}
+
 pub fn dismiss_revision(conversation_id: &str, cx: &mut App) {
     if let Some(api) = handle(cx) {
         api.update(cx, |api, cx| {
