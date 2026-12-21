@@ -353,6 +353,9 @@ fn is_running_app(app: App, url: &str) -> bool {
 }
 
 fn park(shared: &Shared, app: App) {
+    if shared.login_prompted.get() {
+        return;
+    }
     let url = current_url(shared, app);
     if let Some(webview) = webview_of(shared, app)
         && is_running_app(app, &url)
@@ -467,7 +470,7 @@ fn on_source_changed(shared: &Shared, app: App, url: String) {
     unsafe {
         if login {
             SetTimer(Some(window), LOGIN_TIMER, LOGIN_SHOW_DELAY_MS, None);
-        } else if on_app {
+        } else if on_app && !shared.login_prompted.get() {
             let _ = KillTimer(Some(window), LOGIN_TIMER);
             let _ = ShowWindow(window, SW_HIDE);
         }
@@ -508,7 +511,10 @@ fn drain(shared: &Rc<Shared>) {
                 }
             }
             UiRequest::ShowLogin { force } => show_login(shared, force),
-            UiRequest::LoginSettled => shared.login_prompted.set(false),
+            UiRequest::LoginSettled => {
+                shared.login_prompted.set(false);
+                hide_login_windows(shared);
+            }
             UiRequest::OpenDialog { id, spec, events } => {
                 wake_views(shared, None);
                 host_dialog::open(shared, id, spec, events)
@@ -669,6 +675,14 @@ fn prompt_login(shared: &Shared, app: App) {
     }
 }
 
+fn hide_login_windows(shared: &Shared) {
+    for &window in shared.windows.values() {
+        unsafe {
+            let _ = ShowWindow(window, SW_HIDE);
+        }
+    }
+}
+
 fn show(shared: &Shared, app: App) {
     let window = shared.windows[&app];
     unsafe {
@@ -719,7 +733,7 @@ fn maybe_sleep(shared: &Rc<Shared>) {
             .iter()
             .zip(&urls)
             .all(|(app, url)| app.is_park_url(url)),
-        login_pending: urls.iter().any(|url| is_login_url(url)),
+        login_pending: shared.login_prompted.get() || urls.iter().any(|url| is_login_url(url)),
         held: apps.iter().any(|&app| shared.park_gate.borrow().held(app)),
         in_flight: apps
             .iter()

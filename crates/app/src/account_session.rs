@@ -381,7 +381,15 @@ impl SessionEvents {
                         BackendEvent::Connection(
                             crate::backend::ConnectionState::LoginRequired,
                         ) => {
-                            browser.open_login_window(false);
+                            let refused = state.read_with(cx, |state, _| {
+                                matches!(
+                                    state.connection,
+                                    crate::backend::ConnectionState::UnsupportedAccount
+                                )
+                            });
+                            if !refused {
+                                browser.open_login_window(false);
+                            }
                         }
                         BackendEvent::Connection(crate::backend::ConnectionState::Online) => {
                             browser.login_settled();
