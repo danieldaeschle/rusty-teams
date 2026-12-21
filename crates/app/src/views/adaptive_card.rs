@@ -1,4 +1,4 @@
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::views::image_memory::{bounded, cached_image};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -228,7 +228,7 @@ pub fn card_view(
                 div()
                     .text_size(px(NOTE_TEXT_SIZE))
                     .text_color(theme::text_muted())
-                    .child(format!("Via {source}")),
+                    .child(tr_with("card.via_app", &[("app", source.as_str())])),
             )
         })
         .child(aligned_body(&card.items, &id, &context, &card.layout, true))
@@ -752,7 +752,7 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
                     .child(
                         div()
                             .text_color(theme::text_muted())
-                            .child("Image unavailable"),
+                            .child(tr("card.image_unavailable")),
                     )
                     .into_any_element();
             }

@@ -41,7 +41,7 @@ impl AppState {
             apps.iter()
                 .find(|app| app.app_id.eq_ignore_ascii_case(id))
                 .map(|app| app.name.clone())
-                .unwrap_or_else(|| "Unknown app".to_owned()),
+                .unwrap_or_else(|| app_base::ui_locale::tr("card.unknown_app")),
         )
     }
 
