@@ -78,19 +78,17 @@ fn command_for(invocation: &Invocation) -> Command {
     command
 }
 
+/// The CLI runs with the user's tool folders on `PATH`: a Mac app has none of them, and a
+/// `node` script such as `claude` needs `node` found as well.
 fn prepend_user_bin(command: &mut Command) {
-    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
-        return;
-    };
-    let bin = PathBuf::from(home).join(".local").join("bin");
-    if !bin.is_dir() {
+    let dirs: Vec<PathBuf> = crate::catalog::user_path_dirs()
+        .into_iter()
+        .filter(|dir| dir.is_dir())
+        .collect();
+    if dirs.is_empty() {
         return;
     }
-    let mut paths = vec![bin];
-    if let Some(path) = std::env::var_os("PATH") {
-        paths.extend(std::env::split_paths(&path));
-    }
-    if let Ok(joined) = std::env::join_paths(paths) {
+    if let Ok(joined) = std::env::join_paths(dirs) {
         command.env("PATH", joined);
     }
 }

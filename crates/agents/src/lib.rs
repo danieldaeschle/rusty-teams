@@ -13,7 +13,9 @@ mod settings;
 mod template;
 
 pub use action::{ANSWER_WORKING_DIR, AgentAction, BUILD_WORKING_DIR};
-pub use catalog::{CliHit, already_installed, resolve_program, scan_clis};
+pub use catalog::{
+    CliHit, already_installed, resolve_program, scan_clis, user_path_dirs, warm_user_path,
+};
 pub use chat::{ChatMessage, ChatReply, ToolCall, ToolSpec, complete_text, list_models, next_turn};
 pub use context::{MessageContext, ThreadMessage, build_prompt, build_session_prompt};
 pub use desktop_sessions::{DesktopSession, desktop_sessions};

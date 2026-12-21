@@ -312,6 +312,8 @@ fn main() {
         call_reports,
     );
     let user_input = user_activity::UserInput::new();
+    // Reads the login shell's PATH now, so Settings > Agents finds the user's CLIs at once.
+    ::agents::warm_user_path();
     #[cfg(windows)]
     session.start(
         &arguments,

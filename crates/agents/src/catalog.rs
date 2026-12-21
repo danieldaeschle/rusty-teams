@@ -92,15 +92,106 @@ fn with_program(mut profile: AgentProfile, program: &str) -> AgentProfile {
 }
 
 fn candidate_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(path) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path));
+    user_path_dirs()
+}
+
+/// Where the user's tools live: the app's `PATH`, then what the user's login shell puts on
+/// `PATH`, then the usual install folders. A Mac app opened from Finder or the Dock gets only
+/// `/usr/bin:/bin:/usr/sbin:/sbin`, so a CLI installed with nvm, Homebrew or `~/.local/bin`
+/// (and the `node` it needs) would otherwise be missing from the app although it works in the
+/// terminal.
+pub fn user_path_dirs() -> Vec<PathBuf> {
+    static DIRS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+    DIRS.get_or_init(|| {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        let mut push = |directory: PathBuf| {
+            if !directory.as_os_str().is_empty() && !dirs.contains(&directory) {
+                dirs.push(directory);
+            }
+        };
+        if let Some(path) = std::env::var_os("PATH") {
+            std::env::split_paths(&path).for_each(&mut push);
+        }
+        #[cfg(unix)]
+        login_shell_path().into_iter().for_each(&mut push);
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            let home = PathBuf::from(home);
+            for relative in [
+                ".local/bin",
+                ".claude/local",
+                ".npm-global/bin",
+                ".bun/bin",
+                ".cargo/bin",
+                ".volta/bin",
+            ] {
+                push(home.join(relative));
+            }
+        }
+        #[cfg(target_os = "macos")]
+        for fixed in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            push(PathBuf::from(fixed));
+        }
+        dirs
+    })
+    .clone()
+}
+
+/// Starts reading the login shell's `PATH` in the background, so the first CLI scan does not
+/// wait for the shell to start.
+pub fn warm_user_path() {
+    let _ = std::thread::Builder::new()
+        .name("user-path".into())
+        .spawn(|| {
+            user_path_dirs();
+        });
+}
+
+/// `PATH` as an interactive login shell sees it (`~/.zprofile`, `~/.zshrc`, nvm and so on).
+/// Gives up after a few seconds, so a slow shell never blocks the app.
+#[cfg(unix)]
+fn login_shell_path() -> Vec<PathBuf> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    const MARK: &str = "__RUSTY_TEAMS_PATH__";
+    let shell = std::env::var_os("SHELL")
+        .filter(|shell| Path::new(shell).is_file())
+        .unwrap_or_else(|| "/bin/zsh".into());
+    let Ok(mut child) = Command::new(shell)
+        .args(["-ilc", &format!("printf '{MARK}%s{MARK}' \"$PATH\"")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return Vec::new();
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        return Vec::new();
+    };
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stdout.read_to_string(&mut text);
+        text
+    });
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) if started.elapsed() > Duration::from_secs(5) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+        }
     }
-    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-        let home = PathBuf::from(home);
-        dirs.push(home.join(".local").join("bin"));
-    }
-    dirs
+    let text = reader.join().unwrap_or_default();
+    text.split(MARK)
+        .nth(1)
+        .map(|path| std::env::split_paths(path).collect())
+        .unwrap_or_default()
 }
 
 fn find_binary(names: &[&str], cursor: bool) -> Option<PathBuf> {
