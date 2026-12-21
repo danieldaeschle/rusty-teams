@@ -161,7 +161,7 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(decision.add, ["priority: P1"])
 
     def test_model_bug_type_runs_the_environment_check(self):
-        raw = {"number": 1, "title": "Calls drop when the camera starts", "body": "It drops.", "labels": [], "type": None}
+        raw = {"number": 1, "title": "Calls drop when the camera starts", "body": "It drops.", "labels": [], "type": None, "state": "open"}
         github = fake_github(raw)
         rules = triage.decide(raw["title"], raw["body"], [], False, known=KNOWN)
         self.assertEqual(rules.missing, [])
@@ -176,7 +176,7 @@ class MergeTests(unittest.TestCase):
         self.assertIn("kept the priority", triage.p0_comment("someone/repo", False))
 
     def test_labels_a_maintainer_set_while_the_model_ran_win(self):
-        raw = {"number": 1, "title": "Something", "body": "text", "labels": [], "type": None}
+        raw = {"number": 1, "title": "Something", "body": "text", "labels": [], "type": None, "state": "open"}
         fresh = dict(raw, labels=[{"name": "priority: P3"}, {"name": "area: chat"}], type={"name": "Feature"})
         github = fake_github(fresh)
         with mock.patch.object(ai_triage, "suggest", return_value=Suggestion("m", "Bug", ["area: calls"], "P1")):
@@ -189,6 +189,14 @@ class MergeTests(unittest.TestCase):
         decision = triage.Decision()
         triage.merge_suggestion(decision, Suggestion("m", "Bug", missing=["steps"]), [], None, KNOWN, maintainer=True)
         self.assertEqual((decision.missing, decision.add), ([], []))
+
+    def test_issue_closed_while_the_model_ran_gets_nothing_from_it(self):
+        raw = {"number": 1, "title": "Something", "body": "text", "labels": [], "type": None, "state": "open"}
+        github = fake_github(dict(raw, state="closed"))
+        with mock.patch.object(ai_triage, "suggest", return_value=Suggestion("m", "Bug", ["area: calls"], "P1")):
+            suggestion, decision, _ = triage.with_suggestion(github, raw, [], triage.Decision())
+        self.assertIsNone(suggestion)
+        self.assertEqual(decision, triage.Decision())
 
     def test_no_public_request_on_a_possible_p0(self):
         decision = triage.Decision()

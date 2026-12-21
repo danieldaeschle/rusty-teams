@@ -449,6 +449,8 @@ def with_suggestion(github: "GitHub", raw: dict, comments: list[dict], decision:
     # The model takes up to minutes: decide again on what a maintainer may have set meanwhile.
     fresh = github.request("GET", f"/issues/{raw['number']}")
     labels = [label["name"] for label in fresh.get("labels", [])]
+    if fresh.get("state") != "open":
+        return None, decision, labels
     current_type = (fresh.get("type") or {}).get("name")
     maintainer = raw.get("author_association") in MAINTAINER_ASSOCIATIONS
     asked = any(is_request(comment) for comment in comments)
@@ -466,7 +468,7 @@ def with_suggestion(github: "GitHub", raw: dict, comments: list[dict], decision:
         )
 
     decision = rules(current_type)
-    if suggestion.issue_type and not current_type and not decision.issue_type:
+    if suggestion.issue_type and not current_type and not decision.issue_type and LABEL_NEEDS_INFO not in labels:
         # The rules could not tell the type, so they skipped the environment check of a bug: run them again with it.
         decision = rules(suggestion.issue_type)
     return suggestion, merge_suggestion(decision, suggestion, labels, current_type, known, maintainer), labels
