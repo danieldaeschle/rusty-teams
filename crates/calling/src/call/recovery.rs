@@ -419,6 +419,44 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_answer_is_applied_and_retried_once_until_a_complete_one() {
+        let answer = |participants: Value| Refresh {
+            snapshot: Some(json!({
+                "participantCounts": {"totalParticipants": 3},
+                "participants": participants,
+            })),
+            failed: false,
+            roster_only: false,
+        };
+        let mut recovery = Recovery::default();
+        recovery.reconnect(true);
+        recovery.due = None;
+        let mut events = Vec::new();
+        let partial = answer(json!({"me": {"state": "active"}}));
+        let snapshot = partial.snapshot.clone();
+        assert_eq!(
+            recovery.finish(partial, |event| events.push(event)),
+            snapshot
+        );
+        assert_eq!(events, ["no roster snapshot, retrying conversation once"]);
+        assert!(recovery.roster_due.is_some());
+
+        events.clear();
+        let complete = answer(json!({
+            "me": {"state": "active"},
+            "a": {"state": "active"},
+            "b": {"state": "active"},
+        }));
+        assert!(
+            recovery
+                .finish(complete, |event| events.push(event))
+                .is_some()
+        );
+        assert_eq!(events, ["received roster snapshot"]);
+        assert!(recovery.roster_due.is_none());
+    }
+
+    #[test]
     fn empty_refresh_retries_once_only_for_a_reconnecting_meeting() {
         let empty = || Refresh {
             snapshot: None,
