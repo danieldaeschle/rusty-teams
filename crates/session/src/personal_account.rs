@@ -41,10 +41,12 @@ pub const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
     if (entry.tokenType && entry.tokenType !== 'Bearer') continue;
     if (typeof entry.secret !== 'string' || !entry.secret) continue;
     if (Number(entry.expiresOn) * 1000 <= now) continue;
-    if (/auth\.fl\.teams\.microsoft\.com/i.test(entry.target || '')) ready = true;
+    if (/auth\.fl\.teams\.microsoft\.com/i.test(entry.target || '')) {
+      if (!activeHome || entry.homeAccountId === activeHome) ready = true;
+    }
   }
   const active = activeHome && accounts.find((entry) => entry.home === activeHome);
-  if (activeHome && !active) return {ready, account: null};
+  if (activeHome && !active) return {ready: false, account: null};
   return {ready, account: active ? active.name : (accounts.length ? accounts[0].name : null)};
 })()"#;
 
@@ -248,5 +250,6 @@ mod tests {
         assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("expiresOn"));
         assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("username"));
         assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("active-account-filters"));
+        assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("homeAccountId"));
     }
 }

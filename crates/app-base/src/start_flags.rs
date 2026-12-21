@@ -32,7 +32,7 @@ const ONE_SHOT: [&str; 5] = [
 /// Flags the startup parser consumes together with the next argument as their value. Kept
 /// out of the context-switch filter so an option-looking value (`--personal`, `--endpoint`)
 /// stays a value instead of being mistaken for a flag.
-const RETAINED_WITH_VALUE: [&str; 3] = [store::account::ACCOUNT_FLAG, "--database", "--demo-sync"];
+const RETAINED_WITH_VALUE: [&str; 2] = [store::account::ACCOUNT_FLAG, "--demo-sync"];
 
 /// `current` without its one-shot flags.
 pub fn restart_arguments(current: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
@@ -77,6 +77,12 @@ pub fn context_switch_arguments(
             continue;
         }
         if argument == "--personal" {
+            continue;
+        }
+        // Work and Personal keep separate caches. A custom Work database must not follow the
+        // automatic Personal successor, or Teams Free would write into the Work file.
+        if argument == "--database" {
+            current.next();
             continue;
         }
         if argument == "--endpoint" {
@@ -168,21 +174,13 @@ mod tests {
                 "--account",
                 "work",
                 "--read-only",
-                "--database",
-                "/tmp/cache.sqlite3",
                 "--endpoint",
                 "http://127.0.0.1:9222",
             ])
         );
         assert_eq!(
             context_switch_arguments(current, false),
-            arguments(&[
-                "--account",
-                "work",
-                "--read-only",
-                "--database",
-                "/tmp/cache.sqlite3",
-            ])
+            arguments(&["--account", "work", "--read-only",])
         );
     }
 
@@ -199,15 +197,10 @@ mod tests {
         ]);
         assert_eq!(
             context_switch_arguments(current, true),
-            arguments(&[
-                "--read-only",
-                "--database",
-                "--endpoint",
-                "--demo-sync",
-                "--personal",
-            ])
+            arguments(&["--read-only", "--demo-sync", "--personal",])
         );
-        // Dropping --endpoint at the switch still leaves a --database named like it intact.
+        // Dropping --database at the switch still consumes its value, even when that value
+        // looks like --endpoint.
         assert_eq!(
             context_switch_arguments(
                 arguments(&[
@@ -218,7 +211,7 @@ mod tests {
                 ]),
                 false
             ),
-            arguments(&["--database", "--endpoint"])
+            arguments(&[])
         );
     }
 

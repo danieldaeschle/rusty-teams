@@ -2296,6 +2296,15 @@ impl AppState {
                 if self.relaunching {
                     return;
                 }
+                // Custom `--database` runs share the account-context file but skip the
+                // per-account instance claim. An automatic successor would then read another
+                // run's handoff, so leave the stop banner up instead of writing that file.
+                if self.database.is_some() {
+                    app_base::diagnostics::record(
+                        "connection: personal account handoff skipped for a custom database",
+                    );
+                    return;
+                }
                 // A handoff without an account could activate a different personal profile;
                 // leave the account stop up for the user instead of relaunching blindly.
                 let Some(account) = account else {
@@ -2421,9 +2430,9 @@ impl AppState {
 
     /// Stops the managed browser, then re-execs this binary. The next process reads whatever
     /// [`app_base::account_context::AccountContext`] is on disk now (already updated by the
-    /// caller before this runs). Normal process flags (`--database`, `--read-only`, and
-    /// `--endpoint` on an automatic switch) are kept; `--personal` is not, because it would
-    /// override the persisted context.
+    /// caller before this runs). Normal process flags (`--read-only`, and `--endpoint` on an
+    /// automatic switch) are kept; `--personal` and `--database` are not, because `--personal`
+    /// would override the persisted context and a Work database must not follow Teams Free.
     fn relaunch_process(
         &mut self,
         cx: &mut Context<Self>,

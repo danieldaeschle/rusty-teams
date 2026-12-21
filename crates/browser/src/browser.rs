@@ -829,12 +829,21 @@ impl Browser {
 
     /// The account name the personal tab's page cache reports, when any.
     pub async fn personal_account(&self) -> Option<String> {
-        let tabs = self.tabs().await.ok()?;
-        let tab = targets::app_tab(&tabs, App::Personal)?;
+        self.personal_sign_in_report().await.account
+    }
+
+    /// Ready flag and account name from the unparked Teams Free tab, if any.
+    pub async fn personal_sign_in_report(&self) -> PersonalSignIn {
+        let Ok(tabs) = self.tabs().await else {
+            return PersonalSignIn::default();
+        };
+        let Some(tab) = targets::app_tab(&tabs, App::Personal) else {
+            return PersonalSignIn::default();
+        };
         if tab.parked {
-            return None;
+            return PersonalSignIn::default();
         }
-        self.personal_sign_in(tab).await.account
+        self.personal_sign_in(tab).await
     }
 
     /// Closes the page tabs of `app` in this browser, including parked ones. Used to clear

@@ -239,19 +239,24 @@ fn core_error_state(error: &teams_core::Error, renewal: &RenewalWait) -> Connect
 /// follow it into the personal path as before.
 async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
     let account = &refusal.account;
-    if refusal.handled.set(()).is_ok() {
+    if refusal.handled.get().is_none() {
         match consumer_refusal(app_base::account_context::os_sso_refused(account)) {
             ConsumerRefusal::FollowPersonal => {
-                follow_personal_account(refusal, events).await;
+                if follow_personal_account(refusal, events).await {
+                    let _ = refusal.handled.set(());
+                }
             }
             ConsumerRefusal::RetryWithoutOsSso
                 if app_base::account_context::mark_os_sso_refused(account) =>
             {
+                let _ = refusal.handled.set(());
                 let _ = events.send(BackendEvent::RetryWithoutOsSso);
             }
             // No marker on disk: a retry would repeat on every start, so follow the account.
             ConsumerRefusal::RetryWithoutOsSso => {
-                follow_personal_account(refusal, events).await;
+                if follow_personal_account(refusal, events).await {
+                    let _ = refusal.handled.set(());
+                }
             }
         }
     }
@@ -260,7 +265,7 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
 
 /// Switches only when the signed-in personal account can be named; an unnamed destination
 /// could be another account in an existing Teams Free profile, so leave the stop banner up.
-async fn follow_personal_account(refusal: &RefusalOnce, events: &EventSender) {
+async fn follow_personal_account(refusal: &RefusalOnce, events: &EventSender) -> bool {
     let account = tokio::time::timeout(PERSONAL_ACCOUNT_WAIT, refusal.transport.personal_account())
         .await
         .ok()
@@ -270,10 +275,14 @@ async fn follow_personal_account(refusal: &RefusalOnce, events: &EventSender) {
             let _ = events.send(BackendEvent::SwitchToPersonal {
                 account: Some(account),
             });
+            true
         }
-        None => app_base::diagnostics::record(
-            "connection: personal account refusal without an account name; staying on sign-in",
-        ),
+        None => {
+            app_base::diagnostics::record(
+                "connection: personal account refusal without an account name; staying on sign-in",
+            );
+            false
+        }
     }
 }
 
@@ -2038,7 +2047,7 @@ mod tests {
             transport: Arc::new(AccountTransport(None)),
             handled: Arc::default(),
         };
-        follow_personal_account(&refusal, &events).await;
+        assert!(!follow_personal_account(&refusal, &events).await);
         assert!(receiver.try_recv().is_err());
 
         let refusal = RefusalOnce {
@@ -2046,7 +2055,7 @@ mod tests {
             transport: Arc::new(AccountTransport(Some("ada@example.test"))),
             handled: Arc::default(),
         };
-        follow_personal_account(&refusal, &events).await;
+        assert!(follow_personal_account(&refusal, &events).await);
         match receiver.try_recv() {
             Ok(BackendEvent::SwitchToPersonal { account }) => {
                 assert_eq!(account.as_deref(), Some("ada@example.test"));

@@ -918,10 +918,7 @@ async fn personal_profile_check(
     else {
         return session::PersonalAccountCheck::Match;
     };
-    let sign_in = browser::PersonalSignIn {
-        ready: true,
-        account: browser.personal_account().await,
-    };
+    let sign_in = browser.personal_sign_in_report().await;
     session::check_personal_account(Some(expected), &sign_in)
 }
 
