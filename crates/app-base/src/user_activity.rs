@@ -37,6 +37,18 @@ impl UserInput {
             millis => Some(self.origin + Duration::from_millis(millis)),
         }
     }
+
+    pub fn active_now(&self) -> bool {
+        let now = Instant::now();
+        // Without a system idle time, input in the app's other windows goes unseen: never idle.
+        system_idle().is_none_or(|idle| {
+            is_active(
+                latest_input(self.last_input(), Some(idle), now),
+                now,
+                IDLE_AFTER,
+            )
+        })
+    }
 }
 
 pub fn input_probe(input: Arc<UserInput>) -> impl IntoElement {

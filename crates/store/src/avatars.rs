@@ -46,10 +46,16 @@ impl Store {
         user_ids: &[String],
         cutoff: DateTime<Utc>,
     ) -> Result<Vec<String>> {
+        if user_ids.is_empty() {
+            return Ok(Vec::new());
+        }
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(
             "SELECT value FROM json_each(?1)
-             WHERE value NOT IN (SELECT user_id FROM avatars WHERE fetched_at >= ?2)",
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM avatars
+                 WHERE avatars.user_id = json_each.value AND avatars.fetched_at >= ?2
+             )",
         )?;
         let rows = statement.query_map(params![json_ids(user_ids), to_millis(cutoff)], |row| {
             row.get::<_, String>(0)

@@ -8,8 +8,8 @@ use teams_core::{NOTES_CHAT_ID, TIME_PLACEHOLDER};
 use super::{Composer, ComposerEvent};
 use crate::i18n::tr;
 use crate::schedule_time::{
-    DayChoice, Preset, PresetKind, ScheduleError, custom_time, day_choices, default_custom_time,
-    format_time, parse_time, presets, step_time, validate,
+    CustomDates, Preset, PresetKind, ScheduleError, custom_time, format_time, parse_time, presets,
+    step_time, validate,
 };
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::widgets::symbol;
@@ -28,7 +28,7 @@ pub(super) enum Stage {
 }
 
 pub(super) struct CustomForm {
-    day_index: usize,
+    dates: CustomDates,
     time_field: Entity<InputState>,
     _edits: Subscription,
 }
@@ -191,7 +191,8 @@ impl Composer {
     }
 
     fn expand_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let time = format_time(default_custom_time(Local::now()));
+        let (dates, time) = CustomDates::new(Local::now());
+        let time = format_time(time);
         let time_field = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(TIME_PLACEHOLDER)
@@ -208,7 +209,7 @@ impl Composer {
         });
         if let Some(popover) = self.schedule.as_mut() {
             popover.custom = Some(CustomForm {
-                day_index: 0,
+                dates,
                 time_field,
                 _edits: edits,
             });
@@ -237,12 +238,8 @@ impl Composer {
             .and_then(|popover| popover.custom.as_ref())
             .ok_or_else(|| tr(BAD_TIME))?;
         let now = Local::now();
-        let day = day_choices(now.date_naive())
-            .get(custom.day_index)
-            .map(|choice| choice.date)
+        let at = custom_time(custom.dates.selected, &custom.time_field.read(cx).value())
             .ok_or_else(|| tr(BAD_TIME))?;
-        let at =
-            custom_time(day, &custom.time_field.read(cx).value()).ok_or_else(|| tr(BAD_TIME))?;
         validate(at, now).map_err(ScheduleError::message)?;
         Ok(at)
     }
@@ -397,9 +394,10 @@ impl Composer {
 
     fn render_custom_form(&self, custom: &CustomForm, cx: &mut Context<Self>) -> Div {
         let choice = self.custom_choice(cx);
-        let days: Vec<DayChoice> = day_choices(Local::now().date_naive());
+        let days = custom.dates.days();
         let chips = days.into_iter().enumerate().map(|(index, day)| {
-            let selected = index == custom.day_index;
+            let selected = day.date == custom.dates.selected;
+            let date = day.date;
             div()
                 .id(ElementId::Name(format!("schedule-day-{index}").into()))
                 .h(px(26.))
@@ -424,7 +422,7 @@ impl Composer {
                         .as_mut()
                         .and_then(|popover| popover.custom.as_mut())
                     {
-                        form.day_index = index;
+                        form.dates.selected = date;
                     }
                     cx.notify();
                 }))

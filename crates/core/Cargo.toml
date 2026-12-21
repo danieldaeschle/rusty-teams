@@ -7,6 +7,7 @@ publish.workspace = true
 
 [lib]
 name = "teams_core"
+doctest = false
 
 [dependencies]
 chatsvc.workspace = true

@@ -38,6 +38,8 @@ pub struct AgentPolicy {
     pub calendar: bool,
     pub transcripts: bool,
     pub meetings: bool,
+    /// Conversations with a running write window: readable and writable while it lasts.
+    pub granted: BTreeSet<String>,
 }
 
 impl Default for AgentPolicy {
@@ -52,6 +54,7 @@ impl Default for AgentPolicy {
             calendar: false,
             transcripts: false,
             meetings: false,
+            granted: BTreeSet::new(),
         }
     }
 }
@@ -65,11 +68,13 @@ impl AgentPolicy {
     }
 
     pub fn can_read(&self, kind: ConversationKind, conversation_id: &str) -> bool {
-        self.enabled && self.access(kind).allows(conversation_id)
+        self.enabled
+            && (self.access(kind).allows(conversation_id) || self.granted.contains(conversation_id))
     }
 
     pub fn can_write(&self, kind: ConversationKind, conversation_id: &str) -> bool {
-        self.can_read(kind, conversation_id) && self.write
+        self.can_read(kind, conversation_id)
+            && (self.write || self.granted.contains(conversation_id))
     }
 
     pub fn can_organize_meetings(&self) -> bool {
@@ -78,7 +83,9 @@ impl AgentPolicy {
 
     pub fn can_read_any_kind(&self, conversation_id: &str) -> bool {
         self.enabled
-            && (self.chats.allows(conversation_id) || self.channels.allows(conversation_id))
+            && (self.chats.allows(conversation_id)
+                || self.channels.allows(conversation_id)
+                || self.granted.contains(conversation_id))
     }
 
     pub fn readable_ids<'a>(
@@ -110,6 +117,18 @@ mod tests {
             write,
             ..AgentPolicy::default()
         }
+    }
+
+    #[test]
+    fn a_write_window_opens_one_conversation_for_reading_and_writing() {
+        let mut policy = policy(Access::None, Access::None, false);
+        policy.granted.insert("c1".to_owned());
+        assert!(policy.can_read(ConversationKind::Chat, "c1"));
+        assert!(policy.can_write(ConversationKind::Channel, "c1"));
+        assert!(policy.can_read_any_kind("c1"));
+        assert!(!policy.can_read(ConversationKind::Chat, "c2"));
+        policy.enabled = false;
+        assert!(!policy.can_write(ConversationKind::Chat, "c1"));
     }
 
     #[test]

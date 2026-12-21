@@ -113,6 +113,9 @@ impl Store {
         &self,
         chat_ids: &[String],
     ) -> Result<HashMap<String, Option<DateTime<Utc>>>> {
+        if chat_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(
             "SELECT id, last_message_at FROM chats WHERE id IN (SELECT value FROM json_each(?1))",
@@ -131,6 +134,9 @@ impl Store {
     }
 
     pub fn remove_chats(&self, chat_ids: &[String]) -> Result<usize> {
+        if chat_ids.is_empty() {
+            return Ok(0);
+        }
         let connection = self.lock()?;
         Ok(connection.execute(
             "DELETE FROM chats WHERE id IN (SELECT value FROM json_each(?1))",
@@ -152,19 +158,6 @@ impl Store {
             "UPDATE chats SET unread = 0, last_read_at = ?2 WHERE id = ?1",
             params![chat_id, to_millis(read_at)],
         )?;
-        Ok(())
-    }
-
-    pub fn mark_chats_read(&self, chat_ids: &[String], read_at: DateTime<Utc>) -> Result<()> {
-        if chat_ids.is_empty() {
-            return Ok(());
-        }
-        let connection = self.lock()?;
-        let mut statement = connection.prepare_cached(
-            "UPDATE chats SET unread = 0, last_read_at = ?2
-             WHERE id IN (SELECT value FROM json_each(?1))",
-        )?;
-        statement.execute(params![json_ids(chat_ids), to_millis(read_at)])?;
         Ok(())
     }
 
@@ -245,7 +238,7 @@ impl Store {
              WHERE preview_at IS NULL AND last_message_preview IS NULL AND NOT last_message_deleted
                AND last_message_at IS NOT NULL
                AND id IN (SELECT id FROM chats
-                          ORDER BY last_message_at IS NULL, last_message_at DESC, id LIMIT ?1)
+                          ORDER BY last_message_at DESC, id LIMIT ?1)
              ORDER BY last_message_at DESC, id",
         )?;
         let chats = statement
@@ -302,7 +295,7 @@ impl Store {
     pub fn recent_chats(&self, limit: usize) -> Result<Vec<ChatRecord>> {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(
-            "SELECT {CHAT_COLUMNS} FROM chats ORDER BY last_message_at IS NULL, last_message_at DESC, id LIMIT ?1"
+            "SELECT {CHAT_COLUMNS} FROM chats ORDER BY last_message_at DESC, id LIMIT ?1"
         ))?;
         let mut chats = statement
             .query_map([limit as i64], chat_from_row)?
@@ -365,21 +358,15 @@ fn load_members(connection: &rusqlite::Connection, chats: &mut [ChatRecord]) -> 
             .collect::<rusqlite::Result<Vec<_>>>()?;
         return Ok(());
     }
-    let chat_ids: Vec<String> = chats.iter().map(|chat| chat.id.clone()).collect();
-    // A repeated id keeps the last slot. Sidebar ids are unique, and `members` starts empty,
-    // so `push` fills that one slot.
-    let index: HashMap<&str, usize> = chat_ids
-        .iter()
-        .enumerate()
-        .map(|(position, id)| (id.as_str(), position))
-        .collect();
-    debug_assert_eq!(index.len(), chat_ids.len());
+    let ids: Vec<&str> = chats.iter().map(|chat| chat.id.as_str()).collect();
+    let ids_json = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_owned());
     let mut statement = connection.prepare_cached(
         "SELECT chat_id, user_id, display_name FROM chat_members
          WHERE chat_id IN (SELECT value FROM json_each(?1))
          ORDER BY chat_id, position",
     )?;
-    let rows = statement.query_map([json_ids(&chat_ids)], |row| {
+    let mut by_chat: HashMap<String, Vec<MemberRecord>> = HashMap::with_capacity(chats.len());
+    let rows = statement.query_map([ids_json], |row| {
         Ok((
             row.get::<_, String>(0)?,
             MemberRecord {
@@ -390,8 +377,11 @@ fn load_members(connection: &rusqlite::Connection, chats: &mut [ChatRecord]) -> 
     })?;
     for row in rows {
         let (chat_id, member) = row?;
-        if let Some(&position) = index.get(chat_id.as_str()) {
-            chats[position].members.push(member);
+        by_chat.entry(chat_id).or_default().push(member);
+    }
+    for chat in chats {
+        if let Some(members) = by_chat.remove(&chat.id) {
+            chat.members = members;
         }
     }
     Ok(())

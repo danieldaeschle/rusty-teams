@@ -26,14 +26,14 @@ use crate::chat_settings_actions::ChannelPostOrder;
 use crate::format;
 use crate::reaction_model::{Reactor, UNKNOWN_REACTOR};
 use crate::render::blocks::{Inline, strip_image_placeholders};
-use crate::render::{Block, layout_blocks};
+use crate::render::{Block, layout_blocks, layout_message_blocks};
 use crate::translation::{TranslationContext, TranslationLine};
 
 const POST_VISIBLE_REPLIES: usize = 3;
 
 pub const LOAD_OLDER_KEY: &str = "load-older";
 pub const LOAD_NEWER_KEY: &str = "load-newer";
-fn unknown_author() -> String {
+pub fn unknown_author() -> String {
     app_base::ui_locale::tr("state.message.unknown_author")
 }
 const TEAMS_EMOTICON_SIZE: &str = "50";
@@ -220,6 +220,20 @@ pub struct MessageRow {
     pub forwarded: bool,
     pub translation: Option<TranslationLine>,
     pub call: Option<CallCard>,
+}
+
+impl MessageRow {
+    /// Whose picture the row shows: the sender, or `28:<bot id>` for a message an app sent.
+    pub fn avatar_id(&self) -> Option<String> {
+        self.sender_id.clone().or_else(|| {
+            let bot_id = self.application_id.as_deref()?;
+            Some(if store::is_bot_id(bot_id) {
+                bot_id.to_owned()
+            } else {
+                format!("{}{bot_id}", store::BOT_MRI_PREFIX)
+            })
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -439,11 +453,7 @@ pub struct Thread {
 }
 
 pub fn clock_label(time: DateTime<Utc>, offset: impl Into<Zone>) -> String {
-    offset
-        .into()
-        .at(time)
-        .format(app_base::format::clock_format())
-        .to_string()
+    app_base::format::clock_label(&offset.into().at(time))
 }
 
 pub fn reaction_label(reaction_type: &str) -> String {
@@ -493,7 +503,11 @@ const MAX_TONE_VARIANTS: usize = 3;
 
 pub type PendingReactions = HashMap<String, Vec<(String, bool)>>;
 
-fn is_own_reaction(reaction: &ReactionInfo, wanted: &str, my_user_id: Option<&str>) -> bool {
+pub(crate) fn is_own_reaction(
+    reaction: &ReactionInfo,
+    wanted: &str,
+    my_user_id: Option<&str>,
+) -> bool {
     my_user_id.is_some()
         && reaction.user_id.as_deref() == my_user_id
         && same_reaction(&reaction_glyph(&reaction.reaction_type), wanted)
@@ -585,6 +599,7 @@ pub fn reaction_chips(reactions: &[ReactionInfo], context: &RowContext) -> Vec<R
         chip.reactors.push(Reactor {
             user_id: reaction.user_id.clone(),
             name: reactor_name(reaction, context),
+            is_own: my_user_id.is_some() && reaction.user_id.as_deref() == my_user_id,
             created_at: reaction.created_at,
         });
     }
@@ -927,9 +942,9 @@ fn message_row_with(
             "sidebar.message_deleted",
         )))]
     } else if let Some(html) = &translation.translated_html {
-        layout_blocks(&translated_spans(record, html, &forward_header))
+        layout_message_blocks(&translated_spans(record, html, &forward_header))
     } else {
-        layout_blocks(&linked_message_spans_with(
+        layout_message_blocks(&linked_message_spans_with(
             record,
             &|id| quoted.get(id).cloned(),
             &forward_header,
@@ -1373,6 +1388,22 @@ mod tests {
             call_event_json: None,
             importance: Default::default(),
         }
+    }
+
+    #[test]
+    fn an_app_message_takes_the_bot_avatar_key() {
+        let person = message_row(&record("p", None, 9, 6), &context());
+        assert_eq!(person.avatar_id().as_deref(), Some("u"));
+        let mut from_app = record("a", None, 9, 6);
+        from_app.sender_id = None;
+        from_app.sender_application_id = Some("bot-guid".into());
+        let app = message_row(&from_app, &context());
+        assert_eq!(app.avatar_id().as_deref(), Some("28:bot-guid"));
+        from_app.sender_application_id = Some("28:bot-guid".into());
+        let prefixed = message_row(&from_app, &context());
+        assert_eq!(prefixed.avatar_id().as_deref(), Some("28:bot-guid"));
+        from_app.sender_application_id = None;
+        assert_eq!(message_row(&from_app, &context()).avatar_id(), None);
     }
 
     #[test]
@@ -2048,6 +2079,27 @@ mod tests {
             Some("👍🏼")
         );
         assert_eq!(reaction_glyph("yes-tone5"), "👍🏿");
+    }
+
+    #[test]
+    fn optimistic_reactor_name_is_localized_without_changing_cached_data() {
+        let _guard = app_base::ui_locale::locale_test_lock();
+        app_base::ui_locale::apply_locale("fr");
+        let mut context = context();
+        context.my_user_id = Some("me".to_owned());
+        let reaction = ReactionInfo {
+            reaction_type: "like".into(),
+            user_id: Some("me".into()),
+            user_name: Some("You".into()),
+            created_at: None,
+        };
+        let chips = reaction_chips(std::slice::from_ref(&reaction), &context);
+        let reactor = &chips[0].reactors[0];
+        assert_eq!(reactor.name, "You");
+        assert_eq!(reactor.display_name(), "Vous");
+        app_base::ui_locale::apply_locale("en");
+        assert_eq!(reactor.display_name(), "You");
+        assert_eq!(reaction.user_name.as_deref(), Some("You"));
     }
 
     #[test]

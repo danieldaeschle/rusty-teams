@@ -351,6 +351,7 @@ fn new_event(draft: MeetingDraft, names: Vec<Option<String>>) -> NewEvent {
         local_start: draft.start.naive_utc(),
         local_end: draft.end.naive_utc(),
         time_zone_name: None,
+        day_shift: 0,
         attendees: draft
             .attendees
             .into_iter()

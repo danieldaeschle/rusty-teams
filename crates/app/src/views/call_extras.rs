@@ -8,7 +8,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::call_organizer::pill;
@@ -17,7 +17,7 @@ use super::call_view_menu::switch_item;
 use super::transfer_picker::{PickerMode, TransferPicker};
 use super::widgets::icon;
 use crate::app_state::AppState;
-use crate::call::{BackgroundPick, CallModel, RecordAction, RecordingChip};
+use crate::call::{BackgroundPick, CallKind, CallModel, RecordAction, RecordingChip};
 use crate::theme::{self, ElevatedSurface as _};
 
 const STAGE_RADIUS: f32 = 12.;
@@ -142,12 +142,27 @@ pub fn hold_panel(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElemen
 
 pub fn whiteboard_stage(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {
     let label = model.whiteboard_label()?;
-    let open = model.whiteboard_url().is_some().then(|| {
+    let glyph = if model.content_share_is_whiteboard() {
+        IconName::Pencil
+    } else {
+        IconName::FileText
+    };
+    let subject = model.content_share_subject().map(|subject| {
+        div()
+            .max_w_full()
+            .min_w_0()
+            .truncate()
+            .text_center()
+            .text_size(px(14.))
+            .text_color(hsla(0., 0., 1., 0.72))
+            .child(subject.to_owned())
+    });
+    let open = model.content_share_url().is_some().then(|| {
         let app = app.clone();
         Button::new("call-whiteboard-open")
             .label(tr("calls.chrome.open_in_browser"))
             .icon(IconName::ExternalLink)
-            .on_click(move |_, _, cx| app.update(cx, |state, cx| state.open_call_whiteboard(cx)))
+            .on_click(move |_, _, cx| app.update(cx, |state, cx| state.open_call_content_share(cx)))
     });
     Some(
         v_flex()
@@ -155,20 +170,84 @@ pub fn whiteboard_stage(app: &Entity<AppState>, model: &CallModel) -> Option<Any
             .flex_1()
             .min_w_0()
             .h_full()
+            .px(px(24.))
+            .overflow_hidden()
             .items_center()
             .justify_center()
             .gap(px(12.))
             .rounded(px(STAGE_RADIUS))
             .bg(hsla(0., 0., 0.04, 1.))
             .text_color(theme::white())
-            .child(icon(IconName::Pencil, 56., theme::white()))
+            .child(icon(glyph, 56., theme::white()))
             .child(
                 div()
+                    .max_w_full()
+                    .min_w_0()
+                    .text_center()
                     .text_size(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(label),
             )
+            .children(subject)
             .children(open)
+            .into_any_element(),
+    )
+}
+
+pub fn held_meeting_banner(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
+    let held = state
+        .held_call
+        .as_ref()
+        .filter(|call| call.model.kind == CallKind::Meeting)?;
+    let id = held.id;
+    let resume = app.clone();
+    let leave = app.clone();
+    Some(
+        h_flex()
+            .id("held-meeting")
+            .debug_selector(|| "shell/islands/main/call-banners/held-meeting".into())
+            .w_full()
+            .h(px(BANNER_HEIGHT))
+            .flex_none()
+            .px(px(12.))
+            .gap(px(10.))
+            .items_center()
+            .bg(theme::surface_raised())
+            .text_color(theme::text())
+            .text_size(px(13.))
+            .child(icon(IconName::Clock, 16., theme::text_muted()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(held.model.title.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(theme::text_muted())
+                    .child(tr("calls.chrome.on_hold")),
+            )
+            .child(
+                Button::new("resume-meeting")
+                    .label(tr("common.resume"))
+                    .disabled(!state.can_resume_meeting(id))
+                    .on_click(move |_, _, cx| {
+                        resume.update(cx, |state, cx| state.resume_meeting(id, cx))
+                    }),
+            )
+            .child(
+                Button::new("leave-held-meeting")
+                    .label(tr("common.leave"))
+                    .disabled(held.pending_leave)
+                    .on_click(move |_, _, cx| {
+                        leave.update(cx, |state, cx| {
+                            state.leave_held_meeting(id);
+                            cx.notify();
+                        })
+                    }),
+            )
             .into_any_element(),
     )
 }
@@ -346,6 +425,7 @@ pub fn open_invite_picker(app: &Entity<AppState>, window: &mut Window, cx: &mut 
 
 #[derive(Clone)]
 pub struct CameraMenu {
+    pub preview_id: Option<u64>,
     pub pick: BackgroundPick,
     pub images: Vec<(String, String, Option<PathBuf>)>,
     pub customs: Vec<PathBuf>,
@@ -375,6 +455,7 @@ impl CameraMenu {
     pub fn of(state: &AppState) -> Self {
         let library = &state.call_backgrounds;
         CameraMenu {
+            preview_id: None,
             pick: state.call_background.clone(),
             images: library
                 .shown()
@@ -399,11 +480,8 @@ impl CameraMenu {
     }
 }
 
-pub fn quality_items(
-    popup: PopupMenu,
-    app: &Entity<AppState>,
-    current: calling::VideoQuality,
-) -> PopupMenu {
+pub fn quality_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraMenu) -> PopupMenu {
+    let preview_id = menu.preview_id;
     let choices = [
         (calling::VideoQuality::Auto, "Auto"),
         (calling::VideoQuality::P720, "720p"),
@@ -421,9 +499,11 @@ pub fn quality_items(
         };
         popup = popup.item(
             PopupMenuItem::new(menu_label)
-                .checked(current == quality)
+                .checked(menu.quality == quality)
                 .on_click(move |_, _, cx| {
-                    app.update(cx, |state, cx| state.set_call_video_quality(quality, cx))
+                    app.update(cx, |state, cx| {
+                        state.pick_camera_quality(preview_id, quality, cx)
+                    })
                 }),
         );
     }
@@ -432,6 +512,7 @@ pub fn quality_items(
 
 fn thumbnail(
     app: &Entity<AppState>,
+    preview_id: Option<u64>,
     index: usize,
     label: String,
     path: Option<PathBuf>,
@@ -464,7 +545,9 @@ fn thumbnail(
             None => div().size_full().into_any_element(),
         })
         .on_click(move |_, _, cx| {
-            app.update(cx, |state, cx| state.set_call_background(pick.clone(), cx))
+            app.update(cx, |state, cx| {
+                state.pick_camera_background(preview_id, pick.clone(), cx)
+            })
         })
         .into_any_element()
 }
@@ -524,6 +607,7 @@ pub fn effect_items(popup: PopupMenu, app: &Entity<AppState>) -> PopupMenu {
 }
 
 pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraMenu) -> PopupMenu {
+    let preview_id = menu.preview_id;
     let (none_app, blur_app, add_app, grid_app) =
         (app.clone(), app.clone(), app.clone(), app.clone());
     let grid_menu = menu.clone();
@@ -535,7 +619,7 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
                 .checked(menu.pick == BackgroundPick::None)
                 .on_click(move |_, _, cx| {
                     none_app.update(cx, |state, cx| {
-                        state.set_call_background(BackgroundPick::None, cx)
+                        state.pick_camera_background(preview_id, BackgroundPick::None, cx)
                     })
                 }),
         )
@@ -544,7 +628,7 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
                 .checked(menu.pick.is_blur())
                 .on_click(move |_, _, cx| {
                     blur_app.update(cx, |state, cx| {
-                        state.set_call_background(BackgroundPick::Blur, cx)
+                        state.pick_camera_background(preview_id, BackgroundPick::Blur, cx)
                     })
                 }),
         );
@@ -558,6 +642,7 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
                     let pick = BackgroundPick::Default(id.clone());
                     thumbnail(
                         &grid_app,
+                        preview_id,
                         index,
                         name.clone(),
                         path.clone(),
@@ -572,6 +657,7 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
                     .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
                 thumbnail(
                     &grid_app,
+                    preview_id,
                     grid_menu.images.len() + index,
                     name,
                     Some(path.clone()),
@@ -590,7 +676,7 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
         PopupMenuItem::new(tr("calls.chrome.add_image"))
             .icon(IconName::Plus)
             .on_click(move |_, _, cx| {
-                add_app.update(cx, |state, cx| state.add_call_background(cx))
+                add_app.update(cx, |state, cx| state.add_call_background(preview_id, cx))
             }),
     )
 }

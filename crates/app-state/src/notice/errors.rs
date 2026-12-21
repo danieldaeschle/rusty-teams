@@ -190,6 +190,10 @@ pub fn localize_agent_message(message: &str) -> String {
             "errors.agent.no_pipes",
         ),
         ("exited without a result", "errors.agent.no_result"),
+        (
+            "stopped after too many tool calls",
+            "errors.agent.too_many_tool_calls",
+        ),
         ("no answer within 10 seconds", "errors.agent.no_answer"),
         (
             "this agent is a command, not a chat API",
