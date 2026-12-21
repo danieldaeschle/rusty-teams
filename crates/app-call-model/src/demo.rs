@@ -835,7 +835,7 @@ async fn speak_until_hangup(
                 Some(CallCommand::RefreshShareSources | CallCommand::ListShareSources) => send_demo_share_sources(&control),
                 Some(
                     CallCommand::StartPortalShare(_)
-                    | CallCommand::AbandonPortalShare
+                    | CallCommand::AbandonPortalShare { .. }
                     | CallCommand::FinishPortalShare { .. },
                 ) => {}
                 Some(CallCommand::Hangup | CallCommand::EndMeeting) | None => {

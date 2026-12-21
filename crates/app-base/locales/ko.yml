@@ -1537,6 +1537,7 @@ regional:
     "no": "노르웨이"
     pl: "폴란드"
     se: "스웨덴"
+    tw: 대만
     us: "미국"
 text_viewer:
   too_large: "이 파일은 너무 커서 미리 볼 수 없습니다(%{size} 초과)."

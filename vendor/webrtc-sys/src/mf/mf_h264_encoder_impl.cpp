@@ -49,6 +49,7 @@ constexpr uint32_t kOutputTimingInputs = 60;
 
 constexpr uint32_t kTimestampSummaryOutputs = 300;
 constexpr uint32_t kTimestampProblemLines = 10;
+constexpr int32_t kMaxInputRtpGap = 90000;
 
 uint32_t EvenSize(int size) {
   return size > 0 ? static_cast<uint32_t>(size) & ~1u : 0;
@@ -285,6 +286,8 @@ int32_t MFH264EncoderImpl::InitEncode(const VideoCodec* inst,
   target_bps_ = std::max<uint32_t>(inst->startBitrate * 1000, 150000);
   frame_index_ = 0;
   last_sample_time_ = -1;
+  input_rtp_ticks_ = 0;
+  last_input_rtp_timestamp_.reset();
   last_rtp_timestamp_.reset();
   sending_ = true;
   key_frame_request_ = true;
@@ -710,16 +713,29 @@ int32_t MFH264EncoderImpl::Encode(
   in_sample->AddBuffer(in_buffer.Get());
 
   const LONGLONG duration_100ns = 10000000LL / std::max<uint32_t>(max_fps_, 1);
-  const LONGLONG sample_time = frame_index_ * duration_100ns;
+  const uint32_t input_rtp_timestamp = input_frame.rtp_timestamp();
+  if (last_input_rtp_timestamp_) {
+    const int32_t rtp_delta =
+        static_cast<int32_t>(input_rtp_timestamp - *last_input_rtp_timestamp_);
+    // A pause (sending_ false) must not reach CBR rate control as elapsed time.
+    input_rtp_ticks_ += rtp_delta > kMaxInputRtpGap ? duration_100ns * 9 / 1000
+                                                    : rtp_delta;
+  }
+  last_input_rtp_timestamp_ = input_rtp_timestamp;
+  LONGLONG sample_time = input_rtp_ticks_ * 1000 / 9;
   if (sample_time <= last_sample_time_) {
     ++sample_times_backwards_;
     NoteTimestampProblem(sample_time_problem_lines_,
                          "input sample time went back by",
                          last_sample_time_ - sample_time);
+    sample_time = last_sample_time_ + duration_100ns;
+    input_rtp_ticks_ = sample_time * 9 / 1000;
   }
+  const LONGLONG sample_duration =
+      last_sample_time_ >= 0 ? sample_time - last_sample_time_ : duration_100ns;
   last_sample_time_ = sample_time;
   in_sample->SetSampleTime(sample_time);
-  in_sample->SetSampleDuration(duration_100ns);
+  in_sample->SetSampleDuration(sample_duration);
   ++frame_index_;
 
   uint32_t outputs_ready = 0;

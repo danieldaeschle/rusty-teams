@@ -1537,6 +1537,7 @@ regional:
     "no": Norwegia
     pl: Polska
     se: Szwecja
+    tw: Tajwan
     us: Stany Zjednoczone
 text_viewer:
   too_large: "Ten plik jest zbyt duży do podglądu (ponad %{size})."

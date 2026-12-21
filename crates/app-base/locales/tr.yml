@@ -1537,6 +1537,7 @@ regional:
     "no": Norveç
     pl: Polonya
     se: İsveç
+    tw: Tayvan
     us: Amerika Birleşik Devletleri
 text_viewer:
   too_large: Bu dosya önizlemek için çok büyük (%{size} üzerinde).

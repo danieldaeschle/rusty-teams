@@ -1537,6 +1537,7 @@ regional:
     "no": Norvège
     pl: Pologne
     se: Suède
+    tw: Taïwan
     us: États-Unis
 text_viewer:
   too_large: "Ce fichier est trop volumineux pour être prévisualisé (plus de %{size})."

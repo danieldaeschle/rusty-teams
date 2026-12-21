@@ -833,6 +833,7 @@ regional:
     "no": Noorwegen
     pl: Polen
     se: Zweden
+    tw: Taiwan
     us: Verenigde Staten
 shared_tab:
   copy_links: "Koppelingen kopiëren (%{count})"
