@@ -316,11 +316,8 @@ fn agent_writing_submenu(
             let Some(running) = &running else {
                 return submenu;
             };
-            let until = running
-                .until
-                .with_timezone(&chrono::Local)
-                .format(crate::format::clock_format())
-                .to_string();
+            let until = running.until.with_timezone(&chrono::Local);
+            let until = crate::format::clock_label(&until);
             let chat_id = chat_id.clone();
             submenu.separator().item(
                 PopupMenuItem::new(tr_with(

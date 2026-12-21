@@ -39,6 +39,24 @@ pub struct StatsSample {
     pub video: VideoReport,
     pub share_in_packets: u64,
     pub share_out_packets: u64,
+    pub audio: AudioCounters,
+}
+
+/// Running totals of the audio RTP streams, summed over all inbound streams of a meeting.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AudioCounters {
+    /// Engine time the counters were read at; `None` when reading the stats failed.
+    pub collected_ms: Option<u128>,
+    pub in_bytes: u64,
+    pub out_bytes: u64,
+    pub in_lost: u64,
+    pub in_samples: u64,
+    /// Concealed samples that were not silence (DTX pauses are left out).
+    pub in_concealed_samples: u64,
+    pub in_fec_packets: u64,
+    /// `mime payload fmtp` of the codec as negotiated, e.g. `audio/opus 111 usedtx=1`.
+    pub in_codec: String,
+    pub out_codec: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

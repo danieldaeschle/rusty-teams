@@ -5,7 +5,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "0.10.1"
+version = "0.11.0"
 license = "MIT"
 publish = false
 
@@ -51,6 +51,7 @@ gpui-component = { path = "vendor/gpui-component" }
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
 webrtc-sys = { path = "vendor/webrtc-sys" }
 webrtc-sys-build = { path = "vendor/webrtc-sys-build" }
 libwebrtc = { path = "vendor/libwebrtc" }
@@ -65,6 +66,7 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+opt-level = 1
 
 [profile.release]
 incremental = true

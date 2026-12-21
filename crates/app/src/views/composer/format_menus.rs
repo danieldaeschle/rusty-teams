@@ -520,6 +520,19 @@ mod tests {
 
     use super::{FONT_COLORS, FONT_SIZES, HIGHLIGHT_COLORS, PARAGRAPH_STYLES, paragraph_label};
 
+    /// Paste snaps colours to these palettes in `teams-core`; the swatches must offer the same.
+    #[test]
+    fn swatches_are_the_paste_palettes() {
+        assert_eq!(
+            FONT_COLORS.map(|swatch| swatch.color),
+            teams_core::FONT_COLORS
+        );
+        assert_eq!(
+            HIGHLIGHT_COLORS.map(|swatch| swatch.color),
+            teams_core::HIGHLIGHT_COLORS
+        );
+    }
+
     #[test]
     fn font_sizes_read_like_teams() {
         let _guard = crate::i18n::locale_test_lock();

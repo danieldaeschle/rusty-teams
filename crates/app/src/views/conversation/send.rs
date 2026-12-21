@@ -34,7 +34,9 @@ impl ConversationView {
             Some(edit) if edit.scheduled.is_some() => {
                 self.send_scheduled_edit(outgoing, window, cx)
             }
-            Some(_) => self.send_edit(outgoing, window, cx),
+            Some(_) => {
+                self.send_edit(outgoing, None, window, cx);
+            }
             None => self.send(outgoing, window, cx),
         }
     }
@@ -314,6 +316,8 @@ impl ConversationView {
             thread_root_id.clone(),
             cx,
         );
+        self.app
+            .update(cx, |state, _| state.begin_outbox_compose(id.clone()));
         if let Some(record) = outbox_record(
             &id,
             &conversation_id,
@@ -686,13 +690,17 @@ impl ConversationView {
                 &teams_core::message_spans(&record),
                 &teams_core::mentions(&record),
             )
-        } else if in_chat || self.pinned_thread.is_some() {
+        } else if in_chat {
             (
                 message_draft(&record),
                 teams_core::user_mention_inputs(&record),
             )
         } else {
-            (message_draft(&record), Vec::new())
+            let spans: Vec<_> = teams_core::message_spans(&record)
+                .into_iter()
+                .filter(|span| !matches!(span, teams_core::Span::Quote { .. }))
+                .collect();
+            teams_core::Draft::from_spans_with_user_mentions(&spans, &teams_core::mentions(&record))
         };
         let draft = Outgoing {
             banner: None,
@@ -710,6 +718,42 @@ impl ConversationView {
         self.composer
             .update(cx, |composer, cx| composer.begin_edit(draft, window, cx));
     }
+    /// An agent's edit as the composer would send it: same post subject and preserved parts as a manual edit.
+    pub(super) fn agent_edit(
+        &self,
+        message_id: &str,
+        text: &str,
+        mentions: &[mcp::ProposalMention],
+        cx: &App,
+    ) -> Option<Outgoing> {
+        let record = self.own_record(message_id, cx)?;
+        let in_chat = matches!(
+            self.current.as_ref().map(|current| &current.selection),
+            Some(Selection::Chat(_))
+        );
+        let post = !in_chat && self.in_feed() && record.reply_to_id.is_none();
+        Some(Outgoing {
+            banner: None,
+            draft: teams_core::Draft::from_markdown(text),
+            subject: None,
+            mentions: mentions
+                .iter()
+                .map(|mention| teams_core::MentionInput::user(&mention.user_id, &mention.name))
+                .collect(),
+            reply: None,
+            edit: Some(EditPreview {
+                message_id: record.message_id.clone(),
+                excerpt: reply_excerpt(&record),
+                scheduled: None,
+                post,
+            }),
+            images: Vec::new(),
+            files: Vec::new(),
+            link_preview: None,
+            importance: Default::default(),
+        })
+    }
+
     pub(super) fn edit_last_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.draft_active {
             return;
@@ -732,6 +776,7 @@ impl ConversationView {
     pub(super) fn send_edit(
         &mut self,
         outgoing: Outgoing,
+        proposal_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -743,17 +788,21 @@ impl ConversationView {
         };
         let state = self.app.read(cx);
         let (mode, engine, store) = (state.mode, state.engine.clone(), state.store.clone());
-        let subject = edit
-            .post
+        let subject = (edit.post && proposal_id.is_none())
             .then(|| outgoing.subject.clone().unwrap_or_default());
         let personal_session = state.personal_session.clone().filter(|_| !mode.read_only);
         let engine = engine.filter(|_| !mode.read_only);
         if !mode.demo && engine.is_none() && personal_session.is_none() {
             self.notice = Some(crate::i18n::tr("conversation.notice.read_only_edit"));
-            self.show_main_composer(cx);
-            self.composer
-                .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+            if proposal_id.is_none() {
+                self.show_main_composer(cx);
+                self.composer
+                    .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+            }
             cx.notify();
+            return;
+        }
+        if self.saving_edits.contains(&edit.message_id) && proposal_id.is_some() {
             return;
         }
         let original = self.own_record(&edit.message_id, cx);
@@ -762,7 +811,9 @@ impl ConversationView {
             .map(teams_core::edit_preserved)
             .unwrap_or_default();
         let text_html = outgoing.html();
-        if let Some(mut record) = original.clone() {
+        if (proposal_id.is_none() || mode.demo)
+            && let Some(mut record) = original.clone()
+        {
             record.body_html = preserved.wrap_body_html(&text_html);
             record.edited_at = Some(Utc::now());
             record.subject = edited_subject(record.subject, subject.as_deref());
@@ -773,6 +824,21 @@ impl ConversationView {
         }
         if mode.demo {
             self.rebuild(false, cx);
+            if let Some(proposal_id) = &proposal_id {
+                crate::agent_api::resolve_reaction_proposal(
+                    &conversation_id,
+                    &edit.message_id,
+                    proposal_id,
+                    mcp::ReactionOutcome::Accepted,
+                    cx,
+                );
+            }
+            return;
+        }
+        if proposal_id
+            .as_ref()
+            .is_some_and(|id| !crate::agent_api::begin_reaction_execution(id, cx))
+        {
             return;
         }
         let message_id = edit.message_id.clone();
@@ -780,8 +846,21 @@ impl ConversationView {
         self.rebuild(false, cx);
         let mentions = outgoing.mentions.clone();
         let edited_conversation = conversation_id.clone();
+        let agent_edit = proposal_id.is_some();
         let receiver = runtime::spawn(async move {
             if let Some(engine) = engine {
+                if agent_edit {
+                    return engine
+                        .edit_post_confirmed(
+                            &conversation_id,
+                            &edit.message_id,
+                            &text_html,
+                            &mentions,
+                            subject.as_deref(),
+                        )
+                        .await
+                        .map_err(|error| short_error(&error));
+                }
                 engine
                     .edit_post_html(
                         &conversation_id,
@@ -807,40 +886,62 @@ impl ConversationView {
                 .map_err(|error| error.to_string())
             }
         });
-        cx.spawn_in(window, async move |this, cx| {
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
             let failed = !matches!(receiver.await, Ok(Ok(())));
-            this.update_in(cx, |this, window, cx| {
-                this.saving_edits.remove(&message_id);
-                if failed && let Some(record) = &original {
-                    let _ = store.upsert_messages(std::slice::from_ref(record));
-                    if record.subject.is_none() {
-                        let _ =
-                            store.clear_message_subject(&edited_conversation, &record.message_id);
-                    }
+            if failed
+                && !agent_edit
+                && let Some(record) = &original
+            {
+                let _ = store.upsert_messages(std::slice::from_ref(record));
+                if record.subject.is_none() {
+                    let _ = store.clear_message_subject(&edited_conversation, &record.message_id);
                 }
-                this.rebuild(false, cx);
-                let same_chat = this.conversation_id().as_deref() == Some(&*edited_conversation);
-                if failed && !same_chat {
-                    this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
-                    cx.notify();
-                } else if failed {
-                    this.show_main_composer(cx);
-                    if !this.composer.read(cx).is_editing() {
-                        this.notice =
-                            Some(crate::i18n::tr("conversation.notice.edit_failed_restored"));
-                        this.composer.update(cx, |composer, cx| {
-                            composer.begin_edit(outgoing.clone(), window, cx)
-                        });
-                    } else {
+            }
+            if let Some(proposal_id) = &proposal_id {
+                cx.update(|cx| {
+                    if failed {
+                        crate::agent_api::release_reaction_execution(proposal_id, cx);
+                        return;
+                    }
+                    crate::agent_api::resolve_reaction_proposal(
+                        &edited_conversation,
+                        &message_id,
+                        proposal_id,
+                        mcp::ReactionOutcome::Accepted,
+                        cx,
+                    );
+                });
+            }
+            let _ = cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    this.saving_edits.remove(&message_id);
+                    this.rebuild(false, cx);
+                    let same_chat =
+                        this.conversation_id().as_deref() == Some(&*edited_conversation);
+                    if failed && (!same_chat || proposal_id.is_some()) {
                         this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
+                        cx.notify();
+                    } else if failed {
+                        this.show_main_composer(cx);
+                        if !this.composer.read(cx).is_editing() {
+                            this.notice =
+                                Some(crate::i18n::tr("conversation.notice.edit_failed_restored"));
+                            this.composer.update(cx, |composer, cx| {
+                                composer.begin_edit(outgoing.clone(), window, cx)
+                            });
+                        } else {
+                            this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
+                        }
+                        cx.notify();
                     }
-                    cx.notify();
-                }
-            })
-            .ok();
+                })
+                .ok();
+            });
         })
         .detach();
     }
+
     pub(super) fn retry(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(outgoing) = self.pending_outgoing.remove(key) else {
             return;
@@ -864,7 +965,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         if matches!(result, Ok(Ok(Delivered::WithoutBanner))) {
-            self.notice = Some(POSTED_WITHOUT_BANNER.to_owned());
+            self.notice = Some(tr("conversation.notice.posted_without_banner"));
         }
         if let Ok(Ok(Delivered::Complete {
             message_id: Some(message_id),
@@ -873,10 +974,10 @@ impl ConversationView {
             self.keep_sent_previews(key, message_id);
             crate::views::jumbo_emoji::hand_over_sent(key, message_id, cx);
         }
-        let failure = match result {
+        let failure = match &result {
             Ok(Ok(_)) => None,
-            Ok(Err(error)) => Some(short_error(&error)),
-            Err(error) => Some(short_error(&error)),
+            Ok(Err(error)) => Some(short_error(error)),
+            Err(error) => Some(short_error(error)),
         };
         let store = self.app.read(cx).store.clone();
         match failure {
@@ -885,6 +986,7 @@ impl ConversationView {
                 self.pending.retain(|row| row.key != key);
                 self.pending_outgoing.remove(key);
             }
+            Some(_) if send_left_queued(&result) => {}
             Some(error) => {
                 store.mark_outbox_failed(key, &error).ok();
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
@@ -896,8 +998,10 @@ impl ConversationView {
                 }
             }
         }
-        self.app
-            .update(cx, |state, cx| state.refresh_local_previews(cx));
+        self.app.update(cx, |state, cx| {
+            state.refresh_local_previews(cx);
+            state.end_outbox_compose(key, send_left_queued(&result), cx);
+        });
         self.rebuild(false, cx);
     }
     pub(super) fn keep_sent_previews(&mut self, pending_key: &str, message_id: &str) {
@@ -941,6 +1045,18 @@ fn right_click_drops_quote(quoted: Option<&str>, editing: bool, clicked: &str) -
 
 type SendResult = Result<teams_core::Result<Delivered>, tokio::sync::oneshot::error::RecvError>;
 
+/// A withdrawn personal session fails the page fetch with its revoke detail. Leave the row
+/// Sending so the next verified session resends it. Other LoginRequired errors, including a
+/// work-account grant or sign-in failure, still fail the row.
+fn send_left_queued(result: &SendResult) -> bool {
+    matches!(
+        result,
+        Ok(Err(teams_core::Error::Graph(graph::Error::Session(
+            session::Error::LoginRequired(detail)
+        )))) if detail == session::PERSONAL_SESSION_WITHDRAWN
+    )
+}
+
 /// Hands the result to the conversation, or settles the outbox row itself when the conversation is
 /// gone: on Linux closing into the tray drops the window, and a reply still on its way would
 /// otherwise leave the row sending, shown again as unsent next to the delivered message.
@@ -972,8 +1088,10 @@ fn settle_outbox_row(
     cx: &mut impl AppContext,
 ) {
     app.update(cx, |state, cx| {
+        let queued = send_left_queued(&result);
         match result {
             Ok(Ok(_)) => state.store.delete_outbox(id).ok(),
+            _ if queued => None,
             Ok(Err(error)) => state
                 .store
                 .mark_outbox_failed(id, &short_error(&error))
@@ -984,6 +1102,7 @@ fn settle_outbox_row(
                 .ok(),
         };
         state.outbox_changed(conversation_id, cx);
+        state.end_outbox_compose(id, queued, cx);
     });
 }
 
@@ -1094,6 +1213,26 @@ mod tests {
         assert!(!html.contains("<attachment"));
     }
 
+    #[test]
+    fn an_edited_personal_message_keeps_its_video_clip_once() {
+        let clip = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-clip/views/video";
+        let video = format!(
+            r#"<video src="{clip}" itemscope="" itemtype="http://schema.skype.com/AMSVideo"></video>"#
+        );
+        let mut record = store::MessageRecord {
+            body_html: format!("<p>before</p><p>{video}</p>"),
+            ..Default::default()
+        };
+        for text in ["<p>after</p>", "<p>again</p>"] {
+            let (html, quoted) = personal_edit_html(&teams_core::edit_preserved(&record), text);
+            assert_eq!(quoted, None);
+            record.body_html = html;
+            assert!(record.body_html.starts_with(text));
+            assert_eq!(record.body_html.matches(clip).count(), 1);
+            assert_eq!(record.body_html.matches("<video").count(), 1);
+        }
+    }
+
     /// The conversation that sent it is gone: the reply still clears or fails the row, so it does
     /// not come back as unsent next to the delivered message.
     #[gpui_kit::test]
@@ -1112,16 +1251,38 @@ mod tests {
         };
         store.put_outbox(&row("sent")).unwrap();
         store.put_outbox(&row("refused")).unwrap();
+        store.put_outbox(&row("withdrawn")).unwrap();
+        store.put_outbox(&row("work-login")).unwrap();
         let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
         let delivered = Ok(Ok(Delivered::Complete { message_id: None }));
         settle_outbox_row(&app, "sent", "19:chat".to_owned(), delivered, cx);
         let refused = Ok(Err(teams_core::Error::Unsupported("refused")));
         settle_outbox_row(&app, "refused", "19:chat".to_owned(), refused, cx);
+        let withdrawn = Ok(Err(teams_core::Error::Graph(graph::Error::Session(
+            session::Error::LoginRequired(
+                "the personal session no longer matches the expected account".into(),
+            ),
+        ))));
+        settle_outbox_row(&app, "withdrawn", "19:chat".to_owned(), withdrawn, cx);
+        let work_login = Ok(Err(teams_core::Error::Graph(graph::Error::Session(
+            session::Error::LoginRequired(
+                "the Teams web app is not granted https://graph.microsoft.com/User.Read".into(),
+            ),
+        ))));
+        settle_outbox_row(&app, "work-login", "19:chat".to_owned(), work_login, cx);
         let left = store.outbox_for_conversation("19:chat").unwrap();
-        assert_eq!(left.len(), 1);
-        assert_eq!(
-            (left[0].id.as_str(), left[0].state),
-            ("refused", OutboxState::Failed)
+        assert_eq!(left.len(), 3);
+        assert!(
+            left.iter()
+                .any(|row| { row.id == "refused" && row.state == OutboxState::Failed })
+        );
+        assert!(
+            left.iter()
+                .any(|row| { row.id == "work-login" && row.state == OutboxState::Failed })
+        );
+        assert!(
+            left.iter()
+                .any(|row| { row.id == "withdrawn" && row.state == OutboxState::Sending })
         );
     }
 

@@ -75,9 +75,22 @@ impl DeviceLists {
     }
 }
 
+static FACTORY: OnceLock<PeerConnectionFactory> = OnceLock::new();
+
 pub fn shared_factory() -> PeerConnectionFactory {
-    static FACTORY: OnceLock<PeerConnectionFactory> = OnceLock::new();
     FACTORY.get_or_init(PeerConnectionFactory::default).clone()
+}
+
+/// Initializes the shared `PeerConnectionFactory` on a blocking thread on first
+/// use so one-time platform probes (such as the Linux VA-API DRM subprocess
+/// probe) do not stall a Tokio async worker thread.
+pub async fn shared_factory_async() -> PeerConnectionFactory {
+    if let Some(factory) = FACTORY.get() {
+        return factory.clone();
+    }
+    tokio::task::spawn_blocking(shared_factory)
+        .await
+        .expect("peer connection factory initialization panicked")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -410,26 +423,24 @@ pub fn select_output(factory: &PeerConnectionFactory, choice: &DeviceChoice) -> 
 }
 
 pub fn select_output_index(factory: &PeerConnectionFactory, index: u16) -> bool {
-    factory.stop_playout();
-    let selected = factory.set_playout_device(index);
-    let started = factory.init_playout() && factory.start_playout();
-    #[cfg(windows)]
-    let started = if selected && !started {
-        // Retry once after Bluetooth A2DP/HFP endpoint renegotiation settles.
-        pause_for_endpoint_retry();
+    start_playout_with_retry(|| {
         factory.stop_playout();
-        let reselected = factory.set_playout_device(index);
-        reselected && factory.init_playout() && factory.start_playout()
-    } else {
-        started
-    };
-    #[cfg(windows)]
-    return device_switch_applied(selected, started);
-    #[cfg(not(windows))]
-    {
-        let _ = started;
-        selected
+        let selected = factory.set_playout_device(index);
+        let started = factory.init_playout() && factory.start_playout();
+        (selected, started)
+    })
+}
+
+fn start_playout_with_retry(mut attempt: impl FnMut() -> (bool, bool)) -> bool {
+    let (selected, started) = attempt();
+    if device_switch_applied(selected, started) {
+        return true;
     }
+    // Bluetooth A2DP/HFP endpoint renegotiation can briefly reject startup.
+    #[cfg(windows)]
+    pause_for_endpoint_retry();
+    let (selected, started) = attempt();
+    device_switch_applied(selected, started)
 }
 
 #[cfg(test)]
@@ -552,6 +563,23 @@ mod tests {
             ),
             Some(1)
         );
+    }
+
+    #[test]
+    fn playout_retries_once_and_requires_both_selection_and_startup() {
+        for (outcomes, expected) in [
+            (vec![(true, true)], true),
+            (vec![(true, false), (true, true)], true),
+            (vec![(true, false), (true, false)], false),
+            (vec![(false, true), (false, true)], false),
+        ] {
+            let mut attempts = outcomes.into_iter();
+            assert_eq!(
+                start_playout_with_retry(|| attempts.next().unwrap()),
+                expected
+            );
+            assert_eq!(attempts.next(), None);
+        }
     }
 
     #[test]

@@ -147,6 +147,18 @@ impl Composer {
         self.draft = draft.clone();
         self.previous_value = draft.text().to_owned();
         self.input.update(cx, |state, cx| {
+            // Replay a shortened mention from its start in either direction.
+            // The shared text prefix can even extend past the full token
+            // when the following plain text repeats the surname.
+            let start = state
+                .tokens()
+                .iter()
+                .zip(&tokens)
+                .take_while(|(span, _)| span.range().start < start)
+                .find(|(span, (range, _))| {
+                    span.range().start == range.start && span.range().end != range.end
+                })
+                .map_or(start, |(span, _)| span.range().start);
             if start != old_end || start != new_end {
                 state.apply_edits(
                     &[(start..old_end, draft.text()[start..new_end].to_owned())],

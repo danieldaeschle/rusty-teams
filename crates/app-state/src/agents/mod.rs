@@ -106,10 +106,7 @@ pub fn start_run_when_mcp_ready(
         }
         cx.update(|cx| {
             if mcp_bridge::endpoint(cx).is_none() {
-                raise_notice(
-                    "MCP server is not running - the agent cannot reply".to_owned(),
-                    cx,
-                );
+                raise_notice(tr("agent_run.mcp_unavailable"), cx);
             }
             start_run(
                 &action_id,
@@ -214,9 +211,13 @@ fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
         .map_err(|error| crate::notice::errors::describe_invocation(&error))
         .and_then(|invocation| {
             let mut command = std::process::Command::new(&invocation.program);
-            command.args(&invocation.args);
+            command
+                .args(&invocation.args)
+                .envs(invocation.env.iter().map(|(key, value)| (key, value)));
             #[cfg(target_os = "linux")]
             app_base::linux_gpu::keep_from(&mut command);
+            #[cfg(target_os = "linux")]
+            app_base::linux_fonts::keep_from(&mut command);
             command.spawn().map(drop).map_err(|error| error.to_string())
         });
     if let Err(error) = spawned {

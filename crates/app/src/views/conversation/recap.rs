@@ -468,7 +468,8 @@ impl ConversationView {
                 .map(|(index, _)| index)
                 .collect(),
         );
-        let file_states = self.item_download_states();
+        let state = self.app.read(cx);
+        let file_states = self.item_download_states(&state.downloads);
         let files = file_indices
             .iter()
             .map(|index| self.shared.items[*index].clone())
@@ -491,13 +492,8 @@ impl ConversationView {
                     }
                     other => other,
                 };
-                view.update(cx, |this, cx| {
-                    if matches!(command, SharedCommand::JumpToPost(_)) {
-                        this.pane = ChannelPane::Posts;
-                    }
-                    this.run_shared(command, window, cx)
-                })
-                .ok();
+                view.update(cx, |this, cx| this.run_shared(command, window, cx))
+                    .ok();
             })
         };
         let can_delete = self.can_delete_recording(cx);

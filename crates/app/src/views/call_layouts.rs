@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use app_ui_kit::render::elements::emoji_text;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -194,7 +195,12 @@ fn chat_bubbles(
                                     .font_weight(FontWeight::BOLD)
                                     .child(bubble.name.clone()),
                             )
-                            .child(div().min_w_0().truncate().child(bubble.text.clone())),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(emoji_text(bubble.text.clone())),
+                            ),
                     )
                     .on_click(move |_, _, cx| {
                         app.update(cx, |state, cx| {

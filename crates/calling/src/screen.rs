@@ -215,8 +215,14 @@ fn scaled_bgra(
     })
 }
 
-const SHARE_SEND_MAX_FS: u32 = 8160;
+pub(crate) const SHARE_SEND_MAX_FS: u32 = 8160;
 const MACROBLOCK: u32 = 16;
+
+pub enum ScreenFrame {
+    I420(I420Buffer),
+    #[cfg(target_os = "linux")]
+    Native(libwebrtc::video_frame::native::NativeBuffer),
+}
 
 fn macroblocks(width: u32, height: u32) -> u32 {
     width.div_ceil(MACROBLOCK) * height.div_ceil(MACROBLOCK)
@@ -233,7 +239,7 @@ fn buffer_covers(bytes: &[u8], width: u32, height: u32, stride: u32) -> bool {
         && bytes.len() >= stride as usize * height as usize
 }
 
-pub(crate) fn fit_share_size(width: u32, height: u32, max_fs: u32) -> (u32, u32) {
+pub fn fit_share_size(width: u32, height: u32, max_fs: u32) -> (u32, u32) {
     let (width, height) = (even(width), even(height));
     if width < 2 || height < 2 || max_fs == 0 || macroblocks(width, height) <= max_fs {
         return (width, height);
@@ -317,10 +323,32 @@ pub fn start_screen_capture(
     mut deliver: impl FnMut(I420Buffer) + Send + 'static,
     ended: impl FnOnce(Option<String>) + Send + 'static,
 ) -> Result<Capture> {
+    start_screen_capture_frames(
+        wanted,
+        fps,
+        move |frame| match frame {
+            ScreenFrame::I420(buffer) => deliver(buffer),
+            #[cfg(target_os = "linux")]
+            ScreenFrame::Native(native) => {
+                if let Some(buffer) = native.try_to_i420() {
+                    deliver(buffer);
+                }
+            }
+        },
+        ended,
+    )
+}
+
+pub(crate) fn start_screen_capture_frames(
+    wanted: ShareSource,
+    fps: Arc<AtomicU32>,
+    mut deliver: impl FnMut(ScreenFrame) + Send + 'static,
+    ended: impl FnOnce(Option<String>) + Send + 'static,
+) -> Result<Capture> {
     if current_share_picker() == SharePicker::Portal {
         let ended = Arc::new(Mutex::new(Some(ended)));
         let failed = ended.clone();
-        return start_portal_capture(
+        return start_portal_capture_frames(
             wanted.kind,
             fps,
             deliver,
@@ -368,7 +396,7 @@ pub fn start_screen_capture(
             }
             let (width, height) = (frame.width() as u32 & !1, frame.height() as u32 & !1);
             if let Some(picture) = share_frame(frame.data(), width, height, frame.stride()) {
-                deliver(picture);
+                deliver(ScreenFrame::I420(picture));
             }
         });
         let sleeper = HighResSleep::new();
@@ -511,6 +539,7 @@ fn active_portal_error(
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn start_portal_capture(
     kind: ShareKind,
     fps: Arc<AtomicU32>,
@@ -518,7 +547,38 @@ pub(crate) fn start_portal_capture(
     outcome: impl FnOnce(PortalFollowUp) + Send + 'static,
     ended: impl FnOnce(Option<String>) + Send + 'static,
 ) -> Result<Capture> {
+    start_portal_capture_frames(
+        kind,
+        fps,
+        move |frame| match frame {
+            ScreenFrame::I420(buffer) => deliver(buffer),
+            #[cfg(target_os = "linux")]
+            ScreenFrame::Native(native) => {
+                if let Some(buffer) = native.try_to_i420() {
+                    deliver(buffer);
+                }
+            }
+        },
+        outcome,
+        ended,
+    )
+}
+
+pub(crate) fn start_portal_capture_frames(
+    kind: ShareKind,
+    fps: Arc<AtomicU32>,
+    mut deliver: impl FnMut(ScreenFrame) + Send + 'static,
+    outcome: impl FnOnce(PortalFollowUp) + Send + 'static,
+    ended: impl FnOnce(Option<String>) + Send + 'static,
+) -> Result<Capture> {
     Capture::spawn_thread("portal-share", move |stop| {
+        #[cfg(target_os = "linux")]
+        if let Some(preflight) = crate::wayland_dmabuf::preflight() {
+            crate::wayland_dmabuf::run_dmabuf_portal_capture(
+                kind, fps, preflight, &stop, deliver, outcome, ended,
+            );
+            return;
+        }
         libwebrtc::desktop_capturer::ensure_shared_glib_loop();
         let Some(mut capturer) = capturer(kind) else {
             outcome(PortalFollowUp::Notice(PORTAL_UNAVAILABLE_NOTICE));
@@ -566,7 +626,7 @@ pub(crate) fn start_portal_capture(
                     let (width, height) = (frame.width() as u32 & !1, frame.height() as u32 & !1);
                     if let Some(picture) = share_frame(frame.data(), width, height, frame.stride())
                     {
-                        deliver(picture);
+                        deliver(ScreenFrame::I420(picture));
                     }
                 }
                 Err(CaptureError::Temporary) => {

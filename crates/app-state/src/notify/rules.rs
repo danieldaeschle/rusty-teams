@@ -5,8 +5,8 @@ use calling::Progress;
 use chrono::{DateTime, Utc};
 use store::{ChannelNotificationLevel, ChannelNotifications, MessageImportance};
 use teams_core::{
-    ActivityAlert, DesktopNotifications, MeetingChatNotifications, NotificationAccountSettings,
-    NotificationPreset,
+    ActivityAlert, DesktopNotifications, ImageRef, MeetingChatNotifications,
+    NotificationAccountSettings, NotificationPreset, PreviewEmoji, TextPreview,
 };
 
 use super::sound_settings::SoundSettings;
@@ -103,10 +103,51 @@ pub enum ChatKind {
     Channel { team: String, channel: String },
 }
 
+/// As many as the inline images a new message may fetch on arrival (`MAX_ARRIVAL_PREVIEWS`).
+const MAX_ARRIVAL_PICTURES: usize = 4;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preview {
     Text(String),
+    /// Text with org emoji, whose pictures the toast draws in place of their `:name:`.
+    EmojiText(TextPreview),
     Image,
+}
+
+impl Preview {
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Preview::Text(text) => Some(text),
+            Preview::EmojiText(preview) => Some(&preview.text),
+            Preview::Image => None,
+        }
+    }
+
+    pub fn emoji(&self) -> &[PreviewEmoji] {
+        match self {
+            Preview::EmojiText(preview) => &preview.emoji,
+            Preview::Text(_) | Preview::Image => &[],
+        }
+    }
+
+    /// The emoji pictures a toast may fetch although nobody opened the chat yet: the first few
+    /// different ones, about what its two lines show.
+    pub fn arrival_pictures(&self) -> Vec<ImageRef> {
+        let mut seen = std::collections::HashSet::new();
+        self.emoji()
+            .iter()
+            .filter_map(|emoji| chatsvc::org_emoji_arrival_url(&emoji.url))
+            .filter(|url| seen.insert(url.clone()))
+            .take(MAX_ARRIVAL_PICTURES)
+            .map(|url| ImageRef {
+                id: String::new(),
+                url,
+                width: None,
+                height: None,
+                alt: None,
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -403,6 +444,54 @@ mod tests {
 
     fn group() -> Incoming {
         incoming(ChatKind::Group { member_count: 5 })
+    }
+
+    #[test]
+    fn a_toast_fetches_no_emoji_picture_from_another_site() {
+        let emoji = |url: &str| PreviewEmoji {
+            range: 0..6,
+            url: url.into(),
+        };
+        let org = chatsvc::custom_emoji("ship;0-demo-d2-abc")
+            .unwrap()
+            .image_url();
+        let preview = Preview::EmojiText(TextPreview {
+            text: ":ship:".into(),
+            emoji: vec![emoji("https://example.com/ship.png"), emoji(&org)],
+        });
+        let fetched: Vec<_> = preview
+            .arrival_pictures()
+            .into_iter()
+            .map(|picture| picture.url)
+            .collect();
+        assert_eq!(fetched, [org]);
+    }
+
+    #[test]
+    fn a_toast_fetches_a_few_different_emoji_pictures() {
+        let emoji: Vec<_> = ["a", "a", "b", "c", "d", "e"]
+            .iter()
+            .enumerate()
+            .map(|(index, object)| PreviewEmoji {
+                range: index..index + 1,
+                url: chatsvc::custom_emoji(&format!("x;0-demo-d2-{object}"))
+                    .unwrap()
+                    .image_url(),
+            })
+            .collect();
+        let preview = Preview::EmojiText(TextPreview {
+            text: "abcdef".into(),
+            emoji,
+        });
+        let fetched: Vec<_> = preview
+            .arrival_pictures()
+            .into_iter()
+            .map(|picture| picture.url.rsplit('/').nth(2).unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            fetched,
+            ["0-demo-d2-a", "0-demo-d2-b", "0-demo-d2-c", "0-demo-d2-d"]
+        );
     }
 
     #[test]

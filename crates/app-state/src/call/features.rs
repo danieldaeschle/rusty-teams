@@ -160,6 +160,18 @@ impl AppState {
         self.set_call_effects(effects, cx);
     }
 
+    pub fn open_call_content_share(&mut self, cx: &mut Context<Self>) {
+        let Some(url) = self
+            .call
+            .as_ref()
+            .filter(|call| call.model.is_live() && !call.model.lobby)
+            .and_then(|call| call.model.content_share_url())
+        else {
+            return;
+        };
+        app_base::open_link::open_url(cx, url);
+    }
+
     pub fn open_call_whiteboard(&mut self, cx: &mut Context<Self>) {
         let Some(call) = self
             .call
@@ -239,6 +251,11 @@ impl AppState {
         moved: calling::BreakoutMove,
         cx: &mut Context<Self>,
     ) {
+        // First transition wins: a confirmed Join or Resume already owns this
+        // call until its hold acknowledgement. Treat it as parked for moves.
+        if self.meeting_switch.is_some() {
+            return;
+        }
         let Some(call) = self
             .call
             .as_mut()
@@ -312,9 +329,12 @@ impl AppState {
             lobby: false,
             organizer: false,
         };
-        let Some(handle) =
-            self.place_call(CallSpec::Meeting(moved.target.clone()), demo, false, cx)
-        else {
+        let Some(handle) = self.place_call(
+            CallSpec::Meeting(moved.target.clone()),
+            demo,
+            calling::camera::CameraStart::Off,
+            cx,
+        ) else {
             return;
         };
         let mut model = CallModel::meeting(&moved.title, false);

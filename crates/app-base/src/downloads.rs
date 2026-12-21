@@ -1,24 +1,120 @@
-use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+use serde::ser::Serializer;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ui_locale::{tr, tr_with};
 
 const FALLBACK_FILE_NAME: &str = "file";
 const PART_SUFFIX: &str = ".part";
-/// What the temp name adds to the target name: "." + 6 random chars (tempfile's default) + ".part".
-const PART_OVERHEAD: usize = 1 + 6 + PART_SUFFIX.len();
-const MAX_NAME_BYTES: usize = 255;
-const MAX_EXTENSION_BYTES: usize = 32;
+// Unix counts bytes; Windows counts UTF-16 code units.
+const MAX_NAME_LENGTH: usize = 255;
+const MAX_EXTENSION_LENGTH: usize = 32;
 const DEMO_DIRECTORY: &str = "rusty-teams-demo";
 const ASK_KEY: &str = "ask_where_to_save_files";
 const DEMO_CONTENT: &[u8] = b"Rusty Teams demo file\n";
+/// Finished entries kept in memory and in the saved history; active downloads are never pruned.
+pub const MAX_HISTORY_ENTRIES: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadState {
     Saving(u8),
     Saved(PathBuf),
     Failed(String),
+}
+
+#[cfg(windows)]
+const UTF16_PATH_MARKER: &[u8] = &[0xff, 0xfe];
+
+fn path_bytes(path: &Path) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        path.as_os_str().as_bytes().to_vec()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let mut bytes = UTF16_PATH_MARKER.to_vec();
+        for unit in path.as_os_str().encode_wide() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        bytes
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        path.to_string_lossy().as_bytes().to_vec()
+    }
+}
+
+fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        PathBuf::from(OsString::from_vec(bytes))
+    }
+    #[cfg(windows)]
+    {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+        if let Some(encoded) = bytes.strip_prefix(UTF16_PATH_MARKER)
+            && encoded.len().is_multiple_of(2)
+        {
+            let wide: Vec<u16> = encoded
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            return PathBuf::from(OsString::from_wide(&wide));
+        }
+        // History written before Windows paths were stored as UTF-16 code units.
+        PathBuf::from(String::from_utf8_lossy(&bytes).into_owned())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        PathBuf::from(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+impl Serialize for DownloadState {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            DownloadState::Saving(percent) => {
+                serializer.serialize_newtype_variant("DownloadState", 0, "Saving", percent)
+            }
+            DownloadState::Saved(path) => {
+                serializer.serialize_newtype_variant("DownloadState", 1, "Saved", &path_bytes(path))
+            }
+            DownloadState::Failed(reason) => {
+                serializer.serialize_newtype_variant("DownloadState", 2, "Failed", reason)
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DownloadState {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum SavedPath {
+            Text(String),
+            Bytes(Vec<u8>),
+        }
+        #[derive(Deserialize)]
+        enum Wire {
+            Saving(u8),
+            Saved(SavedPath),
+            Failed(String),
+        }
+        Ok(match Wire::deserialize(deserializer)? {
+            Wire::Saving(percent) => DownloadState::Saving(percent),
+            Wire::Saved(SavedPath::Text(path)) => DownloadState::Saved(PathBuf::from(path)),
+            Wire::Saved(SavedPath::Bytes(bytes)) => DownloadState::Saved(path_from_bytes(bytes)),
+            Wire::Failed(reason) => DownloadState::Failed(reason),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +183,7 @@ pub fn progress_fraction(state: Option<&DownloadState>) -> Option<f32> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DownloadKey {
     pub conversation_id: String,
     pub message_key: String,
@@ -104,14 +200,48 @@ impl DownloadKey {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DownloadEntry {
+    pub key: DownloadKey,
+    pub name: String,
+    pub source: String,
+    pub state: DownloadState,
+}
+
+/// Downloads in the order they were started, one entry per file. Saved files survive a restart.
 #[derive(Default)]
 pub struct Downloads {
-    states: HashMap<DownloadKey, DownloadState>,
+    entries: Vec<DownloadEntry>,
 }
 
 impl Downloads {
     pub fn state(&self, key: &DownloadKey) -> Option<&DownloadState> {
-        self.states.get(key)
+        self.entry(key).map(|entry| &entry.state)
+    }
+
+    pub fn entry(&self, key: &DownloadKey) -> Option<&DownloadEntry> {
+        self.entries.iter().find(|entry| &entry.key == key)
+    }
+
+    pub fn entries(&self) -> &[DownloadEntry] {
+        &self.entries
+    }
+
+    pub fn saved_entries(&self) -> Vec<DownloadEntry> {
+        self.entries
+            .iter()
+            .filter(|entry| matches!(entry.state, DownloadState::Saved(_)))
+            .cloned()
+            .collect()
+    }
+
+    pub fn restore_saved(&mut self, entries: impl IntoIterator<Item = DownloadEntry>) {
+        for entry in entries {
+            if !matches!(entry.state, DownloadState::Saved(_)) || self.entry(&entry.key).is_some() {
+                continue;
+            }
+            self.entries.push(entry);
+        }
     }
 
     pub fn states_for(
@@ -129,29 +259,78 @@ impl Downloads {
             .collect()
     }
 
-    pub fn begin(&mut self, key: &DownloadKey) -> bool {
+    pub fn begin(&mut self, key: &DownloadKey, name: &str, source: &str) -> bool {
         if matches!(self.state(key), Some(DownloadState::Saving(_))) {
             return false;
         }
-        self.states.insert(key.clone(), DownloadState::Saving(0));
+        self.entries.retain(|entry| &entry.key != key);
+        self.entries.push(DownloadEntry {
+            key: key.clone(),
+            name: name.to_owned(),
+            source: source.to_owned(),
+            state: DownloadState::Saving(0),
+        });
+        self.prune_history();
         true
     }
 
+    fn prune_history(&mut self) {
+        let mut excess = self
+            .entries
+            .iter()
+            .filter(|entry| !matches!(entry.state, DownloadState::Saving(_)))
+            .count()
+            .saturating_sub(MAX_HISTORY_ENTRIES);
+        if excess == 0 {
+            return;
+        }
+        self.entries.retain(|entry| {
+            if excess > 0 && !matches!(entry.state, DownloadState::Saving(_)) {
+                excess -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
+
     pub fn set_progress(&mut self, key: &DownloadKey, percent: u8) {
-        if let Some(state @ DownloadState::Saving(_)) = self.states.get_mut(key) {
-            *state = DownloadState::Saving(percent.min(100));
+        if let Some(entry) = self.entries.iter_mut().find(|entry| &entry.key == key)
+            && matches!(entry.state, DownloadState::Saving(_))
+        {
+            entry.state = DownloadState::Saving(percent.min(100));
         }
     }
 
     pub fn finish(&mut self, key: &DownloadKey, outcome: Result<PathBuf, String>) {
-        if !matches!(self.state(key), Some(DownloadState::Saving(_))) {
+        let Some(entry) = self.entries.iter_mut().find(|entry| &entry.key == key) else {
+            return;
+        };
+        if !matches!(entry.state, DownloadState::Saving(_)) {
             return;
         }
-        let state = match outcome {
-            Ok(path) => DownloadState::Saved(path),
+        let mut saved_path = None;
+        entry.state = match outcome {
+            Ok(path) => {
+                if let Some(name) = path.file_name() {
+                    let name = name.to_string_lossy();
+                    if !name.is_empty() {
+                        entry.name = name.into_owned();
+                    }
+                }
+                saved_path = Some(path.clone());
+                DownloadState::Saved(path)
+            }
             Err(reason) => DownloadState::Failed(reason),
         };
-        self.states.insert(key.clone(), state);
+        if let Some(path) = saved_path {
+            let current = key.clone();
+            self.entries.retain(|entry| {
+                entry.key == current
+                    || !matches!(&entry.state, DownloadState::Saved(saved) if saved == &path)
+            });
+        }
+        self.prune_history();
     }
 }
 
@@ -201,15 +380,17 @@ pub fn safe_file_name(name: &str) -> String {
     }
 }
 
+#[cfg(not(windows))]
 fn split_extension(file_name: &str) -> (&str, &str) {
     match file_name.rfind('.') {
-        Some(dot) if dot > 0 && file_name.len() - dot <= MAX_EXTENSION_BYTES => {
+        Some(dot) if dot > 0 && file_name.len() - dot <= MAX_EXTENSION_LENGTH => {
             file_name.split_at(dot)
         }
         _ => (file_name, ""),
     }
 }
 
+#[cfg(not(windows))]
 fn truncate_on_boundary(text: &str, max_bytes: usize) -> &str {
     let mut end = max_bytes.min(text.len());
     while !text.is_char_boundary(end) {
@@ -218,6 +399,7 @@ fn truncate_on_boundary(text: &str, max_bytes: usize) -> &str {
     &text[..end]
 }
 
+#[cfg(not(windows))]
 pub fn numbered_name(file_name: &str, number: usize) -> String {
     let (stem, extension) = split_extension(file_name);
     let suffix = if number == 0 {
@@ -225,8 +407,92 @@ pub fn numbered_name(file_name: &str, number: usize) -> String {
     } else {
         format!(" ({number})")
     };
-    let budget = MAX_NAME_BYTES.saturating_sub(PART_OVERHEAD + suffix.len() + extension.len());
+    let budget = MAX_NAME_LENGTH.saturating_sub(suffix.len() + extension.len());
     format!("{}{suffix}{extension}", truncate_on_boundary(stem, budget))
+}
+
+#[cfg(windows)]
+pub fn numbered_name(file_name: &str, number: usize) -> String {
+    numbered_windows_name(OsStr::new(file_name), number)
+        .into_string()
+        .expect("numbering a valid Unicode name preserves UTF-16 surrogate pairs")
+}
+
+fn numbered_os_name(file_name: &OsStr, number: usize) -> OsString {
+    // Try the exact selected path before applying the budget to numbered alternatives.
+    if number == 0 {
+        return file_name.to_owned();
+    }
+    #[cfg(windows)]
+    return numbered_windows_name(file_name, number);
+    #[cfg(not(windows))]
+    match file_name.to_str() {
+        Some(file_name) => numbered_name(file_name, number).into(),
+        None => numbered_raw_os_name(file_name, number),
+    }
+}
+
+#[cfg(unix)]
+fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let bytes = file_name.as_bytes();
+    let (stem, extension) = match bytes.iter().rposition(|&byte| byte == b'.') {
+        Some(dot) if dot > 0 && bytes.len() - dot <= MAX_EXTENSION_LENGTH => {
+            (&bytes[..dot], &bytes[dot..])
+        }
+        _ => (bytes, &b""[..]),
+    };
+    let suffix = if number == 0 {
+        String::new()
+    } else {
+        format!(" ({number})")
+    };
+    let budget = MAX_NAME_LENGTH.saturating_sub(suffix.len() + extension.len());
+    let mut end = stem.len().min(budget);
+    while end > 0 && end < stem.len() && (stem[end] & 0xc0) == 0x80 {
+        end -= 1;
+    }
+    let mut out = Vec::with_capacity(end + suffix.len() + extension.len());
+    out.extend_from_slice(&stem[..end]);
+    out.extend_from_slice(suffix.as_bytes());
+    out.extend_from_slice(extension);
+    OsString::from_vec(out)
+}
+
+#[cfg(windows)]
+fn numbered_windows_name(file_name: &OsStr, number: usize) -> OsString {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let units: Vec<u16> = file_name.encode_wide().collect();
+    let (stem, extension) = match units.iter().rposition(|&unit| unit == u16::from(b'.')) {
+        Some(dot) if dot > 0 && units.len() - dot <= MAX_EXTENSION_LENGTH => {
+            (&units[..dot], &units[dot..])
+        }
+        _ => (&units[..], &[][..]),
+    };
+    let suffix: Vec<u16> = if number == 0 {
+        Vec::new()
+    } else {
+        format!(" ({number})").encode_utf16().collect()
+    };
+    let budget = MAX_NAME_LENGTH.saturating_sub(suffix.len() + extension.len());
+    let mut end = stem.len().min(budget);
+    if end > 0
+        && end < stem.len()
+        && (0xdc00..=0xdfff).contains(&stem[end])
+        && (0xd800..=0xdbff).contains(&stem[end - 1])
+    {
+        end -= 1;
+    }
+    let mut out = Vec::with_capacity(end + suffix.len() + extension.len());
+    out.extend_from_slice(&stem[..end]);
+    out.extend_from_slice(&suffix);
+    out.extend_from_slice(extension);
+    OsString::from_wide(&out)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
+    OsString::from(numbered_name(&file_name.to_string_lossy(), number))
 }
 
 pub fn pick_downloads_directory(download: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
@@ -282,6 +548,14 @@ pub fn reveal_target(path: &Path, exists: bool, fallback_folder: PathBuf) -> Rev
     }
 }
 
+/// The folder to show when a saved file is gone: its folder if it still exists, else Downloads.
+pub fn saved_folder(path: &Path) -> PathBuf {
+    path.parent()
+        .filter(|folder| folder.is_dir())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(downloads_directory)
+}
+
 fn home_dir() -> Option<&'static Path> {
     static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     HOME.get_or_init(|| directories::UserDirs::new().map(|d| d.home_dir().to_path_buf()))
@@ -333,13 +607,120 @@ fn reveal_command(path: &Path) -> std::process::Command {
     command.arg(path.parent().unwrap_or(path));
     #[cfg(target_os = "linux")]
     crate::linux_gpu::keep_from(&mut command);
+    #[cfg(target_os = "linux")]
+    crate::linux_fonts::keep_from(&mut command);
     command
+}
+
+#[cfg(unix)]
+type FileIdentity = (u64, u64);
+#[cfg(windows)]
+type FileIdentity = (u32, u64);
+#[cfg(not(any(unix, windows)))]
+type FileIdentity = std::time::SystemTime;
+
+/// The file a user confirmed they want to replace, identified at confirmation time.
+///
+/// The retained open handle keeps the original file alive, so its identity cannot be reused by
+/// a successor while the download runs. On Windows it is released immediately before the final
+/// rename (MoveFileEx cannot replace an open file). Only regular files are accepted.
+pub struct Replacement {
+    identity: FileIdentity,
+    #[cfg(any(unix, windows))]
+    _handle: std::fs::File,
+}
+
+#[cfg(target_os = "linux")]
+const OPEN_NONBLOCK: i32 = 0o4000;
+#[cfg(target_os = "macos")]
+const OPEN_NONBLOCK: i32 = 0x0004;
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+const OPEN_NONBLOCK: i32 = 0;
+
+#[cfg(unix)]
+fn open_confirmed_file(path: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).custom_flags(OPEN_NONBLOCK);
+    let file = options.open(path).ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
+#[cfg(windows)]
+fn open_confirmed_file(path: &Path) -> Option<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut options = std::fs::OpenOptions::new();
+    // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE so the final replace can proceed.
+    options.read(true).share_mode(0x0000_0007);
+    let file = options.open(path).ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
+impl Replacement {
+    /// Captures the identity of the regular file currently at `target`, or `None` otherwise.
+    pub fn confirm(target: &Path) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let handle = open_confirmed_file(target)?;
+            let metadata = handle.metadata().ok()?;
+            Some(Self {
+                identity: (metadata.dev(), metadata.ino()),
+                _handle: handle,
+            })
+        }
+        #[cfg(windows)]
+        {
+            let handle = open_confirmed_file(target)?;
+            Some(Self {
+                identity: file_identity_of(&handle)?,
+                _handle: handle,
+            })
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            Some(Self {
+                identity: file_identity(target)?,
+            })
+        }
+    }
+}
+
+#[cfg(windows)]
+fn file_identity_of(file: &std::fs::File) -> Option<FileIdentity> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Some((info.dwVolumeSerialNumber, index))
+}
+
+fn file_identity(path: &Path) -> Option<FileIdentity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::metadata(path).ok()?;
+        Some((metadata.dev(), metadata.ino()))
+    }
+    #[cfg(windows)]
+    {
+        let file = open_confirmed_file(path)?;
+        file_identity_of(&file)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        std::fs::metadata(path).ok()?.modified().ok()
+    }
 }
 
 pub struct PartFile {
     file: tempfile::NamedTempFile,
     target: PathBuf,
-    replace: bool,
+    replacement: Option<Replacement>,
 }
 
 /// The name the save dialog proposes: the first one in `directory` that is not taken.
@@ -351,24 +732,32 @@ pub fn free_name(directory: &Path, file_name: &str) -> String {
         .expect("the numbering never runs out")
 }
 
+fn target_directory(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
 impl PartFile {
-    /// Writes a uniquely named `<target>.XXXXXX.part` next to `target` (same folder, so the rename
-    /// stays on one filesystem). `finish` renames it over `target` only if `target` already existed
-    /// here (the user confirmed the overwrite); otherwise it claims a free name. Dropping it
-    /// unfinished deletes it.
-    pub fn create_at(target: &Path) -> std::io::Result<Self> {
-        let name = target
+    /// Writes a short, randomly named `.part` file next to `target` (same folder, so the rename
+    /// stays on one filesystem). `finish` renames it over `target` only when `replacement` names
+    /// the same file that is still there (the user confirmed replacing it); otherwise it claims a
+    /// free name. Dropping it unfinished deletes it.
+    pub fn create_at(target: &Path, replacement: Option<Replacement>) -> std::io::Result<Self> {
+        target
             .file_name()
             .ok_or_else(|| std::io::Error::other("the target has no file name"))?;
-        let directory = match target.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent,
-            _ => Path::new("."),
-        };
+        let directory = target_directory(target);
         std::fs::create_dir_all(directory)?;
-        let mut prefix = name.to_owned();
-        prefix.push(".");
+        // tempfile passes both paths straight to Win32. Use the extended form of the
+        // directory for staging, so even a long parent path can be published.
+        #[cfg(windows)]
+        let publish_directory = directory.canonicalize()?;
+        #[cfg(windows)]
+        let directory = publish_directory.as_path();
         let mut builder = tempfile::Builder::new();
-        builder.prefix(&prefix).suffix(PART_SUFFIX).rand_bytes(6); // 6: see PART_OVERHEAD
+        builder.suffix(PART_SUFFIX);
         // tempfile defaults to 0600; a download gets the usual 0666 minus the user's umask.
         #[cfg(unix)]
         {
@@ -379,8 +768,7 @@ impl PartFile {
         Ok(PartFile {
             file,
             target: target.to_path_buf(),
-            // An existing target here means the user confirmed "replace" in the OS dialog.
-            replace: target.exists(),
+            replacement,
         })
     }
 
@@ -391,24 +779,41 @@ impl PartFile {
     /// Returns the path actually written. A target that did not exist at `create_at` is claimed
     /// with create_new, so a download that finished first is never overwritten: this one moves
     /// to the next numbered name.
+    ///
+    /// When the user confirmed replacing an existing file, `finish` checks that the same file is
+    /// still at `target` before renaming over it. There is still a narrow window between that check
+    /// and the unconditional rename: another writer replacing `target` in that window would be
+    /// overwritten. Closing it would need an atomic conditional-replace primitive.
     pub fn finish(mut self) -> std::io::Result<PathBuf> {
         self.file.flush()?;
-        if self.replace {
-            self.file
-                .persist(&self.target)
-                .map_err(|error| error.error)?;
+        #[cfg(windows)]
+        let extended_target = {
+            let directory = target_directory(&self.target).canonicalize()?;
+            // The original folder may have changed during the download. Do not
+            // publish to the old folder and then report the new folder as Saved.
+            if self.file.path().parent() != Some(directory.as_path()) {
+                return Err(std::io::Error::other("the download folder changed"));
+            }
+            directory.join(self.target.file_name().unwrap())
+        };
+        #[cfg(windows)]
+        let target = extended_target.as_path();
+        #[cfg(not(windows))]
+        let target = self.target.as_path();
+        if let Some(replacement) = &self.replacement
+            && file_identity(target).as_ref() == Some(&replacement.identity)
+        {
+            // MoveFileEx cannot replace a file while another handle to it is open, so release the
+            // Windows confirmation handle immediately before the rename. Unix can keep it open.
+            #[cfg(windows)]
+            drop(self.replacement.take());
+            self.file.persist(target).map_err(|error| error.error)?;
             return Ok(self.target);
         }
-        let file_name = self
-            .target
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+        let file_name = target.file_name().unwrap();
         for number in 0usize.. {
-            let candidate = self
-                .target
-                .with_file_name(numbered_name(&file_name, number));
+            let numbered = numbered_os_name(file_name, number);
+            let candidate = target.with_file_name(&numbered);
             // Close the claim file before persist: Windows cannot replace an open file.
             match std::fs::OpenOptions::new()
                 .write(true)
@@ -418,7 +823,7 @@ impl PartFile {
             {
                 Ok(()) => {
                     return match self.file.persist(&candidate) {
-                        Ok(_) => Ok(candidate),
+                        Ok(_) => Ok(self.target.with_file_name(numbered)),
                         Err(error) => {
                             let _ = std::fs::remove_file(&candidate);
                             Err(error.error)
@@ -433,8 +838,11 @@ impl PartFile {
     }
 }
 
-pub fn write_demo_file(target: &Path) -> std::io::Result<PathBuf> {
-    let mut part = PartFile::create_at(target)?;
+pub fn write_demo_file(
+    target: &Path,
+    replacement: Option<Replacement>,
+) -> std::io::Result<PathBuf> {
+    let mut part = PartFile::create_at(target, replacement)?;
     part.write(DEMO_CONTENT)?;
     part.finish()
 }
@@ -465,20 +873,24 @@ mod tests {
     }
 
     #[test]
-    fn names_are_cut_so_the_part_file_fits_255_bytes() {
+    fn numbered_names_fit_within_255_units() {
         let long = format!("{}.pdf", "x".repeat(400));
         for number in [0, 1, 123] {
             let name = numbered_name(&long, number);
-            assert!(name.len() + PART_OVERHEAD <= 255, "{}", name.len());
+            assert!(name.len() <= 255, "{}", name.len());
             assert!(name.ends_with(".pdf"));
         }
         assert!(numbered_name(&long, 12).ends_with(" (12).pdf"));
-        let wide = format!("{}.txt", "\u{e4}".repeat(200));
+        let wide_stem = "\u{e4}".repeat(200);
+        let wide = format!("{wide_stem}.txt");
         let name = numbered_name(&wide, 1);
-        assert!(name.len() + PART_OVERHEAD <= 255);
+        #[cfg(not(windows))]
+        assert!(name.len() <= 255);
+        #[cfg(windows)]
+        assert_eq!(name, format!("{wide_stem} (1).txt"));
         assert!(name.ends_with(" (1).txt"));
         let huge_extension = format!("a.{}", "e".repeat(400));
-        assert!(numbered_name(&huge_extension, 0).len() + PART_OVERHEAD <= 255);
+        assert!(numbered_name(&huge_extension, 0).len() <= 255);
     }
 
     #[test]
@@ -563,8 +975,8 @@ mod tests {
     fn states_move_from_saving_to_saved_or_failed() {
         let mut downloads = Downloads::default();
         let key = key("m1", "u");
-        assert!(downloads.begin(&key));
-        assert!(!downloads.begin(&key));
+        assert!(downloads.begin(&key, "a.pdf", "Chat"));
+        assert!(!downloads.begin(&key, "a.pdf", "Chat"));
         downloads.set_progress(&key, 42);
         assert_eq!(downloads.state(&key), Some(&DownloadState::Saving(42)));
         downloads.finish(&key, Err("offline".into()));
@@ -572,7 +984,7 @@ mod tests {
             downloads.state(&key),
             Some(&DownloadState::Failed("offline".into()))
         );
-        assert!(downloads.begin(&key));
+        assert!(downloads.begin(&key, "a.pdf", "Chat"));
         assert_eq!(downloads.state(&key), Some(&DownloadState::Saving(0)));
         downloads.finish(&key, Ok(PathBuf::from("/d/a.pdf")));
         assert_eq!(
@@ -588,7 +1000,7 @@ mod tests {
         downloads.set_progress(&key, 10);
         downloads.finish(&key, Ok(PathBuf::from("/x")));
         assert_eq!(downloads.state(&key), None);
-        downloads.begin(&key);
+        downloads.begin(&key, "a.pdf", "Chat");
         downloads.finish(&key, Ok(PathBuf::from("/d/a.pdf")));
         downloads.set_progress(&key, 50);
         assert!(matches!(
@@ -596,7 +1008,7 @@ mod tests {
             Some(DownloadState::Saved(_))
         ));
         let failed = self::key("m2", "u");
-        downloads.begin(&failed);
+        downloads.begin(&failed, "b.pdf", "Chat");
         downloads.finish(&failed, Err("offline".into()));
         downloads.set_progress(&failed, 50);
         downloads.finish(&failed, Ok(PathBuf::from("/d/b.pdf")));
@@ -609,11 +1021,97 @@ mod tests {
     #[test]
     fn states_are_kept_per_conversation_message_and_url() {
         let mut downloads = Downloads::default();
-        downloads.begin(&DownloadKey::new("chat", "m1", "u2"));
-        downloads.begin(&DownloadKey::new("chat", "m2", "u1"));
-        downloads.begin(&DownloadKey::new("other", "m1", "u1"));
+        downloads.begin(&DownloadKey::new("chat", "m1", "u2"), "a.pdf", "Chat");
+        downloads.begin(&DownloadKey::new("chat", "m2", "u1"), "b.pdf", "Chat");
+        downloads.begin(&DownloadKey::new("other", "m1", "u1"), "c.pdf", "Other");
         let states = downloads.states_for("chat", "m1", &["u1", "u2"]);
         assert_eq!(states, vec![None, Some(DownloadState::Saving(0))]);
+    }
+
+    #[test]
+    fn entries_keep_the_name_and_source_in_start_order() {
+        let mut downloads = Downloads::default();
+        let first = DownloadKey::new("chat", "m1", "u1");
+        let second = DownloadKey::new("chat", "m2", "u2");
+        downloads.begin(&first, "report.pdf", "Design");
+        downloads.begin(&second, "notes.txt", "Weekly sync");
+        let entries = downloads.entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            (entries[0].name.as_str(), entries[0].source.as_str()),
+            ("report.pdf", "Design")
+        );
+        assert_eq!(
+            (entries[1].name.as_str(), entries[1].source.as_str()),
+            ("notes.txt", "Weekly sync")
+        );
+        downloads.finish(&first, Ok(PathBuf::from("/d/report.pdf")));
+        assert_eq!(
+            downloads.entry(&first).map(|entry| &entry.state),
+            Some(&DownloadState::Saved(PathBuf::from("/d/report.pdf")))
+        );
+    }
+
+    #[test]
+    fn retrying_moves_the_entry_to_the_end() {
+        let mut downloads = Downloads::default();
+        let first = DownloadKey::new("chat", "m1", "u1");
+        let second = DownloadKey::new("chat", "m2", "u2");
+        downloads.begin(&first, "report.pdf", "Design");
+        downloads.begin(&second, "notes.txt", "Weekly sync");
+        downloads.finish(&first, Err("offline".into()));
+        assert!(downloads.begin(&first, "report.pdf", "Design"));
+        let names: Vec<&str> = downloads
+            .entries()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, ["notes.txt", "report.pdf"]);
+        assert_eq!(downloads.state(&first), Some(&DownloadState::Saving(0)));
+    }
+
+    #[test]
+    fn finishing_uses_the_saved_file_name() {
+        let mut downloads = Downloads::default();
+        let key = DownloadKey::new("chat", "m1", "u1");
+        downloads.begin(&key, "report.pdf", "Design");
+        downloads.finish(&key, Ok(PathBuf::from("/d/report (1).pdf")));
+        assert_eq!(
+            downloads.entry(&key).map(|entry| entry.name.as_str()),
+            Some("report (1).pdf")
+        );
+    }
+
+    #[test]
+    fn only_saved_entries_are_restored_after_a_restart() {
+        let mut downloads = Downloads::default();
+        let saved = DownloadKey::new("chat", "m1", "u1");
+        let failed = DownloadKey::new("chat", "m2", "u2");
+        downloads.begin(&saved, "a.pdf", "Design");
+        downloads.finish(&saved, Ok(PathBuf::from("/d/a.pdf")));
+        downloads.begin(&failed, "b.pdf", "Design");
+        downloads.finish(&failed, Err("offline".into()));
+        let saved_entries = downloads.saved_entries();
+        assert_eq!(saved_entries.len(), 1);
+        assert_eq!(saved_entries[0].key, saved);
+        let mut restored = Downloads::default();
+        restored.restore_saved(saved_entries);
+        assert_eq!(
+            restored.state(&saved),
+            Some(&DownloadState::Saved(PathBuf::from("/d/a.pdf")))
+        );
+        assert_eq!(restored.state(&failed), None);
+    }
+
+    #[test]
+    fn a_missing_saved_file_falls_back_to_an_existing_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let gone = directory.path().join("gone.pdf");
+        assert_eq!(saved_folder(&gone), directory.path());
+        assert_eq!(
+            saved_folder(Path::new("/nonexistent-folder/gone.pdf")),
+            downloads_directory()
+        );
     }
 
     #[test]
@@ -698,7 +1196,7 @@ mod tests {
     fn part_file_is_renamed_on_finish() {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
-        let mut part = PartFile::create_at(&target).unwrap();
+        let mut part = PartFile::create_at(&target, None).unwrap();
         part.write(b"hi").unwrap();
         assert_eq!(part_files(directory.path()), 1);
         assert_eq!(part.finish().unwrap(), target);
@@ -707,10 +1205,89 @@ mod tests {
     }
 
     #[test]
+    fn a_full_length_name_survives_staging_and_a_collision() {
+        let directory = tempfile::tempdir().unwrap();
+        let name = format!("{}.pdf", "x".repeat(251));
+        let target = directory.path().join(&name);
+        assert_eq!(free_name(directory.path(), &name), name);
+        let mut first = PartFile::create_at(&target, None).unwrap();
+        let mut second = PartFile::create_at(&target, None).unwrap();
+        first.write(b"first").unwrap();
+        second.write(b"second").unwrap();
+        assert_eq!(first.finish().unwrap(), target);
+        let numbered = directory
+            .path()
+            .join(format!("{} (1).pdf", "x".repeat(247)));
+        assert_eq!(second.finish().unwrap(), numbered);
+        assert_eq!(std::fs::read(target).unwrap(), b"first");
+        assert_eq!(std::fs::read(numbered).unwrap(), b"second");
+        assert_eq!(part_files(directory.path()), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_as_uses_the_selected_windows_name_even_over_255_utf8_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join(format!("{}.pdf", "é".repeat(130)));
+        let part = PartFile::create_at(&target, None).unwrap();
+        assert_eq!(part.finish().unwrap(), target);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_as_replaces_and_reports_the_selected_path_in_a_long_windows_directory() {
+        use std::os::windows::ffi::OsStrExt as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        let base_length = directory.path().as_os_str().encode_wide().count();
+        // Put both the staging file and destination over MAX_PATH.
+        let nested = directory
+            .path()
+            .join("a".repeat(248usize.saturating_sub(base_length)));
+        let target = nested.join("the selected report.pdf");
+        assert!(target.as_os_str().encode_wide().count() > 260);
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(&target, b"old").unwrap();
+
+        let replacement = Replacement::confirm(&target).unwrap();
+        let mut part = PartFile::create_at(&target, Some(replacement)).unwrap();
+        assert!(matches!(
+            part.file.path().components().next(),
+            Some(std::path::Component::Prefix(prefix)) if prefix.kind().is_verbatim()
+        ));
+        part.write(b"new").unwrap();
+
+        assert_eq!(part.finish().unwrap(), target);
+        assert_eq!(std::fs::read(target).unwrap(), b"new");
+        assert_eq!(part_files(&nested), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn numbered_windows_names_keep_valid_unicode_stems() {
+        let directory = tempfile::tempdir().unwrap();
+        let stem = "é".repeat(124);
+        let name = format!("{stem}.pdf");
+        let numbered = format!("{stem} (1).pdf");
+        std::fs::write(directory.path().join(&name), b"existing").unwrap();
+        assert_eq!(free_name(directory.path(), &name), numbered);
+        assert_eq!(numbered_os_name(OsStr::new(&name), 1), numbered.as_str());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_numbering_does_not_split_a_surrogate_pair() {
+        let name = format!("{}{}.pdf", "x".repeat(246), '😀');
+        let expected = format!("{} (1).pdf", "x".repeat(246));
+        assert_eq!(numbered_name(&name, 1), expected);
+        assert_eq!(numbered_os_name(OsStr::new(&name), 1), expected.as_str());
+    }
+
+    #[test]
     fn a_missing_download_folder_is_created() {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("Downloads").join("a.txt");
-        let mut part = PartFile::create_at(&target).unwrap();
+        let mut part = PartFile::create_at(&target, None).unwrap();
         part.write(b"hi").unwrap();
         assert_eq!(part.finish().unwrap(), target);
     }
@@ -735,8 +1312,8 @@ mod tests {
         let target = directory.path().join("a.txt");
         let theirs = directory.path().join("a.txt.part");
         std::fs::write(&theirs, b"mine").unwrap();
-        let mut first = PartFile::create_at(&target).unwrap();
-        let mut second = PartFile::create_at(&target).unwrap();
+        let mut first = PartFile::create_at(&target, None).unwrap();
+        let mut second = PartFile::create_at(&target, None).unwrap();
         first.write(b"first").unwrap();
         second.write(b"second").unwrap();
         let first_path = first.finish().unwrap();
@@ -755,7 +1332,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
         std::fs::write(&target, b"old").unwrap();
-        let mut part = PartFile::create_at(&target).unwrap();
+        let mut part = PartFile::create_at(&target, None).unwrap();
         part.write(b"hi").unwrap();
         drop(part);
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
@@ -765,10 +1342,18 @@ mod tests {
     #[test]
     fn a_failed_download_claims_no_name() {
         let directory = tempfile::tempdir().unwrap();
-        let mut part = PartFile::create_at(&directory.path().join("a.txt")).unwrap();
+        let mut part = PartFile::create_at(&directory.path().join("a.txt"), None).unwrap();
         part.write(b"hi").unwrap();
         drop(part);
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn replacement_confirmation_rejects_non_regular_targets() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(Replacement::confirm(&folder).is_none());
     }
 
     #[test]
@@ -776,10 +1361,182 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
         std::fs::write(&target, b"old").unwrap();
-        let mut part = PartFile::create_at(&target).unwrap();
+        let replacement = Replacement::confirm(&target).unwrap();
+        let mut part = PartFile::create_at(&target, Some(replacement)).unwrap();
         part.write(b"new").unwrap();
         assert_eq!(part.finish().unwrap(), target);
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn unconfirmed_existing_target_is_not_overwritten() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("a.txt");
+        std::fs::write(&target, b"old").unwrap();
+        let mut part = PartFile::create_at(&target, None).unwrap();
+        part.write(b"new").unwrap();
+        assert_eq!(part.finish().unwrap(), directory.path().join("a (1).txt"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert_eq!(
+            std::fs::read(directory.path().join("a (1).txt")).unwrap(),
+            b"new"
+        );
+    }
+
+    #[test]
+    fn confirmed_replacement_does_not_overwrite_a_new_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("a.txt");
+        std::fs::write(&target, b"old").unwrap();
+        let replacement = Replacement::confirm(&target).unwrap();
+        let mut part = PartFile::create_at(&target, Some(replacement)).unwrap();
+        std::fs::remove_file(&target).unwrap();
+        std::fs::write(&target, b"successor").unwrap();
+        part.write(b"new").unwrap();
+        assert_eq!(part.finish().unwrap(), directory.path().join("a (1).txt"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"successor");
+        assert_eq!(
+            std::fs::read(directory.path().join("a (1).txt")).unwrap(),
+            b"new"
+        );
+    }
+
+    #[test]
+    fn replacement_confirmation_requires_target_at_confirmation() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("a.txt");
+        let replacement = Replacement::confirm(&target);
+        assert!(replacement.is_none());
+        let mut part = PartFile::create_at(&target, replacement).unwrap();
+        std::fs::write(&target, b"successor").unwrap();
+        part.write(b"new").unwrap();
+        assert_eq!(part.finish().unwrap(), directory.path().join("a (1).txt"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"successor");
+        assert_eq!(
+            std::fs::read(directory.path().join("a (1).txt")).unwrap(),
+            b"new"
+        );
+    }
+
+    #[test]
+    fn confirmed_replacement_survives_target_growth() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("a.txt");
+        std::fs::write(&target, b"old").unwrap();
+        let replacement = Replacement::confirm(&target).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&target)
+            .unwrap()
+            .write_all(b" more")
+            .unwrap();
+        let mut part = PartFile::create_at(&target, Some(replacement)).unwrap();
+        part.write(b"new").unwrap();
+        assert_eq!(part.finish().unwrap(), target);
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+    }
+
+    #[test]
+    fn history_keeps_active_downloads_and_the_newest_finished_entries() {
+        let mut downloads = Downloads::default();
+        for index in 0..MAX_HISTORY_ENTRIES + 3 {
+            let key = DownloadKey::new("chat", &format!("m{index}"), "url");
+            assert!(downloads.begin(&key, "file", "source"));
+            downloads.finish(&key, Ok(PathBuf::from(format!("/tmp/f{index}"))));
+        }
+        let active = DownloadKey::new("chat", "active", "url");
+        assert!(downloads.begin(&active, "active", "source"));
+        assert_eq!(downloads.entries().len(), MAX_HISTORY_ENTRIES + 1);
+        assert!(downloads.entry(&active).is_some());
+        assert!(
+            downloads
+                .entry(&DownloadKey::new("chat", "m0", "url"))
+                .is_none()
+        );
+        assert!(
+            downloads
+                .entry(&DownloadKey::new(
+                    "chat",
+                    &format!("m{}", MAX_HISTORY_ENTRIES + 2),
+                    "url"
+                ))
+                .is_some()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_saved_paths_do_not_break_history_serialization() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let entry = DownloadEntry {
+            key: DownloadKey::new("chat", "m1", "url"),
+            name: "a.txt".to_owned(),
+            source: "Design".to_owned(),
+            state: DownloadState::Saved(PathBuf::from(OsString::from_vec(vec![
+                b'/', b't', b'm', b'p', b'/', 0xff,
+            ]))),
+        };
+        let original = entry.key.clone();
+        let expected = match &entry.state {
+            DownloadState::Saved(path) => path.as_os_str().as_encoded_bytes().to_vec(),
+            _ => unreachable!(),
+        };
+        let json = serde_json::to_string(&[entry]).unwrap();
+        let restored: Vec<DownloadEntry> = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored[0].key, original);
+        let DownloadState::Saved(path) = &restored[0].state else {
+            panic!("expected saved entry");
+        };
+        assert_eq!(path.as_os_str().as_encoded_bytes(), expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn numbered_fallback_keeps_non_utf8_basename_bytes() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let name = OsString::from_vec(vec![b'a', 0xff, b'.', b't', b'x', b't']);
+        assert_eq!(
+            numbered_os_name(&name, 0).as_bytes(),
+            &[b'a', 0xff, b'.', b't', b'x', b't']
+        );
+        assert_eq!(
+            numbered_os_name(&name, 1).as_bytes(),
+            &[b'a', 0xff, b' ', b'(', b'1', b')', b'.', b't', b'x', b't']
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_non_unicode_saved_paths_round_trip_through_history() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let wide = vec![0x61, 0xd800, 0x62];
+        let entry = DownloadEntry {
+            key: DownloadKey::new("chat", "m1", "url"),
+            name: "a.txt".to_owned(),
+            source: "Design".to_owned(),
+            state: DownloadState::Saved(PathBuf::from(OsString::from_wide(&wide))),
+        };
+        let original = entry.key.clone();
+        let json = serde_json::to_string(&[entry]).unwrap();
+        let restored: Vec<DownloadEntry> = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored[0].key, original);
+        let DownloadState::Saved(path) = &restored[0].state else {
+            panic!("expected saved entry");
+        };
+        assert_eq!(path.as_os_str().encode_wide().collect::<Vec<_>>(), wide);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn legacy_utf8_bytes_in_history_still_deserialize_on_windows() {
+        let json = r#"[{"key":{"conversation_id":"chat","message_key":"m1","open_url":"url"},"name":"a.txt","source":"Design","state":{"Saved":[67,58,92,97,46,116,120,116]}}]"#;
+        let restored: Vec<DownloadEntry> = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            restored[0].state,
+            DownloadState::Saved(PathBuf::from("C:\\a.txt"))
+        );
     }
 }
