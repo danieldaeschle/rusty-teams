@@ -683,6 +683,14 @@ mod tests {
     #[test]
     fn unchanged_upsert_skips_rewrites_and_fts5_churn_while_edits_update_index() {
         let store = Store::open_in_memory().unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO chats (id, kind, title) VALUES ('c', 'group', 'C')",
+                [],
+            )
+            .unwrap();
         let mut msg = sample_message("m1", 1, "<p>Quarterly budget review</p>");
         store.upsert_messages(std::slice::from_ref(&msg)).unwrap();
         assert_eq!(store.search_messages("budget", None, 10).unwrap().len(), 1);
