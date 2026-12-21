@@ -160,7 +160,7 @@ pub(crate) fn snap_browser(path: &Path) -> Option<String> {
         {
             return Some(name);
         }
-        let Ok(target) = std::fs::read_link(&current) else {
+        let Some(target) = crate::host::read_link(&current) else {
             break;
         };
         current = if target.is_absolute() {
@@ -172,7 +172,14 @@ pub(crate) fn snap_browser(path: &Path) -> Option<String> {
                 .join(target)
         };
     }
-    snap_name_from_path(&current).or_else(|| snap_name_from_wrapper(&current))
+    if let Some(name) = snap_name_from_path(&current).or_else(|| snap_name_from_wrapper(&current)) {
+        return Some(name);
+    }
+    // A tree of regular directories under /opt can still resolve into /snap/<name>/...
+    let canonical = crate::host::canonicalize(path)?;
+    (canonical != path)
+        .then(|| snap_name_from_path(&canonical))
+        .flatten()
 }
 
 fn snap_name_from_path(path: &Path) -> Option<String> {
@@ -194,17 +201,17 @@ fn snap_name_token(text: &str) -> Option<String> {
 }
 
 fn snap_name_from_wrapper(path: &Path) -> Option<String> {
-    let metadata = std::fs::metadata(path).ok()?;
-    if !metadata.is_file() || metadata.len() > SNAP_WRAPPER_LIMIT {
+    let len = crate::host::file_len(path)?;
+    if len > SNAP_WRAPPER_LIMIT {
         return None;
     }
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = crate::host::read_to_string(path)?;
     text.lines().find_map(snap_name_from_wrapper_line)
 }
 
 /// A snap launcher path counts only as a command word on a non-comment line.
 fn snap_name_from_wrapper_line(line: &str) -> Option<String> {
-    let line = line.split('#').next().unwrap_or("").trim();
+    let line = strip_shell_comment(line);
     if line.is_empty() {
         return None;
     }
@@ -219,6 +226,25 @@ fn snap_name_from_wrapper_line(line: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Drops an unquoted `#` comment; `#` inside quotes stays part of the command.
+fn strip_shell_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut chars = line.char_indices();
+    while let Some((index, ch)) = chars.next() {
+        match ch {
+            '\\' if in_double => {
+                let _ = chars.next();
+            }
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '#' if !in_single && !in_double => return line[..index].trim(),
+            _ => {}
+        }
+    }
+    line.trim()
 }
 
 /// The protocol family of the sign-in browser: Chromium speaks CDP, Firefox WebDriver BiDi.
@@ -1239,6 +1265,14 @@ mod tests {
             Path::new(&commented.profile),
             Path::new("/home/joe/.local/share/rusty-teams-firefox")
         );
+
+        let quoted_hash = directory.path().join("firefox-quoted-hash");
+        std::fs::write(
+            &quoted_hash,
+            "#!/bin/sh\nLABEL=\"#\"; exec /snap/bin/firefox \"$@\"\n",
+        )
+        .unwrap();
+        assert_eq!(snap_browser(&quoted_hash).as_deref(), Some("firefox"));
     }
 
     #[cfg(unix)]

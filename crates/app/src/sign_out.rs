@@ -216,8 +216,7 @@ fn remove_account(account: &Account, data_dir: &Path) -> Vec<String> {
     let _ = account;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        let mut running = stop_sign_in_browsers(account);
-        running.extend(stop_leftover_profile_browsers(account));
+        let running = stop_sign_in_browsers(account);
         if !running.is_empty() {
             // A running browser keeps the old session and signs the app back in, so removing
             // the caches now would only lose them again: leave everything for the next start.
@@ -225,6 +224,14 @@ fn remove_account(account: &Account, data_dir: &Path) -> Vec<String> {
                 .into_iter()
                 .map(|error| format!("sign-in browser still running: {error}"))
                 .collect();
+        }
+        // A leftover Flatpak/snap holder is stopped when possible. Failure here must not defer
+        // deleting the account caches: if that profile stays locked, only its remove fails and
+        // the marker retries, without wiping a later sign-in that already replaced the caches.
+        for error in stop_leftover_profile_browsers(account) {
+            app_base::diagnostics::record(format!(
+                "sign-out: leftover profile browser not stopped: {error}"
+            ));
         }
     }
     remove_calendar_credentials(&account_paths(data_dir));
@@ -322,22 +329,38 @@ fn remove_calendar_credentials(targets: &[PathBuf]) {
 /// the user may have switched browsers.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browser_profiles(account: &Account) -> Vec<PathBuf> {
-    let Some(config) = crate::linux_browser::account_browser_config(
-        account,
-        app_base::account_context::TeamsContext::Work,
-    ) else {
+    use app_base::account_context::TeamsContext;
+    let Some(config) = crate::linux_browser::account_browser_config(account, TeamsContext::Work)
+    else {
         return Vec::new();
     };
     let Some(parent) = config.mode_file.parent() else {
         return Vec::new();
     };
-    let extra_folders = directories::BaseDirs::new()
+    let mut extra_folders = directories::BaseDirs::new()
         .map(|base| {
             let mut folders = browser::flatpak_profile_folders(base.home_dir());
             folders.extend(browser::snap_profile_folders(base.home_dir()));
             folders
         })
         .unwrap_or_default();
+    // Always erase the profile folder the current Work/Personal selection would open, even when
+    // `~/snap` cannot be listed and that snap name is outside the fixed inventory.
+    for context in [TeamsContext::Work, TeamsContext::Personal] {
+        let Some(config) = crate::linux_browser::account_browser_config(account, context) else {
+            continue;
+        };
+        let Some(profile_parent) = Path::new(&config.profile).parent() else {
+            continue;
+        };
+        if profile_parent != parent
+            && !extra_folders
+                .iter()
+                .any(|folder| folder.as_path() == profile_parent)
+        {
+            extra_folders.push(profile_parent.to_path_buf());
+        }
+    }
     profile_paths(account, parent, &extra_folders)
 }
 

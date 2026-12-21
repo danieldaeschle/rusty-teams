@@ -183,7 +183,7 @@ pub fn stop_browsers_holding(platform: Platform, profile: &str) -> Result<(), Br
     if !matches!(platform, Platform::Linux | Platform::Macos) {
         return Ok(());
     }
-    let listing = run("ps", &["-x", "-ww", "-o", "pid=,command="])?;
+    let listing = run_listing("ps", &["-x", "-ww", "-o", "pid=,command="], None)?;
     let mut errors = Vec::new();
     for pid in pids_holding_profile(&listing, profile) {
         let now = Instant::now();
@@ -283,8 +283,34 @@ fn process_command_line(platform: Platform, pid: &str) -> Option<String> {
 }
 
 fn command_runs_firefox_profile(command: &str, profile: &str) -> bool {
-    let flag = format!("--profile {profile}");
-    command.ends_with(&flag) || command.contains(&format!("{flag} "))
+    // `ps` joins arguments with spaces and drops quotes. Match the full profile path, including
+    // spaces, and reject both a longer glued token (`P` in `P-work`) and a following path word
+    // (`P` in `P backup`).
+    for prefix in ["--profile ", "--profile="] {
+        let needle = format!("{prefix}{profile}");
+        let Some(index) = command.find(&needle) else {
+            continue;
+        };
+        let before_ok = command[..index]
+            .chars()
+            .next_back()
+            .is_none_or(|c| c.is_whitespace());
+        if before_ok && firefox_profile_argument_ends(&command[index + needle.len()..]) {
+            return true;
+        }
+    }
+    false
+}
+
+fn firefox_profile_argument_ends(rest: &str) -> bool {
+    match rest.chars().next() {
+        None => true,
+        Some(c) if c.is_whitespace() => {
+            let rest = rest.trim_start();
+            rest.is_empty() || rest.starts_with('-')
+        }
+        _ => false,
+    }
 }
 
 /// Whether `pid` was started with `--user-data-dir=<profile>`. A Flatpak browser writes the PID
@@ -517,6 +543,14 @@ mod tests {
         ));
         assert!(!command_runs_firefox_profile(
             &format!("firefox --profile {profile}-work --no-remote"),
+            profile
+        ));
+        assert!(!command_runs_firefox_profile(
+            &format!("firefox --profile {profile} backup --no-remote"),
+            profile
+        ));
+        assert!(command_runs_firefox_profile(
+            &format!("firefox --profile={profile}"),
             profile
         ));
         assert!(!command_runs_firefox_profile(

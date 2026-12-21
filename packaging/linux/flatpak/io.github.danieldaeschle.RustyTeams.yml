@@ -47,7 +47,7 @@ finish-args:
   - --filesystem=xdg-download
   # Snap Firefox keeps the session profile in ~/snap/<name>/common, which the snap can write
   # and the app must prepare and sign-out must erase. The sandbox does not see that tree otherwise.
-  - --filesystem=home/snap:create
+  - --filesystem=~/snap:create
 build-options:
   no-debuginfo: true
 modules:
