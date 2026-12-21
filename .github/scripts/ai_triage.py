@@ -76,11 +76,17 @@ Task for work items such as refactors, trackers, tests or CI. null when you cann
 areas: pick from this list only: {areas}
 
 priority:
-- P1: next release. An important feature is broken for many users (sign-in, chats not loading, messages
-  not sent or lost, calls failing, microphone or camera not working, a crash), or the app clearly differs
-  from Teams in something other people see.
-- P2: normal. Most bugs with a workaround or limited reach, and most features.
-- P3: some day. Cosmetic issues, rare setups, nice-to-have features, large features without a clear plan.
+- P1: next release.
+  - A core flow is broken for everyone or nearly everyone: sign-in, chats or messages not loading or not
+    arriving live, messages not sent or lost, calls failing, inviting people to a meeting, a crash on start.
+  - Or a part everyone uses daily (search, chat list, composer, messages, calls, meetings) looks or works
+    clearly differently from Teams. This counts for a Feature too: "make the search work like Teams" is P1.
+- P2: normal, the default.
+  - A bug limited to one operating system, one desktop, unusual hardware or settings, or a license edge case,
+    even when the feature does not work at all for the reporter.
+  - A vague report from one user without details.
+  - Most features, including ones Teams has that are used less often.
+- P3: some day. Cosmetic details, rare setups, nice-to-have extras, large features without a clear plan.
 possible_p0: true only if the app does not start for many users, calls fail for everyone, data is lost,
 or there is a security problem. Otherwise false.
 
