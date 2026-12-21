@@ -107,7 +107,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(env["COPILOT_GITHUB_TOKEN"], "copilot-token")
         self.assertNotIn("GITHUB_TOKEN", env)
         self.assertNotIn("OTHER_SECRET", env)
-        self.assertNotEqual(env["HOME"], run.call_args.kwargs.get("cwd", "/nonexistent"))
+        command = run.call_args.args[0]
+        self.assertEqual(env["HOME"], command[command.index("-C") + 1])
 
     def test_failed_run_raises_one_safe_line(self):
         failed = subprocess.CompletedProcess([], 1, stdout="", stderr='\nModel "m" is not available.\n::add-mask::x\n')

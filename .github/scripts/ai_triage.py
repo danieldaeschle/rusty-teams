@@ -157,13 +157,15 @@ def ask_model(model: str, prompt: str, token: str) -> str:
             cli_command(model, prompt, folder), env=env, capture_output=True, text=True, timeout=TIMEOUT_SECONDS
         )
     if result.returncode != 0:
-        raise RuntimeError(f"exit {result.returncode}: {short_error(result.stderr or result.stdout)}")
+        # Only stderr: stdout is the model's answer and can quote the issue.
+        raise RuntimeError(f"exit {result.returncode}: {short_error(result.stderr)}")
     return result.stdout
 
 
 def suggest(title: str, body: str, known_areas: set[str], token: str, models=MODELS) -> Suggestion | None:
     """The first valid answer from MODELS, or None when no model answers."""
     if not token:
+        print("::notice::no COPILOT_GITHUB_TOKEN; triage goes on without a model suggestion")
         return None
     prompt = build_prompt(title, body, known_areas)
     for model in models:

@@ -12,7 +12,7 @@ on:
     inputs:
       count:
         description: Number of triaged issues to compare
-        default: "60"
+        default: "20"
 
 permissions:
   contents: read
@@ -28,7 +28,8 @@ jobs:
     # A fork's PR gets no secrets, so there is no Copilot token.
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # About 40 s per issue.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +37,7 @@ jobs:
           sparse-checkout: .github/scripts
 
       - name: Install Copilot CLI
-        run: npm install --global --no-fund --no-audit @github/copilot@1.0.129
+        run: npm install --global --ignore-scripts --no-fund --no-audit @github/copilot@1.0.129
 
       - name: Compare
         env:
