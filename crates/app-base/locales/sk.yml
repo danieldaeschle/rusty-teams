@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: reakcia nebola odoslaná"
   personal_delete_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: správa nebola odstránená"
   personal_reply_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: možno odosielať iba obyčajné chatové správy"
+  personal_library_download_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: sťahovanie z knižnice súborov nie je podporované"
+  personal_link_download_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: tento odkaz na súbor nemožno stiahnuť"
 settings:
   search:
     no_results: Nenašli sa žiadne nastavenia
@@ -785,6 +787,8 @@ calls:
     err_other_outlook_rsvp: "Na kalendáre Outlook iba na čítanie nemožno odpovedať"
     err_cancelled: "Požiadavka bola zrušená."
     partial_create: "Odkaz na schôdzku je pripravený, ale zápis do kalendára zlyhal pre %{calendars}: %{url}"
+    caldav_save_only: "Schôdzka uložená, ale tento kalendár CalDAV nemôže posielať pozvánky: %{url}"
+    invites_unsent: "Schôdzka uložená, ale pozvánky neboli odoslané: %{url}"
     repeat_never: "Neopakuje sa"
     repeat_daily: "Denne"
     repeat_weekdays: "V pracovné dni"
@@ -1820,7 +1824,10 @@ composer:
     style_heading_2: "Nadpis 2"
     style_heading_3: "Nadpis 3"
   mention:
+    add_someone: "Pridať niekoho do chatu"
     channel: "Kanál"
+    everyone: "Upozorniť všetkých v chate"
+    suggestions: "Návrhy"
     tag: "Značka"
     team: "Tím"
   plus:
@@ -2479,6 +2486,7 @@ message_row:
   send_now: "Odoslať teraz"
 new_chat:
   group_name_placeholder: "Názov skupiny (nepovinné)"
+  invite_email: "Pozvať %{email}"
   name: "Názov"
   new_group: "Nový skupinový chat s vami a ďalšími %{count} ľuďmi"
   no_messages: "Zatiaľ žiadne správy. Pozdravte ostatných."

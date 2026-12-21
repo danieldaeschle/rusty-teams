@@ -607,6 +607,8 @@ fn reveal_command(path: &Path) -> std::process::Command {
     command.arg(path.parent().unwrap_or(path));
     #[cfg(target_os = "linux")]
     crate::linux_gpu::keep_from(&mut command);
+    #[cfg(target_os = "linux")]
+    crate::linux_fonts::keep_from(&mut command);
     command
 }
 

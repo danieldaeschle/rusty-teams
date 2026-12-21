@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없어 반응을 보내지 않았습니다"
   personal_delete_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없어 메시지를 삭제하지 않았습니다"
   personal_reply_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없습니다. 일반 채팅 메시지만 보낼 수 있습니다"
+  personal_library_download_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없습니다. 파일 라이브러리 다운로드는 지원되지 않습니다"
+  personal_link_download_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없습니다. 이 파일 링크는 다운로드할 수 없습니다"
 settings:
   search:
     no_results: "설정을 찾을 수 없습니다"
@@ -785,6 +787,8 @@ calls:
     err_other_outlook_rsvp: "읽기 전용 Outlook 일정에서는 참석 여부를 회신할 수 없습니다"
     err_cancelled: "요청이 취소되었습니다."
     partial_create: "모임 링크는 준비되었지만 %{calendars} 일정에 기록하지 못했습니다: %{url}"
+    caldav_save_only: "모임은 저장되었지만 이 CalDAV 일정은 초대를 보낼 수 없습니다: %{url}"
+    invites_unsent: "모임은 저장되었지만 초대가 전송되지 않았습니다: %{url}"
     repeat_never: "반복되지 않음"
     repeat_daily: "매일"
     repeat_weekdays: "평일"
@@ -1820,7 +1824,10 @@ composer:
     style_heading_2: "제목 2"
     style_heading_3: "제목 3"
   mention:
+    add_someone: "채팅에 사람 추가"
     channel: "채널"
+    everyone: "채팅의 모든 사람에게 알림"
+    suggestions: "제안"
     tag: "태그"
     team: "팀"
   plus:
@@ -2479,6 +2486,7 @@ message_row:
   send_now: "지금 보내기"
 new_chat:
   group_name_placeholder: "그룹 이름(선택 사항)"
+  invite_email: "%{email} 초대"
   name: "이름"
   new_group: "나와 %{count}명이 참여하는 새 그룹 채팅"
   no_messages: "아직 메시지가 없습니다. 인사를 나눠보세요."

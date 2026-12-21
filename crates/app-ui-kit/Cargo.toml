@@ -19,3 +19,6 @@ gpui-kit.workspace = true
 store.workspace = true
 teams-core.workspace = true
 unicode-segmentation = "1"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui-pre-wgpu = "=0.3.8"

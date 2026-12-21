@@ -167,6 +167,19 @@ fn typed_link_keeps_the_label_and_carries_the_url() {
     );
 }
 
+#[test]
+fn typed_and_pasted_markdown_links_keep_balanced_parentheses() {
+    let url = "https://example.com/a_(b(c))/Ticket/912";
+    let markdown = format!("see [docs]({url}).");
+    for draft in [typed_draft(&markdown), Draft::from_markdown(&markdown)] {
+        assert_eq!(draft.text(), "see docs.");
+        assert_eq!(draft.marks(), [mark(4..8, MarkKind::Link(url.into()))]);
+    }
+
+    let incomplete = "[docs](https://example.com/a_(b)/next";
+    assert_eq!(typed_draft(incomplete).text(), incomplete);
+}
+
 fn typed_autolinked(draft: &mut Draft, text: &str) {
     for character in text.chars() {
         let mut next = draft.text().to_owned();
@@ -1359,6 +1372,93 @@ fn pasted_table_cells_snap_their_colours_too() {
     );
 }
 
+/// Parses `text` and pastes it below a line, as the composer does. Each shape took from
+/// several seconds to over a minute in a debug build before parsing and pasting were made
+/// linear; they now take milliseconds.
+fn pasted_markdown_in_linear_time(text: &str) -> Draft {
+    let started = std::time::Instant::now();
+    let draft = Draft::from_markdown(text);
+    let mut pasted = Draft::plain("above\n");
+    pasted.take_edits();
+    pasted.paste_lines(6..6, &draft.slice(0..usize::MAX));
+    let elapsed = started.elapsed();
+    let shown: String = text.chars().take(20).collect();
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "{elapsed:?} for {shown:?}"
+    );
+    // The markers of the pasted lines are part of the one edit that inserts them.
+    let edits = pasted.take_edits();
+    assert!(
+        edits.len() == 1 && edits[0].0 == (6..6) && edits[0].1 == draft.text(),
+        "{shown:?}"
+    );
+    assert!(pasted.text()[6..] == *draft.text(), "{shown:?}");
+    draft
+}
+
+#[test]
+fn long_runs_of_markdown_punctuation_paste_in_linear_time_and_stay_text() {
+    for text in [
+        "[a](".repeat(16_000),
+        ">".repeat(64_000),
+        "*".repeat(64_000),
+        "`".repeat(64_000),
+        "\\".repeat(64_000),
+        "~".repeat(64_000),
+        "[".repeat(64_000),
+        "](".repeat(32_000),
+        "_a ".repeat(64_000),
+        "#".repeat(64_000),
+        "(www.a:".repeat(10_000) + "b",
+        "(www.a\u{FFF7}".repeat(8_000),
+        format!("{}](note:{})", "[".repeat(32_000), "x".repeat(32_000)),
+    ] {
+        let draft = pasted_markdown_in_linear_time(&text);
+        let shown: String = text.chars().take(20).collect();
+        assert!(draft.text() == text, "{shown:?}");
+        assert_eq!(draft.lines(), [LineKind::Text]);
+        assert!(draft.marks().is_empty(), "{shown:?}");
+    }
+}
+
+#[test]
+fn a_link_or_url_after_a_long_run_keeps_its_format() {
+    // The label runs from the first `[` to the `]`, as it always did.
+    let openers = "[".repeat(256_000);
+    let draft = pasted_markdown_in_linear_time(&format!("{openers}a](https://x.y) _b_"));
+    assert!(draft.text() == format!("{}a b", &openers[1..]));
+    let end = openers.len();
+    assert_eq!(
+        draft.marks(),
+        [
+            mark(0..end, MarkKind::Link("https://x.y".into())),
+            mark(end + 1..end + 2, MarkKind::Italic),
+        ]
+    );
+    let closers = ")".repeat(64_000);
+    let draft = pasted_markdown_in_linear_time(&format!("(https://x.y/a(b){closers}"));
+    assert_eq!(
+        draft.marks(),
+        [mark(1..17, MarkKind::Link("https://x.y/a(b)".into()))]
+    );
+    // After a run of refused URLs: a URL scheme, a port, and a colon at the end of the word.
+    let refused = "(www.a:".repeat(10_000) + "b";
+    for (url, link) in [
+        ("www.b:c", None),
+        ("www.b:80", Some("https://www.b:80")),
+        ("www.b:.", Some("https://www.b")),
+    ] {
+        let draft = pasted_markdown_in_linear_time(&format!("{refused} {url}"));
+        let start = refused.len() + 1;
+        let expected: Vec<Mark> = link
+            .map(|link| mark(start..start + link.len() - 8, MarkKind::Link(link.into())))
+            .into_iter()
+            .collect();
+        assert_eq!(draft.marks(), expected, "{url}");
+    }
+}
+
 #[test]
 fn pasted_colours_snap_to_the_teams_palettes() {
     let link = "<a href=\"https://example.com\">link</a> ";
@@ -1395,4 +1495,204 @@ fn pasted_colours_snap_to_the_teams_palettes() {
         "<a href=\"https://example.com\">link</a> \
          <span style=\"background-color:#E5F18F;\">ab</span>c"
     );
+}
+
+#[test]
+fn many_list_quote_and_code_lines_paste_in_linear_time() {
+    let count = 24_000;
+    let numbered: String = (1..=count).map(|number| format!("{number}. a\n")).collect();
+    let draft = pasted_markdown_in_linear_time(numbered.trim_end());
+    assert_eq!(draft.lines(), vec![LineKind::Numbered(0); count]);
+    assert!(draft.text().ends_with(&format!("\n{count}. a")));
+    let draft = pasted_markdown_in_linear_time("- **a**\n".repeat(count).trim_end());
+    assert_eq!(draft.lines(), vec![LineKind::Bullet(0); count]);
+    assert_eq!(draft.marks().len(), count);
+    assert!(
+        draft
+            .text()
+            .starts_with(&format!("{}a\n", bullet_marker(0)))
+    );
+    let draft = pasted_markdown_in_linear_time("> a\n".repeat(count).trim_end());
+    assert_eq!(draft.lines(), vec![LineKind::Quote; count]);
+    let draft = pasted_markdown_in_linear_time(&format!("```\n{}```", "a\n".repeat(count)));
+    assert_eq!(draft.lines(), vec![LineKind::Code(None); count]);
+    assert!(
+        draft
+            .text()
+            .starts_with(&format!("{CODE_HEADER_MARK}a\na\n"))
+    );
+}
+
+/// A paste below the first item of a numbered list renumbers every item after it. One splice
+/// per item made this quadratic: 34 s for 20,000 items in a debug build.
+#[test]
+fn pasting_near_the_top_of_a_long_numbered_list_renumbers_it_in_linear_time() {
+    let count = 20_000;
+    let list: String = (1..=count)
+        .map(|number| format!("{number}. item\n"))
+        .collect();
+    let mut draft = Draft::from_markdown(list.trim_end());
+    draft.take_edits();
+    let before = draft.text().to_owned();
+    let at = draft.line_ranges()[0].end;
+    let pasted = Draft::from_markdown("1. new\n2. new").slice(0..usize::MAX);
+    let started = std::time::Instant::now();
+    let cursor = draft.paste_lines(at..at, &pasted);
+    let elapsed = started.elapsed();
+    assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
+    let expected: String = std::iter::once("1. itemnew\n2. new\n".to_owned())
+        .chain((3..=count + 1).map(|number| format!("{number}. item\n")))
+        .collect();
+    assert!(draft.text() == expected.trim_end());
+    assert_eq!(cursor, "1. itemnew\n2. new".len());
+    // One undo edit for the paste, and one for each item below it.
+    let edits = draft.take_edits();
+    assert_eq!(edits.len(), count);
+    assert_eq!(edits[0], (7..7, "new\n2. new".to_owned()));
+    assert!(
+        reverse_edits(&edits, &before).iter().rev().fold(
+            draft.text().to_owned(),
+            |mut text, (range, original)| {
+                text.replace_range(range.clone(), original);
+                text
+            }
+        ) == before
+    );
+}
+
+/// A small seeded generator, so a failure repeats.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, bound: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % bound.max(1) as u64) as usize
+    }
+}
+
+#[test]
+fn splicing_many_markers_at_once_matches_one_splice_each() {
+    let mut random = Random(0x9E37_79B9_7F4A_7C15);
+    let pieces = ["a", "b", "1. ", "12. ", " ", "\n"];
+    let kinds = [
+        MarkKind::Bold,
+        MarkKind::Italic,
+        MarkKind::Link("https://x.y".into()),
+    ];
+    for _ in 0..20_000 {
+        let text: String = (0..random.below(30))
+            .map(|_| pieces[random.below(pieces.len())])
+            .collect();
+        let mut draft = Draft::plain(&text);
+        let length = draft.text.len();
+        draft.marks = (0..random.below(5))
+            .map(|_| {
+                let start = random.below(length + 1);
+                mark(
+                    start..start + random.below(length + 1 - start),
+                    kinds[random.below(kinds.len())].clone(),
+                )
+            })
+            .collect();
+        draft.normalize_marks();
+        // Earlier edits in the journal, which the new ones can touch.
+        for _ in 0..random.below(3) {
+            let length = draft.text.len();
+            let start = random.below(length + 1);
+            let end = start + random.below((length - start).min(3) + 1);
+            draft.splice(start..end, pieces[random.below(pieces.len())], &[]);
+        }
+        let text = draft.text.clone();
+        // Ranges in order with text between them, each inside a line.
+        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+        let mut at = 0;
+        while at <= text.len() && edits.len() < 6 {
+            let start = at + random.below(4);
+            if start > text.len() {
+                break;
+            }
+            let rest = text[start..].find('\n').unwrap_or(text.len() - start);
+            let end = start + random.below(rest.min(4) + 1);
+            let replacement = ["", "1. ", "10. ", "x", &text[start..end]][random.below(5)];
+            edits.push((start..end, replacement.to_owned()));
+            at = end + 1 + random.below(3);
+        }
+        let cursor = random.below(text.len() + 1);
+        let mut batched = draft.clone();
+        let batched_cursor = batched.splice_each(&edits, cursor);
+        let mut one_by_one = draft.clone();
+        let mut one_by_one_cursor = cursor;
+        let mut delta = 0isize;
+        for (range, replacement) in &edits {
+            let shifted =
+                (range.start as isize + delta) as usize..(range.end as isize + delta) as usize;
+            one_by_one_cursor = one_by_one.replace_marker(shifted, replacement, one_by_one_cursor);
+            delta += replacement.len() as isize - range.len() as isize;
+        }
+        let case = format!("{text:?} {:?} {edits:?} {cursor}", draft.marks);
+        assert_eq!(batched.text, one_by_one.text, "{case}");
+        assert_eq!(batched.marks, one_by_one.marks, "{case}");
+        assert_eq!(batched_cursor, one_by_one_cursor, "{case}");
+        assert_eq!(batched.take_edits(), one_by_one.take_edits(), "{case}");
+    }
+}
+
+#[test]
+fn enter_near_the_top_of_a_list_renumbers_the_rest_with_their_formats_and_one_undo_step() {
+    let list: String = (1..=12)
+        .map(|number| format!("{number}. **item**\n"))
+        .collect();
+    let mut draft = Draft::from_markdown(list.trim_end());
+    draft.take_edits();
+    let before = draft.text().to_owned();
+    // Enter inside the first item: every item below goes up one, and 9 becomes 10, a marker
+    // one byte longer.
+    let cursor = draft.break_line(5, false).unwrap();
+    let expected: String = std::iter::once("1. it\n2. em\n".to_owned())
+        .chain((3..=13).map(|number| format!("{number}. item\n")))
+        .collect();
+    assert_eq!(draft.text(), expected.trim_end());
+    assert_eq!(cursor, "1. it\n2. ".len());
+    // Each item's text stays bold, and no marker is.
+    let bold: Vec<Mark> = draft
+        .line_ranges()
+        .iter()
+        .enumerate()
+        .map(|(index, line)| mark(draft.content_range(index).start..line.end, MarkKind::Bold))
+        .collect();
+    assert_eq!(draft.marks(), bold);
+    let edits = draft.take_edits();
+    assert_eq!(edits[0], (5..5, "\n2. ".to_owned()));
+    assert_eq!(edits[8], (64..67, "10. ".to_owned()));
+    assert_eq!(edits.len(), 12);
+    let undone = reverse_edits(&edits, &before).iter().rev().fold(
+        draft.text().to_owned(),
+        |mut text, (range, original)| {
+            text.replace_range(range.clone(), original);
+            text
+        },
+    );
+    assert_eq!(undone, before);
+}
+
+/// One splice per selected line made this quadratic: 65 s for 20,000 lines in a debug build.
+#[test]
+fn indenting_or_restyling_a_long_selected_list_takes_linear_time() {
+    let count = 20_000;
+    let list: String = (1..=count).map(|number| format!("{number}. a\n")).collect();
+    let mut draft = Draft::from_markdown(list.trim_end());
+    let started = std::time::Instant::now();
+    let all = 0..draft.text().len();
+    assert!(draft.indent(all, false));
+    let all = 0..draft.text().len();
+    draft.toggle_lines(all, LineKind::Bullet(0));
+    let all = 0..draft.text().len();
+    draft.toggle_lines(all, LineKind::Numbered(0));
+    let elapsed = started.elapsed();
+    assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
+    assert_eq!(draft.lines(), vec![LineKind::Numbered(1); count]);
+    assert!(draft.text().starts_with("1. a\n2. a\n3. a\n"));
+    assert!(draft.text().ends_with(&format!("\n{count}. a")));
 }

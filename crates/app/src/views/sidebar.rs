@@ -22,6 +22,7 @@ use super::channel_admin_dialogs::{confirm_delete_channel, open_edit_channel_dia
 use super::chat_menu::{ChatMenuTarget, MenuContext, chat_menu};
 use super::create_channel_dialog::open_create_channel_dialog;
 use super::last_views::LastViews;
+use super::profile_card::previews_profile;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::section_dialog::{SectionNameTarget, open_section_name_dialog};
 use super::widgets::{count_badge, icon, menu_icon, page_header, symbol, unread_marker};
@@ -1125,6 +1126,25 @@ impl SidebarView {
         let avatar = match presence {
             Some(kind) => with_presence(avatar, kind, avatar_size, ring).into_any_element(),
             None => avatar,
+        };
+        let profile_user = match &item.avatar {
+            AvatarSpec::Single(face) if !item.is_group && item.team_id.is_none() => {
+                face.user_id.as_deref()
+            }
+            _ => None,
+        };
+        let avatar = if let Some(user_id) = profile_user {
+            previews_profile(
+                div()
+                    .id(format!("chat-profile-avatar-{}", item.id))
+                    .flex_none(),
+                &self.state,
+                user_id,
+            )
+            .child(avatar)
+            .into_any_element()
+        } else {
+            avatar
         };
         let name_style = chat_name_style(unread, selected);
         let name = div()

@@ -112,7 +112,7 @@ pub use language_settings::{
 pub use links::{
     LinkImage, LinkInfo, MessageLinks, ams_full_size_url, hosted_content_image_url,
     image_proxy_url, is_ams_image_url, is_ams_object_url, is_inline_image_preview,
-    is_link_image_url,
+    is_link_image_url, org_emoji_arrival_url,
 };
 pub use mask::mask_conversation_id;
 pub use members::{
@@ -132,7 +132,7 @@ pub use presence::{
 };
 pub use reactions::{
     CustomEmoji, custom_emoji, emotion_glyph, emotion_key, emotion_keys, insert_skin_tone,
-    reaction_glyph_for_key, reaction_key, reaction_keys,
+    is_diverse_emoji, reaction_glyph_for_key, reaction_key, reaction_keys,
 };
 pub use read_horizon::ReadHorizon;
 pub use realtime::{

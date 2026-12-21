@@ -1720,7 +1720,10 @@ composer:
     style_heading_2: "見出し 2"
     style_heading_3: "見出し 3"
   mention:
+    add_someone: "チャットにユーザーを追加"
     channel: "チャネル"
+    everyone: "チャットの全員に通知"
+    suggestions: "候補"
     tag: "タグ"
     team: "チーム"
   plus:
@@ -2362,6 +2365,7 @@ message_row:
   send_now: "今すぐ送信"
 new_chat:
   group_name_placeholder: "グループ名 (省略可能)"
+  invite_email: "%{email} を招待"
   name: "名前"
   new_group: "あなたと %{count} 人の新しいグループ チャット"
   no_messages: "まだメッセージはありません。あいさつしましょう。"

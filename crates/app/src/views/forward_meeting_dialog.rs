@@ -37,7 +37,11 @@ impl ForwardForm {
         cx: &mut Context<Self>,
     ) -> Self {
         let people_state = state.clone();
-        let people = cx.new(|cx| NewChatDraft::new(people_state, window, cx).compact());
+        let people = cx.new(|cx| {
+            NewChatDraft::new(people_state, window, cx)
+                .compact()
+                .invite_by_email()
+        });
         let note = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(NOTE_MIN_ROWS, NOTE_MAX_ROWS)
