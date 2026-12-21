@@ -802,7 +802,11 @@ impl AgentHub {
             .pending
             .insert(proposal.conversation_id.clone(), proposal.clone())
         {
-            let same_writer = previous.writer == proposal.writer;
+            let same_writer = scoped_writer(
+                &state,
+                previous.writer.as_deref(),
+                previous.session_id.as_deref(),
+            ) == new_writer;
             self.finish(
                 &mut state,
                 &previous,
@@ -1117,7 +1121,15 @@ impl AgentHub {
             )
             .map_err(|error| error.to_string())?;
         if let Some(previous) = state.pending_reactions.insert(key, reaction.clone()) {
-            let same_writer = previous.writer == reaction.writer;
+            let same_writer = scoped_writer(
+                &state,
+                previous.writer.as_deref(),
+                previous.session_id.as_deref(),
+            ) == scoped_writer(
+                &state,
+                reaction.writer.as_deref(),
+                reaction.session_id.as_deref(),
+            );
             self.finish_reaction(
                 &mut state,
                 &previous,
