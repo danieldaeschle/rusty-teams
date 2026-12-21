@@ -757,13 +757,24 @@ impl AgentHub {
             resolved_at: None,
         })?;
         let mut state = self.lock();
+        let new_writer = scoped_writer(
+            &state,
+            proposal.writer.as_deref(),
+            proposal.session_id.as_deref(),
+        );
         let replaced = state
             .revisions
             .get(&proposal.conversation_id)
-            .filter(|revision| revision.writer.is_some() && revision.writer != proposal.writer)
-            .cloned();
+            .and_then(|revision| {
+                let old_writer = scoped_writer(
+                    &state,
+                    revision.writer.as_deref(),
+                    revision.session_id.as_deref(),
+                )?;
+                (Some(&old_writer) != new_writer.as_ref()).then(|| (revision.clone(), old_writer))
+            });
         self.withdraw_revision(&mut state, &proposal.conversation_id);
-        if let Some(revision) = replaced {
+        if let Some((revision, old_writer)) = replaced {
             push_event(
                 &mut state,
                 EventKind::ProposalResolved {
@@ -781,7 +792,7 @@ impl AgentHub {
                 kind: OutcomeKind::Message,
                 outcome: Outcome::Superseded.state().to_owned(),
                 feedback: None,
-                writer: revision.writer,
+                writer: Some(old_writer),
                 agent: revision.agent,
                 session_id: revision.session_id,
             });
