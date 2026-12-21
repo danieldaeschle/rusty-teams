@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use session::trusted_url::may_carry_credentials;
+use session::trusted_url::redirect_may_carry_credentials;
 use session::{ApiResponse, App, Request, Scope, Session};
 
 use crate::error::{Error, Result};
@@ -119,23 +119,20 @@ impl SkypeTokenTransport {
                     .headers
                     .push(("x-csendpoint".to_owned(), chat_service));
             }
-            // On the first attempt, attach the cached CSA bearer explicitly on an anonymous
-            // request so a 401 from an expired skype_token does not trigger Session's tab reload
-            // or CSA eviction before we can refresh authz. On the second attempt, let Session
-            // handle CSA bearer recovery if the 401 was actually on the CSA token.
-            if attempt == 0 {
-                let csa_token = self
-                    .session
-                    .access_token(App::Teams, &self.scope, false)
-                    .await?;
-                prepared
-                    .headers
-                    .retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
-                prepared
-                    .headers
-                    .push(("Authorization".to_owned(), format!("Bearer {csa_token}")));
-                prepared.anonymous = true;
-            }
+            // Both attempts attach the CSA bearer on an anonymous request. A 401 may be the
+            // Skype token or the CSA bearer; Session must not treat the second rejection as a
+            // shared CSA failure and reload tabs used by other work on this Session.
+            let csa_token = self
+                .session
+                .access_token(App::Teams, &self.scope, false)
+                .await?;
+            prepared
+                .headers
+                .retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+            prepared
+                .headers
+                .push(("Authorization".to_owned(), format!("Bearer {csa_token}")));
+            prepared.anonymous = true;
             let answer = self
                 .session
                 .batch(&[prepared], &self.scope)
@@ -157,7 +154,7 @@ impl CsaTransport for SkypeTokenTransport {
     async fn send(&self, request: Request) -> Result<ApiResponse> {
         let endpoints = crate::endpoints::resolve(&self.session).await;
         let request = endpoints.rewrite_request(request);
-        if !may_carry_credentials(&request.url) {
+        if !redirect_may_carry_credentials(&request.url) {
             return Err(Error::UnexpectedAnswer(format!(
                 "refusing skype token request to {}",
                 request.url
@@ -223,5 +220,19 @@ mod tests {
         let failed = skype_fetch_answer(json!({"status": 0, "body": "authz_http_401"}));
         assert!(!failed.is_success());
         assert_eq!(failed.body, json!("authz_http_401"));
+    }
+
+    #[test]
+    fn skype_token_requests_stay_on_the_chatsvc_host_family() {
+        assert!(redirect_may_carry_credentials(
+            "https://teams.cloud.microsoft/api/csa/emea/api/v1/teams/users/me"
+        ));
+        assert!(redirect_may_carry_credentials(
+            "https://gov.teams.microsoft.us/api/csa/usgov/api/v1"
+        ));
+        assert!(!redirect_may_carry_credentials(
+            "https://contoso.sharepoint.com/sites/team"
+        ));
+        assert!(!redirect_may_carry_credentials("https://outlook.live.com/"));
     }
 }

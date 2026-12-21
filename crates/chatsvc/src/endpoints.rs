@@ -260,13 +260,26 @@ struct Known {
     retry_at: Option<Instant>,
 }
 
-static ENDPOINTS: LazyLock<Mutex<HashMap<Option<String>, Known>>> = LazyLock::new(Mutex::default);
-static DISCOVER_LOCKS: LazyLock<Mutex<HashMap<Option<String>, Arc<Mutex<()>>>>> =
+/// Discovery is per session and tenant. Home sessions all have `tenant == None`, so a
+/// tenant-only key would let a commercial home session hand its `authz_origin` to a
+/// government home session in the same process.
+type EndpointKey = (u64, Option<String>);
+
+fn endpoint_cache_key(cache_id: u64, tenant: Option<&str>) -> EndpointKey {
+    (cache_id, tenant.map(str::to_owned))
+}
+
+fn endpoint_key(session: &Session) -> EndpointKey {
+    endpoint_cache_key(session.cache_key().0, session.tenant())
+}
+
+static ENDPOINTS: LazyLock<Mutex<HashMap<EndpointKey, Known>>> = LazyLock::new(Mutex::default);
+static DISCOVER_LOCKS: LazyLock<Mutex<HashMap<EndpointKey, Arc<Mutex<()>>>>> =
     LazyLock::new(Mutex::default);
 
 pub async fn resolve(session: &Session) -> ServiceEndpoints {
-    let tenant = session.tenant().map(str::to_owned);
-    if let Some(known) = ENDPOINTS.lock().await.get(&tenant)
+    let key = endpoint_key(session);
+    if let Some(known) = ENDPOINTS.lock().await.get(&key)
         && known
             .retry_at
             .is_none_or(|retry_at| Instant::now() < retry_at)
@@ -276,11 +289,11 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     let lock = DISCOVER_LOCKS
         .lock()
         .await
-        .entry(tenant.clone())
+        .entry(key.clone())
         .or_insert_with(|| Arc::new(Mutex::new(())))
         .clone();
     let _guard = lock.lock().await;
-    if let Some(known) = ENDPOINTS.lock().await.get(&tenant)
+    if let Some(known) = ENDPOINTS.lock().await.get(&key)
         && known
             .retry_at
             .is_none_or(|retry_at| Instant::now() < retry_at)
@@ -289,7 +302,7 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     }
     let discovered = discover(session).await;
     let mut cache = ENDPOINTS.lock().await;
-    let merged = match (discovered, cache.get(&tenant)) {
+    let merged = match (discovered, cache.get(&key)) {
         (Some(found), Some(existing)) => found.merge_over(&existing.fields),
         (Some(found), None) => found,
         (None, Some(existing)) => existing.fields.clone(),
@@ -298,7 +311,7 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     let retry_at = (!merged.is_complete()).then(|| Instant::now() + RETRY_AFTER_FAILURE);
     let endpoints = merged.clone().into_endpoints();
     cache.insert(
-        tenant,
+        key,
         Known {
             fields: merged,
             endpoints: endpoints.clone(),
@@ -835,6 +848,16 @@ mod tests {
             })),
             None
         );
+    }
+
+    #[test]
+    fn endpoint_cache_keys_keep_home_sessions_apart() {
+        let commercial_home = endpoint_cache_key(1, None);
+        let government_home = endpoint_cache_key(2, None);
+        let same_session_guest = endpoint_cache_key(1, Some("tenant-guest"));
+        assert_ne!(commercial_home, government_home);
+        assert_ne!(commercial_home, same_session_guest);
+        assert_eq!(commercial_home, endpoint_cache_key(1, None));
     }
 
     #[test]

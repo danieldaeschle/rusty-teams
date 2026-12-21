@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock, Weak};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use session::{Method, Request, SPACES, Scope, Session};
+use session::{ApiResponse, App, Method, Request, SPACES, Scope, Session};
 use tokio::sync::Mutex;
 
 use crate::error::{Error, Result};
@@ -108,23 +108,34 @@ pub(crate) async fn invalidate(session: &Session, rejected_token: &str) {
 }
 
 async fn fetch_authz(session: &Session, authz_urls: &[String]) -> Result<AuthzInfo> {
-    let Some((first, fallbacks)) = authz_urls.split_first() else {
+    if authz_urls.is_empty() {
         return Err(Error::UnexpectedAnswer("no validated authz origin".into()));
-    };
+    }
     let scope = Scope::new(SPACES, "authorization.readwrite");
-    let mut request = Request::get(first);
-    request.method = Method::Post;
-    let mut response = session.batch(&[request], &scope).await?.remove(0);
-    for url in fallbacks {
-        if !matches!(response.status, 0 | 401) {
-            break;
-        }
-        let mut fallback = Request::get(url);
-        fallback.method = Method::Post;
-        let retry = session.batch(&[fallback], &scope).await?.remove(0);
-        if (200..300).contains(&retry.status) {
-            response = retry;
-            break;
+    // Attach the bearer on an anonymous request so a 401 stays visible here. A
+    // non-anonymous 401 makes Session reload the browser before the commercial
+    // fallback (`teams.microsoft.com`) can run.
+    let bearer = session.access_token(App::Teams, &scope, false).await?;
+    let mut response = walk_authz_urls(authz_urls, |url| {
+        let url = url.to_owned();
+        let bearer = bearer.clone();
+        let scope = scope.clone();
+        async move { post_authz(session, &url, &scope, &bearer).await }
+    })
+    .await?;
+    if response.status == 401 {
+        let mut recovery = Request::get(&authz_urls[0]);
+        recovery.method = Method::Post;
+        response = session.batch(&[recovery], &scope).await?.remove(0);
+        if matches!(response.status, 0 | 401) && authz_urls.len() > 1 {
+            let fresh = session.access_token(App::Teams, &scope, false).await?;
+            response = walk_authz_urls(&authz_urls[1..], |url| {
+                let url = url.to_owned();
+                let fresh = fresh.clone();
+                let scope = scope.clone();
+                async move { post_authz(session, &url, &scope, &fresh).await }
+            })
+            .await?;
         }
     }
     if !(200..300).contains(&response.status) {
@@ -134,6 +145,41 @@ async fn fetch_authz(session: &Session, authz_urls: &[String]) -> Result<AuthzIn
         )));
     }
     parse_authz(&response.body, Instant::now())
+}
+
+async fn post_authz(
+    session: &Session,
+    url: &str,
+    scope: &Scope,
+    bearer: &str,
+) -> Result<ApiResponse> {
+    let mut request = Request::get(url);
+    request.method = Method::Post;
+    request.anonymous = true;
+    request
+        .headers
+        .push(("Authorization".to_owned(), format!("Bearer {bearer}")));
+    Ok(session.batch(&[request], scope).await?.remove(0))
+}
+
+/// Posts each permitted authz URL until one succeeds or the status is not a fallback case.
+/// Every fallback answer replaces the previous one, so a later 500 is what the caller reports.
+async fn walk_authz_urls<F, Fut>(urls: &[String], mut post: F) -> Result<ApiResponse>
+where
+    F: FnMut(&str) -> Fut,
+    Fut: std::future::Future<Output = Result<ApiResponse>>,
+{
+    let Some((first, fallbacks)) = urls.split_first() else {
+        return Err(Error::UnexpectedAnswer("no validated authz origin".into()));
+    };
+    let mut response = post(first).await?;
+    for url in fallbacks {
+        if !matches!(response.status, 0 | 401) {
+            break;
+        }
+        response = post(url).await?;
+    }
+    Ok(response)
 }
 
 fn parse_authz(body: &Value, now: Instant) -> Result<AuthzInfo> {
@@ -330,5 +376,53 @@ mod tests {
         assert!(!cache.entries.lock().await.contains_key(&(11, 0)));
         let _ = cache.gate_for((13, 0)).await;
         assert_eq!(cache.gates.lock().await.len(), 1);
+    }
+
+    fn answer(status: u16) -> ApiResponse {
+        ApiResponse {
+            status,
+            body: json!({}),
+            retry_after: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn primary_401_tries_the_fallback_and_keeps_the_fallback_status() {
+        let urls = vec![
+            "https://teams.cloud.microsoft/api/authsvc/v1.0/authz".into(),
+            "https://teams.microsoft.com/api/authsvc/v1.0/authz".into(),
+        ];
+        let calls = AtomicUsize::new(0);
+        let ok = walk_authz_urls(&urls, |url| {
+            let n = calls.fetch_add(1, Ordering::SeqCst);
+            let url = url.to_owned();
+            async move {
+                if n == 0 {
+                    assert!(url.contains("teams.cloud.microsoft"));
+                    Ok(answer(401))
+                } else {
+                    assert!(url.contains("teams.microsoft.com"));
+                    Ok(answer(200))
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(ok.status, 200);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        let failed = walk_authz_urls(&urls, |url| {
+            let url = url.to_owned();
+            async move {
+                if url.contains("teams.cloud.microsoft") {
+                    Ok(answer(401))
+                } else {
+                    Ok(answer(500))
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(failed.status, 500);
     }
 }

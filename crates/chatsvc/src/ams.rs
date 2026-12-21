@@ -283,6 +283,7 @@ impl Ams {
         let _ = self.session.access_token(App::Teams, &scope, false).await?;
         let objects = format!("{base}v1/objects/");
         let mut created = None;
+        let mut created_with = None;
         for attempt in 0..2 {
             let (skype_token, _) = crate::authz::skype_token(&self.session, authz_urls).await?;
             let mut create_req = Request::get(&objects);
@@ -308,17 +309,24 @@ impl Ams {
                 }
             }
             created = Some(answer);
+            created_with = Some(skype_token);
             break;
         }
         let created = created.expect("loop ran at least once");
         ensure_success(&created)?;
         let object_id = uploaded_object_id(&created.body)?;
+        // Reuse the credential that created the object. A second authz lookup can fail after
+        // AMS already accepted the object, and a token with no reusable expiry would force that lookup.
+        let mut skype_token = created_with.expect("create stored its skype token");
 
         let put_url = format!("{objects}{object_id}/content/{content_slot}");
         let encoded = STANDARD.encode(bytes);
         let mut stored = None;
         for attempt in 0..2 {
-            let (skype_token, _) = crate::authz::skype_token(&self.session, authz_urls).await?;
+            if attempt > 0 {
+                let (fresh, _) = crate::authz::skype_token(&self.session, authz_urls).await?;
+                skype_token = fresh;
+            }
             let mut put_headers = vec![
                 (
                     "Authorization".to_owned(),
