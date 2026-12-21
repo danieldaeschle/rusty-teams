@@ -231,6 +231,7 @@ fn kind_name(kind: &EventKind) -> &'static str {
         EventKind::UserSent { .. } => "user_sent",
         EventKind::ProposalResolved { .. } => "proposal_resolved",
         EventKind::ReactionResolved { .. } => "reaction_resolved",
+        EventKind::MessageChangeResolved { .. } => "message_change_resolved",
         EventKind::ReactionChanged { .. } => "reaction_changed",
         EventKind::FreeWritingChanged { .. } => "free_writing_changed",
         EventKind::MeetingResolved { .. } => "meeting_resolved",
