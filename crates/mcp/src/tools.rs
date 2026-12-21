@@ -1070,12 +1070,12 @@ impl TeamsTools {
         );
         let progress_token = meta.get_progress_token();
         let deadline = tokio::time::Instant::now() + timeout;
-        let mut cursor = params.since;
+        let mut cursor = params.since.or_else(|| Some(self.hub.last_seq()));
         let mut elapsed_intervals = 0.0;
         let writers = self.writers();
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let unseen = self.hub.take_outcomes(&writers);
+            let unseen = self.take_readable_outcomes(&writers);
             let interval = match unseen.is_empty() {
                 true => remaining.min(PROGRESS_INTERVAL),
                 false => Duration::ZERO,
@@ -1453,7 +1453,7 @@ impl TeamsTools {
         let CallToolResponse::Complete(result) = &mut response else {
             return Ok(response);
         };
-        let unseen = self.hub.take_outcomes(&self.writers());
+        let unseen = self.take_readable_outcomes(&self.writers());
         if !unseen.is_empty() {
             let outcomes: Vec<_> = unseen.iter().map(crate::UnseenOutcome::to_event).collect();
             result.content.push(ContentBlock::text(render(
@@ -1473,6 +1473,16 @@ impl TeamsTools {
         self.hub
             .free_until_for(conversation_id, &writers)
             .map(timestamp)
+    }
+
+    /// Results only for conversations the user still allows by their actual kind.
+    fn take_readable_outcomes(&self, writers: &[String]) -> Vec<crate::UnseenOutcome> {
+        let Ok(store) = self.store() else {
+            return Vec::new();
+        };
+        self.hub.take_readable_outcomes(writers, |conversation_id| {
+            self.readable_kind(&store, conversation_id).is_ok()
+        })
     }
 
     fn readable_kind(

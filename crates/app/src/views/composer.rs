@@ -1504,7 +1504,7 @@ impl Composer {
         pictures: Vec<(String, Vec<u8>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let draft = Draft::from_markdown(text);
         self.mention_inputs.clear();
         let content =
@@ -1513,9 +1513,11 @@ impl Composer {
         self.update_emoji(cx);
         self.update_mention(cx);
         self.update_link_preview(cx);
+        let mut all_pictures = true;
         for (name, bytes) in pictures {
             let ids = self.add_pending(std::slice::from_ref(&name), cx);
             let Some(&id) = ids.first() else {
+                all_pictures = false;
                 continue;
             };
             let loaded = LoadedFile {
@@ -1525,6 +1527,7 @@ impl Composer {
             self.finish_reading(id, Ok(loaded), window, cx);
         }
         cx.notify();
+        all_pictures
     }
 
     /// Markdown in `text` arrives formatted.

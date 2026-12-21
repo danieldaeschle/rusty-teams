@@ -355,10 +355,17 @@ impl ConversationView {
             _ => self.composer.clone(),
         };
         composer.update(cx, |composer, cx| {
-            composer.load_proposal(text, mentions, pictures, window, cx);
+            if composer.is_editing() {
+                composer.cancel_edit(window, cx);
+            }
+            if reply_to.is_none() {
+                composer.set_reply(None, cx);
+            }
+            let loaded = composer.load_proposal(text, mentions, pictures, window, cx);
+            composer.save_draft_now(cx);
             composer.focus(window, cx);
-        });
-        true
+            loaded
+        })
     }
 
     fn discard_proposal(&mut self, _: &mut Window, cx: &mut Context<Self>) {

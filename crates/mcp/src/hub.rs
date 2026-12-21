@@ -757,7 +757,36 @@ impl AgentHub {
             resolved_at: None,
         })?;
         let mut state = self.lock();
+        let replaced = state
+            .revisions
+            .get(&proposal.conversation_id)
+            .filter(|revision| revision.writer.is_some() && revision.writer != proposal.writer)
+            .cloned();
         self.withdraw_revision(&mut state, &proposal.conversation_id);
+        if let Some(revision) = replaced {
+            push_event(
+                &mut state,
+                EventKind::ProposalResolved {
+                    proposal_id: revision.proposal_id.clone(),
+                    conversation_id: revision.conversation_id.clone(),
+                    outcome: Outcome::Superseded,
+                    feedback: None,
+                },
+            );
+            let seq = state.last_seq;
+            state.outcomes.record(UnseenOutcome {
+                seq,
+                proposal_id: revision.proposal_id,
+                conversation_id: revision.conversation_id,
+                kind: OutcomeKind::Message,
+                outcome: Outcome::Superseded.state().to_owned(),
+                feedback: None,
+                writer: revision.writer,
+                agent: revision.agent,
+                session_id: revision.session_id,
+            });
+            self.save_outcomes(&state);
+        }
         if let Some(previous) = state
             .pending
             .insert(proposal.conversation_id.clone(), proposal.clone())
@@ -825,7 +854,11 @@ impl AgentHub {
             feedback: feedback.to_owned(),
             agent: proposal.agent.clone(),
             session_id: proposal.session_id.clone(),
-            writer: proposal.writer.clone(),
+            writer: scoped_writer(
+                &state,
+                proposal.writer.as_deref(),
+                proposal.session_id.as_deref(),
+            ),
             reply_to_message_id: proposal.reply_to_message_id.clone(),
             subject: proposal.subject.clone(),
             asked_at: now_millis(),
@@ -840,6 +873,10 @@ impl AgentHub {
         drop(state);
         self.wake.notify_waiters();
         Some(revision)
+    }
+
+    pub fn last_seq(&self) -> u64 {
+        self.lock().last_seq
     }
 
     pub fn revision(&self, conversation_id: &str) -> Option<Revision> {
@@ -908,6 +945,15 @@ impl AgentHub {
 
     /// Notes that these writers called in, and hands them what became of their earlier writes.
     pub fn take_outcomes(&self, writers: &[String]) -> Vec<UnseenOutcome> {
+        self.take_readable_outcomes(writers, |_| true)
+    }
+
+    /// As `take_outcomes`, but only for conversations `readable` still allows by their actual kind.
+    pub fn take_readable_outcomes(
+        &self,
+        writers: &[String],
+        readable: impl Fn(&str) -> bool,
+    ) -> Vec<UnseenOutcome> {
         let mut state = self.lock();
         let now = Instant::now();
         let mut woke: Vec<String> = state
@@ -927,7 +973,9 @@ impl AgentHub {
         state.outcomes.touch(writers, now);
         let policy = effective_policy(&state);
         let visible = state.outcomes.take(writers, |outcome| {
-            policy.enabled && policy.can_read_any_kind(&outcome.conversation_id)
+            policy.enabled
+                && policy.can_read_any_kind(&outcome.conversation_id)
+                && readable(&outcome.conversation_id)
         });
         if !visible.is_empty() {
             self.save_outcomes(&state);
@@ -1442,7 +1490,12 @@ impl AgentHub {
             },
         };
         push_event(state, event);
-        if reaction.direct || suppress_outcome || reaction.writer.is_none() {
+        let writer = scoped_writer(
+            state,
+            reaction.writer.as_deref(),
+            reaction.session_id.as_deref(),
+        );
+        if reaction.direct || suppress_outcome || writer.is_none() {
             return;
         }
         let message_id = reaction.message_id.clone();
@@ -1460,7 +1513,7 @@ impl AgentHub {
             kind,
             outcome: outcome.state().to_owned(),
             feedback: None,
-            writer: reaction.writer.clone(),
+            writer,
             agent: reaction.agent.clone(),
             session_id: reaction.session_id.clone(),
         });
@@ -1490,7 +1543,12 @@ impl AgentHub {
                 feedback: feedback.clone(),
             },
         );
-        if proposal.direct || suppress_outcome || proposal.writer.is_none() {
+        let writer = scoped_writer(
+            state,
+            proposal.writer.as_deref(),
+            proposal.session_id.as_deref(),
+        );
+        if proposal.direct || suppress_outcome || writer.is_none() {
             return;
         }
         state.outcomes.record(UnseenOutcome {
@@ -1500,7 +1558,7 @@ impl AgentHub {
             kind: OutcomeKind::Message,
             outcome: outcome.state().to_owned(),
             feedback,
-            writer: proposal.writer.clone(),
+            writer,
             agent: proposal.agent.clone(),
             session_id: proposal.session_id.clone(),
         });
@@ -1517,6 +1575,19 @@ impl AgentHub {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// A draft from before writers were stored still belongs to its session when rusty-teams registered it.
+fn scoped_writer(
+    state: &HubState,
+    writer: Option<&str>,
+    session_id: Option<&str>,
+) -> Option<String> {
+    writer.map(str::to_owned).or_else(|| {
+        session_id
+            .filter(|session_id| state.app_sessions.contains_key(*session_id))
+            .map(|session_id| format!("session:{session_id}"))
+    })
 }
 
 fn effective_policy(state: &HubState) -> AgentPolicy {
@@ -2101,6 +2172,58 @@ mod tests {
             ..NewProposal::default()
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_draft_from_another_writer_tells_the_first_its_feedback_was_superseded() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let first = write_as(&hub, "c1", "connection:a");
+        hub.request_revision(&first.id, "shorter").unwrap();
+        write_as(&hub, "c1", "connection:b");
+        let outcomes = hub.take_outcomes(&["connection:a".to_owned()]);
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].proposal_id, first.id);
+        assert_eq!(outcomes[0].outcome, "superseded");
+        assert!(hub.revision("c1").is_none());
+    }
+
+    #[test]
+    fn a_new_draft_from_the_same_writer_withdraws_its_feedback_silently() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let first = write_as(&hub, "c1", "connection:a");
+        hub.request_revision(&first.id, "shorter").unwrap();
+        write_as(&hub, "c1", "connection:a");
+        assert!(hub.take_outcomes(&["connection:a".to_owned()]).is_empty());
+    }
+
+    #[test]
+    fn a_draft_stored_without_writer_still_belongs_to_its_registered_session() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        hub.set_app_sessions(HashMap::from([(
+            "s1".to_owned(),
+            Some("claude".to_owned()),
+        )]));
+        let proposal = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".to_owned(),
+                text: "hi".to_owned(),
+                session_id: Some("s1".to_owned()),
+                ..NewProposal::default()
+            })
+            .unwrap();
+        let revision = hub.request_revision(&proposal.id, "shorter").unwrap();
+        assert_eq!(revision.writer.as_deref(), Some("session:s1"));
+        assert_eq!(hub.take_outcomes(&["session:s1".to_owned()]).len(), 1);
+    }
+
+    #[test]
+    fn a_result_waits_while_its_conversation_is_not_readable() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let proposal = write_as(&hub, "c1", "connection:a");
+        assert!(hub.resolve(&proposal.id, Outcome::Sent));
+        let mine = ["connection:a".to_owned()];
+        assert!(hub.take_readable_outcomes(&mine, |_| false).is_empty());
+        assert_eq!(hub.take_readable_outcomes(&mine, |_| true).len(), 1);
     }
 
     #[test]

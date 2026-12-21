@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// Per writer: one agent's backlog does not push out another's results.
 const CAPACITY: usize = 200;
 /// How long after its last call an agent still counts as there: one wait_for_event lasts up to 50 s.
 pub const LISTEN_WINDOW: Duration = Duration::from_secs(70);
@@ -77,8 +78,16 @@ impl Outcomes {
     pub fn record(&mut self, outcome: UnseenOutcome) {
         self.unseen
             .retain(|existing| existing.proposal_id != outcome.proposal_id);
-        if self.unseen.len() == CAPACITY {
-            self.unseen.remove(0);
+        let same_writer = |existing: &UnseenOutcome| existing.writer == outcome.writer;
+        if self
+            .unseen
+            .iter()
+            .filter(|existing| same_writer(existing))
+            .count()
+            >= CAPACITY
+            && let Some(oldest) = self.unseen.iter().position(same_writer)
+        {
+            self.unseen.remove(oldest);
         }
         self.unseen.push(outcome);
     }
@@ -152,6 +161,37 @@ mod tests {
             agent: agent.map(str::to_owned),
             session_id: None,
         }
+    }
+
+    #[test]
+    fn one_writers_backlog_does_not_push_out_another_writers_result() {
+        let mut outcomes = Outcomes::default();
+        outcomes.record(outcome("theirs", Some("connection:b"), None));
+        for index in 0..CAPACITY + 5 {
+            outcomes.record(outcome(
+                &format!("mine-{index}"),
+                Some("connection:a"),
+                None,
+            ));
+        }
+        assert!(
+            outcomes
+                .unseen()
+                .iter()
+                .any(|entry| entry.proposal_id == "theirs")
+        );
+        let mine = outcomes
+            .unseen()
+            .iter()
+            .filter(|entry| entry.writer.as_deref() == Some("connection:a"))
+            .count();
+        assert_eq!(mine, CAPACITY);
+        assert!(
+            !outcomes
+                .unseen()
+                .iter()
+                .any(|entry| entry.proposal_id == "mine-0")
+        );
     }
 
     fn writers(list: &[&str]) -> Vec<String> {
