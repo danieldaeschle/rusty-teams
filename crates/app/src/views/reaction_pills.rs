@@ -95,7 +95,9 @@ fn reaction_emoji(glyph: &str, label: &str, size: f32, directory: &Directory) ->
     };
     match directory.image(&image.url) {
         Some(entry) => img(bounded(entry.path.clone()))
-            .id(ElementId::Name(format!("reaction-emoji-{}", image.id).into()))
+            .id(ElementId::Name(
+                format!("reaction-emoji-{}", image.id).into(),
+            ))
             .size(px(size))
             .object_fit(ObjectFit::Contain)
             .flex_none()
