@@ -177,6 +177,19 @@ pub(super) struct GlareResend {
     pub(super) at: Instant,
 }
 
+/// A glare rollback has already released the peer. Keep the stop in the
+/// same queue as a rejected stop so camera priority and cancellation apply.
+pub(super) fn defer_share_stop_resend(
+    resend: &mut Option<GlareResend>,
+    deferred: &mut Vec<Change>,
+) -> bool {
+    if let Some(stop) = resend.take_if(|offer| offer.change == Change::Share(false)) {
+        deferred.push(stop.change);
+        return true;
+    }
+    false
+}
+
 /// Renegotiation usually carries only `mediaAnswer`/`rejection`; keep the other leg links unless replaced.
 pub(super) fn replace_leg_media_links(
     media_links: &mut BTreeMap<String, String>,
@@ -1062,6 +1075,21 @@ mod reply_tag_tests {
         assert_eq!(negotiator.path(), MediaPath::Direct);
         assert!(take_share_stop_retry(&mut deferred, false));
         assert!(deferred.is_empty());
+    }
+
+    #[test]
+    fn a_share_stop_after_glare_waits_for_the_upgrade_and_retries_once() {
+        let mut resend = Some(GlareResend {
+            change: Change::Share(false),
+            reply_tags: Vec::new(),
+            at: Instant::now(),
+        });
+        let mut deferred = Vec::new();
+        assert!(defer_share_stop_resend(&mut resend, &mut deferred));
+        assert!(resend.is_none());
+        assert!(!take_share_stop_retry(&mut deferred, true));
+        assert!(take_share_stop_retry(&mut deferred, false));
+        assert!(!take_share_stop_retry(&mut deferred, false));
     }
 
     #[test]

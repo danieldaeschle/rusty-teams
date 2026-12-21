@@ -569,6 +569,11 @@ pub(super) async fn on_glare(
     state: &mut CallState,
     report: &mut CallReport,
 ) -> Result<DriveStep> {
+    if s.negotiator.path() == MediaPath::Direct
+        && defer_share_stop_resend(&mut s.glare_resend, &mut s.deferred_changes)
+    {
+        return Ok(DriveStep::Next);
+    }
     let Some(resend) = s.glare_resend.take() else {
         return Ok(DriveStep::Stay);
     };

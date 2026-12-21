@@ -495,6 +495,7 @@ pub(super) async fn on_callback(
                     });
                 }
                 MediaAction::Escalate => {
+                    defer_share_stop_resend(&mut s.glare_resend, &mut s.deferred_changes);
                     if !s.local_video.has_share_line()
                         && s.same_peer
                             .take_if(|offer| offer.change == Change::Share(false))
