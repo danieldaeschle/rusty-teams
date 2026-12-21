@@ -101,6 +101,7 @@ pub enum BackendEvent {
     Engine(Arc<Engine>),
     // Registration stays at home; conversation metadata belongs to this org.
     Calls(Arc<CallLauncher>, Arc<Session>),
+    CallPresence(crate::call::actions::CallPresenceHandle),
     Calendar(Vec<CalendarEvent>),
     CalendarNudge(mpsc::UnboundedSender<()>),
     Ring(EngineEvent),
@@ -141,6 +142,7 @@ impl BackendEvent {
             BackendEvent::SignInHost(_) => "SignInHost".into(),
             BackendEvent::Engine(_) => "Engine".into(),
             BackendEvent::Calls(..) => "Calls".into(),
+            BackendEvent::CallPresence(_) => "CallPresence".into(),
             BackendEvent::Calendar(_) => "Calendar".into(),
             BackendEvent::CalendarNudge(_) => "CalendarNudge".into(),
             BackendEvent::Ring(_) => "Ring".into(),
@@ -408,6 +410,8 @@ async fn supervise(
         launcher.clone(),
         Arc::new(org.session.clone()),
     ));
+    let (call_presence, call_presence_rx) = crate::call::actions::CallPresenceHandle::new();
+    let _ = events.send(BackendEvent::CallPresence(call_presence));
     let _ = events.send(BackendEvent::Opener(OrgOpener {
         home: home.clone(),
         launcher,
@@ -415,7 +419,7 @@ async fn supervise(
         presence: presence.clone(),
         watches,
     }));
-    org.run(activity, presence, events).await;
+    org.run(activity, call_presence_rx, presence, events).await;
 }
 
 /// Opens a guest org of a signed-in account on its home session, with the org's own cache and
@@ -438,8 +442,11 @@ impl OrgOpener {
             self.launcher.clone(),
             Arc::new(org.session.clone()),
         ));
+        let (call_presence, call_presence_rx) = crate::call::actions::CallPresenceHandle::new();
+        let _ = events.send(BackendEvent::CallPresence(call_presence));
         let task = crate::runtime::handle().spawn(org.run(
             self.activity.clone(),
+            call_presence_rx,
             self.presence.clone(),
             events,
         ));
@@ -597,6 +604,7 @@ impl OrgBackend {
     async fn run(
         self,
         activity: watch::Receiver<bool>,
+        call_presence: watch::Receiver<chatsvc::EndpointPresence>,
         presence: presence_link::Unregister,
         events: EventSender,
     ) {
@@ -612,7 +620,13 @@ impl OrgBackend {
         tasks.spawn(forward_core_events(engine.clone(), events.clone()));
         let (nudge, nudges) = mpsc::unbounded_channel();
         let resend = Arc::new(Notify::new());
-        let link = presence_link::start(&session, activity.clone(), resend.clone(), &presence);
+        let link = presence_link::start(
+            &session,
+            activity.clone(),
+            call_presence,
+            resend.clone(),
+            &presence,
+        );
         let live_retry = Arc::new(Notify::new());
         let live_refused = Arc::new(AtomicBool::new(false));
         let live = Arc::new(AtomicBool::new(false));

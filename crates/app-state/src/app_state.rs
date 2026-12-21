@@ -289,6 +289,7 @@ pub struct AppState {
     pub call_launcher: Option<Arc<CallLauncher>>,
     #[cfg(test)]
     pub(crate) next_demo_call: Option<calling::CallHandle>,
+    pub(crate) call_presence: Option<crate::call::actions::CallPresenceHandle>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
@@ -571,6 +572,7 @@ impl AppState {
             call_launcher: None,
             #[cfg(test)]
             next_demo_call: None,
+            call_presence: None,
             system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,
@@ -2126,6 +2128,9 @@ impl AppState {
                 if let Some(selection) = self.selection.clone() {
                     self.refresh_live_meeting(selection.conversation_id(), cx);
                 }
+            }
+            BackendEvent::CallPresence(handle) => {
+                self.set_call_presence(handle);
             }
             BackendEvent::Calendar(events) => {
                 self.apply_calendar(events, cx);

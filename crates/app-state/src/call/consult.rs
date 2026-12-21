@@ -154,6 +154,7 @@ impl AppState {
             }
         }
         if held.model.ended_reason().is_none() {
+            self.sync_call_presence();
             return;
         }
         let Some(mut ended) = self.held_call.take() else {
@@ -163,6 +164,7 @@ impl AppState {
         if let Some(thread) = ended.chat_thread() {
             crate::agent_api::clear_captions(thread, ended.id, cx);
         }
+        self.sync_call_presence();
         ended.pictures.clear(cx);
         let consult = self.call.as_mut().and_then(|call| {
             let transferred = call

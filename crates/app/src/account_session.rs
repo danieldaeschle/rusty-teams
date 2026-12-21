@@ -357,7 +357,7 @@ impl SessionEvents {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if let BackendEvent::GuestOrgRefused(tenant_id) = &event
                     && let Some(browser) = &browser
-                    && !state.read_with(cx, |state, _| state.call.is_some())
+                    && !state.read_with(cx, |state, _| state.in_call())
                     && browser.request_guest_sign_in(tenant_id)
                 {
                     continue;
