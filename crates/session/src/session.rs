@@ -1466,7 +1466,13 @@ mod tests {
                 .unwrap(),
             None
         );
-        assert_eq!(session.evaluate_in(App::Teams, "1").await.unwrap(), None);
+        assert_eq!(
+            session
+                .evaluate_in_allowing(App::Teams, "1", Duration::ZERO)
+                .await
+                .unwrap(),
+            None
+        );
         session.drop_connection(App::Teams).await;
         let token_err = session
             .run_with_token(
