@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -30,7 +30,6 @@ const FULL_SIZE_VIEW: &str = "/views/imgpsh_fullsize";
 const GROUP_PICTURE_VIEW: &str = "/views/avatar_fullsize";
 /// An image goes up in one request, so a slow uplink needs time beyond the evaluate timeout.
 const SLOW_UPLINK_BYTES_PER_SECOND: u64 = 128 * 1024;
-const AUTHZ_URL: &str = "https://teams.cloud.microsoft/api/authsvc/v1.0/authz";
 const AUTHZ_SCOPE: &str = "authorization.readwrite";
 const CLIENT_VERSION: &str = "1415/1.0.0.2018090100";
 /// a skype token that the answer gave no lifetime for
@@ -62,7 +61,28 @@ static SKYPE_TOKENS: LazyLock<Mutex<HashMap<String, (String, Instant)>>> =
 /// The app needs a new sign-in, that can be another user: the old user's tokens go, they
 /// live up to a day and would still work.
 pub fn forget_skype_tokens() {
-    SKYPE_TOKENS.lock().expect("skype tokens").clear();
+    let mut tokens = SKYPE_TOKENS.lock().expect("skype tokens");
+    SKYPE_GENERATION.fetch_add(1, Ordering::SeqCst);
+    tokens.clear();
+}
+
+/// Goes up with every forget: a authz call that started before it belongs to the old sign-in
+static SKYPE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Stores the token of a authz call that started in `started`, only when no forget came in
+/// between. Called with the lock held, so a forget can not slip in after the check
+fn keep_skype_token(
+    tokens: &mut HashMap<String, (String, Instant)>,
+    started: u64,
+    key: String,
+    token: &str,
+    until: Instant,
+) -> bool {
+    if SKYPE_GENERATION.load(Ordering::SeqCst) != started {
+        return false;
+    }
+    tokens.insert(key, (token.to_owned(), until));
+    true
 }
 
 const UNAUTHORIZED: u16 = 401;
@@ -421,21 +441,23 @@ impl Ams {
         {
             return Ok(token.clone());
         }
+        let started = SKYPE_GENERATION.load(Ordering::SeqCst);
+        let authz = crate::endpoints::resolve(&self.session).await.authz_url();
         let answer = self
             .session
-            .request(
-                Method::Post,
-                AUTHZ_URL,
-                &Scope::new(SPACES, AUTHZ_SCOPE),
-                None,
-            )
+            .request(Method::Post, &authz, &Scope::new(SPACES, AUTHZ_SCOPE), None)
             .await?;
         let (token, lifetime) = skype_token_of(&answer.body)?;
         let now = Instant::now();
         let mut tokens = SKYPE_TOKENS.lock().expect("skype tokens");
         // tokens of old connections go when they ran out, the map does not grow
         tokens.retain(|_, (_, until)| *until > now);
-        tokens.insert(key, (token.clone(), now + lifetime));
+        // a sign-in ended while authz ran: that token is of the old user, not for this upload
+        if !keep_skype_token(&mut tokens, started, key, &token, now + lifetime) {
+            return Err(Error::UnexpectedAnswer(
+                "ams: sign-in changed while the skype token was asked".into(),
+            ));
+        }
         Ok(token)
     }
 }
@@ -479,6 +501,31 @@ fn skype_token_of(body: &Value) -> Result<(String, Duration)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skype_token_asked_before_a_forget_is_not_kept() {
+        let mut tokens = HashMap::new();
+        let until = Instant::now() + Duration::from_secs(60);
+        let started = SKYPE_GENERATION.load(Ordering::SeqCst);
+        forget_skype_tokens();
+        assert!(!keep_skype_token(
+            &mut tokens,
+            started,
+            "1|t".into(),
+            "old",
+            until
+        ));
+        assert!(tokens.is_empty());
+        let now = SKYPE_GENERATION.load(Ordering::SeqCst);
+        assert!(keep_skype_token(
+            &mut tokens,
+            now,
+            "1|t".into(),
+            "new",
+            until
+        ));
+        assert_eq!(tokens["1|t"].0, "new");
+    }
 
     #[test]
     fn the_skype_token_and_its_lifetime_come_from_authz() {

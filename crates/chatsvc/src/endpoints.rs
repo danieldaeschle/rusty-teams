@@ -89,6 +89,16 @@ impl ServiceEndpoints {
         format!("{}/", self.ams.trim_end_matches('/'))
     }
 
+    /// authsvc on the cloud of this tenant, the host the page calls it on: the origin of the
+    /// middle tier (teams.microsoft.com for gcc, gov.teams.microsoft.us for gcc high)
+    pub fn authz_url(&self) -> String {
+        let origin = Url::parse(&self.middle_tier)
+            .ok()
+            .and_then(|url| url.host_str().map(|host| format!("https://{host}")))
+            .unwrap_or_else(|| "https://teams.cloud.microsoft".to_owned());
+        format!("{origin}/api/authsvc/v1.0/authz")
+    }
+
     /// Rewrites a default commercial (`emea`) service URL to this tenant's discovered cloud and
     /// regional service base. Non-default URLs (Graph, SharePoint, explicit custom regions, etc.)
     /// are returned unchanged.
@@ -607,6 +617,26 @@ mod tests {
         assert_eq!(
             endpoints.rewrite_url("https://graph.microsoft.com/v1.0/me"),
             "https://graph.microsoft.com/v1.0/me"
+        );
+    }
+
+    #[test]
+    fn authz_goes_to_the_cloud_of_the_tenant() {
+        let gcc =
+            from_region_gtms(&json!({"middleTier": "https://teams.microsoft.com/api/mt/gcc/"}));
+        let gov =
+            from_region_gtms(&json!({"middleTier": "https://gov.teams.microsoft.us/api/mt/usgov"}));
+        assert_eq!(
+            gcc.unwrap().authz_url(),
+            "https://teams.microsoft.com/api/authsvc/v1.0/authz"
+        );
+        assert_eq!(
+            gov.unwrap().authz_url(),
+            "https://gov.teams.microsoft.us/api/authsvc/v1.0/authz"
+        );
+        assert_eq!(
+            ServiceEndpoints::default().authz_url(),
+            "https://teams.cloud.microsoft/api/authsvc/v1.0/authz"
         );
     }
 
