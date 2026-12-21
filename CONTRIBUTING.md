@@ -11,12 +11,16 @@ Most of this code is written with AI agents, and that is welcome here. Just say 
 | 3 | Search open pull requests and issues for the same topic. For a feature, open an issue first and wait for the `status: accepted` label. |
 | 4 | Read the notes under [docs/decisions/](docs/decisions/README.md) for the area you touch. |
 
+### Linux: X11
+
+Wayland is the supported Linux session. X11 is a best-effort fallback, not a fully supported target. Before implementing an X11-only fix, ask in the existing issue (or open one) whether the change is in scope. Maintainers may accept targeted fixes for serious problems, such as crashes, on a case-by-case basis. A `wm: x11` label records the affected session; it does not mean an X11-only fix has been accepted.
+
 ## AI use
 
 | Rule | Detail |
 |---|---|
 | Name the model | Every pull request names the tool and model that wrote the change. It tells the reviewer how closely to look. "None" is a valid answer. |
-| Review before the PR | At least two independent reviews of the local diff, each by a reviewer that did not write the change (a fresh agent session or subagent, or a review command). Fix or answer every valid finding and list them in the PR. Details in [AGENTS.md](AGENTS.md#before-the-pr-leaves-draft). |
+| Review before the PR | At least two independent reviews of the local diff, each by a reviewer that did not write the change (a fresh agent session or subagent, or a review command). Fix or answer every valid finding and list them in the PR. Details in [AGENTS.md](AGENTS.md#before-you-open-the-pr). |
 | Report only what ran | Say what you tested and what you could not run. No "works" without a run. A change under `crates/` or `vendor/` names the app version and the OS (`Tested: 0.6.1 on Linux`). A bug report names the same version and OS where it happens. |
 | Keep it short | A summary of a few sentences. Long generated descriptions get sent back. |
 | No real data | Nothing from a real Teams account in code, tests, logs or screenshots: no names, chats, ids or tokens. Use `--demo`. |
@@ -25,14 +29,14 @@ Most of this code is written with AI agents, and that is welcome here. Just say 
 
 - One topic per pull request. No unrelated refactors, no formatting of files you did not change.
 - Fill in the template. The PR gate below checks it.
-- CI runs the tests on Linux and Windows for every pull request.
+- CI runs the tests on Linux and Windows for every pull request that is not a draft.
 - Commit and PR title format: `type(scope): message`, with `type` one of `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`, `ci`, `build`, a lowercase scope and no emoji.
 - The PR title becomes the squash commit and a line in the release notes (`feat` under New, `fix` under Fixes). Write it as a user would read it: `fix(chat): a sent image no longer blinks`, not `fix(chat): handle download race`.
 - Rebase on `main` instead of merging it in. Answer actionable review comments or say that you will not.
 
 ## When a PR is ready for review
 
-A bot check (`PR gate`) runs on every PR that is not a draft. Until it passes, the PR gets `status: needs info`, a comment that lists what is missing, and goes back to draft. It updates on every edit and push. A PR that stays `status: needs info` for 14 days is closed and can be reopened any time.
+Open a PR ready for review once it is done, not as a draft: a draft is not reviewed, and the gate does not check it until it has been marked ready once. A bot check (`PR gate`) runs on every PR that is not a draft. Until it passes, the PR gets `status: needs info`, a comment that lists what is missing, and goes back to draft; mark it ready again once the items are added. It updates on every edit and push. A PR that stays `status: needs info` for 14 days is closed and can be reopened any time.
 
 | Gate | Rule |
 |---|---|
@@ -66,7 +70,9 @@ Labels say only what GitHub does not show on its own. Review state (approved, ch
 | `deviation` | The app behaves differently from Teams where [GUARDRAILS.md](GUARDRAILS.md) says it must match | Maintainers |
 | `good first issue`, `help wanted` | A good start for new contributors, or a change we would like someone to pick up | Maintainers |
 | `gate: no visual`, `gate: skip` | PR gate overrides | Maintainers only |
-| `stale` | A PR stayed `status: needs info` for 10 days; it is closed 4 days later | Stale bot |
+| `stale` | A PR has waited on its author for 14 days (merge conflict, failing check or requested changes, and no push or comment from the author). It is closed 14 days later unless the author acts | Stale PR bot |
+| `closed: stale` | A PR the stale PR bot closed. Its code stays: a maintainer can pick it up and finish it | Stale PR bot |
+| `keep open` | The stale PR bot leaves this PR alone | Maintainers |
 | `dependencies` | A dependency update | Dependabot |
 
 Every open issue has exactly one priority. The triage bot's priority on a new issue is a first guess until a maintainer looks; an issue without one is waiting for a maintainer. Pull requests carry no priority; they follow their issue.
@@ -76,6 +82,8 @@ When an issue is opened, the triage bot asks a model on GitHub Models (`.github/
 ## Build and test
 
 Build setup is in the [README](README.md#build-from-source), the Windows cross build in [docs/build-windows.md](docs/build-windows.md). The everyday commands (demo run, format, tests, UI check) are in [AGENTS.md](AGENTS.md#commands).
+
+A new dependency must have a license from the `allow` list in [deny.toml](deny.toml) and come from crates.io. The Dependencies workflow checks this, and known security advisories, with `cargo deny check`. It runs when `Cargo.toml` or `Cargo.lock` changes, and every Monday.
 
 ## Translations
 

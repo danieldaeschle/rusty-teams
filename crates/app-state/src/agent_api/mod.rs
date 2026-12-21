@@ -421,6 +421,24 @@ pub fn reaction_proposals(conversation_id: &str, cx: &App) -> HashMap<String, Re
         .collect()
 }
 
+pub fn begin_reaction_execution(proposal_id: &str, cx: &App) -> bool {
+    handle(cx).is_some_and(|api| api.read(cx).hub.begin_reaction_execution(proposal_id))
+}
+
+pub fn begin_direct_reaction_execution(proposal_id: &str, cx: &App) -> bool {
+    handle(cx).is_some_and(|api| {
+        api.read(cx)
+            .hub
+            .begin_direct_reaction_execution(proposal_id)
+    })
+}
+
+pub fn release_reaction_execution(proposal_id: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.release_reaction_execution(proposal_id);
+    }
+}
+
 pub fn resolve_reaction_proposal(
     conversation_id: &str,
     message_id: &str,
@@ -567,20 +585,29 @@ pub fn user_sent(conversation_id: &str, cx: &App) {
     }
 }
 
-pub fn note_caption(meeting_chat_id: &str, caption_id: &str, speaker: &str, text: &str, cx: &App) {
+pub fn note_caption(
+    meeting_chat_id: &str,
+    call_id: u64,
+    caption_id: &str,
+    speaker: &str,
+    text: &str,
+    cx: &App,
+) {
     let Some(api) = handle(cx) else {
         return;
     };
     let hub = &api.read(cx).hub;
     let policy = hub.policy();
     if policy.enabled && policy.transcripts {
-        hub.push_caption(meeting_chat_id, caption_id, speaker, text);
+        hub.push_call_caption(meeting_chat_id, call_id, caption_id, speaker, text);
     }
 }
 
-pub fn clear_captions(meeting_chat_id: &str, cx: &App) {
+pub fn clear_captions(meeting_chat_id: &str, call_id: u64, cx: &App) {
     if let Some(api) = handle(cx) {
-        api.read(cx).hub.clear_captions(meeting_chat_id);
+        api.read(cx)
+            .hub
+            .clear_call_captions(meeting_chat_id, call_id);
     }
 }
 
@@ -790,8 +817,8 @@ impl AgentApi {
         {
             return;
         }
-        if let Some(reaction) = self.reactions.remove(&key) {
-            self.hub.resolve_reaction(&reaction.id, outcome);
+        if self.hub.resolve_reaction(proposal_id, outcome) {
+            self.reactions.remove(&key);
             cx.notify();
         }
     }

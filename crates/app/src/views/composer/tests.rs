@@ -1878,6 +1878,21 @@ two https://c.d"
         );
     }
 
+    #[gpui_kit::test]
+    fn only_right_leaves_a_quote_at_the_end_of_english_text(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text(">quoted");
+        typist.press("left");
+        typist.press("right");
+        typist.type_text("!");
+        typist.press("right");
+        typist.type_text("after");
+        assert_eq!(
+            typist.outgoing().html(),
+            "<blockquote>quoted!</blockquote>after"
+        );
+    }
+
     fn insert_table(typist: &mut Typist<'_>, rows: usize, columns: usize) {
         let composer = typist.composer.clone();
         typist.act(|window, cx| {
@@ -1968,6 +1983,162 @@ two https://c.d"
         assert_eq!(typist.value(), "@Mara Lindqvist ");
         assert_eq!(typist.draft().text(), "@Mara Lindqvist ");
         assert_eq!(typist.outgoing().mentions.len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn the_mention_picker_offers_to_add_someone_to_a_group_chat(cx: &mut TestAppContext) {
+        use gpui_kit::component::WindowExt as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            let app = composer.read(cx).app.clone();
+            app.update(cx, |state, _| {
+                crate::demo::seed(&state.store);
+                state.directory.me = crate::data::me(&state.store);
+                state.sidebar.chats = ["demo-chat-mara", "demo-chat-release"]
+                    .iter()
+                    .filter_map(|id| state.store.chat(id).unwrap())
+                    .collect();
+            })
+        });
+        let open_in = |typist: &mut Typist<'_>, chat_id: &str, text: &str| {
+            typist.act(|_, cx| {
+                composer.update(cx, |composer, _| {
+                    composer.close_popup();
+                    composer.conversation_id = Some(chat_id.to_owned())
+                })
+            });
+            typist.type_text(text);
+        };
+        let popup = |typist: &mut Typist<'_>| {
+            typist.cx.update(|cx| {
+                let popup = composer.read(cx).popup.as_ref().expect("an open picker");
+                (popup.candidates.len(), popup.add_someone, popup.highlighted)
+            })
+        };
+        let dialog_open = |typist: &mut Typist<'_>| {
+            let mut open = false;
+            typist.act(|window, cx| open = window.has_active_dialog(cx));
+            open
+        };
+
+        open_in(&mut typist, "demo-chat-mara", "@");
+        assert!(!popup(&mut typist).1, "a 1:1 chat has no such row");
+
+        typist.act(|window, cx| {
+            let input = composer.read(cx).input.clone();
+            input.update(cx, |state, cx| state.set_value("", window, cx))
+        });
+        open_in(&mut typist, "demo-chat-release", "@");
+        assert_eq!(popup(&mut typist), (6, true, Some(0)));
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.app.update(cx, |state, _| state.mode.demo = false)
+            })
+        });
+        typist.type_text("every");
+        assert_eq!(
+            popup(&mut typist),
+            (1, true, None),
+            "people the text rules out go before the lookup answers, Everyone is not picked"
+        );
+        typist.act(|window, cx| {
+            let app = composer.read(cx).app.clone();
+            app.update(cx, |state, _| state.mode.demo = true);
+            let input = composer.read(cx).input.clone();
+            input.update(cx, |state, cx| state.set_value("", window, cx))
+        });
+
+        open_in(&mut typist, "demo-chat-release", "@zzz");
+        assert_eq!(popup(&mut typist), (0, true, None));
+        let takes_enter = typist.cx.update(|cx| composer.read(cx).popup_takes_enter());
+        assert!(!takes_enter, "Enter sends while nobody matches");
+
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.accept_mention(window, cx))
+        });
+        assert!(!dialog_open(&mut typist));
+
+        open_in(&mut typist, "demo-chat-release", "z");
+        typist.press("down");
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.apply_candidates("zzzz", Vec::new(), cx)
+            })
+        });
+        assert_eq!(
+            popup(&mut typist),
+            (0, true, Some(0)),
+            "a late answer keeps the row"
+        );
+        typist.press("enter");
+        assert!(dialog_open(&mut typist));
+        assert_eq!(typist.value(), "@zzzz", "the typed text stays");
+    }
+
+    #[gpui_kit::test]
+    fn a_late_mention_answer_scrolls_to_the_row_it_highlights(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".into())
+            })
+        });
+        typist.type_text("@");
+        let mut people = crate::demo::mention_candidates("demo-chat-release", "");
+        people.extend(people.clone());
+        let answer = |typist: &mut Typist<'_>| {
+            let people = people.clone();
+            typist.act(|_, cx| {
+                composer.update(cx, |composer, cx| composer.apply_candidates("", people, cx))
+            });
+        };
+        let popup = |typist: &mut Typist<'_>| {
+            typist.cx.update(|cx| {
+                let popup = composer.read(cx).popup.as_ref().expect("an open picker");
+                (popup.highlighted, popup.scroll.offset().y)
+            })
+        };
+
+        answer(&mut typist);
+        for _ in 1..people.len() {
+            typist.press("down");
+        }
+        let (highlighted, offset) = popup(&mut typist);
+        assert_eq!(highlighted, Some(people.len() - 1));
+        assert!(
+            offset < gpui_kit::px(0.),
+            "the arrow keys scrolled the list"
+        );
+
+        answer(&mut typist);
+        assert_eq!(popup(&mut typist), (Some(0), gpui_kit::px(0.)));
+    }
+
+    #[gpui_kit::test]
+    fn enter_does_not_send_a_mention_whose_lookup_is_still_running(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("demo-chat-release".into());
+                composer.app.update(cx, |state, _| state.mode.demo = false);
+            })
+        });
+        typist.type_text("@ada");
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.lookup = Some(cx.spawn(async |_, _| std::future::pending().await))
+            })
+        });
+        typist.press("enter");
+        assert_eq!(typist.value(), "@ada");
+        let open = typist.cx.update(|cx| composer.read(cx).popup.is_some());
+        assert!(open, "the answer can still arrive");
+        typist.press("shift-enter");
+        assert_eq!(typist.value(), "@ada\n", "a new line sends nothing");
     }
 
     #[gpui_kit::test]
@@ -2960,6 +3131,294 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_meeting_chat_with_an_outsider_hides_the_attach_button(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+
+        use super::super::attach_menu::ATTACH_BUTTON_TAG;
+        use crate::views::attachment_tray::Destination;
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        kind: "meeting".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                    app.directory.external.insert("ann".into(), None);
+                });
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(ATTACH_BUTTON_TAG).is_none());
+        composer.read_with(&visual, |composer, cx| {
+            assert_eq!(
+                composer.destination(cx),
+                Destination::ExternalChat,
+                "a dropped or pasted file still gets the reason"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_not_stored_yet_hides_the_attach_button_once_a_sync_finds_an_outsider(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::VisualTestContext;
+
+        use super::super::attach_menu::ATTACH_BUTTON_TAG;
+        use crate::views::attachment_tray::Destination;
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("fresh".to_owned());
+                composer.app.update(cx, |app, _| app.sidebar.chats.clear());
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            visual.debug_bounds(ATTACH_BUTTON_TAG).is_some(),
+            "members are unknown until the sync stores the chat"
+        );
+        composer.update(&mut visual, |composer, cx| {
+            composer.app.update(cx, |app, cx| {
+                app.sidebar.chats = vec![store::ChatRecord {
+                    id: "fresh".into(),
+                    members: vec![store::MemberRecord {
+                        user_id: Some("ann".into()),
+                        display_name: "Ann".into(),
+                    }],
+                    ..Default::default()
+                }];
+                app.directory.external.insert("ann".into(), None);
+                cx.emit(crate::app_state::AppEvent::Sidebar);
+            })
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(ATTACH_BUTTON_TAG).is_none());
+        composer.read_with(&visual, |composer, cx| {
+            assert_eq!(composer.destination(cx), Destination::ExternalChat);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_that_turns_external_closes_the_open_attach_menu(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+
+        use super::super::attach_menu::ATTACH_BUTTON_TAG;
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        kind: "meeting".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                });
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| window.render_frame(cx));
+        let button = visual
+            .debug_bounds(ATTACH_BUTTON_TAG)
+            .expect("the attach button");
+        visual.simulate_click(button.center(), Default::default());
+        visual.run_until_parked();
+        assert!(composer.read_with(&visual, |composer, _| composer.attach_menu.open));
+        composer.update(&mut visual, |composer, cx| {
+            composer.app.update(cx, |app, cx| {
+                app.directory.external.insert("ann".into(), None);
+                cx.emit(crate::app_state::AppEvent::Sidebar);
+            })
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            let composer = composer.read(cx);
+            assert!(!composer.attach_menu.open);
+            assert!(
+                composer.has_focus(window, cx),
+                "the composer input gets the focus back"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_cloud_file_that_arrives_after_the_chat_turns_external_is_refused(cx: &mut TestAppContext) {
+        let (_, composer) = demo_composer(cx);
+        cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                    app.directory.external.insert("ann".into(), None);
+                });
+                let file = teams_core::CloudFile {
+                    name: "plan.pdf".into(),
+                    size: 10,
+                    web_url: "https://contoso.sharepoint.com/plan.pdf".into(),
+                    drive_id: None,
+                    item_id: None,
+                    last_opened: None,
+                };
+                let reference = teams_core::FileReference {
+                    attachment_id: "a1".into(),
+                    content_url: file.web_url.clone(),
+                    name: file.name.clone(),
+                };
+                composer.accept_cloud_file(Some("left"), file.clone(), reference.clone(), cx);
+                assert!(composer.tray.items().is_empty());
+                assert_eq!(
+                    composer.tray.notice(),
+                    None,
+                    "a result for a chat left behind is dropped"
+                );
+                composer.accept_cloud_file(Some("mixed"), file, reference, cx);
+                assert!(composer.tray.items().is_empty());
+                assert_eq!(
+                    composer.tray.notice(),
+                    Some(crate::i18n::tr("attachments.files_external").as_str())
+                );
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_file_chip_goes_when_the_chat_turns_external_and_send_refuses_one_put_back(
+        cx: &mut TestAppContext,
+    ) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use super::super::ComposerEvent;
+        use crate::views::attachment_tray::{Destination, LoadedFile, UploadResult};
+
+        let (handle, composer) = demo_composer(cx);
+        let submitted = Rc::new(Cell::new(false));
+        let add_file = |composer: &mut super::super::Composer| {
+            let id = composer.tray.add_pending(&["plan.pdf".to_owned()])[0];
+            composer.tray.finish_reading(
+                id,
+                LoadedFile::new(b"%PDF-1.7".to_vec()),
+                Destination::Chat,
+            );
+            composer.tray.finish_upload(id, UploadResult::Failed);
+        };
+        cx.update_window(handle, |_, _, cx| {
+            let seen = submitted.clone();
+            cx.subscribe(&composer, move |_, event: &ComposerEvent, _| {
+                if matches!(event, ComposerEvent::Submit(_)) {
+                    seen.set(true);
+                }
+            })
+            .detach();
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                });
+                add_file(composer);
+                composer.app.update(cx, |app, cx| {
+                    app.directory.external.insert("ann".into(), None);
+                    cx.emit(crate::app_state::AppEvent::Directory);
+                });
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                assert!(composer.tray.items().is_empty(), "the chip is gone");
+                assert_eq!(
+                    composer.tray.notice(),
+                    Some(crate::i18n::tr("attachments.files_external").as_str())
+                );
+                add_file(composer);
+                composer.submit_current(window, cx);
+                assert!(composer.tray.items().is_empty());
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!submitted.get(), "nothing is sent while a file was refused");
+    }
+
+    #[gpui_kit::test]
+    fn retrying_a_failed_file_in_a_chat_with_outsiders_removes_it(cx: &mut TestAppContext) {
+        use crate::views::attachment_tray::{Destination, LoadedFile, UploadResult};
+        use gpui_kit::VisualTestContext;
+
+        let (handle, composer) = demo_composer(cx);
+        let id = cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                    app.directory.external.insert("ann".into(), None);
+                });
+                let id = composer.tray.add_pending(&["plan.pdf".to_owned()])[0];
+                composer.tray.finish_reading(
+                    id,
+                    LoadedFile::new(b"%PDF-1.7".to_vec()),
+                    Destination::Chat,
+                );
+                composer.tray.finish_upload(id, UploadResult::Failed);
+                assert!(composer.tray.blocks_send());
+                id
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.retry_attachment(id, window, cx);
+            assert!(
+                composer.tray.items().is_empty(),
+                "the failed file no longer blocks Send"
+            );
+            assert_eq!(
+                composer.tray.notice(),
+                Some(crate::i18n::tr("attachments.files_external").as_str())
+            );
+        });
+    }
+
+    #[gpui_kit::test]
     fn pasted_images_that_cannot_be_fetched_take_no_attachment_slot(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let mut html = String::from("<p><b>Header</b>");
@@ -3131,5 +3590,187 @@ two https://c.d"
             let style = composer.pending_style.as_ref().expect("bold still on");
             assert_eq!(style.at, composer.input.read(cx).cursor());
         });
+    }
+}
+
+// Dictation apps such as Spokenly paste only when the focused element is a text field.
+mod accessibility {
+    use std::sync::Arc;
+
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AnyWindowHandle, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
+        Render, StyleRefinement, Styled as _, TestAppContext, Window, WindowOptions, div,
+    };
+    use store::Store;
+
+    use super::super::Composer;
+    use crate::app_state::{AppState, Mode};
+
+    /// Stands for a sibling that animates while the composer's view is cached.
+    struct Pulse;
+
+    impl Render for Pulse {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    /// Holds the composer in a cached view and counts renders, to tell when a redraw reused it.
+    struct CachedComposer {
+        composer: Entity<Composer>,
+        renders: usize,
+    }
+
+    impl Render for CachedComposer {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders += 1;
+            div().size_full().child(self.composer.clone())
+        }
+    }
+
+    struct Host {
+        composer: Entity<Composer>,
+        cached: Entity<CachedComposer>,
+        pulse: Entity<Pulse>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(
+                    self.cached
+                        .clone()
+                        .cached(StyleRefinement::default().size_full()),
+                )
+                .child(self.pulse.clone())
+        }
+    }
+
+    fn open_host(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Host>) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (handle, host) = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, mode));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let composer = cx.new(|cx| Composer::new(app, window, cx));
+                let cached = cx.new(|_| CachedComposer {
+                    composer: composer.clone(),
+                    renders: 0,
+                });
+                let pulse = cx.new(|_| Pulse);
+                cx.new(|_| Host {
+                    composer,
+                    cached,
+                    pulse,
+                })
+            })
+            .unwrap()
+        });
+        (handle, host)
+    }
+
+    fn last_tree(window: &Window) -> serde_json::Value {
+        let tree = window
+            .debug_a11y_tree_json()
+            .expect("an accessibility tree");
+        serde_json::from_str(&tree).unwrap()
+    }
+
+    fn focused_role(window: &Window) -> serde_json::Value {
+        let tree = last_tree(window);
+        let focused = tree["gpui_focus"].as_str().expect("a focused node");
+        tree["nodes"][focused]["aria"]["role"].clone()
+    }
+
+    fn node_count(window: &Window) -> usize {
+        last_tree(window)["nodes"].as_object().expect("nodes").len()
+    }
+
+    /// Redraws after only the sibling changed; returns whether the composer's cached view was reused.
+    fn redraw_after_sibling_changes(
+        host: &Entity<Host>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let (cached, pulse) = {
+            let host = host.read(cx);
+            (host.cached.clone(), host.pulse.clone())
+        };
+        let renders = cached.read(cx).renders;
+        pulse.update(cx, |_, cx| cx.notify());
+        window.draw(cx).clear(cx);
+        cached.read(cx).renders == renders
+    }
+
+    fn focus_message_box(host: &Entity<Host>, window: &mut Window, cx: &mut App) {
+        let composer = host.read(cx).composer.clone();
+        composer.update(cx, |composer, cx| composer.focus(window, cx));
+    }
+
+    #[gpui_kit::test]
+    fn the_message_box_is_the_focused_text_field(cx: &mut TestAppContext) {
+        let (handle, host) = open_host(cx);
+        let role = cx
+            .update_window(handle, |_, window, cx| {
+                window.activate_a11y_for_test();
+                focus_message_box(&host, window, cx);
+                window.render_frame(cx);
+                focused_role(window)
+            })
+            .unwrap();
+        assert_eq!(role, "MultilineTextInput");
+    }
+
+    #[gpui_kit::test]
+    fn the_message_box_stays_focused_while_a_sibling_animates(cx: &mut TestAppContext) {
+        let (handle, host) = open_host(cx);
+        let outcome = cx
+            .update_window(handle, |_, window, cx| {
+                window.activate_a11y_for_test();
+                focus_message_box(&host, window, cx);
+                window.render_frame(cx);
+                let reused = redraw_after_sibling_changes(&host, window, cx);
+                (reused, focused_role(window))
+            })
+            .unwrap();
+        assert_eq!(outcome, (true, "MultilineTextInput".into()));
+    }
+
+    #[gpui_kit::test]
+    fn a_cached_message_box_keeps_its_nodes_while_a_sibling_animates(cx: &mut TestAppContext) {
+        let (handle, host) = open_host(cx);
+        let (built, reused) = cx
+            .update_window(handle, |_, window, cx| {
+                window.activate_a11y_for_test();
+                window.render_frame(cx);
+                let built = node_count(window);
+                let view_reused = redraw_after_sibling_changes(&host, window, cx);
+                assert!(view_reused, "the composer's view was rendered again");
+                (built, node_count(window))
+            })
+            .unwrap();
+        assert!(built > 1, "the message box should add nodes");
+        assert_eq!(reused, built);
+    }
+
+    #[gpui_kit::test]
+    fn the_message_box_is_focused_when_accessibility_starts_after_caching(cx: &mut TestAppContext) {
+        let (handle, host) = open_host(cx);
+        let role = cx
+            .update_window(handle, |_, window, cx| {
+                focus_message_box(&host, window, cx);
+                window.render_frame(cx);
+                window.activate_a11y_for_test();
+                redraw_after_sibling_changes(&host, window, cx);
+                focused_role(window)
+            })
+            .unwrap();
+        assert_eq!(role, "MultilineTextInput");
     }
 }

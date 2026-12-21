@@ -141,6 +141,8 @@ pub struct Directory {
     pub images: HashMap<String, ImageEntry>,
     pub images_requested: HashSet<String>,
     pub(crate) image_prefetch: Option<String>,
+    /// Pictures fetched for a toast that nobody looks at yet, see [`Directory::start_quiet_image`].
+    pub(crate) quiet_images: HashSet<String>,
     pub images_failed: HashMap<String, Instant>,
     pub avatars_failed: HashMap<String, Instant>,
     /// People of other organizations, with their organization's name when known.
@@ -182,6 +184,31 @@ impl Directory {
     pub fn mark_image_failed(&mut self, key: &str) {
         self.images_failed.insert(key.to_owned(), Instant::now());
         self.images_requested.remove(key);
+    }
+
+    /// Whether a toast may fetch `key` on its own: only when nobody has it, fetches it or is waiting
+    /// out a failure, so the quiet fetch never joins, and never shares the outcome of, a chat's.
+    pub fn start_quiet_image(&mut self, key: &str) -> bool {
+        !self.images.contains_key(key)
+            && !self.image_in_cooldown(key)
+            && !self.images_requested.contains(key)
+            && self.image_prefetch.as_deref() != Some(key)
+            && self.quiet_images.insert(key.to_owned())
+    }
+
+    /// Ends a toast's fetch with the stored file, if any. A chat that asked meanwhile waited on it:
+    /// it gets the picture, or may ask again at once, with no cooldown. `true` when it changed.
+    pub fn finish_quiet_image(&mut self, key: &str, path: Option<&Path>) -> bool {
+        if !self.quiet_images.remove(key) {
+            return false;
+        }
+        match path {
+            Some(path) => {
+                self.set_image(key, path);
+                true
+            }
+            None => self.images_requested.remove(key),
+        }
     }
 
     pub fn set_image(&mut self, key: &str, path: &Path) {
@@ -912,6 +939,31 @@ pub fn remove_from_folder(engine: &Arc<Engine>, conversation_id: &str, folder_id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_toast_fetch_never_puts_the_chat_on_cooldown() {
+        let mut directory = Directory::default();
+        directory.images_requested.insert("visible".to_owned());
+        assert!(!directory.start_quiet_image("visible"));
+        directory.image_prefetch = Some("prefetch".to_owned());
+        assert!(!directory.start_quiet_image("prefetch"));
+        assert!(!directory.images_requested.contains("prefetch"));
+
+        // The chat asks while the toast fetches: after a failure it may ask again at once.
+        assert!(directory.start_quiet_image("emoji"));
+        assert!(!directory.start_quiet_image("emoji"));
+        assert_eq!(directory.images_to_request(["emoji".to_owned()]), ["emoji"]);
+        assert!(directory.finish_quiet_image("emoji", None));
+        assert!(!directory.image_failed("emoji"));
+        assert_eq!(directory.images_to_request(["emoji".to_owned()]), ["emoji"]);
+
+        // A failure nobody waited for changes nothing; a stored file reaches the toast.
+        assert!(directory.start_quiet_image("unseen"));
+        assert!(!directory.finish_quiet_image("unseen", None));
+        assert!(directory.start_quiet_image("unseen"));
+        assert!(directory.finish_quiet_image("unseen", Some(Path::new("/missing.png"))));
+        assert!(directory.image("unseen").is_some());
+    }
 
     #[test]
     fn public_https_card_images_are_requested_apart_from_account_ones() {

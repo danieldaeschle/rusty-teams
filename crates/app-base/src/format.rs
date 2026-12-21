@@ -1,6 +1,8 @@
 use std::cell::Cell;
 
-use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveTime, Timelike, Utc, Weekday};
+use chrono::{
+    DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveTime, Timelike, Utc, Weekday,
+};
 
 use crate::theme;
 
@@ -244,6 +246,8 @@ pub fn weekday_name(day: Weekday, width: WeekdayWidth) -> String {
         WeekdayWidth::Full => crate::ui_locale::tr(&format!("calendar.weekday.{key}")),
         WeekdayWidth::Short => crate::ui_locale::tr(&format!("calendar.weekday_short.{key}")),
         WeekdayWidth::Letter => crate::ui_locale::tr(&format!("calendar.weekday_short.{key}"))
+            // Chinese short names share a prefix, as in 周五 and 週五 for Friday.
+            .trim_start_matches(['周', '週'])
             .chars()
             .next()
             .map(String::from)
@@ -428,11 +432,30 @@ pub fn palette_index(key: &str) -> usize {
     hash as usize % theme::avatar_palette_len()
 }
 
+fn is_cjk_ideograph(character: char) -> bool {
+    matches!(
+        character,
+        '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{20000}'..='\u{2FA1F}'
+            | '\u{30000}'..='\u{3134F}'
+            | '\u{31350}'..='\u{323AF}'
+    )
+}
+
 pub fn initials(name: &str) -> String {
     let words: Vec<&str> = name
         .split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect();
+    if let Some(first) = words
+        .first()
+        .and_then(|word| word.chars().next())
+        .filter(|character| is_cjk_ideograph(*character))
+    {
+        return first.to_string();
+    }
     let letters: Vec<char> = match words.as_slice() {
         [] => return "?".to_owned(),
         [single] => single.chars().take(2).collect(),
@@ -618,6 +641,8 @@ mod tests {
 
     #[test]
     fn calendar_names_follow_the_app_language() {
+        use chrono::Weekday::{Fri, Mon, Sat, Sun, Thu, Tue, Wed};
+
         let _guard = crate::ui_locale::locale_test_lock();
         let date = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
         crate::ui_locale::apply_locale("de");
@@ -629,6 +654,16 @@ mod tests {
             month_name(NaiveDate::from_ymd_opt(2026, 3, 1).unwrap()),
             "März"
         );
+        for (locale, friday) in [("zh-CN", "周五"), ("zh-TW", "週五")] {
+            crate::ui_locale::apply_locale(locale);
+            assert_eq!(weekday_name(Fri, WeekdayWidth::Full), "星期五");
+            assert_eq!(weekday_name(Fri, WeekdayWidth::Short), friday);
+            assert_eq!(
+                [Mon, Tue, Wed, Thu, Fri, Sat, Sun]
+                    .map(|day| weekday_name(day, WeekdayWidth::Letter)),
+                ["一", "二", "三", "四", "五", "六", "日"]
+            );
+        }
         crate::ui_locale::apply_locale("en");
         assert_eq!(weekday_name(Weekday::Mon, WeekdayWidth::Full), "Monday");
         assert_eq!(weekday_name(Weekday::Thu, WeekdayWidth::Letter), "T");
@@ -833,6 +868,23 @@ mod tests {
         assert_eq!(initials("anna maria von Berg"), "AB");
         assert_eq!(initials("  "), "?");
         assert_eq!(initials("Release planning"), "RP");
+    }
+
+    #[test]
+    fn initials_use_first_character_for_cjk_names() {
+        assert_eq!(initials("王小明"), "王");
+        assert_eq!(initials("王 小明"), "王");
+        assert_eq!(initials("  王小明  "), "王");
+        assert_eq!(initials("(王小明)"), "王");
+        assert_eq!(initials("「王小明」"), "王");
+        assert_eq!(initials("歐陽小明"), "歐");
+        assert_eq!(initials("田中太郎"), "田");
+        assert_eq!(initials("田中 太郎"), "田");
+        assert_eq!(initials("王小明 (David)"), "王");
+        assert_eq!(initials("王"), "王");
+        assert_eq!(initials("\u{3400}明"), "\u{3400}");
+        assert_eq!(initials("\u{2000B}明"), "\u{2000B}");
+        assert_eq!(initials("David 王"), "D王");
     }
 
     #[test]

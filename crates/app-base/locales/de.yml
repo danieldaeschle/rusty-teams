@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Reaktion nicht gesendet"
   personal_delete_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Nachricht nicht gelöscht"
   personal_reply_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Es können nur einfache Chat-Nachrichten gesendet werden"
+  personal_library_download_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Downloads aus der Dateibibliothek werden nicht unterstützt"
+  personal_link_download_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Dieser Dateilink kann nicht heruntergeladen werden"
 settings:
   search:
     no_results: Keine Einstellungen gefunden
@@ -299,12 +301,19 @@ settings:
   appearance:
     color_scheme: Farbschema
     color_scheme_detail: Die Farben für Rusty Teams
+    color_scheme_detail_custom: "Die Farben für Rusty Teams. Eigene Schemas als .toml-Dateien in %{path} ablegen"
     theme: Design
     theme_detail: Das Design für Teams
+    theme_detail_locked_light: Dieses Farbschema ist immer hell. Hoher Kontrast gilt weiterhin
+    theme_detail_locked_dark: Dieses Farbschema ist immer dunkel. Hoher Kontrast gilt weiterhin
     theme_follow_os: Systemdesign folgen
     theme_light: Hell
     theme_dark: Dunkel
     theme_high_contrast: Hoher Kontrast
+    font: Schriftart
+    font_detail: Schriftart für Rusty Teams
+    font_teams: Teams-Schrift
+    font_system: Systemschrift
     language:
       title: Sprache
       detail: Sprache für Rusty Teams und Steuerelemente
@@ -487,6 +496,7 @@ quit:
   always_ask: Vor dem Beenden immer fragen
   hang_up_and_quit: Auflegen und beenden
 tray:
+  back_to_meeting: Zurück zur Besprechung
   open: Öffnen
   quit: Beenden
   do_not_disturb: Nicht stören
@@ -639,6 +649,7 @@ calls:
     moving_main: "Sie werden zur Hauptbesprechung zurückgeleitet"
     moving_room: "Sie werden zu %{room} verschoben"
     service_unreachable: "Der Teams-Anrufdienst ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut."
+    sign_in_needed: "Microsoft verlangt eine erneute Anmeldung, bevor Sie Anrufe und Besprechungen nutzen können."
     captions_no_chat: "Dieser Anruf hat keinen Chat für die Untertitel und die Aufzeichnung"
     mic_default_fallback: "Das gewählte Mikrofon konnte beim Teilen des Tons nicht erfasst werden, das Standardmikrofon wird verwendet"
     mic_unavailable_sharing: "Das Mikrofon konnte beim Teilen des Tons nicht erfasst werden, die anderen können Sie nicht hören"
@@ -772,6 +783,8 @@ calls:
     err_other_outlook_rsvp: "Schreibgeschützte Outlook-Kalender können keine Antwort senden"
     err_cancelled: "Die Anfrage wurde abgebrochen."
     partial_create: "Besprechungslink bereit, aber das Schreiben in den Kalender ist fehlgeschlagen für %{calendars}: %{url}"
+    caldav_save_only: "Besprechung gespeichert, aber dieser CalDAV-Kalender kann keine Einladungen senden: %{url}"
+    invites_unsent: "Besprechung gespeichert, aber die Einladungen wurden nicht gesendet: %{url}"
     repeat_never: "Wird nicht wiederholt"
     repeat_daily: "Täglich"
     repeat_weekdays: "Werktags"
@@ -1287,6 +1300,11 @@ status:
   clear_after: Statusnachricht löschen nach
   show_when_messaged: Anzeigen, wenn mir jemand schreibt
   clear_message: Nachricht löschen
+downloads:
+  title: "Downloads"
+  empty: "Dateien aus Chats und Kanälen, die Sie herunterladen, werden hier angezeigt."
+  show_in_folder: "Im Ordner anzeigen"
+  failed: "Speichern fehlgeschlagen: %{reason}"
 status_menu:
   guest_org: "%{name} (Gast)"
   org_sign_in: Bei dieser Organisation ist ein Problem aufgetreten. Wechseln Sie zu dieser Organisation, um weitere Informationen zu erhalten.
@@ -1632,6 +1650,8 @@ conversation:
     load_post_failed: "Beitrag konnte nicht geladen werden: %{error}"
     load_replies_failed: "Nicht alle Antworten konnten geladen werden: %{error}"
     message_not_found: "Nachricht nicht gefunden"
+    link_unreadable: "Dieser Link öffnet keine Teams-Nachricht"
+    link_other_org: "Diese Nachricht ist in %{name}. Wechseln Sie zu %{name} und öffnen Sie den Link erneut"
     no_access: "Kein Zugriff auf diesen Chat"
     not_connected: "nicht verbunden"
     posted_without_banner: "Veröffentlicht, aber Teams hat das Banner nicht übernommen."
@@ -1666,6 +1686,9 @@ conversation:
   no_posts: "In diesem Kanal gibt es noch keine Beiträge"
 proposal:
   send_and_allow: Senden und erlauben für
+  pill_unreact: "%{emoji} entfernen"
+  pill_delete: "diese Nachricht löschen"
+  pill_edit: "Text ändern in"
   duration_minutes: "%{minutes} Min."
   duration_hours: "%{hours} Std."
   duration_hours_minutes: "%{hours} Std. %{minutes} Min."
@@ -1800,7 +1823,10 @@ composer:
     style_heading_2: "Überschrift 2"
     style_heading_3: "Überschrift 3"
   mention:
+    add_someone: "Jemanden zum Chat hinzufügen"
     channel: "Kanal"
+    everyone: "Alle im Chat benachrichtigen"
+    suggestions: "Vorschläge"
     tag: "Tag"
     team: "Team"
   plus:
@@ -2325,6 +2351,7 @@ attachments:
   limit_one: "Maximal %{max} Anhänge pro Nachricht. 1 Datei wurde nicht hinzugefügt."
   loading_image: "Bild wird geladen"
   not_shared: "Ihre Organisation erlaubt das Teilen mit diesem Chat nicht. Möglicherweise müssen die Personen Zugriff anfordern."
+  files_external: "Dateien können nicht in Chats mit Personen ausserhalb Ihrer Organisation gesendet werden."
   read_failed: "%{name} konnte nicht gelesen werden."
   reading: "Wird gelesen ..."
   sent_as_file: "%{size}, als Datei gesendet"
@@ -2458,6 +2485,7 @@ message_row:
   send_now: "Jetzt senden"
 new_chat:
   group_name_placeholder: "Gruppenname (optional)"
+  invite_email: "%{email} einladen"
   name: "Name"
   new_group: "Neuer Gruppenchat mit Ihnen und %{count} Personen"
   no_messages: "Noch keine Nachrichten. Sag Hallo."
@@ -2645,6 +2673,9 @@ agent_api:
   could_not_create: "%{subject} konnte nicht erstellt werden: %{reason}"
   proposes_reply: "%{agent} schlägt eine Antwort vor"
   proposes_reaction: "%{agent} schlägt eine Reaktion vor"
+  proposes_edit: "%{agent} schlägt eine Änderung vor"
+  proposes_delete: "%{agent} schlägt vor, eine Nachricht zu löschen"
+  proposes_unreact: "%{agent} schlägt vor, eine Reaktion zu entfernen"
   headline_in: "%{title} in %{chat}"
   reaction_to: "%{glyph} auf: %{excerpt}"
   not_in_contacts: "%{name} (nicht in Ihren Kontakten)"

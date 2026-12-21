@@ -210,3 +210,46 @@ fn odd_widths_match_cpu() {
         );
     }
 }
+
+#[test]
+fn streaming_readback_copy_handles_all_alignments_and_lengths() {
+    let mut empty = [];
+    copy_from_readback(&[], &mut empty);
+    let source_backing: Vec<u8> = (0..512)
+        .map(|index| ((index * 37 + 11) % 251) as u8)
+        .collect();
+    for source_offset in 0..16 {
+        for destination_offset in [0usize, 1, 7, 15] {
+            for length in [0, 1, 7, 15, 16, 17, 31, 32, 63, 64, 65, 127, 128, 129, 255] {
+                let source = &source_backing[source_offset..source_offset + length];
+                let mut destination_backing = vec![0xFFu8; destination_offset + length + 16];
+                let destination =
+                    &mut destination_backing[destination_offset..destination_offset + length];
+                copy_from_readback(source, destination);
+                assert_eq!(
+                    destination, source,
+                    "mismatch for source_offset={source_offset} destination_offset={destination_offset} length={length}"
+                );
+                assert!(
+                    destination_backing[..destination_offset]
+                        .iter()
+                        .all(|&byte| byte == 0xFF),
+                    "overwrote before destination slice"
+                );
+                assert!(
+                    destination_backing[destination_offset + length..]
+                        .iter()
+                        .all(|&byte| byte == 0xFF),
+                    "overwrote past destination slice"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[should_panic]
+fn streaming_readback_copy_rejects_mismatched_lengths() {
+    let mut destination = [0u8; 15];
+    copy_from_readback(&[1u8; 16], &mut destination);
+}

@@ -481,7 +481,11 @@ fn demo_chats() -> Vec<DemoChat> {
             members: group(&[(MARA_ID, "Mara Lindqvist"), (LEA_ID, "Lea Schneider")]),
             time: at(2, 10, 0),
             unread: false,
-            preview: Some((MARA_ID, "Mara Lindqvist", "Thanks for the release!")),
+            preview: Some((
+                MARA_ID,
+                "Mara Lindqvist",
+                "Thanks for the release! \u{1F602}",
+            )),
             deleted: false,
         },
         DemoChat {
@@ -561,7 +565,7 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
     } else {
         Vec::new()
     };
-    everyone.into_iter().chain(people).chain(scope).collect()
+    people.chain(scope).chain(everyone).collect()
 }
 
 pub fn send_in_chat(
@@ -1014,6 +1018,33 @@ pub fn activity_snapshot() -> ActivitySnapshot {
                 true,
             )
         },
+        // A Calendar app item for "Design review" in the demo calendar: clicking it opens the
+        // event in the app calendar.
+        ActivityItem {
+            source_thread_id: String::new(),
+            source_message_id: None,
+            source_reply_chain_id: None,
+            source_user_id: None,
+            source_app_name: Some("Calendar".to_owned()),
+            event_start_ms: Some(
+                (crate::call::calendar::demo_anchor() + Duration::minutes(240)).timestamp_millis(),
+            ),
+            event_end_ms: Some(
+                (crate::call::calendar::demo_anchor() + Duration::minutes(300)).timestamp_millis(),
+            ),
+            ..item(
+                "demo-activity-8",
+                "msGraph",
+                "eventUpdated",
+                "",
+                "",
+                "",
+                ("", "Calendar"),
+                "Design review",
+                at(0, 8, 15),
+                false,
+            )
+        },
     ];
     ActivitySnapshot {
         items,
@@ -1202,6 +1233,25 @@ fn seed_agent_access(store: &Store) {
         created_at: Utc::now() - Duration::minutes(1),
         state: "pending".to_owned(),
         resolved_at: None,
+        action: "react".to_owned(),
+        text: None,
+        mentions: Vec::new(),
+    });
+    let _ = store.insert_agent_reaction(&store::AgentReactionRecord {
+        id: "demo-edit".to_owned(),
+        conversation_id: PRIORITY_CHAT.to_owned(),
+        message_id: "p1".to_owned(),
+        emoji: String::new(),
+        agent: Some("claude".to_owned()),
+        session_id: None,
+        created_at: Utc::now() - Duration::minutes(1),
+        state: "pending".to_owned(),
+        resolved_at: None,
+        action: "edit".to_owned(),
+        text: Some(
+            "Have you seen the error on staging yet? It started after the 10:30 deploy.".to_owned(),
+        ),
+        mentions: Vec::new(),
     });
 }
 
@@ -1214,6 +1264,16 @@ pub const CUSTOM_REACTIONS: [&str; 3] = [
     "team-party;demo-party",
     "team-wave;demo-wave",
 ];
+
+/// An org emoji typed inline in a message, as Teams sends it.
+fn inline_custom_emoji(key: &str) -> String {
+    let emoji = chatsvc::custom_emoji(key).expect("demo custom emoji");
+    format!(
+        "<span contenteditable=\"false\"><img alt=\"{}\" itemid=\"{key}\" itemtype=\"http://schema.skype.com/CustomEmoji\" src=\"{}\" style=\"width:20px;height:20px;\"></span>",
+        emoji.name,
+        emoji.image_url()
+    )
+}
 
 pub fn seed_directory(state: &mut AppState) {
     state.own_status = crate::own_status::demo_status();
@@ -2312,7 +2372,8 @@ fn release_messages() -> Vec<MessageRecord> {
             (PRIYA_ID, priya_name),
             at(0, 13, 45),
             &format!(
-                "<p>Ship it!</p><img src=\"{}\" width=\"{}\" height=\"{}\" alt=\"Party\" itemtype=\"http://schema.skype.com/Giphy\">",
+                "<p>Ship it! {}</p><img src=\"{}\" width=\"{}\" height=\"{}\" alt=\"Party\" itemtype=\"http://schema.skype.com/Giphy\">",
+                inline_custom_emoji(CUSTOM_REACTIONS[1]),
                 demo_gifs::RECEIVED_GIF_KEY,
                 demo_gifs::RECEIVED_GIF_SIZE.0,
                 demo_gifs::RECEIVED_GIF_SIZE.1
@@ -3393,7 +3454,7 @@ mod tests {
         assert!(matches!(channel[0], MentionCandidate::Channel { .. }));
         let all = mention_candidates("demo-chat-release", "");
         assert_eq!(all.len(), 6);
-        assert!(matches!(all[0], MentionCandidate::Everyone { .. }));
+        assert!(matches!(all[5], MentionCandidate::Everyone { .. }));
         assert!(
             mention_candidates("demo-chat-mara", "")
                 .iter()

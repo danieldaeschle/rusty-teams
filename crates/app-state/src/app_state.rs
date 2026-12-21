@@ -96,6 +96,8 @@ pub enum AppEvent {
     Scheduled,
     Pins(String),
     Saved,
+    /// Download entries or their progress changed.
+    Downloads,
     CallHistory,
     Translation,
     Spellcheck,
@@ -207,6 +209,8 @@ pub struct AppState {
     pub org_unread: HashMap<String, HashSet<String>>,
     /// Tenant ids of the other orgs that refuse to renew their session until the user signs in.
     pub org_sign_in: HashSet<String>,
+    /// Tenant ids of guest orgs that removed the account; a later org list leaves them out.
+    pub gone_orgs: HashSet<String>,
     /// Whether the window shows this state's org. The others stay loaded behind it.
     pub shown: bool,
     /// Opens the account's guest orgs once the home org signed in; only the home org's state has it.
@@ -214,6 +218,8 @@ pub struct AppState {
     /// Another loaded org holds the call: one call at a time across orgs, like Teams.
     pub call_elsewhere: bool,
     pub pending_jump: Option<MessageJump>,
+    /// A message link waiting until a sync brings its conversation into the sidebar.
+    pub pending_link: Option<crate::call::remote_command::PendingLink>,
     pub cards: CardState,
     pub task_dialog: Option<TaskDialogState>,
     pub bot_apps: HashMap<String, Vec<ChatApp>>,
@@ -241,6 +247,11 @@ pub struct AppState {
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
     pub saved: SavedSet,
+    pub downloads: app_base::downloads::Downloads,
+    /// Whether the saved history snapshot was read successfully and may be overwritten.
+    pub(crate) downloads_history_loaded: bool,
+    pub(crate) download_requests:
+        HashMap<crate::downloads::DownloadKey, crate::download_actions::DownloadRequest>,
     pub call_history: Vec<teams_core::CallLogEntry>,
     pub calendar_events: Vec<chatsvc::CalendarEvent>,
     pub calendar_event_peek_request: Option<chatsvc::CalendarEvent>,
@@ -269,12 +280,15 @@ pub struct AppState {
     pub profile_request: Option<ProfileRequest>,
     pub call: Option<ActiveCall>,
     pub held_call: Option<ActiveCall>,
+    pub(crate) meeting_switch: Option<crate::call::meeting_switch::MeetingSwitch>,
     pub call_end: Option<crate::call::end_screen::CallEndScreen>,
     pub call_media: Option<Entity<CallMedia>>,
     /// Told only when the lit segments of the mic level row change; only that
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    #[cfg(test)]
+    pub(crate) next_demo_call: Option<calling::CallHandle>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
@@ -304,6 +318,8 @@ pub struct AppState {
     pub call_effects: calling::CameraEffects,
     pub meet_now_pending: bool,
     pub prejoin: Option<crate::call::PendingJoin>,
+    pub(crate) preview_capture: std::cell::RefCell<crate::call::preview::PreviewCapture>,
+    pub(crate) camera_starting: std::cell::Cell<Option<u64>>,
     pub prejoin_count: u64,
     pub join_options: crate::call::JoinOptions,
     pub rsvp_send_response: bool,
@@ -318,6 +334,8 @@ pub struct AppState {
     pub calendar_expanded_groups: Vec<String>,
     /// Mailbox time zone name, written back unchanged with the work hours.
     pub mailbox_time_zone: Option<String>,
+    /// Outlook's "Shorten duration for all events", applied to meetings made from the grid.
+    pub shorten_events: chatsvc::outlook_cloud_settings::ShortenEvents,
     /// Outlook category name to color preset, from the mailbox's master categories.
     pub category_presets: HashMap<String, u8>,
     /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
@@ -328,7 +346,9 @@ pub struct AppState {
     pub transcript_panel: Option<AnyView>,
     pub rings: Rings,
     pub live_meetings: HashMap<String, LiveMeeting>,
-    pub live_refreshing: HashSet<String>,
+    pub(crate) live_session: Option<Arc<session::Session>>,
+    /// In-flight reads; true means an event requested one more read.
+    pub(crate) live_refreshing: HashMap<String, bool>,
     pub translation: TranslationState,
     pub spellcheck: crate::spellcheck::SpellcheckState,
     pub section_changes: crate::section_actions::SectionChanges,
@@ -485,10 +505,12 @@ impl AppState {
             orgs: app_base::orgs::Orgs::default(),
             org_unread: HashMap::new(),
             org_sign_in: HashSet::new(),
+            gone_orgs: HashSet::new(),
             shown: true,
             org_opener: None,
             call_elsewhere: false,
             pending_jump: None,
+            pending_link: None,
             cards: CardState::default(),
             task_dialog: None,
             bot_apps: HashMap::new(),
@@ -514,6 +536,9 @@ impl AppState {
             scheduled: Vec::new(),
             scheduled_polling: false,
             saved: SavedSet::default(),
+            downloads: Default::default(),
+            downloads_history_loaded: false,
+            download_requests: HashMap::new(),
             call_history: Vec::new(),
             calendar_events: Vec::new(),
             calendar_event_peek_request: None,
@@ -540,9 +565,12 @@ impl AppState {
             call: None,
             call_end: None,
             held_call: None,
+            meeting_switch: None,
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            #[cfg(test)]
+            next_demo_call: None,
             system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,
@@ -570,6 +598,8 @@ impl AppState {
             call_effects: calling::CameraEffects::default(),
             meet_now_pending: false,
             prejoin: None,
+            preview_capture: Default::default(),
+            camera_starting: Default::default(),
             prejoin_count: 0,
             join_options: crate::call::JoinOptions::default(),
             rsvp_send_response: true,
@@ -583,6 +613,7 @@ impl AppState {
             calendar_mini_month: None,
             calendar_expanded_groups: Vec::new(),
             mailbox_time_zone: None,
+            shorten_events: Default::default(),
             category_presets: if mode.demo {
                 crate::call::week::demo_category_presets()
             } else {
@@ -599,12 +630,17 @@ impl AppState {
             transcript_panel: None,
             rings: Rings::default(),
             live_meetings: HashMap::new(),
-            live_refreshing: HashSet::new(),
+            live_session: None,
+            live_refreshing: HashMap::new(),
             translation: TranslationState::default(),
             spellcheck: Default::default(),
             section_changes: crate::section_actions::SectionChanges::default(),
         };
         state.local_previews = load_local_previews(&state.store);
+        let (downloads, downloads_history_loaded) =
+            crate::download_actions::load_saved_downloads(&state.store);
+        state.downloads = downloads;
+        state.downloads_history_loaded = downloads_history_loaded;
         state.followed_presence = crate::presence_follow::load_followed(&state.store);
         state.collapsed = state.load_collapsed();
         state.call_share_sound = crate::call::load_share_sound(&state.store);
@@ -1034,6 +1070,43 @@ impl AppState {
 
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
         self.request_images_by(images, data::fetch_image, cx);
+    }
+
+    /// Like [`Self::request_images`] for pictures nobody looks at yet (a toast's org emoji). Its
+    /// outcome never puts the chat's own request on cooldown, see [`Directory::start_quiet_image`].
+    pub fn prefetch_images_quietly(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
+        let Some(engine) = self.engine.clone() else {
+            // The demo draws its emoji from bundled files. Teams Free has no org emoji.
+            if self.mode.demo {
+                self.request_images(images, cx);
+            }
+            return;
+        };
+        for image in images {
+            if !self.directory.start_quiet_image(&image.url) {
+                continue;
+            }
+            let done = data::fetch_image(&engine, image.clone());
+            cx.spawn(async move |this, cx| {
+                // Another fetch of the same picture answers at once without it: look for the file.
+                let _ = done.await;
+                this.update(cx, |state, cx| {
+                    let path = state
+                        .engine
+                        .as_ref()
+                        .and_then(|engine| engine.image_path(&image));
+                    if state
+                        .directory
+                        .finish_quiet_image(&image.url, path.as_deref())
+                    {
+                        cx.emit(AppEvent::Images(vec![image.url.clone()]));
+                        state.changed(cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
     }
 
     pub fn custom_emoji_loading(&self) -> bool {
@@ -2040,7 +2113,8 @@ impl AppState {
                 }
             }
             BackendEvent::LiveRetry(retry) => self.live_retry = Some(retry),
-            BackendEvent::Calls(launcher) => {
+            BackendEvent::Calls(launcher, session) => {
+                self.live_session = Some(session);
                 launcher.set_default_camera(self.call_camera.clone());
                 launcher.set_default_mic(self.call_mic);
                 self.call_launcher = Some(launcher);
@@ -2071,6 +2145,7 @@ impl AppState {
                 }
                 self.run_pending_calendar_load(cx);
                 self.load_work_hours(cx);
+                self.load_shorten_events(cx);
                 self.load_categories(cx);
                 self.resend_outbox(cx);
                 self.refresh_scheduled(cx);
@@ -2166,6 +2241,7 @@ impl AppState {
             BackendEvent::GuestOrgRefused(tenant_id) => {
                 self.leave_refused_guest_org(&tenant_id, cx)
             }
+            BackendEvent::OrgGone(org_id) => self.org_gone(&org_id, cx),
             BackendEvent::OrgSignIn { org_id, needed } => {
                 let changed = if needed {
                     self.org_sign_in.insert(org_id)
@@ -2294,7 +2370,11 @@ impl AppState {
             browser.stop();
         }
         let mut command = std::process::Command::new(executable);
-        command.args(store::account::process().arguments()).env(
+        command.args(store::account::process().arguments());
+        if let Some(link) = self.pending_link_to_keep() {
+            command.arg(app_base::orgs::OPEN_LINK_FLAG).arg(link);
+        }
+        command.env(
             app_base::updater::RELAUNCH_ENV,
             std::process::id().to_string(),
         );
@@ -2730,6 +2810,147 @@ mod tests {
         ))));
         assert!(!AppState::writes_read_horizon(Some(&chat("c2", "", false))));
         assert!(!AppState::writes_read_horizon(None));
+    }
+
+    #[gpui_kit::test]
+    fn a_message_link_waits_for_its_chat_then_jumps(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.open_message_link("msteams:/l/message/19%3Aa%40thread.v2/1791368000000", cx);
+                assert!(state.pending_link.is_some());
+                assert_eq!(state.pending_jump, None);
+                state.sidebar.chats.push(chat("19:a@thread.v2", "A", false));
+                state.open_pending_link(cx);
+                assert!(state.pending_link.is_none());
+                assert_eq!(
+                    state
+                        .pending_jump
+                        .as_ref()
+                        .map(|jump| (jump.selection.conversation_id(), jump.message_id.as_str())),
+                    Some(("19:a@thread.v2", "1791368000000"))
+                );
+            })
+        });
+    }
+
+    fn notice_text(state: &AppState) -> Option<&str> {
+        state.notice.as_ref().map(|notice| notice.text.as_str())
+    }
+
+    #[gpui_kit::test]
+    fn a_link_that_is_not_a_message_link_raises_a_notice(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.open_message_link("https://example.com/l/message/19:a@thread.v2/1", cx);
+                assert!(state.pending_link.is_none());
+                assert_eq!(
+                    notice_text(state),
+                    Some(app_base::ui_locale::tr("conversation.notice.link_unreadable").as_str())
+                );
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_link_whose_chat_never_syncs_expires_with_a_notice(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let link = "msteams:/l/message/19%3Aa%40thread.v2/1791368000000";
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.open_message_link(link, cx);
+                assert_eq!(state.pending_link_to_keep(), Some(link));
+                assert_eq!(notice_text(state), None);
+                let pending = state.pending_link.as_mut().unwrap();
+                pending.since = std::time::Instant::now() - std::time::Duration::from_secs(61);
+                // An expired link is not carried into a restart either.
+                assert_eq!(state.pending_link_to_keep(), None);
+                state.sidebar.chats.push(chat("19:a@thread.v2", "A", false));
+                state.open_pending_link(cx);
+                assert!(state.pending_link.is_none());
+                assert_eq!(state.pending_jump, None);
+                assert_eq!(
+                    notice_text(state),
+                    Some(app_base::ui_locale::tr("conversation.notice.message_not_found").as_str())
+                );
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_pending_link_expires_without_a_sidebar_update(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.open_message_link("msteams:/l/message/19%3Aa%40thread.v2/1791368000000", cx)
+            })
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(61));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let state = app.read(cx);
+            assert!(state.pending_link.is_none());
+            assert_eq!(
+                notice_text(state),
+                Some(app_base::ui_locale::tr("conversation.notice.message_not_found").as_str())
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_link_gives_up_after_the_first_sync_without_its_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.open_message_link("msteams:/l/message/19%3Aa%40thread.v2/1791368000000", cx);
+                assert!(state.pending_link.is_some());
+                state.last_sync = Some(chrono::Utc::now());
+                state.open_pending_link(cx);
+                assert!(state.pending_link.is_none());
+                assert_eq!(state.pending_jump, None);
+                assert_eq!(
+                    notice_text(state),
+                    Some(app_base::ui_locale::tr("conversation.notice.message_not_found").as_str())
+                );
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_uncached_channel_reply_link_opens_at_its_root_post(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let mut sidebar = sidebar();
+                sidebar.teams[0].channels[0].id = "19:ch@thread.tacv2".into();
+                state.sidebar = sidebar;
+                state.open_message_link(
+                    "https://teams.microsoft.com/l/message/19:ch@thread.tacv2/1791368000555?parentMessageId=1791368000000",
+                    cx,
+                );
+                assert_eq!(
+                    state
+                        .pending_jump
+                        .as_ref()
+                        .map(|jump| (jump.selection.conversation_id(), jump.message_id.as_str())),
+                    Some(("19:ch@thread.tacv2", "1791368000000"))
+                );
+            })
+        });
     }
 
     #[gpui_kit::test]

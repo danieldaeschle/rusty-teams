@@ -12,8 +12,7 @@ const PENDING_STATE: &str = "pending";
 
 const PROPOSAL_COLUMNS: &str = "id, conversation_id, reply_to_message_id, text, agent, session_id, created_at, state, resolved_at, mentions, subject";
 
-const REACTION_COLUMNS: &str =
-    "id, conversation_id, message_id, emoji, agent, session_id, created_at, state, resolved_at";
+const REACTION_COLUMNS: &str = "id, conversation_id, message_id, emoji, agent, session_id, created_at, state, resolved_at, action, text, mentions";
 
 impl Store {
     pub fn insert_agent_proposal(&self, proposal: &AgentProposalRecord) -> Result<()> {
@@ -97,10 +96,25 @@ impl Store {
     }
 
     pub fn insert_agent_reaction(&self, reaction: &AgentReactionRecord) -> Result<()> {
-        let connection = self.lock()?;
-        connection.execute(
+        self.replace_agent_reaction(reaction, None)
+    }
+
+    pub fn replace_agent_reaction(
+        &self,
+        reaction: &AgentReactionRecord,
+        replaced: Option<&str>,
+    ) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        if let Some(replaced) = replaced {
+            transaction.execute(
+                "UPDATE agent_reaction_proposals SET state = 'superseded', resolved_at = ?2 WHERE id = ?1",
+                params![replaced, to_millis(reaction.created_at)],
+            )?;
+        }
+        transaction.execute(
             &format!(
-                "INSERT INTO agent_reaction_proposals ({REACTION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+                "INSERT INTO agent_reaction_proposals ({REACTION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
             ),
             params![
                 reaction.id,
@@ -112,9 +126,12 @@ impl Store {
                 to_millis(reaction.created_at),
                 reaction.state,
                 optional_to_millis(reaction.resolved_at),
+                reaction.action,
+                reaction.text,
+                mentions_json(&reaction.mentions),
             ],
         )?;
-        Ok(())
+        Ok(transaction.commit()?)
     }
 
     pub fn set_agent_reaction_state(
@@ -199,5 +216,8 @@ fn reaction_from_row(row: &Row<'_>) -> rusqlite::Result<AgentReactionRecord> {
         created_at: from_millis(row.get(6)?),
         state: row.get(7)?,
         resolved_at: optional_from_millis(row.get(8)?),
+        action: row.get(9)?,
+        text: row.get(10)?,
+        mentions: mentions_from_json(&row.get::<_, String>(11)?),
     })
 }

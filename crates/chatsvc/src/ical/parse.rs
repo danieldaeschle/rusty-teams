@@ -1,7 +1,33 @@
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc};
+use chrono_tz::Tz;
 
 use super::join::teams_join_url;
 use super::timezone::resolve_tzid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OccurrenceSlot {
+    pub(super) instant: DateTime<Utc>,
+    pub(super) wall_time: Option<(Tz, NaiveDateTime)>,
+}
+
+impl OccurrenceSlot {
+    pub(super) fn absolute(instant: DateTime<Utc>) -> Self {
+        Self {
+            instant,
+            wall_time: None,
+        }
+    }
+
+    pub(super) fn is_targeted_by(self, exception: Self) -> bool {
+        if let (Some((zone, at)), Some((exception_zone, local))) =
+            (self.wall_time, exception.wall_time)
+            && zone == exception_zone
+        {
+            return (at - local).num_seconds().abs() < 60;
+        }
+        (self.instant - exception.instant).num_seconds().abs() < 60
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedEvent {
@@ -9,6 +35,10 @@ pub struct ParsedEvent {
     pub href_hint: Option<String>,
     pub summary: String,
     pub start: DateTime<Utc>,
+    /// The zone of a DTSTART given with a TZID, so a series repeats on that zone's wall clock.
+    pub start_zone: Option<Tz>,
+    /// Original DTSTART wall time, including a time skipped by a clock change.
+    pub start_wall_time: Option<NaiveDateTime>,
     pub end: DateTime<Utc>,
     pub all_day: bool,
     pub cancelled: bool,
@@ -20,9 +50,9 @@ pub struct ParsedEvent {
     pub attendees: Vec<ParsedAttendee>,
     pub reminders_minutes: Vec<u32>,
     pub rrule: Option<String>,
-    pub rdates: Vec<DateTime<Utc>>,
-    pub exdates: Vec<DateTime<Utc>>,
-    pub recurrence_id: Option<DateTime<Utc>>,
+    pub rdates: Vec<OccurrenceSlot>,
+    pub exdates: Vec<OccurrenceSlot>,
+    pub recurrence_id: Option<OccurrenceSlot>,
     pub sequence: u32,
     pub status: Option<String>,
 }
@@ -85,7 +115,10 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
     let mut url = None;
     let mut skype = None;
     let mut start = None;
+    let mut start_zone = None;
+    let mut start_wall_time = None;
     let mut end = None;
+    let mut end_wall_time = None;
     let mut duration = None;
     let mut all_day = false;
     let mut cancelled = false;
@@ -129,11 +162,18 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
                 let (dt, day) = parse_date_value(&params, &value)?;
                 start = Some(dt);
                 all_day = day;
+                start_zone = (!day && !value.ends_with('Z'))
+                    .then(|| param(&params, "TZID").and_then(resolve_tzid))
+                    .flatten();
+                start_wall_time = start_zone.and_then(|_| parse_local_datetime(&value));
             }
             "DTEND" => {
                 let (dt, day) = parse_date_value(&params, &value)?;
                 // All-day DTEND is exclusive.
-                end = Some(if day { dt } else { dt });
+                end = Some(dt);
+                end_wall_time = param(&params, "TZID")
+                    .and_then(resolve_tzid)
+                    .zip(parse_local_datetime(&value));
                 if day {
                     all_day = true;
                 }
@@ -150,8 +190,8 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
             "RDATE" => rdates.extend(parse_multi_dates(&params, &value)),
             "EXDATE" => exdates.extend(parse_multi_dates(&params, &value)),
             "RECURRENCE-ID" => {
-                if let Some((dt, _)) = parse_date_value(&params, &value) {
-                    recurrence_id = Some(dt);
+                if let Some(slot) = parse_slot(&params, &value) {
+                    recurrence_id = Some(slot);
                 }
             }
             "SEQUENCE" => sequence = value.parse().unwrap_or(0),
@@ -162,6 +202,16 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
     }
 
     let start = start?;
+    if let Some(at) = end
+        && at <= start
+        && let Some((zone, local_end)) = end_wall_time
+        && start_zone == Some(zone)
+        && let Some(local_start) = start_wall_time
+        && local_end > local_start
+    {
+        // A start moved forward across a DST gap can reach or pass its end.
+        end = start.checked_add_signed(local_end - local_start).or(end);
+    }
     let end = end
         .or_else(|| duration.map(|d| start + d))
         .unwrap_or_else(|| {
@@ -170,7 +220,8 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
             } else {
                 start + Duration::hours(1)
             }
-        });
+        })
+        .max(start);
     let join = teams_join_url(
         skype.as_deref(),
         url.as_deref(),
@@ -182,6 +233,8 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
         href_hint: None,
         summary,
         start,
+        start_zone,
+        start_wall_time,
         end,
         all_day,
         cancelled,
@@ -204,19 +257,56 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
 }
 
 fn split_property(line: &str) -> (String, Vec<(String, String)>, String) {
-    let (left, value) = match line.split_once(':') {
-        Some((l, v)) => (l, v.to_owned()),
-        None => (line, String::new()),
-    };
-    let mut parts = left.split(';');
-    let name = parts.next().unwrap_or("").to_owned();
-    let mut params = Vec::new();
-    for part in parts {
-        if let Some((k, v)) = part.split_once('=') {
-            params.push((k.to_ascii_uppercase(), v.trim_matches('"').to_owned()));
+    // A quoted parameter value may hold `:` and `;` (`SENT-BY="mailto:a@b"`, `CN="Doe; Jane"`).
+    // RFC 5545 3.1 lets a quoted value start only right after `=` or `,` and end only before
+    // `;`, `:` or `,`, so any other `"` (`CN=O"Brien`) is a plain character.
+    let bytes = line.as_bytes();
+    let mut in_quotes = false;
+    let mut segments = Vec::new();
+    let mut segment_start = 0;
+    let mut left_end = None;
+    for (index, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'"' if !in_quotes => {
+                in_quotes = index > 0 && matches!(bytes[index - 1], b'=' | b',');
+            }
+            b'"' => {
+                in_quotes = !matches!(bytes.get(index + 1), None | Some(b';' | b':' | b','));
+            }
+            b';' if !in_quotes => {
+                segments.push(&line[segment_start..index]);
+                segment_start = index + 1;
+            }
+            b':' if !in_quotes => {
+                left_end = Some(index);
+                break;
+            }
+            _ => {}
         }
     }
-    (name, params, value)
+    let Some(left_end) = left_end else {
+        // A quote that never closes is broken input: split as if it held no delimiters.
+        return split_unquoted(line);
+    };
+    segments.push(&line[segment_start..left_end]);
+    let mut segments = segments.into_iter();
+    let name = segments.next().unwrap_or("").to_owned();
+    let params = segments
+        .filter_map(|part| part.split_once('='))
+        .map(|(key, value)| (key.to_ascii_uppercase(), value.trim_matches('"').to_owned()))
+        .collect();
+    (name, params, line[left_end + 1..].to_owned())
+}
+
+fn split_unquoted(line: &str) -> (String, Vec<(String, String)>, String) {
+    let (left, value) = line.split_once(':').unwrap_or((line, ""));
+    let mut parts = left.split(';');
+    let name = parts.next().unwrap_or("").to_owned();
+    let params = parts
+        .filter_map(|part| part.split_once('='))
+        .map(|(key, value)| (key.to_ascii_uppercase(), value.trim_matches('"').to_owned()))
+        .collect();
+    (name, params, value.to_owned())
 }
 
 fn param<'a>(params: &'a [(String, String)], key: &str) -> Option<&'a str> {
@@ -238,9 +328,7 @@ fn parse_date_value(params: &[(String, String)], value: &str) -> Option<(DateTim
     let naive = if value.ends_with('Z') {
         NaiveDateTime::parse_from_str(value.trim_end_matches('Z'), "%Y%m%dT%H%M%S").ok()?
     } else {
-        NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S")
-            .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S%.f"))
-            .ok()?
+        parse_local_datetime(value)?
     };
     if value.ends_with('Z') {
         return Some((Utc.from_utc_datetime(&naive), false));
@@ -248,13 +336,7 @@ fn parse_date_value(params: &[(String, String)], value: &str) -> Option<(DateTim
     if let Some(tzid) = tzid
         && let Some(tz) = resolve_tzid(tzid)
     {
-        return Some((
-            tz.from_local_datetime(&naive)
-                .single()
-                .or_else(|| tz.from_local_datetime(&naive).earliest())?
-                .with_timezone(&Utc),
-            false,
-        ));
+        return Some((zoned_instant(tz, naive)?, false));
     }
     if floating {
         // Treat floating as local wall time interpreted via host offset later; store as UTC naive.
@@ -263,10 +345,44 @@ fn parse_date_value(params: &[(String, String)], value: &str) -> Option<(DateTim
     Some((Utc.from_utc_datetime(&naive), false))
 }
 
-fn parse_multi_dates(params: &[(String, String)], value: &str) -> Vec<DateTime<Utc>> {
+fn parse_local_datetime(value: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S")
+        .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S%.f"))
+        .ok()
+}
+
+/// RFC 5545 3.3.5: a time in a DST gap (02:30 on a spring-forward day) is read with the
+/// offset from before the gap; an ambiguous one takes the earlier instant.
+pub(super) fn zoned_instant(tz: chrono_tz::Tz, naive: NaiveDateTime) -> Option<DateTime<Utc>> {
+    if let Some(instant) = tz.from_local_datetime(&naive).earliest() {
+        return Some(instant.with_timezone(&Utc));
+    }
+    let day_before = naive.checked_sub_signed(Duration::days(1))?;
+    let before_gap = tz
+        .from_local_datetime(&day_before)
+        .earliest()?
+        .offset()
+        .fix();
+    let utc = naive.checked_sub_signed(Duration::seconds(before_gap.local_minus_utc().into()))?;
+    Some(Utc.from_utc_datetime(&utc))
+}
+
+fn parse_slot(params: &[(String, String)], value: &str) -> Option<OccurrenceSlot> {
+    let (instant, all_day) = parse_date_value(params, value)?;
+    let wall_time = if all_day || value.ends_with('Z') {
+        None
+    } else {
+        param(params, "TZID")
+            .and_then(resolve_tzid)
+            .zip(parse_local_datetime(value))
+    };
+    Some(OccurrenceSlot { instant, wall_time })
+}
+
+fn parse_multi_dates(params: &[(String, String)], value: &str) -> Vec<OccurrenceSlot> {
     value
         .split(',')
-        .filter_map(|part| parse_date_value(params, part.trim()).map(|(dt, _)| dt))
+        .filter_map(|part| parse_slot(params, part.trim()))
         .collect()
 }
 
@@ -419,5 +535,68 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert!(events[0].rrule.is_some());
         assert!(events[1].recurrence_id.is_some());
+    }
+
+    #[test]
+    fn a_quoted_parameter_may_hold_a_colon_or_semicolon() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Review\nDTSTART:20260105T100000Z\nORGANIZER;CN=\"Doe; Jane\";SENT-BY=\"mailto:assistant@example.com\":mailto:jane@example.com\nATTENDEE;DELEGATED-FROM=\"mailto:boss@example.com\";PARTSTAT=ACCEPTED:mailto:sam@example.com\nEND:VEVENT\n";
+        let event = &parse_calendar(ics)[0];
+        assert_eq!(
+            event.organizer,
+            Some(("Doe; Jane".to_owned(), Some("jane@example.com".to_owned())))
+        );
+        assert_eq!(event.attendees[0].mailto, "sam@example.com");
+        assert_eq!(event.attendees[0].partstat.as_deref(), Some("ACCEPTED"));
+    }
+
+    #[test]
+    fn an_unclosed_quote_keeps_the_value() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Review\nDTSTART:20260105T100000Z\nATTENDEE;CN=O\"Brien;PARTSTAT=ACCEPTED:mailto:o@example.com\nEND:VEVENT\n";
+        let event = &parse_calendar(ics)[0];
+        assert_eq!(event.attendees[0].mailto, "o@example.com");
+        assert_eq!(event.attendees[0].partstat.as_deref(), Some("ACCEPTED"));
+    }
+
+    #[test]
+    fn a_line_with_no_colon_outside_quotes_keeps_its_value() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY;X-LABEL=O\"Brien:Review 12\" monitors\nDTSTART:20260105T100000Z\nEND:VEVENT\n";
+        assert_eq!(parse_calendar(ics)[0].summary, "Review 12\" monitors");
+    }
+
+    #[test]
+    fn an_unclosed_quote_keeps_the_closed_ones_before_it() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Review\nDTSTART:20260105T100000Z\nATTENDEE;SENT-BY=\"mailto:a@b.com\";CN=O\"Brien;PARTSTAT=ACCEPTED:mailto:x@example.com\nEND:VEVENT\n";
+        let attendee = &parse_calendar(ics)[0].attendees[0];
+        assert_eq!(attendee.mailto, "x@example.com");
+        assert_eq!(attendee.partstat.as_deref(), Some("ACCEPTED"));
+    }
+
+    #[test]
+    fn a_stray_quote_before_a_quoted_value_keeps_the_whole_value() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY;X-LABEL=O\"Brien:Review \"draft\": final\nDTSTART:20260105T100000Z\nEND:VEVENT\n";
+        assert_eq!(parse_calendar(ics)[0].summary, "Review \"draft\": final");
+    }
+
+    #[test]
+    fn a_start_in_the_spring_forward_gap_keeps_the_event() {
+        // 02:30 does not exist in Berlin on 29 March 2026: read with the offset before the gap.
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Early\nDTSTART;TZID=Europe/Berlin:20260329T023000\nDTEND;TZID=Europe/Berlin:20260329T040000\nEND:VEVENT\n";
+        let events = parse_calendar(ics);
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].start,
+            Utc.with_ymd_and_hms(2026, 3, 29, 1, 30, 0).unwrap()
+        );
+        assert_eq!(
+            events[0].end,
+            Utc.with_ymd_and_hms(2026, 3, 29, 2, 0, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_end_inside_the_skipped_hour_never_comes_before_the_start() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Gap\nDTSTART;TZID=Europe/Berlin:20260329T023000\nDTEND;TZID=Europe/Berlin:20260329T030000\nEND:VEVENT\n";
+        let event = &parse_calendar(ics)[0];
+        assert!(event.end >= event.start);
     }
 }

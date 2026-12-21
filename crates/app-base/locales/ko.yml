@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없어 반응을 보내지 않았습니다"
   personal_delete_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없어 메시지를 삭제하지 않았습니다"
   personal_reply_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없습니다. 일반 채팅 메시지만 보낼 수 있습니다"
+  personal_library_download_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없습니다. 파일 라이브러리 다운로드는 지원되지 않습니다"
+  personal_link_download_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없습니다. 이 파일 링크는 다운로드할 수 없습니다"
 settings:
   search:
     no_results: "설정을 찾을 수 없습니다"
@@ -299,12 +301,19 @@ settings:
   appearance:
     color_scheme: "색 구성표"
     color_scheme_detail: "Rusty Teams에 사용할 색"
+    color_scheme_detail_custom: "Rusty Teams에 사용할 색. %{path}에 .toml 파일로 직접 추가할 수 있습니다"
     theme: "테마"
     theme_detail: "Teams에서 사용할 테마"
+    theme_detail_locked_light: "이 색 구성표는 항상 밝게 표시됩니다. 고대비는 그대로 적용됩니다"
+    theme_detail_locked_dark: "이 색 구성표는 항상 어둡게 표시됩니다. 고대비는 그대로 적용됩니다"
     theme_follow_os: "운영 체제 테마 적용"
     theme_light: "밝게"
     theme_dark: "어둡게"
     theme_high_contrast: "고대비"
+    font: "글꼴"
+    font_detail: "Rusty Teams에 사용할 글꼴"
+    font_teams: "Teams 글꼴"
+    font_system: "시스템 글꼴"
     language:
       title: "언어"
       detail: "Rusty Teams 및 컨트롤에 사용할 언어"
@@ -487,6 +496,7 @@ quit:
   always_ask: "종료하기 전에 항상 확인"
   hang_up_and_quit: "전화 끊고 종료"
 tray:
+  back_to_meeting: 모임으로 돌아가기
   open: "열기"
   quit: "끝내기"
   do_not_disturb: "방해 금지"
@@ -639,6 +649,7 @@ calls:
     moving_main: "주 모임으로 돌아가는 중"
     moving_room: "%{room}(으)로 이동 중"
     service_unreachable: "Teams 통화 서비스에 연결할 수 없습니다. 연결을 확인하고 다시 시도하세요."
+    sign_in_needed: "통화와 모임을 사용하려면 Microsoft에 다시 로그인해야 합니다."
     captions_no_chat: "이 통화에는 캡션과 녹음/녹화에 사용할 채팅이 없습니다"
     mic_default_fallback: "소리를 공유하는 동안 선택한 마이크를 캡처할 수 없어 기본 마이크를 사용합니다"
     mic_unavailable_sharing: "소리를 공유하는 동안 마이크를 캡처할 수 없어 다른 사람에게 내 목소리가 들리지 않습니다"
@@ -772,6 +783,8 @@ calls:
     err_other_outlook_rsvp: "읽기 전용 Outlook 일정에서는 참석 여부를 회신할 수 없습니다"
     err_cancelled: "요청이 취소되었습니다."
     partial_create: "모임 링크는 준비되었지만 %{calendars} 일정에 기록하지 못했습니다: %{url}"
+    caldav_save_only: "모임은 저장되었지만 이 CalDAV 일정은 초대를 보낼 수 없습니다: %{url}"
+    invites_unsent: "모임은 저장되었지만 초대가 전송되지 않았습니다: %{url}"
     repeat_never: "반복되지 않음"
     repeat_daily: "매일"
     repeat_weekdays: "평일"
@@ -1287,6 +1300,11 @@ status:
   clear_after: "다음 시간이 지나면 상태 메시지 지우기"
   show_when_messaged: "사람들이 나에게 메시지를 보낼 때 표시"
   clear_message: "메시지 지우기"
+downloads:
+  title: "다운로드"
+  empty: "채팅 및 채널에서 다운로드한 파일이 여기에 표시됩니다."
+  show_in_folder: "폴더에서 보기"
+  failed: "저장 실패: %{reason}"
 status_menu:
   guest_org: "%{name}(게스트)"
   org_sign_in: "이 조직에 문제가 있습니다. 자세한 내용을 보려면 이 조직으로 전환하세요."
@@ -1632,6 +1650,8 @@ conversation:
     load_post_failed: "게시물을 로드할 수 없습니다: %{error}"
     load_replies_failed: "모든 회신을 로드할 수 없습니다: %{error}"
     message_not_found: "메시지를 찾을 수 없습니다"
+    link_unreadable: "이 링크는 Teams 메시지를 열지 않습니다"
+    link_other_org: "해당 메시지는 %{name}에 있습니다. %{name}(으)로 전환한 다음 링크를 다시 여세요"
     no_access: "이 채팅에 대한 액세스 권한이 없습니다"
     not_connected: "연결되지 않음"
     posted_without_banner: "게시되었지만 Teams에서 배너가 적용되지 않았습니다."
@@ -1666,6 +1686,9 @@ conversation:
   no_posts: "이 채널에 아직 게시물이 없습니다"
 proposal:
   send_and_allow: "보내고 허용할 기간"
+  pill_unreact: "%{emoji} 제거"
+  pill_delete: "이 메시지 삭제"
+  pill_edit: "다음 텍스트로 변경"
   duration_minutes: "%{minutes}분"
   duration_hours: "%{hours}시간"
   duration_hours_minutes: "%{hours}시간 %{minutes}분"
@@ -1800,7 +1823,10 @@ composer:
     style_heading_2: "제목 2"
     style_heading_3: "제목 3"
   mention:
+    add_someone: "채팅에 사람 추가"
     channel: "채널"
+    everyone: "채팅의 모든 사람에게 알림"
+    suggestions: "제안"
     tag: "태그"
     team: "팀"
   plus:
@@ -2325,6 +2351,7 @@ attachments:
   limit_one: "메시지당 첨부 파일은 최대 %{max}개입니다. 파일 1개가 추가되지 않았습니다."
   loading_image: "이미지 로드 중"
   not_shared: "조직에서 이 채팅과의 공유를 허용하지 않습니다. 사용자가 액세스 권한을 요청해야 할 수 있습니다."
+  files_external: "조직 외부 사용자가 있는 채팅에서는 파일을 보낼 수 없습니다."
   read_failed: "%{name} 파일을 읽을 수 없습니다."
   reading: "읽는 중..."
   sent_as_file: "%{size}, 파일로 보냄"
@@ -2458,6 +2485,7 @@ message_row:
   send_now: "지금 보내기"
 new_chat:
   group_name_placeholder: "그룹 이름(선택 사항)"
+  invite_email: "%{email} 초대"
   name: "이름"
   new_group: "나와 %{count}명이 참여하는 새 그룹 채팅"
   no_messages: "아직 메시지가 없습니다. 인사를 나눠보세요."
@@ -2645,6 +2673,9 @@ agent_api:
   could_not_create: "%{subject} 모임을 만들지 못했습니다: %{reason}"
   proposes_reply: "%{agent}의 회신 제안"
   proposes_reaction: "%{agent}의 반응 제안"
+  proposes_edit: "%{agent}이(가) 수정을 제안합니다"
+  proposes_delete: "%{agent}이(가) 메시지 삭제를 제안합니다"
+  proposes_unreact: "%{agent}이(가) 반응 제거를 제안합니다"
   headline_in: "%{chat}의 %{title}"
   reaction_to: "%{glyph} 반응: %{excerpt}"
   not_in_contacts: "%{name}(내 연락처에 없음)"

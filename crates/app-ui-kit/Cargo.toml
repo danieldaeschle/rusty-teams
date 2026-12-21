@@ -9,7 +9,9 @@ publish.workspace = true
 doctest = false
 
 [dev-dependencies]
+anyhow = "1"
 gpui-kit = { workspace = true, features = ["test-support"] }
+unicode-bidi = "0.3.18"
 
 [dependencies]
 app-base.workspace = true
@@ -17,3 +19,6 @@ gpui-kit.workspace = true
 store.workspace = true
 teams-core.workspace = true
 unicode-segmentation = "1"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui-pre-wgpu = "=0.3.8"

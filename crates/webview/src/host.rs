@@ -349,12 +349,13 @@ fn is_running_app(app: App, url: &str) -> bool {
 }
 
 fn park(shared: &Shared, app: App) {
+    let url = current_url(shared, app);
     if let Some(webview) = webview_of(shared, app)
-        && is_running_app(app, &current_url(shared, app))
+        && is_running_app(app, &url)
     {
         set_memory_level(&webview, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
         unsafe {
-            let _ = webview.Navigate(&HSTRING::from(app.park_url(false)));
+            let _ = webview.Navigate(&HSTRING::from(app.park_url_like(&url)));
         }
     }
 }
@@ -518,7 +519,7 @@ fn call(shared: &Rc<Shared>, app: App, command: TabCommand) {
         call_label(&command.method, &command.params)
     ));
     wake_views(shared, None);
-    let Some(command) = shared.sleep.borrow_mut().admit(app, command) else {
+    let Some(mut command) = shared.sleep.borrow_mut().admit(app, command) else {
         return;
     };
     let Some(webview) = webview_of(shared, app) else {
@@ -528,6 +529,9 @@ fn call(shared: &Rc<Shared>, app: App, command: TabCommand) {
     let parameters_bytes = parameters_json.len();
     let method = HSTRING::from(command.method.as_str());
     let parameters = HSTRING::from(parameters_json);
+    if !command.begin_dispatch() {
+        return;
+    }
     let pending = Rc::new(RefCell::new(Some(command)));
     let answered = pending.clone();
     shared.park_gate.borrow_mut().command_started(app);
