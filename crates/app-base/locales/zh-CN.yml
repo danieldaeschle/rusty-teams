@@ -704,7 +704,7 @@ calls:
     noise_suppression: 噪音抑制
     music_mode: 音乐模式
     mic_level: 麦克风音量
-    push_to_talk: 已取消静音，松开 Ctrl+Space 即可静音
+    push_to_talk: 已取消静音，松开 %{keys} 即可静音
     hand_raised: 已举手
     hand_position: "举手顺序 %{position}"
     reconnecting: 正在重新连接…
@@ -1412,6 +1412,8 @@ shortcuts:
     shift: "Shift"
     up: "向上键"
     down: "向下键"
+    left: "向左键"
+    right: "向右键"
     enter: "Enter"
     space: "Space"
     page_up: "Page Up"
@@ -1467,6 +1469,10 @@ shortcuts:
     open_saved: "打开“已保存”"
     open_the_lobby_list: "打开大厅列表"
     open_the_share_menu_or_stop_sharing: "打开共享菜单或停止共享"
+    pan_shared_content_up: "向上平移共享内容"
+    pan_shared_content_down: "向下平移共享内容"
+    pan_shared_content_left: "向左平移共享内容"
+    pan_shared_content_right: "向右平移共享内容"
     paragraph: "段落"
     paste_as_plain_text: "粘贴为纯文本"
     pop_out_selected_chat: "弹出所选聊天"

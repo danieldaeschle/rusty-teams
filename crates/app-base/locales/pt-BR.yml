@@ -513,7 +513,7 @@ calls:
     noise_suppression: Supressão de ruído
     music_mode: Modo música
     mic_level: Nível do microfone
-    push_to_talk: Com som - solte Ctrl+Space para silenciar
+    push_to_talk: Com som - solte %{keys} para silenciar
     hand_raised: Mão levantada
     hand_position: "Mão %{position}"
     reconnecting: Reconectando...

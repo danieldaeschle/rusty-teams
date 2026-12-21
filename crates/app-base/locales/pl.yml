@@ -704,7 +704,7 @@ calls:
     noise_suppression: Tłumienie szumów
     music_mode: Tryb muzyki
     mic_level: Poziom mikrofonu
-    push_to_talk: Wyciszenie wyłączone - puść Ctrl+Spacja, aby wyciszyć
+    push_to_talk: Wyciszenie wyłączone - puść %{keys}, aby wyciszyć
     hand_raised: Ręka podniesiona
     hand_position: "Ręka %{position}"
     reconnecting: Ponowne łączenie...
@@ -1412,6 +1412,8 @@ shortcuts:
     shift: "Shift"
     up: "Strzałka w górę"
     down: "Strzałka w dół"
+    left: "Strzałka w lewo"
+    right: "Strzałka w prawo"
     enter: "Enter"
     space: "Spacja"
     page_up: "Page Up"
@@ -1467,6 +1469,10 @@ shortcuts:
     open_saved: "Otwórz Zapisane"
     open_the_lobby_list: "Otwórz listę poczekalni"
     open_the_share_menu_or_stop_sharing: "Otwórz menu udostępniania lub zakończ udostępnianie"
+    pan_shared_content_up: "Przesuń udostępnianą zawartość w górę"
+    pan_shared_content_down: "Przesuń udostępnianą zawartość w dół"
+    pan_shared_content_left: "Przesuń udostępnianą zawartość w lewo"
+    pan_shared_content_right: "Przesuń udostępnianą zawartość w prawo"
     paragraph: "Akapit"
     paste_as_plain_text: "Wklej jako zwykły tekst"
     pop_out_selected_chat: "Otwórz wybrany czat w osobnym oknie"

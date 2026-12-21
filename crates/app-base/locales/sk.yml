@@ -704,7 +704,7 @@ calls:
     noise_suppression: Potlačenie šumu
     music_mode: Hudobný režim
     mic_level: Úroveň mikrofónu
-    push_to_talk: Mikrofón je zapnutý – uvoľnením Ctrl+Space ho stíšite
+    push_to_talk: Mikrofón je zapnutý – uvoľnením klávesov %{keys} ho stíšite
     hand_raised: Zdvihnutá ruka
     hand_position: "Ruka %{position}"
     reconnecting: Znova sa pripája...
@@ -1412,6 +1412,8 @@ shortcuts:
     shift: "Shift"
     up: "Hore"
     down: "Dole"
+    left: "Doľava"
+    right: "Doprava"
     enter: "Enter"
     space: "Medzerník"
     page_up: "Page Up"
@@ -1467,6 +1469,10 @@ shortcuts:
     open_saved: "Otvoriť Uložené"
     open_the_lobby_list: "Otvoriť zoznam čakárne"
     open_the_share_menu_or_stop_sharing: "Otvoriť ponuku zdieľania alebo zastaviť zdieľanie"
+    pan_shared_content_up: "Posunúť zdieľaný obsah nahor"
+    pan_shared_content_down: "Posunúť zdieľaný obsah nadol"
+    pan_shared_content_left: "Posunúť zdieľaný obsah doľava"
+    pan_shared_content_right: "Posunúť zdieľaný obsah doprava"
     paragraph: "Odsek"
     paste_as_plain_text: "Vložiť ako obyčajný text"
     pop_out_selected_chat: "Otvoriť vybraný chat v samostatnom okne"

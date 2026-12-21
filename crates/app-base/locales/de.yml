@@ -704,7 +704,7 @@ calls:
     noise_suppression: Rauschunterdrückung
     music_mode: Musikmodus
     mic_level: Mikrofonpegel
-    push_to_talk: Entstummt – Strg+Leertaste loslassen zum Stummschalten
+    push_to_talk: Entstummt – %{keys} loslassen zum Stummschalten
     hand_raised: Hand gehoben
     hand_position: "Hand %{position}"
     reconnecting: Verbindung wird wiederhergestellt...
@@ -1412,6 +1412,8 @@ shortcuts:
     shift: "Umschalt"
     up: "Nach oben"
     down: "Nach unten"
+    left: "Nach links"
+    right: "Nach rechts"
     enter: "Eingabe"
     space: "Leertaste"
     page_up: "Bild auf"
@@ -1467,6 +1469,10 @@ shortcuts:
     open_saved: "Gespeichert öffnen"
     open_the_lobby_list: "Warteraumliste öffnen"
     open_the_share_menu_or_stop_sharing: "Freigabemenü öffnen oder Freigabe beenden"
+    pan_shared_content_up: "Freigegebenen Inhalt nach oben verschieben"
+    pan_shared_content_down: "Freigegebenen Inhalt nach unten verschieben"
+    pan_shared_content_left: "Freigegebenen Inhalt nach links verschieben"
+    pan_shared_content_right: "Freigegebenen Inhalt nach rechts verschieben"
     paragraph: "Absatz"
     paste_as_plain_text: "Als reinen Text einfügen"
     pop_out_selected_chat: "Ausgewählten Chat in eigenem Fenster öffnen"
