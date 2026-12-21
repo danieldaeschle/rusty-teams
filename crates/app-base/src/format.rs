@@ -1,6 +1,8 @@
 use std::cell::Cell;
 
-use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveTime, Timelike, Utc, Weekday};
+use chrono::{
+    DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveTime, Timelike, Utc, Weekday,
+};
 
 use crate::theme;
 
@@ -430,11 +432,30 @@ pub fn palette_index(key: &str) -> usize {
     hash as usize % theme::avatar_palette_len()
 }
 
+fn is_cjk_ideograph(character: char) -> bool {
+    matches!(
+        character,
+        '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{20000}'..='\u{2FA1F}'
+            | '\u{30000}'..='\u{3134F}'
+            | '\u{31350}'..='\u{323AF}'
+    )
+}
+
 pub fn initials(name: &str) -> String {
     let words: Vec<&str> = name
         .split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect();
+    if let Some(first) = words
+        .first()
+        .and_then(|word| word.chars().next())
+        .filter(|character| is_cjk_ideograph(*character))
+    {
+        return first.to_string();
+    }
     let letters: Vec<char> = match words.as_slice() {
         [] => return "?".to_owned(),
         [single] => single.chars().take(2).collect(),
@@ -847,6 +868,23 @@ mod tests {
         assert_eq!(initials("anna maria von Berg"), "AB");
         assert_eq!(initials("  "), "?");
         assert_eq!(initials("Release planning"), "RP");
+    }
+
+    #[test]
+    fn initials_use_first_character_for_cjk_names() {
+        assert_eq!(initials("王小明"), "王");
+        assert_eq!(initials("王 小明"), "王");
+        assert_eq!(initials("  王小明  "), "王");
+        assert_eq!(initials("(王小明)"), "王");
+        assert_eq!(initials("「王小明」"), "王");
+        assert_eq!(initials("歐陽小明"), "歐");
+        assert_eq!(initials("田中太郎"), "田");
+        assert_eq!(initials("田中 太郎"), "田");
+        assert_eq!(initials("王小明 (David)"), "王");
+        assert_eq!(initials("王"), "王");
+        assert_eq!(initials("\u{3400}明"), "\u{3400}");
+        assert_eq!(initials("\u{2000B}明"), "\u{2000B}");
+        assert_eq!(initials("David 王"), "D王");
     }
 
     #[test]

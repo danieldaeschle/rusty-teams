@@ -1686,6 +1686,9 @@ conversation:
   no_posts: "這個頻道還沒有貼文"
 proposal:
   send_and_allow: 傳送並允許期間為
+  pill_unreact: "移除 %{emoji}"
+  pill_delete: "刪除這則訊息"
+  pill_edit: "將文字改為"
   duration_minutes: "%{minutes} 分鐘"
   duration_hours: "%{hours} 小時"
   duration_hours_minutes: "%{hours} 小時 %{minutes} 分鐘"
@@ -2670,6 +2673,9 @@ agent_api:
   could_not_create: "無法建立 %{subject}：%{reason}"
   proposes_reply: "%{agent} 建議回覆"
   proposes_reaction: "%{agent} 建議新增心情回應"
+  proposes_edit: "%{agent} 建議編輯訊息"
+  proposes_delete: "%{agent} 建議刪除一則訊息"
+  proposes_unreact: "%{agent} 建議移除一個反應"
   headline_in: "在 %{chat} 中的 %{title}"
   reaction_to: "%{glyph} 回應給：%{excerpt}"
   not_in_contacts: "%{name}（不在您的聯絡人清單中）"

@@ -377,14 +377,20 @@ impl ActivityPanel {
             PendingKind::Reaction { glyph, .. } => {
                 images.render(glyph, pending.detail(), group.clone())
             }
-            PendingKind::Reply { .. } => (
-                marker_frame(group.clone()).child(icon(
-                    IconName::MessageCircle,
-                    10.,
-                    theme::text_muted(),
-                )),
-                detail_text(pending.detail()),
-            ),
+            PendingKind::Reply { .. } | PendingKind::Change { .. } => {
+                let marker_icon = match &pending.kind {
+                    PendingKind::Change {
+                        action: mcp::MessageAction::Delete,
+                        ..
+                    } => IconName::Trash,
+                    PendingKind::Change { .. } => IconName::Pencil,
+                    _ => IconName::MessageCircle,
+                };
+                (
+                    marker_frame(group.clone()).child(icon(marker_icon, 10., theme::text_muted())),
+                    detail_text(pending.detail()),
+                )
+            }
         };
         row_frame(RowParts {
             element_id: format!("activity-proposal-{}", pending.id),

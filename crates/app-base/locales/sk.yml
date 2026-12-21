@@ -1686,6 +1686,9 @@ conversation:
   no_posts: "V tomto kanáli zatiaľ nie sú žiadne príspevky"
 proposal:
   send_and_allow: Odoslať a povoliť na
+  pill_unreact: "odstrániť %{emoji}"
+  pill_delete: "odstrániť túto správu"
+  pill_edit: "zmeniť text na"
   duration_minutes: "%{minutes} min"
   duration_hours: "%{hours} h"
   duration_hours_minutes: "%{hours} h %{minutes} min"
@@ -2670,6 +2673,9 @@ agent_api:
   could_not_create: "Nepodarilo sa vytvoriť %{subject}: %{reason}"
   proposes_reply: "Agent %{agent} navrhuje odpoveď"
   proposes_reaction: "Agent %{agent} navrhuje reakciu"
+  proposes_edit: "%{agent} navrhuje úpravu"
+  proposes_delete: "%{agent} navrhuje odstrániť správu"
+  proposes_unreact: "%{agent} navrhuje odstrániť reakciu"
   headline_in: "%{title} v chate %{chat}"
   reaction_to: "%{glyph} k správe: %{excerpt}"
   not_in_contacts: "%{name} (nie je vo vašich kontaktoch)"

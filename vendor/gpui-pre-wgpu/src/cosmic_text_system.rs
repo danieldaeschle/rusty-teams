@@ -2,7 +2,8 @@ use anyhow::{Context as _, Ok, Result};
 use collections::HashMap;
 use cosmic_text::{
     Attrs, AttrsList, Ellipsize, Family, Font as CosmicTextFont,
-    FontFeatures as CosmicFontFeatures, FontSystem, ShapeBuffer, ShapeLine, Stretch, Style, Weight,
+    FontFeatures as CosmicFontFeatures, FontSystem, LayoutGlyph, ShapeBuffer, ShapeLine, Stretch,
+    Style, Weight,
 };
 use gpui::{
     Bounds, DevicePixels, FallbackFontClass, Font, FontFallbacks, FontFeatures, FontId,
@@ -775,7 +776,7 @@ impl CosmicTextSystemState {
             cosmic_text::Hinting::Disabled,
         );
 
-        let Some(layout) = layout_lines.first() else {
+        let Some(layout) = layout_lines.first_mut() else {
             return LineLayout {
                 font_size,
                 width: Pixels::ZERO,
@@ -785,6 +786,8 @@ impl CosmicTextSystemState {
                 len: text.len(),
             };
         };
+
+        keep_marks_right_of_their_base(&mut layout.glyphs, line.rtl);
 
         let missing_glyphs = self.missing_glyph_sink.as_ref().map(|_| {
             self.missing_glyphs(
@@ -826,7 +829,10 @@ impl CosmicTextSystemState {
 
             let shaped_glyph = ShapedGlyph {
                 id: GlyphId(glyph.glyph_id as u32),
-                position: point(glyph.x.into(), glyph.y.into()),
+                position: point(
+                    (glyph.x + glyph.font_size * glyph.x_offset).into(),
+                    (glyph.y - glyph.font_size * glyph.y_offset).into(),
+                ),
                 index: glyph.start,
                 is_emoji,
             };
@@ -930,6 +936,18 @@ impl CosmicTextSystemState {
         } else {
             FallbackFontClass::Proportional
         }
+    }
+}
+
+/// The left edge of a row and the advances in it are read from the glyph positions. A mark is
+/// moved away from its pen position, so a cluster has to start with a glyph that advances.
+/// Right-to-left clusters come out of the shaper with their marks on the left. A line of one
+/// cluster is read from the left, as `LineLayout::is_shaped_from_the_right` does.
+fn keep_marks_right_of_their_base(glyphs: &mut [LayoutGlyph], right_to_left: bool) {
+    let laid_out_from_the_right = right_to_left
+        && glyphs.first().map(|glyph| glyph.start) != glyphs.last().map(|glyph| glyph.start);
+    for cluster in glyphs.chunk_by_mut(|glyph, next| glyph.start == next.start) {
+        cluster.sort_by_key(|glyph| (glyph.w == 0.) != laid_out_from_the_right);
     }
 }
 

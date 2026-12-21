@@ -4,9 +4,9 @@ use std::rc::Rc;
 use chrono::Utc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
-use mcp::{Outcome, ReactionOutcome};
+use mcp::{MessageAction, Outcome, ReactionOutcome};
 
-use super::{ConversationView, ReactionAttempt};
+use super::{ConversationView, ReactionAttempt, ReactionChange};
 use crate::agent_api::{self, ProposalEntry};
 use crate::i18n::tr;
 use crate::rows::reaction_glyph;
@@ -318,15 +318,20 @@ impl ConversationView {
         {
             return;
         }
-        let outcome =
-            match self.change_reaction(message_id, emoji, true, Some(proposal_id.to_owned()), cx) {
-                ReactionAttempt::Started => return,
-                ReactionAttempt::Acted => ReactionOutcome::Accepted,
-                ReactionAttempt::AlreadyThere | ReactionAttempt::MissingMessage => {
-                    ReactionOutcome::Stale
-                }
-                ReactionAttempt::Blocked => return,
-            };
+        let outcome = match self.change_reaction(
+            message_id,
+            emoji,
+            ReactionChange::Add,
+            Some(proposal_id.to_owned()),
+            cx,
+        ) {
+            ReactionAttempt::Started => return,
+            ReactionAttempt::Acted => ReactionOutcome::Accepted,
+            ReactionAttempt::AlreadyThere | ReactionAttempt::MissingMessage => {
+                ReactionOutcome::Stale
+            }
+            ReactionAttempt::Blocked => return,
+        };
         agent_api::resolve_reaction_proposal(
             &conversation_id,
             message_id,
@@ -334,6 +339,79 @@ impl ConversationView {
             outcome,
             cx,
         );
+    }
+
+    pub(super) fn accept_change(
+        &mut self,
+        message_id: &str,
+        proposal_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let Some(proposal) = agent_api::reaction_proposals(&conversation_id, cx)
+            .remove(message_id)
+            .filter(|pending| pending.id == proposal_id)
+        else {
+            return;
+        };
+        let outcome = match &proposal.action {
+            MessageAction::React { emoji } => {
+                let emoji = emoji.clone();
+                return self.accept_reaction(message_id, proposal_id, &emoji, cx);
+            }
+            MessageAction::Unreact { emoji } => match self.change_reaction(
+                message_id,
+                emoji,
+                ReactionChange::Remove,
+                Some(proposal_id.to_owned()),
+                cx,
+            ) {
+                ReactionAttempt::Started | ReactionAttempt::Blocked => return,
+                ReactionAttempt::Acted | ReactionAttempt::AlreadyThere => ReactionOutcome::Accepted,
+                ReactionAttempt::MissingMessage => ReactionOutcome::Stale,
+            },
+            MessageAction::Edit { text, mentions } => {
+                let Some(outgoing) = self.agent_edit(message_id, text, mentions, cx) else {
+                    return self.resolve_change(
+                        message_id,
+                        proposal_id,
+                        ReactionOutcome::Stale,
+                        cx,
+                    );
+                };
+                return self.send_edit(outgoing, Some(proposal_id.to_owned()), window, cx);
+            }
+            MessageAction::Delete => {
+                if self.own_record(message_id, cx).is_none() {
+                    ReactionOutcome::Stale
+                } else {
+                    self.delete(message_id, Some(proposal_id.to_owned()), cx);
+                    return;
+                }
+            }
+        };
+        self.resolve_change(message_id, proposal_id, outcome, cx);
+    }
+
+    fn resolve_change(
+        &self,
+        message_id: &str,
+        proposal_id: &str,
+        outcome: ReactionOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(conversation_id) = self.conversation_id() {
+            agent_api::resolve_reaction_proposal(
+                &conversation_id,
+                message_id,
+                proposal_id,
+                outcome,
+                cx,
+            );
+        }
     }
 
     fn reaction_proposal_is_current(

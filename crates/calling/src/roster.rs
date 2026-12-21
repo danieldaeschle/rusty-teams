@@ -42,7 +42,7 @@ pub(crate) fn snapshot_counts(snapshot: &Value) -> (usize, Option<u64>) {
 }
 
 /// The answer leaves people out: it lists at most the joiner while the meeting counts more
-/// (seen in channel meetings, docs/decisions/0056), or it was given to someone waiting in the lobby, who sees
+/// (seen in channel meetings, docs/decisions/0057), or it was given to someone waiting in the lobby, who sees
 /// nobody in the call. What `totalParticipants` counts is not documented: it may include
 /// people a roster never lists (phone, overflow, streaming). So a total above the listed
 /// count does not make an answer partial when it lists other people. With only the joiner

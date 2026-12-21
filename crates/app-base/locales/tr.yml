@@ -1686,6 +1686,9 @@ conversation:
   no_posts: Bu kanalda henüz gönderi yok
 proposal:
   send_and_allow: Gönder ve şu süre izin ver
+  pill_unreact: "%{emoji} tepkisini kaldır"
+  pill_delete: "bu mesajı sil"
+  pill_edit: "metni şununla değiştir"
   duration_minutes: "%{minutes} dk"
   duration_hours: "%{hours} sa"
   duration_hours_minutes: "%{hours} sa %{minutes} dk"
@@ -2670,6 +2673,9 @@ agent_api:
   could_not_create: "%{subject} oluşturulamadı: %{reason}"
   proposes_reply: "%{agent} bir yanıt öneriyor"
   proposes_reaction: "%{agent} bir tepki öneriyor"
+  proposes_edit: "%{agent} düzenleme öneriyor"
+  proposes_delete: "%{agent} bir mesajı silmeyi öneriyor"
+  proposes_unreact: "%{agent} bir tepkiyi kaldırmayı öneriyor"
   headline_in: "%{chat} içinde %{title}"
   reaction_to: "%{glyph} şuna: %{excerpt}"
   not_in_contacts: "%{name} (kişilerinizde değil)"
