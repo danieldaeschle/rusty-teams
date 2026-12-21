@@ -20,6 +20,8 @@ const AVERAGE_WEIGHT: f64 = 0.1;
 const FIRST_FRAME_GAP: Duration = Duration::from_millis(33);
 const GAMMA_NEUTRAL: f32 = 1.;
 const GAMMA_VISIBLE: f32 = 0.01;
+#[cfg(target_os = "linux")]
+const MAX_CONSECUTIVE_GPU_TIMEOUTS: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CameraEffects {
@@ -97,6 +99,40 @@ pub struct EffectsStage {
     average_ms: f64,
     #[cfg(target_os = "linux")]
     gpu: GpuState,
+    #[cfg(target_os = "linux")]
+    gpu_timeouts: u32,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GpuStep {
+    Composed,
+    CpuFallback,
+    Disable,
+}
+
+#[cfg(target_os = "linux")]
+fn handle_gpu_compose_result(
+    consecutive_timeouts: &mut u32,
+    result: Result<(), &crate::gpu_effects::GpuError>,
+) -> GpuStep {
+    use crate::gpu_effects::GpuError;
+    match result {
+        Ok(()) => {
+            *consecutive_timeouts = 0;
+            GpuStep::Composed
+        }
+        Err(GpuError::Layout) => GpuStep::CpuFallback,
+        Err(GpuError::Timeout) => {
+            *consecutive_timeouts += 1;
+            if *consecutive_timeouts >= MAX_CONSECUTIVE_GPU_TIMEOUTS {
+                GpuStep::Disable
+            } else {
+                GpuStep::CpuFallback
+            }
+        }
+        Err(_) => GpuStep::Disable,
+    }
 }
 
 /// The GPU compositor, opened off the camera thread on the first background that needs it;
@@ -131,6 +167,8 @@ impl EffectsStage {
             average_ms: 0.,
             #[cfg(target_os = "linux")]
             gpu: GpuState::default(),
+            #[cfg(target_os = "linux")]
+            gpu_timeouts: 0,
         }
     }
 
@@ -333,11 +371,34 @@ impl EffectsStage {
         };
         let (width, height) = (buffer.width() as usize, buffer.height() as usize);
         let picture = self.blur.picture_planes(width, height);
-        let composed = match gpu.compose(buffer, &self.shown, picture) {
-            Ok(()) => true,
-            Err(GpuError::Layout) => false,
-            Err(error) => {
-                eprintln!("camera effects: GPU compositor off, back on the CPU: {error}");
+        let result = gpu.compose(buffer, &self.shown, picture);
+        let composed = match handle_gpu_compose_result(
+            &mut self.gpu_timeouts,
+            result.as_ref().map(|()| ()),
+        ) {
+            GpuStep::Composed => true,
+            GpuStep::CpuFallback => {
+                if matches!(result, Err(GpuError::Timeout)) && self.gpu_timeouts == 1 {
+                    eprintln!(
+                        "camera effects: GPU compositor timed out on a frame, using CPU temporarily"
+                    );
+                }
+                false
+            }
+            GpuStep::Disable => {
+                match result {
+                    Err(GpuError::Timeout) => {
+                        eprintln!(
+                            "camera effects: GPU compositor off after {} consecutive timeouts, back on the CPU",
+                            self.gpu_timeouts
+                        );
+                        gpu.mark_failed();
+                    }
+                    Err(error) => {
+                        eprintln!("camera effects: GPU compositor off, back on the CPU: {error}");
+                    }
+                    Ok(()) => {}
+                }
                 self.gpu = GpuState::Off;
                 false
             }
@@ -751,5 +812,53 @@ mod tests {
         .sum::<f64>();
         eprintln!("sum without segmentation: {total:.2} ms");
         assert!(total < 33.);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gpu_compositor_tolerates_transient_timeouts_and_disables_after_limit() {
+        use crate::gpu_effects::GpuError;
+
+        let mut timeouts = 0;
+        for expected in 1..MAX_CONSECUTIVE_GPU_TIMEOUTS {
+            assert_eq!(
+                handle_gpu_compose_result(&mut timeouts, Err(&GpuError::Timeout)),
+                GpuStep::CpuFallback
+            );
+            assert_eq!(timeouts, expected);
+        }
+
+        // Layout fallback leaves the consecutive timeout count unchanged.
+        assert_eq!(
+            handle_gpu_compose_result(&mut timeouts, Err(&GpuError::Layout)),
+            GpuStep::CpuFallback
+        );
+        assert_eq!(timeouts, MAX_CONSECUTIVE_GPU_TIMEOUTS - 1);
+
+        // A successful frame resets the consecutive timeout count.
+        assert_eq!(
+            handle_gpu_compose_result(&mut timeouts, Ok(())),
+            GpuStep::Composed
+        );
+        assert_eq!(timeouts, 0);
+
+        // Reaching the consecutive limit disables the GPU path.
+        for _ in 1..MAX_CONSECUTIVE_GPU_TIMEOUTS {
+            assert_eq!(
+                handle_gpu_compose_result(&mut timeouts, Err(&GpuError::Timeout)),
+                GpuStep::CpuFallback
+            );
+        }
+        assert_eq!(
+            handle_gpu_compose_result(&mut timeouts, Err(&GpuError::Timeout)),
+            GpuStep::Disable
+        );
+
+        // Non-timeout device errors disable immediately.
+        let mut fresh = 0;
+        assert_eq!(
+            handle_gpu_compose_result(&mut fresh, Err(&GpuError::Device("lost".into()))),
+            GpuStep::Disable
+        );
     }
 }
