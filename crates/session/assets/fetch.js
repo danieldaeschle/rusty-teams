@@ -15,12 +15,8 @@
   // refusal. A no-cors answer can not be read, but it only comes when the host was reached.
   const proxyHidRefusal = async (error) => {
     if (!location.hostname.endsWith('.mcas.ms') || !/^TypeError/.test(error || '')) return false;
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index) || '';
-      if (/^tmp\.auth\.v1\.(?!dummy-user).+\.UserAuthState\.UserAuthState$/.test(key)
-        && /"InteractionRequired"/.test(localStorage.getItem(key) || '')) return signInHostAnswers();
-    }
-    return false;
+    // the active account only, a old record of a other user is no refusal of this one
+    return teamsAsksForSignIn(/"InteractionRequired"/) && signInHostAnswers();
   };
   const signInHostAnswers = async () => {
     try {

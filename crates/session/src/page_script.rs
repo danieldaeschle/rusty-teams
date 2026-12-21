@@ -318,7 +318,8 @@ mod tests {
         // the shared sign-in check skips the dummy user in its own way
         let script = crate::session::FETCH_SCRIPT.replace(crate::ASKS_FOR_SIGN_IN_SCRIPT, "");
         let checks = script.matches(r"/^tmp\.auth\.v1\.").count();
-        assert!(checks > 0);
+        // the proxy refusal asks the shared check, which only counts the active account
+        assert!(script.contains(r#"teamsAsksForSignIn(/"InteractionRequired"/)"#));
         assert_eq!(
             checks,
             script.matches(r"/^tmp\.auth\.v1\.(?!dummy-user)").count()
