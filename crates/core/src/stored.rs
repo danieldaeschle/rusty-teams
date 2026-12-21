@@ -723,8 +723,11 @@ fn parse_iso_duration(value: &str) -> Option<u32> {
 
 /// Extracts voice note cards (`application/vnd.microsoft.card.audio`) from a message.
 pub fn audio_notes(record: &MessageRecord) -> Vec<AudioNote> {
-    attachments(record)
-        .into_iter()
+    audio_notes_in(&attachments(record))
+}
+
+fn audio_notes_in(all: &[Attachment]) -> Vec<AudioNote> {
+    all.iter()
         .filter(|attachment| {
             attachment
                 .content_type
@@ -733,20 +736,20 @@ pub fn audio_notes(record: &MessageRecord) -> Vec<AudioNote> {
         })
         .filter_map(|attachment| {
             let raw = attachment.content.as_deref()?;
-            let parsed: Value = serde_json::from_str(raw).ok()?;
+            let parsed: serde_json::Value = serde_json::from_str(raw).ok()?;
             let url = parsed
                 .get("media")
-                .and_then(Value::as_array)?
+                .and_then(serde_json::Value::as_array)?
                 .first()?
                 .get("url")
-                .and_then(Value::as_str)?
+                .and_then(serde_json::Value::as_str)?
                 .to_owned();
-            if url.is_empty() {
+            if !url.starts_with("https://") {
                 return None;
             }
             let duration_seconds = parsed
                 .get("duration")
-                .and_then(Value::as_str)
+                .and_then(serde_json::Value::as_str)
                 .and_then(parse_iso_duration);
             Some(AudioNote {
                 url,
@@ -759,7 +762,7 @@ pub fn audio_notes(record: &MessageRecord) -> Vec<AudioNote> {
 /// File attachments (`reference` type) with a name and a URL. `size` is rarely known; Graph does not send it for these.
 pub fn files(record: &MessageRecord) -> Vec<FileCard> {
     let all = attachments(record);
-    let audio = audio_notes(record);
+    let audio = audio_notes_in(&all);
     all.iter()
         .filter(|attachment| attachment.is_file())
         .map(|attachment| FileCard {
@@ -1840,10 +1843,8 @@ mod tests {
         assert_eq!(parse_iso_duration("PT1M12S"), Some(72));
         assert_eq!(parse_iso_duration("bad"), None);
         let mut message = MessageRecord::default();
-        message.attachments_json = Some(
-            r#"[{"content_type":"application/vnd.microsoft.card.audio","content":"{\"duration\":\"PT6S\",\"media\":[{\"url\":\"https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example/views/audio\"}]}"}]"#
-                .to_owned(),
-        );
+        message.attachments_json = r#"[{"content_type":"application/vnd.microsoft.card.audio","content":"{\"duration\":\"PT6S\",\"media\":[{\"url\":\"https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example/views/audio\"}]}"}]"#
+            .to_owned();
         let notes = audio_notes(&message);
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].duration_seconds, Some(6));

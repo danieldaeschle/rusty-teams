@@ -222,7 +222,9 @@ try {
     if (!created.ok) return refused("create", created);
     const id = (await created.json()).id;
     const bytes = Uint8Array.from(atob(args.upload.base64), (character) => character.charCodeAt(0));
-    const stored = await fetch(objects + encodeURIComponent(id) + "/content/" + contentName, {
+    const stored = await fetch(
+      objects + encodeURIComponent(id) + "/content/" + encodeURIComponent(contentName),
+      {
       method: "PUT",
       headers: {
         ...auth,

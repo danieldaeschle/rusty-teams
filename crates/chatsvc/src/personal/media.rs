@@ -330,8 +330,13 @@ fn uploaded_audio(body: &Value) -> Result<AmsImage> {
 
 /// Message HTML body referencing a voice note card client id.
 pub fn voice_note_html(card_id: &str) -> String {
+    let escaped = card_id
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
     format!(
-        r#"<div><span itemid="{card_id}" itemscope="" itemtype="http://schema.skype.com/InputExtension"></span></div>"#
+        r#"<div><span itemid="{escaped}" itemscope="" itemtype="http://schema.skype.com/InputExtension"></span></div>"#
     )
 }
 
