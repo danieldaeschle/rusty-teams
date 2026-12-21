@@ -11,6 +11,30 @@ pub enum ZoomStep {
     Reset,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanStep {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// Part of the stage that one pan key moves zoomed shared content.
+const PAN_KEY_FRACTION: f32 = 0.1;
+
+impl PanStep {
+    /// Panning up shows what is above, so the content itself moves down.
+    fn content_delta(self, stage: (f32, f32)) -> (f32, f32) {
+        let (across, down) = (stage.0 * PAN_KEY_FRACTION, stage.1 * PAN_KEY_FRACTION);
+        match self {
+            PanStep::Up => (0., down),
+            PanStep::Down => (0., -down),
+            PanStep::Left => (across, 0.),
+            PanStep::Right => (-across, 0.),
+        }
+    }
+}
+
 fn flag_text(on: bool) -> &'static str {
     if on { "1" } else { "0" }
 }
@@ -69,6 +93,13 @@ impl AppState {
         }
         cx.emit(AppEvent::Call);
         cx.notify();
+    }
+
+    pub fn pan_share(&mut self, step: PanStep, cx: &mut Context<Self>) {
+        self.change_share_stage(cx, |stage| {
+            let size = stage.size();
+            stage.view.pan_by(step.content_delta(size), size);
+        });
     }
 
     pub fn begin_share_pan(&mut self, position: (f32, f32), cx: &mut Context<Self>) {

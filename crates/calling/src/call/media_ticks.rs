@@ -7,6 +7,9 @@ use super::*;
 
 // Direct calls may spend five seconds gathering ICE candidates before the signaling POST.
 const ICE_RESTART_OFFER_LIMIT: Duration = Duration::from_secs(7);
+/// A restart answer that has not come this soon is lost with the old route: offer again.
+const ICE_RESTART_ANSWER_LIMIT: Duration = Duration::from_secs(8);
+const RESTART_RETRY_AFTER: Duration = Duration::from_secs(5);
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn on_stats(
@@ -157,6 +160,10 @@ pub(super) async fn on_stats(
             },
             share_in_packets: snapshot.share_inbound_packets,
             share_out_packets: snapshot.share_outbound_packets,
+            audio: crate::diagnostics::AudioCounters {
+                collected_ms: snapshot.collected.then(|| timeline.elapsed_ms()),
+                ..snapshot.audio.clone()
+            },
         }));
     }
     if s.ticks.is_multiple_of(HEALTH_EVERY_TICKS)
@@ -168,25 +175,24 @@ pub(super) async fn on_stats(
         let quality = s
             .quality_tracker
             .observe(std::time::Instant::now(), &sample);
-        if s.local_video.camera_on()
-            && snapshot.camera_target_bitrate > 0
-            && s.bitrate_governor.observe(
+        if !s.local_video.camera_on() {
+            s.bitrate_governor.reset();
+            s.last_bitrate_cap_error = None;
+            let _ = s.local_video.cap_camera_bitrate(None);
+        } else if snapshot.camera_target_bitrate > 0 {
+            let changed = s.bitrate_governor.observe(
                 std::time::Instant::now(),
                 snapshot.video.remote_round_trip_ms,
                 sample.loss_percent,
                 snapshot.camera_target_bitrate,
-            )
-        {
+            );
             let cap = s.bitrate_governor.cap_bps();
-            if let Err(error) = s.local_video.cap_camera_bitrate(cap) {
-                timeline.record("bitrate cap failed", error.to_string());
-            } else {
-                timeline.record(
-                    "bitrate cap",
-                    match cap {
-                        Some(bps) => format!("{} kbit/s", bps / 1000),
-                        None => "cleared".into(),
-                    },
+            if changed || s.local_video.camera_bitrate_cap() != cap {
+                record_bitrate_cap_result(
+                    s.local_video.cap_camera_bitrate(cap),
+                    cap,
+                    &mut s.last_bitrate_cap_error,
+                    timeline,
                 );
             }
         }
@@ -312,77 +318,131 @@ pub(super) async fn on_device_settle(
     report: &mut CallReport,
 ) -> Result<DriveStep> {
     if let Some(touched_ids) = s.device_debounce.take_due_devices(Instant::now()) {
-        let previous = std::mem::replace(&mut s.device_lists, devices::list_devices(&s.factory));
-        control.send(CallUpdate::Devices(s.device_lists.clone()));
-        if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
-            let input_before = s.applied_input.clone();
-            let input_started = std::cell::Cell::new(true);
-            let input_changed = follow_device_change(
-                Flow::Capture,
-                (&previous.inputs, &s.device_lists.inputs),
-                &s.input,
-                &mut s.applied_input,
-                &touched_ids,
-                |index| {
-                    let started = devices::select_input_index(&s.factory, index);
-                    input_started.set(started);
-                    started
-                },
-                timeline,
-                control,
-            );
-            let output_changed = follow_device_change(
-                Flow::Render,
-                (&previous.outputs, &s.device_lists.outputs),
-                &s.output,
-                &mut s.applied_output,
-                &touched_ids,
-                |index| devices::select_output_index(&s.factory, index),
-                timeline,
-                control,
-            );
-            super::mic_start::note_input_switch(s, input_started.get());
-            // Opening a Bluetooth microphone can itself touch the endpoint. While it opens, only
-            // another device starts a new open, or the open would never finish.
-            if s.applied_input != input_before {
-                s.mic.reopen_changed(&s.input);
-            } else if input_changed {
-                s.mic.retry_failed(&s.input);
-            }
-            if input_changed || output_changed {
-                record_audio_devices(
-                    timeline,
-                    &s.device_lists,
-                    s.applied_input.as_ref(),
-                    s.applied_output.as_ref(),
-                );
-            }
-            if input_changed && s.software_audio.is_some() {
-                sync_software_audio(
-                    &s.factory,
-                    options,
-                    &s.input,
-                    s.muted || s.local_hold,
-                    s.remote_audio.clone(),
-                    &s.current.peer,
-                    &s.track,
-                    software_wanted(
-                        s.mic_settings,
-                        s.share_sound_wanted,
-                        &s.local_video,
-                        live.audio.as_ref(),
-                    ),
-                    true,
-                    &mut s.software_audio,
-                    s.mic_settings,
-                    control,
-                    timeline,
-                );
-            }
-        }
+        refresh_devices(s, options, live, control, timeline, Some(&touched_ids));
     }
 
     Ok(DriveStep::Stay)
+}
+
+// Device lists are per call, but the actual selection is shared. Force a
+// fresh selection on Resume even when the device list did not change.
+fn prepare_device_refresh(
+    owns_devices: bool,
+    resuming: bool,
+    input: &mut Option<AppliedDevice>,
+    output: &mut Option<AppliedDevice>,
+) -> bool {
+    if !owns_devices {
+        return false;
+    }
+    if resuming {
+        *input = None;
+        *output = None;
+    }
+    true
+}
+
+/// False only when Resume needs platform playout and could not start it.
+pub(super) fn refresh_devices(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &CallControl,
+    timeline: &Timeline,
+    notification: Option<&[String]>,
+) -> bool {
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+    let resuming = notification.is_none();
+    let touched_ids = notification.unwrap_or_default();
+    let previous = std::mem::replace(&mut s.device_lists, devices::list_devices(&s.factory));
+    control.send(CallUpdate::Devices(s.device_lists.clone()));
+    let Some(audio) = live.audio.as_ref() else {
+        return true;
+    };
+    if !prepare_device_refresh(
+        (resuming || s.playout_enabled()) && audio.uses_platform_playout(),
+        resuming,
+        &mut s.applied_input,
+        &mut s.applied_output,
+    ) {
+        return true;
+    }
+    // Resume is still parked. Do not open capture if the speaker cannot start.
+    let output_changed = follow_device_change(
+        Flow::Render,
+        (&previous.outputs, &s.device_lists.outputs),
+        &s.output,
+        &mut s.applied_output,
+        touched_ids,
+        |index| devices::select_output_index(&s.factory, index),
+        timeline,
+        control,
+    );
+    if resuming && !output_changed {
+        return false;
+    }
+    let input_before = s.applied_input.clone();
+    // Do not start a closed microphone here. The normal warm-up opens it
+    // with this call's choice when the user is ready to be heard.
+    let restore_capture = resuming && audio.uses_devices() && s.factory.adm_recording_enabled();
+    let input_started = std::cell::Cell::new(!restore_capture);
+    let input_changed = (restore_capture || (!resuming && audio.uses_devices()))
+        && follow_device_change(
+            Flow::Capture,
+            (&previous.inputs, &s.device_lists.inputs),
+            &s.input,
+            &mut s.applied_input,
+            touched_ids,
+            |index| {
+                let started = devices::select_input_index(&s.factory, index);
+                input_started.set(started);
+                started
+            },
+            timeline,
+            control,
+        );
+    super::mic_start::note_input_switch(s, input_started.get());
+    // Opening a Bluetooth microphone can itself touch the endpoint. While it opens, only
+    // another device starts a new open, or the open would never finish.
+    if s.applied_input != input_before {
+        s.mic.reopen_changed(&s.input);
+    } else if input_changed {
+        s.mic.retry_failed(&s.input);
+    }
+    if input_changed || output_changed {
+        record_audio_devices(
+            timeline,
+            &s.device_lists,
+            s.applied_input.as_ref(),
+            s.applied_output.as_ref(),
+        );
+    }
+    let wanted = software_wanted(
+        s.mic_settings,
+        s.share_sound_wanted,
+        &s.local_video,
+        live.audio.as_ref(),
+    );
+    // Hold dropped the computer-sound bridge, which may also have run music mode.
+    if ((resuming || input_changed) && s.software_audio.is_some())
+        || (resuming && wanted.is_some() && !s.mic.pending())
+    {
+        sync_software_audio(
+            &s.factory,
+            options,
+            &s.input,
+            resuming || s.muted || s.local_hold,
+            s.remote_audio.clone(),
+            &s.current.peer,
+            &s.track,
+            wanted,
+            true,
+            &mut s.software_audio,
+            control,
+            timeline,
+        );
+    }
+    true
 }
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
@@ -441,8 +501,15 @@ pub(super) async fn on_next_peer_timeout(
         pending.retargeted = true;
         timeline.record("escalation", "no retargetCompletion, switching anyway");
     } else if let Some(pending) = s.next.take() {
-        pending.session.peer.close();
+        close_failed_peer(s, &pending);
         s.negotiator.escalation_failed();
+        if pending.recovery {
+            timeline.record(
+                "ICE restart",
+                "replacement timed out, keeping the original peer",
+            );
+            return Ok(DriveStep::Stay);
+        }
         s.start_camera_pending = false;
         if s.local_video.camera_previewing() {
             s.local_video.stop_camera();
@@ -465,7 +532,6 @@ pub(super) async fn on_next_peer_timeout(
                 ),
                 false,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );
@@ -516,6 +582,15 @@ pub(super) async fn on_glare(
     if s.same_peer.is_some() || s.next.is_some() {
         timeline.record("glare", "another change took over, ours is dropped");
         undo_change(resend.change, &mut s.local_video, control);
+    } else if s.is_meeting
+        && s.meeting_hold.requested.is_some()
+        && matches!(resend.change, Change::Hold { .. } | Change::Resume)
+    {
+        // The drive loop will negotiate the latest request instead.
+        return Ok(DriveStep::Stay);
+    } else if s.is_meeting && !s.meeting_hold.retry_glare(&resend.change) {
+        timeline.record("glare", "meeting hold retry limit reached");
+        undo_change(resend.change, &mut s.local_video, control);
     } else if s.layout == Layout::OneToOne
         && s.negotiator.path() == MediaPath::Mixer
         && matches!(resend.change, Change::Camera(_) | Change::Share(_))
@@ -547,7 +622,7 @@ pub(super) async fn on_glare(
         let (hold, camera) = match resend.change {
             Change::Hold { .. } => (true, false),
             Change::Resume => (false, s.local_video.camera_on()),
-            _ => (s.local_hold, s.local_video.camera_on()),
+            _ => (s.signaling_hold(), s.local_video.camera_on()),
         };
         match offer_same_peer(
             &s.current,
@@ -563,6 +638,8 @@ pub(super) async fn on_glare(
             &s.media_leg_id,
             &s.media_links,
             &mut s.negotiator,
+            (s.is_meeting && matches!(resend.change, Change::Hold { .. } | Change::Resume))
+                .then_some(&mut *control),
         )
         .await
         {
@@ -579,6 +656,10 @@ pub(super) async fn on_glare(
                 });
                 s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
                 s.same_peer_grace_until = None;
+            }
+            Err(Error::Cancelled) if control.end_meeting_next() => return Ok(DriveStep::Stay),
+            Err(Error::Cancelled) => {
+                return Ok(commands::hangup(s, live, control, timeline, state).await);
             }
             Err(error) => {
                 timeline.record("offer after glare failed", error.to_string());
@@ -603,7 +684,15 @@ pub(super) async fn on_same_peer_timeout(
     report: &mut CallReport,
 ) -> Result<DriveStep> {
     s.same_peer_deadline = None;
-    if s.same_peer.is_some() {
+    if s.same_peer
+        .as_ref()
+        .is_some_and(|pending| pending.change == Change::IceRestart)
+    {
+        s.same_peer = None;
+        timeline.record("ICE restart", "no answer in time");
+        discard_restart_offer(&s.current.peer, &mut s.negotiator).await;
+        s.restart_at = retry_restart_at(s.reconnect_deadline, Instant::now());
+    } else if s.same_peer.is_some() {
         s.same_peer_grace_until = Some(Instant::now() + SAME_PEER_LATE_GRACE);
         timeline.record("same-peer offer", "no answer yet, waiting a little longer");
     }
@@ -628,7 +717,9 @@ pub(super) async fn on_same_peer_grace(
         timeline.record("same-peer offer", "no answer in time");
         s.negotiator.same_peer_offer_failed();
         rollback_offer(&s.current.peer).await;
-        undo_change(pending.change, &mut s.local_video, control);
+        if !s.is_meeting || !s.meeting_hold.answer_missing(&pending.change) {
+            undo_change(pending.change, &mut s.local_video, control);
+        }
     }
 
     Ok(DriveStep::Stay)
@@ -654,56 +745,45 @@ pub(super) async fn on_outgoing_timeout(
     Ok(DriveStep::Stay)
 }
 
-#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
-pub(super) async fn on_keep_alive(
+async fn send_restart_offer(
     s: &mut DriveState,
-    inner: &Inner,
     options: &CallOptions,
-    timeline: &Timeline,
-    recording: &Arc<Mutex<Recording>>,
     live: &mut Live,
-    control: &mut CallControl,
-    state: &mut CallState,
-    report: &mut CallReport,
-) -> Result<DriveStep> {
-    s.keep_alive_at = Some(Instant::now() + keep_alive_period(s.keep_alive_seconds));
-    let remote = s.remote.clone();
-    let links = s.links.clone();
-    let call_leg = s.keep_alive_link.clone();
-    tokio::spawn(async move {
-        if let Some(url) = call_leg {
-            let _ = remote.signaling.keep_call_alive(&url).await;
-        }
-        let _ = remote
-            .signaling
-            .keep_conversation_alive(&remote.conversation, &remote.participant, &links)
-            .await;
-    });
-
-    Ok(DriveStep::Stay)
-}
-
-pub(super) async fn restart_ice(
-    s: &mut DriveState,
-    live: &Live,
-    state: &mut CallState,
-    control: &mut CallControl,
     timeline: &Timeline,
-) -> DriveStep {
-    s.restart_requested = false;
-    s.restart_attempted = true;
+    replace: bool,
+) -> Result<()> {
+    if replace {
+        // Teams web resetReconnectSession creates a second media session and
+        // sends newOffer on the existing meeting leg. Promote only on Connected.
+        let mut pending = start_escalation(
+            &s.factory,
+            &s.grant,
+            options,
+            outgoing_track(s.software_audio.as_ref(), &s.track),
+            &s.remote,
+            &s.links,
+            &s.media_leg_id,
+            &s.media_links,
+            s.current.data_channel.is_some(),
+        )
+        .await?;
+        pending.recovery = true;
+        pending.deadline = Some(Instant::now() + ICE_RESTART_ANSWER_LIMIT);
+        if let Some(media) = &pending.offered {
+            timeline.record_sdp("recovery offer", &media.signaled.sdp);
+        }
+        live.peers.push(pending.session.peer.clone());
+        s.next = Some(pending);
+        return Ok(());
+    }
     s.current.gathered.restart(&s.current.peer);
-    timeline.record(
-        "ICE restart",
-        "requesting a new transport on the current media leg",
-    );
-    let restart = offer_same_peer(
+    let (browser_offer, signaled, reply_tags) = offer_same_peer(
         &s.current,
         s.local_video.share_mid(),
         &s.layout_plan,
         s.layout,
         s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
-        s.local_hold,
+        s.signaling_hold(),
         s.local_video.camera_on(),
         s.local_video.sharing(),
         &s.remote,
@@ -711,11 +791,56 @@ pub(super) async fn restart_ice(
         &s.media_leg_id,
         &s.media_links,
         &mut s.negotiator,
-    );
+        None,
+    )
+    .await?;
+    s.same_peer = Some(SamePeerOffer {
+        browser_offer,
+        signaled,
+        change: Change::IceRestart,
+        reply_tags,
+    });
+    s.same_peer_deadline = Some(Instant::now() + ICE_RESTART_ANSWER_LIMIT);
+    s.same_peer_grace_until = None;
+    Ok(())
+}
+
+fn begin_replacement(
+    negotiator: &mut MediaNegotiator,
+    meeting: bool,
+    layout: Layout,
+    held: bool,
+) -> bool {
+    // A fresh conference offer sends audio. Held meetings must keep their
+    // inactive directions, and direct calls must keep their direct layout.
+    meeting && layout == Layout::Conference && !held && negotiator.begin_conference_upgrade()
+}
+
+pub(super) async fn restart_ice(
+    s: &mut DriveState,
+    options: &CallOptions,
+    inner: &Inner,
+    live: &mut Live,
+    state: &mut CallState,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) -> DriveStep {
+    s.restart_requested = false;
+    s.restart_attempted = true;
+    s.restart_at = None;
+    let replace = begin_replacement(&mut s.negotiator, s.is_meeting, s.layout, s.local_hold);
+    let detail = if replace {
+        "replacing media connection inside meeting"
+    } else {
+        "attempting ICE restart"
+    };
+    inner.record_recovery(detail);
+    timeline.record("ICE restart", detail);
     let deadline = s
         .reconnect_deadline
         .expect("reconnecting call has a deadline");
     let offer_deadline = deadline.min(Instant::now() + ICE_RESTART_OFFER_LIMIT);
+    let restart = send_restart_offer(s, options, live, timeline, replace);
     match control
         .until_hangup(tokio::time::timeout_at(offer_deadline, restart))
         .await
@@ -749,25 +874,72 @@ pub(super) async fn restart_ice(
             return DriveStep::Stop;
         }
         Ok(Err(_)) => {
-            discard_restart_offer(&s.current.peer, &mut s.negotiator).await;
+            if replace {
+                s.negotiator.escalation_failed();
+            } else {
+                discard_restart_offer(&s.current.peer, &mut s.negotiator).await;
+            }
             timeline.record(
                 "ICE restart offer timed out",
                 "waiting for transport recovery",
             );
+            s.restart_at = retry_restart_at(s.reconnect_deadline, Instant::now());
         }
-        Ok(Ok(Ok((browser_offer, signaled, reply_tags)))) => {
-            s.same_peer = Some(SamePeerOffer {
-                browser_offer,
-                signaled,
-                change: Change::IceRestart,
-                reply_tags,
-            });
-            s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
-            s.same_peer_grace_until = None;
+        Ok(Ok(Ok(()))) => {}
+        Ok(Ok(Err(error))) => {
+            if replace {
+                s.negotiator.escalation_failed();
+            }
+            timeline.record("ICE restart offer failed", error.to_string());
+            s.restart_at = retry_restart_at(s.reconnect_deadline, Instant::now());
         }
-        Ok(Ok(Err(error))) => timeline.record("ICE restart offer failed", error.to_string()),
     }
     DriveStep::Stay
+}
+
+/// Only a replacement initiated by this recovery can trigger a retry. A planned
+/// mixer switch keeps its own failure handling and timeout.
+pub(super) fn close_failed_peer(s: &mut DriveState, pending: &NextPeer) {
+    pending.session.peer.close();
+    if pending.recovery {
+        s.restart_at = retry_restart_at(s.reconnect_deadline, Instant::now());
+    }
+}
+
+/// A restart that could not be offered or got no answer, as while the network is still changing,
+/// is asked for again as long as the reconnect window leaves room for it.
+fn retry_restart_at(reconnect_deadline: Option<Instant>, now: Instant) -> Option<Instant> {
+    let retry_at = now + RESTART_RETRY_AFTER;
+    reconnect_deadline
+        .is_some_and(|deadline| retry_at < deadline)
+        .then_some(retry_at)
+}
+
+fn record_bitrate_cap_result(
+    result: Result<()>,
+    cap: Option<u64>,
+    last_error: &mut Option<String>,
+    timeline: &Timeline,
+) {
+    match result {
+        Err(error) => {
+            let detail = error.to_string();
+            if last_error.as_deref() != Some(detail.as_str()) {
+                *last_error = Some(detail.clone());
+                timeline.record("bitrate cap failed", detail);
+            }
+        }
+        Ok(()) => {
+            *last_error = None;
+            timeline.record(
+                "bitrate cap",
+                match cap {
+                    Some(bps) => format!("{} kbit/s", bps / 1000),
+                    None => "cleared".into(),
+                },
+            );
+        }
+    }
 }
 
 async fn discard_restart_offer(peer: &PeerConnection, negotiator: &mut MediaNegotiator) {
@@ -778,8 +950,103 @@ async fn discard_restart_offer(peer: &PeerConnection, negotiator: &mut MediaNego
 }
 
 #[cfg(test)]
+mod device_refresh_tests {
+    use super::*;
+
+    #[test]
+    fn parked_watchers_leave_the_adm_alone_and_resume_reselects_both_devices() {
+        let mic = AudioDevice {
+            index: 2,
+            guid: "mic".into(),
+            name: "Mic".into(),
+        };
+        let speaker = AudioDevice {
+            index: 3,
+            guid: "speaker".into(),
+            name: "Speaker".into(),
+        };
+        let cached = |device: &AudioDevice| {
+            Some(AppliedDevice {
+                index: device.index,
+                key: device.key(),
+            })
+        };
+        let (mut input, mut output) = (cached(&mic), cached(&speaker));
+        assert!(!prepare_device_refresh(
+            false,
+            false,
+            &mut input,
+            &mut output
+        ));
+        assert!(!prepare_device_refresh(
+            false,
+            true,
+            &mut input,
+            &mut output
+        ));
+        assert!(prepare_device_refresh(true, false, &mut input, &mut output));
+        assert_eq!(input, cached(&mic));
+        assert_eq!(output, cached(&speaker));
+        assert!(prepare_device_refresh(true, true, &mut input, &mut output));
+        for (applied, device) in [(input, mic), (output, speaker)] {
+            let choice = DeviceChoice::Device(device.key());
+            assert_eq!(
+                devices::reselect(
+                    applied.as_ref(),
+                    std::slice::from_ref(&device),
+                    &choice,
+                    None,
+                ),
+                Reselect::Select(device.index)
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod restart_timeout_tests {
     use super::*;
+
+    #[test]
+    fn meeting_recovery_routes_the_answer_to_the_replacement_only() {
+        let mut negotiation = MediaNegotiator::default();
+        negotiation.on_acceptance(true, false);
+        let replace =
+            |neg: &mut MediaNegotiator| begin_replacement(neg, true, Layout::Conference, false);
+        assert!(replace(&mut negotiation));
+        assert!(!negotiation.begin_same_peer_offer());
+        negotiation.escalation_failed();
+        assert!(replace(&mut negotiation));
+        assert_eq!(negotiation.on_media_answer(), MediaAction::ApplyOnNewPeer);
+        assert_eq!(negotiation.on_media_answer(), MediaAction::Ignore);
+        assert!(negotiation.begin_same_peer_offer());
+    }
+
+    #[test]
+    fn held_and_direct_calls_keep_their_original_media_session() {
+        for (meeting, layout, held) in [
+            (true, Layout::Conference, true),
+            (false, Layout::Conference, false),
+            (false, Layout::OneToOne, false),
+        ] {
+            let mut negotiation = MediaNegotiator::default();
+            negotiation.on_acceptance(layout == Layout::Conference, false);
+            assert!(!begin_replacement(&mut negotiation, meeting, layout, held));
+            assert!(negotiation.begin_same_peer_offer());
+            assert_eq!(negotiation.on_media_answer(), MediaAction::ApplyOnSamePeer);
+        }
+    }
+
+    #[test]
+    fn a_restart_is_retried_only_while_the_reconnect_window_leaves_room() {
+        let now = Instant::now();
+        assert_eq!(retry_restart_at(None, now), None);
+        assert_eq!(
+            retry_restart_at(Some(now + Duration::from_secs(20)), now),
+            Some(now + RESTART_RETRY_AFTER)
+        );
+        assert_eq!(retry_restart_at(Some(now + RESTART_RETRY_AFTER), now), None);
+    }
 
     #[tokio::test]
     async fn a_timed_out_restart_releases_the_peer_for_another_offer() {
@@ -802,5 +1069,54 @@ mod restart_timeout_tests {
         assert_eq!(negotiator.on_media_answer(), MediaAction::Ignore);
         assert!(negotiator.begin_same_peer_offer());
         peer.close();
+    }
+
+    #[test]
+    fn repeated_bitrate_cap_failures_only_record_when_error_changes_or_after_recovery() {
+        let timeline = Timeline::new(false);
+        let mut last_error = None;
+
+        record_bitrate_cap_result(
+            Err(Error::Webrtc("set_parameters rejected".into())),
+            Some(500_000),
+            &mut last_error,
+            &timeline,
+        );
+        record_bitrate_cap_result(
+            Err(Error::Webrtc("set_parameters rejected".into())),
+            Some(500_000),
+            &mut last_error,
+            &timeline,
+        );
+        record_bitrate_cap_result(
+            Err(Error::Webrtc("sender closed".into())),
+            Some(500_000),
+            &mut last_error,
+            &timeline,
+        );
+        record_bitrate_cap_result(Ok(()), Some(500_000), &mut last_error, &timeline);
+        record_bitrate_cap_result(
+            Err(Error::Webrtc("sender closed".into())),
+            None,
+            &mut last_error,
+            &timeline,
+        );
+
+        let entries = timeline.entries();
+        let recorded: Vec<(&str, &str)> = entries
+            .iter()
+            .map(|e| (e.label.as_str(), e.detail.as_str()))
+            .collect();
+        let rejected = Error::Webrtc("set_parameters rejected".into()).to_string();
+        let closed = Error::Webrtc("sender closed".into()).to_string();
+        assert_eq!(
+            recorded,
+            vec![
+                ("bitrate cap failed", rejected.as_str()),
+                ("bitrate cap failed", closed.as_str()),
+                ("bitrate cap", "500 kbit/s"),
+                ("bitrate cap failed", closed.as_str()),
+            ]
+        );
     }
 }

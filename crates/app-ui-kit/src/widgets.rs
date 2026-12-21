@@ -48,10 +48,16 @@ pub enum Corner {
 }
 
 pub fn corner_badge(corner: Corner, overhang: f32) -> Div {
-    let badge = div().absolute().right(px(-overhang));
+    corner_badge_at(corner, overhang, overhang)
+}
+
+/// A corner badge that sticks out `side` past the right edge and `edge` past
+/// the top or bottom edge.
+pub fn corner_badge_at(corner: Corner, side: f32, edge: f32) -> Div {
+    let badge = div().absolute().right(px(-side));
     match corner {
-        Corner::TopRight => badge.top(px(-overhang)),
-        Corner::BottomRight => badge.bottom(px(-overhang)),
+        Corner::TopRight => badge.top(px(-edge)),
+        Corner::BottomRight => badge.bottom(px(-edge)),
     }
 }
 

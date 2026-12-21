@@ -203,7 +203,10 @@ fn scope() -> Scope {
 }
 
 pub async fn fetch(session: &Session, target: &MeetingTarget) -> Result<MeetingOptions> {
-    let request = with_headers(Request::get(read_url(target)), "meeting-options-dialog");
+    let url = chatsvc::endpoints::resolve(session)
+        .await
+        .rewrite_url(&read_url(target));
+    let request = with_headers(Request::get(url), "meeting-options-dialog");
     let response = session.send(request, &scope()).await?;
     MeetingOptions::from_response(&response.body).ok_or_else(|| {
         Error::Signaling("meeting options answer without the expected options".into())
@@ -220,8 +223,11 @@ pub fn write_failed(body: &Value) -> bool {
 }
 
 pub async fn write(session: &Session, target: &MeetingTarget, change: &OptionWrite) -> Result<()> {
+    let url = chatsvc::endpoints::resolve(session)
+        .await
+        .rewrite_url(&write_url(target));
     let mut request = with_headers(
-        Request::with_body(Method::Post, write_url(target), change.body()),
+        Request::with_body(Method::Post, url, change.body()),
         "meeting-options-dialog",
     );
     request

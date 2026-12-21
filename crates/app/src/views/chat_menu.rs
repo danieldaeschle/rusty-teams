@@ -7,7 +7,9 @@ use gpui_kit::*;
 use teams_core::{ChatNotificationMode, DesktopNotifications, chat_link, is_notes_chat};
 
 use super::chat_pop_out;
+use super::proposal_card::duration_label;
 use super::widgets::menu_icon;
+use crate::agent_api;
 use crate::app_state::{AppState, chat_title};
 use crate::chat_actions::TITLE_LIMIT;
 use crate::i18n::{tr, tr_with};
@@ -165,6 +167,7 @@ pub(crate) fn chat_menu(
         }),
     );
     popup = chat_notifications_submenu(popup, window, cx, context, target);
+    popup = agent_writing_submenu(popup, window, cx, &target.id);
     let partner = (!target.is_group)
         .then(|| context.state.read(cx).one_on_one_partner(&target.id))
         .flatten();
@@ -260,6 +263,72 @@ const DESKTOP_NOTIFICATIONS: [(&str, DesktopNotifications); 2] = [
     ),
     ("chat_menu.desktop_off", DesktopNotifications::Off),
 ];
+
+const AGENT_WRITING_CHOICES: [(u32, fn() -> chrono::DateTime<chrono::Utc>); 3] = [
+    (15, || chrono::Utc::now() + chrono::Duration::minutes(15)),
+    (60, || chrono::Utc::now() + chrono::Duration::minutes(60)),
+    (240, || chrono::Utc::now() + chrono::Duration::minutes(240)),
+];
+
+fn end_of_today() -> chrono::DateTime<chrono::Utc> {
+    let tomorrow = chrono::Local::now().date_naive() + chrono::Duration::days(1);
+    tomorrow
+        .and_hms_opt(0, 0, 0)
+        .and_then(|midnight| midnight.and_local_timezone(chrono::Local).earliest())
+        .map(|midnight| midnight.with_timezone(&chrono::Utc))
+        .unwrap_or_else(|| chrono::Utc::now() + chrono::Duration::hours(8))
+}
+
+fn agent_writing_submenu(
+    popup: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    chat_id: &str,
+) -> PopupMenu {
+    let chat_id = chat_id.to_owned();
+    let running = agent_api::free_writing(&chat_id, cx);
+    popup.submenu_with_icon(
+        Some(menu_icon(IconName::Bot)),
+        tr("chat_menu.let_agents_write"),
+        window,
+        cx,
+        move |submenu, _, _| {
+            let grant = |until: fn() -> chrono::DateTime<chrono::Utc>| {
+                let chat_id = chat_id.clone();
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    agent_api::let_agents_write(&chat_id, until(), cx)
+                }
+            };
+            let submenu = AGENT_WRITING_CHOICES
+                .iter()
+                .fold(
+                    submenu.label(tr("chat_menu.let_agents_write_hint")),
+                    |submenu, (minutes, until)| {
+                        submenu.item(
+                            PopupMenuItem::new(duration_label(*minutes)).on_click(grant(*until)),
+                        )
+                    },
+                )
+                .item(
+                    PopupMenuItem::new(tr("chat_menu.until_end_of_day"))
+                        .on_click(grant(end_of_today)),
+                );
+            let Some(running) = &running else {
+                return submenu;
+            };
+            let until = running.until.with_timezone(&chrono::Local);
+            let until = crate::format::clock_label(&until);
+            let chat_id = chat_id.clone();
+            submenu.separator().item(
+                PopupMenuItem::new(tr_with(
+                    "chat_menu.stop_agents_writing",
+                    &[("time", &until)],
+                ))
+                .on_click(move |_, _, cx| agent_api::stop_free_writing(&chat_id, cx)),
+            )
+        },
+    )
+}
 
 fn chat_notifications_submenu(
     popup: PopupMenu,

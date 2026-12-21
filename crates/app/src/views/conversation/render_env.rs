@@ -2,8 +2,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use crate::i18n::{tr, tr_with};
 use gpui_kit::*;
-use mcp::ReactionProposal;
+use mcp::{MessageAction, ReactionProposal};
 use teams_core::{AnnouncementBanner, FileCard, ImageRef, LinkPreview};
 
 use super::forward_select::SelectionSnapshot;
@@ -50,12 +51,18 @@ fn boxed(action: impl Fn(&mut App) + 'static) -> Box<dyn Fn(&mut App)> {
 }
 
 impl RenderEnv {
+    fn show_own_sender(&self, cx: &App) -> bool {
+        self.app.read(cx).account_chat_settings().message_density
+            == teams_core::MessageDensity::Compact
+    }
+
     fn request_missing_media(&self, message: &MessageRow, cx: &mut App) {
+        let show_own = self.show_own_sender(cx);
         let (senders, missing_images, public_missing) = {
             let app = self.app.read(cx);
             let directory = &app.directory;
-            let senders: Vec<String> = (!message.own && !message.series.has_prev)
-                .then(|| message.sender_id.clone())
+            let senders: Vec<String> = ((!message.own || show_own) && !message.series.has_prev)
+                .then(|| message.avatar_id())
                 .flatten()
                 .into_iter()
                 .chain(
@@ -134,22 +141,27 @@ impl RenderEnv {
             .cloned()?;
         let (accept_view, discard_view) = (self.view.clone(), self.view.clone());
         let (accept_key, discard_key) = (message.key.clone(), message.key.clone());
-        let (emoji, discard_id, accept_id) = (
-            proposal.emoji.clone(),
-            proposal.id.clone(),
-            proposal.id.clone(),
-        );
+        let (accept_id, discard_id) = (proposal.id.clone(), proposal.id.clone());
+        let (label, new_text) = match &proposal.action {
+            MessageAction::React { emoji } => (emoji.clone(), None),
+            MessageAction::Unreact { emoji } => {
+                (tr_with("proposal.pill_unreact", &[("emoji", emoji)]), None)
+            }
+            MessageAction::Edit { text, .. } => (tr("proposal.pill_edit"), Some(text.clone())),
+            MessageAction::Delete => (tr("proposal.pill_delete"), None),
+        };
         Some(ReactionPill {
             agent: agent_label(proposal.agent.as_deref()),
-            emoji: proposal.emoji,
-            accept: Rc::new(move |cx| {
+            label,
+            new_text,
+            accept: Rc::new(move |window, cx| {
                 accept_view
                     .update(cx, |this, cx| {
-                        this.accept_reaction(&accept_key, &accept_id, &emoji, cx)
+                        this.accept_change(&accept_key, &accept_id, window, cx)
                     })
                     .ok();
             }),
-            discard: Rc::new(move |cx| {
+            discard: Rc::new(move |_, cx| {
                 discard_view
                     .update(cx, |this, cx| {
                         this.discard_reaction(&discard_key, &discard_id, cx)
@@ -283,10 +295,14 @@ impl RenderEnv {
         let right_click_opens_actions = self.app.read(cx).actions_on_right_click;
         let open_context = (right_click_opens_actions && actionable).then(|| {
             let (view, key) = (view.clone(), message.key.clone());
-            Rc::new(move |position: Point<Pixels>, cx: &mut App| {
-                view.update(cx, |this, cx| this.open_context_menu(&key, position, cx))
-                    .ok();
-            }) as Rc<dyn Fn(Point<Pixels>, &mut App)>
+            Rc::new(move |position, window: &Window, cx: &mut App| {
+                let selection =
+                    gpui_kit::base::TextSelection::selected_text_at(position, window, cx);
+                view.update(cx, |this, cx| {
+                    this.open_context_menu(&key, position, selection, cx)
+                })
+                .ok();
+            }) as crate::views::message_row::OpenMessageContext
         });
         let context_menu = view
             .upgrade()
@@ -340,9 +356,13 @@ impl RenderEnv {
             .then(|| view.upgrade())
             .flatten()
             .map(|entity| {
-                entity
-                    .read(cx)
-                    .file_actions(&message.key, &message.files, view.clone())
+                let state = self.app.read(cx);
+                entity.read(cx).file_actions(
+                    &state.downloads,
+                    &message.key,
+                    &message.files,
+                    view.clone(),
+                )
             });
         let open_image = (is_real
             && !message.deleted
@@ -427,8 +447,7 @@ impl RenderEnv {
             call: self.call_actions(message, cx),
             reaction_proposal,
             undo_delete: self.undo_delete_action(message, is_real, view, cx),
-            compact: self.app.read(cx).account_chat_settings().message_density
-                == teams_core::MessageDensity::Compact,
+            compact: self.show_own_sender(cx),
             appear: self.appearing.get(&message.key).copied(),
         }
     }
@@ -552,7 +571,12 @@ impl RenderEnv {
     }
 
     pub(super) fn request_author_presence(&self, message: &MessageRow, cx: &mut App) {
-        let Some(sender_id) = message.sender_id.as_deref().filter(|_| !message.own) else {
+        let show_own = self.show_own_sender(cx);
+        let Some(sender_id) = message
+            .sender_id
+            .as_deref()
+            .filter(|_| !message.own || show_own)
+        else {
             return;
         };
         let needs = {

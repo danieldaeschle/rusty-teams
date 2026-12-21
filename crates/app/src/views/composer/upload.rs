@@ -32,7 +32,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-use crate::i18n::tr_with;
+use crate::i18n::{tr, tr_with};
 #[cfg(test)]
 use arboard as _;
 
@@ -160,7 +160,15 @@ impl Composer {
         self.previous_value = self.input.read(cx).value().to_string();
     }
     pub(super) fn destination(&self, cx: &App) -> Destination {
-        Destination::of(self.conversation_id.as_deref(), &self.app.read(cx).store)
+        match Destination::of(self.conversation_id.as_deref(), &self.app.read(cx).store) {
+            Destination::Chat if self.files_refused(cx) => Destination::ExternalChat,
+            destination => destination,
+        }
+    }
+    pub(super) fn files_refused(&self, cx: &App) -> bool {
+        self.conversation_id
+            .as_deref()
+            .is_some_and(|chat_id| self.app.read(cx).chat_has_external_member(chat_id))
     }
     pub(super) fn cancel_uploads(&mut self) {
         for (_, handle) in self.uploads.drain() {
@@ -276,7 +284,15 @@ impl Composer {
                     return true;
                 }
                 PasteAction::Image(pasted) => {
-                    self.add_pasted_image(pasted, window, cx);
+                    if let Some(text) = item.text().filter(|text| !text.trim().is_empty()) {
+                        if self.draft.in_code(self.selection(cx).start) || self.in_table(window, cx)
+                        {
+                            return false;
+                        }
+                        self.paste_rich(text, Some(pasted), window, cx);
+                    } else {
+                        self.add_pasted_image(pasted, window, cx);
+                    }
                     return true;
                 }
             }
@@ -301,13 +317,19 @@ impl Composer {
         if self.in_table(window, cx) || self.app.read(cx).markdown_mode {
             return false;
         }
-        self.paste_rich(text, window, cx);
+        self.paste_rich(text, None, window, cx);
         true
     }
 
     /// Reads the clipboard's HTML off the UI thread, so gpui can still answer when it owns the
     /// clipboard.
-    fn paste_rich(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn paste_rich(
+        &mut self,
+        text: String,
+        image_fallback: Option<Image>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let earlier = self.paste.take();
         self.paste = Some(cx.spawn_in(window, async move |this, cx| {
             if let Some(earlier) = earlier {
@@ -318,13 +340,16 @@ impl Composer {
                 .spawn(async { clipboard_html() })
                 .await;
             this.update_in(cx, |this, window, cx| {
-                // An edit takes no images: a paste of images alone falls back to its plain text.
+                // Keep structured HTML such as a table with a bitmap preview. For
+                // image-only HTML, prefer the local clipboard image over its URL.
                 let markdown_mode = this.app.read(cx).markdown_mode;
                 let pasted = html
                     .as_deref()
                     .filter(|_| !markdown_mode)
                     .and_then(Draft::from_pasted_html)
-                    .filter(|pasted| this.editing.is_none() || pasted.has_text());
+                    .filter(|pasted| {
+                        (this.editing.is_none() && image_fallback.is_none()) || pasted.has_text()
+                    });
                 if let Some(pasted) = pasted {
                     let (cursor, images) = this.draft.insert_pasted(this.selection(cx), &pasted);
                     this.commit(Some(cursor), window, cx);
@@ -332,6 +357,12 @@ impl Composer {
                         this.paste_step = Some(this.history_index);
                     }
                     this.add_pasted_sources(images, window, cx);
+                    return;
+                }
+                if this.editing.is_none()
+                    && let Some(image) = image_fallback
+                {
+                    this.add_pasted_image(image, window, cx);
                     return;
                 }
                 let text = text.replace("\r\n", "\n");
@@ -591,8 +622,16 @@ impl Composer {
         self.schedule_draft_save(cx);
         cx.notify();
     }
-    pub(super) fn retry_attachment(&mut self, id: u64, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(job) = self.tray.retry(id) {
+    pub(super) fn retry_attachment(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.files_refused(cx) {
+            self.remove_attachment(id, window, cx);
+            self.tray.set_notice(tr(super::attach_menu::FILES_EXTERNAL));
+        } else if let Some(job) = self.tray.retry(id) {
             self.start_upload(job, cx);
         }
         cx.notify();

@@ -10,12 +10,13 @@ const AUTHORS: [&str; 4] = [
     "Priya Nair",
     "Tobias Klein",
 ];
-const ROOT_FILES: [(&str, u64); 5] = [
+const ROOT_FILES: [(&str, u64); 6] = [
     ("Roadmap-Q4.pptx", 3_412_000),
     ("Release-Checklist-Q4.xlsx", 48_213),
     ("Rollout-Plan.pdf", 2_306_867),
     ("Postmortem-Draft.docx", 91_400),
     ("Screenshots.zip", 12_880_000),
+    ("Staging-dashboard.png", 48_200),
 ];
 const SPEC_FILES: [(&str, u64); 2] = [("API-Design.pdf", 812_000), ("Data-model.xlsx", 64_300)];
 const NOTE_FILES: [(&str, u64); 2] = [
@@ -148,7 +149,7 @@ mod tests {
         let root = library.root("demo-channel-1-1", "General");
         let entries = library.children(&root.id);
         assert_eq!(entries.iter().filter(|entry| entry.is_folder()).count(), 2);
-        assert_eq!(entries.iter().filter(|entry| !entry.is_folder()).count(), 5);
+        assert_eq!(entries.iter().filter(|entry| !entry.is_folder()).count(), 6);
         let specs = entries.iter().find(|entry| entry.name == "Specs").unwrap();
         assert_eq!(specs.child_count, Some(3));
         let inner = library.children(&specs.id);

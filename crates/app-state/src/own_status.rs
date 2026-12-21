@@ -73,7 +73,7 @@ where
     Zone::Offset: std::fmt::Display,
 {
     let local = expires_at.with_timezone(&now.timezone());
-    let clock = local.format(app_base::format::clock_format()).to_string();
+    let clock = app_base::format::clock_label(&local);
     let time = if local.date_naive() == now.date_naive() {
         clock
     } else {

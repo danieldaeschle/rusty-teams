@@ -25,6 +25,36 @@ use crate::error::{Error, Result};
 use crate::video_quality::VideoQuality;
 
 const RETRY_PAUSE: Duration = Duration::from_millis(20);
+
+// A driver can outlive Capture's bounded stop wait. Keep the device claimed
+// on the worker until the camera itself drops, without blocking other devices.
+static OPEN_CAMERAS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+struct CameraClaim(String);
+
+impl CameraClaim {
+    fn acquire(mut key: String) -> Option<Self> {
+        if cfg!(windows) {
+            key.make_ascii_lowercase();
+        }
+        let mut open = OPEN_CAMERAS.lock().unwrap_or_else(|err| err.into_inner());
+        if open.contains(&key) {
+            return None;
+        }
+        open.push(key.clone());
+        Some(Self(key))
+    }
+}
+
+impl Drop for CameraClaim {
+    fn drop(&mut self) {
+        OPEN_CAMERAS
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .retain(|key| key != &self.0);
+    }
+}
+
 /// The most one failed read adds to the time without frames, so a laptop that slept during a read
 /// does not look like a stalled camera.
 const FAILED_READ_LIMIT: Duration = Duration::from_secs(1);
@@ -47,6 +77,8 @@ pub struct CameraCaptureStats {
     format: std::sync::Mutex<String>,
     started: std::sync::Mutex<Option<Instant>>,
     frames: AtomicU64,
+    decoded_frames: AtomicU64,
+    skipped: AtomicU64,
     wait_ns: AtomicU64,
     decode_ns: AtomicU64,
     fit_ns: AtomicU64,
@@ -104,6 +136,8 @@ impl CameraCaptureStats {
     fn clear_counters(&self) {
         for counter in [
             &self.frames,
+            &self.decoded_frames,
+            &self.skipped,
             &self.wait_ns,
             &self.decode_ns,
             &self.fit_ns,
@@ -128,6 +162,7 @@ impl CameraCaptureStats {
 
     fn note_frame(&self, times: FrameTimes, flat_luma: Option<u8>) {
         self.frames.fetch_add(1, Ordering::Relaxed);
+        self.decoded_frames.fetch_add(1, Ordering::Relaxed);
         for (total, time) in [
             (&self.wait_ns, times.wait),
             (&self.decode_ns, times.decode),
@@ -139,6 +174,13 @@ impl CameraCaptureStats {
             self.flat_frames.fetch_add(1, Ordering::Relaxed);
             self.flat_luma.store(u64::from(luma), Ordering::Relaxed);
         }
+    }
+
+    fn note_skipped(&self, wait: Duration) {
+        self.frames.fetch_add(1, Ordering::Relaxed);
+        self.skipped.fetch_add(1, Ordering::Relaxed);
+        self.wait_ns
+            .fetch_add(wait.as_nanos() as u64, Ordering::Relaxed);
     }
 
     fn note_failed_read(&self) {
@@ -163,17 +205,19 @@ impl CameraCaptureStats {
             return None;
         }
         let frames = self.frames.swap(0, Ordering::Relaxed);
-        let per_frame_ms = |total: &AtomicU64| {
+        let decoded = self.decoded_frames.swap(0, Ordering::Relaxed);
+        let skipped = self.skipped.swap(0, Ordering::Relaxed);
+        let per_frame_ms = |total: &AtomicU64, count: u64| {
             let total = total.swap(0, Ordering::Relaxed);
-            if frames == 0 {
+            if count == 0 {
                 0.0
             } else {
-                (total as f64 / frames as f64) / 1_000_000.0
+                (total as f64 / count as f64) / 1_000_000.0
             }
         };
-        let wait_ms = per_frame_ms(&self.wait_ns);
-        let decode_ms = per_frame_ms(&self.decode_ns);
-        let fit_ms = per_frame_ms(&self.fit_ns);
+        let wait_ms = per_frame_ms(&self.wait_ns, frames);
+        let decode_ms = per_frame_ms(&self.decode_ns, decoded);
+        let fit_ms = per_frame_ms(&self.fit_ns, decoded);
         let delivered = self.delivered.swap(0, Ordering::Relaxed);
         let failed_reads = self.failed_reads.swap(0, Ordering::Relaxed);
         let flat_frames = self.flat_frames.swap(0, Ordering::Relaxed);
@@ -189,12 +233,15 @@ impl CameraCaptureStats {
             rate(frames),
             rate(delivered),
         );
+        if skipped > 0 {
+            line.push_str(&format!(" skipped={skipped}"));
+        }
         if failed_reads > 0 {
             line.push_str(&format!(" failed_reads={failed_reads}"));
         }
         if flat_frames > 0 {
             line.push_str(&format!(
-                " flat={flat_frames}/{frames} luma={}",
+                " flat={flat_frames}/{decoded} luma={}",
                 self.flat_luma.load(Ordering::Relaxed)
             ));
         }
@@ -320,7 +367,7 @@ pub fn migrated_camera_choice(
 /// no device.
 pub const MISSING_CAMERA_DETAIL: &str = "saved camera not present, using the default camera";
 
-fn camera_listed(cameras: &[CameraDevice], key: &str) -> bool {
+fn listed_camera<'a>(cameras: &'a [CameraDevice], key: &str) -> Option<&'a CameraDevice> {
     let named = |camera: &CameraDevice| {
         if cfg!(windows) {
             camera.key.eq_ignore_ascii_case(key) || camera.name.eq_ignore_ascii_case(key)
@@ -328,14 +375,14 @@ fn camera_listed(cameras: &[CameraDevice], key: &str) -> bool {
             camera.key == key
         }
     };
-    if cameras.iter().any(named) {
-        return true;
+    if let Some(camera) = cameras.iter().find(|camera| named(camera)) {
+        return Some(camera);
     }
     // An old save holds the list position; it counts where the keys are not
     // positions themselves (Linux keys are node numbers).
     legacy_index(key)
         .and_then(|position| cameras.get(position as usize))
-        .is_some_and(|camera| legacy_index(&camera.key).is_none())
+        .filter(|camera| legacy_index(&camera.key).is_none())
 }
 
 /// The camera to open for a saved choice. A saved camera that is not listed
@@ -344,11 +391,33 @@ fn camera_listed(cameras: &[CameraDevice], key: &str) -> bool {
 /// list means the cameras could not be listed, so the choice is kept.
 pub fn camera_present_or_default(cameras: &[CameraDevice], choice: &DeviceChoice) -> DeviceChoice {
     match choice {
-        DeviceChoice::Device(key) if !cameras.is_empty() && !camera_listed(cameras, key) => {
+        DeviceChoice::Device(key)
+            if !cameras.is_empty() && listed_camera(cameras, key).is_none() =>
+        {
             DeviceChoice::SystemDefault
         }
         _ => choice.clone(),
     }
+}
+
+/// Resolve a preview against the live list: a busy camera can disappear from
+/// a second enumeration. Read the system preference only when it is needed.
+pub fn preview_camera_key(
+    cameras: &[CameraDevice],
+    choice: &DeviceChoice,
+    preferred: impl FnOnce() -> Vec<Option<String>>,
+) -> Option<String> {
+    if let DeviceChoice::Device(key) = choice {
+        if cameras.is_empty() {
+            return Some(key.clone());
+        }
+        if let Some(camera) = listed_camera(cameras, key) {
+            return Some(camera.key.clone());
+        }
+    }
+    let keys: Vec<_> = cameras.iter().map(|camera| camera.key.clone()).collect();
+    let position = crate::camera_default::default_position(&keys, &preferred())?;
+    Some(keys[position].clone())
 }
 
 /// Whether the call report gets the missing camera line: once per change.
@@ -387,6 +456,8 @@ pub fn camera_restart_needed(
 /// was missing so the default camera opens, and the camera list it saw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CameraCheck {
+    /// Physical camera selected for this open, even for a default choice.
+    pub capture_key: Option<String>,
     pub saved_missing: bool,
     pub cameras: Vec<CameraDevice>,
 }
@@ -489,13 +560,16 @@ fn keeps_when_capture_known(captures: Option<bool>) -> bool {
 #[cfg(any(target_os = "linux", test))]
 fn captures_from_querycap(capabilities: u32, device_caps: u32) -> bool {
     const VIDEO_CAPTURE: u32 = 0x0000_0001;
+    // Media-controller-centric ISP nodes (e.g. Intel IPU6/IPU7 ISYS, Qualcomm CAMSS) require
+    // external media-graph pipeline setup and cannot be opened as standalone V4L2 cameras.
+    const IO_MC: u32 = 0x2000_0000;
     const DEVICE_CAPS: u32 = 0x8000_0000;
     let caps = if capabilities & DEVICE_CAPS != 0 {
         device_caps
     } else {
         capabilities
     };
-    caps & VIDEO_CAPTURE != 0
+    caps & VIDEO_CAPTURE != 0 && caps & IO_MC == 0
 }
 
 #[cfg(test)]
@@ -523,8 +597,9 @@ struct NodeProfile {
     formats: Vec<u32>,
 }
 
-/// Keep a node unless we know it gives no picture the capture can open: a metadata node, or a
-/// face sign-in IR sensor that only offers greyscale. Unknown stays listed.
+/// Keep a node unless we know it gives no picture the capture can open: a metadata node, a
+/// media-controller-centric raw ISP node, or a face sign-in IR sensor that only offers greyscale.
+/// Unknown stays listed.
 #[cfg(any(target_os = "linux", test))]
 fn keeps_node(profile: Option<&NodeProfile>) -> bool {
     profile.is_none_or(|profile| profile.captures && opens_a_format(&profile.formats))
@@ -613,6 +688,90 @@ struct V4l2Capability {
     reserved: [u32; 3],
 }
 
+/// A device approved by the preview. Linux can reuse the same /dev/videoN
+/// after unplugging, so also remember the node that existed at capture time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraBinding {
+    pub key: String,
+    #[cfg(target_os = "linux")]
+    node: Option<(u64, u64)>,
+}
+
+impl CameraBinding {
+    pub fn for_capture(key: String) -> Option<Self> {
+        // A Media Foundation list position is not an identity across opens.
+        if key.is_empty() || (cfg!(windows) && legacy_index(&key).is_some()) {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        let node = if let Ok(index) = key.parse::<u32>() {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = std::fs::metadata(format!("/dev/video{index}")).ok()?;
+            Some((metadata.dev(), metadata.ino()))
+        } else {
+            None
+        };
+        Some(Self {
+            key,
+            #[cfg(target_os = "linux")]
+            node,
+        })
+    }
+
+    fn still_present(&self) -> bool {
+        Self::for_capture(self.key.clone()).as_ref() == Some(self)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CameraStart {
+    Off,
+    Saved,
+    Preview(CameraBinding),
+}
+
+/// An ordinary selection follows the system default if missing. A preview
+/// alongside a live camera may open only the device its guard approved.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CameraSelection {
+    Saved(DeviceChoice),
+    Exact(String),
+    Bound(CameraBinding),
+}
+
+impl From<&DeviceChoice> for CameraSelection {
+    fn from(choice: &DeviceChoice) -> Self {
+        Self::Saved(choice.clone())
+    }
+}
+
+impl CameraSelection {
+    fn resolve(self, query: impl FnOnce() -> Vec<nokhwa::utils::CameraInfo>) -> ResolvedCamera {
+        let key = match self {
+            Self::Saved(choice) => return resolve_from(&choice, query()),
+            Self::Exact(key) => key,
+            Self::Bound(binding) => binding.key,
+        };
+        // Do not re-enumerate or reinterpret a numeric AVFoundation uniqueID.
+        #[cfg(target_os = "macos")]
+        let index = CameraIndex::String(key.clone());
+        #[cfg(windows)]
+        let index = windows_preview_index(&key);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let index = index_for_key(&key, &[]);
+        ResolvedCamera {
+            index,
+            windows_target: key.clone(),
+            masked: vec![key.clone()],
+            check: CameraCheck {
+                capture_key: Some(key),
+                saved_missing: false,
+                cameras: Vec::new(),
+            },
+        }
+    }
+}
+
 /// The camera an open uses, the Windows tuning target, the ids an open
 /// error may carry, and what the check before the open found.
 struct ResolvedCamera {
@@ -634,82 +793,81 @@ fn resolve_from(choice: &DeviceChoice, infos: Vec<nokhwa::utils::CameraInfo>) ->
     let cameras: Vec<CameraDevice> = infos.iter().cloned().map(camera_device).collect();
     let target = camera_present_or_default(&cameras, choice);
     let known: Vec<String> = infos.iter().map(nokhwa::utils::CameraInfo::misc).collect();
-    let (index, windows_target) = index_for_choice(&target, infos);
+    let (index, windows_target) = index_for_choice(&target, &infos);
+    let capture_key = match &index {
+        // AVFoundation and Media Foundation can list by index but open by stable ID.
+        CameraIndex::String(key) => Some(key.clone()),
+        CameraIndex::Index(_) => infos
+            .iter()
+            .position(|info| info.index() == &index)
+            .map(|position| cameras[position].key.clone()),
+    };
     let masked = ids_to_mask(&index, || known);
     ResolvedCamera {
         index,
         windows_target,
         masked,
         check: CameraCheck {
+            capture_key,
             saved_missing: target != *choice,
             cameras,
         },
     }
 }
 
+#[cfg(any(windows, test))]
+fn windows_preview_index(key: &str) -> CameraIndex {
+    legacy_index(key).map_or_else(|| CameraIndex::String(key.to_owned()), CameraIndex::Index)
+}
+
+#[cfg(any(windows, test))]
+fn windows_camera_index(
+    choice: &DeviceChoice,
+    infos: &[nokhwa::utils::CameraInfo],
+) -> (CameraIndex, String) {
+    let found = match choice {
+        DeviceChoice::SystemDefault => infos.first(),
+        DeviceChoice::Device(key) => infos
+            .iter()
+            .find(|info| {
+                let link = info.misc();
+                (!link.is_empty() && link.eq_ignore_ascii_case(key))
+                    || info.human_name().eq_ignore_ascii_case(key)
+            })
+            .or_else(|| {
+                let index = CameraIndex::Index(key.parse().ok()?);
+                infos.iter().find(|info| info.index() == &index)
+            }),
+    };
+    if let Some(info) = found {
+        let link = info.misc();
+        if link.trim().is_empty() {
+            return (info.index().clone(), info.human_name());
+        }
+        // Each format probe may enumerate again after a hotplug.
+        return (CameraIndex::String(link.clone()), link);
+    }
+    match choice {
+        DeviceChoice::SystemDefault => (CameraIndex::Index(0), String::new()),
+        DeviceChoice::Device(key) => match key.parse() {
+            Ok(number) => (CameraIndex::Index(number), String::new()),
+            Err(_) => (CameraIndex::String(key.clone()), key.clone()),
+        },
+    }
+}
+
 fn index_for_choice(
     choice: &DeviceChoice,
-    infos: Vec<nokhwa::utils::CameraInfo>,
+    infos: &[nokhwa::utils::CameraInfo],
 ) -> (CameraIndex, String) {
     #[cfg(windows)]
     {
-        let queried = infos;
-        match choice {
-            DeviceChoice::SystemDefault => {
-                let tune_target = queried
-                    .first()
-                    .map(|info| {
-                        let misc = info.misc();
-                        if misc.trim().is_empty() {
-                            info.human_name()
-                        } else {
-                            misc
-                        }
-                    })
-                    .unwrap_or_default();
-                let index = queried
-                    .first()
-                    .map_or(CameraIndex::Index(0), |info| info.index().clone());
-                return (index, tune_target);
-            }
-            DeviceChoice::Device(key) => {
-                if let Some(found) = queried.iter().find(|info| {
-                    let misc = info.misc();
-                    (!misc.is_empty() && misc.eq_ignore_ascii_case(key))
-                        || info.human_name().eq_ignore_ascii_case(key)
-                }) {
-                    let misc = found.misc();
-                    let tune_target = if misc.trim().is_empty() {
-                        found.human_name()
-                    } else {
-                        misc
-                    };
-                    return (found.index().clone(), tune_target);
-                }
-                // Backward compatibility for previously saved numeric indices ("0", "1").
-                if let Ok(number) = key.parse::<u32>() {
-                    let tune_target = queried
-                        .iter()
-                        .find(|info| *info.index() == CameraIndex::Index(number))
-                        .map(|info| {
-                            let misc = info.misc();
-                            if misc.trim().is_empty() {
-                                info.human_name()
-                            } else {
-                                misc
-                            }
-                        })
-                        .unwrap_or_default();
-                    return (CameraIndex::Index(number), tune_target);
-                }
-                return (CameraIndex::String(key.clone()), key.clone());
-            }
-        }
+        windows_camera_index(choice, infos)
     }
     #[cfg(target_os = "macos")]
     {
         let keys: Vec<String> = infos
-            .into_iter()
+            .iter()
             .filter_map(|info| stable_key(&info.misc()))
             .collect();
         let index = match choice {
@@ -1187,29 +1345,69 @@ pub(crate) fn i420_from_yuyv(data: &[u8], width: u32, height: u32) -> Option<I42
     Some(buffer)
 }
 
-fn i420_from_mjpeg(data: &[u8], rgba_scratch: &mut Vec<u8>) -> Option<(I420Buffer, u32, u32)> {
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
-    let pixels = decoder.decode().ok()?;
-    let info = decoder.info()?;
-    let (width, height) = (u32::from(info.width), u32::from(info.height));
+fn checked_mjpeg_lengths(width: u16, height: u16) -> Option<(u32, u32, usize, usize)> {
+    let (width, height) = (u32::from(width), u32::from(height));
     if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
         return None;
     }
-    let rgba_len = (width * height * BYTES_PER_PIXEL) as usize;
-    let rgba = if pixels.len() == rgba_len {
-        pixels.as_slice()
-    } else if pixels.len() == (width * height * 3) as usize {
-        rgba_scratch.clear();
-        rgba_scratch.reserve(rgba_len);
-        for chunk in pixels.chunks_exact(3) {
-            rgba_scratch.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+    let pixels = (width as usize).checked_mul(height as usize)?;
+    let rgba_len = pixels.checked_mul(BYTES_PER_PIXEL as usize)?;
+    let rgb_len = pixels.checked_mul(3)?;
+    Some((width, height, rgba_len, rgb_len))
+}
+
+fn expand_rgb_into_rgba(pixels: &[u8], rgba_scratch: &mut Vec<u8>, rgba_len: usize) {
+    rgba_scratch.clear();
+    rgba_scratch.reserve(rgba_len);
+    for chunk in pixels.as_chunks::<3>().0 {
+        rgba_scratch.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+    }
+}
+
+fn i420_from_mjpeg(data: &[u8], rgba_scratch: &mut Vec<u8>) -> Option<(I420Buffer, u32, u32)> {
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    decoder.decode_headers().ok()?;
+    let info = decoder.info()?;
+    if info.height == 0 {
+        // DNL images declare their height after the scan data; fall back to allocating decode.
+        let pixels = decoder.decode().ok()?;
+        let info = decoder.info()?;
+        let (width, height, rgba_len, rgb_len) = checked_mjpeg_lengths(info.width, info.height)?;
+        let rgba = if pixels.len() == rgba_len {
+            pixels.as_slice()
+        } else if pixels.len() == rgb_len {
+            expand_rgb_into_rgba(&pixels, rgba_scratch, rgba_len);
+            rgba_scratch.as_slice()
+        } else {
+            return None;
+        };
+        return Some((i420_from_rgba(rgba, width, height), width, height));
+    }
+    let (width, height, rgba_len, rgb_len) = checked_mjpeg_lengths(info.width, info.height)?;
+    let out_len = decoder.output_buffer_size()?;
+    if out_len == rgba_len {
+        rgba_scratch.resize(rgba_len, 0);
+        decoder.decode_into(&mut rgba_scratch[..rgba_len]).ok()?;
+        Some((
+            i420_from_rgba(&rgba_scratch[..rgba_len], width, height),
+            width,
+            height,
+        ))
+    } else if out_len == rgb_len {
+        let pixels = decoder.decode().ok()?;
+        if pixels.len() != rgb_len {
+            return None;
         }
-        rgba_scratch.as_slice()
+        expand_rgb_into_rgba(&pixels, rgba_scratch, rgba_len);
+        Some((
+            i420_from_rgba(rgba_scratch.as_slice(), width, height),
+            width,
+            height,
+        ))
     } else {
-        return None;
-    };
-    Some((i420_from_rgba(rgba, width, height), width, height))
+        None
+    }
 }
 
 fn direct_i420(
@@ -1228,7 +1426,7 @@ fn direct_i420(
 }
 
 pub fn start_camera(
-    choice: &DeviceChoice,
+    choice: impl Into<CameraSelection>,
     quality: VideoQuality,
     blur: Arc<BlurSettings>,
     stats: Arc<CameraCaptureStats>,
@@ -1238,7 +1436,7 @@ pub fn start_camera(
     checked: impl FnOnce(CameraCheck) + Send + 'static,
 ) -> Result<Capture> {
     start_camera_with(
-        choice,
+        choice.into(),
         quality,
         blur,
         stats,
@@ -1291,7 +1489,7 @@ fn in_autorelease_pool<T>(step: impl FnOnce() -> T) -> T {
 /// preview) never waits for a driver.
 #[allow(clippy::too_many_arguments)]
 fn start_camera_with(
-    choice: &DeviceChoice,
+    choice: CameraSelection,
     quality: VideoQuality,
     blur: Arc<BlurSettings>,
     stats: Arc<CameraCaptureStats>,
@@ -1307,7 +1505,6 @@ fn start_camera_with(
     + Send
     + 'static,
 ) -> Result<Capture> {
-    let choice = choice.clone();
     // A thread that hangs in the driver must not keep the sink (and its
     // hub) or the failure report (and the update channel) alive.
     let deliver = StopSlot::new(deliver);
@@ -1322,22 +1519,45 @@ fn start_camera_with(
         }
     };
     Capture::spawn_thread("camera", move |stop| {
+        let binding = match &choice {
+            CameraSelection::Bound(binding) => Some(binding.clone()),
+            _ => None,
+        };
+        let replaced = || {
+            binding
+                .as_ref()
+                .is_some_and(|binding| !binding.still_present())
+        };
+        if replaced() {
+            return fail("preview camera disconnected".into());
+        }
         // Queried before the open: a camera that vanished is gone afterwards.
         let ResolvedCamera {
             index,
             windows_target,
             masked,
             check,
-        } = resolve_from(&choice, query_infos());
+        } = choice.resolve(query_infos);
+        let key = check
+            .capture_key
+            .clone()
+            .unwrap_or_else(|| index.to_string());
         report_check(&thread_checked, &stop, check);
         if stop.load(Ordering::SeqCst) {
             // Replaced or stopped while listing: the camera stays closed.
             return;
         }
+        let Some(_claim) = CameraClaim::acquire(key) else {
+            return fail("camera still in use".into());
+        };
         let (mut camera, label) = match open(index.clone(), quality) {
             Ok(opened) => opened,
             Err(error) => return fail(failure_detail(&error.to_string(), &masked)),
         };
+        // Format probes can reopen the device. Check again before sending a frame.
+        if replaced() {
+            return fail("preview camera disconnected".into());
+        }
         let tuning = tune_uvc_controls(&index, &windows_target);
         stats.set_format(&label);
         // Steps of an earlier capture.
@@ -1404,6 +1624,10 @@ fn start_camera_with(
                 let resolution = frame.resolution();
                 let (width, height) = (resolution.width(), resolution.height());
                 if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
+                    return None;
+                }
+                if effects.skip_if_pending() {
+                    stats.note_skipped(wait);
                     return None;
                 }
                 let started = Instant::now();
@@ -1616,6 +1840,33 @@ mod tests {
     }
 
     #[test]
+    fn media_controller_isp_nodes_are_not_listed_as_cameras() {
+        // Intel IPU6 ISYS capture node sets V4L2_CAP_IO_MC alongside V4L2_CAP_VIDEO_CAPTURE.
+        assert!(!captures_from_querycap(0xa4a0_0001, 0x24a0_0001));
+        // Older driver without V4L2_CAP_DEVICE_CAPS setting IO_MC directly in capabilities.
+        assert!(!captures_from_querycap(0x2420_0001, 0));
+        // Regular UVC webcam and v4l2loopback virtual camera stay eligible.
+        assert!(captures_from_querycap(0x84a0_0001, 0x0420_0001));
+        assert!(captures_from_querycap(0x8520_0001, 0x0520_0001));
+
+        let nodes = [
+            (
+                0,
+                node(captures_from_querycap(0xa4a0_0001, 0x24a0_0001), &[b"YUYV"]),
+            ),
+            (
+                47,
+                node(captures_from_querycap(0xa4a0_0001, 0x24a0_0001), &[b"YUYV"]),
+            ),
+            (
+                60,
+                node(captures_from_querycap(0x8520_0001, 0x0520_0001), &[b"YUYV"]),
+            ),
+        ];
+        assert_eq!(first_listed_index(&nodes), 60);
+    }
+
+    #[test]
     fn a_listed_stable_key_opens_by_id_and_an_old_index_key_still_opens_by_index() {
         let keys = vec!["0x1420000046d0825".to_owned(), "1234".to_owned()];
         assert_eq!(
@@ -1715,6 +1966,104 @@ mod tests {
     }
 
     #[test]
+    fn a_guarded_preview_never_falls_back_to_the_live_camera() {
+        let selected = CameraSelection::Exact("preview".into()).resolve(|| {
+            vec![nokhwa::utils::CameraInfo::new(
+                "Live",
+                "",
+                "live",
+                CameraIndex::Index(0),
+            )]
+        });
+        assert_eq!(selected.index, CameraIndex::String("preview".into()));
+        assert_eq!(selected.check.capture_key.as_deref(), Some("preview"));
+    }
+
+    #[test]
+    fn a_bound_join_does_not_query_a_replacement_default_or_retry_after_failure() {
+        let binding = CameraBinding::for_capture("preview".into()).unwrap();
+        let (opened_tx, opened) = std::sync::mpsc::channel();
+        let (failed_tx, failed) = std::sync::mpsc::channel();
+        let _capture = start_camera_with(
+            CameraSelection::Bound(binding),
+            VideoQuality::Auto,
+            Arc::new(BlurSettings::default()),
+            CameraCaptureStats::new(),
+            |_| {},
+            |_| {},
+            move |reason| failed_tx.send(reason).unwrap(),
+            |_| {},
+            || panic!("a changed default must not be consulted"),
+            move |index, _| {
+                opened_tx.send(index).unwrap();
+                Err(nokhwa::NokhwaError::GeneralError("disconnected".into()))
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            opened.recv_timeout(Duration::from_secs(5)).unwrap(),
+            CameraIndex::String("preview".into())
+        );
+        assert!(
+            failed
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .contains("disconnected")
+        );
+    }
+
+    #[test]
+    fn windows_index_only_preview_uses_a_position_and_links_stay_links() {
+        assert_eq!(windows_preview_index("1"), CameraIndex::Index(1));
+        assert_eq!(
+            windows_preview_index("usb-link"),
+            CameraIndex::String("usb-link".into())
+        );
+        #[cfg(windows)]
+        assert!(CameraBinding::for_capture("1".into()).is_none());
+    }
+
+    #[test]
+    fn windows_opens_the_same_link_after_an_earlier_camera_disconnects() {
+        let listed = |keys: &[&str]| {
+            keys.iter()
+                .enumerate()
+                .map(|(index, key)| {
+                    nokhwa::utils::CameraInfo::new(
+                        &format!("Camera {key}"),
+                        "",
+                        key,
+                        CameraIndex::Index(index as u32),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = listed(&["A", "B", "C"]);
+        let after = listed(&["B", "C"]);
+        let expected = (CameraIndex::String("B".into()), "B".into());
+        for choice in [saved("b"), saved("Camera B"), saved("1")] {
+            assert_eq!(windows_camera_index(&choice, &before), expected);
+        }
+        assert_eq!(
+            windows_camera_index(&DeviceChoice::SystemDefault, &after),
+            expected
+        );
+        assert_eq!(
+            windows_camera_index(&DeviceChoice::SystemDefault, &[]).0,
+            CameraIndex::Index(0)
+        );
+    }
+
+    #[test]
+    fn a_missing_saved_camera_reports_the_device_selected_for_the_open() {
+        let info = nokhwa::utils::CameraInfo::new("Camera", "", "camera-a", CameraIndex::Index(7));
+        let expected = camera_device(info.clone()).key;
+        let resolved = resolve_from(&saved("gone"), vec![info]);
+        assert!(resolved.check.saved_missing);
+        assert_eq!(resolved.check.capture_key, Some(expected));
+    }
+
+    #[test]
     fn a_missing_camera_while_the_default_runs_needs_no_restart() {
         let cameras = [device("0x1420000046d0825"), device("0x8020000005ac8514")];
         let default = DeviceChoice::SystemDefault;
@@ -1741,7 +2090,7 @@ mod tests {
         opened: std::sync::mpsc::Sender<()>,
     ) -> Capture {
         start_camera_with(
-            &saved("0x1100000046d0892"),
+            CameraSelection::Saved(saved("0x1100000046d0892")),
             VideoQuality::default(),
             Arc::new(BlurSettings::default()),
             CameraCaptureStats::new(),
@@ -1796,6 +2145,15 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_still_in_the_driver_blocks_only_its_own_camera() {
+        let first = CameraClaim::acquire("test-front".into()).unwrap();
+        assert!(CameraClaim::acquire("test-front".into()).is_none());
+        assert!(CameraClaim::acquire("test-rear".into()).is_some());
+        drop(first);
+        assert!(CameraClaim::acquire("test-front".into()).is_some());
+    }
+
+    #[test]
     fn a_running_capture_reports_its_check_and_opens_the_camera() {
         // The counterpart of the test above: the same fake camera does
         // report an open, so a closed channel there means no open.
@@ -1815,6 +2173,7 @@ mod tests {
         use std::sync::atomic::AtomicUsize;
         let calls = Arc::new(AtomicUsize::new(0));
         let check = || CameraCheck {
+            capture_key: Some("0x8020000005ac8514".into()),
             saved_missing: true,
             cameras: vec![device("0x8020000005ac8514")],
         };
@@ -2389,8 +2748,8 @@ mod tests {
 
     #[test]
     fn camera_choices_map_to_indices_or_names() {
-        // macOS opens the default camera by its unique id.
-        #[cfg(not(target_os = "macos"))]
+        // macOS and Windows open listed cameras by stable id.
+        #[cfg(not(any(windows, target_os = "macos")))]
         assert!(matches!(
             resolve_camera(&DeviceChoice::SystemDefault).index,
             CameraIndex::Index(_)
@@ -2398,11 +2757,11 @@ mod tests {
         #[cfg(not(windows))]
         {
             assert_eq!(
-                index_for_choice(&DeviceChoice::Device("2".into()), Vec::new()).0,
+                index_for_choice(&DeviceChoice::Device("2".into()), &[]).0,
                 CameraIndex::Index(2)
             );
             assert!(matches!(
-                index_for_choice(&DeviceChoice::Device("video0".into()), Vec::new()).0,
+                index_for_choice(&DeviceChoice::Device("video0".into()), &[]).0,
                 CameraIndex::String(_)
             ));
         }
@@ -2423,6 +2782,89 @@ mod tests {
         let (buffer, width, height) = i420_from_mjpeg(&jpeg, &mut scratch).expect("mjpeg decodes");
         assert_eq!((width, height), (16, 16));
         assert_eq!((buffer.width(), buffer.height()), (16, 16));
+    }
+
+    #[test]
+    fn mjpeg_decode_reuses_rgba_scratch_without_reallocating() {
+        let mut rgb = image::RgbImage::new(64, 64);
+        for (x, y, pixel) in rgb.enumerate_pixels_mut() {
+            *pixel = image::Rgb([
+                (x * 4) as u8,
+                (y * 4) as u8,
+                x.wrapping_add(y).wrapping_mul(2) as u8,
+            ]);
+        }
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+            .encode(rgb.as_raw(), 64, 64, image::ExtendedColorType::Rgb8)
+            .expect("encode");
+        let mut scratch = Vec::new();
+        let (first, w1, h1) = i420_from_mjpeg(&jpeg, &mut scratch).expect("first decode");
+        assert_eq!((w1, h1), (64, 64));
+        let ptr_after_first = scratch.as_ptr();
+        let cap_after_first = scratch.capacity();
+        assert!(cap_after_first >= 64 * 64 * 4);
+
+        let (second, w2, h2) = i420_from_mjpeg(&jpeg, &mut scratch).expect("second decode");
+        assert_eq!((w2, h2), (64, 64));
+        assert_eq!(scratch.as_ptr(), ptr_after_first);
+        assert_eq!(scratch.capacity(), cap_after_first);
+
+        let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+        let mut decoder = JpegDecoder::new_with_options(ZCursor::new(&jpeg), options);
+        let legacy_rgba = decoder.decode().expect("legacy decode");
+        let legacy = i420_from_rgba(&legacy_rgba, 64, 64);
+        assert_eq!(first.data(), legacy.data());
+        assert_eq!(second.data(), legacy.data());
+
+        // Grayscale JPEG also reuses the already-allocated scratch buffer cleanly.
+        let gray = image::GrayImage::from_pixel(16, 16, image::Luma([128]));
+        let mut gray_jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut gray_jpeg, 90)
+            .encode(gray.as_raw(), 16, 16, image::ExtendedColorType::L8)
+            .expect("encode gray");
+        let (gray_buf, gw, gh) = i420_from_mjpeg(&gray_jpeg, &mut scratch).expect("gray decode");
+        assert_eq!((gw, gh), (16, 16));
+        assert_eq!(scratch.as_ptr(), ptr_after_first);
+        assert_eq!(scratch.capacity(), cap_after_first);
+        assert!(gray_buf.data().1.iter().all(|&c| c == 128));
+        assert!(gray_buf.data().2.iter().all(|&c| c == 128));
+    }
+
+    #[test]
+    fn mjpeg_odd_and_corrupt_inputs_return_none() {
+        let mut scratch = Vec::new();
+        for (width, height) in [(15, 16), (16, 15)] {
+            let rgb = image::RgbImage::from_pixel(width, height, image::Rgb([100, 120, 140]));
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+                .encode(rgb.as_raw(), width, height, image::ExtendedColorType::Rgb8)
+                .expect("encode odd");
+            assert!(i420_from_mjpeg(&jpeg, &mut scratch).is_none());
+        }
+        assert!(i420_from_mjpeg(&[], &mut scratch).is_none());
+        assert!(i420_from_mjpeg(&[0xFF, 0xD8, 0xFF, 0x00, 0x12], &mut scratch).is_none());
+    }
+
+    #[test]
+    fn stats_line_tracks_skipped_frames_without_skewing_decode_average() {
+        let stats = CameraCaptureStats::new();
+        stats.set_format("MJPG 1280x720 @30");
+        let times = FrameTimes {
+            wait: Duration::from_millis(27),
+            decode: Duration::from_millis(6),
+            fit: Duration::from_millis(1),
+        };
+        stats.note_frame(times, Some(16));
+        stats.note_skipped(Duration::from_millis(27));
+        stats.note_skipped(Duration::from_millis(27));
+        let line = stats.summary().expect("stats line");
+        assert!(
+            line.contains("fps decode=6.0ms wait=27.0ms fit=1.0ms delivered="),
+            "{line}"
+        );
+        assert!(line.contains(" skipped=2"), "{line}");
+        assert!(line.contains(" flat=1/1 luma=16"), "{line}");
     }
 
     #[test]
