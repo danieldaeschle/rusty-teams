@@ -523,10 +523,13 @@ LinuxDmaBufVideoFrameBuffer::ToI420() {
     }
   }
 #if defined(USE_VAAPI_VIDEO_CODEC)
-  return livekit_ffi::VaapiDmaBufToI420(*this);
-#else
-  return nullptr;
+  auto vpp = livekit_ffi::VaapiDmaBufToI420(*this);
+  if (vpp) {
+    return vpp;
+  }
 #endif
+  NotifyVppFailure();
+  return nullptr;
 #else
   return nullptr;
 #endif

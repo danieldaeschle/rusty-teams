@@ -789,6 +789,10 @@ impl LocalVideo {
         self.portal_armed
     }
 
+    pub fn portal_is_open_for(&self, generation: u64) -> bool {
+        self.portal_armed && self.portal_generation == generation
+    }
+
     /// The system picker is open, or its pick is bound but `start_share` has
     /// not put it on the line yet.
     pub fn portal_awaiting_start(&self) -> bool {
@@ -1353,11 +1357,11 @@ impl LocalVideo {
                     let _ = commands.send(CallCommand::FinishPortalShare { source, generation });
                 }
                 PortalFollowUp::Quiet => {
-                    let _ = commands.send(CallCommand::AbandonPortalShare);
+                    let _ = commands.send(CallCommand::AbandonPortalShare { generation });
                 }
                 PortalFollowUp::Notice(text) => {
                     let _ = updates.send(CallUpdate::Notice(text.to_owned()));
-                    let _ = commands.send(CallCommand::AbandonPortalShare);
+                    let _ = commands.send(CallCommand::AbandonPortalShare { generation });
                 }
             },
             ended,

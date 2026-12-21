@@ -367,9 +367,17 @@ enum PortalNegotiation {
     Failed,
 }
 
+fn negotiation_failure(stop: &AtomicBool) -> PortalNegotiation {
+    if stop.load(Ordering::SeqCst) {
+        PortalNegotiation::Stopped
+    } else {
+        PortalNegotiation::Failed
+    }
+}
+
 async fn negotiate_portal_stream(kind: ShareKind, stop: &AtomicBool) -> PortalNegotiation {
     let Ok(connection) = Connection::session().await else {
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
     negotiate_portal_stream_on(connection, kind, stop).await
 }
@@ -383,11 +391,11 @@ async fn negotiate_portal_stream_on(
     let create_token = next_token("create");
     let session_token = next_token("session");
     let Some(predicted_create) = predicted_request_path(&connection, &create_token) else {
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
     let Some(mut create_stream) = subscribe_request_response(&connection, &predicted_create).await
     else {
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
     let create_options = HashMap::from([
         ("handle_token", Value::from(create_token.as_str())),
@@ -406,16 +414,16 @@ async fn negotiate_portal_stream_on(
     .await
     {
         Ok(Ok(reply)) => reply,
-        _ => return PortalNegotiation::Failed,
+        _ => return negotiation_failure(stop),
     };
     let Ok(actual_create_path) = create_reply.body().deserialize::<OwnedObjectPath>() else {
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
     if actual_create_path.as_str() != predicted_create {
         let Some(rebound) =
             subscribe_request_response(&connection, actual_create_path.as_str()).await
         else {
-            return PortalNegotiation::Failed;
+            return negotiation_failure(stop);
         };
         create_stream = rebound;
     }
@@ -423,20 +431,16 @@ async fn negotiate_portal_stream_on(
         wait_for_portal_response(&mut create_stream, stop, Some(PORTAL_CALL_TIMEOUT)).await
     else {
         close_portal_request(&connection, actual_create_path.as_str()).await;
-        return if stop.load(Ordering::SeqCst) {
-            PortalNegotiation::Stopped
-        } else {
-            PortalNegotiation::Failed
-        };
+        return negotiation_failure(stop);
     };
     if create_code != 0 {
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     }
     let Some(session_path) = extract_session_handle(&create_results) else {
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
     let Ok(session_obj_path) = OwnedObjectPath::try_from(session_path.clone()) else {
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
 
     let closed_stream = subscribe_session_closed(&connection, &session_path).await;
@@ -445,12 +449,12 @@ async fn negotiate_portal_stream_on(
     let select_token = next_token("select");
     let Some(predicted_select) = predicted_request_path(&connection, &select_token) else {
         close_portal_session(&connection, &session_path).await;
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
     let Some(mut select_stream) = subscribe_request_response(&connection, &predicted_select).await
     else {
         close_portal_session(&connection, &session_path).await;
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
     let source_type = match kind {
         ShareKind::Screen => SOURCE_TYPE_MONITOR,
@@ -477,19 +481,19 @@ async fn negotiate_portal_stream_on(
         Ok(Ok(reply)) => reply,
         _ => {
             close_portal_session(&connection, &session_path).await;
-            return PortalNegotiation::Failed;
+            return negotiation_failure(stop);
         }
     };
     let Ok(actual_select_path) = select_reply.body().deserialize::<OwnedObjectPath>() else {
         close_portal_session(&connection, &session_path).await;
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
     if actual_select_path.as_str() != predicted_select {
         let Some(rebound) =
             subscribe_request_response(&connection, actual_select_path.as_str()).await
         else {
             close_portal_session(&connection, &session_path).await;
-            return PortalNegotiation::Failed;
+            return negotiation_failure(stop);
         };
         select_stream = rebound;
     }
@@ -498,15 +502,13 @@ async fn negotiate_portal_stream_on(
     else {
         close_portal_request(&connection, actual_select_path.as_str()).await;
         close_portal_session(&connection, &session_path).await;
-        return if stop.load(Ordering::SeqCst) {
-            PortalNegotiation::Stopped
-        } else {
-            PortalNegotiation::Failed
-        };
+        return negotiation_failure(stop);
     };
     if select_code != 0 {
         close_portal_session(&connection, &session_path).await;
-        return if select_code == 1 {
+        return if stop.load(Ordering::SeqCst) {
+            PortalNegotiation::Stopped
+        } else if select_code == 1 {
             PortalNegotiation::Cancelled
         } else {
             PortalNegotiation::Failed
@@ -517,12 +519,12 @@ async fn negotiate_portal_stream_on(
     let start_token = next_token("start");
     let Some(predicted_start) = predicted_request_path(&connection, &start_token) else {
         close_portal_session(&connection, &session_path).await;
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
     let Some(mut start_stream) = subscribe_request_response(&connection, &predicted_start).await
     else {
         close_portal_session(&connection, &session_path).await;
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
     let start_options = HashMap::from([("handle_token", Value::from(start_token.as_str()))]);
     let start_reply = match tokio::time::timeout(
@@ -540,19 +542,19 @@ async fn negotiate_portal_stream_on(
         Ok(Ok(reply)) => reply,
         _ => {
             close_portal_session(&connection, &session_path).await;
-            return PortalNegotiation::Failed;
+            return negotiation_failure(stop);
         }
     };
     let Ok(actual_start_path) = start_reply.body().deserialize::<OwnedObjectPath>() else {
         close_portal_session(&connection, &session_path).await;
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
     if actual_start_path.as_str() != predicted_start {
         let Some(rebound) =
             subscribe_request_response(&connection, actual_start_path.as_str()).await
         else {
             close_portal_session(&connection, &session_path).await;
-            return PortalNegotiation::Failed;
+            return negotiation_failure(stop);
         };
         start_stream = rebound;
     }
@@ -561,11 +563,7 @@ async fn negotiate_portal_stream_on(
     else {
         close_portal_request(&connection, actual_start_path.as_str()).await;
         close_portal_session(&connection, &session_path).await;
-        return if stop.load(Ordering::SeqCst) {
-            PortalNegotiation::Stopped
-        } else {
-            PortalNegotiation::Failed
-        };
+        return negotiation_failure(stop);
     };
 
     let node_id =
@@ -573,11 +571,15 @@ async fn negotiate_portal_stream_on(
             PortalStartOutcome::Selected(id) => id,
             PortalStartOutcome::Cancelled => {
                 close_portal_session(&connection, &session_path).await;
-                return PortalNegotiation::Cancelled;
+                return if stop.load(Ordering::SeqCst) {
+                    PortalNegotiation::Stopped
+                } else {
+                    PortalNegotiation::Cancelled
+                };
             }
             PortalStartOutcome::Failed => {
                 close_portal_session(&connection, &session_path).await;
-                return PortalNegotiation::Failed;
+                return negotiation_failure(stop);
             }
         };
 
@@ -598,12 +600,12 @@ async fn negotiate_portal_stream_on(
         Ok(Ok(reply)) => reply,
         _ => {
             close_portal_session(&connection, &session_path).await;
-            return PortalNegotiation::Failed;
+            return negotiation_failure(stop);
         }
     };
     let Ok(pw_fd) = pw_reply.body().deserialize::<zbus::zvariant::OwnedFd>() else {
         close_portal_session(&connection, &session_path).await;
-        return PortalNegotiation::Failed;
+        return negotiation_failure(stop);
     };
 
     PortalNegotiation::Ready {
@@ -630,7 +632,9 @@ pub(crate) fn run_dmabuf_portal_capture(
         .enable_all()
         .build()
     else {
-        outcome(PortalFollowUp::Notice(PORTAL_UNAVAILABLE_NOTICE));
+        if !stop.load(Ordering::SeqCst) {
+            outcome(PortalFollowUp::Notice(PORTAL_UNAVAILABLE_NOTICE));
+        }
         return;
     };
 
@@ -644,12 +648,16 @@ pub(crate) fn run_dmabuf_portal_capture(
                 node_id,
             } => (connection, session_path, closed_stream, pw_fd, node_id),
             PortalNegotiation::Cancelled => {
-                outcome(PortalFollowUp::Quiet);
+                if !stop.load(Ordering::SeqCst) {
+                    outcome(PortalFollowUp::Quiet);
+                }
                 return;
             }
             PortalNegotiation::Stopped => return,
             PortalNegotiation::Failed => {
-                outcome(PortalFollowUp::Notice(PORTAL_UNAVAILABLE_NOTICE));
+                if !stop.load(Ordering::SeqCst) {
+                    outcome(PortalFollowUp::Notice(PORTAL_UNAVAILABLE_NOTICE));
+                }
                 return;
             }
         };
@@ -704,7 +712,9 @@ pub(crate) fn run_dmabuf_portal_capture(
     );
     if stream.is_null() {
         runtime.block_on(close_portal_session(&connection, &session_path));
-        outcome(PortalFollowUp::Notice(PORTAL_UNAVAILABLE_NOTICE));
+        if !stop.load(Ordering::SeqCst) {
+            outcome(PortalFollowUp::Notice(PORTAL_UNAVAILABLE_NOTICE));
+        }
         return;
     }
 
