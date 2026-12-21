@@ -13,6 +13,7 @@ use crate::luma_effects::{
 use crate::mask::Mask;
 use crate::matte::{Planes, refine, tighten_edges};
 use crate::motion::{LumaGrid, propagate_for_display};
+use crate::send_control::fit_max_fs;
 use crate::standout::Cutout;
 
 pub const SOFT_FOCUS_DEFAULT: u8 = 50;
@@ -160,6 +161,9 @@ impl EffectsStage {
             return buffer;
         }
         let started = Instant::now();
+        if blur {
+            buffer = fit_send_size(buffer, self.settings.send_max_fs());
+        }
         let elapsed = self
             .previous_frame
             .replace(started)
@@ -376,6 +380,14 @@ impl EffectsStage {
     }
 }
 
+/// Blurring pixels the mixer scales away anyway costs most of the frame time on the CPU.
+fn fit_send_size(buffer: I420Buffer, max_fs: u32) -> I420Buffer {
+    match fit_max_fs(buffer.width(), buffer.height(), max_fs) {
+        Some((width, height)) => buffer.scale(width as i32, height as i32),
+        None => buffer,
+    }
+}
+
 /// Runs the effects on a thread of its own, so capture never waits on them; a frame that arrives while one is still in work replaces the queued one.
 pub struct EffectsThread {
     frames: Arc<Latest<I420Buffer>>,
@@ -511,6 +523,28 @@ mod tests {
             recovered.data().0[63] > 220,
             "old mask leaked into recovery"
         );
+    }
+
+    #[test]
+    fn a_blurred_frame_shrinks_to_the_mixer_limit_and_keeps_its_size_without_one() {
+        let settings = Arc::new(BlurSettings::default());
+        settings.set_enabled(true);
+        settings.set_send_max_fs(4);
+        let model = TestSegmenter::default();
+        *model.0.lock().unwrap() = Some(Mask::filled(16, 9, 1.).into_matte());
+        let mut stage = EffectsStage::new(settings.clone());
+        #[cfg(target_os = "linux")]
+        {
+            stage.gpu = GpuState::Off;
+        }
+        stage.masks = Some(MaskSource::with_inference(model));
+        let shrunk = frame_until(&mut stage, |stage| !stage.shown.is_empty());
+        assert!(shrunk.width() < 64 && shrunk.height() < 36);
+        assert_eq!(shrunk.data().0[0], 77);
+
+        settings.set_send_max_fs(0);
+        let full = stage.apply_i420(camera_frame());
+        assert_eq!((full.width(), full.height()), (64, 36));
     }
 
     #[test]

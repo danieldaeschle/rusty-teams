@@ -161,6 +161,7 @@ pub struct BlurSettings {
     model: Mutex<&'static str>,
     unavailable: AtomicBool,
     composed_on_gpu: AtomicBool,
+    send_max_fs: AtomicU32,
 }
 
 impl BlurSettings {
@@ -293,6 +294,15 @@ impl BlurSettings {
     pub fn set_average_ms(&self, average_ms: f64) {
         self.average_micros
             .store((average_ms * 1000.) as u32, Ordering::Relaxed);
+    }
+
+    /// The largest frame the mixer takes, in macroblocks; 0 for no limit.
+    pub fn set_send_max_fs(&self, max_fs: u32) {
+        self.send_max_fs.store(max_fs, Ordering::Relaxed);
+    }
+
+    pub fn send_max_fs(&self) -> u32 {
+        self.send_max_fs.load(Ordering::Relaxed)
     }
 }
 
