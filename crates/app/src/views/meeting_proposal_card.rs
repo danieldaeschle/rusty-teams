@@ -65,7 +65,7 @@ fn card(proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
         .debug_selector(|| MEETING_PROPOSAL_CARD.into())
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::accent_text())
                 .child(tr_with(
                     "meeting_proposal.proposes",
@@ -77,18 +77,18 @@ fn card(proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
         )
         .child(
             div()
-                .text_size(px(14.))
+                .text_size(theme::text_body())
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(draft.subject.clone()),
         )
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .child(when_label(draft.start, draft.end)),
         )
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .child(tr_with(
                     "meeting_proposal.invites",
@@ -97,7 +97,7 @@ fn card(proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
         )
         .children(description_excerpt(&draft.description).map(|excerpt| {
             div()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .whitespace_normal()
                 .child(excerpt)

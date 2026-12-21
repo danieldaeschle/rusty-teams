@@ -441,7 +441,7 @@ impl ReactionPicker {
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .text_size(px(20.))
+            .text_size(theme::text_title())
             .font_family(theme::EMOJI_FONT_FAMILY)
             .cursor_pointer()
             .when(selected, |cell| cell.bg(theme::reaction_on_own()))
@@ -462,7 +462,7 @@ impl ReactionPicker {
                     None => cell.child(
                         div()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .child(emoji.name.to_owned()),
                     ),
                 }
@@ -493,7 +493,7 @@ impl ReactionPicker {
                     .flex_none()
                     .items_end()
                     .pb(px(4.))
-                    .text_size(px(11.))
+                    .text_size(theme::text_caption())
                     .text_color(theme::text_muted())
                     .child(tr(label)),
                 GridRow::Cells(cells) => {
@@ -581,7 +581,7 @@ impl ReactionPicker {
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .text_size(px(16.))
+            .text_size(theme::text_heading())
             .font_family(theme::EMOJI_FONT_FAMILY)
             .cursor_pointer()
             .when(active, |tab| tab.bg(theme::popup_hover()))
@@ -633,7 +633,7 @@ impl ReactionPicker {
             .h(px(HEADER_HEIGHT))
             .flex_none()
             .gap(px(12.))
-            .text_size(px(11.))
+            .text_size(theme::text_caption())
             .text_color(theme::text_muted());
         if self.query.is_empty() && !self.custom(cx).is_empty() {
             Some(

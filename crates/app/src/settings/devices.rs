@@ -463,7 +463,7 @@ impl DevicesView {
             .child(
                 div()
                     .px(px(super::rows::ROW_INSET))
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .child(self.preview_status()),
             )
@@ -526,7 +526,7 @@ impl DevicesView {
 
 fn device_label(text: String) -> Div {
     div()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::text_muted())
         .child(text)
 }

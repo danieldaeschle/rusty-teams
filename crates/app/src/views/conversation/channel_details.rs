@@ -440,7 +440,7 @@ impl ConversationView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text())
                             .child(emoji_text(item.title.clone())),
                     )
@@ -448,7 +448,7 @@ impl ConversationView {
                         column.child(
                             div()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .child(item.byline.clone()),
                         )
@@ -511,7 +511,7 @@ impl ConversationView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text())
                             .child(person.name.clone()),
                     )
@@ -519,7 +519,7 @@ impl ConversationView {
                         column.child(
                             div()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .child(subline),
                         )
@@ -565,7 +565,7 @@ impl ConversationView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text())
                             .child(row.name.clone()),
                     )
@@ -573,7 +573,7 @@ impl ConversationView {
                         column.child(
                             div()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .child(row.byline.clone()),
                         )
@@ -597,7 +597,7 @@ fn shown_people_count(total: usize, expanded: bool) -> usize {
 fn section_title(text: String) -> Div {
     div()
         .py(px(8.))
-        .text_size(px(14.))
+        .text_size(theme::text_body())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text())
         .child(text)

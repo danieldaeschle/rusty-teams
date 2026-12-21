@@ -325,7 +325,7 @@ impl Composer {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(13.5))
+                                    .text_size(theme::text_label())
                                     .text_color(theme::text())
                                     .child(name),
                             )
@@ -333,7 +333,7 @@ impl Composer {
                                 column.child(
                                     div()
                                         .truncate()
-                                        .text_size(px(12.))
+                                        .text_size(theme::text_small())
                                         .text_color(theme::text_muted())
                                         .child(subtitle),
                                 )

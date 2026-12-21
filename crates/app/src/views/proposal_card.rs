@@ -117,7 +117,7 @@ fn free_writing_offer(
             .items_center()
             .rounded(px(BUTTON_RADIUS))
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .bg(theme::surface_raised())
             .text_color(theme::text())
             .hover(|chip| chip.opacity(0.85))
@@ -142,7 +142,7 @@ fn free_writing_offer(
             )
         };
         div()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
             .child(text)
     });
@@ -154,7 +154,7 @@ fn free_writing_offer(
             .gap(px(6.))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_soft())
                     .child(tr("proposal.send_and_allow")),
             )
@@ -180,7 +180,7 @@ fn slim_bar(selector: &'static str, text: String) -> Div {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .child(text),
         )
@@ -225,7 +225,7 @@ pub fn revision_bar(agent: &str, original: &str, feedback: &str, dismiss: CardAc
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(tr_with(
                             "proposal.revision_waiting",
@@ -239,7 +239,7 @@ pub fn revision_bar(agent: &str, original: &str, feedback: &str, dismiss: CardAc
                 .w_full()
                 .max_h(px(REVISION_ORIGINAL_MAX_HEIGHT))
                 .overflow_hidden()
-                .text_size(px(14.))
+                .text_size(theme::text_body())
                 .text_color(theme::text())
                 .opacity(0.6)
                 .child(original),
@@ -433,7 +433,7 @@ pub(super) fn card_button(
         .items_center()
         .rounded(px(BUTTON_RADIUS))
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .bg(background)
         .text_color(color)
@@ -494,7 +494,7 @@ pub fn render(
                 .min_w_0()
                 .items_baseline()
                 .overflow_hidden()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .child(
                     div()
                         .truncate()
@@ -527,14 +527,14 @@ pub fn render(
             .pl(px(8.))
             .border_l(px(QUOTE_BAR_WIDTH))
             .border_color(theme::border_strong())
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
             .child(emoji_text(quote))
     });
     let subject = entry.proposal.subject.clone().map(|subject| {
         div()
             .w_full()
-            .text_size(px(16.))
+            .text_size(theme::text_heading())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_strong())
             .when(stale, |subject| subject.opacity(0.6))
@@ -546,7 +546,7 @@ pub fn render(
         .w_full()
         .max_h(px(BODY_LINE_HEIGHT * BODY_MAX_LINES))
         .overflow_y_scroll()
-        .text_size(px(14.))
+        .text_size(theme::text_body())
         .line_height(px(BODY_LINE_HEIGHT))
         .when(stale, |body| body.opacity(0.6))
         .child(render_blocks(&entry.body, "proposal-body", false, cx))
@@ -622,7 +622,7 @@ pub fn render(
                 .id("proposal-open-session")
                 .when(!chips_shown, |link| link.ml_auto())
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::accent_text())
                 .child(tr("agents.run.open_session"))
                 .on_click(move |_, window, cx| open_session(&session_id, window, cx))
