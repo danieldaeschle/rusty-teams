@@ -47,6 +47,9 @@ constexpr uint32_t kEncoderBlock = 16;
 // Inputs after which the output timing of an async MFT is logged.
 constexpr uint32_t kOutputTimingInputs = 60;
 
+constexpr uint32_t kTimestampSummaryOutputs = 300;
+constexpr uint32_t kTimestampProblemLines = 10;
+
 uint32_t EvenSize(int size) {
   return size > 0 ? static_cast<uint32_t>(size) & ~1u : 0;
 }
@@ -281,6 +284,8 @@ int32_t MFH264EncoderImpl::InitEncode(const VideoCodec* inst,
   max_fps_ = std::max<uint32_t>(inst->maxFramerate, 1);
   target_bps_ = std::max<uint32_t>(inst->startBitrate * 1000, 150000);
   frame_index_ = 0;
+  last_sample_time_ = -1;
+  last_rtp_timestamp_.reset();
   sending_ = true;
   key_frame_request_ = true;
   async_need_input_ = 0;
@@ -302,6 +307,7 @@ int32_t MFH264EncoderImpl::RegisterEncodeCompleteCallback(
 }
 
 int32_t MFH264EncoderImpl::Release() {
+  LogTimestampSummary();
   if (mft_) {
     mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
     mft_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
@@ -337,7 +343,24 @@ void MFH264EncoderImpl::EmitEncodedBuffer(const uint8_t* data,
   auto matched = pending_meta_.find(sample_time);
   if (matched != pending_meta_.end()) {
     meta = matched->second;
+    if (last_rtp_timestamp_ &&
+        static_cast<int32_t>(meta.rtp_timestamp - *last_rtp_timestamp_) <= 0) {
+      ++rtp_timestamps_backwards_;
+      NoteTimestampProblem(rtp_problem_lines_,
+                           "RTP timestamp not after the previous output",
+                           static_cast<int32_t>(meta.rtp_timestamp -
+                                                *last_rtp_timestamp_));
+    }
+    last_rtp_timestamp_ = meta.rtp_timestamp;
+  } else {
+    ++outputs_without_input_;
+    NoteTimestampProblem(
+        output_problem_lines_,
+        "output without a matching input, sent with RTP timestamp 0, sample "
+        "time",
+        sample_time);
   }
+  NoteOutputTimestamps();
   // Drop this sample and any older unmatched input. A dropped MFT frame must
   // not shift the RTP timestamp of every later frame.
   if (sample_time >= 0) {
@@ -556,6 +579,43 @@ bool MFH264EncoderImpl::DrainAsyncReadyOutputs() {
   return true;
 }
 
+void MFH264EncoderImpl::NoteTimestampProblem(uint32_t& lines,
+                                             const char* what,
+                                             int64_t detail) {
+  if (lines >= kTimestampProblemLines) {
+    return;
+  }
+  ++lines;
+  RTC_LOG(LS_WARNING) << "MFH264: " << what << " " << detail << " (frame "
+                      << frame_index_ << ", " << max_fps_ << " fps, "
+                      << pending_meta_.size() << " inputs pending)";
+}
+
+void MFH264EncoderImpl::NoteOutputTimestamps() {
+  if (++timestamp_outputs_ >= kTimestampSummaryOutputs) {
+    LogTimestampSummary();
+  }
+}
+
+void MFH264EncoderImpl::LogTimestampSummary() {
+  if (outputs_without_input_ || rtp_timestamps_backwards_ ||
+      sample_times_backwards_ || frame_rate_changes_) {
+    RTC_LOG(LS_WARNING) << "MFH264: " << width_ << "x" << height_ << " last "
+                        << timestamp_outputs_ << " outputs: "
+                        << outputs_without_input_ << " without input, "
+                        << rtp_timestamps_backwards_
+                        << " RTP timestamps backwards, "
+                        << sample_times_backwards_
+                        << " sample times backwards, " << frame_rate_changes_
+                        << " frame rate changes";
+  }
+  timestamp_outputs_ = 0;
+  outputs_without_input_ = 0;
+  rtp_timestamps_backwards_ = 0;
+  sample_times_backwards_ = 0;
+  frame_rate_changes_ = 0;
+}
+
 // The reported encode time of an async MFT runs until its output is fetched,
 // and outputs are fetched only during Encode. An output that is ready before
 // the next input waited for that fetch for part of its time. This runs right
@@ -651,6 +711,13 @@ int32_t MFH264EncoderImpl::Encode(
 
   const LONGLONG duration_100ns = 10000000LL / std::max<uint32_t>(max_fps_, 1);
   const LONGLONG sample_time = frame_index_ * duration_100ns;
+  if (sample_time <= last_sample_time_) {
+    ++sample_times_backwards_;
+    NoteTimestampProblem(sample_time_problem_lines_,
+                         "input sample time went back by",
+                         last_sample_time_ - sample_time);
+  }
+  last_sample_time_ = sample_time;
   in_sample->SetSampleTime(sample_time);
   in_sample->SetSampleDuration(duration_100ns);
   ++frame_index_;
@@ -719,7 +786,11 @@ void MFH264EncoderImpl::SetRates(const RateControlParameters& parameters) {
     key_frame_request_ = true;
   }
   if (parameters.framerate_fps >= 1.0) {
-    max_fps_ = static_cast<uint32_t>(parameters.framerate_fps);
+    const uint32_t fps = static_cast<uint32_t>(parameters.framerate_fps);
+    if (fps != max_fps_) {
+      ++frame_rate_changes_;
+    }
+    max_fps_ = fps;
   }
   if (new_bps != target_bps_) {
     target_bps_ = new_bps;

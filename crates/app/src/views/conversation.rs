@@ -1301,7 +1301,8 @@ impl ConversationView {
                 &face.name,
                 AVATAR_SIZE,
             ),
-            _ => member_stack(&app.directory, &faces, faces.len(), true).into_any_element(),
+            _ => member_stack(&app.directory, &self.app, &faces, faces.len(), true)
+                .into_any_element(),
         };
         Some(
             h_flex()
@@ -2011,8 +2012,7 @@ impl Render for ConversationView {
                         {
                             env.request_author_presence(message, cx);
                         }
-                        let state = env.app.read(cx);
-                        render_message_row(message, index, actions, &state.directory, cx)
+                        render_message_row(message, index, actions, &env.app, cx)
                     }
                     Some(Row::Post(post)) => {
                         let actions = env.post_actions(post, window, cx);
@@ -3320,6 +3320,186 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn editing_a_channel_post_keeps_its_mentions(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let mut post = store
+            .messages_by_id(channel, &["t1".into()])
+            .unwrap()
+            .remove("t1")
+            .unwrap();
+        post.message_id = "my-channel-post".into();
+        post.sender_id = Some(crate::demo::DEMO_USER_ID.into());
+        post.reply_to_id = None;
+        post.subject = Some("Release plan".into());
+        post.body_html = r#"<p>Ask <at id="0">Ada</at> in <at id="1">General</at></p>"#.into();
+        post.mentions_json = r#"[
+            {"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
+            {"user_id":null,"name":"General","id":1,"target_id":"19:channel","group":true,"group_kind":"channel"}
+        ]"#
+        .into();
+        store.upsert_messages(&[post]).unwrap();
+
+        let submitted = std::rc::Rc::new(std::cell::Cell::new(None));
+        let _subscription = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(app, window, cx))
+                })
+                .unwrap();
+            let composer = view.read(cx).composer.clone();
+            let saved = submitted.clone();
+            let subscription = cx.subscribe(&composer, move |_, event, _| {
+                if let super::ComposerEvent::Submit(outgoing) = event {
+                    assert_eq!(
+                        outgoing.edit.as_ref().unwrap().message_id,
+                        "my-channel-post"
+                    );
+                    saved.set(Some(outgoing.clone()));
+                }
+            });
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.begin_edit("my-channel-post", window, cx)
+                });
+                window.render_frame(cx);
+                composer.update(cx, |composer, cx| composer.submit_current(window, cx));
+            })
+            .unwrap();
+            subscription
+        });
+        let outgoing = submitted.take().expect("channel post edit submitted");
+        assert_eq!(outgoing.subject.as_deref(), Some("Release plan"));
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"Ask <at id="0">Ada</at> in <at id="1">General</at>"#
+        );
+        assert_eq!(placed.len(), 2);
+        assert_eq!(
+            placed[0].target,
+            graph::MentionTarget::User {
+                user_id: "U1".into()
+            }
+        );
+        assert_eq!(
+            placed[1].target,
+            graph::MentionTarget::Channel {
+                channel_id: "19:channel".into()
+            }
+        );
+    }
+
+    #[gpui_kit::test]
+    fn editing_a_channel_meeting_post_keeps_its_mentions(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let mut post = store
+            .messages_by_id(channel, &["meet-1".into()])
+            .unwrap()
+            .remove("meet-1")
+            .unwrap();
+        post.sender_id = Some(crate::demo::DEMO_USER_ID.into());
+        post.reply_to_id = None;
+        post.subject = Some("Standup notes".into());
+        post.body_html = r#"<p>Ask <at id="0">Ada</at> in <at id="1">General</at></p>"#.into();
+        post.mentions_json = r#"[
+            {"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
+            {"user_id":null,"name":"General","id":1,"target_id":"19:channel","group":true,"group_kind":"channel"}
+        ]"#
+        .into();
+        store.upsert_messages(&[post]).unwrap();
+        let saved_store = store.clone();
+
+        let submitted = std::rc::Rc::new(std::cell::Cell::new(None));
+        let _subscription = cx.update(|cx| {
+            let chat = CallChat {
+                selection: Selection::Channel(channel.into()),
+                thread_root: Some("meet-1".into()),
+            };
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.selection = Some(chat.selection.clone());
+                state
+            });
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::for_call(app, &chat, window, cx))
+                })
+                .unwrap();
+            let composer = view.read(cx).composer.clone();
+            let saved = submitted.clone();
+            let subscription = cx.subscribe(&composer, move |_, event, _| {
+                if let super::ComposerEvent::Submit(outgoing) = event {
+                    assert_eq!(outgoing.edit.as_ref().unwrap().message_id, "meet-1");
+                    saved.set(Some(outgoing.clone()));
+                }
+            });
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| view.begin_edit("meet-1", window, cx));
+                window.render_frame(cx);
+                composer.update(cx, |composer, cx| composer.submit_current(window, cx));
+            })
+            .unwrap();
+            subscription
+        });
+        let outgoing = submitted
+            .take()
+            .expect("channel meeting post edit submitted");
+        assert!(!outgoing.edit.as_ref().unwrap().post);
+        assert!(outgoing.subject.is_none());
+        assert_eq!(
+            saved_store
+                .messages_by_id(channel, &["meet-1".into()])
+                .unwrap()
+                .remove("meet-1")
+                .unwrap()
+                .subject
+                .as_deref(),
+            Some("Standup notes")
+        );
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"Ask <at id="0">Ada</at> in <at id="1">General</at>"#
+        );
+        assert_eq!(placed.len(), 2);
+        assert_eq!(
+            placed[0].target,
+            graph::MentionTarget::User {
+                user_id: "U1".into()
+            }
+        );
+        assert_eq!(
+            placed[1].target,
+            graph::MentionTarget::Channel {
+                channel_id: "19:channel".into()
+            }
+        );
+    }
+
+    #[gpui_kit::test]
     fn channel_meeting_drafts_are_private_to_the_post_and_drop_foreign_quotes(
         cx: &mut TestAppContext,
     ) {
@@ -3535,5 +3715,284 @@ mod tests {
             let rows = view.read(cx).rows.borrow();
             assert_eq!(rows.first().unwrap().key(), first_key_newest);
         });
+    }
+
+    #[gpui_kit::test]
+    fn personal_account_downloads_ams_file_instead_of_failing_not_connected(
+        cx: &mut TestAppContext,
+    ) {
+        use std::time::Duration;
+
+        use session::{
+            App as SessionApp, BoxFuture, Diagnosis, OpenedTab, Session, SessionConfig, TabChannel,
+            Transport,
+        };
+
+        use crate::downloads::DownloadKey;
+        use crate::i18n::tr;
+        use crate::runtime;
+
+        struct PersonalFileTab {
+            base64_payload: &'static str,
+        }
+
+        impl Transport for PersonalFileTab {
+            fn check(&self) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn open(
+                &self,
+                app: SessionApp,
+                events: bool,
+            ) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
+                assert_eq!(app, SessionApp::Personal);
+                let mut tab = TabChannel::new(events);
+                let encoded = self.base64_payload;
+                Box::pin(async move {
+                    tokio::spawn(async move {
+                        while let Some(call) = tab.commands.recv().await {
+                            let expression = call.params["expression"].as_str().unwrap_or_default();
+                            let value = if expression.contains("missing-object") {
+                                serde_json::json!({
+                                    "status": 404,
+                                    "body": "not found",
+                                })
+                            } else {
+                                serde_json::json!({
+                                    "status": 200,
+                                    "body": {
+                                        "base64": encoded,
+                                        "contentType": "application/pdf",
+                                    }
+                                })
+                            };
+                            call.respond(Ok(serde_json::json!({ "result": { "value": value } })));
+                        }
+                    });
+                    Ok(Some((tab.control, tab.events)))
+                })
+            }
+
+            fn wake(&self, _: SessionApp) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+                Box::pin(async { Ok(Diagnosis::default()) })
+            }
+        }
+
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let session = runtime::spawn(async {
+            Session::with_transport(
+                Arc::new(PersonalFileTab {
+                    // "personal-attachment-bytes"
+                    base64_payload: "cGVyc29uYWwtYXR0YWNobWVudC1ieXRlcw==",
+                }),
+                SessionConfig::for_personal(),
+            )
+            .await
+            .unwrap()
+        })
+        .blocking_recv()
+        .unwrap();
+
+        let (view, app) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.personal_session = Some(session);
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (view, app)
+        });
+
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("report.pdf");
+        let ams_url = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc/views/original";
+        let key = DownloadKey::new("19:personal@thread.v2", "m1", ams_url);
+        let card = FileCard {
+            name: "report.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: Some("application/pdf".into()),
+            size: None,
+            open_url: ams_url.into(),
+        };
+
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    key.clone(),
+                    card,
+                    DownloadSource::Share,
+                    target.clone(),
+                    false,
+                    cx,
+                );
+            });
+        });
+
+        let wait_settled = |cx: &mut TestAppContext, key: &DownloadKey| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while std::time::Instant::now() < deadline {
+                cx.run_until_parked();
+                let state = cx.update(|cx| app.read(cx).downloads.state(key).cloned());
+                if !matches!(state, Some(crate::downloads::DownloadState::Saving(_))) {
+                    return state;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            cx.update(|cx| app.read(cx).downloads.state(key).cloned())
+        };
+
+        assert_eq!(
+            wait_settled(cx, &key),
+            Some(crate::downloads::DownloadState::Saved(target.clone()))
+        );
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"personal-attachment-bytes"
+        );
+
+        // Non-AMS links on personal accounts report an unsupported-link reason, not "not connected".
+        let unsupported_url = "https://1drv.ms/b/s!example";
+        let unsupported_key = DownloadKey::new("19:personal@thread.v2", "m2", unsupported_url);
+        let unsupported_target = directory.path().join("other.pdf");
+        let unsupported_card = FileCard {
+            name: "other.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: None,
+            size: None,
+            open_url: unsupported_url.into(),
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    unsupported_key.clone(),
+                    unsupported_card,
+                    DownloadSource::Share,
+                    unsupported_target.clone(),
+                    false,
+                    cx,
+                );
+            });
+        });
+        match wait_settled(cx, &unsupported_key) {
+            Some(crate::downloads::DownloadState::Failed(reason)) => {
+                assert_ne!(reason, tr("conversation.notice.not_connected"));
+                assert_eq!(reason, tr("notice.personal_link_download_unavailable"));
+            }
+            other => panic!("expected Failed for non-AMS personal link, got {other:?}"),
+        }
+        assert!(!unsupported_target.exists());
+
+        // File library downloads fail cleanly without creating a target file on personal accounts.
+        let library_key = DownloadKey::new("19:personal@thread.v2", "m2-lib", ams_url);
+        let library_target = directory.path().join("library.pdf");
+        let library_card = FileCard {
+            name: "library.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: Some("application/pdf".into()),
+            size: None,
+            open_url: ams_url.into(),
+        };
+        let library_file = teams_core::LibraryFile {
+            drive_id: "drive-1".into(),
+            item_id: "item-1".into(),
+            name: "library.pdf".into(),
+            size: 12,
+            cached_url: None,
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    library_key.clone(),
+                    library_card,
+                    DownloadSource::Library(library_file),
+                    library_target.clone(),
+                    false,
+                    cx,
+                );
+            });
+        });
+        match wait_settled(cx, &library_key) {
+            Some(crate::downloads::DownloadState::Failed(reason)) => {
+                assert_eq!(reason, tr("notice.personal_library_download_unavailable"));
+            }
+            other => panic!("expected Failed for personal library download, got {other:?}"),
+        }
+        assert!(!library_target.exists());
+
+        // A 404 AMS response fails and cleans up its temporary .part file.
+        let missing_url = "https://eu-api.asm.skype.com/v1/objects/missing-object/views/original";
+        let missing_key = DownloadKey::new("19:personal@thread.v2", "m2-404", missing_url);
+        let missing_target = directory.path().join("missing.pdf");
+        let missing_card = FileCard {
+            name: "missing.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: Some("application/pdf".into()),
+            size: None,
+            open_url: missing_url.into(),
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    missing_key.clone(),
+                    missing_card,
+                    DownloadSource::Share,
+                    missing_target.clone(),
+                    false,
+                    cx,
+                );
+            });
+        });
+        assert!(matches!(
+            wait_settled(cx, &missing_key),
+            Some(crate::downloads::DownloadState::Failed(_))
+        ));
+        assert!(!missing_target.exists());
+        assert!(
+            std::fs::read_dir(directory.path())
+                .unwrap()
+                .filter_map(Result::ok)
+                .all(|entry| !entry.file_name().to_string_lossy().ends_with(".part")),
+            "failed personal download must not leave a .part file behind"
+        );
+
+        // When neither work engine nor personal session is connected, "not connected" stays.
+        cx.update(|cx| app.update(cx, |state, _| state.personal_session = None));
+        let disconnected_key = DownloadKey::new("19:personal@thread.v2", "m3", ams_url);
+        let disconnected_card = FileCard {
+            name: "offline.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: None,
+            size: None,
+            open_url: ams_url.into(),
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    disconnected_key.clone(),
+                    disconnected_card,
+                    DownloadSource::Share,
+                    directory.path().join("offline.pdf"),
+                    false,
+                    cx,
+                );
+            });
+        });
+        assert_eq!(
+            cx.update(|cx| app.read(cx).downloads.state(&disconnected_key).cloned()),
+            Some(crate::downloads::DownloadState::Failed(tr(
+                "conversation.notice.not_connected"
+            )))
+        );
     }
 }

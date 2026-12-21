@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -41,7 +42,7 @@ use super::stack::{
     ToastModel, ToastStack,
 };
 use super::taskbar::taskbar_badge_count;
-use super::text::describe;
+use super::text::{DrawnPreview, ToastText, describe};
 use super::tick_report::TickReport;
 use super::toast::{PillView, ToastView};
 use super::urgent_repeat::UrgentRepeats;
@@ -194,7 +195,7 @@ pub struct NotificationCenter {
     _proposal_observation: Option<Subscription>,
     tick_report: TickReport,
     /// Wakes this center's tick loop and no other: every app has its own.
-    waker: Waker,
+    waker: Arc<Waker>,
 }
 
 impl NotificationCenter {
@@ -209,7 +210,6 @@ impl NotificationCenter {
         let app_icon = active_appearance::current(cx).app_icon;
         let initial_presence = tray_presence_from(&app.read(cx), false);
         let (waker, mut wakes) = wake::channel();
-        single_instance::wake_on_command(waker.clone());
         let tray = if app.read(cx).mode.demo || !settings.show_in_tray {
             None
         } else {
@@ -314,8 +314,9 @@ impl NotificationCenter {
             _appearance_observation: appearance_observation,
             _locale_observation: locale_observation,
             _agent_subscription: agent_subscription,
-            waker,
+            waker: Arc::new(waker),
         };
+        single_instance::wake_on_command(&center.waker);
         cx.spawn(async move |this, cx| {
             let mut delay = TICK;
             loop {
@@ -407,6 +408,28 @@ impl NotificationCenter {
 
     pub fn directory<'a>(&self, cx: &'a App) -> &'a Directory {
         &self.app.read(cx).directory
+    }
+
+    /// The preview with the org emoji pictures of the toast's own org. Only a decoded picture
+    /// replaces its name; while a toast is up each tick draws it again, so it appears once ready.
+    pub fn drawn_preview(
+        &self,
+        toast: &ToastModel,
+        text: &ToastText,
+        cx: &mut App,
+    ) -> DrawnPreview {
+        text.drawn_preview(|url| {
+            let org = toast.source.as_ref().unwrap_or(&self.app);
+            let directory = &org.read(cx).directory;
+            let image = directory.image(url).or_else(|| {
+                let arrival_url = chatsvc::org_emoji_arrival_url(url)?;
+                directory.image(&arrival_url)
+            })?;
+            let path = image.path.clone();
+            cx.fetch_asset::<ImgResourceLoader>(&Resource::Path(path.clone().into()))?
+                .ok()?;
+            Some(path)
+        })
     }
 
     pub fn reply_text(&self, id: u64) -> Option<String> {
@@ -613,6 +636,14 @@ impl NotificationCenter {
         }
     }
 
+    /// `false` while the Linux desktop shows the notifications, which takes text only.
+    fn draws_own_cards(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return self.desktop.is_none();
+        #[cfg(not(target_os = "linux"))]
+        true
+    }
+
     fn on_selection(&mut self, cx: &mut Context<Self>) {
         let selected = self
             .app
@@ -711,9 +742,9 @@ impl NotificationCenter {
         incoming.chat.desktop = source
             .read(cx)
             .chat_desktop_notifications(&incoming.conversation_id);
-        let bubble_text = match &incoming.preview {
-            Preview::Text(text) => text.replace('\n', " "),
-            Preview::Image => tr("notify.sent_picture"),
+        let bubble_text = match incoming.preview.text() {
+            Some(text) => text.replace('\n', " "),
+            None => tr("notify.sent_picture"),
         };
         source.update(cx, |state, cx| {
             state.note_call_chat_message(
@@ -776,6 +807,12 @@ impl NotificationCenter {
         }
         if let Some(user_id) = incoming.sender_id.clone() {
             source.update(cx, |state, cx| state.request_avatars(vec![user_id], cx));
+        }
+        if shows_preview(&self.settings) && self.draws_own_cards() {
+            let pictures = incoming.preview.arrival_pictures();
+            if !pictures.is_empty() {
+                source.update(cx, |state, cx| state.prefetch_images_quietly(pictures, cx));
+            }
         }
         self.sync_windows(cx);
     }
@@ -1176,7 +1213,8 @@ impl NotificationCenter {
                 let lines = match &toast.agent {
                     Some(agent) => wrapped_lines(&agent.body, layout::AGENT_BODY_WIDTH, cx),
                     None => {
-                        preview_lines(&describe(toast, shows_preview(&self.settings)).preview, cx)
+                        let text = describe(toast, shows_preview(&self.settings));
+                        preview_lines(&self.drawn_preview(toast, &text, cx).text, cx)
                     }
                 };
                 layout::toast_height(toast, lines)
@@ -2163,7 +2201,7 @@ impl NotificationCenter {
             self.last_tray_presence = None;
         } else if self.tray.is_none() && !self.demo_mode {
             let presence = tray_presence_from(self.app.read(cx), !self.unread_mentions.is_empty());
-            self.tray = Tray::new(presence, self.app_icon.png(), self.waker.clone());
+            self.tray = Tray::new(presence, self.app_icon.png(), (*self.waker).clone());
             self.last_tray_presence = None;
         }
     }
@@ -2853,6 +2891,7 @@ pub fn unread_conversation_ids(sidebar: &Sidebar) -> HashSet<&str> {
 }
 
 fn demo_incoming() -> Vec<Incoming> {
+    const PARTY: &str = r#"<img itemtype="http://schema.skype.com/CustomEmoji" itemid="team-party;demo-party" alt="team-party">"#;
     let item = |conversation: &str,
                 kind: ChatKind,
                 title: &str,
@@ -2865,7 +2904,7 @@ fn demo_incoming() -> Vec<Incoming> {
         chat_title: title.to_owned(),
         sender_id: None,
         sender_name: sender.to_owned(),
-        preview: Preview::Text(text.to_owned()),
+        preview: teams_core::preview_with_emoji(text).map_or(Preview::Image, Preview::EmojiText),
         mentions_me: mention,
         muted: false,
         signals: Default::default(),
@@ -2879,7 +2918,7 @@ fn demo_incoming() -> Vec<Incoming> {
             ChatKind::Direct,
             "Tobias Klein",
             "Tobias Klein",
-            "Sounds good, I will look at it tomorrow.",
+            &format!("Sounds good {PARTY} I will look at it tomorrow."),
             false,
         ),
         item(
@@ -2898,7 +2937,7 @@ fn demo_incoming() -> Vec<Incoming> {
             },
             "Releases",
             "Mara Lindqvist",
-            "@Jonas can you approve the merge? The pipeline is waiting.",
+            &format!("@Jonas can you approve the merge? The pipeline is waiting {PARTY}"),
             true,
         ),
         item(

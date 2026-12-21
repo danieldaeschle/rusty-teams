@@ -96,6 +96,12 @@
 //!
 //! These are cleared at the start of a frame, and re-populated during painting.
 //!
+//! ### Cached views
+//!
+//! A view reused from the last frame skips prepaint and paint, so it builds no
+//! nodes. [`A11y::reuse_nodes`] copies the nodes it built last frame instead,
+//! with their mappings and focus, so view caching stays on while a tree is built.
+//!
 //! [`NodeId`]: accesskit::NodeId
 
 use crate::*;
@@ -107,6 +113,8 @@ use accesskit::{Action, NodeId, TreeUpdate};
 use collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
+use std::mem;
+use std::ops::Range;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -155,6 +163,10 @@ pub(crate) struct A11y {
     /// The focus id we most recently reported as having no accessibility node,
     /// used to log at most once per focus change rather than every frame.
     last_focus_without_node: Option<FocusId>,
+    /// What the last frame built, for views reused from it.
+    previous: PreviousFrame,
+    /// Whether the last frame built a tree; a view cached without one has no nodes to copy.
+    built_last_frame: bool,
     /// Retains the last tree update (and, in debug builds, per-node provenance)
     /// so it can be dumped via [`crate::Window::debug_a11y_tree_json`].
     debug: debug::A11yDebug,
@@ -179,6 +191,8 @@ impl A11y {
             action_listeners: FxHashMap::default(),
             window_title,
             last_focus_without_node: None,
+            previous: PreviousFrame::default(),
+            built_last_frame: false,
             debug: debug::A11yDebug::default(),
             #[cfg(debug_assertions)]
             view_type_names: FxHashMap::default(),
@@ -221,14 +235,26 @@ impl A11y {
         self.active_this_frame
     }
 
+    /// Acts as if an assistive technology connected; the next frame builds a tree.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn activate_for_test(&self) {
+        self.active_flag.store(true, Ordering::SeqCst);
+    }
+
     pub(crate) fn set_focusable(&mut self, node_id: NodeId, focus_id: FocusId) {
         self.focus_ids.insert(node_id, focus_id);
+    }
+
+    /// Whether a node already took focus this frame.
+    pub(crate) fn focus_claimed(&self) -> bool {
+        self.nodes.focus.is_some()
     }
 
     /// Report `node_id` as the currently-focused node, if it is present in the
     /// tree.
     ///
-    /// Must only be called once per frame.
+    /// Must only be called once per frame for a node in the tree; a node-less
+    /// element may call it after an outer element stood in for its focus.
     pub(crate) fn set_focus(&mut self, node_id: NodeId) {
         // A focused node must have been registered as focusable this frame.
         if !self.focus_ids.contains_key(&node_id) {
@@ -242,13 +268,15 @@ impl A11y {
             }
         }
         if self.nodes.has_node(node_id) {
-            // The focused element is properly exposed; reset the dedup so a
-            // later focus on a node-less element logs again.
-            self.last_focus_without_node = None;
+            // The focused element is properly exposed; reset the dedup so a later focus on
+            // a node-less element logs again, unless this node stands in for that element.
+            if self.focus_ids.get(&node_id) != self.last_focus_without_node.as_ref() {
+                self.last_focus_without_node = None;
+            }
             self.nodes.set_focus(node_id);
-        } else {
+        } else if self.nodes.focus.is_none() {
             // The element registered a focus handle and an id, but never got a
-            // node because it has no role.
+            // node because it has no role, and no outer element stands in for it.
             if let Some(focus_id) = self.focus_ids.get(&node_id).copied() {
                 self.note_focus_without_node(focus_id, "it has an id but no role");
             }
@@ -272,15 +300,122 @@ impl A11y {
     }
 
     /// Clear per-frame state and push the root node to start a new frame.
-    pub(crate) fn begin_frame(&mut self) {
+    /// Returns whether cached views must render again, because the last frame built no tree.
+    pub(crate) fn begin_frame(&mut self) -> bool {
+        self.keep_last_frame_mappings();
+        self.nodes.begin_frame(self.window_title.as_ref());
+        !mem::replace(&mut self.built_last_frame, true)
+    }
+
+    /// Notes a frame drawn without a tree, so the next tree renders every view again.
+    pub(crate) fn skip_frame(&mut self) {
+        if mem::replace(&mut self.built_last_frame, false) {
+            // Action listeners can hold entities alive; nothing will reuse them now.
+            self.previous = PreviousFrame::default();
+        }
+    }
+
+    fn keep_last_frame_mappings(&mut self) {
+        let previous = &mut self.previous;
+        mem::swap(&mut previous.focus_ids, &mut self.focus_ids);
+        mem::swap(&mut previous.node_bounds, &mut self.node_bounds);
+        mem::swap(&mut previous.action_listeners, &mut self.action_listeners);
+        #[cfg(debug_assertions)]
+        mem::swap(&mut previous.node_info, &mut self.nodes.node_info);
         self.focus_ids.clear();
         self.node_bounds.clear();
         self.action_listeners.clear();
-        self.nodes.begin_frame(self.window_title.as_ref());
+    }
+
+    fn keep_last_frame_nodes(&mut self) {
+        self.previous.nodes.clone_from(&self.nodes.all_nodes);
+        self.previous.focus = self.nodes.focus;
+        self.previous.active_descendant = self.nodes.active_descendant;
+    }
+
+    /// Number of nodes built so far this frame; a view's nodes are a range of them.
+    pub(crate) fn node_count(&self) -> usize {
+        self.nodes.all_nodes.len()
+    }
+
+    /// Copies the nodes a reused view built last frame (`range`), with their mappings and focus.
+    pub(crate) fn reuse_nodes(&mut self, range: Range<usize>, focused: Option<FocusId>) {
+        let previous = &mut self.previous;
+        let Some(reused) = previous.nodes.get(range.clone()) else {
+            log::warn!("a11y: reused view's nodes {range:?} are not in the last frame");
+            return;
+        };
+        let reused_focus = previous.focus.filter(|focus| contains_node(reused, *focus));
+        let reused_active_descendant = previous
+            .active_descendant
+            .filter(|node| contains_node(reused, *node));
+        let nested = nested_node_ids(reused);
+        for (id, node) in reused {
+            let top_level = !nested.contains(id);
+            if self.nodes.push_reused(*id, node.clone(), top_level) {
+                move_entry(&mut previous.focus_ids, &mut self.focus_ids, *id);
+                move_entry(&mut previous.node_bounds, &mut self.node_bounds, *id);
+                move_entry(
+                    &mut previous.action_listeners,
+                    &mut self.action_listeners,
+                    *id,
+                );
+                #[cfg(debug_assertions)]
+                move_entry(&mut previous.node_info, &mut self.nodes.node_info, *id);
+            }
+        }
+        self.restore_focus(reused_focus, reused_active_descendant, focused);
+    }
+
+    /// Puts back last frame's focus in a reused view, if the same focus handle still has focus.
+    fn restore_focus(
+        &mut self,
+        focus: Option<NodeId>,
+        active_descendant: Option<NodeId>,
+        focused: Option<FocusId>,
+    ) {
+        if let Some(focus) = focus
+            && focused.is_some()
+            && self.focus_ids.get(&focus) == focused.as_ref()
+            && !self.focus_claimed()
+        {
+            self.set_focus(focus);
+        }
+        if let Some(active_descendant) = active_descendant
+            && self.nodes.focus == self.previous.focus
+        {
+            self.nodes.set_active_descendant(active_descendant);
+        }
+    }
+
+    /// Drops the nodes built since `index`, when a prepaint pass is rolled back to run again.
+    pub(crate) fn truncate_nodes(&mut self, index: usize) {
+        if index >= self.nodes.all_nodes.len() {
+            return;
+        }
+        let dropped: FxHashSet<NodeId> = self
+            .nodes
+            .all_nodes
+            .drain(index..)
+            .map(|(id, _)| id)
+            .collect();
+        self.nodes.forget(&dropped);
+        let previous = &mut self.previous;
+        for id in &dropped {
+            // A reused view's mappings go back, so the next pass can copy them again.
+            move_entry(&mut self.focus_ids, &mut previous.focus_ids, *id);
+            move_entry(&mut self.node_bounds, &mut previous.node_bounds, *id);
+            move_entry(
+                &mut self.action_listeners,
+                &mut previous.action_listeners,
+                *id,
+            );
+        }
     }
 
     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
     pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
+        self.keep_last_frame_nodes();
         let update = self.nodes.finalize();
         self.debug.capture(
             &update,
@@ -296,6 +431,37 @@ impl A11y {
 
     pub(crate) fn debug_tree_json(&self) -> Option<String> {
         self.debug.to_json()
+    }
+}
+
+/// The last frame's nodes and mappings, kept so a reused view can copy its own.
+#[derive(Default)]
+struct PreviousFrame {
+    nodes: Vec<(NodeId, accesskit::Node)>,
+    focus: Option<NodeId>,
+    active_descendant: Option<NodeId>,
+    focus_ids: FxHashMap<NodeId, FocusId>,
+    node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+    #[cfg(debug_assertions)]
+    node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
+}
+
+fn contains_node(nodes: &[(NodeId, accesskit::Node)], id: NodeId) -> bool {
+    nodes.iter().any(|(node_id, _)| *node_id == id)
+}
+
+/// Ids that another node of `nodes` lists as a child.
+fn nested_node_ids(nodes: &[(NodeId, accesskit::Node)]) -> FxHashSet<NodeId> {
+    nodes
+        .iter()
+        .flat_map(|(_, node)| node.children().iter().copied())
+        .collect()
+}
+
+fn move_entry<V>(from: &mut FxHashMap<NodeId, V>, to: &mut FxHashMap<NodeId, V>, id: NodeId) {
+    if let Some(value) = from.remove(&id) {
+        to.insert(id, value);
     }
 }
 
@@ -454,6 +620,47 @@ impl A11yNodeBuilder {
         }
         self.all_nodes.push((id, node));
         true
+    }
+
+    /// Adds a node copied from the last frame; a top-level one becomes a child of the current node.
+    fn push_reused(&mut self, id: NodeId, node: accesskit::Node, top_level: bool) -> bool {
+        if !self.can_push(id) {
+            return false;
+        }
+        if top_level && let Some(parent) = self.nodes_stack.last_mut() {
+            parent.push_child(id);
+        }
+        self.all_nodes.push((id, node));
+        true
+    }
+
+    /// Forgets nodes already removed from `all_nodes`: their ids, child links and focus.
+    fn forget(&mut self, dropped: &FxHashSet<NodeId>) {
+        for id in dropped {
+            self.seen_ids.remove(id);
+            #[cfg(debug_assertions)]
+            self.node_info.remove(id);
+        }
+        for node in &mut self.nodes_stack {
+            if node.children().iter().any(|child| dropped.contains(child)) {
+                let kept: Vec<NodeId> = node
+                    .children()
+                    .iter()
+                    .copied()
+                    .filter(|child| !dropped.contains(child))
+                    .collect();
+                node.set_children(kept);
+            }
+        }
+        if self.focus.is_some_and(|focus| dropped.contains(&focus)) {
+            self.focus = None;
+        }
+        if self
+            .active_descendant
+            .is_some_and(|node| dropped.contains(&node))
+        {
+            self.active_descendant = None;
+        }
     }
 
     pub(crate) fn current_node_mut(&mut self) -> Option<&mut accesskit::Node> {

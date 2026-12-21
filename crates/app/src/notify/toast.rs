@@ -1,5 +1,7 @@
+use std::ops::Range;
 use std::time::Instant;
 
+use app_ui_kit::render::paint_inline_image;
 use gpui_kit::component::{
     h_flex,
     input::{InputEvent, Textarea, TextareaState},
@@ -18,7 +20,7 @@ use super::platform;
 use super::ring_view::toast_radius;
 use super::rules::ChatKind;
 use super::stack::{ReplyState, ToastModel};
-use super::text::{ToastText, describe, mention_ranges};
+use super::text::{DrawnPreview, PICTURE_ROOM, ToastText, describe, mention_ranges};
 use crate::i18n::{tr, tr_with};
 use crate::sidebar_model::{AvatarSpec, Face};
 use crate::theme;
@@ -161,27 +163,65 @@ fn keep_clicks_in_toast(area: Stateful<Div>) -> Stateful<Div> {
     area.on_click(|_, _, cx| cx.stop_propagation())
 }
 
-fn highlighted_preview(text: &str, mention: bool) -> AnyElement {
-    let mut styled = StyledText::new(text.to_owned());
+/// Top center of a picture's room, `None` when a word wider than the card broke inside it. Measured
+/// after its first character, because GPUI puts an index at a line break on the line before.
+fn room_center(layout: &TextLayout, room: &Range<usize>) -> Option<Point<Pixels>> {
+    let mut characters = PICTURE_ROOM.chars();
+    let first = characters.next()?.len_utf8();
+    let after_first = layout.position_for_index(room.start + first)?;
+    let end = layout.position_for_index(room.end)?;
+    if after_first.y != end.y {
+        return None;
+    }
+    let character_width = (end.x - after_first.x) / characters.count() as f32;
+    let left = after_first.x - character_width;
+    Some(point(left + (end.x - left) / 2., after_first.y))
+}
+
+fn highlighted_preview(preview: DrawnPreview, mention: bool) -> AnyElement {
+    let DrawnPreview { text, images } = preview;
+    let mut styled = StyledText::new(text.clone());
     if mention {
         let style = HighlightStyle {
             color: Some(theme::accent_soft()),
             font_weight: Some(FontWeight::SEMIBOLD),
             ..Default::default()
         };
-        let highlights: Vec<_> = mention_ranges(text)
+        let highlights: Vec<_> = mention_ranges(&text)
             .into_iter()
             .map(|range| (range, style))
             .collect();
         styled = styled.with_highlights(highlights);
     }
+    let layout = styled.layout().clone();
+    let pictures = canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            let shown = layout.text();
+            for (range, path) in images {
+                // The line limit may have cut the text before or inside this emoji.
+                if shown.get(range.clone()) != Some(PICTURE_ROOM) {
+                    continue;
+                }
+                let Some(top_center) = room_center(&layout, &range) else {
+                    continue;
+                };
+                let picture = Resource::Path(path.into());
+                paint_inline_image(&picture, top_center, layout.line_height(), window, cx);
+            }
+        },
+    )
+    .absolute()
+    .inset_0();
     div()
+        .relative()
         .text_size(px(PREVIEW_SIZE))
         .line_height(px(18.))
         .text_color(theme::text())
         .line_clamp(PREVIEW_MAX_LINES)
         .text_ellipsis()
         .child(styled)
+        .child(pictures)
         .into_any_element()
 }
 
@@ -282,7 +322,7 @@ impl ToastView {
             .into_any_element()
     }
 
-    fn body(&self, model: &ToastModel, text: &ToastText, hovered: bool) -> Div {
+    fn body(&self, model: &ToastModel, text: &ToastText, hovered: bool, cx: &mut App) -> Div {
         let subtitle_icon = match &model.kind {
             ChatKind::Group { .. } => Some("group"),
             ChatKind::Channel { .. } => Some("tag"),
@@ -301,7 +341,11 @@ impl ToastView {
                 )
                 .into_any_element()
         } else {
-            highlighted_preview(&text.preview, model.mentions_me)
+            let preview = self
+                .center
+                .clone()
+                .update(cx, |center, cx| center.drawn_preview(model, text, cx));
+            highlighted_preview(preview, model.mentions_me)
         };
         v_flex()
             .flex_1()
@@ -541,7 +585,7 @@ impl Render for ToastView {
                         .gap(px(AVATAR_GAP))
                         .items_start()
                         .child(self.avatar(&model, fill, cx))
-                        .child(self.body(&model, &text, true)),
+                        .child(self.body(&model, &text, true, cx)),
                 )
                 .child(self.reply_field(window, cx)),
             ReplyState::Closed => v_flex()
@@ -552,7 +596,7 @@ impl Render for ToastView {
                         .gap(px(AVATAR_GAP))
                         .items_start()
                         .child(self.avatar(&model, fill, cx))
-                        .child(self.body(&model, &text, hovered)),
+                        .child(self.body(&model, &text, hovered, cx)),
                 )
                 .when(!model.status_change && !model.watched(), |content| {
                     content.child(self.action_row(mention, cx))
