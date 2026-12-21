@@ -353,7 +353,7 @@ fn is_running_app(app: App, url: &str) -> bool {
 }
 
 fn park(shared: &Shared, app: App) {
-    if shared.login_prompted.get() {
+    if window_visible(shared.windows[&app]) {
         return;
     }
     let url = current_url(shared, app);
@@ -513,7 +513,7 @@ fn drain(shared: &Rc<Shared>) {
             UiRequest::ShowLogin { force } => show_login(shared, force),
             UiRequest::LoginSettled => {
                 shared.login_prompted.set(false);
-                hide_login_windows(shared);
+                settle_login_windows(shared);
             }
             UiRequest::OpenDialog { id, spec, events } => {
                 wake_views(shared, None);
@@ -675,10 +675,27 @@ fn prompt_login(shared: &Shared, app: App) {
     }
 }
 
-fn hide_login_windows(shared: &Shared) {
-    for &window in shared.windows.values() {
+fn window_visible(window: HWND) -> bool {
+    unsafe { IsWindowVisible(window) }.as_bool()
+}
+
+/// After the session is online again: drop a pending login-URL show, hide app windows, and
+/// re-arm park so a tab that stayed on Teams while the user signed in can go idle.
+fn settle_login_windows(shared: &Shared) {
+    for (&app, &window) in &shared.windows {
         unsafe {
-            let _ = ShowWindow(window, SW_HIDE);
+            let _ = KillTimer(Some(window), LOGIN_TIMER);
+        }
+        let url = current_url(shared, app);
+        if !is_login_url(&url) {
+            unsafe {
+                let _ = ShowWindow(window, SW_HIDE);
+            }
+        }
+        if is_running_app(app, &url) {
+            unsafe {
+                SetTimer(Some(window), PARK_TIMER, PARK_DELAY_MS, None);
+            }
         }
     }
 }
@@ -733,7 +750,11 @@ fn maybe_sleep(shared: &Rc<Shared>) {
             .iter()
             .zip(&urls)
             .all(|(app, url)| app.is_park_url(url)),
-        login_pending: shared.login_prompted.get() || urls.iter().any(|url| is_login_url(url)),
+        login_pending: shared
+            .windows
+            .values()
+            .any(|&window| window_visible(window))
+            || urls.iter().any(|url| is_login_url(url)),
         held: apps.iter().any(|&app| shared.park_gate.borrow().held(app)),
         in_flight: apps
             .iter()
@@ -872,12 +893,21 @@ extern "system" fn window_procedure(
                 let _ = KillTimer(Some(window), PARK_TIMER);
             }
             if let Some(app) = app_of(&shared, window) {
-                let decision = shared.park_gate.borrow_mut().decide(app);
-                match decision {
-                    ParkDecision::Park => park(&shared, app),
-                    ParkDecision::Wait => unsafe {
+                // A visible window is the re-sign-in page on the Teams URL. Parking would
+                // replace it with robots.txt; wait until the session is back or the user
+                // closes the window.
+                if window_visible(window) {
+                    unsafe {
                         SetTimer(Some(window), PARK_TIMER, PARK_DELAY_MS, None);
-                    },
+                    }
+                } else {
+                    let decision = shared.park_gate.borrow_mut().decide(app);
+                    match decision {
+                        ParkDecision::Park => park(&shared, app),
+                        ParkDecision::Wait => unsafe {
+                            SetTimer(Some(window), PARK_TIMER, PARK_DELAY_MS, None);
+                        },
+                    }
                 }
             }
         }
