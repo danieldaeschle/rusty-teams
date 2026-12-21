@@ -38,6 +38,7 @@ use super::call_toolbar::{
     split_chevron, tool_face, tool_trigger,
 };
 use super::call_view_menu::{menu_switch, switch_item, view_button};
+use super::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
 use super::title_bar::TITLE_BAR_HEIGHT;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
@@ -842,6 +843,12 @@ fn mic_processing_items(app: &Entity<AppState>) -> [PopupMenuItem; 2] {
     ]
 }
 
+/// Names the key to release, which differs on a Mac.
+fn push_to_talk_hint() -> String {
+    let keys = keys_for_label(PUSH_TO_TALK_LABEL).unwrap_or_default();
+    tr_with("calls.chrome.push_to_talk", &[("keys", &keys)])
+}
+
 fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
     call.push_to_talk.is_held().then(|| {
         div()
@@ -861,7 +868,7 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
                     .bg(hsla(0., 0., 0., NAME_PLATE_BACKGROUND))
                     .text_color(theme::white())
                     .text_size(px(13.))
-                    .child(tr("calls.chrome.push_to_talk")),
+                    .child(push_to_talk_hint()),
             )
             .into_any_element()
     })
@@ -2107,10 +2114,11 @@ mod tests {
     use super::{
         BADGES_ABOVE_PLATE_MIN, HEADER_MENU_RESERVED_HEIGHT, HEADER_MENU_WINDOW_CHROME, TileSize,
         badges_above_plate, header_menu_max_height, mic_processing_items, music_mode_item,
-        name_fits_below_avatar, name_plate_metrics, share_switch_items,
+        name_fits_below_avatar, name_plate_metrics, push_to_talk_hint, share_switch_items,
     };
     use crate::app_state::{AppState, Mode};
     use crate::views::call_window::{CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE};
+    use crate::views::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
     use crate::views::title_bar::TITLE_BAR_HEIGHT;
 
     /// The old fixed 460 px showed about four windows. The menu now grows with the call window
@@ -2383,5 +2391,24 @@ mod tests {
             squeezed > 0,
             "no name length squeezed the caption: room {room}, alone {room_alone}, caption {caption_width}"
         );
+    }
+
+    /// Every language names the bound keys, so a Mac shows Option+Space.
+    #[test]
+    fn push_to_talk_hint_names_the_bound_keys() {
+        let _lock = crate::i18n::locale_test_lock();
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            let keys = keys_for_label(PUSH_TO_TALK_LABEL).unwrap();
+            let hint = push_to_talk_hint();
+            assert!(
+                hint.contains(&keys) && !hint.contains("%{"),
+                "{locale}: {hint}"
+            );
+            assert!(
+                !crate::i18n::tr("calls.chrome.push_to_talk").contains("Ctrl"),
+                "{locale}"
+            );
+        }
     }
 }

@@ -81,6 +81,10 @@ actions!(
         ZoomShareIn,
         ZoomShareOut,
         ZoomShareReset,
+        PanShareUp,
+        PanShareDown,
+        PanShareLeft,
+        PanShareRight,
         ShowShortcuts,
         OpenSettings,
         ZoomIn,
@@ -214,7 +218,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Calls, GlobalOverTextFields, "Decline call", "ctrl-shift-d", Some("cmd-shift-d"), DeclineCall),
     shortcut!(Calls, GlobalOverTextFields, "Join the meeting from its reminder", "ctrl-shift-j", Some("cmd-shift-j"), JoinMeetingFromToast),
     shortcut!(Calls, GlobalOverTextFields, "Hang up or leave", "ctrl-shift-h", Some("cmd-shift-h"), HangUpCall),
-    shortcut!(Calls, GlobalOverTextFields, "Mute or unmute", "ctrl-shift-m", None, ToggleCallMute),
+    shortcut!(Calls, GlobalOverTextFields, "Mute or unmute", "ctrl-shift-m", Some("cmd-shift-m"), ToggleCallMute),
     shortcut!(Calls, GlobalOverTextFields, "Turn camera on or off", "ctrl-shift-o", Some("cmd-shift-o"), ToggleCallCamera),
     shortcut!(Calls, GlobalOverTextFields, "Open the share menu or stop sharing", "ctrl-shift-e", Some("cmd-shift-e"), ToggleCallShare),
     shortcut!(Calls, GlobalOverTextFields, "Raise or lower hand", "ctrl-shift-k", Some("cmd-shift-k"), ToggleCallHand),
@@ -224,11 +228,20 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Calls, GlobalOverTextFields, "Start an audio call in this chat", "alt-shift-a", None, StartAudioCall),
     shortcut!(Calls, GlobalOverTextFields, "Start a video call in this chat", "alt-shift-v", None, StartVideoCall),
     shortcut!(Calls, GlobalOverTextFields, "Full screen", "f11", None, ToggleCallFullscreen),
-    shortcut!(Calls, GlobalOverTextFields, "Zoom in on shared content", "alt-shift-=", None, ZoomShareIn),
-    shortcut!(Calls, GlobalOverTextFields, "Zoom out on shared content", "alt-shift--", None, ZoomShareOut),
-    shortcut!(Calls, GlobalOverTextFields, "Reset zoom on shared content", "alt-shift-0", None, ZoomShareReset),
-    shortcut!(Calls, OutsideTextFields, "Hold to talk while muted", "ctrl-space", None, PushToTalk),
+    shortcut!(Calls, GlobalOverTextFields, "Zoom in on shared content", "alt-shift-=", Some("cmd-alt-="), ZoomShareIn),
+    shortcut!(Calls, GlobalOverTextFields, "Zoom out on shared content", "alt-shift--", Some("cmd-alt--"), ZoomShareOut),
+    shortcut!(Calls, GlobalOverTextFields, "Reset zoom on shared content", "alt-shift-0", Some("cmd-alt-0"), ZoomShareReset),
+    shortcut!(Calls, OutsideTextFields, "Pan shared content up", "alt-shift-up", Some("cmd-alt-up"), PanShareUp),
+    shortcut!(Calls, OutsideTextFields, "Pan shared content down", "alt-shift-down", Some("cmd-alt-down"), PanShareDown),
+    shortcut!(Calls, OutsideTextFields, "Pan shared content left", "alt-shift-left", Some("cmd-alt-left"), PanShareLeft),
+    shortcut!(Calls, OutsideTextFields, "Pan shared content right", "alt-shift-right", Some("cmd-alt-right"), PanShareRight),
+    shortcut!(Calls, OutsideTextFields, PUSH_TO_TALK_LABEL, "ctrl-space", Some("alt-space"), PushToTalk),
 ];
+
+/// Push to talk lasts while Ctrl, or Option on a Mac, is held with Space.
+pub fn push_to_talk_modifier_held(modifiers: &Modifiers) -> bool {
+    modifiers.control || (cfg!(target_os = "macos") && modifiers.alt)
+}
 
 impl Shortcut {
     pub fn keys_for_platform(&self) -> &'static str {
@@ -282,6 +295,8 @@ pub fn label_text(label: &str) -> String {
     tr(&format!("shortcuts.label.{slug}"))
 }
 
+pub const PUSH_TO_TALK_LABEL: &str = "Hold to talk while muted";
+
 pub fn keys_for_label(label: &str) -> Option<String> {
     SHORTCUTS
         .iter()
@@ -315,6 +330,8 @@ fn format_keys(keys: &str, localized: bool) -> String {
                 "shift" => ("shortcuts.key.shift", "Shift"),
                 "up" => ("shortcuts.key.up", "Up"),
                 "down" => ("shortcuts.key.down", "Down"),
+                "left" => ("shortcuts.key.left", "Left"),
+                "right" => ("shortcuts.key.right", "Right"),
                 "enter" => ("shortcuts.key.enter", "Enter"),
                 "space" => ("shortcuts.key.space", "Space"),
                 "pageup" => ("shortcuts.key.page_up", "Page Up"),
@@ -367,9 +384,12 @@ pub fn shortcuts_in(group: Group) -> impl Iterator<Item = &'static Shortcut> {
 mod tests {
     use std::collections::HashSet;
 
-    use gpui_kit::{KeyContext, Keystroke, TestAppContext};
+    use gpui_kit::{KeyContext, Keystroke, Modifiers, TestAppContext};
 
-    use super::{Group, SHORTCUTS, Scope, Shortcut, display_keys, label_text, shortcuts_in};
+    use super::{
+        Group, SHORTCUTS, Scope, Shortcut, display_keys, label_text, push_to_talk_modifier_held,
+        shortcuts_in,
+    };
     use crate::views::shell::bind_keys;
 
     fn bound_action(cx: &mut TestAppContext, keys: &str, contexts: &[&str]) -> Option<String> {
@@ -394,6 +414,20 @@ mod tests {
 
     fn action_name(shortcut: &Shortcut) -> String {
         (shortcut.action)().name().to_owned()
+    }
+
+    #[test]
+    fn push_to_talk_lasts_while_its_modifier_is_held() {
+        let option = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        assert!(push_to_talk_modifier_held(&Modifiers::control()));
+        assert_eq!(
+            push_to_talk_modifier_held(&option),
+            cfg!(target_os = "macos")
+        );
+        assert!(!push_to_talk_modifier_held(&Modifiers::shift()));
     }
 
     #[test]
@@ -499,12 +533,24 @@ mod tests {
         );
     }
 
+    /// On a Mac both `keys` and `mac_keys` are bound, so neither may clash.
     #[test]
     fn no_two_shortcuts_share_keys_in_the_same_scope() {
         let mut seen = HashSet::new();
         for shortcut in SHORTCUTS {
             let scope = matches!(shortcut.scope, Scope::Composer);
-            assert!(seen.insert((shortcut.keys, scope)), "{}", shortcut.keys);
+            for keys in std::iter::once(shortcut.keys).chain(shortcut.mac_keys) {
+                assert!(seen.insert((keys, scope)), "{keys}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_mac_key_parses() {
+        for keys in SHORTCUTS.iter().filter_map(|shortcut| shortcut.mac_keys) {
+            for keystroke in keys.split(' ') {
+                assert!(Keystroke::parse(keystroke).is_ok(), "{keys}");
+            }
         }
     }
 

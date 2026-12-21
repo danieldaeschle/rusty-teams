@@ -159,8 +159,8 @@ pub(crate) mod frames {
     use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ISLAND_GAP, RAIL_WIDTH, ROW_PADDING};
     use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
     use gpui_kit::{
-        App, AppContext as _, Bounds, FocusHandle, Pixels, Role, ScrollDelta, ScrollWheelEvent,
-        TestAppContext, VisualTestContext, WindowOptions, point, px, size,
+        App, AppContext as _, Bounds, FocusHandle, Pixels, Point, Role, ScrollDelta,
+        ScrollWheelEvent, TestAppContext, VisualTestContext, WindowOptions, point, px, size,
     };
     use store::Store;
 
@@ -2926,6 +2926,53 @@ pub(crate) mod frames {
             describe(frame)
         );
         (stage, frame)
+    }
+
+    fn share_frame_origin(window: &mut VisualTestContext) -> Point<Pixels> {
+        collect(window, Some("call-stage-share-frame"));
+        window
+            .debug_bounds("call-stage-share-frame")
+            .expect("share frame rendered")
+            .origin
+    }
+
+    /// Alt+Shift+arrows pan zoomed shared content, as in Teams.
+    #[gpui_kit::test]
+    fn pan_keys_move_zoomed_shared_content(cx: &mut TestAppContext) {
+        let (main_window, app) = mount(cx);
+        let mut main_visual = VisualTestContext::from_window(main_window, cx);
+        main_visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let mut call = sharing_call();
+                call.share_stage.view.reset();
+                call.video.publish(
+                    VideoKey::Screen,
+                    VideoPicture::solid(1920, 1080, 17, 31, 53),
+                );
+                call.pictures.apply(&call.video, cx);
+                state.call = Some(call);
+                cx.notify();
+            });
+        });
+        let mut call_visual = call_window_context(&mut main_visual);
+        collect(&mut call_visual, Some("call-stage-share-frame"));
+        call_visual.simulate_keystrokes("alt-shift-= alt-shift-=");
+        let zoomed = share_frame_origin(&mut call_visual);
+        call_visual.simulate_keystrokes("alt-shift-left");
+        let left = share_frame_origin(&mut call_visual);
+        assert!(
+            left.x > zoomed.x,
+            "panning left shows the content's left side"
+        );
+        call_visual.simulate_keystrokes("alt-shift-up");
+        let up = share_frame_origin(&mut call_visual);
+        assert!(up.y > left.y, "panning up shows the content's top");
+        call_visual.simulate_keystrokes("alt-shift-right alt-shift-down");
+        let back = share_frame_origin(&mut call_visual);
+        assert!(
+            (back - zoomed).x.abs() < px(0.5) && (back - zoomed).y.abs() < px(0.5),
+            "opposite steps return to {zoomed:?}, got {back:?}"
+        );
     }
 
     #[gpui_kit::test]

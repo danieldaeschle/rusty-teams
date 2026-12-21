@@ -704,7 +704,7 @@ calls:
     noise_suppression: Придушення шуму
     music_mode: Музичний режим
     mic_level: Рівень мікрофона
-    push_to_talk: Мікрофон увімкнено — відпустіть Ctrl+Space, щоб вимкнути
+    push_to_talk: Мікрофон увімкнено — відпустіть %{keys}, щоб вимкнути
     hand_raised: Руку піднято
     hand_position: "Рука №%{position}"
     reconnecting: Повторне з’єднання...
@@ -1412,6 +1412,8 @@ shortcuts:
     shift: "Shift"
     up: "Вгору"
     down: "Вниз"
+    left: "Вліво"
+    right: "Вправо"
     enter: "Enter"
     space: "Пробіл"
     page_up: "Page Up"
@@ -1467,6 +1469,10 @@ shortcuts:
     open_saved: "Відкрити «Збережені»"
     open_the_lobby_list: "Відкрити список фойє"
     open_the_share_menu_or_stop_sharing: "Відкрити меню демонстрації або зупинити демонстрацію"
+    pan_shared_content_up: "Посунути демонстрований вміст угору"
+    pan_shared_content_down: "Посунути демонстрований вміст униз"
+    pan_shared_content_left: "Посунути демонстрований вміст ліворуч"
+    pan_shared_content_right: "Посунути демонстрований вміст праворуч"
     paragraph: "Абзац"
     paste_as_plain_text: "Вставити як звичайний текст"
     pop_out_selected_chat: "Відкрити вибраний чат в окремому вікні"
