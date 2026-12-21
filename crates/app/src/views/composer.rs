@@ -1517,6 +1517,7 @@ impl Composer {
             self.abandon_edit(cx);
         }
         // Replace leftover pictures; file chips stay so a running upload is not dropped.
+        // Pending reads stay too: `add_pending` uses the same Reading state for files.
         self.tray.discard_images_except(&[]);
         let draft = Draft::from_markdown(text);
         self.mention_inputs.clear();

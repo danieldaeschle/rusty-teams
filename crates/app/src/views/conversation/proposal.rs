@@ -345,6 +345,15 @@ impl ConversationView {
             if self.reply_target(message_id, cx).is_none() {
                 return false;
             }
+            // `begin_reply` still cancels an edit and restores the previous draft. Leave
+            // edit mode first so a reply takeover does not mix that draft back in.
+            if !self.in_feed() {
+                self.composer.update(cx, |composer, cx| {
+                    if composer.is_editing() {
+                        composer.abandon_edit(cx);
+                    }
+                });
+            }
             self.begin_reply(message_id, window, cx);
         } else if self.in_feed() {
             self.open_new_post(window, cx);
