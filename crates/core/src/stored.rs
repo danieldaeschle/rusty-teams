@@ -726,7 +726,7 @@ pub fn audio_notes(record: &MessageRecord) -> Vec<AudioNote> {
     audio_notes_in(&attachments(record))
 }
 
-fn audio_notes_in(all: &[Attachment]) -> Vec<AudioNote> {
+fn audio_notes_in(all: &[AttachmentInfo]) -> Vec<AudioNote> {
     all.iter()
         .filter(|attachment| {
             attachment
