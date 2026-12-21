@@ -313,21 +313,22 @@ impl AppState {
                 cx.notify();
             }
             TaskDialogKind::Url { url, fallback_url } => {
-                let allowed = match &app {
-                    Some((app, _)) => app.allows_task_url(&url),
-                    None => url.starts_with("https://"),
+                let allowed = |candidate: &str| match &app {
+                    Some((app, _)) => app.allows_task_url(candidate),
+                    None => candidate.starts_with("https://"),
                 };
-                if !allowed {
+                if !allowed(&url) {
                     app_base::diagnostics::record(
                         "task dialog: refused a url outside the app's domains",
                     );
                     return;
                 }
+                let fallback_url = allowed_fallback(&url, fallback_url, allowed);
                 let (app_id, bot_id, web_application_resource, valid_domains) = match app {
                     Some((app, bot_id)) => (
-                        app.app_id,
+                        app.app_id.clone(),
                         bot_id,
-                        app.web_application_resource,
+                        app.own_sso_resource(&url),
                         app.valid_domains,
                     ),
                     None => (String::new(), String::new(), None, Vec::new()),
@@ -501,6 +502,15 @@ impl AppState {
     }
 }
 
+/// The fallback is what opens outside a web view, so it meets the same domains as the url.
+fn allowed_fallback(url: &str, fallback_url: String, allowed: impl Fn(&str) -> bool) -> String {
+    if allowed(&fallback_url) {
+        fallback_url
+    } else {
+        url.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -509,7 +519,7 @@ mod tests {
     use store::Store;
     use teams_core::{CardActionOutcome, TaskDialog, TaskDialogKind};
 
-    use super::CardAnswer;
+    use super::{CardAnswer, allowed_fallback};
     use crate::app_state::{AppState, Mode};
     use crate::card_state::CardScope;
     use crate::task_dialog::UrlDialogNext;
@@ -596,6 +606,29 @@ mod tests {
         let (next, note) = finish(cx, Err("Not connected".into()));
         assert_eq!(next, UrlDialogNext::Close);
         assert_eq!(note.as_deref(), Some("Not connected"));
+    }
+
+    #[test]
+    fn a_fallback_outside_the_apps_domains_opens_the_checked_url_instead() {
+        let app = chatsvc::ChatApp {
+            app_id: "a".into(),
+            name: "Bot".into(),
+            bot_ids: Vec::new(),
+            small_image_url: None,
+            accent_color: None,
+            web_application_resource: None,
+            valid_domains: vec!["bot.example".into()],
+        };
+        let allowed = |candidate: &str| app.allows_task_url(candidate);
+        let url = "https://bot.example/ok";
+        assert_eq!(
+            allowed_fallback(url, "https://other.example/x".into(), allowed),
+            url
+        );
+        assert_eq!(
+            allowed_fallback(url, "https://bot.example/web".into(), allowed),
+            "https://bot.example/web"
+        );
     }
 
     #[gpui_kit::test]

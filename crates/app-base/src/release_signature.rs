@@ -6,6 +6,8 @@ use base64::engine::general_purpose::STANDARD;
 use ring::signature::{ED25519, UnparsedPublicKey};
 
 pub const SIGNATURE_SUFFIX: &str = ".sig";
+/// Signs the release tag together with the binary's hash, so an older signed build cannot be offered as newer.
+pub const TAG_SIGNATURE_SUFFIX: &str = ".tag.sig";
 const PUBLIC_KEY_BYTES: usize = 32;
 
 static PUBLIC_KEYS: OnceLock<Vec<[u8; PUBLIC_KEY_BYTES]>> = OnceLock::new();
@@ -71,6 +73,21 @@ fn verify_with(key: &[u8], bytes: &[u8], signature: &str) -> Result<(), String> 
         .map_err(|_| "update signature does not match".to_owned())
 }
 
+/// The bytes the release job signs into `<asset>.tag.sig`; `.github/workflows/build.yml` builds the same line.
+pub fn tag_message(tag: &str, bytes: &[u8]) -> Vec<u8> {
+    use sha2::{Digest as _, Sha256};
+    let digest: String = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("rusty-teams update {tag} sha256:{digest}\n").into_bytes()
+}
+
+pub fn verify_tag(tag: &str, bytes: &[u8], signature: &str) -> Result<(), String> {
+    verify(&tag_message(tag, bytes), signature)
+        .map_err(|_| "update signature does not match its version".to_owned())
+}
+
 /// Checks a staged update when keys are configured. Keyless development builds trust
 /// local staging: anyone who can write the update folder can also replace the executable.
 pub fn verify_file(file: &Path) -> Result<(), String> {
@@ -100,6 +117,21 @@ mod tests {
     fn key_pair() -> Ed25519KeyPair {
         let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
         Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap()
+    }
+
+    #[test]
+    fn a_tag_signature_binds_the_version_to_the_bytes() {
+        let pair = key_pair();
+        let key: [u8; PUBLIC_KEY_BYTES] = pair.public_key().as_ref().try_into().unwrap();
+        let signature = STANDARD.encode(pair.sign(&tag_message("v0.9.0", b"MZ old")).as_ref());
+        let message = |tag, bytes| tag_message(tag, bytes);
+        assert!(verify_with_any(&[key], &message("v0.9.0", b"MZ old"), &signature).is_ok());
+        assert!(verify_with_any(&[key], &message("v1.0.0", b"MZ old"), &signature).is_err());
+        assert!(verify_with_any(&[key], &message("v0.9.0", b"MZ new"), &signature).is_err());
+        assert_eq!(
+            tag_message("v1.2.3", b""),
+            b"rusty-teams update v1.2.3 sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n"
+        );
     }
 
     #[test]

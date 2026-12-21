@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: tepki gönderilmedi"
   personal_delete_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: ileti silinmedi"
   personal_reply_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: yalnızca düz sohbet iletileri gönderilebilir"
+  personal_library_download_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: dosya kitaplığı indirmeleri desteklenmiyor"
+  personal_link_download_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: bu dosya bağlantısı indirilemiyor"
 settings:
   search:
     no_results: Ayar bulunamadı
@@ -702,7 +704,7 @@ calls:
     noise_suppression: Gürültü engelleme
     music_mode: Müzik modu
     mic_level: Mikrofon düzeyi
-    push_to_talk: Ses açık - sesi kapatmak için Ctrl+Space'i bırakın
+    push_to_talk: "Ses açık - sesi kapatmak için %{keys} tuşunu bırakın"
     hand_raised: El kaldırıldı
     hand_position: El %{position}
     reconnecting: Yeniden bağlanılıyor...
@@ -781,6 +783,8 @@ calls:
     err_other_outlook_rsvp: Salt okunur Outlook takvimleri yanıt veremez
     err_cancelled: İstek iptal edildi.
     partial_create: "Toplantı bağlantısı hazır, ancak %{calendars} takvimine yazılamadı: %{url}"
+    caldav_save_only: "Toplantı kaydedildi, ancak bu CalDAV takvimi davet gönderemiyor: %{url}"
+    invites_unsent: "Toplantı kaydedildi, ancak davetler gönderilmedi: %{url}"
     repeat_never: Yinelenmez
     repeat_daily: Her gün
     repeat_weekdays: Hafta içi her gün
@@ -855,6 +859,7 @@ calls:
     someone: Biri
     is_sharing: "%{name} paylaşıyor"
     is_sharing_whiteboard: "%{name} bir beyaz tahta paylaşıyor"
+    is_sharing_document: "%{name} bir belge paylaşıyor"
     ringing: Çalıyor
     calling: Aranıyor...
     left: Ayrıldı
@@ -1191,6 +1196,7 @@ agents:
     command: Komut
     command_empty: Komut boş
     command_hint: Komutta {prompt} yoksa istem stdin'e gider.
+    answer_without_tool_limit: "\"Answer this\" ile bu ajan tüm araçlarınızı ve MCP sunucularınızı sormadan kullanabilir. Başka birinin mesajı onu buna yöneltmeye çalışabilir."
     distro_name: Dağıtım adı
     extra_args: Ek argümanlar
     extra_args_hint: Agent komutundan sonra eklenir.
@@ -1407,6 +1413,8 @@ shortcuts:
     shift: "Shift"
     up: "Yukarı Ok"
     down: "Aşağı Ok"
+    left: "Sol Ok"
+    right: "Sağ Ok"
     enter: "Enter"
     space: "Boşluk"
     page_up: "Page Up"
@@ -1462,6 +1470,10 @@ shortcuts:
     open_saved: Kaydedilenler'i aç
     open_the_lobby_list: Lobi listesini aç
     open_the_share_menu_or_stop_sharing: Paylaşım menüsünü aç veya paylaşımı durdur
+    pan_shared_content_up: "Paylaşılan içeriği yukarı kaydır"
+    pan_shared_content_down: "Paylaşılan içeriği aşağı kaydır"
+    pan_shared_content_left: "Paylaşılan içeriği sola kaydır"
+    pan_shared_content_right: "Paylaşılan içeriği sağa kaydır"
     paragraph: Paragraf
     paste_as_plain_text: Düz metin olarak yapıştır
     pop_out_selected_chat: Seçili sohbeti ayrı pencerede aç
@@ -1532,6 +1544,7 @@ regional:
     "no": Norveç
     pl: Polonya
     se: İsveç
+    tw: Tayvan
     us: Amerika Birleşik Devletleri
 text_viewer:
   too_large: Bu dosya önizlemek için çok büyük (%{size} üzerinde).
@@ -1682,6 +1695,9 @@ conversation:
   no_posts: Bu kanalda henüz gönderi yok
 proposal:
   send_and_allow: Gönder ve şu süre izin ver
+  pill_unreact: "%{emoji} tepkisini kaldır"
+  pill_delete: "bu mesajı sil"
+  pill_edit: "metni şununla değiştir"
   duration_minutes: "%{minutes} dk"
   duration_hours: "%{hours} sa"
   duration_hours_minutes: "%{hours} sa %{minutes} dk"
@@ -1705,6 +1721,8 @@ proposal:
   request_changes_placeholder: "%{agent} neyi değiştirmeli?"
   send_feedback: "Gönder: %{agent}"
   revision_waiting: "%{agent} metni yeniden yazana kadar bekleniyor: %{feedback}"
+  revision_unheard: "%{agent} bağlı değil: %{feedback}"
+  write_myself: "Kendim yazacağım"
 composer:
   emoji_gifs_stickers: Emoji, GIF'ler ve Çıkartmalar
   placeholder: Bir ileti yazın
@@ -1907,6 +1925,8 @@ composer:
   upload:
     paste_failed: "%{name} yapıştırılamadı."
   table_edit:
+    select_row: "Satırı seç"
+    select_column: "Sütunu seç"
     insert_row_above: Üste satır ekle
     insert_row_below: Alta satır ekle
     insert_column_left: Sola sütun ekle
@@ -2478,6 +2498,7 @@ message_row:
   send_now: Şimdi gönder
 new_chat:
   group_name_placeholder: Grup adı (isteğe bağlı)
+  invite_email: "%{email} adresini davet et"
   name: Ad
   new_group: Siz ve %{count} kişiyle yeni grup sohbeti
   no_messages: Henüz ileti yok. Merhaba deyin.
@@ -2665,6 +2686,9 @@ agent_api:
   could_not_create: "%{subject} oluşturulamadı: %{reason}"
   proposes_reply: "%{agent} bir yanıt öneriyor"
   proposes_reaction: "%{agent} bir tepki öneriyor"
+  proposes_edit: "%{agent} düzenleme öneriyor"
+  proposes_delete: "%{agent} bir mesajı silmeyi öneriyor"
+  proposes_unreact: "%{agent} bir tepkiyi kaldırmayı öneriyor"
   headline_in: "%{chat} içinde %{title}"
   reaction_to: "%{glyph} şuna: %{excerpt}"
   not_in_contacts: "%{name} (kişilerinizde değil)"

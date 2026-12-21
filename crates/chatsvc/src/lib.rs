@@ -102,8 +102,8 @@ pub use google_calendar::{
     rrule_for_repeat, wait_for_code,
 };
 pub use ical::{
-    CalDavEventDraft, build_vevent, exclude_occurrence_from_ics, expand_events, parse_calendar,
-    teams_join_url,
+    CalDavEventDraft, ExpansionBudget, build_vevent, exclude_occurrence_from_ics, expand_events,
+    parse_calendar, teams_join_url,
 };
 pub use language_settings::{
     LanguageSettings, LanguageSettingsClient, TranslationBehavior, authoring_patch, behavior_patch,
@@ -112,7 +112,7 @@ pub use language_settings::{
 pub use links::{
     LinkImage, LinkInfo, MessageLinks, ams_full_size_url, hosted_content_image_url,
     image_proxy_url, is_ams_image_url, is_ams_object_url, is_inline_image_preview,
-    is_link_image_url,
+    is_link_image_url, org_emoji_arrival_url,
 };
 pub use mask::mask_conversation_id;
 pub use members::{
@@ -126,13 +126,13 @@ pub use pins::{
 };
 pub use post_follow::{PostFollowState, parse_post_follow_states};
 pub use presence::{
-    ActivityReporting, ForcedAvailability, ForcedKind, PresenceLookup, PresenceService,
-    PresenceStatus, StatusNote, UserPresence, WorkLocation, WorkLocationKind, WorkLocationSource,
-    error_status, is_endpoint_missing,
+    ActivityReporting, EndpointPresence, ForcedAvailability, ForcedKind, PresenceLookup,
+    PresenceService, PresenceStatus, StatusNote, UserPresence, WorkLocation, WorkLocationKind,
+    WorkLocationSource, error_status, is_endpoint_missing,
 };
 pub use reactions::{
     CustomEmoji, custom_emoji, emotion_glyph, emotion_key, emotion_keys, insert_skin_tone,
-    reaction_glyph_for_key, reaction_key, reaction_keys,
+    is_diverse_emoji, reaction_glyph_for_key, reaction_key, reaction_keys,
 };
 pub use read_horizon::ReadHorizon;
 pub use realtime::{

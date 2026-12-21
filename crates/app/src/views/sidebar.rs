@@ -22,6 +22,7 @@ use super::channel_admin_dialogs::{confirm_delete_channel, open_edit_channel_dia
 use super::chat_menu::{ChatMenuTarget, MenuContext, chat_menu};
 use super::create_channel_dialog::open_create_channel_dialog;
 use super::last_views::LastViews;
+use super::profile_card::previews_profile;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::section_dialog::{SectionNameTarget, open_section_name_dialog};
 use super::widgets::{count_badge, icon, menu_icon, page_header, symbol, unread_marker};
@@ -50,6 +51,7 @@ use app_ui_kit::render::elements::{emoji_label, emoji_text};
 use gpui_kit::component::input::InputState;
 
 pub(crate) mod channel_filter_bar;
+mod chat_drop;
 pub(crate) mod chat_filter_bar;
 
 pub const SIDEBAR_SCROLL_DIVIDER: &str = "shell/islands/sidebar/divider-scroll";
@@ -406,6 +408,7 @@ pub struct SidebarView {
     filter_input: Option<Entity<InputState>>,
     filter_subscription: Option<Subscription>,
     last_views: LastViews,
+    chat_drop: Option<chat_drop::ChatDropSpot>,
     _activity_observation: Subscription,
     _subscription: Subscription,
     _agent_observation: Option<Subscription>,
@@ -535,6 +538,7 @@ impl SidebarView {
             filter_input: None,
             filter_subscription: None,
             last_views: LastViews::default(),
+            chat_drop: None,
             _activity_observation: activity_observation,
             _subscription: subscription,
             _agent_observation: agent_observation,
@@ -1109,6 +1113,7 @@ impl SidebarView {
         proposal_agent: Option<&'static str>,
         directory: &Directory,
         menu: &MenuContext,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let ring = if selected {
             theme::surface_raised()
@@ -1125,6 +1130,25 @@ impl SidebarView {
         let avatar = match presence {
             Some(kind) => with_presence(avatar, kind, avatar_size, ring).into_any_element(),
             None => avatar,
+        };
+        let profile_user = match &item.avatar {
+            AvatarSpec::Single(face) if !item.is_group && item.team_id.is_none() => {
+                face.user_id.as_deref()
+            }
+            _ => None,
+        };
+        let avatar = if let Some(user_id) = profile_user {
+            previews_profile(
+                div()
+                    .id(format!("chat-profile-avatar-{}", item.id))
+                    .flex_none(),
+                &self.state,
+                user_id,
+            )
+            .child(avatar)
+            .into_any_element()
+        } else {
+            avatar
         };
         let name_style = chat_name_style(unread, selected);
         let name = div()
@@ -1242,10 +1266,7 @@ impl SidebarView {
             title: item.title.clone(),
         };
         let menu_context = menu.clone();
-        let reorder_folder = item
-            .folder_id
-            .clone()
-            .filter(|folder_id| !is_pending_folder(folder_id));
+        let reorder_folder = chat_drop::reorder_folder(item);
         let target = ChatMenuTarget {
             id: item.id.clone(),
             title: item.title.clone(),
@@ -1294,17 +1315,12 @@ impl SidebarView {
                 cx.new(|_| DragGhost { title })
             })
             .when_some(reorder_folder, |row, folder_id| {
-                let (drop_state, target_id) = (self.state.clone(), item.id.clone());
-                row.drag_over::<DraggedChat>(|style, _, _, _| style.bg(theme::drop_background()))
-                    .on_drop(move |dragged: &DraggedChat, _, cx| {
-                        drop_state.update(cx, |state, cx| {
-                            state.drop_chat_on(&dragged.id, &target_id, &folder_id, cx)
-                        });
-                    })
+                Self::with_chat_drop_zone(row, &item.id, folder_id, cx)
             })
             .child(avatar)
             .child(lines)
             .child(more_button)
+            .children(self.chat_drop_line(&item.id, cx))
             .on_hover(move |hovered, _, cx| {
                 if *hovered {
                     warm_state.update(cx, |state, _| state.warm_chat(&warm_chat_id));
@@ -1434,6 +1450,7 @@ impl SidebarView {
                                 compact,
                             ))
                         });
+                    let row = row.map(|row| self.with_channel_drop_zone(row, item, cx));
                     list = list
                         .child(row.unwrap_or_else(|| div().h(px(row_height)).into_any_element()));
                 } else if on_screen {
@@ -1449,6 +1466,7 @@ impl SidebarView {
                         proposal_agents.get(&item.id).copied(),
                         directory,
                         &menu,
+                        cx,
                     ));
                 } else {
                     skipped_height += row_height;
@@ -1518,13 +1536,17 @@ impl SidebarView {
         }
         list = with_spacer(list, &mut skipped_height);
         self.request_lazy_data(faces, presence_users, cx);
-        let scroll_area = div()
-            .id("chats-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scrollbar()
-            .track_scroll(&self.chats_scroll)
-            .child(list);
+        let scroll_area =
+            div()
+                .id("chats-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .track_scroll(&self.chats_scroll)
+                .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
+                    this.forget_chat_drop_on_scroll(cx)
+                }))
+                .child(list);
         with_top_edge(scroll_area, &self.chats_scroll, SIDEBAR_SCROLL_DIVIDER).into_any_element()
     }
 
@@ -2478,6 +2500,7 @@ impl ChannelWindow {
 
 impl Render for SidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.forget_ended_chat_drop(cx);
         let window_height = f32::from(window.viewport_size().height);
         let body = match self.tab {
             SidebarTab::Activity => self.activity_panel.clone().into_any_element(),

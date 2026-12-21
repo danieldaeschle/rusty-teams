@@ -1205,6 +1205,7 @@ fn seed_agent_access(store: &Store) {
         }],
         agent: Some("claude".to_owned()),
         session_id: Some("demo-session-1".to_owned()),
+        writer: None,
         created_at: Utc::now() - Duration::minutes(1),
         state: "pending".to_owned(),
         resolved_at: None,
@@ -1220,6 +1221,7 @@ fn seed_agent_access(store: &Store) {
         images: Vec::new(),
         agent: Some("claude".to_owned()),
         session_id: None,
+        writer: None,
         created_at: Utc::now() - Duration::minutes(2),
         state: "pending".to_owned(),
         resolved_at: None,
@@ -1231,9 +1233,30 @@ fn seed_agent_access(store: &Store) {
         emoji: "\u{1F44D}".to_owned(),
         agent: Some("claude".to_owned()),
         session_id: None,
+        writer: None,
         created_at: Utc::now() - Duration::minutes(1),
         state: "pending".to_owned(),
         resolved_at: None,
+        action: "react".to_owned(),
+        text: None,
+        mentions: Vec::new(),
+    });
+    let _ = store.insert_agent_reaction(&store::AgentReactionRecord {
+        id: "demo-edit".to_owned(),
+        conversation_id: PRIORITY_CHAT.to_owned(),
+        message_id: "p1".to_owned(),
+        emoji: String::new(),
+        agent: Some("claude".to_owned()),
+        session_id: None,
+        writer: None,
+        created_at: Utc::now() - Duration::minutes(1),
+        state: "pending".to_owned(),
+        resolved_at: None,
+        action: "edit".to_owned(),
+        text: Some(
+            "Have you seen the error on staging yet? It started after the 10:30 deploy.".to_owned(),
+        ),
+        mentions: Vec::new(),
     });
 }
 
@@ -1246,6 +1269,16 @@ pub const CUSTOM_REACTIONS: [&str; 3] = [
     "team-party;demo-party",
     "team-wave;demo-wave",
 ];
+
+/// An org emoji typed inline in a message, as Teams sends it.
+fn inline_custom_emoji(key: &str) -> String {
+    let emoji = chatsvc::custom_emoji(key).expect("demo custom emoji");
+    format!(
+        "<span contenteditable=\"false\"><img alt=\"{}\" itemid=\"{key}\" itemtype=\"http://schema.skype.com/CustomEmoji\" src=\"{}\" style=\"width:20px;height:20px;\"></span>",
+        emoji.name,
+        emoji.image_url()
+    )
+}
 
 pub fn seed_directory(state: &mut AppState) {
     state.own_status = crate::own_status::demo_status();
@@ -2344,7 +2377,8 @@ fn release_messages() -> Vec<MessageRecord> {
             (PRIYA_ID, priya_name),
             at(0, 13, 45),
             &format!(
-                "<p>Ship it!</p><img src=\"{}\" width=\"{}\" height=\"{}\" alt=\"Party\" itemtype=\"http://schema.skype.com/Giphy\">",
+                "<p>Ship it! {}</p><img src=\"{}\" width=\"{}\" height=\"{}\" alt=\"Party\" itemtype=\"http://schema.skype.com/Giphy\">",
+                inline_custom_emoji(CUSTOM_REACTIONS[1]),
                 demo_gifs::RECEIVED_GIF_KEY,
                 demo_gifs::RECEIVED_GIF_SIZE.0,
                 demo_gifs::RECEIVED_GIF_SIZE.1

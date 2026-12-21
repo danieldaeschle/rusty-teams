@@ -400,10 +400,16 @@ fn pause_item(
     }))
 }
 
-pub fn settings_more_button(app: &Entity<AppState>) -> AnyElement {
+pub fn settings_more_button(
+    app: &Entity<AppState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let downloads = super::downloads_dialog::downloads_menu_anchor(app, window, cx);
     let app = app.clone();
     div()
         .debug_selector(|| SETTINGS_MORE_TAG.into())
+        .relative()
         .flex_none()
         .child(
             Button::new("title-settings-more")
@@ -414,6 +420,7 @@ pub fn settings_more_button(app: &Entity<AppState>) -> AnyElement {
                     settings_more_menu(popup, window, cx, &app)
                 }),
         )
+        .children(downloads)
         .into_any_element()
 }
 
@@ -424,6 +431,7 @@ fn settings_more_menu(
     app: &Entity<AppState>,
 ) -> PopupMenu {
     let settings_app = app.clone();
+    let downloads_app = app.clone();
     let chat_list_app = app.clone();
     let translation_app = app.clone();
     let notification_app = app.clone();
@@ -441,6 +449,13 @@ fn settings_more_menu(
                     settings_app.update(cx, |state, cx| {
                         state.open_settings(SettingsSection::General, cx)
                     });
+                }),
+        )
+        .item(
+            PopupMenuItem::new(tr("downloads.title"))
+                .icon(menu_icon(IconName::Download))
+                .on_click(move |_, _, cx| {
+                    downloads_app.update(cx, |state, cx| state.set_downloads_open(true, cx));
                 }),
         )
         .separator()
