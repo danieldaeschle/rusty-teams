@@ -108,7 +108,14 @@ class MFH264EncoderImpl : public VideoEncoder {
   uint32_t output_problem_lines_ = 0;
   uint32_t rtp_problem_lines_ = 0;
   uint32_t sample_time_problem_lines_ = 0;
+  uint32_t keyframes_requested_ = 0;
+  uint32_t keyframes_out_ = 0;
+  uint32_t incomplete_keyframes_ = 0;
+  uint32_t keyframe_lines_ = 0;
+  uint32_t frames_since_key_request_ = 0;
   LONGLONG last_sample_time_ = -1;
+  int64_t input_rtp_ticks_ = 0;
+  std::optional<uint32_t> last_input_rtp_timestamp_;
   std::optional<uint32_t> last_rtp_timestamp_;
 
   Microsoft::WRL::ComPtr<IMFTransform> mft_;

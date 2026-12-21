@@ -495,6 +495,20 @@ mod keys {
         assert_eq!(typist.value(), "hello\u{FFFC} @Mara Lindqvist ");
 
         let outgoing = typist.outgoing();
+        typist.press("backspace");
+        let shortened = typist.outgoing();
+        assert_eq!(shortened.mentions[0].target, outgoing.mentions[0].target);
+        let (html, _) = teams_core::apply_mentions(&shortened.html(), &shortened.mentions);
+        assert_eq!(
+            html,
+            "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara</at>"
+        );
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "hello\u{FFFC} @Mara Lindqvist ");
+        assert_eq!(typist.outgoing().mentions, outgoing.mentions);
+        typist.press(REDO);
+        assert_eq!(typist.value(), "hello\u{FFFC} @Mara");
+        assert_eq!(typist.outgoing().mentions, shortened.mentions);
         typist.act(|window, cx| {
             composer.update(cx, |composer, cx| composer.restore(&outgoing, window, cx))
         });
@@ -1015,6 +1029,204 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn subject_backspace_leaves_the_body_mention_alone(cx: &mut TestAppContext) {
+        use gpui_kit::component::input::InputState;
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            let subject = cx.new(|cx| InputState::new(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-channel-1-1", window, cx);
+                composer.set_post_layout(Some(subject), cx);
+            });
+        });
+        typist.type_text("@Mara");
+        typist.press("tab");
+        assert_eq!(typist.value(), "@Mara Lindqvist ");
+        typist.act(|window, cx| {
+            let subject = composer.read(cx).post_subject.clone().unwrap();
+            subject.update(cx, |state, cx| state.focus(window, cx));
+        });
+        typist.type_text("Plan");
+        typist.press("backspace");
+        assert_eq!(typist.value(), "@Mara Lindqvist ");
+        assert_eq!(typist.outgoing().subject.as_deref(), Some("Pla"));
+    }
+
+    fn shortened_after_literal(cx: &mut TestAppContext) -> Typist<'_> {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx);
+                composer.set_text("@Mara asked", window, cx);
+            });
+        });
+        typist.press("end");
+        typist.type_text(" @Mara");
+        typist.press("tab backspace");
+        assert_eq!(typist.value(), "@Mara asked @Mara");
+        typist
+    }
+
+    #[gpui_kit::test]
+    fn shortened_mention_survives_draft_and_outbox_storage(cx: &mut TestAppContext) {
+        use crate::stored_outgoing::{decode, encode};
+        let mut typist = shortened_after_literal(cx);
+        let stored = encode(&typist.outgoing()).unwrap();
+        let restored = decode(&stored.payload, &stored.images).unwrap();
+        let expected = r#"@Mara asked <at id="0">Mara</at>"#;
+        assert_eq!(
+            teams_core::apply_mentions(&restored.html(), &restored.mentions).0,
+            expected
+        );
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&restored, window, cx));
+        });
+        let draft = typist.outgoing();
+        assert_eq!(
+            teams_core::apply_mentions(&draft.html(), &draft.mentions).0,
+            expected
+        );
+    }
+
+    #[gpui_kit::test]
+    fn shortened_mention_moves_after_cancelling_an_edit(cx: &mut TestAppContext) {
+        let mut typist = shortened_after_literal(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let mut edit = super::outgoing_with("old body", vec![]);
+                edit.edit = Some(super::super::EditPreview {
+                    message_id: "reply".into(),
+                    excerpt: edit.text(),
+                    scheduled: None,
+                    post: false,
+                });
+                composer.begin_edit(edit, window, cx);
+                composer.cancel_edit(window, cx);
+                composer.input.update(cx, |state, cx| {
+                    state.set_selected_range(0.."@Mara asked ".len(), cx)
+                });
+            });
+        });
+        typist.press("backspace");
+        assert_eq!(typist.value(), "@Mara");
+        let outgoing = typist.outgoing();
+        assert_eq!(
+            teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions).0,
+            r#"<at id="0">Mara</at>"#
+        );
+    }
+
+    #[gpui_kit::test]
+    fn shortening_skips_a_literal_name_and_keeps_the_next_word_separate(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx);
+                composer.set_text("@Mara asked", window, cx);
+            });
+        });
+        typist.press("end");
+        typist.type_text(" @Mara");
+        typist.press("tab");
+        typist.type_text("hello");
+        typist.press("left left left left left backspace");
+        assert_eq!(typist.value(), "@Mara asked @Mara hello");
+        let outgoing = typist.outgoing();
+        let (html, _) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, r#"@Mara asked <at id="0">Mara</at> hello"#);
+    }
+
+    #[gpui_kit::test]
+    fn undo_restores_the_mention_when_plain_text_repeats_the_surname(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.load_proposal(
+                    "@Mara Lindqvist Lindqvist",
+                    &[teams_core::MentionInput::user("u1", "Mara Lindqvist")],
+                    Vec::new(),
+                    window,
+                    cx,
+                )
+            });
+        });
+        typist.press("home right backspace");
+        assert_eq!(typist.value(), "@Mara Lindqvist");
+        assert_eq!(typist.outgoing().mentions[0].text, "Mara");
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "@Mara Lindqvist Lindqvist");
+        assert_eq!(typist.outgoing().mentions[0].text, "Mara Lindqvist");
+        typist.press(REDO);
+        assert_eq!(typist.outgoing().mentions[0].text, "Mara");
+    }
+
+    #[gpui_kit::test]
+    fn backspace_shortens_a_person_mention_one_word_at_a_time(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.load_proposal(
+                    "Hi @Zoë M. Example",
+                    &[teams_core::MentionInput::user("u1", "Zoë M. Example")],
+                    Vec::new(),
+                    window,
+                    cx,
+                )
+            });
+        });
+        typist.press("end");
+        for (key, name) in [
+            ("backspace", "Zoë M."),
+            ("backspace", "Zoë"),
+            ("secondary-z", "Zoë M."),
+            ("secondary-z", "Zoë M. Example"),
+            (REDO, "Zoë M."),
+            (REDO, "Zoë"),
+        ] {
+            typist.press(key);
+            assert_eq!(typist.value(), format!("Hi @{name}"));
+            assert_eq!(
+                typist.outgoing().mentions,
+                [teams_core::MentionInput::user("u1", name)]
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn backspace_shortens_then_removes_a_person_mention(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx);
+            });
+        });
+        typist.type_text("Hi @Mara");
+        typist.press("tab");
+        let original = typist.outgoing();
+        assert_eq!(typist.value(), "Hi @Mara Lindqvist ");
+
+        typist.press("backspace");
+        assert_eq!(typist.value(), "Hi @Mara");
+        let outgoing = typist.outgoing();
+        assert_eq!(outgoing.mentions[0].target, original.mentions[0].target);
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, r#"Hi <at id="0">Mara</at>"#);
+        assert_eq!(placed.len(), 1);
+
+        typist.press("backspace");
+        assert_eq!(typist.value(), "Hi ");
+        assert!(typist.outgoing().mentions.is_empty());
+    }
+
+    #[gpui_kit::test]
     fn a_loaded_proposal_keeps_its_mentions_images_and_the_reply(cx: &mut TestAppContext) {
         use crate::views::proposal_card::{sample_entry, sample_png};
 
@@ -1089,6 +1301,54 @@ mod keys {
         let items = typist.cx.update(|cx| composer.read(cx).tray.items().len());
         assert_eq!(items, 1);
         assert_eq!(typist.value(), "just text");
+    }
+
+    #[gpui_kit::test]
+    fn a_later_proposal_drops_pictures_from_the_previous_draft(cx: &mut TestAppContext) {
+        use crate::views::proposal_card::{sample_entry, sample_png};
+
+        let mut typist = typist(cx);
+        load(
+            &mut typist,
+            &sample_entry("first", &[], &[sample_png(3, 0)]),
+        );
+        assert_eq!(typist.outgoing().images.len(), 1);
+        load(&mut typist, &sample_entry("second", &[], &[]));
+        assert_eq!(typist.value(), "second");
+        assert!(typist.outgoing().images.is_empty());
+        assert_eq!(
+            typist
+                .cx
+                .update(|cx| typist.composer.read(cx).tray.items().len()),
+            0
+        );
+    }
+
+    #[gpui_kit::test]
+    fn loading_a_proposal_during_an_edit_does_not_restore_the_previous_draft(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::proposal_card::sample_entry;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_text("previous draft", window, cx);
+                let mut draft = composer.compose(cx);
+                draft.edit = Some(super::super::EditPreview {
+                    message_id: "m-edit".into(),
+                    excerpt: "edited message".into(),
+                    scheduled: None,
+                    post: false,
+                });
+                composer.begin_edit(draft, window, cx);
+                composer.set_text("edited message", window, cx);
+            });
+        });
+        load(&mut typist, &sample_entry("proposal text", &[], &[]));
+        assert_eq!(typist.value(), "proposal text");
+        assert!(!typist.cx.update(|cx| composer.read(cx).is_editing()));
     }
 
     #[gpui_kit::test]
@@ -2348,7 +2608,7 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
-    fn select_all_highlights_a_table_like_selected_text(cx: &mut TestAppContext) {
+    fn select_all_highlights_a_table_until_a_cell_is_clicked(cx: &mut TestAppContext) {
         use gpui_kit::VisualTestContext;
 
         use super::super::table::SELECTED_TABLE_TAG;
@@ -2366,7 +2626,22 @@ two https://c.d"
         visual.simulate_keystrokes("secondary-a");
         visual.run_until_parked();
         visual.update(|window, cx| window.render_frame(cx));
-        assert!(visual.debug_bounds(SELECTED_TABLE_TAG).is_some());
+        let table = visual
+            .debug_bounds(SELECTED_TABLE_TAG)
+            .expect("selected table");
+        let cell = gpui_kit::point(table.left() + table.size.width / 4., table.center().y);
+        visual.simulate_click(cell, Default::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            visual.update(|window, cx| typist.composer.read(cx).in_table(window, cx)),
+            "the cell takes focus"
+        );
+        assert!(
+            visual.update(|_, cx| typist.composer.read(cx).selection(cx).is_empty()),
+            "the draft selection collapses"
+        );
+        assert!(visual.debug_bounds(SELECTED_TABLE_TAG).is_none());
     }
 
     #[gpui_kit::test]
@@ -2398,6 +2673,177 @@ two https://c.d"
              <tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr>\
              </tbody></table></figure>"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_pasted_table_row_can_be_deleted_from_the_compact_composer(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+
+        let mut typist = typist(cx);
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                "Name\nKeep\nRemove".to_owned(),
+            ));
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(
+                "<table><tr><th>Name</th></tr><tr><td>Keep</td></tr><tr><td>Remove</td></tr></table>"
+                    .to_owned(),
+            );
+        });
+        typist.press("secondary-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.focus_table_line(0, true, window, cx)
+            });
+        });
+        assert!(!format_bar_open(&mut typist));
+        let mut visual = VisualTestContext::from_window(typist.handle, typist.cx);
+        visual.update(|window, cx| window.render_frame(cx));
+        let button = visual
+            .debug_bounds("composer/table-remove")
+            .expect("Remove control");
+        visual.simulate_click(button.center(), Default::default());
+        visual.update(|window, cx| window.render_frame(cx));
+        let row = visual
+            .debug_bounds("composer/table-menu-DeleteRow")
+            .expect("Delete row action");
+        visual.simulate_click(row.center(), Default::default());
+        let rows = visual.update(|_, cx| composer.read(cx).draft.table(0).unwrap().rows.clone());
+        assert_eq!(rows, [["Name"], ["Keep"]]);
+    }
+
+    #[gpui_kit::test]
+    fn a_whole_table_row_and_column_can_be_selected_and_copied(cx: &mut TestAppContext) {
+        use super::super::table::{SelectTableLine, TableLine};
+        use gpui_kit::VisualTestContext;
+
+        let mut typist = typist(cx);
+        insert_table(&mut typist, 2, 2);
+        typist.type_text("A");
+        typist.press("tab");
+        typist.type_text("B");
+        typist.press("tab");
+        typist.type_text("C");
+        typist.press("tab");
+        typist.type_text("D");
+        let composer = typist.composer.clone();
+
+        let mut visual = VisualTestContext::from_window(typist.handle, typist.cx);
+        visual.update(|window, cx| {
+            let (id, cell) = composer
+                .read(cx)
+                .focused_cell(window, cx)
+                .expect("focused cell");
+            let action = SelectTableLine::new(id, cell, TableLine::Row(cell.row));
+            window.dispatch_action(Box::new(action), cx);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            visual
+                .debug_bounds("composer/table-selected-cell-1-0")
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds("composer/table-selected-cell-1-1")
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds("composer/table-selected-cell-0-1")
+                .is_none()
+        );
+        let other_cell = visual
+            .debug_bounds("composer/table-selected-cell-1-0")
+            .unwrap();
+        let position = gpui_kit::point(other_cell.left() + gpui_kit::px(6.), other_cell.center().y);
+        let right = gpui_kit::MouseButton::Right;
+        visual.simulate_mouse_move(position, None, Default::default());
+        visual.simulate_mouse_up(position, right, Default::default());
+        let column =
+            visual.update(|_, cx| composer.read(cx).active_cell.as_ref().unwrap().1.column);
+        assert_eq!(column, 1);
+        visual.simulate_mouse_down(position, right, Default::default());
+        visual.simulate_mouse_up(position, right, Default::default());
+        visual.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let (id, cell) = composer.active_cell.clone().unwrap();
+                assert_eq!(cell.column, 0);
+                assert!(composer.table_selection.is_some());
+                composer.focus_cell(&id, teams_core::Cell::new(1, 1), window, cx);
+            });
+        });
+        visual.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            visual
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("C\tD")
+        );
+
+        visual.update(|window, cx| {
+            let (id, cell) = composer
+                .read(cx)
+                .focused_cell(window, cx)
+                .expect("focused cell");
+            let action = SelectTableLine::new(id, cell, TableLine::Column(cell.column));
+            window.dispatch_action(Box::new(action), cx);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            visual
+                .debug_bounds("composer/table-selected-cell-0-1")
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds("composer/table-selected-cell-1-1")
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds("composer/table-selected-cell-1-0")
+                .is_none()
+        );
+        visual.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            visual
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("B\nD")
+        );
+        visual.simulate_keystrokes("secondary-a");
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            visual
+                .debug_bounds("composer/table-selected-cell-0-1")
+                .is_none()
+        );
+        visual.simulate_keystrokes("delete");
+        let cells = visual.update(|_, cx| composer.read(cx).draft.table(0).unwrap().rows.clone());
+        assert_eq!(cells, [["A", "B"], ["C", ""]]);
+
+        visual.update(|window, cx| {
+            let (id, cell) = composer.read(cx).focused_cell(window, cx).unwrap();
+            window.dispatch_action(
+                Box::new(SelectTableLine::new(
+                    id,
+                    cell,
+                    TableLine::Column(cell.column),
+                )),
+                cx,
+            );
+        });
+        visual.simulate_keystrokes("delete");
+        let cells = visual.update(|_, cx| composer.read(cx).draft.table(0).unwrap().rows.clone());
+        assert_eq!(cells, [["A", ""], ["C", ""]]);
     }
 
     #[gpui_kit::test]

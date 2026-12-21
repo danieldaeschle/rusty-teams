@@ -204,9 +204,15 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
     if is_one_on_one(chat) || faces.len() < 2 {
         return AvatarSpec::Single(match faces.into_iter().next() {
             Some(first) => face(first),
-            None => Face {
-                user_id: None,
-                name: chat_title(chat),
+            None => match me.filter(|_| is_one_on_one(chat)) {
+                Some(me) => Face {
+                    user_id: Some(me.user_id.clone()),
+                    name: me.display_name.clone(),
+                },
+                None => Face {
+                    user_id: None,
+                    name: chat_title(chat),
+                },
             },
         });
     }

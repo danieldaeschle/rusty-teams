@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use session::{
-    App, BoxFuture, Diagnosis, Error, OpenedTab, Result, TabChannel, TabCommand, TabEvent,
-    Transport, is_login_url, is_personal_terms_page,
+    App, BoxFuture, Diagnosis, Error, OpenedTab, PERSONAL_SIGN_IN_EXPRESSION, Result, TabChannel,
+    TabCommand, TabEvent, Transport, is_login_url, is_personal_terms_page, parse_personal_sign_in,
+    ready_personal_account,
 };
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -35,6 +36,13 @@ pub(crate) enum UiRequest {
         held: bool,
     },
     Retry,
+    /// Shows the sign-in window. `force` brings a visible window forward and reopens one the
+    /// user closed; without it the window is shown once until the session is online again.
+    ShowLogin {
+        force: bool,
+    },
+    /// The session is online again: the next automatic `ShowLogin` may show the window.
+    LoginSettled,
     OpenDialog {
         id: u64,
         spec: DialogSpec,
@@ -94,6 +102,16 @@ impl WebViewTransport {
         };
         let _ = self.send(UiRequest::OpenDialog { id, spec, events });
         (handle, receiver)
+    }
+
+    /// Shows the WebView2 sign-in window. See [`UiRequest::ShowLogin`].
+    pub fn show_login(&self, force: bool) {
+        let _ = self.send(UiRequest::ShowLogin { force });
+    }
+
+    /// Lets the next automatic sign-in prompt show the window again.
+    pub fn login_settled(&self) {
+        let _ = self.send(UiRequest::LoginSettled);
     }
 
     /// Views that failed to come back (e.g. a failed wake after sleep) stay down until a
@@ -225,6 +243,33 @@ impl Transport for WebViewTransport {
                 .urls
                 .get(&App::Teams)
                 .is_some_and(|url| is_personal_terms_page(url))
+    }
+
+    /// Work startup only creates the Teams view. After a personal sign-in that view sits on
+    /// Teams Free, so the default `App::Personal` lookup would miss it.
+    fn personal_account(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            let app = {
+                let state = self.state.borrow();
+                if state.urls.contains_key(&App::Personal) {
+                    App::Personal
+                } else {
+                    App::Teams
+                }
+            };
+            let on_personal = self
+                .state
+                .borrow()
+                .urls
+                .get(&app)
+                .is_some_and(|url| App::Personal.is_app_url(url));
+            if !on_personal {
+                return None;
+            }
+            let (control, _) = self.open(app, false).await.ok()??;
+            let value = control.evaluate(PERSONAL_SIGN_IN_EXPRESSION).await.ok()?;
+            ready_personal_account(&parse_personal_sign_in(&value))
+        })
     }
 }
 
@@ -403,6 +448,26 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn show_login_asks_the_ui_thread_with_the_force_flag() {
+        let ui = fake_ui();
+        ui.transport.show_login(false);
+        assert!(matches!(
+            ui.requests.try_recv(),
+            Ok(UiRequest::ShowLogin { force: false })
+        ));
+        ui.transport.show_login(true);
+        assert!(matches!(
+            ui.requests.try_recv(),
+            Ok(UiRequest::ShowLogin { force: true })
+        ));
+        ui.transport.login_settled();
+        assert!(matches!(
+            ui.requests.try_recv(),
+            Ok(UiRequest::LoginSettled)
+        ));
     }
 
     #[tokio::test]

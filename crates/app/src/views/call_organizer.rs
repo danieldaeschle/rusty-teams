@@ -652,6 +652,7 @@ pub fn camera_menu_button(
     app: &Entity<AppState>,
     model: &CallModel,
     backgrounds: CameraMenu,
+    fullscreen: bool,
 ) -> Option<AnyElement> {
     if !model.can_use_camera() {
         return None;
@@ -660,8 +661,12 @@ pub fn camera_menu_button(
     let model = model.clone();
     Some(
         split_chevron("call-camera-menu", "call-camera-menu-face")
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-                camera_menu(popup, &app, &model, &backgrounds)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, _| {
+                let max_height = super::call_view::header_menu_max_height(
+                    f32::from(window.viewport_size().height),
+                    fullscreen,
+                );
+                camera_menu(popup, &app, &model, &backgrounds, max_height)
             })
             .into_any_element(),
     )
@@ -672,6 +677,7 @@ fn camera_menu(
     app: &Entity<AppState>,
     model: &CallModel,
     backgrounds: &CameraMenu,
+    max_height: f32,
 ) -> PopupMenu {
     let camera_app = app.clone();
     let cameras = super::call_view::device_items(
@@ -683,6 +689,8 @@ fn camera_menu(
     );
     let mut popup = popup
         .min_w(px(MENU_WIDTH))
+        .max_h(px(max_height))
+        .scrollable(true)
         .item(PopupMenuItem::label(tr("calls.chrome.camera")));
     for item in cameras {
         popup = popup.item(item);
