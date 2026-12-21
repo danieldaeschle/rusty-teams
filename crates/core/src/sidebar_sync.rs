@@ -623,7 +623,8 @@ impl<R: Remote> SyncEngine<R> {
         let cached = self.store.chat_last_message_times(&ids)?;
         Ok(records.iter().any(|record| match cached.get(&record.id) {
             None => true,
-            Some(cached_time) => record.last_message_at > *cached_time,
+            // A departure or rename keeps the stored time, which is older than the listed one.
+            Some(cached_time) => !record.keeps_stored_time && record.last_message_at > *cached_time,
         }))
     }
 

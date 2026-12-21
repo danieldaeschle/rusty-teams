@@ -40,6 +40,9 @@ pub struct ChatRecord {
     pub last_event_system: bool,
     pub keeps_stored_preview: bool,
     pub without_last_message: bool,
+    /// Not stored: the listed last message does not move the chat (a departure, a removal, a rename,
+    /// an app install), so a stored chat keeps its time.
+    pub keeps_stored_time: bool,
     /// The group chat's own picture; `None` draws its members' faces.
     pub picture_url: Option<String>,
     /// Not stored: whether `picture_url` came from a source that says so, so `None` clears the stored picture.

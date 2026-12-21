@@ -39,7 +39,8 @@ impl Store {
                     title = CASE WHEN excluded.title IN ('(only you)', 'Unknown User') AND chats.title NOT IN ('', '?', '(only you)', 'Unknown User')
                         THEN chats.title ELSE excluded.title END,
                     member_summary = excluded.member_summary,
-                    last_message_at = CASE WHEN ?15 THEN COALESCE((
+                    last_message_at = CASE WHEN ?19 THEN COALESCE(chats.last_message_at, excluded.last_message_at)
+                        WHEN ?15 THEN COALESCE((
                         SELECT MAX(created_at) FROM messages
                         WHERE conversation_id = excluded.id
                           AND (call_event_json IS NULL OR NOT json_valid(call_event_json)
@@ -98,6 +99,7 @@ impl Store {
                     chat.picture_url,
                     chat.picture_known,
                     chat.read_from_server,
+                    chat.keeps_stored_time,
                 ])?;
                 clear_members.execute([&chat.id])?;
                 for (position, member) in chat.members.iter().enumerate() {
@@ -353,6 +355,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
         last_event_system: false,
         keeps_stored_preview: false,
         without_last_message: false,
+        keeps_stored_time: false,
     })
 }
 

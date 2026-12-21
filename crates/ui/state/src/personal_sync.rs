@@ -1023,7 +1023,9 @@ fn chat_changed(stored: Option<&store::ChatRecord>, incoming: &store::ChatRecord
         || stored.title != incoming.title
         || stored.member_summary != incoming.member_summary
         || stored.members != incoming.members
-        || !same_millis(stored.last_message_at, incoming.last_message_at)
+        // A departure or rename keeps the stored time, which is older than the listed one.
+        || (!incoming.keeps_stored_time
+            && !same_millis(stored.last_message_at, incoming.last_message_at))
         || !same_millis(stored.preview_at, incoming.preview_at)
         || stored.last_message_preview != incoming.last_message_preview
         || stored.last_message_deleted != incoming.last_message_deleted
@@ -1979,6 +1981,25 @@ mod tests {
             Some("ada@example.test"),
             Some("user-ada"),
         ));
+    }
+
+    #[test]
+    fn a_listed_departure_does_not_count_its_time_as_a_change() {
+        let stored = ChatRecord {
+            id: "19:g".to_owned(),
+            last_message_at: "2026-12-01T10:00:00Z".parse().ok(),
+            ..ChatRecord::default()
+        };
+        let incoming = ChatRecord {
+            last_message_at: "2026-12-01T11:00:00Z".parse().ok(),
+            ..stored.clone()
+        };
+        assert!(chat_changed(Some(&stored), &incoming));
+        let departure = ChatRecord {
+            keeps_stored_time: true,
+            ..incoming
+        };
+        assert!(!chat_changed(Some(&stored), &departure));
     }
 
     #[test]

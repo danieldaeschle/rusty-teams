@@ -454,6 +454,15 @@ pub(crate) fn moves_the_chat(record: &MessageRecord) -> bool {
     roster_event(record).is_none_or(|roster| roster.change == RosterChange::Added)
 }
 
+/// [`moves_the_chat`] for the last message the chat listing names.
+pub(crate) fn listed_message_moves_the_chat(message: &Message) -> bool {
+    message
+        .event_detail
+        .as_ref()
+        .and_then(|detail| crate::roster_event::RosterEvent::from_graph(detail, None))
+        .is_none_or(|roster| roster.change == RosterChange::Added)
+}
+
 fn added_only_self(detail: &Value) -> bool {
     let Some(initiator) = detail.pointer("/initiator/user/id").and_then(Value::as_str) else {
         return false;

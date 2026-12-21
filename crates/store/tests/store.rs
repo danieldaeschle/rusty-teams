@@ -2716,6 +2716,40 @@ fn migration_to_v38_forgets_the_time_of_lines_older_code_could_not_read() {
 }
 
 #[test]
+fn a_listed_departure_keeps_the_stored_chat_time() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("group", "Crew", Some(at(10)))])
+        .unwrap();
+    let mut left = chat("group", "Crew", Some(at(11)));
+    left.keeps_stored_time = true;
+    store.upsert_chats(&[left.clone()]).unwrap();
+    assert_eq!(
+        store.chat("group").unwrap().unwrap().last_message_at,
+        Some(at(10))
+    );
+
+    // Cached messages that stop short of the stored time do not lower it.
+    store
+        .upsert_messages(&[message("group", "older", 9)])
+        .unwrap();
+    store.upsert_chats(&[left]).unwrap();
+    assert_eq!(
+        store.chat("group").unwrap().unwrap().last_message_at,
+        Some(at(10))
+    );
+
+    // A chat seen for the first time has no other time than the listed one.
+    let mut first = chat("new", "New", Some(at(11)));
+    first.keeps_stored_time = true;
+    store.upsert_chats(&[first]).unwrap();
+    assert_eq!(
+        store.chat("new").unwrap().unwrap().last_message_at,
+        Some(at(11))
+    );
+}
+
+#[test]
 fn a_chat_without_a_last_message_keeps_the_time_of_its_last_real_activity() {
     let store = Store::open_in_memory().unwrap();
     store

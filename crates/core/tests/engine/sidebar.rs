@@ -209,6 +209,34 @@ async fn warm_refresh_walks_on_while_pages_hold_new_activity() {
     assert_eq!(warm.chat_pages, 3);
 }
 #[tokio::test]
+async fn warm_refresh_does_not_walk_on_for_a_listed_departure() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(120);
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_page_size: 25,
+            ..SyncConfig::default()
+        },
+    );
+    engine.refresh_sidebar().await.unwrap();
+
+    let mut chats = many_chats(120);
+    let preview = chats[0].last_message_preview.as_mut().unwrap();
+    preview.created_date_time = Some(base() + Duration::minutes(500));
+    preview.message_type = Some("systemEventMessage".to_owned());
+    preview.event_detail = Some(json!({
+        "@odata.type": "#microsoft.graph.membersLeftEventMessageDetail",
+        "members": [{"id": "user-ada"}],
+    }));
+    *fake.chats.lock().unwrap() = chats;
+    for _ in 0..2 {
+        *fake.chat_page_calls.lock().unwrap() = 0;
+        let warm = engine.refresh_sidebar().await.unwrap();
+        assert_eq!(warm.chat_pages, 1);
+    }
+}
+#[tokio::test]
 async fn full_refresh_prunes_chats_the_user_left() {
     let fake = Arc::new(Fake::default());
     *fake.chats.lock().unwrap() = many_chats(5);
@@ -1221,4 +1249,31 @@ async fn other_team_failures_do_not_switch_to_the_teams_listing() {
     let summary = engine.refresh_sidebar().await.unwrap();
     assert_eq!((summary.teams, summary.channels), (0, 0));
     assert!(engine.sidebar().unwrap().teams.is_empty());
+}
+
+#[tokio::test]
+async fn a_listed_departure_or_rename_keeps_the_chat_at_its_last_message() {
+    for detail in [
+        json!({"@odata.type": "#microsoft.graph.membersLeftEventMessageDetail",
+            "members": [{"id": "user-ada"}], "initiator": {"user": {"id": "user-ada"}}}),
+        json!({"@odata.type": "#microsoft.graph.chatRenamedEventMessageDetail", "chatDisplayName": "Daily"}),
+    ] {
+        let fake = Arc::new(Fake::default());
+        fake.set_chat_messages(numbered(5));
+        let engine = chat_engine(&fake, SyncConfig::default()).await;
+        engine.fetch_newer(CHAT).await.unwrap();
+        let mut listed = chat(CHAT, Some("Planning"), 50, 5, "user-ada", false);
+        let preview = listed.last_message_preview.as_mut().unwrap();
+        preview.message_type = Some("systemEventMessage".to_owned());
+        preview.event_detail = Some(detail.clone());
+        *fake.chats.lock().unwrap() = vec![listed];
+        engine.refresh_sidebar().await.unwrap();
+        let record = engine.sidebar().unwrap().chats.remove(0);
+        assert_eq!(
+            record.last_message_at,
+            Some(base() + Duration::minutes(5)),
+            "{detail}"
+        );
+        assert_eq!(record.last_message_preview.as_deref(), Some("n5"));
+    }
 }
