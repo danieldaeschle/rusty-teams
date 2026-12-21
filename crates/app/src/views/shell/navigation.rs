@@ -71,6 +71,21 @@ impl AppShell {
             (on_activity && !self.stepping).then(|| self.state.read(cx).selection.clone());
     }
 
+    /// Once an Activity item opens another conversation, Activity counts as a place, also when a
+    /// later item opens the conversation it was entered with.
+    fn forget_activity_entry_once_another_opens(&mut self, cx: &App) {
+        let on_activity = self.sidebar.read(cx).tab() == SidebarTab::Activity;
+        let selection = &self.state.read(cx).selection;
+        if on_activity
+            && self
+                .activity_entered_with
+                .as_ref()
+                .is_some_and(|entered| entered != selection)
+        {
+            self.activity_entered_with = None;
+        }
+    }
+
     /// Notes the place once the current changes have settled: opening a chat from the calendar
     /// changes the selection first and the tab right after, and only the end is a place.
     pub(super) fn note_place_soon(&mut self, cx: &mut Context<Self>) {
@@ -86,6 +101,7 @@ impl AppShell {
                     if this.stepping {
                         return;
                     }
+                    this.forget_activity_entry_once_another_opens(cx);
                     if let Some(place) = this.current_place(cx) {
                         let could = this.nav_state(cx);
                         this.history.visit(place);

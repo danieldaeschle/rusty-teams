@@ -1041,6 +1041,21 @@ pub(crate) mod frames {
         let back = shown(&mut visual);
         assert_ne!(back.0, "activity");
         assert_eq!(back.1.as_deref(), Some(chat));
+        // An item for another chat makes Activity a place, also when a later item opens the chat
+        // Activity was entered with: Back returns to the other chat.
+        let other = "demo-chat-jonas";
+        visual.simulate_keystrokes("ctrl-1");
+        assert_eq!(shown(&mut visual).0, "activity");
+        open(&mut visual, Selection::Chat(other.to_owned()));
+        let at_other = shown(&mut visual);
+        assert_eq!(
+            (at_other.0.as_str(), at_other.1.as_deref()),
+            ("activity", Some(other))
+        );
+        open(&mut visual, Selection::Chat(chat.to_owned()));
+        assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual), at_other);
     }
 
     /// Back that only closes a view on top: the arrow is on with nothing behind, and the channel
