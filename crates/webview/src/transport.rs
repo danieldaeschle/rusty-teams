@@ -301,7 +301,9 @@ mod tests {
             // A view navigating is no outcome; the load that follows is.
             tokio::time::sleep(Duration::from_secs(1)).await;
             state.send_modify(|state| {
-                state.urls.insert(App::Teams, "https://teams.cloud.microsoft/".into());
+                state
+                    .urls
+                    .insert(App::Teams, "https://teams.cloud.microsoft/".into());
             });
             tokio::time::sleep(Duration::from_secs(1)).await;
             state.send_replace(HostState {
@@ -331,18 +333,36 @@ mod tests {
             });
         });
         let started = tokio::time::Instant::now();
-        assert!(ui.transport.open(App::Teams, false).await.unwrap().is_none());
+        assert!(
+            ui.transport
+                .open(App::Teams, false)
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert!(
             started.elapsed() < READY_WAIT,
             "a failed restart ends the wait"
         );
         let again = tokio::time::Instant::now();
-        assert!(ui.transport.open(App::Teams, false).await.unwrap().is_none());
+        assert!(
+            ui.transport
+                .open(App::Teams, false)
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(again.elapsed(), Duration::ZERO, "no second wait");
         assert!(matches!(ui.requests.try_recv(), Ok(UiRequest::Retry)));
         assert!(ui.requests.try_recv().is_err(), "only one restart asked");
         tokio::time::advance(READY_WAIT).await;
-        assert!(ui.transport.open(App::Teams, false).await.unwrap().is_none());
+        assert!(
+            ui.transport
+                .open(App::Teams, false)
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert!(
             matches!(ui.requests.try_recv(), Ok(UiRequest::Retry)),
             "asked again once ready_wait passed"

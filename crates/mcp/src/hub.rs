@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -111,12 +111,54 @@ pub struct NewProposal {
     pub direct: bool,
 }
 
+/// What an agent wants to do with one existing message. One per message is pending at a time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessageAction {
+    React {
+        emoji: String,
+    },
+    Unreact {
+        emoji: String,
+    },
+    Edit {
+        text: String,
+        mentions: Vec<ProposalMention>,
+    },
+    Delete,
+}
+
+impl Default for MessageAction {
+    fn default() -> Self {
+        MessageAction::React {
+            emoji: String::new(),
+        }
+    }
+}
+
+impl MessageAction {
+    pub fn name(&self) -> &'static str {
+        match self {
+            MessageAction::React { .. } => "react",
+            MessageAction::Unreact { .. } => "unreact",
+            MessageAction::Edit { .. } => "edit",
+            MessageAction::Delete => "delete",
+        }
+    }
+
+    pub fn emoji(&self) -> &str {
+        match self {
+            MessageAction::React { emoji } | MessageAction::Unreact { emoji } => emoji,
+            MessageAction::Edit { .. } | MessageAction::Delete => "",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReactionProposal {
     pub id: String,
     pub conversation_id: String,
     pub message_id: String,
-    pub emoji: String,
+    pub action: MessageAction,
     pub agent: Option<String>,
     pub writer: Option<String>,
     pub session_id: Option<String>,
@@ -128,7 +170,7 @@ pub struct ReactionProposal {
 pub struct NewReactionProposal {
     pub conversation_id: String,
     pub message_id: String,
-    pub emoji: String,
+    pub action: MessageAction,
     pub agent: Option<String>,
     pub writer: Option<String>,
     pub session_id: Option<String>,
@@ -233,6 +275,13 @@ pub enum EventKind {
         message_id: String,
         outcome: ReactionOutcome,
     },
+    MessageChangeResolved {
+        proposal_id: String,
+        conversation_id: String,
+        message_id: String,
+        action: &'static str,
+        outcome: ReactionOutcome,
+    },
     ReactionChanged {
         conversation_id: String,
         message_id: String,
@@ -278,6 +327,9 @@ impl EventKind {
             | EventKind::ReactionResolved {
                 conversation_id, ..
             }
+            | EventKind::MessageChangeResolved {
+                conversation_id, ..
+            }
             | EventKind::ReactionChanged {
                 conversation_id, ..
             }
@@ -317,6 +369,7 @@ struct HubState {
     policy: AgentPolicy,
     pending: HashMap<String, Proposal>,
     pending_reactions: HashMap<(String, String), ReactionProposal>,
+    executing_reactions: HashSet<String>,
     events: VecDeque<Event>,
     last_seq: u64,
     captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
@@ -551,10 +604,7 @@ impl AgentHub {
     }
 
     pub fn needs_review(&self, conversation_id: &str, writer: Option<&str>) -> bool {
-        let granted = self.free_writing(conversation_id).is_some_and(|grant| {
-            grant.holder.is_none() || (writer.is_some() && grant.holder.as_deref() == writer)
-        });
-        self.policy().review && !granted
+        needs_review(&self.lock(), conversation_id, writer)
     }
 
     pub fn pending_proposal(&self, conversation_id: &str) -> Option<Proposal> {
@@ -765,35 +815,60 @@ impl AgentHub {
     pub fn add_reaction_proposal(
         &self,
         new: NewReactionProposal,
-    ) -> store::Result<ReactionProposal> {
+    ) -> Result<ReactionProposal, String> {
         let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         let reaction = ReactionProposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
             message_id: new.message_id,
-            emoji: new.emoji,
+            action: new.action,
             agent: new.agent,
             writer: new.writer,
             session_id: new.session_id,
             created_at: now_millis(),
             direct,
         };
-        self.store.insert_agent_reaction(&AgentReactionRecord {
-            id: reaction.id.clone(),
-            conversation_id: reaction.conversation_id.clone(),
-            message_id: reaction.message_id.clone(),
-            emoji: reaction.emoji.clone(),
-            agent: reaction.agent.clone(),
-            session_id: reaction.session_id.clone(),
-            created_at: reaction.created_at,
-            state: PENDING_STATE.to_owned(),
-            resolved_at: None,
-        })?;
         let mut state = self.lock();
-        if let Some(previous) = state
+        let key = reaction_key(&reaction);
+        let replaced = state
             .pending_reactions
-            .insert(reaction_key(&reaction), reaction.clone())
-        {
+            .get(&key)
+            .map(|previous| previous.id.as_str());
+        if replaced.is_some_and(|id| state.executing_reactions.contains(id)) {
+            return Err("a message change is already in progress; wait for its result".to_owned());
+        }
+        self.store
+            .replace_agent_reaction(
+                &AgentReactionRecord {
+                    id: reaction.id.clone(),
+                    conversation_id: reaction.conversation_id.clone(),
+                    message_id: reaction.message_id.clone(),
+                    emoji: reaction.action.emoji().to_owned(),
+                    agent: reaction.agent.clone(),
+                    session_id: reaction.session_id.clone(),
+                    created_at: reaction.created_at,
+                    state: PENDING_STATE.to_owned(),
+                    resolved_at: None,
+                    action: reaction.action.name().to_owned(),
+                    text: match &reaction.action {
+                        MessageAction::Edit { text, .. } => Some(text.clone()),
+                        _ => None,
+                    },
+                    mentions: match &reaction.action {
+                        MessageAction::Edit { mentions, .. } => mentions
+                            .iter()
+                            .map(|mention| AgentProposalMention {
+                                user_id: mention.user_id.clone(),
+                                name: mention.name.clone(),
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    },
+                },
+                replaced,
+            )
+            .map_err(|error| error.to_string())?;
+        if let Some(previous) = state.pending_reactions.insert(key, reaction.clone()) {
             self.finish_reaction(&mut state, &previous, ReactionOutcome::Superseded);
         }
         let _ = self
@@ -802,6 +877,60 @@ impl AgentHub {
         drop(state);
         self.wake.notify_waiters();
         Ok(reaction)
+    }
+
+    pub fn begin_reaction_execution(&self, reaction_id: &str) -> bool {
+        let mut state = self.lock();
+        state
+            .pending_reactions
+            .values()
+            .any(|reaction| reaction.id == reaction_id)
+            && state.executing_reactions.insert(reaction_id.to_owned())
+    }
+
+    pub fn begin_direct_reaction_execution(&self, reaction_id: &str) -> bool {
+        let mut state = self.lock();
+        let Some((key, reaction)) = state
+            .pending_reactions
+            .iter()
+            .find(|(_, reaction)| reaction.id == reaction_id && reaction.direct)
+        else {
+            return false;
+        };
+        if state.executing_reactions.contains(reaction_id) {
+            return false;
+        }
+        let can_write = crate::tools::conversation_kind(&self.store, &reaction.conversation_id)
+            .ok()
+            .flatten()
+            .is_some_and(|kind| {
+                effective_policy(&state).can_write(kind, &reaction.conversation_id)
+            });
+        if !can_write
+            || needs_review(
+                &state,
+                &reaction.conversation_id,
+                reaction.writer.as_deref(),
+            )
+        {
+            let key = key.clone();
+            if let Some(reaction) = state.pending_reactions.get_mut(&key) {
+                reaction.direct = false;
+                let _ = self
+                    .ui
+                    .send(UiEvent::ReactionProposalChanged(reaction.clone()));
+            }
+            return false;
+        }
+        state.executing_reactions.insert(reaction_id.to_owned())
+    }
+
+    pub fn release_reaction_execution(&self, reaction_id: &str) {
+        self.lock().executing_reactions.remove(reaction_id);
+    }
+
+    pub fn reaction_is_executing(&self, reaction_id: &str) -> bool {
+        self.lock().executing_reactions.contains(reaction_id)
     }
 
     pub fn resolve_reaction(&self, reaction_id: &str, outcome: ReactionOutcome) -> bool {
@@ -814,9 +943,27 @@ impl AgentHub {
         else {
             return false;
         };
-        let Some(reaction) = state.pending_reactions.remove(&key) else {
+        if state.executing_reactions.contains(reaction_id) && outcome != ReactionOutcome::Accepted {
             return false;
-        };
+        }
+        let stored =
+            self.store
+                .set_agent_reaction_state(reaction_id, outcome.state(), Some(now_millis()));
+        if !matches!(stored, Ok(true)) {
+            state.executing_reactions.remove(reaction_id);
+            if let Some(reaction) = state.pending_reactions.get_mut(&key) {
+                reaction.direct = false;
+                let _ = self
+                    .ui
+                    .send(UiEvent::ReactionProposalChanged(reaction.clone()));
+            }
+            return false;
+        }
+        state.executing_reactions.remove(reaction_id);
+        let reaction = state
+            .pending_reactions
+            .remove(&key)
+            .expect("proposal exists while locked");
         self.finish_reaction(&mut state, &reaction, outcome);
         let _ = self.ui.send(UiEvent::ReactionProposalRemoved {
             conversation_id: reaction.conversation_id,
@@ -1054,21 +1201,27 @@ impl AgentHub {
         reaction: &ReactionProposal,
         outcome: ReactionOutcome,
     ) {
-        if let Err(error) =
-            self.store
-                .set_agent_reaction_state(&reaction.id, outcome.state(), Some(now_millis()))
-        {
-            eprintln!("mcp: could not store reaction proposal state: {error}");
-        }
-        push_event(
-            state,
-            EventKind::ReactionResolved {
-                proposal_id: reaction.id.clone(),
-                conversation_id: reaction.conversation_id.clone(),
-                message_id: reaction.message_id.clone(),
+        let (proposal_id, conversation_id, message_id) = (
+            reaction.id.clone(),
+            reaction.conversation_id.clone(),
+            reaction.message_id.clone(),
+        );
+        let event = match reaction.action {
+            MessageAction::React { .. } => EventKind::ReactionResolved {
+                proposal_id,
+                conversation_id,
+                message_id,
                 outcome,
             },
-        );
+            _ => EventKind::MessageChangeResolved {
+                proposal_id,
+                conversation_id,
+                message_id,
+                action: reaction.action.name(),
+                outcome,
+            },
+        };
+        push_event(state, event);
     }
 
     fn finish(
@@ -1145,6 +1298,17 @@ fn push_event(state: &mut HubState, kind: EventKind) {
     });
 }
 
+fn needs_review(state: &HubState, conversation_id: &str, writer: Option<&str>) -> bool {
+    let granted = state
+        .free_writing
+        .get(conversation_id)
+        .is_some_and(|grant| {
+            grant.until > Utc::now()
+                && (grant.holder.is_none() || grant.holder.as_deref() == writer)
+        });
+    state.policy.review && !granted
+}
+
 fn reaction_key(reaction: &ReactionProposal) -> (String, String) {
     (
         reaction.conversation_id.clone(),
@@ -1165,12 +1329,35 @@ fn reaction_from_record(record: AgentReactionRecord) -> ReactionProposal {
         id: record.id,
         conversation_id: record.conversation_id,
         message_id: record.message_id,
-        emoji: record.emoji,
+        action: action_from_record(record.action, record.emoji, record.text, record.mentions),
         agent: record.agent,
         writer: None,
         session_id: record.session_id,
         created_at: record.created_at,
         direct: false,
+    }
+}
+
+fn action_from_record(
+    action: String,
+    emoji: String,
+    text: Option<String>,
+    mentions: Vec<AgentProposalMention>,
+) -> MessageAction {
+    match action.as_str() {
+        "unreact" => MessageAction::Unreact { emoji },
+        "edit" => MessageAction::Edit {
+            text: text.unwrap_or_default(),
+            mentions: mentions
+                .into_iter()
+                .map(|mention| ProposalMention {
+                    user_id: mention.user_id,
+                    name: mention.name,
+                })
+                .collect(),
+        },
+        "delete" => MessageAction::Delete,
+        _ => MessageAction::React { emoji },
     }
 }
 
@@ -1279,10 +1466,71 @@ mod tests {
         hub.add_reaction_proposal(NewReactionProposal {
             conversation_id: conversation_id.to_owned(),
             message_id: message_id.to_owned(),
-            emoji: "\u{1F44D}".to_owned(),
+            action: MessageAction::React {
+                emoji: "\u{1F44D}".to_owned(),
+            },
             ..NewReactionProposal::default()
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_dispatched_change_cannot_be_replaced_or_discarded() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let change = |action| NewReactionProposal {
+            conversation_id: "c1".to_owned(),
+            message_id: "m1".to_owned(),
+            action,
+            ..NewReactionProposal::default()
+        };
+        let first = hub
+            .add_reaction_proposal(change(MessageAction::Delete))
+            .unwrap();
+        assert!(hub.begin_reaction_execution(&first.id));
+        assert!(
+            hub.add_reaction_proposal(change(MessageAction::Delete))
+                .is_err()
+        );
+        assert!(!hub.resolve_reaction(&first.id, ReactionOutcome::Discarded));
+        assert!(hub.resolve_reaction(&first.id, ReactionOutcome::Accepted));
+        assert!(
+            hub.add_reaction_proposal(change(MessageAction::Delete))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_queued_direct_delete_goes_to_review_if_the_window_closes() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        store
+            .upsert_chats(&[store::ChatRecord {
+                id: "c1".to_owned(),
+                ..store::ChatRecord::default()
+            }])
+            .unwrap();
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() + chrono::Duration::minutes(1),
+            None,
+            None,
+            true,
+        );
+        let make_change = || NewReactionProposal {
+            conversation_id: "c1".to_owned(),
+            message_id: "m1".to_owned(),
+            action: MessageAction::Delete,
+            direct: true,
+            ..NewReactionProposal::default()
+        };
+        let direct = hub.add_reaction_proposal(make_change()).unwrap();
+        assert!(direct.direct);
+        assert!(hub.begin_direct_reaction_execution(&direct.id));
+        hub.release_reaction_execution(&direct.id);
+
+        hub.stop_free_writing("c1");
+        assert!(!hub.begin_direct_reaction_execution(&direct.id));
+        assert!(!hub.pending_reactions("c1")[0].direct);
+        assert!(hub.begin_reaction_execution(&direct.id));
     }
 
     #[test]
@@ -1789,6 +2037,48 @@ mod tests {
             hub.lock().events[0].kind,
             EventKind::ReactionResolved {
                 outcome: ReactionOutcome::Accepted,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn an_edit_or_delete_survives_a_restart_and_reports_its_action() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let edit = hub
+            .add_reaction_proposal(NewReactionProposal {
+                conversation_id: "c1".to_owned(),
+                message_id: "m1".to_owned(),
+                action: MessageAction::Edit {
+                    text: "green now, @Ada".to_owned(),
+                    mentions: vec![ProposalMention {
+                        user_id: "user-ada".to_owned(),
+                        name: "Ada".to_owned(),
+                    }],
+                },
+                ..NewReactionProposal::default()
+            })
+            .unwrap();
+        let delete = hub
+            .add_reaction_proposal(NewReactionProposal {
+                conversation_id: "c1".to_owned(),
+                message_id: "m2".to_owned(),
+                action: MessageAction::Delete,
+                ..NewReactionProposal::default()
+            })
+            .unwrap();
+        let (sender, _receiver) = unbounded_channel();
+        let restored = AgentHub::new(store, open_policy(), sender);
+        restored.restore_pending().unwrap();
+        let mut pending = restored.pending_reactions("c1");
+        pending.sort_by(|left, right| left.message_id.cmp(&right.message_id));
+        assert_eq!(pending, [edit.clone(), delete]);
+        assert!(restored.resolve_reaction(&edit.id, ReactionOutcome::Discarded));
+        assert!(matches!(
+            &restored.lock().events[0].kind,
+            EventKind::MessageChangeResolved {
+                action: "edit",
+                outcome: ReactionOutcome::Discarded,
                 ..
             }
         ));

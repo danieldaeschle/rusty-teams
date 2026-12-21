@@ -7,8 +7,8 @@ use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
     Access, AgentHub, AgentPolicy, BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo,
     ImageInfo, ImageKind, LinkInfo, Meeting, MeetingDraft, MeetingOutcome, MentionInfo,
-    MessageExtras, Outcome, PersonAvailability, QuoteInfo, ReactionInfo, ServerHandle, SourceError,
-    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    MessageAction, MessageExtras, Outcome, PersonAvailability, QuoteInfo, ReactionInfo,
+    ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -454,7 +454,7 @@ async fn raw_status(addr: std::net::SocketAddr, host: &str, authorization: Optio
 }
 
 #[tokio::test]
-async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
+async fn lists_all_seventeen_tools_and_marks_reads_read_only() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let tools = client.list_all_tools().await.unwrap();
@@ -468,6 +468,9 @@ async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
         let writes = [
             "write_message",
             "add_reaction",
+            "edit_message",
+            "delete_message",
+            "remove_reaction",
             "create_meeting",
             "schedule_wakeup",
         ]
@@ -476,7 +479,12 @@ async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
         if writes {
             let annotations = tool.annotations.as_ref().unwrap();
             assert_eq!(annotations.read_only_hint, Some(false), "{}", tool.name);
-            assert_eq!(annotations.destructive_hint, Some(false), "{}", tool.name);
+            assert_eq!(
+                annotations.destructive_hint,
+                Some(tool.name == "delete_message"),
+                "{}",
+                tool.name
+            );
         }
     }
     assert_eq!(
@@ -484,6 +492,8 @@ async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
         [
             "add_reaction",
             "create_meeting",
+            "delete_message",
+            "edit_message",
             "find_availability",
             "get_image",
             "get_transcript",
@@ -492,6 +502,7 @@ async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
             "list_meetings",
             "read_messages",
             "recent_messages",
+            "remove_reaction",
             "schedule_wakeup",
             "search_messages",
             "wait_for_event",
@@ -1794,7 +1805,9 @@ async fn pending_reaction_proposals_are_capped_per_conversation() {
             .add_reaction_proposal(mcp::NewReactionProposal {
                 conversation_id: ALLOWED_CHAT.to_owned(),
                 message_id: format!("m-{index}"),
-                emoji: "\u{1F44D}".to_owned(),
+                action: MessageAction::React {
+                    emoji: "\u{1F44D}".to_owned(),
+                },
                 ..mcp::NewReactionProposal::default()
             })
             .unwrap();
@@ -2088,5 +2101,121 @@ async fn meetings_need_the_permission_and_go_through_review() {
     assert_eq!(
         (body["state"].as_str(), body["join_url"].as_str()),
         (Some("created"), Some("https://teams.example/new"))
+    );
+}
+
+fn own_message(message_id: &str) -> MessageRecord {
+    MessageRecord {
+        conversation_id: ALLOWED_CHAT.to_owned(),
+        message_id: message_id.to_owned(),
+        sender_id: Some("user-me".to_owned()),
+        sender_name: Some("Me".to_owned()),
+        created_at: Utc.with_ymd_and_hms(2026, 10, 6, 9, 10, 0).unwrap(),
+        body_html: "<p>the build is red</p>".to_owned(),
+        attachments_json: "[]".to_owned(),
+        reactions_json: "[]".to_owned(),
+        mentions_json: "[]".to_owned(),
+        links_json: "[]".to_owned(),
+        ..MessageRecord::default()
+    }
+}
+
+#[tokio::test]
+async fn an_agent_edits_or_deletes_only_the_users_own_messages() {
+    let harness = Harness::start(true).await;
+    harness
+        .store
+        .upsert_messages(&[own_message("mine")])
+        .unwrap();
+    let client = harness.client().await;
+    for (tool, arguments) in [
+        (
+            "edit_message",
+            json!({"conversation_id": ALLOWED_CHAT, "message_id": "m1", "text": "changed"}),
+        ),
+        (
+            "delete_message",
+            json!({"conversation_id": ALLOWED_CHAT, "message_id": "m1"}),
+        ),
+    ] {
+        let (is_error, text) = call(&client, tool, arguments).await;
+        assert!(is_error, "{tool}: {text}");
+        assert!(text.contains("own messages"), "{tool}: {text}");
+    }
+    let cursor = event_cursor(&client).await;
+    let (is_error, body) = call(
+        &client,
+        "edit_message",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": "mine", "text": "the build is green @Ada Example"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    assert_eq!(json_of(&body)["state"], "pending");
+    let pending = harness.hub.pending_reactions(ALLOWED_CHAT);
+    let [edit] = pending.as_slice() else {
+        panic!("one pending change: {pending:?}")
+    };
+    let MessageAction::Edit { text, mentions } = &edit.action else {
+        panic!("an edit: {:?}", edit.action)
+    };
+    assert_eq!(text, "the build is green @Ada Example");
+    assert_eq!(mentions[0].user_id, "user-ada");
+
+    let (is_error, body) = call(
+        &client,
+        "delete_message",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": "mine"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let delete_id = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
+    let pending = harness.hub.pending_reactions(ALLOWED_CHAT);
+    assert_eq!(pending.len(), 1, "the delete replaces the edit");
+    assert_eq!(pending[0].action, MessageAction::Delete);
+    assert!(
+        harness
+            .hub
+            .resolve_reaction(&delete_id, mcp::ReactionOutcome::Accepted)
+    );
+    let events = next_events(&client, cursor).await;
+    let kinds: Vec<(&str, &str)> = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| {
+            (
+                event["action"].as_str().unwrap_or_default(),
+                event["outcome"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(kinds, [("edit", "superseded"), ("delete", "accepted")]);
+    assert_eq!(events["events"][1]["type"], "message_change_resolved");
+}
+
+#[tokio::test]
+async fn an_agent_takes_back_only_a_reaction_the_user_has() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (is_error, text) = call(
+        &client,
+        "remove_reaction",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": "m2", "emoji": "\u{1F44D}"}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("no such reaction"), "{text}");
+    let (is_error, body) = call(
+        &client,
+        "remove_reaction",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "emoji": "\u{1F44D}"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    assert_eq!(
+        harness.hub.pending_reactions(ALLOWED_CHAT)[0].action,
+        MessageAction::Unreact {
+            emoji: "\u{1F44D}".to_owned()
+        }
     );
 }

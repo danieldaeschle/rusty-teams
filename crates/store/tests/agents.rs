@@ -163,6 +163,9 @@ fn reaction(id: &str, message_id: &str, minute: u32) -> AgentReactionRecord {
         created_at: at(minute),
         state: "pending".to_owned(),
         resolved_at: None,
+        action: "react".to_owned(),
+        text: None,
+        mentions: Vec::new(),
     }
 }
 
@@ -279,4 +282,21 @@ fn conversation_people_only_scans_the_newest_messages() {
         store.conversation_people("c1", 1).unwrap(),
         [("new".to_owned(), "new".to_owned())]
     );
+}
+
+#[test]
+fn an_edit_proposal_keeps_its_text_and_mentions() {
+    let store = Store::open_in_memory().unwrap();
+    let edit = AgentReactionRecord {
+        emoji: String::new(),
+        action: "edit".to_owned(),
+        text: Some("Fixed: @Mara the build is green".to_owned()),
+        mentions: vec![AgentProposalMention {
+            user_id: "8:orgid:mara".to_owned(),
+            name: "Mara".to_owned(),
+        }],
+        ..reaction("e1", "m1", 1)
+    };
+    store.insert_agent_reaction(&edit).unwrap();
+    assert_eq!(store.pending_agent_reactions().unwrap(), [edit]);
 }

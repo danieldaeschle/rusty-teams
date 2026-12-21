@@ -1686,6 +1686,9 @@ conversation:
   no_posts: "此频道中暂无帖子"
 proposal:
   send_and_allow: 发送并允许免审
+  pill_unreact: "移除 %{emoji}"
+  pill_delete: "删除这条消息"
+  pill_edit: "将文本改为"
   duration_minutes: "%{minutes} 分钟"
   duration_hours: "%{hours} 小时"
   duration_hours_minutes: "%{hours} 小时 %{minutes} 分钟"
@@ -2670,6 +2673,9 @@ agent_api:
   could_not_create: "无法创建“%{subject}”：%{reason}"
   proposes_reply: "%{agent} 建议这样回复"
   proposes_reaction: "%{agent} 建议发送表情回应"
+  proposes_edit: "%{agent} 建议编辑消息"
+  proposes_delete: "%{agent} 建议删除一条消息"
+  proposes_unreact: "%{agent} 建议移除一个回应"
   headline_in: "%{chat}：%{title}"
   reaction_to: "用 %{glyph} 回应：%{excerpt}"
   not_in_contacts: "%{name}（不在你的联系人中）"

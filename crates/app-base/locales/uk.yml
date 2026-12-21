@@ -1686,6 +1686,9 @@ conversation:
   no_posts: "У цьому каналі ще немає дописів"
 proposal:
   send_and_allow: Надіслати й дозволити на
+  pill_unreact: "видалити %{emoji}"
+  pill_delete: "видалити це повідомлення"
+  pill_edit: "змінити текст на"
   duration_minutes: "%{minutes} хв"
   duration_hours: "%{hours} год"
   duration_hours_minutes: "%{hours} год %{minutes} хв"
@@ -2670,6 +2673,9 @@ agent_api:
   could_not_create: "Не вдалося створити %{subject}: %{reason}"
   proposes_reply: "%{agent} пропонує відповідь"
   proposes_reaction: "%{agent} пропонує реакцію"
+  proposes_edit: "%{agent} пропонує редагування"
+  proposes_delete: "%{agent} пропонує видалити повідомлення"
+  proposes_unreact: "%{agent} пропонує видалити реакцію"
   headline_in: "%{title} у %{chat}"
   reaction_to: "%{glyph} на: %{excerpt}"
   not_in_contacts: "%{name} (немає у ваших контактах)"

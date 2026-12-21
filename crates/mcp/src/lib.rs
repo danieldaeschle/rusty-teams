@@ -12,8 +12,8 @@ mod tools;
 
 pub use hub::{
     AgentHub, CaptionLine, Event, EventKind, FreeWriting, FreeWritingAsk, MeetingOutcome,
-    MeetingProposal, NewProposal, NewReactionProposal, Outcome, Proposal, ProposalImage,
-    ProposalMention, ReactionOutcome, ReactionProposal, Revision, UiEvent, Wakeup,
+    MeetingProposal, MessageAction, NewProposal, NewReactionProposal, Outcome, Proposal,
+    ProposalImage, ProposalMention, ReactionOutcome, ReactionProposal, Revision, UiEvent, Wakeup,
 };
 pub use policy::{Access, AgentPolicy, ConversationKind, DEFAULT_PORT};
 pub use remote::{ListedTool, ToolSession};
