@@ -18,7 +18,7 @@ use super::call_organizer::{pill, tile_menu};
 use super::call_toolbar::{counted_tool_face, on_tool_click};
 use super::call_view::{BANNER_HEIGHT, MENU_WIDTH};
 use super::scroll_edge::with_top_edge;
-use super::widgets::{Corner, corner_badge, count_badge, icon};
+use super::widgets::{Corner, corner_badge_at, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{
     ActiveCall, CallModel, OptionsDialog, PeopleSections, PersonRow, people_count, people_sections,
@@ -68,9 +68,8 @@ pub fn people_button(app: &Entity<AppState>, model: &CallModel, open: bool) -> S
     })
     .when(raised_hands > 0, |button| {
         button.child(
-            corner_badge(Corner::TopRight, 4.)
-                // Raised above the head count beside the icon.
-                .top(px(-HANDS_BADGE_RISE))
+            // Raised above the head count beside the icon.
+            corner_badge_at(Corner::TopRight, 4., HANDS_BADGE_RISE)
                 .child(count_badge(raised_hands as u32, false)),
         )
     });
