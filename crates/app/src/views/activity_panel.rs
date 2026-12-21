@@ -645,6 +645,9 @@ impl<'a> ReactionImages<'a> {
                 .items_center()
                 .child(
                     img(source.clone())
+                        .id(ElementId::Name(
+                            format!("activity-reaction-preview-{}", glyph).into(),
+                        ))
                         .h(px(14.))
                         .min_w(px(14.))
                         .max_w(px(96.))
@@ -662,6 +665,9 @@ impl<'a> ReactionImages<'a> {
         (
             marker.child(
                 img(source)
+                    .id(ElementId::Name(
+                        format!("activity-reaction-badge-{}", glyph).into(),
+                    ))
                     .size(px(KIND_MARKER_SIZE - 4.))
                     .object_fit(ObjectFit::Contain)
                     .with_fallback(heart)
