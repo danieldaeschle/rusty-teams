@@ -71,12 +71,12 @@ def main():
             relative = file.relative_to(ROOT).as_posix()
             if relative in SKIPPED_FILES:
                 continue
-            original = file.read_text()
+            original = file.read_text(encoding="utf-8")
             code, tests = split_tests(original)
             converted = convert(code)
             if converted == code:
                 continue
-            file.write_text(with_import(converted, import_path) + tests)
+            file.write_text(with_import(converted, import_path) + tests, encoding="utf-8")
             changed += 1
     print(f"converted {changed} files")
 
