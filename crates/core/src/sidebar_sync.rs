@@ -115,8 +115,13 @@ impl<R: Remote> SyncEngine<R> {
             self.refresh_notes_chat(states.as_deref(), &my_user_id)
                 .await,
         );
-        self.apply_channel_read_states(states.as_deref(), &my_user_id, app_horizon_ms);
-        self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, app_horizon_ms);
+        {
+            // A mark-all response can arrive while the sidebar's requests are in flight.
+            let known = self.app_channel_horizon_ms.lock().unwrap();
+            let horizon = app_horizon_ms.max(*known);
+            self.apply_channel_read_states(states.as_deref(), &my_user_id, horizon);
+            self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, horizon);
+        }
         self.apply_muted_chats(states);
         if full {
             if complete {

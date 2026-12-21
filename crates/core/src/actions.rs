@@ -559,12 +559,14 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn mark_all_channels_read(&self) -> Result<()> {
-        let horizon = self
-            .remote
-            .mark_all_channels_read(Utc::now().timestamp_millis())
-            .await?;
-        *self.app_channel_horizon_ms.lock().unwrap() = horizon.channel_ms;
-        self.store.mark_all_channels_read()?;
+        let now_ms = Utc::now().timestamp_millis();
+        let _guard = self.mark_all_channels_lock.lock().await;
+        let horizon = self.remote.mark_all_channels_read(now_ms).await?;
+        {
+            let mut known = self.app_channel_horizon_ms.lock().unwrap();
+            *known = (*known).max(horizon.channel_ms);
+            self.store.mark_channels_read_through(*known)?;
+        }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }

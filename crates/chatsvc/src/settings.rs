@@ -124,10 +124,8 @@ impl<T: MessageTransport> UserSettings<T> {
     /// Teams' "Mark all as read" for channels: one write, the channel entry of `appConsumptionHorizon` moves to now.
     pub async fn mark_all_channels_read(&self, now_ms: i64) -> Result<AppConsumptionHorizon> {
         let properties = self.properties().await?;
-        let horizon = AppConsumptionHorizon {
-            channel_ms: now_ms,
-            ..parse_app_consumption_horizon(&properties)
-        };
+        let mut horizon = parse_app_consumption_horizon(&properties);
+        horizon.channel_ms = horizon.channel_ms.max(now_ms);
         self.set_property(APP_HORIZON_KEY, Value::String(horizon.property_value()))
             .await?;
         Ok(horizon)

@@ -504,7 +504,7 @@ async fn collapse_and_section_settings_go_through_the_source() {
     assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
     assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
     assert_eq!(
-        teams_core::stored_section_settings(engine.store()),
+        teams_core::stored_section_settings(engine.store()).unwrap(),
         ChatSectionSettings {
             muted: Some(false),
             meeting: Some(true),

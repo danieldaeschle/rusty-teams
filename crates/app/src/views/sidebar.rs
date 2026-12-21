@@ -843,8 +843,9 @@ impl SidebarView {
                         .disabled(read_only)
                         .on_click(move |_, _, cx| {
                             read_state.update(cx, |state, cx| {
+                                let mark_channels = state.combined_chat_view();
                                 state.mark_all_chats_read(cx);
-                                if state.combined_chat_view() {
+                                if mark_channels {
                                     state.mark_all_channels_read(cx);
                                 }
                             });

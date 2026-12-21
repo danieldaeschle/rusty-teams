@@ -587,7 +587,7 @@ fn from_record(record: FolderRecord) -> ChatFolder {
     }
 }
 
-pub fn stored_section_settings(store: &Store) -> ChatSectionSettings {
+pub fn stored_section_settings(store: &Store) -> Result<ChatSectionSettings> {
     let [
         muted,
         meeting,
@@ -601,16 +601,15 @@ pub fn stored_section_settings(store: &Store) -> ChatSectionSettings {
             META_MESSAGE_PREVIEWS,
             META_ADAPTIVE_RAIL,
             META_COMBINED_VIEW,
-        ])
-        .unwrap_or_default()
+        ])?
         .map(|value| value.and_then(|value| value.parse().ok()));
-    ChatSectionSettings {
+    Ok(ChatSectionSettings {
         muted,
         meeting,
         message_previews,
         adaptive_rail,
         combined_view,
-    }
+    })
 }
 
 pub fn store_section_settings(store: &Store, settings: &ChatSectionSettings) -> Result<()> {
@@ -694,7 +693,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     fn apply_section_settings(&self, settings: &ChatSectionSettings) -> Result<()> {
-        if stored_section_settings(&self.store) != *settings {
+        if stored_section_settings(&self.store).as_ref().ok() != Some(settings) {
             store_section_settings(&self.store, settings)?;
             let _ = self.events.send(CoreEvent::FoldersChanged);
         }
@@ -703,12 +702,17 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn set_section_enabled(&self, section: ChatSection, enabled: bool) -> Result<()> {
         let _guard = self.chat_list_settings_lock.lock().await;
+        let previous = stored_section_settings(&self.store)?;
         self.folder_source()?
             .set_section_enabled(section, enabled)
             .await?;
-        let mut settings = stored_section_settings(&self.store);
+        let mut settings = previous;
         settings.set(section, enabled);
-        self.apply_section_settings(&settings)
+        if previous != settings {
+            store_section_settings(&self.store, &settings)?;
+            let _ = self.events.send(CoreEvent::FoldersChanged);
+        }
+        Ok(())
     }
 
     pub async fn set_skin_tone(&self, tone: u8) -> Result<()> {

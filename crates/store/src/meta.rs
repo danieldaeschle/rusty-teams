@@ -41,7 +41,12 @@ impl Store {
         {
             let mut query = transaction.prepare("SELECT value FROM meta WHERE key = ?1")?;
             for (key, value) in keys.into_iter().zip(&mut values) {
-                *value = query.query_row([key], |row| row.get(0)).optional()?;
+                // An invalid value belongs to this key only. Keep neighboring
+                // preferences from the same snapshot.
+                *value = query
+                    .query_row([key], |row| Ok(row.get::<_, String>(0).ok()))
+                    .optional()?
+                    .flatten();
             }
         }
         transaction.commit()?;
@@ -79,6 +84,20 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn org_meta_snapshot_keeps_valid_preferences_next_to_a_bad_value() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_meta("previews", "false").unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute("INSERT INTO meta (key, value) VALUES ('layout', X'FF')", [])
+            .unwrap();
+        let [layout, previews] = store.org_meta_snapshot(["layout", "previews"]).unwrap();
+        assert_eq!(layout, None);
+        assert_eq!(previews.as_deref(), Some("false"));
+    }
 
     #[test]
     fn org_meta_batch_rolls_back_every_setting_on_error() {
