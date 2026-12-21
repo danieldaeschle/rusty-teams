@@ -35,7 +35,7 @@ use crate::screen::{
     start_screen_capture_frames,
 };
 use crate::send_control::{
-    EncoderLimits, LayerPlan, SendLimit, encoder_limits, keyframe_rids, plan_layers,
+    EncoderLimits, LayerPlan, SendLimit, encoder_limits, keyframe_rids, largest_max_fs, plan_layers,
 };
 use crate::standout::StandoutOverlay;
 use crate::timeline::Timeline;
@@ -444,6 +444,9 @@ impl LocalVideo {
         source: SendSource,
         limits: &[SendLimit],
     ) -> Result<Option<Vec<LayerPlan>>> {
+        if source == SendSource::Camera {
+            self.blur.set_send_max_fs(largest_max_fs(limits));
+        }
         let sending = match source {
             SendSource::Camera => self.camera_on(),
             SendSource::Screen => self.share_live(),

@@ -315,9 +315,23 @@ impl Harness {
     }
 
     fn transport(&self) -> StreamableHttpClientTransport<reqwest::Client> {
+        self.transport_with_token(TOKEN)
+    }
+
+    fn transport_with_token(&self, token: &str) -> StreamableHttpClientTransport<reqwest::Client> {
         StreamableHttpClientTransport::from_config(
-            StreamableHttpClientTransportConfig::with_uri(self.url()).auth_header(TOKEN),
+            StreamableHttpClientTransportConfig::with_uri(self.url()).auth_header(token),
         )
+    }
+
+    async fn client_with_token(
+        &self,
+        token: &str,
+    ) -> RunningService<rmcp::RoleClient, ClientConfig> {
+        ClientConfig::default()
+            .serve(self.transport_with_token(token))
+            .await
+            .unwrap()
     }
 }
 
@@ -997,7 +1011,9 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
         None,
         false,
     );
-    let reconnected = harness.client().await;
+    let reconnected = harness
+        .client_with_token(&harness.hub.session_token("app-run"))
+        .await;
     let free_until = |body: String| {
         let body: Value = serde_json::from_str(&body).unwrap();
         body["chats"]
@@ -1008,10 +1024,89 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
             .unwrap()["free_until"]
             .clone()
     };
-    let (_, body) = call(&reconnected, "list_chats", json!({})).await;
+    let (_, body) = call(&other, "list_chats", json!({"session_id": "app-run"})).await;
     assert!(free_until(body).is_null());
-    let (_, body) = call(&reconnected, "list_chats", json!({"session_id": "app-run"})).await;
+    let (_, body) = call(&reconnected, "list_chats", json!({})).await;
     assert!(free_until(body).is_string());
+}
+
+#[tokio::test]
+async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
+    let harness = Harness::start(true).await;
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([
+            ("first".to_owned(), None),
+            ("second".to_owned(), None),
+        ]));
+    let first = harness
+        .client_with_token(&harness.hub.session_token("first"))
+        .await;
+    let global = harness.client().await;
+    let args = |session: &str, prompt: &str| {
+        json!({
+            "session_id": session, "delay_seconds": 60, "reason": "CI", "prompt": prompt,
+        })
+    };
+    let (error, body) = call(&first, "schedule_wakeup", args("first", "check CI")).await;
+    assert!(!error, "{body}");
+    for session in ["second", "first"] {
+        let (error, body) = call(&global, "schedule_wakeup", args(session, "check")).await;
+        assert!(error, "{body}");
+    }
+    let (error, body) = call(&first, "schedule_wakeup", args("first", &"x".repeat(2001))).await;
+    assert!(error, "{body}");
+    assert!(body.contains("prompt"), "{body}");
+}
+
+#[tokio::test]
+async fn a_claimed_session_id_never_borrows_another_runs_window() {
+    let harness = Harness::start(true).await;
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([
+            ("first".to_owned(), Some("claude".to_owned())),
+            ("second".to_owned(), Some("claude".to_owned())),
+        ]));
+    let first = harness
+        .client_with_token(&harness.hub.session_token("first"))
+        .await;
+    let second = harness
+        .client_with_token(&harness.hub.session_token("second"))
+        .await;
+    let global = harness.client().await;
+    let args = json!({
+        "conversation_id": ALLOWED_CHAT, "text": "answer", "session_id": "first",
+    });
+    let (error, body) = call(&first, "write_message", args.clone()).await;
+    assert!(!error, "{body}");
+    let pending = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(pending.writer.as_deref(), Some("session:first"));
+    harness.hub.grant_free_writing(
+        ALLOWED_CHAT,
+        Utc::now() + chrono::Duration::minutes(5),
+        pending.writer.clone(),
+        None,
+        false,
+    );
+    let (_, body) = call(&first, "write_message", args.clone()).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["state"],
+        "sending"
+    );
+    for client in [&second, &global] {
+        let (error, body) = call(client, "write_message", args.clone()).await;
+        assert!(!error, "{body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["state"],
+            "pending"
+        );
+    }
+    harness.hub.revoke_session_token("first");
+    let refused = first
+        .call_tool(CallToolRequestParams::new("list_chats"))
+        .await;
+    assert!(refused.is_err());
 }
 
 #[tokio::test]

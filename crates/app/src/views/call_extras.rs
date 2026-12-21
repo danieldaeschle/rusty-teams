@@ -142,12 +142,27 @@ pub fn hold_panel(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElemen
 
 pub fn whiteboard_stage(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {
     let label = model.whiteboard_label()?;
-    let open = model.whiteboard_url().is_some().then(|| {
+    let glyph = if model.content_share_is_whiteboard() {
+        IconName::Pencil
+    } else {
+        IconName::FileText
+    };
+    let subject = model.content_share_subject().map(|subject| {
+        div()
+            .max_w_full()
+            .min_w_0()
+            .truncate()
+            .text_center()
+            .text_size(px(14.))
+            .text_color(hsla(0., 0., 1., 0.72))
+            .child(subject.to_owned())
+    });
+    let open = model.content_share_url().is_some().then(|| {
         let app = app.clone();
         Button::new("call-whiteboard-open")
             .label(tr("calls.chrome.open_in_browser"))
             .icon(IconName::ExternalLink)
-            .on_click(move |_, _, cx| app.update(cx, |state, cx| state.open_call_whiteboard(cx)))
+            .on_click(move |_, _, cx| app.update(cx, |state, cx| state.open_call_content_share(cx)))
     });
     Some(
         v_flex()
@@ -155,19 +170,25 @@ pub fn whiteboard_stage(app: &Entity<AppState>, model: &CallModel) -> Option<Any
             .flex_1()
             .min_w_0()
             .h_full()
+            .px(px(24.))
+            .overflow_hidden()
             .items_center()
             .justify_center()
             .gap(px(12.))
             .rounded(px(STAGE_RADIUS))
             .bg(hsla(0., 0., 0.04, 1.))
             .text_color(theme::white())
-            .child(icon(IconName::Pencil, 56., theme::white()))
+            .child(icon(glyph, 56., theme::white()))
             .child(
                 div()
+                    .max_w_full()
+                    .min_w_0()
+                    .text_center()
                     .text_size(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(label),
             )
+            .children(subject)
             .children(open)
             .into_any_element(),
     )

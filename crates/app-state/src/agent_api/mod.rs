@@ -6,7 +6,6 @@ pub mod source;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 use app_base::agent_api::{extras, image_scale};
 use app_base::ui_locale::tr_with;
@@ -233,12 +232,30 @@ pub fn mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
     }
 }
 
+pub fn session_mcp_endpoint(session_id: &str, cx: &App) -> Option<McpEndpoint> {
+    let mut endpoint = mcp_endpoint(cx)?;
+    endpoint.token = handle(cx)?.read(cx).hub.session_token(session_id);
+    Some(endpoint)
+}
+
 pub fn configured_endpoint(cx: &App) -> Option<McpEndpoint> {
     let api = handle(cx)?.read(cx);
     Some(McpEndpoint {
         url: endpoint_url(api.hub.policy().port),
         token: api.token.clone(),
     })
+}
+
+pub fn rename_session_tokens(from: &str, to: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.rename_session_tokens(from, to);
+    }
+}
+
+pub fn revoke_session_token(session_id: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.revoke_session_token(session_id);
+    }
 }
 
 pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
@@ -714,6 +731,7 @@ impl AgentApi {
 
     pub fn regenerate_token(&mut self, cx: &mut Context<Self>) {
         if let Ok(token) = mcp::regenerate_token(&self.store) {
+            self.hub.clear_session_tokens();
             self.token = token;
             self.reinstall_agent_configs(cx);
             if self.hub.policy().enabled {

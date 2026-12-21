@@ -560,13 +560,16 @@ fn keeps_when_capture_known(captures: Option<bool>) -> bool {
 #[cfg(any(target_os = "linux", test))]
 fn captures_from_querycap(capabilities: u32, device_caps: u32) -> bool {
     const VIDEO_CAPTURE: u32 = 0x0000_0001;
+    // Media-controller-centric ISP nodes (e.g. Intel IPU6/IPU7 ISYS, Qualcomm CAMSS) require
+    // external media-graph pipeline setup and cannot be opened as standalone V4L2 cameras.
+    const IO_MC: u32 = 0x2000_0000;
     const DEVICE_CAPS: u32 = 0x8000_0000;
     let caps = if capabilities & DEVICE_CAPS != 0 {
         device_caps
     } else {
         capabilities
     };
-    caps & VIDEO_CAPTURE != 0
+    caps & VIDEO_CAPTURE != 0 && caps & IO_MC == 0
 }
 
 #[cfg(test)]
@@ -594,8 +597,9 @@ struct NodeProfile {
     formats: Vec<u32>,
 }
 
-/// Keep a node unless we know it gives no picture the capture can open: a metadata node, or a
-/// face sign-in IR sensor that only offers greyscale. Unknown stays listed.
+/// Keep a node unless we know it gives no picture the capture can open: a metadata node, a
+/// media-controller-centric raw ISP node, or a face sign-in IR sensor that only offers greyscale.
+/// Unknown stays listed.
 #[cfg(any(target_os = "linux", test))]
 fn keeps_node(profile: Option<&NodeProfile>) -> bool {
     profile.is_none_or(|profile| profile.captures && opens_a_format(&profile.formats))
@@ -1833,6 +1837,33 @@ mod tests {
         assert_eq!(listed[0].key, "0");
         assert_eq!(listed[0].name, "Logitech Webcam C930e");
         assert!(keeps_when_capture_known(None));
+    }
+
+    #[test]
+    fn media_controller_isp_nodes_are_not_listed_as_cameras() {
+        // Intel IPU6 ISYS capture node sets V4L2_CAP_IO_MC alongside V4L2_CAP_VIDEO_CAPTURE.
+        assert!(!captures_from_querycap(0xa4a0_0001, 0x24a0_0001));
+        // Older driver without V4L2_CAP_DEVICE_CAPS setting IO_MC directly in capabilities.
+        assert!(!captures_from_querycap(0x2420_0001, 0));
+        // Regular UVC webcam and v4l2loopback virtual camera stay eligible.
+        assert!(captures_from_querycap(0x84a0_0001, 0x0420_0001));
+        assert!(captures_from_querycap(0x8520_0001, 0x0520_0001));
+
+        let nodes = [
+            (
+                0,
+                node(captures_from_querycap(0xa4a0_0001, 0x24a0_0001), &[b"YUYV"]),
+            ),
+            (
+                47,
+                node(captures_from_querycap(0xa4a0_0001, 0x24a0_0001), &[b"YUYV"]),
+            ),
+            (
+                60,
+                node(captures_from_querycap(0x8520_0001, 0x0520_0001), &[b"YUYV"]),
+            ),
+        ];
+        assert_eq!(first_listed_index(&nodes), 60);
     }
 
     #[test]
