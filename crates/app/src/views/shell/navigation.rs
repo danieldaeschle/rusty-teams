@@ -280,25 +280,43 @@ impl AppShell {
     }
 }
 
-/// The mouse side buttons, on release, wherever the pointer is: elements that occlude the shell
-/// (title bar controls, banners, pills) would otherwise swallow them.
+/// The mouse side buttons, wherever the pointer is: elements that occlude the shell (title bar
+/// controls, banners, pills) would otherwise swallow them. They step on release, except on macOS:
+/// mice such as the Logitech MX Master send them as swipes, which arrive as a press only.
 pub(super) fn side_button_probe(shell: WeakEntity<AppShell>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |_, _, window, _| {
-            let shell = shell.clone();
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                let direction = match event.button {
-                    MouseButton::Navigate(NavigationDirection::Back) => Direction::Back,
-                    MouseButton::Navigate(NavigationDirection::Forward) => Direction::Forward,
-                    _ => return,
-                };
-                if phase == DispatchPhase::Bubble {
-                    shell
-                        .update(cx, |shell, cx| shell.go(direction, window, cx))
-                        .ok();
-                }
-            });
+            if cfg!(target_os = "macos") {
+                let shell = shell.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    side_button_step(&shell, event.button, phase, window, cx);
+                });
+            } else {
+                let shell = shell.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    side_button_step(&shell, event.button, phase, window, cx);
+                });
+            }
         },
     )
+}
+
+fn side_button_step(
+    shell: &WeakEntity<AppShell>,
+    button: MouseButton,
+    phase: DispatchPhase,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let direction = match button {
+        MouseButton::Navigate(NavigationDirection::Back) => Direction::Back,
+        MouseButton::Navigate(NavigationDirection::Forward) => Direction::Forward,
+        _ => return,
+    };
+    if phase == DispatchPhase::Bubble {
+        shell
+            .update(cx, |shell, cx| shell.go(direction, window, cx))
+            .ok();
+    }
 }
