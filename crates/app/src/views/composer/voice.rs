@@ -1,9 +1,9 @@
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{h_flex, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -36,6 +36,11 @@ fn temp_voice_path() -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     std::env::temp_dir().join(format!("rusty-voice-{}-{stamp}.m4a", std::process::id()))
+}
+
+fn format_elapsed(elapsed: Duration) -> String {
+    let total = elapsed.as_secs();
+    format!("{}:{:02}", total / 60, total % 60)
 }
 
 fn start_recorder(path: &PathBuf) -> std::io::Result<Child> {
@@ -80,45 +85,84 @@ impl Composer {
         if !can_record {
             return None;
         }
-        let recording = self.voice_recording.is_some();
-        let tooltip_text = if recording {
+        let sending = self.voice_sending;
+        let elapsed = self
+            .voice_recording
+            .as_ref()
+            .map(|r| r.started_at.elapsed());
+        let recording = elapsed.is_some();
+        let tooltip_text = if sending {
+            "Sending voice note…"
+        } else if recording {
             "Stop and send voice note"
         } else {
             "Record voice note"
         };
+        let label = if sending {
+            Some("Sending…".to_owned())
+        } else {
+            elapsed.map(format_elapsed)
+        };
         Some(
             div()
                 .id("composer-voice")
-                .size(px(COMPOSER_BUTTON_SIZE))
+                .h(px(COMPOSER_BUTTON_SIZE))
+                .when(label.is_none(), |button| button.w(px(COMPOSER_BUTTON_SIZE)))
+                .when(label.is_some(), |button| button.px(px(8.)))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(px(8.))
-                .cursor_pointer()
-                .when(recording, |button| button.bg(theme::popup_hover()))
-                .hover(|button| button.bg(theme::popup_hover()))
+                .when(!sending, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(|button| button.bg(theme::popup_hover()))
+                })
+                .when(recording, |button| button.bg(theme::red_tint()))
+                .when(sending, |button| button.opacity(0.65))
                 .tooltip(move |window, cx| Tooltip::new(tooltip_text).build(window, cx))
-                .child(symbol(
-                    if recording { "stop_circle" } else { "mic" },
-                    COMPOSER_ICON_SIZE,
-                    if recording {
-                        theme::red()
-                    } else {
-                        theme::text_muted()
-                    },
-                ))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_recording(cx))),
+                .child(
+                    h_flex()
+                        .gap(px(5.))
+                        .items_center()
+                        .child(symbol(
+                            if recording { "stop_circle" } else { "mic" },
+                            COMPOSER_ICON_SIZE,
+                            if recording {
+                                theme::red()
+                            } else {
+                                theme::text_muted()
+                            },
+                        ))
+                        .children(label.map(|text| {
+                            div()
+                                .text_size(px(12.))
+                                .text_color(if recording {
+                                    theme::red()
+                                } else {
+                                    theme::text_muted()
+                                })
+                                .child(text)
+                        })),
+                )
+                .when(!sending, |button| {
+                    button.on_click(cx.listener(|this, _, _, cx| this.toggle_voice_recording(cx)))
+                }),
         )
     }
 
     pub(super) fn toggle_voice_recording(&mut self, cx: &mut Context<Self>) {
+        if self.voice_sending {
+            return;
+        }
         if let Some(mut recording) = self.voice_recording.take() {
             let duration_seconds = recording.started_at.elapsed().as_secs().max(1) as u32;
             let conversation_id = recording.conversation_id.clone();
             let path = std::mem::take(&mut recording.path);
             let child = recording.child.take();
             drop(recording);
+            self.voice_sending = true;
             let app = self.app.clone();
             let session = app.read(cx).personal_session.clone();
             let display_name = app
@@ -135,9 +179,11 @@ impl Composer {
                     let _ = child.wait();
                 }
                 let _ = std::fs::remove_file(&path);
+                self.voice_sending = false;
+                cx.notify();
                 return;
             };
-            cx.spawn(async move |_, cx| {
+            cx.spawn(async move |this, cx| {
                 let result = app_base::runtime::spawn(async move {
                     if let Some(mut child) = child {
                         if let Some(mut stdin) = child.stdin.take() {
@@ -181,10 +227,22 @@ impl Composer {
                     Ok::<(), String>(())
                 })
                 .await;
-                if let Ok(Err(message)) = result {
-                    let _ = app.update(cx, |state, cx| {
-                        state.raise_notice(message, None, cx);
-                    });
+                let _ = this.update(cx, |composer, cx| {
+                    composer.voice_sending = false;
+                    cx.notify();
+                });
+                match result {
+                    Ok(Ok(())) => {
+                        let _ = app.update(cx, |state, cx| {
+                            state.raise_notice("Voice note sent".to_owned(), None, cx);
+                        });
+                    }
+                    Ok(Err(message)) => {
+                        let _ = app.update(cx, |state, cx| {
+                            state.raise_notice(message, None, cx);
+                        });
+                    }
+                    Err(_) => {}
                 }
             })
             .detach();
@@ -203,6 +261,28 @@ impl Composer {
                     conversation_id,
                 });
                 cx.notify();
+                // Tick the visible elapsed timer every 500 ms while recording.
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(500))
+                            .await;
+                        let still_recording = this
+                            .update(cx, |composer, cx| {
+                                if composer.voice_recording.is_some() {
+                                    cx.notify();
+                                    true
+                                } else {
+                                    false
+                                }
+                            })
+                            .unwrap_or(false);
+                        if !still_recording {
+                            break;
+                        }
+                    }
+                })
+                .detach();
             }
             Err(error) => {
                 self.app.update(cx, |state, cx| {

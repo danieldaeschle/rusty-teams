@@ -369,6 +369,32 @@ fn play_badge() -> Div {
         )
 }
 
+fn toggle_voice_playback(path: &std::path::Path, key: &str) {
+    static PLAYING: std::sync::OnceLock<std::sync::Mutex<Option<(String, std::process::Child)>>> =
+        std::sync::OnceLock::new();
+    let lock = PLAYING.get_or_init(|| std::sync::Mutex::new(None));
+    let Ok(mut current) = lock.lock() else {
+        return;
+    };
+    if let Some((active_key, mut child)) = current.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+        if active_key == key {
+            return;
+        }
+    }
+    if let Ok(child) = std::process::Command::new("ffplay")
+        .args(["-nodisp", "-autoexit", "-loglevel", "quiet"])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        *current = Some((key.to_owned(), child));
+    }
+}
+
 fn file_view(
     card: &FileCard,
     id: String,
@@ -376,12 +402,52 @@ fn file_view(
     actions: Option<&FileActions>,
     directory: &Directory,
 ) -> AnyElement {
-    let badge = file_badge(card.kind, FILE_BADGE_SIZE);
-    let url = card.open_url.clone();
-    let preview_file = actions.map(|actions| actions.preview.clone());
+    let is_voice = card.content_type.as_deref() == Some("audio/mp4");
     let state = actions
         .and_then(|actions| actions.states.get(index))
         .and_then(Option::as_ref);
+    let saved_path = match state {
+        Some(DownloadState::Saved(path)) => Some(path.clone()),
+        _ => None,
+    };
+    let badge: AnyElement = if is_voice {
+        let play_key = card.open_url.clone();
+        let play_path = saved_path.clone();
+        let activate = actions.map(|actions| actions.activate.clone());
+        h_flex()
+            .id(ElementId::Name(format!("{id}-voice-play").into()))
+            .size(px(FILE_BADGE_SIZE))
+            .flex_none()
+            .rounded_full()
+            .items_center()
+            .justify_center()
+            .bg(theme::accent())
+            .cursor_pointer()
+            .hover(|b| b.opacity(0.85))
+            .child(icon(IconName::Play, 16., theme::white()))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                if let Some(path) = &play_path {
+                    toggle_voice_playback(path, &play_key);
+                } else if let Some(activate) = &activate {
+                    activate(index, cx);
+                }
+            })
+            .into_any_element()
+    } else {
+        file_badge(card.kind, FILE_BADGE_SIZE).into_any_element()
+    };
+    let subtitle = if is_voice {
+        if saved_path.is_some() {
+            "Voice note · Click play to listen".to_owned()
+        } else {
+            "Voice note · Click play to download".to_owned()
+        }
+    } else {
+        file_subtitle(card)
+    };
+    let url = card.open_url.clone();
+    let preview_file = actions.map(|actions| actions.preview.clone());
     let progress = downloads::progress_fraction(state);
     let button = actions
         .filter(|_| !card.open_url.is_empty() && card.kind != FileKind::Loop)
@@ -410,7 +476,7 @@ fn file_view(
                         .truncate()
                         .text_size(px(11.))
                         .text_color(theme::text_muted())
-                        .child(file_subtitle(card)),
+                        .child(subtitle),
                 ),
         )
         .child(icon(IconName::ExternalLink, 14., theme::text_muted()))
