@@ -233,18 +233,14 @@ pub fn is_public_link(url: &str) -> bool {
     })
 }
 
+/// The host the link opens, read by the same WHATWG parser as `open_link`, so `\\` and `@` tricks
+/// cannot show one domain and open another.
 fn link_host(url: &str) -> Option<String> {
-    let (_, rest) = url.split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host_port = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    let host = if host_port.starts_with('[') {
-        host_port
-    } else {
-        host_port.split(':').next()?
-    };
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let parsed = url::Url::parse(url).ok()?;
+    let host = parsed
+        .host_str()?
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     (!host.is_empty()).then_some(host)
 }
 
@@ -459,6 +455,27 @@ mod tests {
         assert_eq!(select_preview(""), None);
         assert_eq!(select_preview("{}"), None);
         assert_eq!(select_preview("[{\"url\": 3}]"), None);
+    }
+
+    #[test]
+    fn the_domain_shown_is_the_one_the_link_opens() {
+        let preview = |url: &str| LinkPreview {
+            url: url.to_owned(),
+            title: None,
+            description: None,
+            image_url: None,
+            image_width: None,
+            image_height: None,
+        };
+        assert_eq!(
+            preview("https://evil.example\\@login.microsoftonline.com/").domain(),
+            "evil.example"
+        );
+        assert_eq!(
+            preview("https://user@www.contoso.com:8443/a").domain(),
+            "contoso.com"
+        );
+        assert!(!is_public_link("https://0x7f.1/"));
     }
 
     #[test]

@@ -166,6 +166,7 @@ impl ConversationView {
                         user_id: person.user_id?,
                         name: person.display_name,
                         mail: None,
+                        aliases: Vec::new(),
                         organization: None,
                     })
                 })

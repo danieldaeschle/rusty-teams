@@ -9,6 +9,9 @@ mod recovery;
 #[cfg(test)]
 #[path = "tests/recovery_drive.rs"]
 mod recovery_drive;
+#[cfg(test)]
+#[path = "tests/screen_loopback.rs"]
+mod screen_loopback;
 mod setup;
 mod share_carry;
 mod signaling_loop;
@@ -698,7 +701,9 @@ async fn drive(
                     recovery.start(&session.remote, &session.links, session.keep_alive_link.clone());
                     continue;
                 };
-                if result.snapshot.as_ref().is_some_and(|body| session.roster.stale_snapshot(body)) {
+                if result.snapshot.as_ref().is_some_and(|body| {
+                    session.roster.stale_snapshot(body) || session.roster.outdated_lobby_view(body)
+                }) {
                     result.snapshot = None;
                 }
                 let Some(snapshot) = recovery.finish(result, record_recovery) else { continue };
@@ -1430,6 +1435,7 @@ mod tests {
             &receiver,
             None,
             &signaled.sdp,
+            None,
             super::peer_sdp::AnswerVideo::Receive,
             None,
             None,

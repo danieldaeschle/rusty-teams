@@ -923,10 +923,16 @@ pub(super) async fn on_callback(
                         && s.layout == Layout::OneToOne
                         && s.negotiator.path() == MediaPath::Direct)
                         .then_some(&s.current.gathered);
+                    let pending_plan = s
+                        .next
+                        .as_ref()
+                        .and_then(|pending| pending.answered.as_ref())
+                        .map(|answered| answered.remote.plan());
                     match answer_offer_with(
                         peer,
                         None,
                         &renegotiation.sdp,
+                        Some(pending_plan.as_ref().unwrap_or(&s.layout_plan)),
                         video_answer,
                         s.local_video
                             .share_live()
@@ -963,7 +969,9 @@ pub(super) async fn on_callback(
                             if let Ok((extra, keys)) = &sent {
                                 absorb_answered_links(leg_links, extra, timeline, keys);
                             }
-                            remember_share_mids(&mut s.layout_plan, &answered.remote);
+                            if !on_pending {
+                                remember_share_mids(&mut s.layout_plan, &answered.remote);
+                            }
                             if on_pending {
                                 if let Some(pending) = s.next.as_mut() {
                                     pending.answered = Some(answered);
@@ -988,6 +996,7 @@ pub(super) async fn on_callback(
                                     .is_some_and(|retry| retry.change == Change::Share(false))
                                     && !s.local_video.has_share_line()
                                     && !s.local_video.share_sending()
+                                    && sent.is_ok()
                                 {
                                     s.glare_resend = None;
                                 }
@@ -1291,12 +1300,14 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::ContentShareUpdate(body)) => {
-            if let Some(share) = whiteboard::content_share(&body).filter(|share| share.whiteboard) {
-                control.send(CallUpdate::Whiteboard(Some(share)));
+            if whiteboard::apply_content_share_update(&mut s.content_share, &body) {
+                control.send(CallUpdate::Whiteboard(s.content_share.clone()));
             }
         }
-        Ok(CallEvent::ContentShareEnd(_)) => {
-            control.send(CallUpdate::Whiteboard(None));
+        Ok(CallEvent::ContentShareEnd(body)) => {
+            if whiteboard::apply_content_share_end(&mut s.content_share, &body) {
+                control.send(CallUpdate::Whiteboard(None));
+            }
         }
         Ok(CallEvent::Transfer(event)) => match event {
             TransferEvent::Accepted => timeline.record("transfer accepted", "by the target"),

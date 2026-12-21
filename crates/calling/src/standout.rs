@@ -155,6 +155,10 @@ impl StandoutOverlay {
         }
     }
 
+    pub fn is_active(&self) -> bool {
+        self.settings.standout() && self.settings.cutout().is_some()
+    }
+
     pub fn apply(&mut self, mut frame: I420Buffer) -> I420Buffer {
         if !self.settings.standout() {
             return frame;
