@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use session::{App, Method, Request, SPACES, Scope, Session};
 
 use crate::error::{Error, Result};
-use crate::links::{LinkImage, decoded_image, fetch_image_view, trusted_ams_image_url};
+use crate::links::{LinkImage, fetch_image_view, trusted_ams_image_url};
 use crate::messages::ensure_success;
 use crate::pins::transport::{CSA_RESOURCE, CSA_SCOPE, skype_fetch_answer};
 
@@ -413,12 +413,16 @@ impl Ams {
     }
 
     async fn download_native(&self, url: &str) -> Result<LinkImage> {
-        let mut answer = self.native_get(url, false).await?;
+        // the same waits as the page path: a inline view of a new message can be not there yet
+        fetch_image_view(url, || self.native_get_signed_in(url)).await
+    }
+
+    async fn native_get_signed_in(&self, url: &str) -> Result<session::ApiResponse> {
+        let answer = self.native_get(url, false).await?;
         if answer.status == 401 {
-            answer = self.native_get(url, true).await?;
+            return self.native_get(url, true).await;
         }
-        ensure_success(&answer)?;
-        decoded_image(&answer.body)
+        Ok(answer)
     }
 
     async fn native_get(&self, url: &str, refresh: bool) -> Result<session::ApiResponse> {
