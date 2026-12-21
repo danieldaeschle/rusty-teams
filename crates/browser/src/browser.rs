@@ -681,7 +681,8 @@ impl Browser {
         if tab.parked {
             return PageTokens::None;
         }
-        let tokens = self.page_tokens_of(tab).await;
+        let since_ms = self.inner.sign_in_since_ms.load(Ordering::SeqCst);
+        let tokens = self.page_tokens_of(tab, since_ms).await;
         // only forget when no tab at all is proxied, else a plain tab next to a proxied one
         // would flip the flag on every poll. any fresh token shows the plain host works
         if tokens != PageTokens::None && !targets::has_mcas_app_tab(&tabs) {
@@ -690,9 +691,9 @@ impl Browser {
         tokens
     }
 
-    async fn page_tokens_of(&self, tab: &Tab) -> crate::sign_in_ready::PageTokens {
+    /// `since_ms` 0 counts every token, else only the ones of a sign-in after it
+    async fn page_tokens_of(&self, tab: &Tab, since_ms: u64) -> crate::sign_in_ready::PageTokens {
         use crate::sign_in_ready::{PageTokens, page_tokens};
-        let since_ms = self.inner.sign_in_since_ms.load(Ordering::SeqCst);
         let expression = crate::sign_in_ready::page_expression(since_ms);
         let expression = expression.as_str();
         if let Some(bidi) = &self.inner.bidi {
@@ -1022,7 +1023,9 @@ impl Browser {
         let Some(tab) = targets::app_tab(&tabs, App::Teams) else {
             return;
         };
-        if self.page_tokens_of(tab).await == crate::sign_in_ready::PageTokens::Ic3 {
+        // the health of the cache: every valid token counts, also one from before the last
+        // sign-in window. the cutoff is only for when the current sign-in is done
+        if self.page_tokens_of(tab, 0).await == crate::sign_in_ready::PageTokens::Ic3 {
             return;
         }
         let expression = crate::sign_in_ready::CLEAR_STALE_AUTH_EXPRESSION;
