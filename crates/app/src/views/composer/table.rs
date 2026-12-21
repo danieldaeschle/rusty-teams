@@ -300,6 +300,19 @@ impl Composer {
         self.style_cells(token_id, table, cx);
     }
 
+    /// Restyles the cells of every table, for a code font that changed.
+    pub(super) fn restyle_tables(&self, cx: &mut App) {
+        let token_ids: Vec<String> = self.tables.keys().cloned().collect();
+        for token_id in token_ids {
+            let table = self
+                .table_line(&token_id, cx)
+                .and_then(|index| self.draft.table(index));
+            if let Some(table) = table {
+                self.style_cells(&token_id, table, cx);
+            }
+        }
+    }
+
     fn style_cells(&self, token_id: &str, table: &Table, cx: &mut App) {
         let Some(view) = self.tables.get(token_id) else {
             return;

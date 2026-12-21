@@ -361,8 +361,10 @@ impl Composer {
             }
         });
         let emoji_observer = cx.subscribe_in(&app, window, Self::on_emoji_event);
-        let font_observer =
-            cx.observe_global::<TextMetricsRevision>(|this, cx| this.refresh_style(cx));
+        let font_observer = cx.observe_global::<TextMetricsRevision>(|this, cx| {
+            this.refresh_style(cx);
+            this.restyle_tables(cx);
+        });
         let fun_picker = cx.new(|cx| FunPicker::new(app.clone(), window, cx));
         let picker_subscription = cx.subscribe_in(&fun_picker, window, Self::on_fun_pick);
         let locale_observer =

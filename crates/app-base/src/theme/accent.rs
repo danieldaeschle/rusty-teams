@@ -251,6 +251,10 @@ mod tests {
                     contrast(palette.on_accent, palette.accent) >= AA,
                     "{preset:?}"
                 );
+                assert!(
+                    contrast(palette.text_faint, palette.bubble_own) >= 2.5,
+                    "{preset:?} {shade:?}: text_faint on the own bubble"
+                );
                 for meta in [palette.own_meta, palette.own_read, palette.text_muted] {
                     assert!(
                         contrast(meta, palette.bubble_own) >= AA,

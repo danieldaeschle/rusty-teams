@@ -660,7 +660,7 @@ mod tests {
                 ("text_soft", palette.text_soft, minimum(4.5), true),
                 ("text_muted", palette.text_muted, minimum(3.), true),
                 ("accent_text", palette.accent_text, minimum(3.), true),
-                ("text_faint", palette.text_faint, minimum(2.5), !aa),
+                ("text_faint", palette.text_faint, minimum(2.5), false),
             ];
             for (name, text, minimum, on_own_bubble) in checks {
                 let own = on_own_bubble.then_some(palette.bubble_own);
@@ -674,6 +674,13 @@ mod tests {
                     );
                 }
             }
+            let faint_on_own = contrast(palette.text_faint, palette.bubble_own);
+            assert!(
+                faint_on_own >= 2.5,
+                "{} {:?}: text_faint on the own bubble is {faint_on_own:.2}",
+                scheme.id,
+                palette.shade
+            );
             for ground in palette.avatar_palette {
                 let ratio = contrast(crate::theme::WHITE, ground);
                 assert!(

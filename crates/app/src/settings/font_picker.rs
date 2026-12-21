@@ -57,6 +57,8 @@ pub struct FontPicker {
     /// The press that closed the list from outside. When it was on the button that opened the
     /// list, the click it ends arrives as a toggle and must not open the list again.
     dismissed: Option<(FontTarget, Point<Pixels>)>,
+    /// The installed families, read once: listing them takes about 100 ms on macOS.
+    families: Option<Vec<SharedString>>,
     items: Vec<Item>,
     highlighted: usize,
     search: Entity<InputState>,
@@ -79,6 +81,7 @@ impl FontPicker {
             dialog_focus,
             target: None,
             dismissed: None,
+            families: None,
             items: Vec::new(),
             highlighted: 0,
             search,
@@ -91,14 +94,17 @@ impl FontPicker {
         self.target
     }
 
-    fn font_items(cx: &App) -> Vec<Item> {
+    fn font_items(&mut self, cx: &App) -> Vec<Item> {
         let default = Item {
             family: SharedString::default(),
             label: tr("settings.appearance.default_font").into(),
         };
-        let fonts = theme::installed_fonts(cx).into_iter().map(|family| Item {
+        let families = self
+            .families
+            .get_or_insert_with(|| theme::installed_fonts(cx));
+        let fonts = families.iter().map(|family| Item {
             label: family.clone(),
-            family,
+            family: family.clone(),
         });
         std::iter::once(default).chain(fonts).collect()
     }
@@ -127,10 +133,11 @@ impl FontPicker {
         if dismissed_by_this_click {
             return;
         }
-        self.items = Self::font_items(cx);
+        self.items = self.font_items(cx);
         self.target = Some(target);
         self.reset_highlight();
         self.search.update(cx, |input, cx| {
+            input.set_placeholder(tr("settings.appearance.search"), window, cx);
             input.set_value("", window, cx);
             input.focus(window, cx);
         });

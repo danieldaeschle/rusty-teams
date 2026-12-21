@@ -3,6 +3,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -789,30 +790,61 @@ pub fn render_skeleton_row(skeleton: &Skeleton, index: usize, compact: bool) -> 
         .into_any_element()
 }
 
-/// Advance of the no-break space that reserves the time's room, in the interface font.
-fn space_width(cx: &App) -> f32 {
+thread_local! {
+    /// Measured text widths by font family, size, slant and text. Rows measure on every render.
+    static TEXT_WIDTHS: RefCell<HashMap<(SharedString, u32, bool, String), f32>> =
+        RefCell::default();
+}
+const TEXT_WIDTHS_LIMIT: usize = 1024;
+
+/// Width of `text` in the interface font, summed from glyph advances. `None` when the font
+/// has no glyphs for it.
+fn text_width(text: &str, size: f32, italic: bool, cx: &App) -> Option<f32> {
+    let family = cx.theme().font_family.clone();
+    let key = (family.clone(), size.to_bits(), italic, text.to_owned());
+    if let Some(width) = TEXT_WIDTHS.with_borrow(|widths| widths.get(&key).copied()) {
+        return Some(width);
+    }
     let text_system = cx.text_system();
-    let font_id = text_system.resolve_font(&font(cx.theme().font_family.clone()));
-    text_system
-        .advance(font_id, px(BODY_SIZE), '\u{a0}')
+    let mut style = font(family);
+    if italic {
+        style = style.italic();
+    }
+    let font_id = text_system.resolve_font(&style);
+    let width: f32 = text
+        .chars()
+        .filter_map(|ch| text_system.advance(font_id, px(size), ch).ok())
         .map(|advance| f32::from(advance.width))
-        .ok()
-        .filter(|width| *width > 0.)
-        .unwrap_or(FALLBACK_SPACE_WIDTH)
+        .sum();
+    if width <= 0. {
+        return None;
+    }
+    TEXT_WIDTHS.with_borrow_mut(|widths| {
+        if widths.len() >= TEXT_WIDTHS_LIMIT {
+            widths.clear();
+        }
+        widths.insert(key, width);
+    });
+    Some(width)
 }
 
+/// How many no-break spaces reserve the room of the bubble meta (time, marks) after the text.
 fn meta_room(row: &MessageRow, own: bool, saved: bool, cx: &App) -> usize {
-    let mut width = 12. + row.time.chars().count() as f32 * 6.;
+    let meta_width = |text: &str| {
+        text_width(text, META_SIZE, true, cx).unwrap_or(text.chars().count() as f32 * 6.)
+    };
+    let mut width = 12. + meta_width(&row.time);
     if saved {
         width += SAVED_MARK_SIZE + 4.;
     }
     if row.edited {
-        width += 56.;
+        width += meta_width(&tr("message_row.edited")) + 4.;
     }
     if own {
         width += META_CHECK_SIZE + 4.;
     }
-    (width / space_width(cx)).ceil() as usize
+    let space = text_width("\u{a0}", BODY_SIZE, false, cx).unwrap_or(FALLBACK_SPACE_WIDTH);
+    (width / space).ceil() as usize
 }
 
 fn with_meta_room(blocks: &[Block], room: usize) -> Option<Vec<Block>> {
