@@ -1918,7 +1918,7 @@ impl SidebarView {
             band.place_with(CHANNEL_ROW_HEIGHT, || {
                 self.team_channel_row(
                     channel,
-                    self.state.read(cx).running_meeting(&channel.id).is_some(),
+                    state.running_meeting(&channel.id).is_some(),
                     false,
                     channel_name_style(channel_shows_unread(entry, channel), false, false),
                     entry.channel_notifications(&channel.id),
