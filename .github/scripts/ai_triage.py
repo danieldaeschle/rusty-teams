@@ -1,14 +1,16 @@
-"""Asks a model on GitHub Models for an issue's type, area, priority and missing details.
+"""Asks a model through the Copilot CLI for an issue's type, area, priority and missing details.
 
 Called by triage.py when an issue is opened. The model only suggests: every value is
 checked against fixed lists here, and triage.py decides what to apply. The issue text
-is written by anyone, so the model gets no tools and its free text is never posted.
+is written by anyone, so the CLI runs with no tools, in an empty folder, with only its own
+token in the environment, and the model's free text is never posted.
 
 When the quota is used up or a model fails, the next model in MODELS is tried. When
 all fail, triage goes on without a suggestion: the issue gets no priority and waits for
 a maintainer, as before this script existed.
 
-Locally the model cannot be reached without a token that has `models: read`.
+The CLI bills the Copilot subscription of the account behind COPILOT_GITHUB_TOKEN, a
+fine-grained token with the "Copilot Requests" permission. Without it, triage runs as before.
 `python3 .github/scripts/ai_triage.py --eval <count>` compares the model with the
 labels maintainers set on the latest issues; triage-eval.yml runs it in CI.
 """
@@ -16,18 +18,34 @@ labels maintainers set on the latest issues; triage-eval.yml runs it in CI.
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import time
-import urllib.error
-import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
-ENDPOINT = "https://models.github.ai/inference/chat/completions"
-# Tried in order. Each model has its own rate limit, so the second one still answers
-# when the first one's quota is used up.
-MODELS = ("openai/gpt-4.1-mini", "openai/gpt-4.1-nano")
-TIMEOUT_SECONDS = 60
+COPILOT = os.environ.get("COPILOT_BIN", "copilot")
+# Tried in order: a second model still answers when the first is unavailable or refuses.
+MODELS = ("claude-haiku-5.5", "gpt-6-luna")
+TIMEOUT_SECONDS = 120
+# A bare --available-tools leaves every tool on, and the CLI runs commands it thinks are
+# read-only without asking. A tool name that does not exist leaves the model none; the
+# deny rules win over any allow if that ever changes.
+SAFE_FLAGS = (
+    "--available-tools=no_tools",
+    "--deny-tool=shell",
+    "--deny-tool=write",
+    "--deny-tool=read",
+    "--deny-tool=url",
+    "--deny-url=*",
+    "--disable-builtin-mcps",
+    "--no-custom-instructions",
+    "--no-ask-user",
+    "--disallow-temp-dir",
+    "--no-auto-update",
+    "--silent",
+)
 BODY_LIMIT = 6000
 
 TYPES = ("Bug", "Feature", "Task")
@@ -114,50 +132,45 @@ def parse_suggestion(text: str, known_areas: set[str], model: str = "") -> Sugge
     return suggestion
 
 
-def prompt_messages(title: str, body: str, known_areas: set[str]) -> list[dict]:
+def build_prompt(title: str, body: str, known_areas: set[str]) -> str:
     areas = ", ".join(sorted(label.removeprefix("area: ") for label in known_areas))
     # The delimiters must not appear inside the issue text.
     text = f"Title: {title}\n\n{(body or '')[:BODY_LIMIT]}".replace("<issue>", "").replace("</issue>", "")
-    return [
-        {"role": "system", "content": SYSTEM_PROMPT.replace("{areas}", areas)},
-        {"role": "user", "content": f"<issue>\n{text}\n</issue>"},
-    ]
+    return f"{SYSTEM_PROMPT.replace('{areas}', areas)}\n<issue>\n{text}\n</issue>"
 
 
-def ask_model(model: str, messages: list[dict], token: str) -> str:
-    payload = {"model": model, "messages": messages, "temperature": 0, "response_format": {"type": "json_object"}}
-    request = urllib.request.Request(ENDPOINT, data=json.dumps(payload).encode(), method="POST")
-    request.add_header("Authorization", f"Bearer {token}")
-    request.add_header("Content-Type", "application/json")
-    request.add_header("Accept", "application/vnd.github+json")
-    request.add_header("X-GitHub-Api-Version", "2022-11-28")
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-        content = response.read()
-        content_type = response.headers.get("Content-Type", "")
-        final_url = response.geturl()
-    try:
-        data = json.loads(content)
-    except json.JSONDecodeError:
-        # Say what came back, without the text: it can echo the issue.
-        where = "" if final_url == ENDPOINT else f", redirected to {urllib.parse.urlsplit(final_url).netloc}{urllib.parse.urlsplit(final_url).path}"
-        raise ValueError(f"not JSON: {content_type or 'no content type'}, {len(content)} bytes{where}") from None
-    return data["choices"][0]["message"]["content"]
+def cli_command(model: str, prompt: str, folder: str) -> list[str]:
+    return [COPILOT, "-C", folder, "--model", model, *SAFE_FLAGS, "--prompt", prompt]
+
+
+def short_error(stderr: str) -> str:
+    """The CLI's first error line for the log: one line, no workflow commands."""
+    line = next((line for line in (stderr or "").splitlines() if line.strip()), "no output")
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", line)[:160].replace("::", ": :")
+
+
+def ask_model(model: str, prompt: str, token: str) -> str:
+    with tempfile.TemporaryDirectory() as folder:
+        # No GITHUB_TOKEN or other secret of the job reaches the CLI, and HOME keeps its config and logs away.
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": folder, "COPILOT_GITHUB_TOKEN": token, "NO_COLOR": "1"}
+        result = subprocess.run(
+            cli_command(model, prompt, folder), env=env, capture_output=True, text=True, timeout=TIMEOUT_SECONDS
+        )
+    if result.returncode != 0:
+        raise RuntimeError(f"exit {result.returncode}: {short_error(result.stderr or result.stdout)}")
+    return result.stdout
 
 
 def suggest(title: str, body: str, known_areas: set[str], token: str, models=MODELS) -> Suggestion | None:
     """The first valid answer from MODELS, or None when no model answers."""
     if not token:
         return None
-    messages = prompt_messages(title, body, known_areas)
+    prompt = build_prompt(title, body, known_areas)
     for model in models:
         try:
-            suggestion = parse_suggestion(ask_model(model, messages, token), known_areas, model)
-        except urllib.error.HTTPError as error:
-            # 429: this model's quota is used up. 401/403: no `models: read`. Others: the service.
-            print(f"::warning::{model} failed with HTTP {error.code}")
-            continue
+            suggestion = parse_suggestion(ask_model(model, prompt, token), known_areas, model)
         except Exception as error:  # noqa: BLE001 - any failure here must leave triage running
-            detail = f" ({error})" if isinstance(error, ValueError) and str(error).startswith("not JSON") else ""
+            detail = f" ({error})" if isinstance(error, RuntimeError) else ""
             print(f"::warning::{model} failed: {type(error).__name__}{detail}")
             continue
         if suggestion:
@@ -178,7 +191,7 @@ def priority_set_by_bot(get, number: int) -> bool:
     return bool(actors) and actors[-1] == "Bot"
 
 
-def evaluate(repository: str, token: str, count: int) -> int:
+def evaluate(repository: str, token: str, copilot_token: str, count: int) -> int:
     """Compares suggestions with the labels on the latest triaged issues and prints a report."""
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
 
@@ -207,9 +220,8 @@ def evaluate(repository: str, token: str, count: int) -> int:
         want_type = (issue.get("type") or {}).get("name")
         want_areas = {label for label in labels if label.startswith("area: ")}
         want_priority = next(label.removeprefix("priority: ") for label in labels if label.startswith("priority: "))
-        got = suggest(issue["title"], issue.get("body") or "", known_areas, token)
-        # Stay under the per-minute limit of the free tier.
-        time.sleep(5)
+        got = suggest(issue["title"], issue.get("body") or "", known_areas, copilot_token)
+        time.sleep(1)
         if not got:
             rows.append(f"| #{issue['number']} | no answer | | | | |")
             continue
@@ -245,13 +257,18 @@ def evaluate(repository: str, token: str, count: int) -> int:
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(text + "\n")
+    if issues and not hits["answered"]:
+        print("::error::no model answered; check COPILOT_GITHUB_TOKEN")
+        return 1
     return 0
 
 
 def main() -> int:
     if len(sys.argv) == 3 and sys.argv[1] == "--eval" and sys.argv[2].isdigit():
         repository = os.environ.get("GITHUB_REPOSITORY") or "danieldaeschle/rusty-teams"
-        return evaluate(repository, os.environ.get("GITHUB_TOKEN", ""), int(sys.argv[2]))
+        return evaluate(
+            repository, os.environ.get("GITHUB_TOKEN", ""), os.environ.get("COPILOT_GITHUB_TOKEN", ""), int(sys.argv[2])
+        )
     print("usage: python3 .github/scripts/ai_triage.py --eval <count>", file=sys.stderr)
     return 2
 

@@ -436,7 +436,10 @@ def with_suggestion(github: "GitHub", raw: dict, comments: list[dict], decision:
     labels = [label["name"] for label in raw.get("labels", [])]
     current_type = (raw.get("type") or {}).get("name")
     suggestion = ai_triage.suggest(
-        raw["title"], raw.get("body") or "", {label for label in known if label.startswith("area: ")}, github.token
+        raw["title"],
+        raw.get("body") or "",
+        {label for label in known if label.startswith("area: ")},
+        os.environ.get("COPILOT_GITHUB_TOKEN", ""),
     )
     if suggestion and suggestion.issue_type and not current_type and not decision.issue_type:
         # The rules could not tell the type, so they skipped the environment check of a bug: run them again with it.
