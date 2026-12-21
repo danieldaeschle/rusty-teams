@@ -2861,7 +2861,7 @@ mod tests {
         };
         let (hub, _ui, _store) = hub_with(policy);
         let held = |hub: &AgentHub| {
-            let (events, _) = hub.events_after(0);
+            let (events, _) = hub.events_after(0, None);
             let held = events
                 .into_iter()
                 .filter(|event| matches!(event.kind, EventKind::ProposalHeld { .. }));
