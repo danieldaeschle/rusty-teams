@@ -467,7 +467,7 @@ impl Session {
             if failed.is_empty() {
                 return Ok((results, Path::Native));
             }
-            // direct did not get trough (the gateway page does, like outlook), so the page sends it again
+            // direct did not get trough (a page in a other network can, behind a proxy), so the page sends it again
             let again: Vec<&Request> = failed.iter().map(|&i| requests[i]).collect();
             let mut search = TokenSearch::default();
             match self.run_in_any_tab(&again, scope, &mut search).await {

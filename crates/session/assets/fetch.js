@@ -102,7 +102,7 @@
       // in src/error.rs.
       if (teamsAsksForSignIn()) refreshError = 'interaction_required: Teams web asks to sign in again';
       else if (ownRefreshTokens.length) refreshError = 'interaction_required: all refresh tokens expired';
-      // no refresh token at all (seen on the phone gateway): Teams renews its access tokens itself
+      // no refresh token at all (seen on a browser without one): Teams renews its access tokens itself
       // a few minutes after they run out. Its own tokens of this account are there, so it is still
       // signed in, only the token is not renewed yet.
       else if (entries.some(entry => entry.credentialType === 'AccessToken' && ownAccount(entry)))

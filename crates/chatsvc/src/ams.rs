@@ -36,7 +36,7 @@ const CLIENT_VERSION: &str = "1415/1.0.0.2018090100";
 /// a skype token that the answer gave no lifetime for
 const DEFAULT_SKYPE_LIFETIME: Duration = Duration::from_secs(10 * 60);
 const SKYPE_MARGIN: Duration = Duration::from_secs(60);
-// a picture waits not the full minute on a page that does not answer (a frozen phone page),
+// a picture waits not the full minute on a page that does not answer (a page with frozen fetches),
 // native loads it in stead
 const PAGE_IMAGE_WAIT: Duration = Duration::from_secs(6);
 /// the upload gets more: a page that works answers the create and put in time
@@ -189,7 +189,7 @@ impl Ams {
             Ok::<_, session::Error>(answer)
         };
         let ran = tokio::time::timeout(PAGE_UPLOAD_WAIT + uplink, in_page).await;
-        // the page on a locked phone (gateway) freezes its fetches, the message stayed
+        // a page with frozen fetches (hidden, timers stopped) never answered, the message stayed
         // on the clock with no error. Native sends the same two calls
         let page_error = match ran {
             Ok(Ok(answer)) => {
@@ -352,8 +352,8 @@ impl Ams {
         };
         let scope = Scope::new(CSA_RESOURCE, CSA_SCOPE);
         let args = json!({ "url": url.as_str() });
-        // status 0 or no answer: the page could not fetch. A hidden page in a gateway
-        // browser on a phone can have its timers and fetches frozen, native does work
+        // status 0 or no answer: the page could not fetch. A hidden page in a
+        // background browser can have its timers and fetches frozen, native does work
         let page_failed = AtomicBool::new(false);
         let loaded = fetch_image_view(url.as_str(), || async {
             let ran = tokio::time::timeout(
