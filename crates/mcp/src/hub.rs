@@ -432,15 +432,34 @@ impl AgentHub {
 
     /// The credential a run the app starts presents instead of the global token; it proves its session.
     pub fn session_token(&self, session_id: &str) -> String {
-        self.lock()
+        let mut state = self.lock();
+        if let Some(token) = state
             .session_tokens
-            .entry(session_id.to_owned())
-            .or_insert_with(crate::settings::random_token)
-            .clone()
+            .iter()
+            .find_map(|(token, session)| (session == session_id).then(|| token.clone()))
+        {
+            return token;
+        }
+        let token = crate::settings::random_token();
+        state
+            .session_tokens
+            .insert(token.clone(), session_id.to_owned());
+        token
+    }
+
+    /// A CLI that names its session itself keeps its credential under the new id.
+    pub fn rename_session_tokens(&self, from: &str, to: &str) {
+        for session in self.lock().session_tokens.values_mut() {
+            if session == from {
+                *session = to.to_owned();
+            }
+        }
     }
 
     pub fn revoke_session_token(&self, session_id: &str) {
-        self.lock().session_tokens.remove(session_id);
+        self.lock()
+            .session_tokens
+            .retain(|_, session| session != session_id);
     }
 
     pub fn clear_session_tokens(&self) {
@@ -451,7 +470,7 @@ impl AgentHub {
         self.lock()
             .session_tokens
             .iter()
-            .find_map(|(session, token)| {
+            .find_map(|(token, session)| {
                 bool::from(presented.as_bytes().ct_eq(token.as_bytes())).then(|| session.clone())
             })
     }
@@ -2781,6 +2800,24 @@ mod tests {
             .unwrap();
         assert_eq!(store.agent_proposal_image_count(&kept.id).unwrap(), 1);
         assert_eq!(store.agent_proposal_image_count("old").unwrap(), 0);
+    }
+
+    #[test]
+    fn a_renamed_session_keeps_every_credential_and_revokes_them_together() {
+        let (hub, _receiver, _store) = hub_with(open_policy());
+        let launched = hub.session_token("launched");
+        let joined = hub.session_token("named-by-cli");
+        hub.rename_session_tokens("launched", "named-by-cli");
+        assert!([&launched, &joined].contains(&&hub.session_token("named-by-cli")));
+        for token in [&launched, &joined] {
+            assert_eq!(
+                hub.authenticate_session(token).as_deref(),
+                Some("named-by-cli")
+            );
+        }
+        hub.revoke_session_token("named-by-cli");
+        assert_eq!(hub.authenticate_session(&launched), None);
+        assert_eq!(hub.authenticate_session(&joined), None);
     }
 
     #[test]

@@ -247,6 +247,12 @@ pub fn configured_endpoint(cx: &App) -> Option<McpEndpoint> {
     })
 }
 
+pub fn rename_session_tokens(from: &str, to: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.rename_session_tokens(from, to);
+    }
+}
+
 pub fn revoke_session_token(session_id: &str, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx).hub.revoke_session_token(session_id);

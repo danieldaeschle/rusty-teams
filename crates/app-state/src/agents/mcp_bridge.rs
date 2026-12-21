@@ -24,6 +24,10 @@ pub fn allow_chat(conversation_id: &str, cx: &mut App) {
     crate::agent_api::allow_chat(conversation_id, cx);
 }
 
+pub fn rename_session_tokens(from: &str, to: &str, cx: &App) {
+    crate::agent_api::rename_session_tokens(from, to, cx);
+}
+
 pub fn revoke_session_token(session_id: &str, cx: &App) {
     crate::agent_api::revoke_session_token(session_id, cx);
 }

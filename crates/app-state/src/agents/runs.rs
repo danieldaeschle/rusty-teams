@@ -1115,6 +1115,7 @@ impl AgentRuns {
             RunEvent::SessionId(session_id) if session_id != run.session_id => {
                 let previous = std::mem::replace(&mut run.session_id, session_id.clone());
                 self.move_lane(&previous, &session_id);
+                mcp_bridge::rename_session_tokens(&previous, &session_id, cx);
                 self.save_wakeups(cx);
                 self.persist(cx);
             }
