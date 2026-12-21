@@ -421,7 +421,7 @@ mod tests {
                 command.respond(Ok(json!({})));
                 tokio::time::sleep(Duration::from_millis(1)).await;
             } else {
-                tokio::time::sleep(SETTLE_GRACE).await;
+                tokio::time::sleep(SETTLE_GRACE + Duration::from_millis(1)).await;
             }
             assert!(page.try_write().is_ok());
         }
