@@ -479,7 +479,7 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
             smoothed_reference = LumaGrid::default();
             previous_fresh = Mask::default();
         }
-        let Ok(fresh) = result else {
+        let Ok(mut fresh) = result else {
             // Publish the loss of the mask just like a new result. Keep trying,
             // but never propagate or smooth in a person from before the error.
             let mut outbox = shared.outbox.lock().expect("outbox lock");
@@ -501,6 +501,7 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
         };
         shared.stride.store(stride, Ordering::Relaxed);
         *shared.model.lock().expect("model lock") = inference.model();
+        fresh.clean_shape();
         smoothed = propagate(&smoothed, &smoothed_reference, &reference);
         let still = still_cells(&smoothed_reference, &reference, fresh.width, fresh.height);
         smooth_into(&mut smoothed, &fresh, &previous_fresh, &still);
