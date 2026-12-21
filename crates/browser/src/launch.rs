@@ -679,12 +679,19 @@ impl SystemLauncher {
             return Ok(());
         };
         log::info!("stopping a Firefox left running on this profile (pid {pid})");
-        let now = std::time::Instant::now();
         // SIGTERM sooner than this lost a cookie written just before `browser.close` (#820).
-        let term_at = now + FIREFOX_PROFILE_RELEASE;
-        if crate::process::stop_pid(platform, &pid, term_at, term_at + crate::process::EXIT_WAIT)
-            .is_ok()
-        {
+        std::thread::sleep(FIREFOX_PROFILE_RELEASE);
+        // Recheck after the wait: the PID may have exited and been reused.
+        match crate::process::firefox_profile_holder(
+            platform,
+            &self.config.profile,
+            self.config.port,
+        ) {
+            Some(still) if still == pid => {}
+            _ => return Ok(()),
+        }
+        let now = std::time::Instant::now();
+        if crate::process::stop_pid(platform, &pid, now, now + crate::process::EXIT_WAIT).is_ok() {
             return Ok(());
         }
         match crate::process::firefox_profile_holder(
