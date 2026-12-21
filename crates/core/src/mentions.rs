@@ -115,7 +115,11 @@ fn word_char(character: Option<char>) -> bool {
 
 /// An `@` opens a mention only at the start, after whitespace or after opening punctuation: not in `ops@acme.com` or `medium.com/@ada`.
 fn opens_mention(before: Option<char>) -> bool {
-    before.is_none_or(|character| character.is_whitespace() || "([{\"'<,:;".contains(character))
+    before.is_none_or(|character| {
+        character.is_whitespace()
+            || character == crate::draft::OBJECT_MARK
+            || "([{\"'<,:;".contains(character)
+    })
 }
 
 /// Byte length of the text that spells `name`, compared character by character.
@@ -201,7 +205,7 @@ fn decode_entity(rest: &str) -> Option<(char, usize)> {
 }
 
 /// The characters of the text nodes with their HTML offsets; `plain` is false inside a, code and pre.
-fn text_characters(html: &str, positioned: bool) -> Vec<TextChar> {
+fn text_characters(html: &str, positioned: bool, exclude_tables: bool) -> Vec<TextChar> {
     let mut characters = Vec::new();
     let mut depth = 0usize;
     let mut offset = 0;
@@ -218,7 +222,8 @@ fn text_characters(html: &str, positioned: bool) -> Vec<TextChar> {
                 .take_while(|character| character.is_ascii_alphanumeric())
                 .collect::<String>()
                 .to_ascii_lowercase();
-            if (matches!(name.as_str(), "a" | "code" | "pre") || (positioned && name == "table"))
+            if (matches!(name.as_str(), "a" | "code" | "pre")
+                || (exclude_tables && name == "table"))
                 && !tag.ends_with('/')
             {
                 depth = if closing {
@@ -229,11 +234,17 @@ fn text_characters(html: &str, positioned: bool) -> Vec<TextChar> {
             }
             let tag_start = offset;
             offset += close + 1;
-            // Emoji become images on send. Like the draft glyph, an image ends
-            // a word but does not allow an immediately following @ to open one.
-            if positioned && name == "img" && !closing {
+            // Match a real inline image to the draft's object boundary. Emoji
+            // images must keep the same non-opening boundary as their glyphs.
+            let emoji = tag.contains("schema.skype.com/Emoji")
+                || tag.contains("schema.skype.com/CustomEmoji");
+            if name == "img" && !closing && (positioned || !emoji) {
                 characters.push(TextChar {
-                    character: crate::draft::OBJECT_MARK,
+                    character: if emoji {
+                        crate::draft::CUSTOM_EMOJI_MARK
+                    } else {
+                        crate::draft::OBJECT_MARK
+                    },
                     start: tag_start,
                     end: offset,
                     plain: false,
@@ -306,20 +317,33 @@ fn spelled_at(characters: &[TextChar], at: usize, name: &[char]) -> bool {
 /// other inputs take the first match after the previous one.
 pub fn apply_mentions(html: &str, inputs: &[MentionInput]) -> (String, Vec<OutgoingMention>) {
     // Tables occupy one placeholder in the editor. Cell text is not a token candidate.
-    let positioned = inputs.iter().any(|input| input.occurrence.is_some());
-    let characters = text_characters(html, positioned);
+    let positioned = inputs
+        .iter()
+        .any(|input| input.occurrence.is_some())
+        .then(|| text_characters(html, true, true));
+    let unpositioned = inputs
+        .iter()
+        .any(|input| input.occurrence.is_none())
+        .then(|| text_characters(html, false, positioned.is_some()));
     let mut output = String::with_capacity(html.len());
     let mut outgoing = Vec::new();
     let mut cursor = 0;
-    let mut next_character = 0;
     for input in inputs {
+        let characters = if input.occurrence.is_some() {
+            &positioned
+        } else {
+            &unpositioned
+        };
+        let characters = characters.as_deref().unwrap_or_default();
         let name: Vec<char> = input.text.chars().collect();
-        let matches = |at: &usize| !name.is_empty() && spelled_at(&characters, *at, &name);
+        let matches = |at: &usize| !name.is_empty() && spelled_at(characters, *at, &name);
         let at = match &input.occurrence {
             Some(expected) => expected
                 .select((0..characters.len()).filter(matches))
-                .filter(|at| *at >= next_character),
-            None => (next_character..characters.len()).find(matches),
+                .filter(|at| characters[*at].start >= cursor),
+            None => (characters.partition_point(|character| character.start < cursor)
+                ..characters.len())
+                .find(matches),
         };
         let Some(at) = at else {
             continue;
@@ -332,7 +356,6 @@ pub fn apply_mentions(html: &str, inputs: &[MentionInput]) -> (String, Vec<Outgo
             escape_html(&input.text)
         ));
         cursor = last.end;
-        next_character = at + name.len() + 1;
         outgoing.push(OutgoingMention {
             id,
             text: input.text.clone(),
@@ -529,6 +552,36 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn a_positioned_mention_can_start_immediately_after_an_inline_image() {
+        let draft = Draft::plain("\u{FFFC}@Ada");
+        let token = MentionInput::user("u1", "Ada")
+            .at_offset(&draft, crate::draft::OBJECT_MARK.len_utf8())
+            .unwrap();
+        let image = r#"<img src="../hostedContents/1/$value">"#;
+        let (html, placed) = apply_mentions(&format!("{image}@Ada"), &[token]);
+        assert_eq!(html, format!(r#"{image}<at id="0">Ada</at>"#));
+        assert_eq!(placed.len(), 1);
+        assert_eq!(placed[0].target, MentionInput::user("u1", "Ada").target);
+    }
+
+    #[test]
+    fn mixed_mention_matching_skips_table_literals_and_accepts_inline_images() {
+        let draft = Draft::plain("@Ada");
+        let ada = MentionInput::user("u1", "Ada")
+            .at_offset(&draft, 0)
+            .unwrap();
+        let bo = MentionInput::user("u2", "Bo");
+        let prefix =
+            r#"<table><tr><td>@Bo</td></tr></table>text<img src="../hostedContents/1/$value">"#;
+        let (html, placed) = apply_mentions(&format!("@Ada{prefix}@Bo"), &[ada, bo]);
+        assert_eq!(
+            html,
+            format!(r#"<at id="0">Ada</at>{prefix}<at id="1">Bo</at>"#)
+        );
+        assert_eq!(placed.len(), 2);
     }
 
     #[test]

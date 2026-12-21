@@ -230,7 +230,7 @@ impl Composer {
             self.format_cell(typing, apply, window, cx);
             return;
         }
-        let selection = self.selection(cx);
+        let selection = self.mention_format_range(self.selection(cx), cx);
         if selection.is_empty() {
             let cursor = selection.start;
             let mut pending = self
@@ -327,6 +327,17 @@ impl Composer {
 
     pub(super) fn toggle_code_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.cell_has_focus(window, cx) {
+            return;
+        }
+        let selection = self.selection(cx);
+        let first_line = self.draft.line_at(selection.start);
+        let last_line = self
+            .draft
+            .line_at(selection.end.saturating_sub(1).max(selection.start));
+        if self
+            .person_mention_ranges(cx)
+            .any(|mention| (first_line..=last_line).contains(&self.draft.line_at(mention.start)))
+        {
             return;
         }
         self.toggle_lines(LineKind::Code(None), window, cx);

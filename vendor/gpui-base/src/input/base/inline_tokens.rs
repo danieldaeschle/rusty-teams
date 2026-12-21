@@ -241,10 +241,12 @@ pub(super) struct InlineTokenStore {
     spans: Vec<InlineTokenSpan>,
 }
 
-/// Only affected records are retained in history. Ranges are relative to the edit start.
+/// Removed ranges may start before an edit inside a text-displayed token.
+/// Inserted ranges are relative to the edit start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TokenDelta {
     removed: Vec<InlineTokenSpan>,
+    removed_offset: usize,
     inserted: Vec<InlineTokenSpan>,
 }
 
@@ -254,12 +256,13 @@ impl InlineTokenStore {
         range: &Range<usize>,
         new_len: usize,
         inserted: &[InlineTokenSpan],
+        insertion_start: usize,
     ) -> Option<Box<TokenDelta>> {
         let mut removed = Vec::new();
         let shift = new_len as isize - range.len() as isize;
         self.spans.retain_mut(|span| {
             if span.range.start < range.end && range.start < span.range.end {
-                removed.push(span.shifted(-(range.start as isize)));
+                removed.push(span.clone());
                 false
             } else {
                 if span.range.start >= range.end {
@@ -269,13 +272,20 @@ impl InlineTokenStore {
             }
         });
         self.spans
-            .extend(inserted.iter().map(|s| s.shifted(range.start as isize)));
+            .extend(inserted.iter().map(|s| s.shifted(insertion_start as isize)));
         if !inserted.is_empty() {
             self.spans.sort_by_key(|s| s.range.start);
         }
         (!removed.is_empty() || !inserted.is_empty()).then(|| {
+            let removed_start = removed
+                .first()
+                .map_or(range.start, |span| range.start.min(span.range.start));
             Box::new(TokenDelta {
-                removed,
+                removed: removed
+                    .iter()
+                    .map(|span| span.shifted(-(removed_start as isize)))
+                    .collect(),
+                removed_offset: range.start - removed_start,
                 inserted: inserted.to_vec(),
             })
         })
@@ -333,7 +343,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
         self.inline_tokens
             .as_mut()?
-            .replace(range, new_len, inserted.as_slice())
+            .replace(range, new_len, inserted.as_slice(), range.start)
     }
     pub(super) fn replay_tokens(
         &mut self,
@@ -342,20 +352,16 @@ impl<M: InputModeKind> InputBaseState<M> {
         delta: Option<&TokenDelta>,
         undo: bool,
     ) {
-        let inserted = delta
-            .map(|d| {
-                if undo {
-                    &d.removed[..]
-                } else {
-                    &d.inserted[..]
-                }
-            })
-            .unwrap_or_default();
+        let (inserted, insertion_start) = match delta {
+            Some(delta) if undo => (&delta.removed[..], range.start - delta.removed_offset),
+            Some(delta) => (&delta.inserted[..], range.start),
+            None => (&[][..], range.start),
+        };
         if !inserted.is_empty() && self.inline_tokens.is_none() {
             self.inline_tokens = Some(Box::default());
         }
         if let Some(store) = self.inline_tokens.as_mut() {
-            store.replace(range, new_len, inserted);
+            store.replace(range, new_len, inserted, insertion_start);
         }
     }
     fn check_token_mode(&self) -> Result<(), InlineTokenError> {

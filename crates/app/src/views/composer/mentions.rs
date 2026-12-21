@@ -109,6 +109,39 @@ fn candidate_key(candidate: &MentionCandidate) -> &str {
 }
 
 impl Composer {
+    pub(super) fn person_mention_ranges<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> impl Iterator<Item = Range<usize>> + 'a {
+        self.input
+            .read(cx)
+            .tokens()
+            .iter()
+            .filter(|span| span.token().is_displayed_as_text())
+            .map(|span| span.range())
+    }
+
+    pub(super) fn mention_touches(&self, selection: &Range<usize>, cx: &App) -> bool {
+        self.person_mention_ranges(cx)
+            .any(|span| span.start < selection.end && selection.start < span.end)
+    }
+
+    pub(super) fn mention_format_range(
+        &self,
+        mut selection: Range<usize>,
+        cx: &App,
+    ) -> Range<usize> {
+        if !selection.is_empty() {
+            for span in self.person_mention_ranges(cx) {
+                if span.start < selection.end && selection.start < span.end {
+                    selection.start = selection.start.min(span.start);
+                    selection.end = selection.end.max(span.end);
+                }
+            }
+        }
+        selection
+    }
+
     pub(super) fn shorten_mention(
         &mut self,
         backward: bool,
@@ -356,7 +389,7 @@ impl Composer {
             // The input refuses a token while an IME still has the typed name marked.
             state.unmark_text(window, cx);
             let mut range = popup.range;
-            // `teams_core` places no mention right after an image, nor after the word before it once the image is dropped.
+            // The separator preserves the mention boundary if this image is later removed.
             if state
                 .value()
                 .get(..range.start)

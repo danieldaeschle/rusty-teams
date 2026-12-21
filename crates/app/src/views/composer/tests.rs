@@ -532,6 +532,83 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_pasted_image_before_a_mention_keeps_both_recipients(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = crate::views::proposal_card::sample_entry(
+            "@Ada Example and @Bo Example",
+            &[("u1", "Ada Example"), ("u2", "Bo Example")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("end");
+        typist.press("backspace");
+        typist.press("home");
+        paste_image(&mut typist, 2);
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"<img src="../hostedContents/1/$value"><at id="0">Ada Example</at> and <at id="1">Bo</at>"#
+        );
+        assert_eq!(mentions.len(), 2);
+        assert_eq!(
+            mentions[0].target,
+            teams_core::MentionInput::user("u1", "Ada Example").target
+        );
+        assert_eq!(
+            mentions[1].target,
+            teams_core::MentionInput::user("u2", "Bo").target
+        );
+    }
+
+    #[gpui_kit::test]
+    fn partial_formatting_applies_to_the_whole_shortened_mention(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = crate::views::proposal_card::sample_entry(
+            "@Ada Marie Example",
+            &[("u1", "Ada Marie Example")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("end");
+        typist.press("backspace");
+        typist.press("home");
+        typist.press("right");
+        typist.press("shift-right");
+        typist.press("secondary-b");
+        let stored = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&stored.html(), &stored.mentions);
+        assert_eq!(html, r#"<b><at id="0">Ada Marie</at></b>"#);
+        assert_eq!(mentions.len(), 1);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&stored, window, cx))
+        });
+        assert_eq!(typist.outgoing().mentions[0].target, mentions[0].target);
+    }
+
+    #[gpui_kit::test]
+    fn typing_inside_a_person_mention_can_be_undone_without_losing_the_token(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        let entry = crate::views::proposal_card::sample_entry("@Ada", &[("u1", "Ada")], &[]);
+        load(&mut typist, &entry);
+        typist.press("home");
+        typist.press("right");
+        typist.press("right");
+        typist.type_text("x");
+        assert_eq!(typist.value(), "@Axda");
+        assert!(typist.outgoing().mentions.is_empty());
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "@Ada");
+        assert_eq!(
+            typist.outgoing().mentions[0].target,
+            teams_core::MentionInput::user("u1", "Ada").target
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_mention_picked_right_after_an_image_is_sent_and_restored(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();
