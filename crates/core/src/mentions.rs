@@ -32,10 +32,6 @@ impl Occurrence {
 }
 
 impl MentionInput {
-    pub fn has_positioned_occurrence(&self) -> bool {
-        self.occurrence.is_some()
-    }
-
     /// Recompute each edit token's position, including mentions added during the edit.
     pub fn at_offset(mut self, draft: &Draft, offset: usize) -> Option<Self> {
         let mut spans = plain_mention_spans(draft, &self.text, false).into_iter();
@@ -205,7 +201,7 @@ fn decode_entity(rest: &str) -> Option<(char, usize)> {
 }
 
 /// The characters of the text nodes with their HTML offsets; `plain` is false inside a, code and pre.
-fn text_characters(html: &str, positioned: bool, exclude_tables: bool) -> Vec<TextChar> {
+fn text_characters(html: &str, exclude_tables: bool) -> Vec<TextChar> {
     let mut characters = Vec::new();
     let mut depth = 0usize;
     let mut offset = 0;
@@ -238,7 +234,7 @@ fn text_characters(html: &str, positioned: bool, exclude_tables: bool) -> Vec<Te
             // images must keep the same non-opening boundary as their glyphs.
             let emoji = tag.contains("schema.skype.com/Emoji")
                 || tag.contains("schema.skype.com/CustomEmoji");
-            if name == "img" && !closing && (positioned || !emoji) {
+            if name == "img" && !closing {
                 characters.push(TextChar {
                     character: if emoji {
                         crate::draft::CUSTOM_EMOJI_MARK
@@ -317,26 +313,16 @@ fn spelled_at(characters: &[TextChar], at: usize, name: &[char]) -> bool {
 /// other inputs take the first match after the previous one.
 pub fn apply_mentions(html: &str, inputs: &[MentionInput]) -> (String, Vec<OutgoingMention>) {
     // Tables occupy one placeholder in the editor. Cell text is not a token candidate.
-    let positioned = inputs
-        .iter()
-        .any(|input| input.occurrence.is_some())
-        .then(|| text_characters(html, true, true));
-    let unpositioned = inputs
-        .iter()
-        .any(|input| input.occurrence.is_none())
-        .then(|| text_characters(html, false, positioned.is_some()));
+    if inputs.is_empty() {
+        return (html.to_owned(), Vec::new());
+    }
+    let characters = text_characters(html, inputs.iter().any(|input| input.occurrence.is_some()));
     let mut output = String::with_capacity(html.len());
     let mut outgoing = Vec::new();
     let mut cursor = 0;
     for input in inputs {
-        let characters = if input.occurrence.is_some() {
-            &positioned
-        } else {
-            &unpositioned
-        };
-        let characters = characters.as_deref().unwrap_or_default();
         let name: Vec<char> = input.text.chars().collect();
-        let matches = |at: &usize| !name.is_empty() && spelled_at(characters, *at, &name);
+        let matches = |at: &usize| !name.is_empty() && spelled_at(&characters, *at, &name);
         let at = match &input.occurrence {
             Some(expected) => expected
                 .select((0..characters.len()).filter(matches))
@@ -574,8 +560,10 @@ mod tests {
             .at_offset(&draft, 0)
             .unwrap();
         let bo = MentionInput::user("u2", "Bo");
-        let prefix =
-            r#"<table><tr><td>@Bo</td></tr></table>text<img src="../hostedContents/1/$value">"#;
+        let prefix = concat!(
+            r#"<table><tr><td>@Bo</td></tr></table> <img itemtype="http://schema.skype.com/Emoji">@Bo "#,
+            r#"text<img src="../hostedContents/1/$value">"#,
+        );
         let (html, placed) = apply_mentions(&format!("@Ada{prefix}@Bo"), &[ada, bo]);
         assert_eq!(
             html,

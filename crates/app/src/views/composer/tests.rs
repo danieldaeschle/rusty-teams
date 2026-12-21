@@ -532,6 +532,63 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn an_image_does_not_turn_an_earlier_literal_into_the_selected_mention(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        let entry = crate::views::proposal_card::sample_entry(
+            "word@Ada Example and @Ada Example",
+            &[("u1", "Ada Example")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("home");
+        for _ in 0..4 {
+            typist.press("right");
+        }
+        paste_image(&mut typist, 2);
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"word<img src="../hostedContents/1/$value">@Ada Example and <at id="0">Ada Example</at>"#
+        );
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(
+            mentions[0].target,
+            teams_core::MentionInput::user("u1", "Ada Example").target
+        );
+    }
+
+    #[gpui_kit::test]
+    fn multiple_missing_images_do_not_drop_the_mention(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = crate::views::proposal_card::sample_entry(
+            "@Ada Example",
+            &[("u1", "Ada Example")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("home");
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.insert_image_token(1, window, cx);
+                composer.insert_image_token(2, window, cx);
+            });
+        });
+        assert_eq!(typist.value(), "\u{fffc}\u{fffc}@Ada Example");
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, r#"<at id="0">Ada Example</at>"#);
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(
+            mentions[0].target,
+            teams_core::MentionInput::user("u1", "Ada Example").target
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_pasted_image_before_a_mention_keeps_both_recipients(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let entry = crate::views::proposal_card::sample_entry(
@@ -1180,9 +1237,11 @@ mod keys {
         assert_eq!(tokens.len(), 2);
         let outgoing = typist.outgoing();
         assert_eq!(outgoing.images.len(), 1);
+        assert_eq!(outgoing.mentions.len(), 1);
+        assert_eq!(outgoing.mentions[0].text, "Ada Example");
         assert_eq!(
-            outgoing.mentions,
-            [teams_core::MentionInput::user("u1", "Ada Example")]
+            outgoing.mentions[0].target,
+            teams_core::MentionInput::user("u1", "Ada Example").target
         );
         assert_eq!(outgoing.reply, Some(reply));
         assert!(outgoing.html().starts_with("Thanks @Ada Example"));

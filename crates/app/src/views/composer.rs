@@ -1292,23 +1292,6 @@ impl Composer {
     fn compose(&self, cx: &App) -> Outgoing {
         let state = self.input.read(cx);
         let mut draft = self.current_draft(cx);
-        let mentions: Vec<MentionInput> = state
-            .tokens()
-            .iter()
-            .filter_map(|span| {
-                let mut input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
-                let text = span.token().text().strip_prefix('@')?;
-                let shortened = text != input.text;
-                if shortened {
-                    input.text = text.to_owned();
-                }
-                if self.editing.is_some() || shortened || input.has_positioned_occurrence() {
-                    input.at_offset(&draft, span.range().start)
-                } else {
-                    Some(input)
-                }
-            })
-            .collect();
         let image_spans: Vec<(Range<usize>, u64)> = state
             .tokens()
             .iter()
@@ -1319,14 +1302,24 @@ impl Composer {
             .filter(|(_, id)| self.tray.image(*id).is_some())
             .map(|(_, id)| *id)
             .collect();
-        for (range, _) in image_spans
+        let removed_images: Vec<Edit> = image_spans
             .iter()
-            .rev()
             .filter(|(_, id)| self.tray.image(*id).is_none())
-        {
+            .map(|(range, _)| (range.clone(), String::new()))
+            .collect();
+        for (range, _) in removed_images.iter().rev() {
             draft.replace(range.clone(), "");
         }
         draft.take_edits();
+        let mentions: Vec<MentionInput> = state
+            .tokens()
+            .iter()
+            .filter_map(|span| {
+                let mut input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
+                input.text = span.token().text().strip_prefix('@')?.to_owned();
+                input.at_offset(&draft, map_offset(&removed_images, span.range().start))
+            })
+            .collect();
         let mut draft = draft.trimmed();
         let attachments_apply = self.editing.is_none();
         if self.undone_value.as_deref() != Some(state.value().as_ref())
