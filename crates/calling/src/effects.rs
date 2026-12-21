@@ -161,7 +161,7 @@ impl EffectsStage {
             return buffer;
         }
         let started = Instant::now();
-        if blur {
+        if background == BackgroundMode::Enabled && !standout {
             buffer = fit_send_size(buffer, self.settings.send_max_fs());
         }
         let elapsed = self
