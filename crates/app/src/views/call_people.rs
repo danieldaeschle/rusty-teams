@@ -15,13 +15,13 @@ use gpui_kit::*;
 use super::avatar::person_avatar;
 use super::call_extras::open_invite_picker;
 use super::call_organizer::{pill, tile_menu};
-use super::call_toolbar::{on_tool_click, tool_face};
+use super::call_toolbar::{counted_tool_face, on_tool_click};
 use super::call_view::{BANNER_HEIGHT, MENU_WIDTH};
 use super::scroll_edge::with_top_edge;
-use super::widgets::{Corner, corner_badge, count_badge, icon};
+use super::widgets::{Corner, corner_badge_at, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{
-    ActiveCall, CallModel, OptionsDialog, PeopleSections, PersonRow, people_sections,
+    ActiveCall, CallModel, OptionsDialog, PeopleSections, PersonRow, people_count, people_sections,
 };
 use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
@@ -40,18 +40,22 @@ const DIALOG_WIDTH: f32 = 460.;
 const DIALOG_BACKDROP: f32 = 0.55;
 const FIELD_HEIGHT: f32 = 36.;
 const DROPDOWN_WIDTH: f32 = 210.;
+const HANDS_BADGE_RISE: f32 = 9.;
 
 fn dark_text() -> Hsla {
     hsla(0., 0., 0.08, 1.)
 }
 
-pub fn people_button(app: &Entity<AppState>, open: bool, raised_hands: usize) -> Stateful<Div> {
+pub fn people_button(app: &Entity<AppState>, model: &CallModel, open: bool) -> Stateful<Div> {
     let app = app.clone();
-    let button = tool_face(
+    let raised_hands = model.raised_hands();
+    let count = people_count(model);
+    let button = counted_tool_face(
         "call-people",
         IconName::Users,
         tr("calls.people.title"),
         open,
+        (count > 0).then_some(count),
     )
     .relative()
     .tooltip(move |window, cx| {
@@ -64,7 +68,9 @@ pub fn people_button(app: &Entity<AppState>, open: bool, raised_hands: usize) ->
     })
     .when(raised_hands > 0, |button| {
         button.child(
-            corner_badge(Corner::TopRight, 4.).child(count_badge(raised_hands as u32, false)),
+            // Raised above the head count beside the icon.
+            corner_badge_at(Corner::TopRight, 4., HANDS_BADGE_RISE)
+                .child(count_badge(raised_hands as u32, false)),
         )
     });
     on_tool_click(button, tr("calls.people.title").into(), move |_, _, cx| {

@@ -1,6 +1,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::widgets::icon;
@@ -15,6 +16,7 @@ pub(super) const LEAVE_HEIGHT: f32 = 32.;
 pub(super) const GROUP_DIVIDER_WIDTH: f32 = 1.;
 const TOOL_ICON: f32 = 20.;
 const TOOL_LABEL: f32 = 11.;
+const TOOL_COUNT: f32 = 12.;
 const TOOL_RADIUS: f32 = 6.;
 const CHEVRON_ICON: f32 = 12.;
 
@@ -23,6 +25,18 @@ pub(super) fn tool_face(
     glyph: IconName,
     label: impl Into<SharedString>,
     active: bool,
+) -> Stateful<Div> {
+    counted_tool_face(id, glyph, label, active, None)
+}
+
+/// A toolbar face with a number beside its icon, like the head count on
+/// Teams' People button.
+pub(super) fn counted_tool_face(
+    id: impl Into<ElementId>,
+    glyph: IconName,
+    label: impl Into<SharedString>,
+    active: bool,
+    count: Option<usize>,
 ) -> Stateful<Div> {
     let color = if active {
         theme::accent_text()
@@ -40,7 +54,22 @@ pub(super) fn tool_face(
         .rounded(px(TOOL_RADIUS))
         .cursor_pointer()
         .hover(|face| face.bg(theme::row_hover()))
-        .child(icon(glyph, TOOL_ICON, color))
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(3.))
+                .child(icon(glyph, TOOL_ICON, color))
+                .when_some(count, |row, count| {
+                    row.child(
+                        div()
+                            .text_size(px(TOOL_COUNT))
+                            .line_height(px(TOOL_ICON))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color)
+                            .child(count.to_string()),
+                    )
+                }),
+        )
         .child(
             div()
                 .text_size(px(TOOL_LABEL))
