@@ -438,6 +438,32 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_shortened_mention_keeps_its_position_after_a_draft_round_trip(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = crate::views::proposal_card::sample_entry(
+            "@Aditya and @Aditya Kumar",
+            &[("u1", "Aditya Kumar")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("end");
+        typist.press("backspace");
+        let mut stored = typist.outgoing();
+        let json = serde_json::to_string(&stored.mentions).unwrap();
+        stored.mentions = serde_json::from_str(&json).unwrap();
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&stored, window, cx))
+        });
+        typist.press("end");
+        typist.type_text(" (@Aditya)");
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, "@Aditya and <at id=\"0\">Aditya</at> (@Aditya)");
+        assert_eq!(mentions[0].target, stored.mentions[0].target);
+    }
+
+    #[gpui_kit::test]
     fn a_selected_middle_word_can_be_removed_from_a_person_mention(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let entry = crate::views::proposal_card::sample_entry(

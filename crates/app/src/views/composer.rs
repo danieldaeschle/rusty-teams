@@ -1302,7 +1302,7 @@ impl Composer {
                 if shortened {
                     input.text = text.to_owned();
                 }
-                if self.editing.is_some() || shortened {
+                if self.editing.is_some() || shortened || input.has_positioned_occurrence() {
                     input.at_offset(&draft, span.range().start)
                 } else {
                     Some(input)

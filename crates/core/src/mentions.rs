@@ -12,12 +12,12 @@ use crate::markdown::escape_html;
 pub struct MentionInput {
     pub target: MentionTarget,
     pub text: String,
-    /// In-memory edit tokens distinguish a real mention from identical literal text.
-    #[serde(skip)]
+    /// Distinguishes a real mention from identical literal text, including in saved drafts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     occurrence: Option<Occurrence>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Occurrence {
     before: usize,
     after: usize,
@@ -32,6 +32,10 @@ impl Occurrence {
 }
 
 impl MentionInput {
+    pub fn has_positioned_occurrence(&self) -> bool {
+        self.occurrence.is_some()
+    }
+
     /// Recompute each edit token's position, including mentions added during the edit.
     pub fn at_offset(mut self, draft: &Draft, offset: usize) -> Option<Self> {
         let mut spans = plain_mention_spans(draft, &self.text, false).into_iter();

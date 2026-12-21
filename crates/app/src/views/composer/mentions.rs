@@ -177,6 +177,10 @@ impl Composer {
             )
         };
         if first == end {
+            // Keep one separator between adjacent name words.
+            self.input.update(cx, |state, cx| {
+                state.set_selected_range(selection.start..selection.start, cx);
+            });
             return true;
         }
         if selection.is_empty() && trailing_space && cursor_offset == range.end + 1 {
