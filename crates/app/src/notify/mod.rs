@@ -1,8 +1,8 @@
 mod agent_toast;
 mod center;
-#[cfg(target_os = "linux")]
+#[cfg(desktop_toasts)]
 mod desktop_history;
-#[cfg(target_os = "linux")]
+#[cfg(desktop_toasts)]
 mod desktop_targets;
 mod meeting_view;
 mod ring_view;

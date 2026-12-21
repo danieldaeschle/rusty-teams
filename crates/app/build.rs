@@ -1,6 +1,15 @@
 use std::process::Command;
 
 fn main() {
+    // Desktop toasts go through the OS notification service: freedesktop on Linux,
+    // UNUserNotificationCenter on macOS. Windows draws its own cards.
+    println!("cargo::rustc-check-cfg=cfg(desktop_toasts)");
+    if matches!(
+        std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("linux" | "macos")
+    ) {
+        println!("cargo:rustc-cfg=desktop_toasts");
+    }
     let git = |args: &[&str]| {
         Command::new("git")
             .args(args)
