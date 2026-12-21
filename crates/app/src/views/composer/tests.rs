@@ -437,6 +437,31 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_pasted_table_with_a_source_url_and_bitmap_keeps_its_cells(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() =
+                Some("<table><tr><td>https://example.test/image.png</td></tr></table>".to_owned());
+        });
+        typist.cx.write_to_clipboard(gpui_kit::ClipboardItem {
+            entries: vec![
+                gpui_kit::ClipboardEntry::from("https://example.test/image.png".to_owned()),
+                gpui_kit::ClipboardEntry::Image(gpui_kit::Image::from_bytes(
+                    gpui_kit::ImageFormat::Png,
+                    png_bytes(2),
+                )),
+            ],
+        });
+        typist.press("secondary-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+
+        let outgoing = typist.outgoing();
+        assert!(outgoing.html().contains("<table"));
+        assert!(outgoing.html().contains("https://example.test/image.png"));
+        assert!(outgoing.images.is_empty());
+    }
+
+    #[gpui_kit::test]
     fn a_pasted_image_sits_at_the_cursor_and_is_sent_there(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("ab");
