@@ -530,7 +530,10 @@ impl Browser {
                 return Err(BrowserError::PortTaken(self.inner.config.port));
             }
             #[cfg(target_os = "macos")]
-            crate::launch::FIRST_CHROME_START.call_once(|| {});
+            {
+                crate::launch::FIRST_CHROME_START.call_once(|| {});
+                crate::launch::FIRST_FIREFOX_START.call_once(|| {});
+            }
             self.adopt_session_locked().await?;
             return self.ensure_tabs_locked().await;
         }
@@ -1254,7 +1257,10 @@ impl Browser {
                 return Err(BrowserError::PortTaken(config.port));
             }
             #[cfg(target_os = "macos")]
-            crate::launch::FIRST_CHROME_START.call_once(|| {});
+            {
+                crate::launch::FIRST_CHROME_START.call_once(|| {});
+                crate::launch::FIRST_FIREFOX_START.call_once(|| {});
+            }
             return Err(BrowserError::PortBusy(config.port));
         }
         let hint = self.inner.login_hint.get().and_then(|hint| hint());
