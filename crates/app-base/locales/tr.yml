@@ -859,6 +859,7 @@ calls:
     someone: Biri
     is_sharing: "%{name} paylaşıyor"
     is_sharing_whiteboard: "%{name} bir beyaz tahta paylaşıyor"
+    is_sharing_document: "%{name} bir belge paylaşıyor"
     ringing: Çalıyor
     calling: Aranıyor...
     left: Ayrıldı

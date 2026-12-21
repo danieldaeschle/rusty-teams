@@ -22,6 +22,7 @@ pub mod data_channel;
 pub mod device_watch;
 pub mod devices;
 pub mod diagnostics;
+pub mod effect_metrics;
 pub mod effects;
 pub mod end;
 pub mod engine;

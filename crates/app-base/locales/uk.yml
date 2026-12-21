@@ -859,6 +859,7 @@ calls:
     someone: "Хтось"
     is_sharing: "%{name} демонструє екран"
     is_sharing_whiteboard: "%{name} демонструє дошку"
+    is_sharing_document: "%{name} демонструє документ"
     ringing: "Дзвонить"
     calling: "Виклик..."
     left: "Не у виклику"
