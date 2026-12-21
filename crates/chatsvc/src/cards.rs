@@ -465,6 +465,7 @@ mod tests {
     #[test]
     fn only_the_apps_own_sso_resource_is_offered() {
         let app = |resource: &str| ChatApp {
+            short_description: None,
             app_id: "a".into(),
             name: "Bot".into(),
             bot_ids: vec!["28:11111111-2222-3333-4444-555555555555".into()],
