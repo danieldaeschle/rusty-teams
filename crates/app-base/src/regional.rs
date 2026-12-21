@@ -37,12 +37,13 @@ pub enum Region {
     Spain,
     Sweden,
     Switzerland,
+    Taiwan,
     UnitedKingdom,
     UnitedStates,
 }
 
 impl Region {
-    pub const ALL: [Region; 21] = [
+    pub const ALL: [Region; 22] = [
         Region::Australia,
         Region::Austria,
         Region::Brazil,
@@ -62,6 +63,7 @@ impl Region {
         Region::Spain,
         Region::Sweden,
         Region::Switzerland,
+        Region::Taiwan,
         Region::UnitedKingdom,
         Region::UnitedStates,
     ];
@@ -88,6 +90,7 @@ impl Region {
             Region::Spain => "ES",
             Region::Sweden => "SE",
             Region::Switzerland => "CH",
+            Region::Taiwan => "TW",
             Region::UnitedKingdom => "GB",
             Region::UnitedStates => "US",
         }
@@ -115,6 +118,7 @@ impl Region {
             Region::Spain => "es-ES",
             Region::Sweden => "sv-SE",
             Region::Switzerland => "de-CH",
+            Region::Taiwan => "zh-TW",
             Region::UnitedKingdom => "en-GB",
             Region::UnitedStates => "en-US",
         }
@@ -477,6 +481,46 @@ mod tests {
         assert_eq!(format::date_label(date), "9.3.2026");
         assert_eq!(format::decimal_label(1.5, 1), "1,5");
         format::set_date_style(None);
+    }
+
+    #[test]
+    fn taiwan_system_locales_format_as_taiwan() {
+        // Ubuntu's Taiwan regional format reports `LC_TIME=lzh_TW` (Literary
+        // Chinese), and glibc also ships cmn/hak/nan_TW. The region decides
+        // the patterns, whatever the language.
+        let date = NaiveDate::from_ymd_opt(2026, 5, 25).unwrap();
+        for locale in ["zh-TW", "lzh-TW", "cmn-TW", "hak-TW", "nan-TW", "en-TW"] {
+            let style = style(RegionalPrefs::default(), &system(locale), None);
+            assert_eq!(style.first_day(), Weekday::Sun, "{locale}");
+            format::set_date_style(Some(style));
+            assert_eq!(format::date_label(date), "2026/5/25", "{locale}");
+        }
+        let chosen = RegionalPrefs {
+            region: Some(Region::Taiwan),
+            ..RegionalPrefs::default()
+        };
+        format::set_date_style(Some(style(chosen, &system("de-AT"), None)));
+        assert_eq!(format::date_label(date), "2026/5/25");
+        format::set_date_style(None);
+        assert_eq!(Region::of_locale("lzh-TW"), Some(Region::Taiwan));
+        // The automatic clock is Taiwan's 12-hour clock with the meridiem
+        // first, chosen or followed; a system clock only counts when
+        // following the system, as on Windows.
+        assert_eq!(afternoon_in(chosen, &system("de-AT")), "下午2:30");
+        assert_eq!(
+            afternoon_in(RegionalPrefs::default(), &system("lzh-TW")),
+            "下午2:30"
+        );
+        let windows_24 = SystemFormat {
+            twelve_hour: Some(false),
+            ..system("zh-TW")
+        };
+        assert_eq!(afternoon_in(RegionalPrefs::default(), &windows_24), "14:30");
+        let hours_24 = RegionalPrefs {
+            clock: ClockPreference::Hours24,
+            ..chosen
+        };
+        assert_eq!(afternoon_in(hours_24, &system("de-AT")), "14:30");
     }
 
     #[test]

@@ -418,12 +418,12 @@ pub enum Mode<'a> {
     },
 }
 
-fn button(
+pub(super) fn button(
     format: FormatButton,
     state: ButtonState,
     on_press: PressHandler,
     overlay: Option<AnyElement>,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     let on = state.enabled && state.format == FormatState::On;
     let color = if on {
         theme::accent_soft()

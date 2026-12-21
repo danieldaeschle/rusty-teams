@@ -19,6 +19,7 @@ use crate::call::{
     AudioChoice, BackgroundPick, CallModel, CameraPreview, JoinOptions, PendingJoin,
 };
 use crate::i18n::{tr, tr_args};
+use crate::settings::scroll_long_list;
 use crate::theme;
 
 const CONTENT_WIDTH: f32 = 560.;
@@ -574,6 +575,7 @@ impl PrejoinView {
         } = spec;
         let view = cx.entity();
         let face = label_of(&entries, &current);
+        let rows = entries.len();
         let items_entries = entries;
         let items_current = current;
         let button = Button::new(id)
@@ -590,7 +592,7 @@ impl PrejoinView {
                     view.update(cx, |view, cx| pick(view, choice, cx));
                 })
                 .into_iter()
-                .fold(menu, |menu, item| menu.item(item))
+                .fold(scroll_long_list(menu, rows), |menu, item| menu.item(item))
             });
         v_flex()
             .flex_1()

@@ -850,6 +850,39 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         subject: Option<&str>,
     ) -> Result<()> {
+        let clear_subject = self
+            .write_edited_post(conversation_id, message_id, html, mentions, subject)
+            .await?;
+        self.refresh_edited_post(conversation_id, message_id, clear_subject)
+            .await
+    }
+
+    /// Reports whether Teams saved the edit. A later sync can repair a failed cache refresh.
+    pub async fn edit_post_confirmed(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        html: &str,
+        mentions: &[MentionInput],
+        subject: Option<&str>,
+    ) -> Result<()> {
+        let clear_subject = self
+            .write_edited_post(conversation_id, message_id, html, mentions, subject)
+            .await?;
+        let _ = self
+            .refresh_edited_post(conversation_id, message_id, clear_subject)
+            .await;
+        Ok(())
+    }
+
+    async fn write_edited_post(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        html: &str,
+        mentions: &[MentionInput],
+        subject: Option<&str>,
+    ) -> Result<bool> {
         let conversation = self.resolve(conversation_id).await?;
         let (mut html, mentions) = outgoing(&conversation, html, mentions)?;
         let target = self.message_target(conversation_id, message_id)?;
@@ -873,7 +906,16 @@ impl<R: Remote> SyncEngine<R> {
         self.remote
             .edit_message(&target, &html, &mentions, &extras, subject.as_deref())
             .await?;
-        if subject.as_deref() == Some("") {
+        Ok(subject.as_deref() == Some(""))
+    }
+
+    async fn refresh_edited_post(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        clear_subject: bool,
+    ) -> Result<()> {
+        if clear_subject {
             self.store
                 .clear_message_subject(conversation_id, message_id)?;
         }
@@ -882,11 +924,25 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn soft_delete_message(&self, conversation_id: &str, message_id: &str) -> Result<()> {
-        let target = self.message_target(conversation_id, message_id)?;
-        let user_id = self.my_user_id().await?;
-        self.remote.soft_delete_message(&user_id, &target).await?;
+        self.write_soft_delete(conversation_id, message_id).await?;
         self.refresh_message(conversation_id, message_id).await?;
         Ok(())
+    }
+
+    pub async fn soft_delete_confirmed(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<()> {
+        self.write_soft_delete(conversation_id, message_id).await?;
+        let _ = self.refresh_message(conversation_id, message_id).await;
+        Ok(())
+    }
+
+    async fn write_soft_delete(&self, conversation_id: &str, message_id: &str) -> Result<()> {
+        let target = self.message_target(conversation_id, message_id)?;
+        let user_id = self.my_user_id().await?;
+        self.remote.soft_delete_message(&user_id, &target).await
     }
 
     pub async fn undo_soft_delete_message(

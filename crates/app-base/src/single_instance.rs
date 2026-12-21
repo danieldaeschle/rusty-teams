@@ -152,15 +152,21 @@ mod platform {
     use std::time::Duration;
 
     use windows::Win32::Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
         ERROR_SEM_TIMEOUT, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    };
+    use windows::Win32::Security::{
+        GetLengthSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
     };
     use windows::Win32::Storage::FileSystem::{
         FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_INBOUND,
     };
     use windows::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
+        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
+        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
+    };
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
     use windows::core::PCWSTR;
@@ -233,6 +239,10 @@ mod platform {
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
         for _ in 0..CONNECT_ATTEMPTS {
             if let Ok(mut pipe) = OpenOptions::new().write(true).open(&path) {
+                // Another account can create this pipe name first: it gets no command.
+                if !server_is_this_user(&pipe) {
+                    return;
+                }
                 let _ = pipe.write_all(command.as_bytes());
                 let _ = unsafe { FlushFileBuffers(HANDLE(pipe.as_raw_handle())) };
                 return;
@@ -240,13 +250,54 @@ mod platform {
             std::thread::sleep(CONNECT_INTERVAL);
         }
     }
+
+    fn server_is_this_user(pipe: &File) -> bool {
+        let mut process_id = 0_u32;
+        let pipe = HANDLE(pipe.as_raw_handle());
+        if unsafe { GetNamedPipeServerProcessId(pipe, &mut process_id) }.is_err() {
+            return false;
+        }
+        let Ok(server) =
+            (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) })
+        else {
+            return false;
+        };
+        let theirs = token_user(server);
+        let _ = unsafe { CloseHandle(server) };
+        let ours = token_user(unsafe { GetCurrentProcess() });
+        theirs.is_some() && theirs == ours
+    }
+
+    /// The SID of the account `process` runs as, as bytes.
+    fn token_user(process: HANDLE) -> Option<Vec<u8>> {
+        let mut token = HANDLE::default();
+        unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }.ok()?;
+        let mut size = 0_u32;
+        let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut size) };
+        let mut buffer = vec![0_u64; (size as usize).div_ceil(8)];
+        let read = unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buffer.as_mut_ptr().cast()),
+                size,
+                &mut size,
+            )
+        };
+        let _ = unsafe { CloseHandle(token) };
+        read.ok()?;
+        let sid = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() }.User.Sid;
+        let length = unsafe { GetLengthSid(sid) } as usize;
+        Some(unsafe { std::slice::from_raw_parts(sid.0.cast::<u8>(), length) }.to_vec())
+    }
 }
 
 #[cfg(unix)]
 mod platform {
     use std::io::{ErrorKind, Read, Write};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::Duration;
 
     use super::{received, user_name};
@@ -256,8 +307,29 @@ mod platform {
     pub(super) fn socket_path(name: &str) -> PathBuf {
         let directory = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
+            .unwrap_or_else(private_temp_directory);
         directory.join(format!("{name}-{}.sock", user_name()))
+    }
+
+    /// In the shared temp folder another user could take the socket's name first.
+    fn private_temp_directory() -> PathBuf {
+        // SAFETY: getuid has no preconditions and cannot fail.
+        let uid = unsafe { libc::getuid() };
+        let directory = std::env::temp_dir().join(format!("rusty-teams-{uid}"));
+        let _ = std::fs::DirBuilder::new().mode(0o700).create(&directory);
+        directory
+    }
+
+    /// Only a folder of this user that nobody else may enter holds a socket the app trusts.
+    pub(super) fn trusted_directory(socket: &Path) -> bool {
+        // SAFETY: getuid has no preconditions and cannot fail.
+        let uid = unsafe { libc::getuid() };
+        socket
+            .parent()
+            .and_then(|directory| std::fs::symlink_metadata(directory).ok())
+            .is_some_and(|metadata| {
+                metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o077 == 0
+            })
     }
 
     enum Bound {
@@ -267,6 +339,17 @@ mod platform {
     }
 
     fn bind(path: &PathBuf) -> Bound {
+        if !trusted_directory(path) {
+            return Bound::Unavailable;
+        }
+        let bound = listen(path);
+        if let Bound::Listening(_) = bound {
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+        bound
+    }
+
+    fn listen(path: &PathBuf) -> Bound {
         match UnixListener::bind(path) {
             Ok(listener) => Bound::Listening(listener),
             Err(error) if error.kind() == ErrorKind::AddrInUse => {
@@ -298,11 +381,16 @@ mod platform {
     }
 
     pub fn is_running(name: &str) -> bool {
-        UnixStream::connect(socket_path(name)).is_ok()
+        let path = socket_path(name);
+        trusted_directory(&path) && UnixStream::connect(path).is_ok()
     }
 
     pub fn notify_primary(name: &str, command: &str) {
-        if let Ok(mut stream) = UnixStream::connect(socket_path(name)) {
+        let path = socket_path(name);
+        if !trusted_directory(&path) {
+            return;
+        }
+        if let Ok(mut stream) = UnixStream::connect(path) {
             let _ = stream.write_all(command.as_bytes());
         }
     }
@@ -371,6 +459,24 @@ mod tests {
                 .now_or_never()
                 .is_some()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_in_a_folder_others_may_enter_is_not_trusted() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("app.sock");
+        let mode = |bits| {
+            std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(bits))
+                .unwrap()
+        };
+        mode(0o700);
+        assert!(platform::trusted_directory(&socket));
+        mode(0o1777);
+        assert!(!platform::trusted_directory(&socket));
+        mode(0o755);
+        assert!(!platform::trusted_directory(&socket));
     }
 
     #[test]

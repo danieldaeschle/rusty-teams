@@ -34,10 +34,11 @@ use super::call_organizer::{
 use super::call_people::{lock_banner, lock_chip, options_dialog, people_button, people_panel};
 use super::call_stage::{StageMode, popped_placeholder, render_stage};
 use super::call_toolbar::{
-    GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, group_divider, split_chevron,
-    tool_face, tool_trigger,
+    GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, group_divider, on_tool_click,
+    split_chevron, tool_face, tool_trigger,
 };
 use super::call_view_menu::{menu_switch, switch_item, view_button};
+use super::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
 use super::title_bar::TITLE_BAR_HEIGHT;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
@@ -80,12 +81,12 @@ const NAME_LINE: f32 = 23.;
 const CAPTION_LINE: f32 = 22.;
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
 pub(super) const BANNER_HEIGHT: f32 = 40.;
-/// The share menu keeps at least this much height for the list in a very short window.
-const SHARE_MENU_FLOOR_HEIGHT: f32 = 200.;
-/// Space the share menu leaves free: the call header above it and a margin below.
-const SHARE_MENU_RESERVED_HEIGHT: f32 = HEADER_HEIGHT + 24.;
+/// A header menu keeps at least this much height for its rows in a very short window.
+const HEADER_MENU_FLOOR_HEIGHT: f32 = 200.;
+/// Space a header menu leaves free: the call header above it and a margin below.
+const HEADER_MENU_RESERVED_HEIGHT: f32 = HEADER_HEIGHT + 24.;
 /// Outside full screen the title bar and the island padding sit around the header too.
-const SHARE_MENU_WINDOW_CHROME: f32 = TITLE_BAR_HEIGHT + 2. * ISLAND_GAP;
+const HEADER_MENU_WINDOW_CHROME: f32 = TITLE_BAR_HEIGHT + 2. * ISLAND_GAP;
 pub const SHARE_THUMBNAIL_TAG: &str = "call/share-menu/thumbnail";
 const SCREEN_THUMBNAIL: (f32, f32) = (128., 72.);
 const WINDOW_THUMBNAIL: (f32, f32) = (96., 54.);
@@ -598,7 +599,7 @@ fn mic_action(button: Stateful<Div>, app: &Entity<AppState>, model: &CallModel) 
             .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
     });
     let app = app.clone();
-    button.on_click(move |_, _, cx| {
+    on_tool_click(button, tr("calls.chrome.mic").into(), move |_, _, cx| {
         cx.stop_propagation();
         app.update(cx, |state, cx| state.toggle_call_mute(cx));
     })
@@ -651,8 +652,10 @@ fn share_stage_element(
     if call.share_stage.popped && call.model.screen_sharer.is_some() {
         return Some(popped_placeholder(app));
     }
-    render_stage(app, state, StageMode::Docked, Corners::default())
-        .or_else(|| whiteboard_stage(app, &call.model))
+    if call.model.screen_sharer.is_some() {
+        return render_stage(app, state, StageMode::Docked, Corners::default());
+    }
+    whiteboard_stage(app, &call.model)
 }
 
 pub(super) fn camera_button(app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {
@@ -693,7 +696,7 @@ fn camera_action(
             .tooltip(|window, cx| Tooltip::new(tr("calls.chrome.no_camera")).build(window, cx));
     }
     let app = app.clone();
-    button.on_click(move |_, _, cx| {
+    on_tool_click(button, tr("calls.chrome.camera").into(), move |_, _, cx| {
         cx.stop_propagation();
         app.update(cx, |state, cx| state.toggle_call_camera(cx));
     })
@@ -842,6 +845,12 @@ fn mic_processing_items(app: &Entity<AppState>) -> [PopupMenuItem; 2] {
     ]
 }
 
+/// Names the key to release, which differs on a Mac.
+fn push_to_talk_hint() -> String {
+    let keys = keys_for_label(PUSH_TO_TALK_LABEL).unwrap_or_default();
+    tr_with("calls.chrome.push_to_talk", &[("keys", &keys)])
+}
+
 fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
     call.push_to_talk.is_held().then(|| {
         div()
@@ -861,21 +870,22 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
                     .bg(hsla(0., 0., 0., NAME_PLATE_BACKGROUND))
                     .text_color(theme::white())
                     .text_size(px(13.))
-                    .child(tr("calls.chrome.push_to_talk")),
+                    .child(push_to_talk_hint()),
             )
             .into_any_element()
     })
 }
 
-/// The share menu fills the call window below the header, so the window list shows as many
-/// windows as fit and scrolls only for the rest.
-fn share_menu_max_height(window_height: f32, fullscreen: bool) -> f32 {
+/// A menu of the call header (Share, microphone, camera) fills the call window below the
+/// header, so a long list of windows or devices shows as many rows as fit and scrolls only for
+/// the rest.
+pub(super) fn header_menu_max_height(window_height: f32, fullscreen: bool) -> f32 {
     let chrome = if fullscreen {
         0.
     } else {
-        SHARE_MENU_WINDOW_CHROME
+        HEADER_MENU_WINDOW_CHROME
     };
-    (window_height - chrome - SHARE_MENU_RESERVED_HEIGHT).max(SHARE_MENU_FLOOR_HEIGHT)
+    (window_height - chrome - HEADER_MENU_RESERVED_HEIGHT).max(HEADER_MENU_FLOOR_HEIGHT)
 }
 
 fn share_items(
@@ -890,7 +900,7 @@ fn share_items(
         popup = popup.item(item);
     }
     popup = popup
-        .max_h(px(share_menu_max_height(window_height, fullscreen)))
+        .max_h(px(header_menu_max_height(window_height, fullscreen)))
         .scrollable(true)
         .separator();
     if model.uses_portal_picker() {
@@ -1121,7 +1131,7 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
 
 fn chat_button(app: &Entity<AppState>, open: bool, unread: u32) -> Stateful<Div> {
     let app = app.clone();
-    tool_face(
+    let button = tool_face(
         "call-chat",
         IconName::MessageCircle,
         tr("common.chat"),
@@ -1138,8 +1148,10 @@ fn chat_button(app: &Entity<AppState>, open: bool, unread: u32) -> Stateful<Div>
     })
     .when(unread > 0, |button| {
         button.child(corner_badge(Corner::TopRight, 4.).child(count_badge(unread, false)))
+    });
+    on_tool_click(button, tr("common.chat").into(), move |_, _, cx| {
+        app.update(cx, |state, cx| state.toggle_call_chat(cx))
     })
-    .on_click(move |_, _, cx| app.update(cx, |state, cx| state.toggle_call_chat(cx)))
 }
 
 fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
@@ -1336,6 +1348,7 @@ fn devices_menu(
     app: &Entity<AppState>,
     model: &CallModel,
     meter: Entity<MicLevelMeter>,
+    max_height: f32,
 ) -> PopupMenu {
     if model.audio_off {
         return popup.item(PopupMenuItem::new(tr("calls.chrome.audio_off_meeting")).disabled(true));
@@ -1358,6 +1371,8 @@ fn devices_menu(
     );
     let mut popup = popup
         .min_w(px(MENU_WIDTH))
+        .max_h(px(max_height))
+        .scrollable(true)
         .item(PopupMenuItem::label(tr("calls.chrome.microphone")));
     if model.listen_only {
         popup = popup.item(PopupMenuItem::new(tr("calls.chrome.no_microphone")).disabled(true));
@@ -1381,14 +1396,20 @@ fn devices_menu(
     popup
 }
 
-fn mic_menu_button(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
+fn mic_menu_button(
+    app: &Entity<AppState>,
+    model: &CallModel,
+    fullscreen: bool,
+) -> impl IntoElement {
     let app = app.clone();
     let model = model.clone();
     split_chevron("call-mic-menu", "call-mic-menu-face").dropdown_menu_with_anchor(
         Anchor::TopRight,
-        move |popup, _, cx| {
+        move |popup, window, cx| {
             let meter = cx.new(|cx| MicLevelMeter::new(app.clone(), cx));
-            devices_menu(popup, &app, &model, meter)
+            let max_height =
+                header_menu_max_height(f32::from(window.viewport_size().height), fullscreen);
+            devices_menu(popup, &app, &model, meter, max_height)
         },
     )
 }
@@ -1731,7 +1752,7 @@ pub fn render_call_view(
             row.child(chat_button(app, call.chat_open, state.call_chat_unread()))
         })
         .when(shows_people, |row| {
-            row.child(people_button(app, call.people_open, model.raised_hands()))
+            row.child(people_button(app, model, call.people_open))
         });
     let stage_and_more = h_flex()
         .gap(px(TOOL_GAP))
@@ -1749,13 +1770,18 @@ pub fn render_call_view(
                 .debug_selector(|| "shell/islands/main/call-header/controls/mic".into())
                 .items_center()
                 .child(toolbar_mic(app, model))
-                .child(mic_menu_button(app, model)),
+                .child(mic_menu_button(app, model, fullscreen)),
         )
         .child(
             h_flex()
                 .items_center()
                 .child(toolbar_camera(app, model))
-                .children(camera_menu_button(app, model, CameraMenu::of(state))),
+                .children(camera_menu_button(
+                    app,
+                    model,
+                    CameraMenu::of(state),
+                    fullscreen,
+                )),
         )
         .child(share_button(app, model, call.share_menu_open, fullscreen));
     let controls = h_flex()
@@ -2088,12 +2114,13 @@ mod tests {
     use store::Store;
 
     use super::{
-        BADGES_ABOVE_PLATE_MIN, SHARE_MENU_RESERVED_HEIGHT, SHARE_MENU_WINDOW_CHROME, TileSize,
-        badges_above_plate, mic_processing_items, music_mode_item, name_fits_below_avatar,
-        name_plate_metrics, share_menu_max_height, share_switch_items,
+        BADGES_ABOVE_PLATE_MIN, HEADER_MENU_RESERVED_HEIGHT, HEADER_MENU_WINDOW_CHROME, TileSize,
+        badges_above_plate, header_menu_max_height, mic_processing_items, music_mode_item,
+        name_fits_below_avatar, name_plate_metrics, push_to_talk_hint, share_switch_items,
     };
     use crate::app_state::{AppState, Mode};
     use crate::views::call_window::{CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE};
+    use crate::views::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
     use crate::views::title_bar::TITLE_BAR_HEIGHT;
 
     /// The old fixed 460 px showed about four windows. The menu now grows with the call window
@@ -2102,24 +2129,24 @@ mod tests {
     fn the_share_menu_fills_the_call_window_and_stays_inside_it() {
         let menu_top = TITLE_BAR_HEIGHT + super::HEADER_HEIGHT;
         for height in [CALL_WINDOW_MIN_SIZE.1, CALL_WINDOW_SIZE.1, 1400.] {
-            let menu = share_menu_max_height(height, false);
+            let menu = header_menu_max_height(height, false);
             assert!(menu_top + menu < height, "{height}: {menu}");
             assert_eq!(
                 menu,
-                height - SHARE_MENU_WINDOW_CHROME - SHARE_MENU_RESERVED_HEIGHT
+                height - HEADER_MENU_WINDOW_CHROME - HEADER_MENU_RESERVED_HEIGHT
             );
         }
-        assert!(share_menu_max_height(CALL_WINDOW_SIZE.1, false) > 460.);
+        assert!(header_menu_max_height(CALL_WINDOW_SIZE.1, false) > 460.);
     }
 
     /// Full screen has no title bar, so the menu takes that height for more windows too.
     #[test]
     fn the_share_menu_takes_the_title_bar_height_in_full_screen() {
         let height = 1080.;
-        let menu = share_menu_max_height(height, true);
+        let menu = header_menu_max_height(height, true);
         assert!(super::HEADER_HEIGHT + menu < height, "{menu}");
-        assert_eq!(menu, height - SHARE_MENU_RESERVED_HEIGHT);
-        assert!(menu > share_menu_max_height(height, false));
+        assert_eq!(menu, height - HEADER_MENU_RESERVED_HEIGHT);
+        assert!(menu > header_menu_max_height(height, false));
     }
 
     /// The element took the picture's shape before, so a tall one ran out of the tile.
@@ -2366,5 +2393,24 @@ mod tests {
             squeezed > 0,
             "no name length squeezed the caption: room {room}, alone {room_alone}, caption {caption_width}"
         );
+    }
+
+    /// Every language names the bound keys, so a Mac shows Option+Space.
+    #[test]
+    fn push_to_talk_hint_names_the_bound_keys() {
+        let _lock = crate::i18n::locale_test_lock();
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            let keys = keys_for_label(PUSH_TO_TALK_LABEL).unwrap();
+            let hint = push_to_talk_hint();
+            assert!(
+                hint.contains(&keys) && !hint.contains("%{"),
+                "{locale}: {hint}"
+            );
+            assert!(
+                !crate::i18n::tr("calls.chrome.push_to_talk").contains("Ctrl"),
+                "{locale}"
+            );
+        }
     }
 }

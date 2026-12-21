@@ -148,12 +148,15 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !self.input.focus_handle(cx).is_focused(window) {
+            return false;
+        }
         let state = self.input.read(cx);
         let selection = state.selected_range();
         let cursor_offset = selection.start;
         // The picker inserts a separating space after the token.
+        let at_end = cursor_offset == state.text().len();
         let trailing_space = backward
-            && cursor_offset == state.text().len()
             && cursor_offset
                 .checked_sub(1)
                 .and_then(|at| state.text().get_byte(at))
@@ -216,7 +219,7 @@ impl Composer {
             });
             return true;
         }
-        if selection.is_empty() && trailing_space && cursor_offset == range.end + 1 {
+        if selection.is_empty() && at_end && trailing_space && cursor_offset == range.end + 1 {
             range.end = cursor_offset;
         }
         let before = words[..first].iter().map(|(_, word)| *word);
@@ -408,6 +411,7 @@ impl Composer {
         self.close_popup();
         cx.notify();
     }
+
     pub(super) fn render_popup(
         &self,
         window: &mut Window,

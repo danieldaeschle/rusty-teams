@@ -147,6 +147,18 @@ impl Composer {
             self.shift_anchors(start, old_end, new_end);
             // History's text diff can start or end inside a shortened mention.
             // Replay whole tokens on both sides, including their unchanged text.
+            // The shared prefix can extend past the token when the text after it repeats the surname.
+            if let Some((span, _)) = state
+                .tokens()
+                .iter()
+                .zip(&tokens)
+                .take_while(|(span, _)| span.range().start < start)
+                .find(|(span, (range, _))| {
+                    span.range().start == range.start && span.range().end != range.end
+                })
+            {
+                start = span.range().start;
+            }
             let mut shared_suffix = 0;
             for (range, end) in state
                 .tokens()

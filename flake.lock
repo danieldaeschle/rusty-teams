@@ -1,5 +1,18 @@
 {
   "nodes": {
+    "libwebrtc-aarch64-darwin": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1787128834,
+        "narHash": "sha256-nzDtNK1/r8byWPPgIhPKqS/0+s2sLvAB9PVKaGCms4I=",
+        "type": "tarball",
+        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-mac-arm64-release.zip"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-mac-arm64-release.zip"
+      }
+    },
     "libwebrtc-aarch64-linux": {
       "flake": false,
       "locked": {
@@ -44,6 +57,7 @@
     },
     "root": {
       "inputs": {
+        "libwebrtc-aarch64-darwin": "libwebrtc-aarch64-darwin",
         "libwebrtc-aarch64-linux": "libwebrtc-aarch64-linux",
         "libwebrtc-x86_64-linux": "libwebrtc-x86_64-linux",
         "nixpkgs": "nixpkgs"

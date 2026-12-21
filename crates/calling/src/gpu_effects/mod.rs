@@ -4,7 +4,9 @@
 //!
 //! A frame takes two submissions: the matte and its cell means, read back for the
 //! estimates, then the composite of all three planes, read back into the frame.
-//! Any error turns the GPU path off for the rest of the call; the CPU path takes over.
+//! Device errors turn the GPU path off for the rest of the call; transient wait timeouts
+//! fall back to the CPU for that frame and only retire the GPU path after repeated consecutive
+//! timeouts.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,8 +27,9 @@ use crate::matte::{
 /// `0` keeps camera effects on the CPU.
 pub const GPU_EFFECTS_ENV: &str = "CALLING_GPU_EFFECTS";
 
-/// A frame the GPU has not finished by then is late enough to give the call back to the CPU.
-const WAIT: Duration = Duration::from_millis(250);
+/// A frame the GPU has not finished by then falls back to the CPU; 500 ms leaves headroom when
+/// the iGPU is shared with VA-API encoding/VPP and segmentation while still capping stalls.
+const WAIT: Duration = Duration::from_millis(500);
 const WORKGROUP: u32 = 8;
 const STORAGE_BUFFERS: u32 = 7;
 const COMMON: &str = include_str!("common.wgsl");
@@ -41,6 +44,8 @@ pub enum GpuError {
     NoAdapter(String),
     #[error("GPU device: {0}")]
     Device(String),
+    #[error("GPU wait timed out")]
+    Timeout,
     #[error("frame layout the GPU path does not handle")]
     Layout,
 }
@@ -114,6 +119,10 @@ impl Pool {
         });
         self.buffers.insert(name, buffer.clone());
         buffer
+    }
+
+    fn discard(&mut self, name: &'static str) {
+        self.buffers.remove(name);
     }
 }
 
@@ -372,32 +381,52 @@ impl Shared {
         size: usize,
         read: impl FnOnce(&[u8]) -> R,
     ) -> Result<R, GpuError> {
+        self.finish_with_wait(encoder, readback, size, WAIT, read)
+    }
+
+    fn finish_with_wait<R>(
+        &self,
+        encoder: wgpu::CommandEncoder,
+        readback: &wgpu::Buffer,
+        size: usize,
+        wait: Duration,
+        read: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R, GpuError> {
         let submission = self.queue.submit(std::iter::once(encoder.finish()));
         let size = size as u64;
         let (sender, receiver) = std::sync::mpsc::channel();
         readback.map_async(wgpu::MapMode::Read, ..size, move |result| {
             let _ = sender.send(result);
         });
-        let deadline = Instant::now() + WAIT;
+        let deadline = Instant::now() + wait;
         let mapped = self
             .device
             .poll(wgpu::PollType::Wait {
                 submission_index: Some(submission),
-                timeout: Some(WAIT),
+                timeout: Some(wait),
             })
-            .map_err(|error| GpuError::Device(error.to_string()))
+            .map_err(|error| match error {
+                wgpu::PollError::Timeout => GpuError::Timeout,
+                other => GpuError::Device(other.to_string()),
+            })
             .and_then(|_| {
                 receiver
                     .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .map_err(|error| GpuError::Device(error.to_string()))?
+                    .map_err(|error| match error {
+                        std::sync::mpsc::RecvTimeoutError::Timeout => GpuError::Timeout,
+                        other => GpuError::Device(other.to_string()),
+                    })?
                     .map_err(|error| GpuError::Device(error.to_string()))
             })
             // Before `read`: a frame written from a failed submission would be composed twice.
             .and_then(|()| self.check());
         if let Err(error) = mapped {
-            // A late or lost device: the next camera start opens a new one.
-            self.failed.store(true, Ordering::Relaxed);
             readback.unmap();
+            if matches!(error, GpuError::Timeout) && self.check().is_ok() {
+                return Err(GpuError::Timeout);
+            }
+            // A lost or errored device: the next camera start opens a new one.
+            self.failed.store(true, Ordering::Relaxed);
             return Err(error);
         }
         let result = read(&readback.get_mapped_range(..size));
@@ -418,6 +447,10 @@ impl GpuEffects {
 
     pub fn adapter_name(&self) -> &str {
         &self.gpu.adapter_name
+    }
+
+    pub fn mark_failed(&self) {
+        self.gpu.failed.store(true, Ordering::Relaxed);
     }
 
     fn check(&self) -> Result<(), GpuError> {
@@ -645,10 +678,17 @@ impl GpuEffects {
         encoder.copy_buffer_to_buffer(&cells, 0, &cells_readback, 0, cells_size as u64);
         self.cells_scratch.resize(cells_size, 0);
         let scratch = &mut self.cells_scratch;
-        self.gpu
+        if let Err(error) = self
+            .gpu
             .finish(encoder, &cells_readback, cells_size, |bytes| {
                 copy_from_readback(bytes, scratch);
-            })?;
+            })
+        {
+            if matches!(error, GpuError::Timeout) {
+                self.pool.discard("cells readback");
+            }
+            return Err(error);
+        }
         let (cell_chunks, remainder) = self.cells_scratch.as_chunks::<16>();
         debug_assert!(remainder.is_empty());
         let mut person = Vec::with_capacity(cell_chunks.len());
@@ -784,11 +824,15 @@ impl GpuEffects {
             );
         }
         let (luma, blue, red) = buffer.data_mut();
-        self.gpu.finish(encoder, &output_readback, total, |bytes| {
+        let result = self.gpu.finish(encoder, &output_readback, total, |bytes| {
             for (index, plane) in [luma, blue, red].into_iter().enumerate() {
                 copy_from_readback(&bytes[offsets[index]..][..plane_sizes[index]], plane);
             }
-        })
+        });
+        if matches!(result, Err(GpuError::Timeout)) {
+            self.pool.discard("output readback");
+        }
+        result
     }
 }
 

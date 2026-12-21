@@ -110,6 +110,7 @@ pub enum DemoScene {
     MeetingHeld,
     Breakout,
     Whiteboard,
+    Document,
     Network,
     Gallery,
     Sharing,
@@ -136,6 +137,7 @@ impl DemoScene {
             "meeting-held" => DemoScene::MeetingHeld,
             "breakout" => DemoScene::Breakout,
             "whiteboard" => DemoScene::Whiteboard,
+            "document" => DemoScene::Document,
             "network" => DemoScene::Network,
             "gallery" => DemoScene::Gallery,
             "sharing" => DemoScene::Sharing,
@@ -213,6 +215,8 @@ const DEMO_SHARED_WINDOW: &str = "Standup board";
 const BREAKOUT_AT_TICKS: u32 = 20;
 const WHITEBOARD_AT_TICKS: u32 = 5;
 const DEMO_BOARD_URL: &str = "https://app.whiteboard.microsoft.com/me/whiteboards/demo";
+const DEMO_DOCUMENT_URL: &str =
+    "https://contoso.sharepoint.com/sites/product/Shared%20Documents/Q3-roadmap.pptx";
 const DEMO_REPLACEMENT_LINK: &str = "https://demo.invalid/replacement";
 const DEMO_ROOM_THREAD: &str = "19:meeting_demo-room-1@thread.v2";
 
@@ -457,7 +461,12 @@ async fn run_demo_call(mut control: CallControl, script: DemoCall, scene: DemoSc
     let sharer = matches!(script, DemoCall::Meeting { .. })
         .then(|| people.get(1).map(|person| person.0.clone()))
         .flatten()
-        .filter(|_| !matches!(scene, DemoScene::Gallery | DemoScene::MeetingHeld));
+        .filter(|_| {
+            !matches!(
+                scene,
+                DemoScene::Gallery | DemoScene::MeetingHeld | DemoScene::Document
+            )
+        });
     start_scene(&control, scene);
     speak_until_hangup(control, people, roster, video, sharer, scene).await;
 }
@@ -543,6 +552,7 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
         | DemoScene::MeetingHeld
         | DemoScene::Breakout
         | DemoScene::Whiteboard
+        | DemoScene::Document
         | DemoScene::Gallery
         | DemoScene::Sharing
         | DemoScene::Blocked
@@ -598,6 +608,15 @@ fn scene_tick(control: &CallControl, scene: DemoScene, ticks: u32, people: &[Per
                 subject: "Whiteboard".to_owned(),
                 url: Some(DEMO_BOARD_URL.to_owned()),
                 whiteboard: true,
+            })))
+        }
+        DemoScene::Document if ticks == WHITEBOARD_AT_TICKS => {
+            control.send(CallUpdate::Whiteboard(Some(ContentShare {
+                session_id: "demo-document".to_owned(),
+                presenter: people.first().map(|person| person.0.clone()),
+                subject: "Q3 Roadmap.pptx".to_owned(),
+                url: Some(DEMO_DOCUMENT_URL.to_owned()),
+                whiteboard: false,
             })))
         }
         _ => {}
@@ -835,7 +854,7 @@ async fn speak_until_hangup(
                 Some(CallCommand::RefreshShareSources | CallCommand::ListShareSources) => send_demo_share_sources(&control),
                 Some(
                     CallCommand::StartPortalShare(_)
-                    | CallCommand::AbandonPortalShare
+                    | CallCommand::AbandonPortalShare { .. }
                     | CallCommand::FinishPortalShare { .. },
                 ) => {}
                 Some(CallCommand::Hangup | CallCommand::EndMeeting) | None => {
