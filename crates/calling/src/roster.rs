@@ -388,10 +388,21 @@ impl Roster {
         let old_lobby_count = self.lobby_count;
         let waiting = self.waiting_in(snapshot);
         let in_meeting = self.in_meeting(snapshot);
+        let partial = snapshot_is_partial(snapshot);
+        let refloored = if partial || waiting {
+            Vec::new()
+        } else {
+            self.lift_listed_floors(snapshot)
+        };
         self.apply_update(snapshot);
-        if snapshot_is_partial(snapshot) && !waiting {
+        if partial && !waiting {
             self.floor_listed(snapshot);
             return self.members != before || self.lobby_count != old_lobby_count;
+        }
+        if let Some(sequence) = snapshot["sequenceNumber"].as_u64() {
+            for mri in refloored {
+                self.listed_floors.insert(mri, sequence);
+            }
         }
         if let (Some(sequence), Some(listed)) = (
             snapshot["sequenceNumber"].as_u64(),
@@ -458,6 +469,32 @@ impl Roster {
                 }
             }
         }
+    }
+
+    /// A complete answer newer than a partial one is the current state of everyone it
+    /// lists, even when their own version is not above the partial answer's floor. Lift
+    /// those floors so the answer applies; the caller puts them back at the answer's
+    /// sequence number, so older updates stay out.
+    fn lift_listed_floors(&mut self, snapshot: &Value) -> Vec<String> {
+        let (Some(sequence), Some(listed)) = (
+            snapshot["sequenceNumber"].as_u64(),
+            snapshot["participants"].as_object(),
+        ) else {
+            return Vec::new();
+        };
+        let lifted: Vec<String> = listed
+            .keys()
+            .filter(|mri| {
+                self.listed_floors
+                    .get(*mri)
+                    .is_some_and(|floor| *floor < sequence)
+            })
+            .cloned()
+            .collect();
+        for mri in &lifted {
+            self.listed_floors.remove(mri);
+        }
+        lifted
     }
 
     pub fn transfer_replacement(&self, own_mri: &str) -> Option<Replacement> {
@@ -1148,6 +1185,26 @@ mod tests {
             "me": {"version": 9, "state": "inactive"},
         }))));
         assert_eq!(roster.members()[0].mri, "me");
+    }
+
+    #[test]
+    fn a_newer_complete_answer_updates_someone_a_partial_answer_listed() {
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 9,
+            "participantCounts": {"totalParticipants": 3},
+            "participants": {"ana": participant("Ana", 3, ACTIVE, false, 201)},
+        }));
+        assert!(!roster.members()[0].muted);
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 10,
+            "participants": {"ana": participant("Ana", 4, ACTIVE, true, 201)},
+        }));
+        assert!(roster.members()[0].muted);
+        // Older updates still cannot replace the complete answer.
+        let old = delta(json!({"ana": participant("Ana", 9, ACTIVE, false, 201)}));
+        assert!(!roster.apply(&old));
+        assert!(roster.members()[0].muted);
     }
 
     #[test]
