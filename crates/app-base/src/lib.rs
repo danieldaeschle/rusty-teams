@@ -63,6 +63,8 @@ pub mod updater;
 pub mod user_activity;
 pub mod version;
 pub mod window_focus;
+#[cfg(windows)]
+pub mod windows_headset;
 pub mod zoom;
 
 pub const APP_NAME: &str = "Rusty Teams";
