@@ -83,8 +83,6 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.teams_channels"),
             tr("settings.notifications.team_mentions"),
             tr("settings.notifications.channel_mentions"),
-            tr("settings.notifications.personal_mentions"),
-            tr("settings.notifications.everyone_mentions"),
             tr("settings.notifications.show_preview"),
             tr("settings.notifications.notification_sound"),
             tr("settings.notifications.urgent_sound"),
