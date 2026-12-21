@@ -901,6 +901,7 @@ impl AppShell {
             cx.notify();
             return;
         }
+        let include_prereleases = crate::linux_update::nightly(cx);
         self.update = UpdateStatus::Installing;
         cx.notify();
         let open_link = self
@@ -911,12 +912,21 @@ impl AppShell {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    updater::install_and_relaunch(&paths, open_link.as_deref())
+                    if demo_ready {
+                        updater::install_and_relaunch(&paths, open_link.as_deref()).map(|()| true)
+                    } else {
+                        app_base::release_feed::install_allowed_staged(
+                            &paths,
+                            include_prereleases,
+                            open_link.as_deref(),
+                        )
+                    }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => cx.quit(),
+                    Ok(true) => cx.quit(),
+                    Ok(false) => this.update = UpdateStatus::UpToDate,
                     Err(message) => this.update = UpdateStatus::Failed(message),
                 }
                 cx.notify();

@@ -283,34 +283,76 @@ async fn download_verified(
 }
 
 const PRERELEASE_MARKER: &str = "prerelease";
+static STAGING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_staging() -> std::sync::MutexGuard<'static, ()> {
+    STAGING_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+}
 
 fn prerelease_marker(paths: &UpdatePaths) -> std::path::PathBuf {
     paths.version_file.with_file_name(PRERELEASE_MARKER)
 }
 
-/// Whether the staged update is a pre-release: staging noted that GitHub marks the release a
-/// pre-release, or its tag carries a pre-release suffix.
-pub fn staged_is_prerelease(paths: &UpdatePaths) -> bool {
+fn staged_is_prerelease_unlocked(paths: &UpdatePaths) -> bool {
     prerelease_marker(paths).exists()
         || fs::read_to_string(&paths.version_file).is_ok_and(|tag| is_prerelease_tag(tag.trim()))
 }
 
-/// Deletes the staged update, its signature and its pre-release note.
-pub fn remove_staged(paths: &UpdatePaths) {
+fn remove_staged_unlocked(paths: &UpdatePaths) {
     let _ = fs::remove_file(&paths.version_file);
     let _ = fs::remove_file(&paths.update_exe);
     let _ = fs::remove_file(release_signature::signature_path(&paths.update_exe));
     let _ = fs::remove_file(prerelease_marker(paths));
 }
 
+/// Whether the staged update is a pre-release: staging noted that GitHub marks the release a
+/// pre-release, or its tag carries a pre-release suffix.
+pub fn staged_is_prerelease(paths: &UpdatePaths) -> bool {
+    let _guard = lock_staging();
+    staged_is_prerelease_unlocked(paths)
+}
+
+/// Deletes the staged update, its signature and its pre-release note.
+pub fn remove_staged(paths: &UpdatePaths) {
+    let _guard = lock_staging();
+    remove_staged_unlocked(paths);
+}
+
 /// Opting out of nightlies discards a staged pre-release, whatever its tag looks like.
 /// Returns whether something was discarded.
 pub fn discard_unallowed_staged(paths: &UpdatePaths, include_prereleases: bool) -> bool {
-    if include_prereleases || !staged_is_prerelease(paths) {
+    let _guard = lock_staging();
+    if include_prereleases || !staged_is_prerelease_unlocked(paths) {
         return false;
     }
-    remove_staged(paths);
+    remove_staged_unlocked(paths);
     true
+}
+
+/// Validates channel policy and installs the staged update while holding `STAGING_LOCK`,
+/// preventing a pre-release staged concurrently from slipping past an opt-out check.
+/// Returns `Ok(false)` when updates are disabled, the staged artifact is missing, or a
+/// staged pre-release was discarded because `include_prereleases` is `false`.
+pub fn install_allowed_staged(
+    paths: &UpdatePaths,
+    include_prereleases: bool,
+    open_link: Option<&str>,
+) -> Result<bool, String> {
+    let _guard = lock_staging();
+    if crate::updater::updates_disabled() {
+        return Ok(false);
+    }
+    if !include_prereleases && staged_is_prerelease_unlocked(paths) {
+        remove_staged_unlocked(paths);
+        return Ok(false);
+    }
+    if !paths.update_exe.exists() || !paths.version_file.exists() {
+        return Ok(false);
+    }
+    crate::updater::install_and_relaunch(paths, open_link)?;
+    Ok(true)
 }
 
 /// A newer release a previous run downloaded but did not install. A staged update that is not
@@ -320,12 +362,14 @@ pub fn staged_update(
     running_tag: &str,
     include_prereleases: bool,
 ) -> Option<String> {
+    let _guard = lock_staging();
     let tag = fs::read_to_string(&paths.version_file).ok()?;
     let tag = tag.trim();
-    if (include_prereleases || !staged_is_prerelease(paths)) && is_newer(tag, running_tag) {
+    if (include_prereleases || !staged_is_prerelease_unlocked(paths)) && is_newer(tag, running_tag)
+    {
         return Some(tag.to_owned());
     }
-    remove_staged(paths);
+    remove_staged_unlocked(paths);
     None
 }
 
@@ -336,6 +380,7 @@ fn stage(
     signature: Option<&str>,
     prerelease: bool,
 ) -> Result<(), String> {
+    let _guard = lock_staging();
     let directory = paths
         .update_exe
         .parent()
@@ -828,5 +873,22 @@ mod tests {
         }));
         assert!(!already_staged(&paths, "v0.3.0"));
         assert!(!partial_path(&paths.update_exe).exists());
+    }
+
+    #[test]
+    fn install_allowed_staged_rejects_and_discards_prereleases_when_opted_out() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = UpdatePaths::beside(&directory.path().join("teams"));
+
+        stage(&paths, "v0.3.0-nightly.1", EXECUTABLE_MAGIC, None, false).unwrap();
+        assert!(!install_allowed_staged(&paths, false, None).unwrap());
+        assert!(!paths.update_exe.exists());
+        assert!(!paths.version_file.exists());
+
+        stage(&paths, "v0.3.0", EXECUTABLE_MAGIC, None, true).unwrap();
+        assert!(!install_allowed_staged(&paths, false, None).unwrap());
+        assert!(!paths.update_exe.exists());
+        assert!(!paths.version_file.exists());
+        assert!(!prerelease_marker(&paths).exists());
     }
 }

@@ -44,6 +44,7 @@ enum Stage {
 struct LinuxUpdates {
     stage: Stage,
     dialog_window: Option<WindowId>,
+    dialog_focus: Option<FocusHandle>,
     /// "Not now" holds for this run only; the next start asks again.
     declined: Option<String>,
 }
@@ -122,6 +123,17 @@ fn tag_allowed(tag: &str, prerelease: bool, cx: &App) -> bool {
     tag_allowed_for_preference(tag, prerelease, nightly(cx))
 }
 
+fn is_tracked_dialog_focused(window: &Window, cx: &App) -> bool {
+    let Some(updates) = cx.try_global::<LinuxUpdates>() else {
+        return false;
+    };
+    updates.dialog_window == Some(window.window_handle().window_id())
+        && updates
+            .dialog_focus
+            .as_ref()
+            .is_some_and(|focus_handle| focus_handle.contains_focused(window, cx))
+}
+
 fn close_tracked_dialog(cx: &mut App) {
     let tracked = cx
         .try_global::<LinuxUpdates>()
@@ -129,13 +141,17 @@ fn close_tracked_dialog(cx: &mut App) {
     let Some(window_id) = tracked else {
         return;
     };
-    if cx.has_global::<LinuxUpdates>() {
-        cx.global_mut::<LinuxUpdates>().dialog_window = None;
-    }
     if let Some(window) = crate::main_window::current(cx)
         && window.window_id() == window_id
     {
-        let _ = window.update(cx, |_, window, cx| window.close_dialog(cx));
+        let _ = window.update(cx, |_, window, cx| {
+            if is_tracked_dialog_focused(window, cx) {
+                close_dialog(window, cx);
+            }
+        });
+    } else if cx.has_global::<LinuxUpdates>() {
+        cx.global_mut::<LinuxUpdates>().dialog_window = None;
+        cx.global_mut::<LinuxUpdates>().dialog_focus = None;
     }
 }
 
@@ -241,6 +257,7 @@ fn ensure_state(cx: &mut App) {
         cx.set_global(LinuxUpdates {
             stage: Stage::Idle,
             dialog_window: None,
+            dialog_focus: None,
             declined: None,
         });
     }
@@ -493,16 +510,16 @@ fn restart(cx: &mut App) {
     let Some(paths) = updater::current_paths() else {
         return;
     };
-    if discard_unallowed_staged(cx) {
-        set_stage(Stage::Idle, cx);
-        close_tracked_dialog(cx);
-        return;
-    }
+    let include_prereleases = nightly(cx);
     let open_link = cx
         .try_global::<AppHandle>()
         .and_then(|handle| handle.0.read(cx).pending_link_to_keep().map(str::to_owned));
-    match updater::install_and_relaunch(&paths, open_link.as_deref()) {
-        Ok(()) => cx.quit(),
+    match release_feed::install_allowed_staged(&paths, include_prereleases, open_link.as_deref()) {
+        Ok(true) => cx.quit(),
+        Ok(false) => {
+            set_stage(Stage::Idle, cx);
+            close_tracked_dialog(cx);
+        }
         Err(error) => set_stage(Stage::Failed(error), cx),
     }
 }
@@ -519,17 +536,26 @@ fn open_dialog(cx: &mut App) {
         return;
     }
     cx.global_mut::<LinuxUpdates>().dialog_window = Some(window.window_id());
+    cx.global_mut::<LinuxUpdates>().dialog_focus = None;
     let opened = window.update(cx, |_, window, cx| {
-        window.open_dialog(cx, |dialog: Dialog, _, cx| build_dialog(dialog, cx));
+        window.open_dialog(cx, |dialog: Dialog, window, cx| {
+            build_dialog(dialog, window, cx)
+        });
+        window.focused(cx)
     });
-    if opened.is_err() {
-        cx.global_mut::<LinuxUpdates>().dialog_window = None;
+    match opened {
+        Ok(focus_handle) => cx.global_mut::<LinuxUpdates>().dialog_focus = focus_handle,
+        Err(_) => {
+            cx.global_mut::<LinuxUpdates>().dialog_window = None;
+            cx.global_mut::<LinuxUpdates>().dialog_focus = None;
+        }
     }
 }
 
 fn close_dialog(window: &mut Window, cx: &mut App) {
     if cx.has_global::<LinuxUpdates>() {
         cx.global_mut::<LinuxUpdates>().dialog_window = None;
+        cx.global_mut::<LinuxUpdates>().dialog_focus = None;
     }
     window.close_dialog(cx);
 }
@@ -541,9 +567,11 @@ fn percent(progress: &AtomicU64, size: u64) -> u64 {
         .min(100)
 }
 
-fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
+fn build_dialog(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
     let running = app_base::version::release_tag().unwrap_or_default();
-    let (title, body, footer) = match stage(cx) {
+    let current_stage = stage(cx);
+    let is_idle = matches!(current_stage, Stage::Idle);
+    let (title, body, footer) = match current_stage {
         Stage::Offer(update) => {
             let mut text_args = args("version", update.tag.clone());
             text_args.insert("current".to_owned(), running.to_owned());
@@ -645,15 +673,32 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
                     }),
             ),
         ),
-        Stage::Idle => (String::new(), String::new(), DialogFooter::new()),
+        Stage::Idle => {
+            if is_tracked_dialog_focused(window, cx) {
+                window.defer(cx, |window, cx| {
+                    if matches!(stage(cx), Stage::Idle) && is_tracked_dialog_focused(window, cx) {
+                        close_dialog(window, cx);
+                    }
+                });
+            }
+            (
+                String::new(),
+                String::new(),
+                DialogFooter::new().child(
+                    Button::new("update-close")
+                        .label(tr("common.close"))
+                        .on_click(|_, window, cx| close_dialog(window, cx)),
+                ),
+            )
+        }
     };
-    // Only the buttons close it, so the stage and the open flag stay in step.
+    // Only the buttons close an active stage, so the stage and the open flag stay in step.
     dialog
         .title(title)
         .w(px(DIALOG_WIDTH))
-        .keyboard(false)
+        .keyboard(is_idle)
         .overlay_closable(false)
-        .close_button(false)
+        .close_button(is_idle)
         .child(v_flex().gap(px(8.)).text_color(theme::text()).child(body))
         .footer(footer)
 }
