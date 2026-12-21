@@ -285,6 +285,72 @@ pub async fn upload_image(
     uploaded_image(&answer.body)
 }
 
+/// Uploads a voice note (`sharing/audio`, `audio/mp4`) that the members of `conversation_id`
+/// can play. Returns the AMS object id and its `/views/audio` playback URL.
+pub async fn upload_audio(
+    session: &Session,
+    conversation_id: &str,
+    bytes: &[u8],
+    filename: &str,
+) -> Result<AmsImage> {
+    PersonalProtocol::new().ensure_researched(PersonalOperation::UploadChatMedia)?;
+    let args = json!({
+        "upload": {
+            "conversationId": conversation_id,
+            "filename": filename,
+            "base64": STANDARD.encode(bytes),
+            "objectType": "sharing/audio",
+            "contentName": "audio",
+            "contentType": "audio/mp4",
+        },
+    });
+    let answer = session
+        .with_independent_page_queue()
+        .run_page_script_allowing(
+            App::Personal,
+            PERSONAL_COOKIE_FETCH,
+            &args,
+            upload_allowance(bytes),
+        )
+        .await?;
+    let answer = skype_fetch_answer(answer);
+    ensure_success(&answer)?;
+    uploaded_audio(&answer.body)
+}
+
+/// Personal voice messages point at the `audio` view on the account's own AMS host.
+fn uploaded_audio(body: &Value) -> Result<AmsImage> {
+    let object_id = uploaded_object_id(body)?;
+    let base = body.get("base").and_then(Value::as_str).unwrap_or_default();
+    let candidate = format!("{base}/v1/objects/{object_id}/views/audio");
+    let url = personal_file_url(&candidate)
+        .ok_or_else(|| Error::UnexpectedAnswer("ams audio upload has no trusted host".into()))?;
+    Ok(AmsImage { object_id, url })
+}
+
+/// Message HTML body referencing a voice note card client id.
+pub fn voice_note_html(card_id: &str) -> String {
+    format!(
+        r#"<div><span itemid="{card_id}" itemscope="" itemtype="http://schema.skype.com/InputExtension"></span></div>"#
+    )
+}
+
+/// Message `properties` object for a Teams voice note (`application/vnd.microsoft.card.audio`).
+pub fn voice_note_properties(card_id: &str, audio_url: &str, duration_seconds: u32) -> Value {
+    let cards = json!([{
+        "cardClientId": card_id,
+        "contentType": "application/vnd.microsoft.card.audio",
+        "content": {
+            "duration": format!("PT{duration_seconds}S"),
+            "media": [{ "url": audio_url }],
+        },
+    }]);
+    json!({
+        "formatVariant": "TEAMS",
+        "cards": cards.to_string(),
+    })
+}
+
 /// Personal messages point at the `imgo` view on the account's own AMS host.
 fn uploaded_image(body: &Value) -> Result<AmsImage> {
     let object_id = uploaded_object_id(body)?;
@@ -300,6 +366,31 @@ fn uploaded_image(body: &Value) -> Result<AmsImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_note_upload_and_card_helpers_match_teams_wire_format() {
+        let uploaded = uploaded_audio(&json!({
+            "id": "0-weu-d1-example",
+            "base": "https://eu-api.asm.skype.com"
+        }))
+        .unwrap();
+        assert_eq!(
+            uploaded.url,
+            "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example/views/audio"
+        );
+        let html = voice_note_html("abc123");
+        assert!(html.contains(r#"itemid="abc123""#));
+        assert!(html.contains("http://schema.skype.com/InputExtension"));
+        let props = voice_note_properties("abc123", &uploaded.url, 6);
+        assert_eq!(props["formatVariant"], "TEAMS");
+        let cards: Value = serde_json::from_str(props["cards"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            cards[0]["contentType"],
+            "application/vnd.microsoft.card.audio"
+        );
+        assert_eq!(cards[0]["content"]["duration"], "PT6S");
+        assert_eq!(cards[0]["content"]["media"][0]["url"], uploaded.url);
+    }
 
     #[test]
     fn the_profile_names_the_picture_to_load() {

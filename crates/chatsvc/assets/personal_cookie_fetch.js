@@ -197,6 +197,9 @@ try {
       return { status: 0, body: "authz_untrusted_ams_host" };
     }
     const objects = ams.origin + "/v1/objects/";
+    const objectType = args.upload.objectType || "pish/image";
+    const contentName = args.upload.contentName || "imgpsh";
+    const contentType = args.upload.contentType || "application/octet-stream";
     const auth = {
       Authorization: "skype_token " + skypeToken,
       "x-ms-client-version": "1415/1.0.0.2018090100",
@@ -210,7 +213,7 @@ try {
       method: "POST",
       headers: { ...auth, "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
-        type: "pish/image",
+        type: objectType,
         permissions: { [args.upload.conversationId]: ["read"] },
         sharingMode: "Inline",
         filename: args.upload.filename,
@@ -219,11 +222,11 @@ try {
     if (!created.ok) return refused("create", created);
     const id = (await created.json()).id;
     const bytes = Uint8Array.from(atob(args.upload.base64), (character) => character.charCodeAt(0));
-    const stored = await fetch(objects + encodeURIComponent(id) + "/content/imgpsh", {
+    const stored = await fetch(objects + encodeURIComponent(id) + "/content/" + contentName, {
       method: "PUT",
       headers: {
         ...auth,
-        "Content-Type": "application/octet-stream",
+        "Content-Type": contentType,
         "Content-Range": `bytes 0-${bytes.length - 1}/${bytes.length}`,
       },
       body: bytes,
