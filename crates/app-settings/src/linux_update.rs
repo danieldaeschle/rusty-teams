@@ -37,7 +37,7 @@ enum Stage {
         progress: Arc<AtomicU64>,
     },
     Ready(String),
-    Notice(String),
+    Notice(release_feed::TaggedRelease),
     Failed(String),
 }
 
@@ -114,8 +114,29 @@ pub fn clear_staged_prerelease() {
     }
 }
 
-fn tag_allowed(tag: &str, cx: &App) -> bool {
-    nightly(cx) || !release_feed::is_prerelease_tag(tag)
+fn tag_allowed_for_preference(tag: &str, prerelease: bool, include_nightlies: bool) -> bool {
+    include_nightlies || (!prerelease && !release_feed::is_prerelease_tag(tag))
+}
+
+fn tag_allowed(tag: &str, prerelease: bool, cx: &App) -> bool {
+    tag_allowed_for_preference(tag, prerelease, nightly(cx))
+}
+
+fn close_tracked_dialog(cx: &mut App) {
+    let tracked = cx
+        .try_global::<LinuxUpdates>()
+        .and_then(|updates| updates.dialog_window);
+    let Some(window_id) = tracked else {
+        return;
+    };
+    if cx.has_global::<LinuxUpdates>() {
+        cx.global_mut::<LinuxUpdates>().dialog_window = None;
+    }
+    if let Some(window) = crate::main_window::current(cx)
+        && window.window_id() == window_id
+    {
+        let _ = window.update(cx, |_, window, cx| window.close_dialog(cx));
+    }
 }
 
 fn update_allowed(update: &AvailableUpdate, cx: &App) -> bool {
@@ -140,12 +161,15 @@ pub fn set_nightly(enabled: bool, cx: &mut App) {
         clear_staged_prerelease();
         let drop_stage = match stage(cx) {
             Stage::Offer(update) => update.prerelease,
-            Stage::Notice(tag) => release_feed::is_prerelease_tag(&tag),
+            Stage::Notice(release) => {
+                release.prerelease || release_feed::is_prerelease_tag(&release.tag)
+            }
             Stage::Ready(tag) => staged_prerelease || release_feed::is_prerelease_tag(&tag),
             _ => false,
         };
         if drop_stage {
             set_stage(Stage::Idle, cx);
+            close_tracked_dialog(cx);
         }
     }
     cx.refresh_windows();
@@ -357,10 +381,10 @@ fn check_notice(manual: bool, cx: &mut App) {
         let found = find.await;
         cx.update(|cx| match found {
             Ok(Some(update))
-                if tag_allowed(&update.tag, cx)
+                if tag_allowed(&update.tag, update.prerelease, cx)
                     && (manual || declined(cx).as_deref() != Some(&update.tag)) =>
             {
-                set_stage(Stage::Notice(update.tag), cx);
+                set_stage(Stage::Notice(update), cx);
                 show_when_window_is_open(cx);
             }
             Ok(Some(_)) if manual => notice(tr("install.up_to_date"), cx),
@@ -427,6 +451,7 @@ fn download(update: AvailableUpdate, cx: &mut App) {
             match result {
                 Ok(()) if discard_unallowed_staged(cx) => {
                     set_stage(Stage::Idle, cx);
+                    close_tracked_dialog(cx);
                     return;
                 }
                 Ok(()) => set_stage(Stage::Ready(tag), cx),
@@ -445,6 +470,11 @@ fn restart(cx: &mut App) {
     let Some(paths) = updater::current_paths() else {
         return;
     };
+    if discard_unallowed_staged(cx) {
+        set_stage(Stage::Idle, cx);
+        close_tracked_dialog(cx);
+        return;
+    }
     let open_link = cx
         .try_global::<AppHandle>()
         .and_then(|handle| handle.0.read(cx).pending_link_to_keep().map(str::to_owned));
@@ -532,7 +562,8 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
                 ),
             )
         }
-        Stage::Notice(tag) => {
+        Stage::Notice(release) => {
+            let tag = release.tag;
             let mut text_args = args("version", tag.clone());
             text_args.insert("current".to_owned(), running.to_owned());
             let open = tag.clone();
@@ -608,7 +639,20 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::{nightly_from_store, percent};
+    use super::{nightly_from_store, percent, tag_allowed_for_preference};
+
+    #[test]
+    fn stable_tagged_prerelease_is_rejected_when_nightlies_are_off() {
+        assert!(!tag_allowed_for_preference("v0.3.0", true, false));
+        assert!(!tag_allowed_for_preference(
+            "v0.3.0-nightly.1",
+            false,
+            false
+        ));
+        assert!(tag_allowed_for_preference("v0.3.0", false, false));
+        assert!(tag_allowed_for_preference("v0.3.0", true, true));
+        assert!(tag_allowed_for_preference("v0.3.0-nightly.1", false, true));
+    }
 
     #[test]
     fn percent_is_clamped_and_safe_without_a_size() {

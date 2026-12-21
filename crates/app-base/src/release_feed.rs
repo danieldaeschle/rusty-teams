@@ -151,6 +151,8 @@ pub fn release_page_url(tag: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaggedRelease {
     pub tag: String,
+    /// GitHub marks the release a pre-release, or its tag says so.
+    pub prerelease: bool,
 }
 
 /// The newest release newer than `running_tag`, ignoring whether an asset exists.
@@ -437,6 +439,7 @@ pub fn find_release(
             newest_release(running_tag, include_prereleases, &releases).map(|release| {
                 TaggedRelease {
                     tag: release.tag_name.clone(),
+                    prerelease: release.prerelease || is_prerelease_tag(&release.tag_name),
                 }
             }),
         )

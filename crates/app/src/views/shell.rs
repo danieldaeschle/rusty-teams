@@ -817,7 +817,7 @@ impl AppShell {
             return;
         };
         if self.update == UpdateStatus::UpToDate {
-            if !updater::check(&paths) {
+            if !updater::check(&paths) || crate::linux_update::discard_unallowed_staged(cx) {
                 return;
             }
             self.update = UpdateStatus::Ready;
@@ -832,7 +832,9 @@ impl AppShell {
         }
         let demo_ready =
             self.state.read(cx).mode.demo && std::env::var_os(DEMO_UPDATE_VARIABLE).is_some();
-        if !demo_ready && !updater::check(&paths) {
+        if !demo_ready
+            && (!updater::check(&paths) || crate::linux_update::discard_unallowed_staged(cx))
+        {
             self.update = UpdateStatus::UpToDate;
             cx.notify();
             return;
@@ -882,6 +884,15 @@ impl AppShell {
         let Some(paths) = updater::current_paths() else {
             return;
         };
+        let demo_ready =
+            self.state.read(cx).mode.demo && std::env::var_os(DEMO_UPDATE_VARIABLE).is_some();
+        if !demo_ready
+            && (!updater::check(&paths) || crate::linux_update::discard_unallowed_staged(cx))
+        {
+            self.update = UpdateStatus::UpToDate;
+            cx.notify();
+            return;
+        }
         self.update = UpdateStatus::Installing;
         cx.notify();
         let open_link = self
