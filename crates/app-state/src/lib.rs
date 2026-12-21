@@ -85,6 +85,8 @@ pub mod translation_actions;
 pub mod typing;
 pub mod urgent_ack;
 mod warm_chats;
+#[cfg(windows)]
+pub mod webview_sign_in;
 
 pub use app_base::{
     APP_NAME, app_name, appearance, autostart, avatar_image, channel_files, crash_log, demo_cards,

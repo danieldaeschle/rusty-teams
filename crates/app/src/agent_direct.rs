@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use chrono::Utc;
 use gpui_kit::*;
-use mcp::{Outcome, ReactionOutcome, ReactionProposal};
+use mcp::{MessageAction, Outcome, ProposalMention, ReactionOutcome, ReactionProposal};
 use store::{MessageRecord, OutboxTarget};
 
 use crate::agent_api::{self, ProposalEntry};
@@ -12,10 +12,10 @@ use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::notice::short_error;
 use crate::outbox::{deliver, new_outbox_id, outbox_record};
-use crate::rows::{api_reaction, reaction_glyph, reply_excerpt};
+use crate::rows::{api_reaction, own_reaction_glyph, reaction_glyph, reply_excerpt};
 use crate::runtime;
 use crate::views::attachment_tray::Destination;
-use crate::views::composer::ReplyPreview;
+use crate::views::composer::{Outgoing, ReplyPreview};
 use crate::views::proposal_card::{needs_upload, outgoing_for};
 
 pub fn install(state: Entity<AppState>, cx: &mut App) {
@@ -29,7 +29,7 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
         }
         for reaction in agent_api::direct_reactions(cx) {
             if reacting.borrow_mut().insert(reaction.id.clone()) {
-                add_reaction(&state, reaction, reacting.clone(), cx);
+                apply_change(&state, reaction, reacting.clone(), cx);
             }
         }
     })
@@ -168,7 +168,7 @@ fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
     .detach();
 }
 
-fn add_reaction(
+fn apply_change(
     state: &Entity<AppState>,
     reaction: ReactionProposal,
     reacting: Rc<RefCell<HashSet<String>>>,
@@ -183,7 +183,17 @@ fn add_reaction(
         reacting.borrow_mut().remove(&reaction.id);
         return;
     };
-    if message(state, &conversation_id, &message_id, cx).is_none() {
+    let store = state.read(cx).store.clone();
+    let Ok(mut records) = store.messages_by_id(&conversation_id, std::slice::from_ref(&message_id))
+    else {
+        agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
+    };
+    let record = records.remove(&message_id);
+    let Some(record) =
+        record.filter(|record| !record.deleted || matches!(reaction.action, MessageAction::Delete))
+    else {
         agent_api::resolve_reaction_proposal(
             &conversation_id,
             &message_id,
@@ -193,20 +203,95 @@ fn add_reaction(
         );
         reacting.borrow_mut().remove(&reaction.id);
         return;
+    };
+    if record.deleted {
+        agent_api::resolve_reaction_proposal(
+            &conversation_id,
+            &message_id,
+            &reaction.id,
+            ReactionOutcome::Accepted,
+            cx,
+        );
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
     }
-    let reaction_type = api_reaction(&reaction_glyph(&reaction.emoji));
+    let removal = if let MessageAction::Unreact { emoji } = &reaction.action {
+        let Some(me) = crate::data::me(&store) else {
+            agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+            reacting.borrow_mut().remove(&reaction.id);
+            return;
+        };
+        own_reaction_glyph(&teams_core::reactions(&record), emoji, Some(&me.user_id))
+    } else {
+        None
+    };
+    if !agent_api::begin_direct_reaction_execution(&reaction.id, cx) {
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
+    }
+    let is_delete = matches!(reaction.action, MessageAction::Delete);
+    if is_delete
+        && !state.update(cx, |state, _| {
+            state
+                .restorable_deletes
+                .begin(&conversation_id, &message_id)
+        })
+    {
+        agent_api::release_reaction_execution(&reaction.id, cx);
+        agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
+    }
     let receiver = runtime::spawn({
         let (conversation_id, message_id) = (conversation_id.clone(), message_id.clone());
+        let action = reaction.action.clone();
         async move {
-            engine
-                .set_reaction(&conversation_id, &message_id, &reaction_type)
-                .await
+            match action {
+                MessageAction::React { emoji } => {
+                    engine
+                        .set_reaction(
+                            &conversation_id,
+                            &message_id,
+                            &api_reaction(&reaction_glyph(&emoji)),
+                        )
+                        .await
+                }
+                MessageAction::Unreact { .. } => match removal {
+                    Some(glyph) => {
+                        engine
+                            .unset_reaction(&conversation_id, &message_id, &api_reaction(&glyph))
+                            .await
+                    }
+                    None => Ok(()),
+                },
+                MessageAction::Delete => {
+                    engine
+                        .soft_delete_confirmed(&conversation_id, &message_id)
+                        .await
+                }
+                MessageAction::Edit { text, mentions } => {
+                    let (html, mentions) = direct_edit(&text, &mentions);
+                    engine
+                        .edit_post_confirmed(&conversation_id, &message_id, &html, &mentions, None)
+                        .await
+                }
+            }
         }
     });
+    let state = state.downgrade();
     cx.spawn(async move |cx| {
-        let added = matches!(receiver.await, Ok(Ok(())));
+        let done = matches!(receiver.await, Ok(Ok(())));
         cx.update(|cx| {
-            if added {
+            if is_delete {
+                state
+                    .update(cx, |state, _| {
+                        state
+                            .restorable_deletes
+                            .finish(&conversation_id, &message_id, done);
+                    })
+                    .ok();
+            }
+            if done {
                 agent_api::resolve_reaction_proposal(
                     &conversation_id,
                     &message_id,
@@ -215,12 +300,37 @@ fn add_reaction(
                     cx,
                 );
             } else {
+                agent_api::release_reaction_execution(&reaction.id, cx);
                 agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
             }
             reacting.borrow_mut().remove(&reaction.id);
         });
     })
     .detach();
+}
+
+fn direct_edit(
+    text: &str,
+    mentions: &[ProposalMention],
+) -> (String, Vec<teams_core::MentionInput>) {
+    let mentions: Vec<teams_core::MentionInput> = mentions
+        .iter()
+        .map(|mention| teams_core::MentionInput::user(&mention.user_id, &mention.name))
+        .collect();
+    let html = Outgoing {
+        banner: None,
+        draft: teams_core::Draft::from_markdown(text),
+        subject: None,
+        mentions: mentions.clone(),
+        reply: None,
+        edit: None,
+        images: Vec::new(),
+        files: Vec::new(),
+        link_preview: None,
+        importance: Default::default(),
+    }
+    .html();
+    (html, mentions)
 }
 
 #[cfg(test)]

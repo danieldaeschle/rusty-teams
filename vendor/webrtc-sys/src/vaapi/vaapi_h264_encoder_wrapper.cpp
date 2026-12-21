@@ -14,6 +14,9 @@
 #include "third_party/libyuv/include/libyuv/convert.h"
 #include "third_party/libyuv/include/libyuv/convert_from.h"
 #include "third_party/libyuv/include/libyuv/planar_functions.h"
+#if defined(__linux__)
+#include "vaapi_dmabuf_vpp.h"
+#endif
 
 #define NAL_REF_IDC_NONE 0
 #define NAL_REF_IDC_LOW 1
@@ -1843,6 +1846,8 @@ static void reset_context(VA264Context* context) {
   memset(context, 0, sizeof(VA264Context));
   context->config_id = VA_INVALID_ID;
   context->context_id = VA_INVALID_ID;
+  context->vpp_config_id = VA_INVALID_ID;
+  context->vpp_context_id = VA_INVALID_ID;
   context->requested_entrypoint = -1;
   context->selected_entrypoint = -1;
   for (int i = 0; i < SURFACE_NUM; ++i) {
@@ -1865,6 +1870,12 @@ VaapiH264EncoderWrapper::~VaapiH264EncoderWrapper() {
 void VaapiH264EncoderWrapper::Destroy() {
   // Release VAAPI resources in reverse initialization order.
   if (context_->va_dpy) {
+    if (context_->vpp_context_id != VA_INVALID_ID) {
+      vaDestroyContext(context_->va_dpy, context_->vpp_context_id);
+    }
+    if (context_->vpp_config_id != VA_INVALID_ID) {
+      vaDestroyConfig(context_->va_dpy, context_->vpp_config_id);
+    }
     for (int i = 0; i < SURFACE_NUM; ++i) {
       if (context_->coded_buf[i] != VA_INVALID_ID) {
         vaDestroyBuffer(context_->va_dpy, context_->coded_buf[i]);
@@ -1993,6 +2004,78 @@ bool VaapiH264EncoderWrapper::Initialize(int width,
   return true;
 }
 
+#if defined(__linux__)
+bool VaapiH264EncoderWrapper::EnsureVppContext() {
+  if (!initialized_ || !context_->va_dpy) {
+    return false;
+  }
+  if (context_->vpp_context_id != VA_INVALID_ID) {
+    return true;
+  }
+  if (context_->vpp_config_id == VA_INVALID_ID) {
+    const VAStatus status = vaCreateConfig(
+        context_->va_dpy, VAProfileNone, VAEntrypointVideoProc, nullptr, 0,
+        &context_->vpp_config_id);
+    if (status != VA_STATUS_SUCCESS ||
+        context_->vpp_config_id == VA_INVALID_ID) {
+      RTC_LOG(LS_WARNING) << "VPP vaCreateConfig failed: "
+                          << vaErrorStr(status);
+      context_->vpp_config_id = VA_INVALID_ID;
+      return false;
+    }
+  }
+  const VAStatus status = vaCreateContext(
+      context_->va_dpy, context_->vpp_config_id,
+      context_->frame_width_mbaligned, context_->frame_height_mbaligned,
+      VA_PROGRESSIVE, &context_->src_surface[0], SURFACE_NUM,
+      &context_->vpp_context_id);
+  if (status != VA_STATUS_SUCCESS ||
+      context_->vpp_context_id == VA_INVALID_ID) {
+    RTC_LOG(LS_WARNING) << "VPP vaCreateContext failed: " << vaErrorStr(status);
+    context_->vpp_context_id = VA_INVALID_ID;
+    return false;
+  }
+  return true;
+}
+
+VaapiH264EncoderWrapper::DmaBufEncodeResult
+VaapiH264EncoderWrapper::EncodeDmaBuf(
+    const livekit::LinuxDmaBufVideoFrameBuffer& dmabuf,
+    bool forceIDR,
+    std::vector<uint8_t>& encoded) {
+  if (!initialized_ || !context_->va_dpy) {
+    return DmaBufEncodeResult::kEncodeFailed;
+  }
+  if (!EnsureVppContext()) {
+    return DmaBufEncodeResult::kImportOrVppFailed;
+  }
+
+  VASurfaceID imported = VA_INVALID_SURFACE;
+  if (!ImportDmaBufToVaSurface(context_->va_dpy, dmabuf, &imported)) {
+    return DmaBufEncodeResult::kImportOrVppFailed;
+  }
+
+  const uint64_t next_encoding_slot =
+      forceIDR ? 0 : (context_->current_frame_encoding % SURFACE_NUM);
+  VASurfaceID dst_surface = context_->src_surface[next_encoding_slot];
+
+  if (!SubmitVaapiVppConvert(context_->va_dpy, context_->vpp_context_id,
+                             imported, dmabuf, dst_surface,
+                             context_->config.frame_width,
+                             context_->config.frame_height)) {
+    vaDestroySurfaces(context_->va_dpy, &imported, 1);
+    return DmaBufEncodeResult::kImportOrVppFailed;
+  }
+
+  // Keep `imported` alive until after vaSyncSurface(dst_surface) finishes so
+  // the pipelined VPP->H.264 submission stays zero-stall and driver-safe on
+  // both Intel iHD and AMD Mesa VA-API.
+  return EncodePreparedSurface(forceIDR, encoded, imported)
+             ? DmaBufEncodeResult::kOk
+             : DmaBufEncodeResult::kEncodeFailed;
+}
+#endif
+
 bool VaapiH264EncoderWrapper::Encode(int fourcc,
                                      const uint8_t* y,
                                      int stride_y,
@@ -2002,15 +2085,9 @@ bool VaapiH264EncoderWrapper::Encode(int fourcc,
                                      int stride_v,
                                      bool forceIDR,
                                      std::vector<uint8_t>& encoded) {
-  if (forceIDR) {
-    // reset the sequence to start with a new IDR regardless of layout
-    context_->current_frame_num = context_->current_frame_display =
-        context_->current_frame_encoding = 0;
-  }
-
-  uint8_t* output = context_->encoded_buffer;
-  VASurfaceID surface =
-      context_->src_surface[context_->current_frame_encoding % SURFACE_NUM];
+  const uint64_t next_encoding_slot =
+      forceIDR ? 0 : (context_->current_frame_encoding % SURFACE_NUM);
+  VASurfaceID surface = context_->src_surface[next_encoding_slot];
   int retv = upload_surface_yuv(
       context_->va_dpy, surface, fourcc, context_->config.frame_width,
       context_->config.frame_height, y, stride_y, u, stride_u, v, stride_v);
@@ -2019,6 +2096,34 @@ bool VaapiH264EncoderWrapper::Encode(int fourcc,
     RTC_LOG(LS_ERROR) << "Failed to upload surface";
     return false;
   }
+
+  return EncodePreparedSurface(forceIDR, encoded, VA_INVALID_SURFACE);
+}
+
+bool VaapiH264EncoderWrapper::EncodePreparedSurface(
+    bool forceIDR,
+    std::vector<uint8_t>& encoded,
+    VASurfaceID imported_to_release) {
+  if (forceIDR) {
+    // reset the sequence to start with a new IDR regardless of layout
+    context_->current_frame_num = context_->current_frame_display =
+        context_->current_frame_encoding = 0;
+  }
+
+  uint8_t* output = context_->encoded_buffer;
+  const uint64_t prepared_slot = context_->current_frame_encoding % SURFACE_NUM;
+  VASurfaceID prepared_surface = context_->src_surface[prepared_slot];
+
+  auto release_imported = [&](bool already_synced) {
+    if (imported_to_release == VA_INVALID_SURFACE) {
+      return;
+    }
+    if (!already_synced) {
+      vaSyncSurface(context_->va_dpy, prepared_surface);
+    }
+    vaDestroySurfaces(context_->va_dpy, &imported_to_release, 1);
+    imported_to_release = VA_INVALID_SURFACE;
+  };
 
   encoding2display_order(
       context_->current_frame_encoding, context_->config.intra_period,
@@ -2031,12 +2136,14 @@ bool VaapiH264EncoderWrapper::Encode(int fourcc,
     context_->current_idr_display = context_->current_frame_display;
   }
 
-  VAStatus va_status = vaBeginPicture(
-      context_->va_dpy, context_->context_id,
-      context_->src_surface[(context_->current_frame_display % SURFACE_NUM)]);
+  VASurfaceID encode_surface =
+      context_->src_surface[(context_->current_frame_display % SURFACE_NUM)];
+  VAStatus va_status =
+      vaBeginPicture(context_->va_dpy, context_->context_id, encode_surface);
 
   if (va_status != VA_STATUS_SUCCESS) {
     RTC_LOG(LS_ERROR) << "vaBeginPicture failed va_status = " << va_status;
+    release_imported(false);
     return false;
   }
 
@@ -2057,11 +2164,12 @@ bool VaapiH264EncoderWrapper::Encode(int fourcc,
 
   if (va_status != VA_STATUS_SUCCESS) {
     RTC_LOG(LS_ERROR) << "vaEndPicture failed va_status = " << va_status;
+    release_imported(false);
     return false;
   }
-  va_status = vaSyncSurface(
-      context_->va_dpy,
-      context_->src_surface[context_->current_frame_display % SURFACE_NUM]);
+  va_status = vaSyncSurface(context_->va_dpy, encode_surface);
+  release_imported(encode_surface == prepared_surface &&
+                   va_status == VA_STATUS_SUCCESS);
 
   if (va_status != VA_STATUS_SUCCESS) {
     RTC_LOG(LS_ERROR) << "vaSyncSurface failed va_status = " << va_status;

@@ -430,6 +430,7 @@ dependencies = [
  "anyhow",
  "app-base",
  "gpui-kit",
+ "gpui-pre-wgpu",
  "store",
  "teams-core",
  "unicode-bidi",

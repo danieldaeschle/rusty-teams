@@ -269,6 +269,56 @@ impl Composer {
         self.close_popup();
         cx.notify();
     }
+
+    pub(super) fn shorten_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.input.focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        let state = self.input.read(cx);
+        let selection = state.selected_range();
+        if !selection.is_empty() {
+            return false;
+        }
+        let cursor = selection.start;
+        // Accepting a suggestion inserts one space after the token.
+        let Some(span) = state.tokens().iter().rev().find(|span| {
+            let end = span.range().end;
+            end == cursor || (end + 1 == cursor && state.value().as_bytes()[end] == b' ')
+        }) else {
+            return false;
+        };
+        let Some(mention) = self.mention_inputs.get(span.token().id().as_ref()) else {
+            return false;
+        };
+        let graph::MentionTarget::User { user_id } = &mention.target else {
+            return false;
+        };
+        let Some((remaining, _)) = mention.text.trim().rsplit_once(char::is_whitespace) else {
+            return false;
+        };
+        let remaining = remaining.trim_end();
+
+        // Undo restores the original token, so keep its full-name metadata intact.
+        let shortened = MentionInput::user(user_id, remaining);
+        // Keep the separator if there is more text after the caret.
+        let mut range = span.range();
+        if cursor == state.value().len() {
+            range.end = cursor;
+        }
+        self.mention_counter += 1;
+        let id = format!("mention-{}", self.mention_counter);
+        let token = InlineToken::new(id.clone(), format!("@{remaining}"));
+        let replaced = self.input.update(cx, |state, cx| {
+            state
+                .replace_range_with_token(range, token, window, cx)
+                .is_ok()
+        });
+        if replaced {
+            self.mention_inputs.insert(id, shortened);
+        }
+        replaced
+    }
+
     pub(super) fn render_popup(
         &self,
         window: &mut Window,

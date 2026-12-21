@@ -109,6 +109,10 @@ pub struct AccountContext {
     /// and again once a work sign-in in the app's own browser (Linux, macOS) has finished.
     #[serde(default)]
     pub account_key: String,
+    /// The consumer account name the work window signed in with when it handed off to the
+    /// personal path. The personal startup checks it against the profile before syncing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personal_account: Option<String>,
 }
 
 impl AccountContext {
@@ -134,9 +138,17 @@ impl AccountContext {
     }
 
     pub fn load(path: &Path) -> AccountContext {
-        std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        recover_interrupted_save(path);
+        if let Some(context) = read_context(path) {
+            return context;
+        }
+        // Switch account asked for the email prompt. A leftover staging file must not
+        // bring the previous choice back.
+        if skip_profile_detection_marker(path).is_file() {
+            return AccountContext::default();
+        }
+        read_context(&path.with_extension("json.tmp"))
+            .or_else(|| read_context(&path.with_extension("json.bak")))
             .unwrap_or_default()
     }
 
@@ -145,7 +157,30 @@ impl AccountContext {
             std::fs::create_dir_all(parent)?;
         }
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, bytes)?;
+        // Write beside the live file and rename, so an interrupted handoff cannot leave a
+        // truncated context that the next start would read as default Work.
+        if path.exists() && !path.is_file() {
+            return Err(std::io::Error::other("account context path is not a file"));
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, bytes)?;
+        if std::fs::rename(&tmp, path).is_err() {
+            // Windows cannot rename over an existing file. Move the live file aside first so a
+            // failed replace can put it back instead of leaving no context at all.
+            let backup = path.with_extension("json.bak");
+            if path.is_file() {
+                std::fs::rename(path, &backup)?;
+            }
+            match std::fs::rename(&tmp, path) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&backup);
+                }
+                Err(error) => {
+                    let _ = std::fs::rename(&backup, path);
+                    return Err(error);
+                }
+            }
+        }
         // A pending switch-account flag has served its purpose once a context is persisted.
         let _ = std::fs::remove_file(skip_profile_detection_marker(path));
         Ok(())
@@ -169,11 +204,44 @@ pub fn adopt_personal(account: &Account, account_key: impl Into<String>) -> Acco
     let adopted = AccountContext {
         context: TeamsContext::Personal,
         account_key: account_key.into(),
+        personal_account: None,
     };
     if let Some(path) = AccountContext::path(account) {
         let _ = adopted.save(&path);
     }
     adopted
+}
+
+/// Persist the personal path and propagate a failed write, so an automatic switch does not
+/// relaunch into the unchanged work context when the state folder is unwritable.
+pub fn try_adopt_personal(
+    account: &Account,
+    account_key: impl Into<String>,
+) -> std::io::Result<AccountContext> {
+    save_adopted(
+        AccountContext::path(account).as_deref(),
+        AccountContext {
+            context: TeamsContext::Personal,
+            account_key: account_key.into(),
+            personal_account: None,
+        },
+    )
+}
+
+/// Persist the personal path with the consumer account name the work window just signed in
+/// with. Automatic handoffs always carry the account they expect the personal profile to use.
+pub fn try_adopt_personal_handoff(
+    account: &Account,
+    personal_account: String,
+) -> std::io::Result<AccountContext> {
+    save_adopted(
+        AccountContext::path(account).as_deref(),
+        AccountContext {
+            context: TeamsContext::Personal,
+            account_key: String::new(),
+            personal_account: Some(personal_account),
+        },
+    )
 }
 
 /// Force the next cold start onto the work path (explicit "switch account" choice, or a
@@ -182,11 +250,37 @@ pub fn adopt_work(account: &Account, account_key: impl Into<String>) -> AccountC
     let adopted = AccountContext {
         context: TeamsContext::Work,
         account_key: account_key.into(),
+        personal_account: None,
     };
     if let Some(path) = AccountContext::path(account) {
         let _ = adopted.save(&path);
     }
     adopted
+}
+
+/// Like [`adopt_work`], but reports a failed write to the caller.
+pub fn try_adopt_work(
+    account: &Account,
+    account_key: impl Into<String>,
+) -> std::io::Result<AccountContext> {
+    save_adopted(
+        AccountContext::path(account).as_deref(),
+        AccountContext {
+            context: TeamsContext::Work,
+            account_key: account_key.into(),
+            personal_account: None,
+        },
+    )
+}
+
+fn save_adopted(
+    context_path: Option<&Path>,
+    adopted: AccountContext,
+) -> std::io::Result<AccountContext> {
+    if let Some(path) = context_path {
+        adopted.save(path)?;
+    }
+    Ok(adopted)
 }
 
 /// Deletes the persisted context, so the next cold start asks for an email again
@@ -290,8 +384,13 @@ fn clear_and_skip_profile_detection_in(context_path: &Path) {
         Err(error) => {
             let _ = std::fs::remove_file(&marker);
             crate::diagnostics::record(format!("switch account: cannot clear context: {error}"));
+            return;
         }
     }
+    // An interrupted replace leaves these beside the live file. Startup would otherwise
+    // promote one of them and ignore the switch marker.
+    let _ = std::fs::remove_file(context_path.with_extension("json.tmp"));
+    let _ = std::fs::remove_file(context_path.with_extension("json.bak"));
 }
 
 /// Loads the persisted context if one is already on disk. Otherwise, if a Work browser profile
@@ -321,8 +420,34 @@ pub fn load_or_assume_work_for_external_endpoint(account: &Account) -> AccountCo
     }
 }
 
+fn read_context(path: &Path) -> Option<AccountContext> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn recover_interrupted_save(path: &Path) {
+    if path.is_file() || skip_profile_detection_marker(path).is_file() {
+        return;
+    }
+    // A Windows replace moves the live file aside before the new one lands. If that stops
+    // halfway, the next start would otherwise read a missing file as the default Work context.
+    for candidate in [
+        path.with_extension("json.tmp"),
+        path.with_extension("json.bak"),
+    ] {
+        if read_context(&candidate).is_none() {
+            continue;
+        }
+        let _ = std::fs::rename(&candidate, path);
+        return;
+    }
+}
+
 fn load_or_assume_work_in(context_path: &Path) -> AccountContext {
-    if context_path.is_file() {
+    if context_path.is_file()
+        || context_path.with_extension("json.tmp").is_file()
+        || context_path.with_extension("json.bak").is_file()
+    {
         AccountContext::load(context_path)
     } else {
         AccountContext::default()
@@ -334,11 +459,14 @@ fn load_or_detect_existing_in(
     profile_root: Option<&Path>,
     account: Option<&str>,
 ) -> Option<AccountContext> {
-    if context_path.is_file() {
-        return Some(AccountContext::load(context_path));
-    }
     if skip_profile_detection_marker(context_path).is_file() {
         return None;
+    }
+    if context_path.is_file()
+        || context_path.with_extension("json.tmp").is_file()
+        || context_path.with_extension("json.bak").is_file()
+    {
+        return Some(AccountContext::load(context_path));
     }
     let has_work_profile = profile_root
         .map(|root| has_work_profile(root, account))
@@ -349,6 +477,7 @@ fn load_or_detect_existing_in(
     let account = AccountContext {
         context: TeamsContext::Work,
         account_key: String::new(),
+        personal_account: None,
     };
     let _ = account.save(context_path);
     Some(account)
@@ -386,6 +515,7 @@ mod tests {
             Some(AccountContext {
                 context: TeamsContext::Work,
                 account_key: String::new(),
+                personal_account: None,
             })
         );
     }
@@ -425,6 +555,7 @@ mod tests {
         let keyed = |account_key: &str| AccountContext {
             context: TeamsContext::Work,
             account_key: account_key.to_owned(),
+            personal_account: None,
         };
         assert_eq!(
             keyed(" ada@contoso.example ").typed_email(),
@@ -445,6 +576,7 @@ mod tests {
         let typed = AccountContext {
             context: TeamsContext::Personal,
             account_key: "ada@contoso.example".to_owned(),
+            personal_account: None,
         };
         typed.save(&context_path).unwrap();
         AccountContext::forget_typed_email(&context_path).unwrap();
@@ -453,6 +585,7 @@ mod tests {
             AccountContext {
                 context: TeamsContext::Personal,
                 account_key: String::new(),
+                personal_account: None,
             }
         );
     }
@@ -474,6 +607,7 @@ mod tests {
         let account = AccountContext {
             context: TeamsContext::Personal,
             account_key: "abc".to_owned(),
+            personal_account: None,
         };
         account.save(&context_path).unwrap();
 
@@ -529,6 +663,7 @@ mod tests {
         let account = AccountContext {
             context: TeamsContext::Personal,
             account_key: "abc".to_owned(),
+            personal_account: None,
         };
         account.save(&context_path).unwrap();
         assert_eq!(
@@ -550,6 +685,7 @@ mod tests {
             Some(AccountContext {
                 context: TeamsContext::Work,
                 account_key: String::new(),
+                personal_account: None,
             })
         );
         // Migrating an existing browser profile also persists the choice for next time.
@@ -581,12 +717,97 @@ mod tests {
         let account = AccountContext {
             context: TeamsContext::Work,
             account_key: "signed-in@example.invalid".to_owned(),
+            personal_account: None,
         };
         account.save(&context_path).unwrap();
         assert!(!skip_marker.is_file());
         assert_eq!(
             load_or_detect_existing_in(&context_path, Some(&profile_root), None),
             Some(account)
+        );
+    }
+
+    #[test]
+    fn a_failed_adoption_reports_the_error_and_keeps_the_old_context() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join("state").join(CONTEXT_FILE);
+        let previous = AccountContext {
+            context: TeamsContext::Work,
+            account_key: "ada@contoso.example".to_owned(),
+            personal_account: None,
+        };
+        previous.save(&context_path).unwrap();
+        // A directory where the file should go makes the write fail without changing the old file.
+        let failing = temp.path().join("blocked").join(CONTEXT_FILE);
+        std::fs::create_dir_all(&failing).unwrap();
+
+        let error = save_adopted(
+            Some(&failing),
+            AccountContext {
+                context: TeamsContext::Personal,
+                account_key: String::new(),
+                personal_account: Some("ada@contoso.example".to_owned()),
+            },
+        )
+        .unwrap_err();
+        assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(AccountContext::load(&context_path), previous);
+
+        let saved = save_adopted(
+            Some(&context_path),
+            AccountContext {
+                context: TeamsContext::Personal,
+                account_key: String::new(),
+                personal_account: Some("ada@contoso.example".to_owned()),
+            },
+        )
+        .unwrap();
+        assert_eq!(AccountContext::load(&context_path), saved);
+        assert_eq!(
+            saved.personal_account.as_deref(),
+            Some("ada@contoso.example")
+        );
+    }
+
+    #[test]
+    fn switch_account_does_not_revive_an_interrupted_replace() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join("state").join(CONTEXT_FILE);
+        let previous = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: String::new(),
+            personal_account: Some("ada@example.test".to_owned()),
+        };
+        previous.save(&context_path).unwrap();
+        std::fs::rename(&context_path, context_path.with_extension("json.bak")).unwrap();
+
+        clear_and_skip_profile_detection_in(&context_path);
+
+        assert!(!context_path.with_extension("json.bak").is_file());
+        assert_eq!(load_or_detect_existing_in(&context_path, None, None), None);
+        assert_eq!(
+            AccountContext::load(&context_path),
+            AccountContext::default()
+        );
+    }
+
+    #[test]
+    fn an_interrupted_replace_keeps_the_saved_context() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join(CONTEXT_FILE);
+        let previous = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: String::new(),
+            personal_account: Some("ada@example.test".to_owned()),
+        };
+        previous.save(&context_path).unwrap();
+        std::fs::rename(&context_path, context_path.with_extension("json.bak")).unwrap();
+
+        assert_eq!(AccountContext::load(&context_path), previous);
+        assert!(context_path.is_file());
+        assert_eq!(
+            load_or_detect_existing_in(&context_path, None, None),
+            Some(previous)
         );
     }
 }

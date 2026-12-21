@@ -23,14 +23,16 @@ const ROW_HEIGHT: f32 = 20.;
 const COLUMN_WIDTH: f32 = 200.;
 
 #[derive(Clone, Copy, PartialEq)]
-enum GlyphOrder {
+pub(super) enum GlyphOrder {
     LeftToRight,
     FromParagraphStart,
 }
 
-struct ReorderingTextSystem {
-    fallback: NoopTextSystem,
-    order: GlyphOrder,
+pub(super) struct ReorderingTextSystem {
+    pub(super) fallback: NoopTextSystem,
+    pub(super) order: GlyphOrder,
+    /// Draws لا as one glyph, like most Arabic fonts.
+    pub(super) ligatures: bool,
 }
 
 impl PlatformTextSystem for ReorderingTextSystem {
@@ -99,6 +101,16 @@ impl PlatformTextSystem for ReorderingTextSystem {
                 is_emoji: false,
             })
             .collect();
+        if self.ligatures {
+            for (lam, _) in text.match_indices("لا") {
+                let alef = lam + 'ل'.len_utf8();
+                glyphs.retain(|glyph| glyph.index != lam);
+                glyphs
+                    .iter_mut()
+                    .filter(|glyph| glyph.index == alef)
+                    .for_each(|glyph| glyph.index = lam);
+            }
+        }
         if from_right {
             glyphs.reverse();
         }
@@ -207,6 +219,7 @@ impl SelectableWindow {
         let mut cx = HeadlessAppContext::new(Arc::new(ReorderingTextSystem {
             fallback: NoopTextSystem::new(),
             order: GlyphOrder::LeftToRight,
+            ligatures: false,
         }));
         cx.update(gpui_kit::init);
         let window = cx
@@ -270,6 +283,7 @@ impl Painted {
         let mut cx = HeadlessAppContext::new(Arc::new(ReorderingTextSystem {
             fallback: NoopTextSystem::new(),
             order,
+            ligatures: false,
         }));
         let layout = text.layout().clone();
         let window = cx

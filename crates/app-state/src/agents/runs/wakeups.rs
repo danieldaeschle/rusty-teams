@@ -31,7 +31,7 @@ impl PendingWakeup {
     }
 
     fn prompt_text(&self) -> String {
-        format!("Scheduled wake-up ({}): {}", self.reason, self.prompt)
+        agents::build_wakeup_prompt(&self.reason, &self.prompt)
     }
 }
 
@@ -135,7 +135,13 @@ impl AgentRuns {
         }
         self.cancel_wakeup(&wakeup.session_id, cx);
         let step = tr_with("agent_run.woke_up", &[("reason", wakeup.reason.as_str())]);
-        self.resume_session(&wakeup.session_id, wakeup.prompt_text(), step, cx);
+        self.resume_session(
+            &wakeup.session_id,
+            wakeup.prompt_text(),
+            step,
+            Vec::new(),
+            cx,
+        );
     }
 
     /// Continues a session rusty-teams started now, or once its running turn ends.
@@ -188,14 +194,7 @@ impl AgentRuns {
             .map(|revision| revision.prompt.as_str())
             .collect::<Vec<_>>()
             .join("\n\n");
-        for revision in &outstanding {
-            crate::agent_api::mark_revision_delivered(
-                &revision.conversation_id,
-                &revision.proposal_id,
-                cx,
-            );
-        }
-        self.resume_session(session_id, prompt, step, cx);
+        self.resume_session(session_id, prompt, step, outstanding, cx);
     }
 
     pub(super) fn resume_session(
@@ -203,6 +202,7 @@ impl AgentRuns {
         session_id: &str,
         prompt: String,
         step: String,
+        revisions: Vec<HeldRevision>,
         cx: &mut Context<Self>,
     ) {
         let Some(origin) = self
@@ -236,6 +236,9 @@ impl AgentRuns {
         };
         run.push_step(step);
         self.runs.push(run);
+        if !revisions.is_empty() {
+            self.resuming_revisions.insert(run_id, revisions);
+        }
         self.dispatch(run_id, cx);
         self.persist(cx);
         self.ensure_ticking(cx);
