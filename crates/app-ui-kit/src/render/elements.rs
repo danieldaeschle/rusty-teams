@@ -251,8 +251,8 @@ pub fn highlight_styles(
         .collect()
 }
 
-/// Code row text size and line height, the same as the chat's code blocks.
-const CODE_ROW_TEXT: f32 = 12.5;
+/// Code row text size and line height, the same as the chat's code blocks (`theme::text_small`).
+const CODE_ROW_TEXT: f32 = 12.;
 const CODE_ROW_LINE: f32 = 1.5;
 /// The height of one unwrapped code row.
 pub const CODE_ROW_HEIGHT: f32 = CODE_ROW_TEXT * CODE_ROW_LINE;

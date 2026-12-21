@@ -36,6 +36,13 @@ TOKENS = {
     20.0: "text_title",
 }
 
+# An inline test module; `mod tests;` declarations are not one.
+TEST_MODULE = re.compile(r"^#\[cfg\(test\)\]\n(?:pub(?:\([^)]*\))? )?mod \w+ \{", re.M)
+# A top-level import that puts `theme` itself in scope.
+THEME_IMPORT = re.compile(
+    r"^use [^;]*\btheme(?:(?: as \w+)?(?:\s*[,}][^;]*)?|::\{[^}]*\bself\b[^}]*\}[^;]*);",
+    re.M,
+)
 CALL = re.compile(r"\.text_size\(px\((\d+(?:\.\d*)?)\)\)")
 
 
@@ -50,12 +57,12 @@ def convert(text):
 
 def split_tests(text):
     """Test modules assert exact sizes, so only the code before them is converted."""
-    marker = text.find("#[cfg(test)]\nmod ")
-    return (text, "") if marker < 0 else (text[:marker], text[marker:])
+    marker = TEST_MODULE.search(text)
+    return (text, "") if not marker else (text[: marker.start()], text[marker.start() :])
 
 
 def with_import(text, path):
-    if re.search(r"^\s*use [^;]*\btheme\b[^;]*;", text, re.M):
+    if THEME_IMPORT.search(text):
         return text
     first_use = re.search(r"^use ", text, re.M)
     line = f"use {path};\n"
@@ -71,12 +78,14 @@ def main():
             relative = file.relative_to(ROOT).as_posix()
             if relative in SKIPPED_FILES:
                 continue
-            original = file.read_text(encoding="utf-8")
+            with open(file, encoding="utf-8", newline="") as source:
+                original = source.read()
             code, tests = split_tests(original)
             converted = convert(code)
             if converted == code:
                 continue
-            file.write_text(with_import(converted, import_path) + tests, encoding="utf-8")
+            with open(file, "w", encoding="utf-8", newline="") as target:
+                target.write(with_import(converted, import_path) + tests)
             changed += 1
     print(f"converted {changed} files")
 
