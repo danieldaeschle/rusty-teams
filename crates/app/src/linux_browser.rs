@@ -2219,5 +2219,8 @@ mod tests {
         let timeouts = browser::Timeouts::default();
         let worst_case = timeouts.msal_key + timeouts.profile_release + Duration::from_secs(3);
         assert!(STOP_TIMEOUT >= worst_case);
+        // Firefox: MSAL key, then SIGTERM after QUIT_GRACE (5 s), then a moment to exit.
+        let firefox = timeouts.msal_key + Duration::from_secs(5) + Duration::from_millis(500);
+        assert!(STOP_TIMEOUT >= firefox);
     }
 }

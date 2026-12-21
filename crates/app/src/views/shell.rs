@@ -1637,14 +1637,11 @@ impl Render for AppShell {
                     rail_space(window_width),
                     cx.listener(|this, _, _, cx| {
                         this.state.update(cx, |state, _| {
-                            #[cfg(any(target_os = "linux", target_os = "macos"))]
+                            if state.banner_action_signs_in()
+                                && let Some(browser) = &state.browser
                             {
-                                if state.banner_action_signs_in()
-                                    && let Some(browser) = &state.browser
-                                {
-                                    browser.open_login_window(true);
-                                    return;
-                                }
+                                browser.open_login_window(true);
+                                return;
                             }
                             state.retry_live();
                         })

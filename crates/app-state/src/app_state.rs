@@ -160,7 +160,8 @@ pub struct AppState {
     pub account: Account,
     /// The cache the `--database` flag names. Such a run is not held to one instance per account.
     pub database: Option<std::path::PathBuf>,
-    /// The session's managed sign-in browser on Linux and macOS.
+    /// The session's sign-in browser: managed Chrome or Firefox on Linux and macOS, WebView2
+    /// on Windows. `--endpoint` and the demo have none.
     pub browser: Option<Arc<dyn BrowserControl>>,
     /// The session's WebView2 sign-in host, which also hosts task module dialogs.
     #[cfg(windows)]
@@ -1644,6 +1645,15 @@ impl AppState {
         if wanted.is_empty() {
             return;
         }
+        if self.engine.is_none() && self.personal_session.is_none() {
+            // Nothing can answer: only clear what an earlier session left loading. Marking these
+            // pending again would notify on every frame that asks for them.
+            if self.directory.settle_presence(&wanted) {
+                cx.emit(AppEvent::Directory);
+                cx.notify();
+            }
+            return;
+        }
         self.directory.mark_presence_pending(&wanted);
         if let Some(engine) = self.engine.clone() {
             self.directory.mark_presence_requested(&wanted, now);
@@ -1729,9 +1739,6 @@ impl AppState {
                 });
             })
             .detach();
-        } else if self.directory.settle_presence(&wanted) {
-            cx.emit(AppEvent::Directory);
-            cx.notify();
         }
     }
 

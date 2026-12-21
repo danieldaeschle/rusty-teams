@@ -36,6 +36,13 @@ pub(crate) enum UiRequest {
         held: bool,
     },
     Retry,
+    /// Shows the sign-in window. `force` brings a visible window forward and reopens one the
+    /// user closed; without it the window is shown once until the session is online again.
+    ShowLogin {
+        force: bool,
+    },
+    /// The session is online again: the next automatic `ShowLogin` may show the window.
+    LoginSettled,
     OpenDialog {
         id: u64,
         spec: DialogSpec,
@@ -95,6 +102,16 @@ impl WebViewTransport {
         };
         let _ = self.send(UiRequest::OpenDialog { id, spec, events });
         (handle, receiver)
+    }
+
+    /// Shows the WebView2 sign-in window. See [`UiRequest::ShowLogin`].
+    pub fn show_login(&self, force: bool) {
+        let _ = self.send(UiRequest::ShowLogin { force });
+    }
+
+    /// Lets the next automatic sign-in prompt show the window again.
+    pub fn login_settled(&self) {
+        let _ = self.send(UiRequest::LoginSettled);
     }
 
     /// Views that failed to come back (e.g. a failed wake after sleep) stay down until a
@@ -431,6 +448,26 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn show_login_asks_the_ui_thread_with_the_force_flag() {
+        let ui = fake_ui();
+        ui.transport.show_login(false);
+        assert!(matches!(
+            ui.requests.try_recv(),
+            Ok(UiRequest::ShowLogin { force: false })
+        ));
+        ui.transport.show_login(true);
+        assert!(matches!(
+            ui.requests.try_recv(),
+            Ok(UiRequest::ShowLogin { force: true })
+        ));
+        ui.transport.login_settled();
+        assert!(matches!(
+            ui.requests.try_recv(),
+            Ok(UiRequest::LoginSettled)
+        ));
     }
 
     #[tokio::test]
