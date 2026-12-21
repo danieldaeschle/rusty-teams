@@ -615,9 +615,13 @@ impl NotificationCenter {
             AppEvent::MeetingChime if *source == self.home => self.on_meeting_chime(cx),
             AppEvent::CallTone(tone) if *source == self.calls => self.on_call_tone(*tone, cx),
             AppEvent::Call if *source == self.calls => self.sync_call_sounds(cx),
+            AppEvent::Sidebar if *source != self.app => self.on_listed_chats(source, cx),
             _ if *source != self.app => {}
             AppEvent::Selection => self.on_selection(cx),
-            AppEvent::Sidebar => self.refresh_badge(cx),
+            AppEvent::Sidebar => {
+                self.on_listed_chats(source, cx);
+                self.refresh_badge(cx);
+            }
             AppEvent::Directory | AppEvent::Status => self.sync_tray(cx),
             AppEvent::SoundSettings => self.on_account_sounds(cx),
             AppEvent::ChatSettings => self.on_account_notifications(cx),
@@ -694,6 +698,35 @@ impl NotificationCenter {
             &state.late_arrivals,
             conversation_id,
         );
+        for incoming in found {
+            self.handle_incoming_from(source, incoming, cx);
+        }
+        self.refresh_badge(cx);
+    }
+
+    /// Messages that came before their chat was in the chat list, the first messages of a new
+    /// chat, count once the reloaded list has it.
+    fn on_listed_chats(&mut self, source: &Entity<AppState>, cx: &mut Context<Self>) {
+        let Some(tracker) = self
+            .sources
+            .iter_mut()
+            .find(|known| known.state == *source)
+            .map(|known| &mut known.tracker)
+            .filter(|tracker| tracker.has_unlisted())
+        else {
+            return;
+        };
+        let state = source.read(cx);
+        let my_user_id = state.directory.me.as_ref().map(|me| me.user_id.clone());
+        let found = tracker.collect_unlisted(
+            &state.store,
+            &state.sidebar,
+            my_user_id.as_deref(),
+            &state.late_arrivals,
+        );
+        if found.is_empty() {
+            return;
+        }
         for incoming in found {
             self.handle_incoming_from(source, incoming, cx);
         }
