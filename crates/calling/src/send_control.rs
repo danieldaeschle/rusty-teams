@@ -186,6 +186,27 @@ pub fn scale_for(width: u32, height: u32, max_fs: u32) -> f64 {
     scale
 }
 
+/// The largest even size within `max_fs` macroblocks, `None` when the frame already fits.
+pub fn fit_max_fs(width: u32, height: u32, max_fs: u32) -> Option<(u32, u32)> {
+    let scale = scale_for(width, height, max_fs);
+    if scale <= 1.0 {
+        return None;
+    }
+    let even = |side: u32| ((f64::from(side) / scale) as u32 & !1).max(2);
+    Some((even(width), even(height)))
+}
+
+/// The largest frame any requested layer may send, in macroblocks; 0 when a layer has no limit.
+pub fn largest_max_fs(limits: &[SendLimit]) -> u32 {
+    limits
+        .iter()
+        .map(|limit| limit.max_fs)
+        .try_fold(0, |largest, max_fs| {
+            max_fs.map(|max_fs| largest.max(max_fs))
+        })
+        .unwrap_or(0)
+}
+
 pub fn encoder_limits(limit: &SendLimit, frame: Option<(u32, u32)>) -> EncoderLimits {
     let scale_down_by = match (limit.max_fs, frame) {
         (Some(max_fs), Some((width, height))) => scale_for(width, height, max_fs),
@@ -350,6 +371,33 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_frame_shrinks_to_the_requested_macroblocks_and_then_needs_no_scaling() {
+        let (width, height) = fit_max_fs(1280, 720, 920).expect("shrinks");
+        assert_eq!((width % 2, height % 2), (0, 0));
+        assert!(macroblocks(f64::from(width), f64::from(height)) <= 920);
+        assert!(width >= 600 && height >= 340, "{width}x{height}");
+        assert_eq!(scale_for(width, height, 920), 1.0);
+        assert_eq!(fit_max_fs(width, height, 920), None);
+    }
+
+    #[test]
+    fn a_frame_within_the_limit_or_without_one_stays() {
+        assert_eq!(fit_max_fs(640, 360, 3600), None);
+        assert_eq!(fit_max_fs(1280, 720, 0), None);
+    }
+
+    #[test]
+    fn the_largest_layer_decides_and_an_unlimited_layer_lifts_the_limit() {
+        let layer = |max_fs| SendLimit {
+            max_fs,
+            ..SendLimit::default()
+        };
+        assert_eq!(largest_max_fs(&[layer(Some(240)), layer(Some(920))]), 920);
+        assert_eq!(largest_max_fs(&[layer(Some(240)), layer(None)]), 0);
+        assert_eq!(largest_max_fs(&[]), 0);
+    }
 
     #[test]
     fn a_signaling_request_with_a_string_fmtp_is_read() {

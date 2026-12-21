@@ -704,7 +704,7 @@ calls:
     noise_suppression: Suppression du bruit
     music_mode: Mode musique
     mic_level: Niveau du microphone
-    push_to_talk: "Micro activé : relâchez Ctrl+Espace pour couper le son"
+    push_to_talk: "Micro activé : relâchez %{keys} pour couper le son"
     hand_raised: Main levée
     hand_position: "Main %{position}"
     reconnecting: Reconnexion…
@@ -859,6 +859,7 @@ calls:
     someone: "Quelqu'un"
     is_sharing: "%{name} partage du contenu"
     is_sharing_whiteboard: "%{name} partage un tableau blanc"
+    is_sharing_document: "%{name} partage un document"
     ringing: "Sonnerie"
     calling: "Appel…"
     left: "A quitté"
@@ -1412,6 +1413,8 @@ shortcuts:
     shift: "Maj"
     up: "Haut"
     down: "Bas"
+    left: "Gauche"
+    right: "Droite"
     enter: "Entrée"
     space: "Espace"
     page_up: "Page préc."
@@ -1467,6 +1470,10 @@ shortcuts:
     open_saved: "Ouvrir Enregistrés"
     open_the_lobby_list: "Ouvrir la liste de la salle d'attente"
     open_the_share_menu_or_stop_sharing: "Ouvrir le menu de partage ou arrêter le partage"
+    pan_shared_content_up: "Déplacer le contenu partagé vers le haut"
+    pan_shared_content_down: "Déplacer le contenu partagé vers le bas"
+    pan_shared_content_left: "Déplacer le contenu partagé vers la gauche"
+    pan_shared_content_right: "Déplacer le contenu partagé vers la droite"
     paragraph: "Paragraphe"
     paste_as_plain_text: "Coller en texte brut"
     pop_out_selected_chat: "Détacher la conversation sélectionnée"

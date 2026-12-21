@@ -704,7 +704,7 @@ calls:
     noise_suppression: Eliminazione del rumore
     music_mode: Modalità musica
     mic_level: Livello del microfono
-    push_to_talk: "Audio attivato - rilascia Ctrl+Spazio per disattivarlo"
+    push_to_talk: "Audio attivato - rilascia %{keys} per disattivarlo"
     hand_raised: Mano alzata
     hand_position: "Mano %{position}"
     reconnecting: Riconnessione in corso...
@@ -859,6 +859,7 @@ calls:
     someone: Qualcuno
     is_sharing: "%{name} sta condividendo"
     is_sharing_whiteboard: "%{name} sta condividendo una lavagna"
+    is_sharing_document: "%{name} sta condividendo un documento"
     ringing: Sta squillando
     calling: Chiamata in corso...
     left: Ha abbandonato
@@ -1412,6 +1413,8 @@ shortcuts:
     shift: Shift
     up: Su
     down: Giù
+    left: "Sinistra"
+    right: "Destra"
     enter: Invio
     space: Spazio
     page_up: Pag Su
@@ -1467,6 +1470,10 @@ shortcuts:
     open_saved: Apri Salvati
     open_the_lobby_list: "Apri l'elenco della sala d'attesa"
     open_the_share_menu_or_stop_sharing: Apri il menu di condivisione o interrompi condivisione
+    pan_shared_content_up: "Sposta in alto il contenuto condiviso"
+    pan_shared_content_down: "Sposta in basso il contenuto condiviso"
+    pan_shared_content_left: "Sposta a sinistra il contenuto condiviso"
+    pan_shared_content_right: "Sposta a destra il contenuto condiviso"
     paragraph: Paragrafo
     paste_as_plain_text: Incolla come testo semplice
     pop_out_selected_chat: Apri la chat selezionata in una nuova finestra
