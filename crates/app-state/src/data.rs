@@ -124,6 +124,12 @@ pub struct ImageEntry {
     pub size: Option<(u32, u32)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropEdge {
+    Above,
+    Below,
+}
+
 #[derive(Default)]
 pub struct Directory {
     pub me: Option<Person>,
@@ -538,7 +544,45 @@ impl Directory {
             .collect()
     }
 
-    pub fn slot_of(&self, folder_id: &str, conversation_id: &str) -> Option<usize> {
+    /// The index a dropped chat takes beside `target_id`, counted without the dropped chat.
+    pub fn drop_slot(
+        &self,
+        folder_id: &str,
+        conversation_id: &str,
+        target_id: &str,
+        edge: DropEdge,
+    ) -> Option<usize> {
+        let target_slot = self
+            .folders
+            .iter()
+            .find(|folder| folder.id == folder_id)?
+            .conversation_ids
+            .iter()
+            .filter(|id| *id != conversation_id)
+            .position(|id| id == target_id)?;
+        Some(match edge {
+            DropEdge::Above => target_slot,
+            DropEdge::Below => target_slot + 1,
+        })
+    }
+
+    /// The side a drop lands on when no line was shown: below when dragged down, above when up.
+    pub fn edge_from_drag_direction(
+        &self,
+        folder_id: &str,
+        conversation_id: &str,
+        target_id: &str,
+    ) -> DropEdge {
+        let slot = |id: &str| self.slot_of(folder_id, id);
+        match (slot(conversation_id), slot(target_id)) {
+            (Some(dragged_slot), Some(target_slot)) if dragged_slot < target_slot => {
+                DropEdge::Below
+            }
+            _ => DropEdge::Above,
+        }
+    }
+
+    fn slot_of(&self, folder_id: &str, conversation_id: &str) -> Option<usize> {
         self.folders
             .iter()
             .find(|folder| folder.id == folder_id)?
@@ -1177,8 +1221,34 @@ mod tests {
         assert!(directory.folders[1].conversation_ids.is_empty());
         directory.place("b", Some("work"), Some(9));
         assert_eq!(directory.folders[1].conversation_ids, vec!["b"]);
-        assert_eq!(directory.slot_of("fav", "c"), Some(1));
-        assert_eq!(directory.slot_of("work", "c"), None);
+    }
+
+    #[test]
+    fn drop_slot_is_above_or_below_the_target_without_the_dropped_chat() {
+        let directory = Directory {
+            folders: vec![folder("fav", FolderKind::Favorites, &["a", "b", "c", "d"])],
+            ..Default::default()
+        };
+        let slot = |chat, target, edge| directory.drop_slot("fav", chat, target, edge);
+        assert_eq!(slot("a", "c", DropEdge::Above), Some(1));
+        assert_eq!(slot("a", "c", DropEdge::Below), Some(2));
+        assert_eq!(slot("d", "b", DropEdge::Above), Some(1));
+        assert_eq!(slot("d", "b", DropEdge::Below), Some(2));
+        assert_eq!(slot("x", "d", DropEdge::Below), Some(4));
+        assert_eq!(slot("a", "missing", DropEdge::Above), None);
+        assert_eq!(directory.drop_slot("work", "a", "b", DropEdge::Above), None);
+    }
+
+    #[test]
+    fn a_drop_without_a_line_lands_on_the_side_the_chat_came_from() {
+        let directory = Directory {
+            folders: vec![folder("fav", FolderKind::Favorites, &["a", "b", "c"])],
+            ..Default::default()
+        };
+        let edge = |chat, target| directory.edge_from_drag_direction("fav", chat, target);
+        assert_eq!(edge("a", "c"), DropEdge::Below);
+        assert_eq!(edge("c", "a"), DropEdge::Above);
+        assert_eq!(edge("x", "b"), DropEdge::Above);
     }
 
     #[test]
