@@ -12,8 +12,18 @@ pub struct ReadPlan {
     pub clear_divider: bool,
 }
 
-pub fn plan_read(window_active: bool, chat_unread: bool, trigger: ReadTrigger) -> Option<ReadPlan> {
-    if !window_active || !chat_unread {
+pub fn plan_read(
+    window_active: bool,
+    covered: bool,
+    user_active: bool,
+    chat_unread: bool,
+    trigger: ReadTrigger,
+) -> Option<ReadPlan> {
+    if !window_active || covered || !chat_unread {
+        return None;
+    }
+    // Opening is a click: Teams marks it read without the idle check.
+    if !user_active && trigger != ReadTrigger::Open {
         return None;
     }
     Some(ReadPlan {
@@ -122,7 +132,7 @@ mod tests {
 
     impl LocalState {
         fn apply(&mut self, window_active: bool, trigger: ReadTrigger) {
-            let Some(plan) = plan_read(window_active, self.unread, trigger) else {
+            let Some(plan) = plan_read(window_active, false, true, self.unread, trigger) else {
                 return;
             };
             self.unread = false;
@@ -206,10 +216,51 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_arrives_while_the_user_is_idle_stays_unread() {
+        assert_eq!(
+            plan_read(true, false, false, true, ReadTrigger::Incoming),
+            None
+        );
+        assert_eq!(
+            plan_read(true, false, false, true, ReadTrigger::Open),
+            Some(ReadPlan {
+                clear_divider: false
+            })
+        );
+        assert_eq!(
+            plan_read(true, false, false, true, ReadTrigger::Activation),
+            None
+        );
+        assert_eq!(
+            plan_read(true, false, true, true, ReadTrigger::Activation),
+            Some(ReadPlan {
+                clear_divider: true
+            })
+        );
+    }
+
+    #[test]
     fn already_read_chat_sends_no_marker() {
         let mut state = unread_chat();
         state.apply(true, ReadTrigger::Activation);
         state.apply(true, ReadTrigger::Activation);
         assert_eq!(state.markers_sent, 1);
+    }
+
+    #[test]
+    fn a_page_over_the_conversation_keeps_it_unread_until_it_shows_again() {
+        for trigger in [
+            ReadTrigger::Open,
+            ReadTrigger::Activation,
+            ReadTrigger::Incoming,
+        ] {
+            assert_eq!(plan_read(true, true, true, true, trigger), None);
+        }
+        assert_eq!(
+            plan_read(true, false, true, true, ReadTrigger::Open),
+            Some(ReadPlan {
+                clear_divider: false
+            })
+        );
     }
 }

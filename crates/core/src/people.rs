@@ -52,6 +52,11 @@ pub enum MentionCandidate {
 }
 
 impl MentionCandidate {
+    /// Whether the name or address holds what was typed after the `@`.
+    pub fn matches(&self, query: &str) -> bool {
+        match_tier(self, &normalized(query)).is_some_and(|tier| tier < DIRECTORY_MATCH_TIER)
+    }
+
     pub fn display_name(&self) -> &str {
         match self {
             MentionCandidate::Person(person) => &person.display_name,
@@ -149,7 +154,7 @@ impl<R: Remote> SyncEngine<R> {
         tags
     }
 
-    /// Autocomplete for `@`: Everyone in a group chat, members of the conversation, then (channels) the channel,
+    /// Autocomplete for `@`: members of the conversation, Everyone in a group chat, then (channels) the channel,
     /// its team and the team's tags, then the directory. A failing tag or directory lookup still returns the local part.
     pub async fn mention_candidates(
         &self,
@@ -158,19 +163,21 @@ impl<R: Remote> SyncEngine<R> {
         limit: usize,
     ) -> Result<Vec<MentionCandidate>> {
         let conversation = self.resolve(conversation_id).await?;
-        let query = query.trim().trim_start_matches('@').trim().to_lowercase();
+        let query = normalized(query);
         let my_user_id = self.store.meta(META_USER_ID)?.unwrap_or_default();
         let mut seen: HashSet<String> = HashSet::from([my_user_id]);
 
-        let mut candidates: Vec<MentionCandidate> =
-            ranked(self.everyone_entry(conversation_id)?.into_iter(), &query);
-        candidates.extend(ranked(
+        let everyone = ranked(self.everyone_entry(conversation_id)?.into_iter(), &query);
+        let mut candidates = ranked(
             self.local_people(conversation_id)?
                 .into_iter()
                 .filter(|person| seen.insert(person.user_id.clone()))
                 .map(MentionCandidate::Person),
             &query,
-        ));
+        );
+        // Below the members, like Teams, and never cut off by a long member list.
+        candidates.truncate(limit.saturating_sub(everyone.len()));
+        candidates.extend(everyone);
         if let Conversation::Channel { team_id } = &conversation {
             candidates.extend(ranked(
                 self.scope_entries(conversation_id, team_id)?,
@@ -210,11 +217,24 @@ impl<R: Remote> SyncEngine<R> {
             source: PersonSource::Member,
         };
         if let Some(chat) = self.store.chat(conversation_id)? {
-            return Ok(chat
+            let mut people: Vec<PersonCandidate> = chat
                 .members
                 .iter()
                 .filter_map(|record| Some(member(record.user_id.as_deref()?, &record.display_name)))
-                .collect());
+                .collect();
+            // The chat list leaves out a member the directory has no profile for, such as a
+            // person of another organization. The roster has them, their messages have the name.
+            let unlisted = unlisted_ids(
+                crate::native::roster_user_ids(conversation_id),
+                &chat.members,
+            );
+            let names = self.store.display_names(&unlisted).unwrap_or_default();
+            people.extend(
+                unlisted
+                    .iter()
+                    .filter_map(|user_id| Some(member(user_id, names.get(user_id)?))),
+            );
+            return Ok(people);
         }
         let mut recent = self
             .store
@@ -274,6 +294,18 @@ impl<R: Remote> SyncEngine<R> {
     }
 }
 
+/// The roster ids that are not among the stored members.
+fn unlisted_ids(roster_user_ids: Vec<String>, members: &[store::MemberRecord]) -> Vec<String> {
+    roster_user_ids
+        .into_iter()
+        .filter(|user_id| {
+            !members
+                .iter()
+                .any(|record| record.user_id.as_deref() == Some(user_id))
+        })
+        .collect()
+}
+
 fn tag_candidate(tag: Tag) -> MentionCandidate {
     MentionCandidate::Tag {
         tag_id: tag.id,
@@ -306,6 +338,10 @@ fn directory_person(user: User) -> PersonCandidate {
 
 /// The directory matched it on a field we do not hold, like the alias "bto"; Teams lists it too.
 const DIRECTORY_MATCH_TIER: u8 = 5;
+
+fn normalized(query: &str) -> String {
+    query.trim().trim_start_matches('@').trim().to_lowercase()
+}
 
 /// Keeps matches only. Best match first, the incoming order breaks ties.
 fn ranked(
@@ -366,6 +402,23 @@ mod tests {
             .iter()
             .map(|candidate| candidate.display_name().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn roster_ids_missing_from_the_member_list_are_unlisted() {
+        let members = [
+            store::MemberRecord {
+                user_id: Some("user-ada".to_owned()),
+                display_name: "Ada Example".to_owned(),
+            },
+            store::MemberRecord {
+                user_id: None,
+                display_name: "Guest".to_owned(),
+            },
+        ];
+        let roster = vec!["user-ada".to_owned(), "user-outside".to_owned()];
+        assert_eq!(unlisted_ids(roster, &members), ["user-outside"]);
+        assert!(unlisted_ids(Vec::new(), &members).is_empty());
     }
 
     #[test]

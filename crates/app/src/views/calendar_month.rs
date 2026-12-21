@@ -1,4 +1,4 @@
-use app_base::format::clock_format;
+use app_base::format::clock_label;
 use app_base::format::{WeekdayWidth, weekday_name};
 use chatsvc::CalendarEvent;
 use chrono::{Datelike, FixedOffset, NaiveDate, Weekday};
@@ -58,13 +58,7 @@ fn event_chip(
     let menu_state = state.clone();
     let menu_event = event.clone();
     let all_day = is_effective_all_day(event, offset);
-    let time = (!all_day).then(|| {
-        event
-            .start
-            .with_timezone(&offset)
-            .format(clock_format())
-            .to_string()
-    });
+    let time = (!all_day).then(|| clock_label(&event.start.with_timezone(&offset)));
     h_flex()
         .id(id)
         .h(px(CHIP_HEIGHT))

@@ -501,6 +501,10 @@ pub trait Remote {
         Err(Error::Unsupported("chat apps"))
     }
 
+    async fn user_apps(&self) -> Result<Vec<ChatApp>> {
+        Err(Error::Unsupported("user apps"))
+    }
+
     async fn invoke_card(&self, _invoke: InvokeRequest) -> Result<InvokeResponse> {
         Err(Error::Unsupported("card actions"))
     }
@@ -634,6 +638,11 @@ pub trait Remote {
     /// The tenant this session signs in to: a guest tenant when set, else the home tenant.
     async fn my_tenant_id(&self) -> Result<String> {
         Err(Error::Unsupported("tenant lookup"))
+    }
+
+    /// The guest tenant this session is scoped to; `None` is the home tenant.
+    fn guest_tenant(&self) -> Option<&str> {
+        None
     }
 
     async fn server_search_init(
@@ -1002,18 +1011,6 @@ impl Remote for Graph {
         subject: Option<&str>,
     ) -> Result<()> {
         match chatsvc_conversation(target) {
-            Some(conversation) if mentions.is_empty() => {
-                let html = format!("{}{html}{}", extras.kept_html(), extras.files_html());
-                Ok(Messages::new(self.session())
-                    .edit_message_with_mentions(
-                        &conversation,
-                        target.message_id(),
-                        &html,
-                        None,
-                        subject,
-                    )
-                    .await?)
-            }
             Some(conversation) => {
                 let Some(entries) = crate::teams_quote::mention_entries(mentions) else {
                     if matches!(conversation, ConversationRef::Chat { .. }) {
@@ -1023,19 +1020,29 @@ impl Remote for Graph {
                         Graph::edit_message(self, target, html, mentions, extras, subject).await?,
                     );
                 };
-                let html = format!(
-                    "{}{}{}",
-                    extras.kept_html(),
-                    crate::teams_quote::chatsvc_mention_html(html, mentions),
-                    extras.files_html()
+                let converted;
+                let html = if entries.is_empty() {
+                    html
+                } else {
+                    converted = crate::teams_quote::chatsvc_mention_html(html, mentions);
+                    &converted
+                };
+                let mentions_json =
+                    (!entries.is_empty()).then(|| serde_json::Value::Array(entries).to_string());
+                let (mut content, qtd_msgs) = crate::teams_quote::chatsvc_kept_html(
+                    &extras.kept,
+                    html,
+                    crate::teams_quote::ORGID_PREFIX,
                 );
+                content.push_str(&extras.files_html());
                 Ok(Messages::new(self.session())
                     .edit_message_with_mentions(
                         &conversation,
                         target.message_id(),
-                        &html,
-                        Some(&serde_json::Value::Array(entries).to_string()),
+                        &content,
+                        mentions_json.as_deref(),
                         subject,
+                        qtd_msgs.as_deref(),
                     )
                     .await?)
             }
@@ -1123,7 +1130,7 @@ impl Remote for Graph {
                 .await
             {
                 Ok(external) => {
-                    let found = crate::native::remember_external(external);
+                    let found = crate::native::remember_external(self.session().tenant(), external);
                     if let Some(error) = directory_error {
                         let matched: Vec<User> = found
                             .into_iter()
@@ -1143,10 +1150,11 @@ impl Remote for Graph {
                         users.extend(found);
                     }
                 }
-                Err(_) => {
-                    if let Some(error) = directory_error {
-                        return Err(error.into());
+                Err(error) => {
+                    if let Some(directory_error) = directory_error {
+                        return Err(directory_error.into());
                     }
+                    return Err(error.into());
                 }
             }
         }
@@ -1526,6 +1534,10 @@ impl Remote for Graph {
         Ok(CardActions::new(self.session()).chat_apps(chat_id).await?)
     }
 
+    async fn user_apps(&self) -> Result<Vec<ChatApp>> {
+        Ok(CardActions::new(self.session()).user_apps().await?)
+    }
+
     async fn invoke_card(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {
         Ok(CardActions::new(self.session()).invoke(invoke).await?)
     }
@@ -1680,6 +1692,10 @@ impl Remote for Graph {
 
     async fn search_gifs(&self, query: &str) -> Result<Vec<Gif>> {
         Ok(Gifs::new(self.session()).search(query).await?)
+    }
+
+    fn guest_tenant(&self) -> Option<&str> {
+        self.session().tenant()
     }
 
     async fn my_tenant_id(&self) -> Result<String> {

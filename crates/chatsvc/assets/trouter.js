@@ -1,9 +1,9 @@
 (() => {
-  const VERSION = 6;
+  const VERSION = 8;
   const GLOBAL_NAME = '__chatsvcTrouter';
   const BINDING_NAME = '__chatsvcRealtime';
   const EPID_KEY = '__chatsvcEpid';
-  const REGISTRAR = 'https://teams.cloud.microsoft/registrar/prod/V2/registrations';
+  const REGISTRAR = location.origin + '/registrar/prod/V2/registrations';
   const UI_VERSION = '1415/26091712213';
   const WORKER_REGISTRATION = {appId: 'TeamsCDLWebWorker', templateKey: 'TeamsCDLWebWorker_2.6'};
   const CALLING_REGISTRATION = {appId: 'SkypeSpacesWeb', templateKey: 'SkypeSpacesWeb_2.6'};
@@ -23,7 +23,16 @@
   const CALLBACK_PREFIX = 'callAgent/';
   const CALLBACK_REPLY_TIMEOUT_MS = 5000;
 
-  if (window.top !== window || !location.origin.startsWith('https://teams.')) return;
+  const ALLOWED_ORIGINS = [
+    'https://teams.cloud.microsoft',
+    'https://teams.cloud.microsoft.mcas.ms',
+    'https://teams.microsoft.com',
+    'https://teams.microsoft.com.mcas.ms',
+    'https://teams.live.com',
+    'https://gov.teams.microsoft.us',
+    'https://dod.teams.microsoft.us',
+  ];
+  if (window.top !== window || !ALLOWED_ORIGINS.includes(location.origin)) return;
   const existing = window[GLOBAL_NAME];
   if (existing && existing.version === VERSION) return;
   if (existing) existing.shutdown();
@@ -54,6 +63,7 @@
     }
   };
   const forward = (message) => {
+    if (state.closed) return;
     state.queue.push(message);
     if (state.queue.length > MAX_QUEUE) state.queue.shift();
     flush();
@@ -181,7 +191,6 @@
         'Content-Type': 'application/json', Accept: 'application/json, text/javascript'},
     });
     if (!response.ok) throw new Error('registrar_http_' + response.status);
-    state.registeredAt = Date.now();
   };
   const registerDetail = (error) => (/^registrar_http_\d+$/.test(error && error.message) ? error.message : 'registrar_failed');
 
@@ -213,6 +222,8 @@
       if (event.name === 'trouter.connected') {
         try {
           await register(event.args[0].surl);
+          if (state.closed || state.socket !== socket) return;
+          state.registeredAt = Date.now();
           state.ready = true;
           transmitActivity(false);
           state.retry = 0;
@@ -275,7 +286,16 @@
     if (Date.now() - state.lastFrameAt > SILENCE_LIMIT_MS) { state.socket.close(); return; }
     sendEvent('ping', []);
     if (state.ready && Date.now() - state.registeredAt > REREGISTER_MS) {
-      register().catch((error) => status('error', registerDetail(error)));
+      const {socket, registeredAt} = state;
+      // Another ping can renew the registration before this request finishes.
+      const current = () => state.socket === socket && socket.readyState === 1 && state.registeredAt === registeredAt;
+      register().then(() => {
+        if (current()) state.registeredAt = Date.now();
+      }, (error) => {
+        if (!current()) return;
+        status('error', registerDetail(error));
+        socket.close();
+      });
     }
   }, PING_MS);
 
@@ -318,8 +338,11 @@
           unregistered = response.status;
         } catch (error) {}
       }
+      const ownsGlobal = window[GLOBAL_NAME] === api;
       shutdown();
-      try { sessionStorage.removeItem(EPID_KEY); } catch (error) {}
+      if (ownsGlobal) {
+        try { sessionStorage.removeItem(EPID_KEY); } catch (error) {}
+      }
       return {unregistered};
     },
   };

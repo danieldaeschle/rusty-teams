@@ -20,6 +20,9 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <unordered_map>
+#include <utility>
 
 #include "api/video_codecs/sdp_video_format.h"
 #include "api/video_codecs/video_encoder_factory.h"
@@ -138,6 +141,36 @@ class FixedVideoEncoderSelector final
   std::optional<webrtc::SdpVideoFormat> current_encoder_;
 };
 
+// The transaction the last get_parameters of each sender handed out. Every
+// RtpSender here is a short-lived wrapper, so this is keyed by WebRTC's object.
+class Transactions {
+ public:
+  static Transactions& Instance() {
+    static Transactions* transactions = new Transactions();
+    return *transactions;
+  }
+
+  void Remember(const webrtc::RtpSenderInterface* sender, std::string id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    last_[sender] = std::move(id);
+  }
+
+  // True once, and only for the last transaction.
+  bool Take(const webrtc::RtpSenderInterface* sender, const std::string& id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto last = last_.find(sender);
+    if (last == last_.end() || last->second != id) {
+      return false;
+    }
+    last_.erase(last);
+    return true;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::unordered_map<const webrtc::RtpSenderInterface*, std::string> last_;
+};
+
 }  // namespace
 
 
@@ -199,7 +232,9 @@ rust::Vec<RtpEncodingParameters> RtpSender::init_send_encodings() const {
 }
 
 RtpParameters RtpSender::get_parameters() const {
-  return to_rust_rtp_parameters(sender_->GetParameters());
+  webrtc::RtpParameters native = sender_->GetParameters();
+  Transactions::Instance().Remember(sender_.get(), native.transaction_id);
+  return to_rust_rtp_parameters(native);
 }
 
 void RtpSender::set_parameters(RtpParameters params) const {
@@ -239,7 +274,13 @@ void RtpSender::set_parameters(RtpParameters params) const {
   webrtc::RtpParameters native = to_native_rtp_parameters(params);
   webrtc::Thread* signaling = rtc_runtime_->signaling_thread();
   signaling->BlockingCall([&] {
-    // An earlier update that completes late ends the caller's transaction, so
+    if (!Transactions::Instance().Take(sender_.get(), native.transaction_id)) {
+      Reply(outcome).Finish(webrtc::RTCError(
+          webrtc::RTCErrorType::INVALID_MODIFICATION,
+          "the parameters are not from the last get_parameters"));
+      return;
+    }
+    // An earlier update that completes late ends WebRTC's own transaction, so
     // take a new one in the same task.
     native.transaction_id = sender_->GetParameters().transaction_id;
     sender_->SetParametersAsync(

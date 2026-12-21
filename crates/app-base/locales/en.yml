@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Not available on personal Teams Free yet: reaction not sent"
   personal_delete_unavailable: "Not available on personal Teams Free yet: message not deleted"
   personal_reply_unavailable: "Not available on personal Teams Free yet: only plain chat messages can be sent"
+  personal_library_download_unavailable: "Not available on personal Teams Free yet: file library downloads are not supported"
+  personal_link_download_unavailable: "Not available on personal Teams Free yet: this file link cannot be downloaded"
 settings:
   search:
     no_results: No settings found
@@ -121,6 +123,7 @@ settings:
     theme: THEME
     appearance_and_sound: APPEARANCE AND SOUND
     sound: SOUND
+    spellcheck: SPELL CHECK
     access: "ACCESS"
     audio_devices: "AUDIO DEVICES"
     camera: "CAMERA"
@@ -239,6 +242,7 @@ settings:
     ask_where_to_save_detail: Shows a save dialog for each file you download. Off saves to your Downloads folder
     sign_in_browser: Teams session browser
     sign_in_browser_detail: "Teams runs in its own profile of this browser, hidden after sign-in. Automatic takes your default browser if it is Chromium- or Firefox-based. Changing it restarts the app."
+    sign_in_browser_port_note: "This browser keeps a local debugging port open, which other programs on this computer can use to control your Teams session. A Chromium-based browser avoids that."
     sign_in_browser_automatic: Automatic
     external_browser: Open links and Google sign-in with
     external_browser_detail: Does not change the Teams session browser.
@@ -253,7 +257,22 @@ settings:
     behavior_auto: Auto-translate all messages
     behavior_never: Never translate
     never_translate: Never translate messages in these languages
+    spellcheck: Spell check
+    spellcheck_detail: Underline misspelled words in the compose box
+    spellcheck_languages: Languages
+    spellcheck_languages_detail: Dictionaries the system lacks are downloaded from GitHub (wooorm/dictionaries)
+    spellcheck_download_failed: "Couldn't download: %{languages}"
+    spellcheck_downloading: "%{language} (downloading...)"
   notifications:
+    weekly_pause: "Weekly pause"
+    pause_detail: "Pause notifications on this device at the selected local times."
+    pause_days: "Days the pause starts"
+    pause_start: "Start time"
+    pause_end: "End time"
+    next_day: "Ends the following day"
+    scheduled_now: "Paused by schedule"
+    end_manual: "End manual pause"
+    schedule_error: "Could not save the weekly pause."
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"
     play_sounds: Play sounds with notifications
@@ -282,12 +301,19 @@ settings:
   appearance:
     color_scheme: Color scheme
     color_scheme_detail: The colors to use for Rusty Teams
+    color_scheme_detail_custom: "The colors to use for Rusty Teams. Add your own as .toml files in %{path}"
     theme: Theme
     theme_detail: The theme to use for Teams
+    theme_detail_locked_light: This color scheme is always light. High contrast still applies
+    theme_detail_locked_dark: This color scheme is always dark. High contrast still applies
     theme_follow_os: Follow operating system theme
     theme_light: Light
     theme_dark: Dark
     theme_high_contrast: High contrast
+    font: Font
+    font_detail: Font for Rusty Teams
+    font_teams: Teams font
+    font_system: System font
     language:
       title: Language
       detail: Language for Rusty Teams and controls
@@ -412,8 +438,10 @@ settings:
 rail:
   activity: Activity
   chat: Chat
+  chat_short: Chat
   teams: Teams
   calendar: Calendar
+  calendar_short: Calendar
   calls: Calls
   agents: Agents
   shortcut_activity: Open Activity
@@ -468,6 +496,7 @@ quit:
   always_ask: Always ask before quitting
   hang_up_and_quit: Hang up and quit
 tray:
+  back_to_meeting: Back to meeting
   open: Open
   quit: Quit
   do_not_disturb: Do not disturb
@@ -483,6 +512,7 @@ notify:
   join: Join
   snooze: Snooze
   reply_placeholder: Reply ...
+  test_message: "This is a test notification."
   mention: Mention
   new_count: "%{count} new"
   hint_send: send
@@ -565,6 +595,9 @@ calls:
     no_calls: No calls yet
     video_starts_once_connected: Video starts once the call is connected
     call_transferred: Call transferred
+    call_transferred_to: "Call transferred to %{name}"
+    hand_raised: "Your hand is raised"
+    pick_background_picture: "Pick a JPG or PNG picture"
     transfer_failed: The transfer did not go through
     recording_join_failed: The recording service could not join
     echo_test_failed: The test call could not start
@@ -616,6 +649,7 @@ calls:
     moving_main: "Moving you back to the main meeting"
     moving_room: "Moving you to %{room}"
     service_unreachable: "Could not reach the Teams calling service. Check your connection and try again."
+    sign_in_needed: "Microsoft asks you to sign in again before you can use calls and meetings."
     captions_no_chat: "This call has no chat for the captions and the recording"
     mic_default_fallback: "The picked microphone could not be captured while sharing sound, using the default one"
     mic_unavailable_sharing: "The microphone could not be captured while sharing sound, others cannot hear you"
@@ -660,6 +694,7 @@ calls:
     audio_off_meeting: Audio is off for this meeting
     no_camera: No camera found
     sharing_when_connected: Sharing starts once the call is connected
+    no_share_sources: No screens or windows available to share
     no_windows: No windows found
     lobby_waiting: Waiting in the lobby...
     include_computer_sound: Include computer sound
@@ -669,7 +704,7 @@ calls:
     noise_suppression: Noise suppression
     music_mode: Music mode
     mic_level: Microphone level
-    push_to_talk: Unmuted - release Ctrl+Space to mute
+    push_to_talk: Unmuted - release %{keys} to mute
     hand_raised: Hand raised
     hand_position: "Hand %{position}"
     reconnecting: Reconnecting...
@@ -748,6 +783,8 @@ calls:
     err_other_outlook_rsvp: "Read-only Outlook calendars cannot RSVP"
     err_cancelled: "The request was cancelled."
     partial_create: "Meeting link ready, but calendar write failed for %{calendars}: %{url}"
+    caldav_save_only: "Meeting saved, but this CalDAV calendar cannot send invitations: %{url}"
+    invites_unsent: "Meeting saved, but invitations were not sent: %{url}"
     repeat_never: "Does not repeat"
     repeat_daily: "Daily"
     repeat_weekdays: "Weekdays"
@@ -822,6 +859,7 @@ calls:
     someone: "Someone"
     is_sharing: "%{name} is sharing"
     is_sharing_whiteboard: "%{name} is sharing a whiteboard"
+    is_sharing_document: "%{name} is sharing a document"
     ringing: "Ringing"
     calling: "Calling..."
     left: "Left"
@@ -831,6 +869,7 @@ calls:
     call_ended: "Call ended"
     call_cancelled: "Call cancelled"
     call_failed: "Call failed: %{message}"
+    unexpected_stop: "The call stopped unexpectedly"
     peer_declined: "%{name} declined"
     no_answer: "No answer"
     peer_unavailable: "%{name} is not available"
@@ -1033,6 +1072,9 @@ calendar:
     email_guests: Email guests
     canceled_prefix: "Canceled: "
     no_title: (No title)
+    forward: Forward
+    forward_occurrence: Forward occurrence
+    forward_series: Forward series
   view:
     title: Calendar
     today: Today
@@ -1095,6 +1137,12 @@ calendar:
     m12: December
   dialog:
     request_cancelled: "The request was cancelled."
+  forward:
+    title: Forward meeting
+    series_title: Forward series
+    note_placeholder: Add a note (optional)
+    err_no_people: Add at least one person.
+    err_read_only: "Read-only mode: meeting not forwarded"
 agents:
   start:
     new_session: New session
@@ -1148,6 +1196,7 @@ agents:
     command: "Command"
     command_empty: "The command is empty"
     command_hint: "The prompt goes to stdin unless the command has {prompt}."
+    answer_without_tool_limit: "With \"Answer this\" this agent can use all your tools and MCP servers without asking. A message from someone else could try to make it do that."
     distro_name: "Distro name"
     extra_args: "Extra args"
     extra_args_hint: "Added after the agent command."
@@ -1224,6 +1273,7 @@ auth:
     checking: Checking…
 shell:
   settings_and_more: Settings and more
+  show_apps: Show apps
   search_hint: Search chats, people and channels
   restart_to_update: Restart to update
   restarting: Restarting...
@@ -1252,6 +1302,11 @@ status:
   clear_after: Clear status message after
   show_when_messaged: Show when people message me
   clear_message: Clear message
+downloads:
+  title: "Downloads"
+  empty: "Files from chats and channels that you download appear here."
+  show_in_folder: "Show in folder"
+  failed: "Save failed: %{reason}"
 status_menu:
   guest_org: "%{name} (Guest)"
   org_sign_in: There was a problem with this organization. Switch to learn more.
@@ -1354,6 +1409,21 @@ shortcuts:
   search: "Search by action or keys"
   empty: "No matching shortcuts"
   title: Keyboard shortcuts
+  key:
+    shift: "Shift"
+    up: "Up"
+    down: "Down"
+    left: "Left"
+    right: "Right"
+    enter: "Enter"
+    space: "Space"
+    page_up: "Page Up"
+    page_down: "Page Down"
+    home: "Home"
+    end: "End"
+    plus: "Plus"
+    minus: "Minus"
+    escape: "Esc"
   group:
     general: General
     navigation: Navigation
@@ -1400,6 +1470,10 @@ shortcuts:
     open_saved: "Open Saved"
     open_the_lobby_list: "Open the lobby list"
     open_the_share_menu_or_stop_sharing: "Open the share menu or stop sharing"
+    pan_shared_content_up: "Pan shared content up"
+    pan_shared_content_down: "Pan shared content down"
+    pan_shared_content_left: "Pan shared content left"
+    pan_shared_content_right: "Pan shared content right"
     paragraph: "Paragraph"
     paste_as_plain_text: "Paste as plain text"
     pop_out_selected_chat: "Pop out selected chat"
@@ -1413,6 +1487,10 @@ shortcuts:
     reset_zoom_on_shared_content: "Reset zoom on shared content"
     schedule_send: "Schedule send"
     search_and_switch_chats: "Search and switch chats"
+    scroll_messages_up_one_page: "Scroll messages up one page"
+    scroll_messages_down_one_page: "Scroll messages down one page"
+    scroll_messages_to_the_top: "Scroll messages to the top"
+    scroll_messages_to_the_bottom: "Scroll messages to the bottom"
     send_expanded_compose_box: "Send (expanded compose box)"
     set_presence_status_to_available: "Set presence status to Available"
     set_presence_status_to_away: "Set presence status to Away"
@@ -1466,6 +1544,7 @@ regional:
     "no": Norway
     pl: Poland
     se: Sweden
+    tw: Taiwan
     us: United States
 text_viewer:
   too_large: "This file is too large to preview (over %{size})."
@@ -1556,6 +1635,16 @@ conversation:
   notes:
     text: "This chat is just for you...with you. Use it for drafts, send files to yourself, or get to know chat features a little better."
     title: "This is your space"
+  drop:
+    one_file: "1 file"
+    files: "%{count} files"
+    attach_to: "Drop to attach to %{title}"
+    chat_detail: "%{files}. Images go into the message, other files to your OneDrive."
+    channel_detail: "%{files}. Images go into the message, other files to the channel's Files."
+    upload_to: "Drop to upload to %{title}"
+    library_detail: "%{files}. Files go into the folder you have open."
+    new_chat: "Drop to attach to the new chat"
+    new_chat_detail: "%{files}. Images go into the message. Files can be added once the chat exists."
   notice:
     add_person: "Add at least one person first"
     create_failed: "Couldn't create the chat."
@@ -1570,8 +1659,11 @@ conversation:
     load_post_failed: "Could not load the post: %{error}"
     load_replies_failed: "Could not load all replies: %{error}"
     message_not_found: "Could not find the message"
+    link_unreadable: "This link does not open a Teams message"
+    link_other_org: "That message is in %{name}. Switch to %{name} and open the link again"
     no_access: "No access to this chat"
     not_connected: "not connected"
+    posted_without_banner: "Posted, but Teams did not take the banner."
     not_connected_nothing_sent: "Not connected yet: nothing was sent"
     not_sent: "Not sent: %{error}"
     reaction_failed: "Reaction failed: %{error}"
@@ -1594,6 +1686,7 @@ conversation:
     search_transcript: "Search transcript"
   shared:
     folder_name: "Folder name"
+    not_uploaded: "%{name} not uploaded"
   jump_to_newest: "Jump to newest"
   select_chat: "Select a chat or channel"
   loading_older: "Loading older messages"
@@ -1602,7 +1695,15 @@ conversation:
   no_posts: "No posts in this channel yet"
 proposal:
   send_and_allow: Send and allow for
+  pill_unreact: "remove %{emoji}"
+  pill_delete: "delete this message"
+  pill_edit: "change the text to"
+  duration_minutes: "%{minutes} min"
+  duration_hours: "%{hours} h"
+  duration_hours_minutes: "%{hours} h %{minutes} min"
   free_writing: "%{agent} writes here without review until %{time}"
+  free_writing_request: "%{agent} asks to keep writing here without review for %{duration}"
+  free_writing_request_reason: "%{agent} asks to keep writing here without review for %{duration}: %{reason}"
   just_now: just now
   minutes_ago: "%{count} min ago"
   hours_ago: "%{count} h ago"
@@ -1611,14 +1712,31 @@ proposal:
   proposes_reply: "%{agent} proposes a reply"
   outdated: "%{agent}'s reply is outdated - you answered at %{time}"
   could_not_send: "Could not send - %{reason}"
+  read_only: "read-only mode"
+  not_connected: "not connected yet"
   mentions: "Mentions: %{names}"
   edit: Edit
   discard: Discard
+  request_changes: Request changes
+  request_changes_placeholder: "What should %{agent} change?"
+  send_feedback: "Send to %{agent}"
+  revision_waiting: "Waiting for %{agent} to rewrite it: %{feedback}"
+  revision_unheard: "%{agent} is not connected: %{feedback}"
+  write_myself: "Write it myself"
 composer:
   emoji_gifs_stickers: "Emoji, GIFs and Stickers"
   placeholder: Type a message
   message_to: "Message %{name}"
   reply_in_thread: Reply in thread
+  spelling:
+    finding_suggestions: Finding suggestions...
+    no_suggestions: No suggestions
+    add_to_dictionary: Add to dictionary
+  menu:
+    cut: Cut
+    copy: Copy
+    paste: Paste
+    select_all: Select all
   attach:
     attach_failed: "Couldn't attach %{name}."
     button: "Attach file"
@@ -1716,7 +1834,10 @@ composer:
     style_heading_2: "Heading 2"
     style_heading_3: "Heading 3"
   mention:
+    add_someone: "Add someone to the chat"
     channel: "Channel"
+    everyone: "Notify everyone in the chat"
+    suggestions: "Suggestions"
     tag: "Tag"
     team: "Team"
   plus:
@@ -1758,6 +1879,7 @@ composer:
     switch_hint: "Choose another model under Settings > Agents, Write with."
     text_only: "%{name} rewrites text only. Move images and tables out of the message first."
     with: "Rewrite with %{name}"
+    writing: "%{name} is writing ..."
   schedule:
     bad_time: "Enter a time like 14:30."
     blocked_blank: "Nothing to schedule yet"
@@ -1807,6 +1929,8 @@ composer:
     insert_row_below: "Insert row below"
     insert_column_left: "Insert column to the left"
     insert_column_right: "Insert column to the right"
+    select_row: "Select row"
+    select_column: "Select column"
     delete_row: "Delete row"
     delete_column: "Delete column"
     delete_table: "Delete table"
@@ -1816,6 +1940,16 @@ fun_picker:
   recent: Recently used
   custom: Custom
   all_emojis: All emojis
+  category:
+    smileys: Smileys and emotion
+    people: People and body
+    animals: Animals and nature
+    food: Food and drink
+    travel: Travel and places
+    activities: Activities
+    objects: Objects
+    symbols: Symbols
+    flags: Flags
   search_emoji: Search emoji
   search_gifs: Search GIFs
   search_stickers: Search stickers
@@ -2230,6 +2364,7 @@ attachments:
   limit_one: "Up to %{max} attachments per message. 1 file was not added."
   loading_image: "Loading image"
   not_shared: "Your organization does not allow sharing with this chat. People may need to request access."
+  files_external: "Files can't be sent in chats with people outside your organization."
   read_failed: "Could not read %{name}."
   reading: "Reading ..."
   sent_as_file: "%{size}, sent as file"
@@ -2269,9 +2404,14 @@ chat_menu:
   leave_n: "The %{count} other members see that you left. You can only come back if someone adds you."
   leave_one: "The other member sees that you left. You can only come back if someone adds you."
   leave_title: "Leave \"%{title}\"?"
+  let_agents_write: Let an agent write here
+  let_agents_write_hint: Without review, for
+  until_end_of_day: Until the end of the day
+  stop_agents_writing: "Stop (until %{time})"
   manage_notifications: "Manage notifications"
   mark_read: "Mark as read"
   mark_unread: "Mark as unread"
+  move_failed: "We couldn't change the section."
   move_to_section: "Move to section"
   mute: "Mute"
   notification_mode: "Chat notification mode"
@@ -2289,6 +2429,7 @@ emoji_popup:
   select: "select"
 forward:
   action: "Forward"
+  sent_to: "Forwarded to %{title}"
   attachment: "Attachment"
   message_placeholder: "Add a message (optional)"
   not_connected: "Not connected"
@@ -2357,6 +2498,7 @@ message_row:
   send_now: "Send now"
 new_chat:
   group_name_placeholder: "Group name (optional)"
+  invite_email: "Invite %{email}"
   name: "Name"
   new_group: "New group chat with you and %{count} people"
   no_messages: "No messages yet. Say hi."
@@ -2432,6 +2574,7 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
+  copy_links: "Copy links (%{count})"
   create_hint: "Enter to create, Esc to cancel"
   empty_library: "No files yet. Upload or drop files here."
   empty_messages: "No files or links shared in this channel yet."
@@ -2450,6 +2593,7 @@ shared_tab:
   saved: "Saved"
   size: "Size"
 switcher:
+  message_in_conversation: "in %{conversation}"
   group_channels: "Channels"
   group_chat_subtitle: "Group chat, %{count} participants"
   group_chats: "Chats"
@@ -2492,6 +2636,12 @@ window_zoom:
 agent_run:
   queued: "Queued"
   starting: "Starting"
+  api_retry_message: "API not responding - retrying (%{message})"
+  api_retry_minutes: "API not responding - retrying in %{count} min"
+  api_retry_seconds: "API not responding - retrying in %{count} s"
+  mcp_unavailable: "MCP server is not running - the agent cannot reply"
+  mcp_tools_unavailable: "MCP tools unavailable: %{error}"
+  mcp_off: "MCP server is off - no reply proposal possible"
   stopping: "Stopping"
   done: "Done"
   done_line: "Done - %{line}"
@@ -2513,6 +2663,7 @@ agent_run:
   not_from_app: "This session was not started from this app, open it in your terminal"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "Wakes up at %{time} - %{reason}"
+  revision_requested: "Changes requested - %{feedback}"
   woke_up: "Woke up - %{reason}"
   age_now: "now"
   age_minutes: "%{n}m"
@@ -2535,6 +2686,9 @@ agent_api:
   could_not_create: "Could not create %{subject}: %{reason}"
   proposes_reply: "%{agent} proposes a reply"
   proposes_reaction: "%{agent} proposes a reaction"
+  proposes_edit: "%{agent} proposes an edit"
+  proposes_delete: "%{agent} proposes to delete a message"
+  proposes_unreact: "%{agent} proposes to remove a reaction"
   headline_in: "%{title} in %{chat}"
   reaction_to: "%{glyph} to: %{excerpt}"
   not_in_contacts: "%{name} (not in your contacts)"
@@ -2604,6 +2758,7 @@ errors:
   agent:
     no_pipes: "cannot attach to the process pipes"
     no_result: "exited without a result"
+    too_many_tool_calls: "stopped after too many tool calls"
     no_answer: "no answer within 10 seconds"
     not_chat_api: "this agent is a command, not a chat API"
     is_command: "this agent is a command"
@@ -2627,6 +2782,7 @@ errors:
     port_busy: "something already listens on port %{port}"
     port_taken: "port %{port} is held by another program or user"
     start_timeout: "chrome did not open debugging port %{port} within %{seconds}s"
+    pipe_timeout: "the browser did not answer on its private debugging pipe within %{seconds}s"
     stop_timeout: "chrome on port %{port} did not close within %{seconds}s"
     session_taken: "the browser on port %{port} holds a WebDriver session of another process"
     http: "http: %{error}"

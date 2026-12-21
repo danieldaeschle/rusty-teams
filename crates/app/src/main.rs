@@ -11,8 +11,10 @@ pub mod agents;
 #[cfg(target_os = "macos")]
 mod app_menu;
 pub mod call;
+mod http_identity;
 mod i18n;
 mod inline_video;
+mod keyboard_layout;
 #[cfg(test)]
 mod layout_guard;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -56,7 +58,6 @@ use views::shell::{OpenTarget, Startup, bind_keys};
 
 const LINUX_APP_ID: &str = "rusty-teams";
 const VERSION_MARKER: &str = concat!("teams-build:", env!("TEAMS_BUILD_VERSION"));
-const HTTP_USER_AGENT: &str = "teams-linux";
 const WINDOW_WIDTH: f32 = 1240.;
 const WINDOW_HEIGHT: f32 = 820.;
 const WINDOW_MIN_WIDTH: f32 = 640.;
@@ -83,6 +84,7 @@ struct Arguments {
     autostart: bool,
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
+    open_link: Option<String>,
 }
 
 fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
@@ -144,6 +146,8 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             app_base::orgs::REFUSED_ORG_FLAG => {
                 input.next();
             }
+            // Opened through the remote command: on a cold start `claim` queues it for this process too.
+            app_base::orgs::OPEN_LINK_FLAG => arguments.open_link = input.next(),
             "--open-channel" => {
                 arguments.open_target = input
                     .next()
@@ -189,10 +193,17 @@ fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
 
 fn main() {
     video_player::prepare_locale();
-    // Hidden mode of the Markdown preview: render one diagram and exit, before any app setup.
+    // Hidden helper modes that run and exit before any app setup or threads start.
     let mut raw = std::env::args().skip(1);
-    if raw.next().as_deref() == Some(mermaid::RENDER_FLAG) {
-        mermaid::run_child(raw.next().as_deref() == Some(mermaid::DARK_ARGUMENT));
+    match raw.next().as_deref() {
+        Some(mermaid::RENDER_FLAG) => {
+            mermaid::run_child(raw.next().as_deref() == Some(mermaid::DARK_ARGUMENT));
+        }
+        #[cfg(target_os = "linux")]
+        Some(calling::vaapi_probe::PROBE_FLAG) => {
+            calling::vaapi_probe::run_child(raw.next().as_deref());
+        }
+        _ => {}
     }
     let arguments = match parse_arguments(std::env::args().skip(1)) {
         Ok(arguments) => arguments,
@@ -213,6 +224,8 @@ fn main() {
         && !single_instance::is_running(&store::account::process().scoped(SINGLE_INSTANCE_NAME)))
     .then(|| store::account::process().move_legacy_folders());
     session::ensure_crypto_provider();
+    #[cfg(target_os = "linux")]
+    calling::vaapi_probe::install_subprocess_probe();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
     if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty()) {
         if let Err(error) = app_base::release_signature::set_public_keys(key) {
@@ -252,10 +265,17 @@ fn main() {
             updater::wait_for_previous_exit(value);
         }
         let relaunched = relaunch_value.is_some();
+        // A running instance opens the link itself; this process then only forwards it and exits.
         let command = arguments
             .remote_command
             .as_ref()
             .map(RemoteCommand::encode)
+            .or_else(|| {
+                arguments
+                    .open_link
+                    .clone()
+                    .map(|link| RemoteCommand::OpenLink(link).encode())
+            })
             .unwrap_or_default();
         if single_instance::claim(
             &store::account::process().scoped(SINGLE_INSTANCE_NAME),
@@ -266,6 +286,12 @@ fn main() {
             return;
         }
         sign_out_notice = sign_out::finish_pending(&account);
+    } else if let Some(link) = &arguments.open_link {
+        // Demo and test databases skip the single-instance claim, which would queue the link.
+        single_instance::queue_command(&RemoteCommand::OpenLink(link.clone()).encode());
+    }
+    if !arguments.demo {
+        views::image_viewer::remove_opened_pictures(&account, arguments.database.as_deref());
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
@@ -314,7 +340,8 @@ fn main() {
             .into_owned(),
     );
     let mut application = Application::with_platform(platform);
-    if let Ok(http_client) = reqwest_client::ReqwestClient::user_agent(HTTP_USER_AGENT) {
+    let user_agent = http_identity::user_agent(std::env::consts::OS);
+    if let Ok(http_client) = reqwest_client::ReqwestClient::user_agent(&user_agent) {
         application = application.with_http_client(Arc::new(http_client));
     }
     // A Dock click with no window open reopens the main window closed into the tray.
@@ -356,6 +383,7 @@ fn main() {
             .detach();
             theme::load_fonts(cx);
             active_appearance::install(&store, cx);
+            active_appearance::watch_theme_files(cx);
             #[cfg(target_os = "linux")]
             if !mode.demo {
                 active_appearance::show_app_icon_on_desktop(cx);
@@ -373,6 +401,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             app_menu::bind_keys(cx);
             bind_keys(cx);
+            keyboard_layout::follow_layout_changes(cx);
             let mut events = None;
             let guests = session.guests();
             let state = cx.new(|_| {
@@ -386,6 +415,9 @@ fn main() {
                     state.raise_notice(app_base::ui_locale::tr(key), None, cx)
                 });
             }
+            cx.set_global(views::shell::UserActive(user_activity::track(
+                user_input.clone(),
+            )));
             views::shell::install_globals(&state, user_input, cx);
             #[cfg(target_os = "macos")]
             mac_terminate::attach(&state, cx);

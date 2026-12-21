@@ -214,7 +214,9 @@ impl Urgent {
             }
             // The app hears about the hold itself from the call loop. Its silence ends once the call
             // loop has silenced the call or refused the hold.
-            CallCommand::Hold(true) => hold.silence = Some(MicrophoneSilence::start()),
+            CallCommand::Hold(true) | CallCommand::HoldForSwitch => {
+                hold.silence = Some(MicrophoneSilence::start());
+            }
             CallCommand::SetCamera(false) => {
                 hold.camera_off = true;
                 shared.camera_offs_waiting += 1;
@@ -427,6 +429,7 @@ mod tests {
     fn a_hold_silences_at_once_and_a_resume_waits_for_the_call_loop() {
         let (urgent, mut updates) = urgent();
         assert!(silent(&urgent.take(CallCommand::Hold(true))));
+        assert!(silent(&urgent.take(CallCommand::HoldForSwitch)));
         assert!(urgent.take(CallCommand::Hold(false)).hold.is_none());
         assert!(updates.try_recv().is_err());
     }

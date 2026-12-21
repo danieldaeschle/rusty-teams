@@ -16,6 +16,7 @@ pub struct PersonalPerson {
     pub user_id: String,
     pub display_name: String,
     pub email: Option<String>,
+    pub aliases: Vec<String>,
     pub organization: Option<String>,
 }
 
@@ -70,6 +71,7 @@ fn people_from_search_body(body: &Value) -> Vec<PersonalPerson> {
                 user_id: key.to_owned(),
                 display_name: key.to_owned(),
                 email: Some(key.to_owned()),
+                aliases: Vec::new(),
                 organization: None,
             });
         }
@@ -94,18 +96,40 @@ fn person_from_profile(profile: &Value) -> Option<PersonalPerson> {
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|email| !email.is_empty())
+        })
+        .or_else(|| {
+            profile
+                .get("userPrincipalName")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|upn| !upn.is_empty())
         })?
         .to_owned();
+    let email = profile
+        .get("email")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|email| !email.is_empty())
+        .map(str::to_owned);
+    let upn = profile
+        .get("userPrincipalName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|upn| !upn.is_empty())
+        .map(str::to_owned);
+    let mail = email.clone().or(upn.clone());
+    let aliases = upn
+        .into_iter()
+        .filter(|address| {
+            mail.as_ref()
+                .is_none_or(|primary| !primary.eq_ignore_ascii_case(address))
+        })
+        .collect();
     Some(PersonalPerson {
         user_id: id.to_owned(),
         display_name,
-        email: profile
-            .get("email")
-            .or_else(|| profile.get("userPrincipalName"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|email| !email.is_empty())
-            .map(str::to_owned),
+        email: mail,
+        aliases,
         organization: profile
             .get("tenantName")
             .and_then(Value::as_str)
@@ -139,5 +163,23 @@ mod tests {
         assert_eq!(people[0].display_name, "Peer One");
         assert_eq!(people[0].email.as_deref(), Some("jm@example.test"));
         assert_eq!(people[0].organization.as_deref(), Some("Example GmbH"));
+    }
+
+    #[test]
+    fn search_body_keeps_a_upn_that_differs_from_mail() {
+        let body = json!({
+            "ada@upn.example": {
+                "status": "Success",
+                "userProfiles": [{
+                    "mri": "8:orgid:ada-1",
+                    "displayName": "Ada",
+                    "email": "ada@mail.example",
+                    "userPrincipalName": "ada@upn.example"
+                }]
+            }
+        });
+        let people = people_from_search_body(&body);
+        assert_eq!(people[0].email.as_deref(), Some("ada@mail.example"));
+        assert_eq!(people[0].aliases, ["ada@upn.example"]);
     }
 }

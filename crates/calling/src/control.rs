@@ -46,7 +46,9 @@ pub enum CallCommand {
         source: ShareSource,
         generation: u64,
     },
-    AbandonPortalShare,
+    AbandonPortalShare {
+        generation: u64,
+    },
     StopShare,
     SetShareSound(bool),
     SetShareMotion(bool),
@@ -116,6 +118,7 @@ pub enum CallCommand {
     SetCaptionLanguage(String),
     ConsentToRecording,
     Hold(bool),
+    HoldForSwitch,
     Transfer {
         target: Callee,
         replaces: Option<Replacement>,
@@ -201,6 +204,8 @@ pub enum CallUpdate {
     Transcribing(bool),
     ConsentRequired(bool),
     Hold(HoldState),
+    /// Sent after the local hold update, only in response to HoldForSwitch.
+    HeldForSwitch,
     Whiteboard(Option<ContentShare>),
     WhiteboardUrl(String),
     BreakoutMove(BreakoutMove),
@@ -230,6 +235,7 @@ pub struct CallHandle {
 }
 
 pub struct CallControl {
+    pub(crate) preview_camera: Option<crate::camera::CameraBinding>,
     commands: Commands,
     command_sender: UnboundedSender<CallCommand>,
     updates: UnboundedSender<CallUpdate>,
@@ -275,6 +281,7 @@ pub fn call_channel() -> (CallHandle, CallControl) {
             video: video.clone(),
         },
         CallControl {
+            preview_camera: None,
             commands: Commands::Direct(command_receiver),
             command_sender,
             urgent: Urgent::new(update_sender.clone()),
@@ -288,6 +295,12 @@ pub fn call_channel() -> (CallHandle, CallControl) {
 }
 
 impl CallControl {
+    /// Bind this outgoing call before it is queued, without changing the
+    /// default camera for other calls sharing the engine.
+    pub fn bind_preview_camera(&mut self, camera: crate::camera::CameraBinding) {
+        self.preview_camera = Some(camera);
+    }
+
     pub fn send(&self, update: CallUpdate) {
         self.urgent.report(update);
     }
@@ -371,7 +384,8 @@ impl CallControl {
     }
 
     /// Whether the commands that wait for the call loop unmute a call that starts muted.
-    pub fn unmute_waits(&self) -> bool {
+    pub fn unmute_waits(&mut self) -> bool {
+        self.take_waiting();
         let mut muted = true;
         for queued in self.deferred.iter().chain(&self.seen) {
             match &queued.command {
@@ -398,12 +412,22 @@ impl CallControl {
                 CallCommand::Mute(mute) => muted = mute.target(muted),
                 CallCommand::DisableAudio
                 | CallCommand::Hold(true)
+                | CallCommand::HoldForSwitch
                 | CallCommand::Hangup
                 | CallCommand::EndMeeting => return true,
                 _ => {}
             }
         }
         muted
+    }
+
+    /// A Resume answer can win the select against an already queued switch.
+    pub(crate) fn switch_hold_waits(&mut self) -> bool {
+        self.take_waiting();
+        self.deferred
+            .iter()
+            .chain(&self.seen)
+            .any(|queued| queued.command == CallCommand::HoldForSwitch)
     }
 
     pub fn try_recv_command(&mut self) -> Option<CallCommand> {
@@ -435,39 +459,74 @@ impl CallControl {
         Some(queued.command)
     }
 
+    /// EndMeeting needs the call loop's end-for-all handler and report. Give it
+    /// priority over any media commands buffered while the POST was running.
+    pub(crate) fn end_meeting_next(&self) -> bool {
+        self.deferred
+            .first()
+            .is_some_and(|queued| queued.command == CallCommand::EndMeeting)
+    }
+
+    pub(crate) async fn until_meeting_terminal<T>(
+        &mut self,
+        post: impl Future<Output = T>,
+    ) -> Result<T> {
+        self.until_terminal(post, true).await
+    }
+
     /// Runs a setup step; a hangup while it is pending cancels it, other commands wait for the call loop.
     pub async fn until_hangup<T>(&mut self, step: impl Future<Output = T>) -> Result<T> {
-        let CallControl {
+        self.until_terminal(step, false).await
+    }
+
+    async fn until_terminal<T>(
+        &mut self,
+        step: impl Future<Output = T>,
+        meeting: bool,
+    ) -> Result<T> {
+        let Self {
             commands,
             deferred,
             seen,
             holds,
             ..
         } = self;
-        // `silence_waits` may already have taken it out of the channel.
-        if deferred
-            .iter()
-            .chain(seen.iter())
-            .any(|queued| queued.command == CallCommand::Hangup)
-        {
-            return Err(Error::Cancelled);
-        }
-        let hangup = async {
-            loop {
-                match commands.recv().await {
-                    None => return,
-                    Some(queued) if queued.command == CallCommand::Hangup => {
-                        holds.extend(queued.hold);
-                        return;
+        let terminal = |queued: &Queued| {
+            queued.command == CallCommand::Hangup
+                || meeting && queued.command == CallCommand::EndMeeting
+        };
+        // The meeting's end if that came, nothing for a hangup or a closed channel.
+        let wait = async {
+            // `silence_waits` may already have taken it out of the channel.
+            for queue in [&mut *deferred, &mut *seen] {
+                if let Some(index) = queue.iter().position(terminal) {
+                    if queue[index].command == CallCommand::Hangup {
+                        return None;
                     }
-                    Some(other) => seen.push(other),
+                    return Some(queue.remove(index));
                 }
             }
+            while let Some(queued) = commands.recv().await {
+                if !terminal(&queued) {
+                    seen.push(queued);
+                } else if queued.command == CallCommand::EndMeeting {
+                    return Some(queued);
+                } else {
+                    holds.extend(queued.hold);
+                    return None;
+                }
+            }
+            None
         };
-        tokio::select! {
-            output = step => Ok(output),
-            _ = hangup => Err(Error::Cancelled),
+        let end_meeting = tokio::select! {
+            biased;
+            end_meeting = wait => end_meeting,
+            output = step => return Ok(output),
+        };
+        if let Some(queued) = end_meeting {
+            deferred.insert(0, queued);
         }
+        Err(Error::Cancelled)
     }
 }
 
@@ -575,9 +634,20 @@ mod tests {
 
     #[test]
     fn an_unmute_before_the_call_loop_is_seen_but_not_after_audio_was_switched_off() {
-        let (_handle, mut control) = call_channel();
+        let unmute = || CallCommand::Mute(crate::mute::MuteCommand::Unmute);
+        let (handle, mut control) = call_channel();
         assert!(!control.unmute_waits());
-        control.defer(CallCommand::Mute(crate::mute::MuteCommand::Unmute));
+        // The join dialog sends it right after the call starts, so it can still be in the channel.
+        let _ = handle.commands.send(unmute());
+        assert!(control.unmute_waits());
+        assert_eq!(control.try_recv_command(), Some(unmute()));
+        control.defer(unmute());
+        assert!(control.unmute_waits());
+        let _ = handle
+            .commands
+            .send(CallCommand::Mute(crate::mute::MuteCommand::Mute));
+        assert!(!control.unmute_waits(), "muted again before the call loop");
+        let _ = handle.commands.send(unmute());
         assert!(control.unmute_waits());
         control.defer(CallCommand::DisableAudio);
         assert!(!control.unmute_waits());
@@ -613,6 +683,19 @@ mod tests {
         assert!(matches!(step, Err(Error::Cancelled)));
     }
 
+    #[test]
+    fn a_switch_blocks_resume_even_before_its_command_runs() {
+        let (handle, mut control) = call_channel();
+        handle.commands.send(CallCommand::Hold(false)).unwrap();
+        handle.commands.send(CallCommand::HoldForSwitch).unwrap();
+        assert!(control.switch_hold_waits());
+        assert!(control.silence_waits(false));
+        assert_eq!(control.try_recv_command(), Some(CallCommand::Hold(false)));
+        assert!(control.switch_hold_waits());
+        assert_eq!(control.try_recv_command(), Some(CallCommand::HoldForSwitch));
+        assert!(!control.switch_hold_waits());
+    }
+
     #[tokio::test]
     async fn hangup_cancels_a_pending_step_and_keeps_other_commands() {
         let (handle, mut control) = call_channel();
@@ -627,6 +710,27 @@ mod tests {
             control.recv().await,
             Some(CallCommand::Mute(MuteCommand::Mute))
         );
+    }
+
+    #[tokio::test]
+    async fn buffered_end_meeting_preempts_dispatch_and_runs_before_media_commands() {
+        let (handle, mut control) = call_channel();
+        control.defer(CallCommand::SetCamera(true));
+        handle.commands.send(CallCommand::HoldForSwitch).unwrap();
+        handle.commands.send(CallCommand::EndMeeting).unwrap();
+        assert!(control.silence_waits(false));
+        let outcome = control
+            .until_meeting_terminal(async { panic!("POST started") })
+            .await;
+        assert!(matches!(outcome, Err(Error::Cancelled)));
+        assert!(control.end_meeting_next());
+        assert_eq!(control.try_recv_command(), Some(CallCommand::EndMeeting));
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCamera(true))
+        );
+        assert_eq!(control.try_recv_command(), Some(CallCommand::HoldForSwitch));
+        assert_eq!(control.try_recv_command(), None);
     }
 
     #[tokio::test]

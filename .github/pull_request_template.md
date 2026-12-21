@@ -1,6 +1,6 @@
 ### Summary
 
-<!-- 2-4 sentences: which area, what this PR changes, why. "Closes #123" if there is an issue.
+<!-- 2-4 sentences: which area, what this PR changes, why. Link the issue if there is one: "Closes #123" when this PR finishes it, "Part of #123" otherwise.
      Then one row per visible change, as a user sees it:
 
 | Situation | Before | After |

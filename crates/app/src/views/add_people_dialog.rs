@@ -313,6 +313,7 @@ mod tests {
             user_id: "bob".to_owned(),
             name: "Bob".to_owned(),
             mail: None,
+            aliases: Vec::new(),
             organization: None,
         }];
         let people = group_chat_people(&members, Some("me"), &picks);

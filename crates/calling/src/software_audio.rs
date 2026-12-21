@@ -160,6 +160,8 @@ impl SoftwareAudioPlan {
 }
 
 impl SoftwareAudio {
+    /// `running` ends the mix when it is cleared, also from outside and before the first frame.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         factory: &PeerConnectionFactory,
         mode: AudioMode,
@@ -168,6 +170,7 @@ impl SoftwareAudio {
         plan: SoftwareAudioPlan,
         microphone_muted: bool,
         remote: Option<RtcAudioTrack>,
+        running: Arc<AtomicBool>,
     ) -> Result<Self> {
         let mut captures = Vec::new();
         let mut warning = None;
@@ -261,7 +264,6 @@ impl SoftwareAudio {
         );
         let track = factory.create_audio_track("microphone", source.clone());
         let far_end = SampleQueue::default();
-        let running = Arc::new(AtomicBool::new(true));
         let far_end_task = remote
             .map(|remote| tokio::spawn(feed_far_end(remote, far_end.clone(), running.clone())));
         let microphone_muted = Arc::new(AtomicBool::new(microphone_muted));
@@ -292,11 +294,6 @@ impl SoftwareAudio {
             far_end_task,
             _captures: captures,
         })
-    }
-
-    /// Ends the mix when cleared, without the owner of this value.
-    pub(crate) fn running_flag(&self) -> Arc<AtomicBool> {
-        self.running.clone()
     }
 
     pub fn set_microphone_muted(&self, muted: bool) {
@@ -359,6 +356,7 @@ mod tests {
             plan,
             true,
             None,
+            Arc::new(AtomicBool::new(true)),
         )
         .unwrap();
         assert_eq!(audio.loopback, Some(LoopbackKind::Synthetic));
@@ -463,6 +461,7 @@ mod tests {
             plan,
             false,
             None,
+            Arc::new(AtomicBool::new(true)),
         )
         .unwrap();
         assert_eq!(audio.loopback, None);
