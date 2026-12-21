@@ -1155,6 +1155,15 @@ impl AppState {
         self.call.is_some() || self.held_call.is_some()
     }
 
+    /// A call that is connected (also reconnecting, or on hold), not one still ringing out or
+    /// connecting. Only this turns the own status Busy.
+    pub fn in_connected_call(&self) -> bool {
+        [&self.call, &self.held_call]
+            .into_iter()
+            .flatten()
+            .any(|call| call.model.is_live())
+    }
+
     /// Hangs up the call and a held one, so the server drops us before the app quits.
     /// A pending breakout move is dropped, so the end of the call joins no room.
     pub fn hang_up_all(&mut self, cx: &mut Context<Self>) {

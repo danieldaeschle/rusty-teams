@@ -229,6 +229,8 @@ settings:
   general:
     auto_start: Auto-start Teams
     open_in_background: Open application in background
+    keep_active: Keep me active
+    keep_active_detail: "Stays Available even when you are away from this computer, and keeps a Mac from sleeping while the app runs. Saved on this device only"
     reopen_last_view: "Reopen where you left off"
     reopen_last_view_detail: "Opens the last chat, channel or view when the app starts. Off starts on Chat. Applies to this organization only"
     show_in_tray: Show icon in the tray
@@ -1320,6 +1322,7 @@ status_menu:
   simulate_incoming: Simulate incoming call
   duration: Duration
   reset_status: Reset status
+  keep_active: "Keep active permanently"
   work_location_today: Set work location for today
   office: Office
   remote: Remote

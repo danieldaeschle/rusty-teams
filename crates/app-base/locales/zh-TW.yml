@@ -229,6 +229,8 @@ settings:
   general:
     auto_start: 自動啟動 Teams
     open_in_background: 在背景中開啟應用程式
+    keep_active: "保持上線"
+    keep_active_detail: "即使你不在電腦旁也維持「有空」狀態，並在應用程式執行期間防止 Mac 進入睡眠。僅儲存在此裝置上"
     reopen_last_view: "重新開啟上次停留的位置"
     reopen_last_view_detail: "啟動應用程式時開啟上次的聊天、頻道或檢視。關閉時預設從「聊天」開始。僅套用於這個組織"
     show_in_tray: 在系統匣顯示圖示
@@ -1320,6 +1322,7 @@ status_menu:
   simulate_incoming: 模擬來電
   duration: 持續時間
   reset_status: 重設狀態
+  keep_active: "永久保持上線"
   work_location_today: 設定今天的工作地點
   office: 辦公室
   remote: 遠端

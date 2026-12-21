@@ -3,6 +3,7 @@ use std::path::Path;
 
 pub const AUTOSTART_FLAG: &str = "--autostart";
 const BACKGROUND_META_KEY: &str = "startup.open_in_background";
+const KEEP_ACTIVE_META_KEY: &str = "presence.keep_active";
 #[cfg(any(all(not(windows), not(target_os = "macos")), test))]
 const ENTRY_ID: &str = "rusty-teams";
 /// The bundle id. System Settings > Login Items lists the agent under the app.
@@ -13,6 +14,8 @@ const BUNDLE_ID: &str = "app.rusty-teams.teams";
 pub struct StartupSettings {
     pub auto_start: bool,
     pub open_in_background: bool,
+    /// Report the user as active even without input, so the status never turns Away.
+    pub keep_active: bool,
 }
 
 impl StartupSettings {
@@ -21,7 +24,15 @@ impl StartupSettings {
             auto_start: read_system && is_enabled(&crate::app_name()),
             open_in_background: store.meta(BACKGROUND_META_KEY).ok().flatten().as_deref()
                 == Some("1"),
+            keep_active: store.meta(KEEP_ACTIVE_META_KEY).ok().flatten().as_deref() == Some("1"),
         }
+    }
+
+    pub fn save_keep_active(&self, store: &store::Store) {
+        let _ = store.set_meta(
+            KEEP_ACTIVE_META_KEY,
+            if self.keep_active { "1" } else { "0" },
+        );
     }
 
     pub fn save_background(&self, store: &store::Store) {
@@ -398,9 +409,12 @@ mod tests {
         let settings = StartupSettings {
             auto_start: true,
             open_in_background: true,
+            keep_active: true,
         };
         settings.save_background(&store);
+        settings.save_keep_active(&store);
         assert!(StartupSettings::load(&store, false).open_in_background);
+        assert!(StartupSettings::load(&store, false).keep_active);
         assert!(settings.starts_hidden(true));
         assert!(!settings.starts_hidden(false));
         assert!(

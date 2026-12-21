@@ -229,6 +229,8 @@ settings:
   general:
     auto_start: Teams automatisch starten
     open_in_background: Anwendung im Hintergrund starten
+    keep_active: "Aktiv halten"
+    keep_active_detail: "Bleibt verfügbar, auch wenn du nicht am Computer bist, und hält einen Mac wach, solange die App läuft. Nur auf diesem Gerät gespeichert"
     reopen_last_view: "Dort weitermachen, wo Sie aufgehört haben"
     reopen_last_view_detail: "Öffnet beim Start den letzten Chat, Kanal oder die letzte Ansicht. Aus startet im Chat. Gilt nur für diese Organisation"
     show_in_tray: Symbol im Infobereich anzeigen
@@ -1320,6 +1322,7 @@ status_menu:
   simulate_incoming: Eingehenden Anruf simulieren
   duration: Dauer
   reset_status: Status zurücksetzen
+  keep_active: "Dauerhaft aktiv bleiben"
   work_location_today: Arbeitsort für heute festlegen
   office: Büro
   remote: Remote

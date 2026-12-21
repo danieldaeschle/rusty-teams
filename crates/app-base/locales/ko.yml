@@ -229,6 +229,8 @@ settings:
   general:
     auto_start: "Teams 자동 시작"
     open_in_background: "백그라운드에서 응용 프로그램 열기"
+    keep_active: "계속 활성 상태 유지"
+    keep_active_detail: "컴퓨터에서 떠나 있어도 상태를 '대화 가능'으로 유지하고, 앱이 실행되는 동안 Mac이 잠자기 상태가 되지 않게 합니다. 이 기기에만 저장됩니다"
     reopen_last_view: "마지막으로 보던 화면 다시 열기"
     reopen_last_view_detail: "앱을 시작할 때 마지막 채팅, 채널 또는 보기를 엽니다. 끄면 채팅에서 시작합니다. 이 조직에만 적용됩니다"
     show_in_tray: "트레이에 아이콘 표시"
@@ -1320,6 +1322,7 @@ status_menu:
   simulate_incoming: "수신 통화 시뮬레이션"
   duration: "기간"
   reset_status: "상태 재설정"
+  keep_active: "항상 활성 상태 유지"
   work_location_today: "오늘 작업 위치 설정"
   office: "사무실"
   remote: "원격"

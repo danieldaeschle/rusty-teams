@@ -23,9 +23,10 @@ const CHIP_HEIGHT: f32 = 24.;
 const DISABLED_OPACITY: f32 = 0.4;
 const LANGUAGE_MENU_HEIGHT: f32 = 320.;
 
-fn startup_rows(center: &Entity<NotificationCenter>, cx: &App) -> [Stateful<Div>; 2] {
+fn startup_rows(center: &Entity<NotificationCenter>, cx: &App) -> [Stateful<Div>; 3] {
     let startup = center.read(cx).startup();
-    let (auto_start_center, background_center) = (center.clone(), center.clone());
+    let (auto_start_center, background_center, keep_active_center) =
+        (center.clone(), center.clone(), center.clone());
     [
         toggle_row(
             "settings-auto-start",
@@ -52,6 +53,18 @@ fn startup_rows(center: &Entity<NotificationCenter>, cx: &App) -> [Stateful<Div>
                 background_center.update(cx, |center, cx| {
                     center.set_open_in_background(!startup.open_in_background, cx)
                 })
+            })
+        }),
+        toggle_row(
+            "settings-keep-active",
+            tr("settings.general.keep_active"),
+            tr("settings.general.keep_active_detail"),
+            theme::text_muted(),
+            startup.keep_active,
+        )
+        .on_click(move |_, _, cx| {
+            keep_active_center.update(cx, |center, cx| {
+                center.set_keep_active(!startup.keep_active, cx)
             })
         }),
     ]

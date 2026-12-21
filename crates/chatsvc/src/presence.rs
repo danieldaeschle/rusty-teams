@@ -175,9 +175,24 @@ impl<T: CardTransport> PresenceService<T> {
         endpoint_id: &str,
         reporting: ActivityReporting,
     ) -> Result<()> {
+        self.register_endpoint_in_call(endpoint_id, reporting, false)
+            .await
+    }
+
+    /// Registers the endpoint with the state it is in: `in_call` publishes Busy / InACall on
+    /// it, so the presence service shows the call to others as it does for the Teams client.
+    pub async fn register_endpoint_in_call(
+        &self,
+        endpoint_id: &str,
+        reporting: ActivityReporting,
+        in_call: bool,
+    ) -> Result<()> {
         let (url, resource) = self.url("/me/endpoints/").await;
-        let mut request =
-            Request::with_body(Method::Put, &url, endpoint_body(endpoint_id, reporting));
+        let mut request = Request::with_body(
+            Method::Put,
+            &url,
+            endpoint_body(endpoint_id, reporting, in_call),
+        );
         request.headers = endpoint_headers(endpoint_id);
         self.send(request, &url, resource).await.map(drop)
     }
@@ -265,11 +280,16 @@ pub fn is_endpoint_missing(error: &Error) -> bool {
     error_status(error) == Some(404)
 }
 
-fn endpoint_body(endpoint_id: &str, reporting: ActivityReporting) -> Value {
+fn endpoint_body(endpoint_id: &str, reporting: ActivityReporting, in_call: bool) -> Value {
+    let (availability, activity) = if in_call {
+        ("Busy", "InACall")
+    } else {
+        ("Available", "Available")
+    };
     json!({
         "id": endpoint_id,
-        "availability": "Available",
-        "activity": "Available",
+        "availability": availability,
+        "activity": activity,
         "activityReporting": reporting.code(),
         "deviceType": "Web",
     })
@@ -559,6 +579,19 @@ mod tests {
                 ("x-ms-client-version", CLIENT_VERSION),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn an_endpoint_in_a_call_publishes_busy_in_a_call() {
+        let service = service(200, Value::Null);
+        service
+            .register_endpoint_in_call("epid-1", ActivityReporting::Transport, true)
+            .await
+            .unwrap();
+        let (request, _) = only_request(&service);
+        let body = request.body.unwrap();
+        assert_eq!(body["availability"], "Busy");
+        assert_eq!(body["activity"], "InACall");
     }
 
     #[tokio::test]

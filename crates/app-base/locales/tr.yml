@@ -229,6 +229,8 @@ settings:
   general:
     auto_start: Teams'i otomatik başlat
     open_in_background: Uygulamayı arka planda aç
+    keep_active: "Beni etkin tut"
+    keep_active_detail: "Bilgisayarınızın başında olmasanız bile Uygun durumunda kalır ve uygulama çalışırken Mac'in uykuya geçmesini engeller. Yalnızca bu cihazda saklanır"
     reopen_last_view: "Kaldığınız yerden devam et"
     reopen_last_view_detail: Uygulama başladığında son sohbeti, kanalı veya görünümü açar. Kapalıyken Sohbet ile başlar. Yalnızca bu kuruluş için geçerlidir
     show_in_tray: Simgeyi sistem tepsisinde göster
@@ -1320,6 +1322,7 @@ status_menu:
   simulate_incoming: "Gelen aramayı simüle et"
   duration: Süre
   reset_status: Durumu sıfırla
+  keep_active: "Kalıcı olarak etkin tut"
   work_location_today: Bugün için çalışma konumunu ayarla
   office: Ofis
   remote: Uzaktan

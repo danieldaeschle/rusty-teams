@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
@@ -10,6 +10,49 @@ use tokio::sync::watch;
 
 pub const IDLE_AFTER: Duration = Duration::from_secs(5 * 60);
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(15);
+
+static KEEP_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Keeps the status Available (reports activity) without any input, and on macOS keeps the Mac
+/// from idle-sleeping so the app stays connected while the user is away. A local setting.
+pub fn set_keep_active(enabled: bool) {
+    KEEP_ACTIVE.store(enabled, Ordering::Relaxed);
+    keep_awake::set(enabled);
+}
+
+pub fn keep_active() -> bool {
+    KEEP_ACTIVE.load(Ordering::Relaxed)
+}
+
+#[cfg(target_os = "macos")]
+mod keep_awake {
+    use std::process::{Child, Command, Stdio};
+    use std::sync::Mutex;
+
+    static HOLD: Mutex<Option<Child>> = Mutex::new(None);
+
+    /// `caffeinate -i` blocks idle sleep and `-w` ends it with this process.
+    pub fn set(enabled: bool) {
+        let mut hold = HOLD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if enabled && hold.is_none() {
+            *hold = Command::new("/usr/bin/caffeinate")
+                .args(["-i", "-w", &std::process::id().to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok();
+        } else if !enabled && let Some(mut child) = hold.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod keep_awake {
+    pub fn set(_enabled: bool) {}
+}
 
 pub struct UserInput {
     origin: Instant,
@@ -39,6 +82,9 @@ impl UserInput {
     }
 
     pub fn active_now(&self) -> bool {
+        if keep_active() {
+            return true;
+        }
         let now = Instant::now();
         // Without a system idle time, input in the app's other windows goes unseen: never idle.
         system_idle().is_none_or(|idle| {
@@ -114,7 +160,11 @@ pub fn track(input: Arc<UserInput>) -> watch::Receiver<bool> {
         loop {
             interval.tick().await;
             let now = Instant::now();
-            let last_input = latest_input(input.last_input(), system_idle(), now);
+            let last_input = if keep_active() {
+                Some(now)
+            } else {
+                latest_input(input.last_input(), system_idle(), now)
+            };
             let previous = *sender.borrow();
             if let Some(current) = activity_change(previous, last_input, now, IDLE_AFTER) {
                 sender.send_replace(current);

@@ -7,6 +7,15 @@ use session::Session;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
+/// Whether this app holds a call. Every org's presence link follows it, so the endpoint shows
+/// Busy / In a call for as long as the call lasts.
+static IN_CALL: std::sync::LazyLock<watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| watch::channel(false).0);
+
+pub fn set_in_call(in_call: bool) {
+    IN_CALL.send_if_modified(|current| std::mem::replace(current, in_call) != in_call);
+}
+
 const FALLBACK_AFTER: Duration = Duration::from_secs(120);
 const FALLBACK_INTERVAL: Duration = Duration::from_secs(120);
 const CHECK_INTERVAL: Duration = Duration::from_secs(30);
@@ -117,6 +126,7 @@ impl RetryState {
 struct Link<T: CardTransport> {
     service: PresenceService<T>,
     activity: watch::Receiver<bool>,
+    in_call: watch::Receiver<bool>,
     resend: Arc<Notify>,
     endpoint_id: Option<String>,
     registered: bool,
@@ -136,6 +146,7 @@ impl<T: CardTransport> Link<T> {
         Link {
             service,
             activity,
+            in_call: IN_CALL.subscribe(),
             resend,
             endpoint_id: None,
             registered: false,
@@ -163,6 +174,13 @@ impl<T: CardTransport> Link<T> {
                 Ok(()) = self.activity.changed() => {
                     self.activity.borrow_and_update();
                     self.reconcile(true).await;
+                }
+                Ok(()) = self.in_call.changed() => {
+                    self.in_call.borrow_and_update();
+                    // Registering again publishes the new state on the same endpoint.
+                    self.registered = false;
+                    self.retry.succeeded();
+                    self.reconcile(false).await;
                 }
                 _ = check.tick() => self.reconcile(false).await,
                 Some(done) = unregisters.recv() => {
@@ -236,7 +254,12 @@ impl<T: CardTransport> Link<T> {
                 endpoint.base, endpoint.resource
             ));
         }
-        match self.service.register_endpoint(endpoint_id, reporting).await {
+        let in_call = *self.in_call.borrow();
+        match self
+            .service
+            .register_endpoint_in_call(endpoint_id, reporting, in_call)
+            .await
+        {
             Ok(()) => {
                 self.registered = true;
                 self.applied = reporting;
@@ -256,13 +279,14 @@ impl<T: CardTransport> Link<T> {
     }
 
     async fn report_with_recovery(&self, endpoint_id: &str, active: bool) {
+        let in_call = *self.in_call.borrow();
         let Err(error) = self.service.report_activity(endpoint_id, active).await else {
             return;
         };
         if is_endpoint_missing(&error)
             && self
                 .service
-                .register_endpoint(endpoint_id, ActivityReporting::Direct)
+                .register_endpoint_in_call(endpoint_id, ActivityReporting::Direct, in_call)
                 .await
                 .is_ok()
             && self

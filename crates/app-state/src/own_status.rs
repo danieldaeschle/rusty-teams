@@ -193,10 +193,11 @@ pub fn demo_status() -> PresenceStatus {
 
 impl AppState {
     pub fn own_presence_kind(&self) -> PresenceKind {
-        match &self.directory.me {
+        let kind = match &self.directory.me {
             Some(me) => self.directory.presence_of(&me.user_id).kind(),
             None => PresenceKind::Unknown,
-        }
+        };
+        shown_in_call(kind, self.in_connected_call())
     }
 
     pub fn set_status_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -535,5 +536,37 @@ mod tests {
             ]
         );
         assert_eq!(NoteDuration::DEFAULT, NoteDuration::Today);
+    }
+}
+
+/// A call on this device makes the own status Busy at once, without waiting for the presence
+/// service to say so. Do not disturb and the other states stay as they are.
+pub fn shown_in_call(kind: PresenceKind, in_call: bool) -> PresenceKind {
+    match kind {
+        PresenceKind::Available | PresenceKind::Away if in_call => PresenceKind::Busy,
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod in_call_tests {
+    use super::shown_in_call;
+    use crate::data::PresenceKind;
+
+    #[test]
+    fn a_call_turns_available_and_away_into_busy_only() {
+        assert_eq!(
+            shown_in_call(PresenceKind::Available, true),
+            PresenceKind::Busy
+        );
+        assert_eq!(shown_in_call(PresenceKind::Away, true), PresenceKind::Busy);
+        assert_eq!(
+            shown_in_call(PresenceKind::DoNotDisturb, true),
+            PresenceKind::DoNotDisturb
+        );
+        assert_eq!(
+            shown_in_call(PresenceKind::Available, false),
+            PresenceKind::Available
+        );
     }
 }

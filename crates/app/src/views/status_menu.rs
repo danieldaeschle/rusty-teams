@@ -573,6 +573,17 @@ fn state_menu(
                 }),
         );
     }
+    let keep_active = app_base::user_activity::keep_active();
+    popup = popup.separator().item(
+        PopupMenuItem::new(tr("status_menu.keep_active"))
+            .icon(menu_icon(IconName::Repeat))
+            .checked(keep_active)
+            .on_click(move |_, _, cx| {
+                if let Some(center) = super::shell::notification_center(cx) {
+                    center.update(cx, |center, cx| center.set_keep_active(!keep_active, cx));
+                }
+            }),
+    );
     let target = duration_target(&context.status);
     let app = context.app.clone();
     let durations = PopupMenu::build(window, cx, move |menu, _, _| {

@@ -229,6 +229,8 @@ settings:
   general:
     auto_start: Démarrer l'application automatiquement
     open_in_background: "Ouvrir l'application en arrière-plan"
+    keep_active: "Rester actif"
+    keep_active_detail: "Reste disponible même quand vous êtes loin de cet ordinateur, et empêche un Mac de se mettre en veille tant que l'application tourne. Enregistré sur cet appareil uniquement"
     reopen_last_view: "Reprendre là où vous en étiez"
     reopen_last_view_detail: "Ouvre la dernière conversation, le dernier canal ou le dernier affichage au démarrage. Désactivé, l'application démarre sur Conversation. S'applique uniquement à cette organisation"
     show_in_tray: "Afficher l'icône dans la zone de notification"
@@ -1320,6 +1322,7 @@ status_menu:
   simulate_incoming: Simuler un appel entrant
   duration: Durée
   reset_status: "Réinitialiser le état"
+  keep_active: "Rester actif en permanence"
   work_location_today: "Définir le lieu de travail pour aujourd'hui"
   office: Bureau
   remote: À distance
