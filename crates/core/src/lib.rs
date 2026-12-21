@@ -210,12 +210,12 @@ pub use spans::{
 };
 pub use store::{ConversationHit, HIGHLIGHT_END, HIGHLIGHT_START, SearchHit};
 pub use stored::{
-    AttachmentInfo, EditPreserved, FileCard, FileKind, GroupMentionKind, ImageKind, ImageRef,
-    MentionInfo, PROFILE_LINK_PREFIX, QuoteInfo, ReactionInfo, ReactionSummary, adaptive_cards,
-    attachments, can_delete, can_edit, card_texts, copy_text, edit_preserved, files, images,
-    linked_message_spans, linked_message_spans_with, mentions, mentions_whole_chat, message_quote,
-    message_spans, preview_language, quote_html, quotes, reaction_summaries, reactions,
-    readable_text, translated_spans, user_mention_inputs,
+    AttachmentInfo, AudioNote, EditPreserved, FileCard, FileKind, GroupMentionKind, ImageKind,
+    ImageRef, MentionInfo, PROFILE_LINK_PREFIX, QuoteInfo, ReactionInfo, ReactionSummary,
+    adaptive_cards, attachments, audio_notes, can_delete, can_edit, card_texts, copy_text,
+    edit_preserved, files, images, linked_message_spans, linked_message_spans_with, mentions,
+    mentions_whole_chat, message_quote, message_spans, preview_language, quote_html, quotes,
+    reaction_summaries, reactions, readable_text, translated_spans, user_mention_inputs,
 };
 pub use table::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
 pub use team_admin::{MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH};
