@@ -8,7 +8,7 @@ superseded-by:
 
 ## Context
 
-`GetUserRealm` answers `Unknown` for a Microsoft account on a custom domain. The cold start then opens the work window (ADR 0031). After that window lands on Teams Free, the app relaunches onto the personal profile, which is empty, so the user signs in a second time.
+`GetUserRealm` answers `Unknown` for a Microsoft account on a custom domain. The cold start then opens the work window (ADR 0031). After that window lands on Teams Free, the app relaunches onto the personal profile, which is empty, so the user signs in a second time. The Teams web client keeps that Microsoft session in the `live.com` and `login.microsoftonline.com` cookies.
 
 Options: start every `Unknown` address on the personal path; copy the whole work profile; ask for the second sign-in; or copy only the live-session cookies into the personal profile.
 
@@ -16,7 +16,7 @@ Options: start every `Unknown` address on the personal path; copy the whole work
 
 - Keep `Unknown` on the work path. A later work sign-in still belongs there.
 - Keep the work and personal browser profiles separate. Do not copy either profile directory.
-- Before the personal relaunch, read the work browser's cookies, keep the `live.com` and `login.microsoftonline.com` session, and write those cookies into the personal profile. Session cookies get an expiry so they survive that restart.
+- Before the personal relaunch, read the work browser's cookies, keep the `live.com` and `login.microsoftonline.com` session, and write those cookies into the personal profile. Session cookies get an expiry so they survive that restart. The cookies stay in the two browser profiles. Rust still does not hold consumer tokens (ADR 0031 decision 6).
 - If the copy fails, the personal start asks for sign-in as before.
 
 ## Consequences
