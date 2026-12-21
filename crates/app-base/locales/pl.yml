@@ -709,7 +709,7 @@ calls:
     noise_suppression: Tłumienie szumów
     music_mode: Tryb muzyki
     mic_level: Poziom mikrofonu
-    push_to_talk: Wyciszenie wyłączone - puść Ctrl+Spacja, aby wyciszyć
+    push_to_talk: Wyciszenie wyłączone - puść %{keys}, aby wyciszyć
     hand_raised: Ręka podniesiona
     hand_position: "Ręka %{position}"
     reconnecting: Ponowne łączenie...
@@ -864,6 +864,7 @@ calls:
     someone: "Ktoś"
     is_sharing: "%{name} udostępnia"
     is_sharing_whiteboard: "%{name} udostępnia tablicę"
+    is_sharing_document: "%{name} udostępnia dokument"
     ringing: "Dzwonienie"
     calling: "Dzwonienie..."
     left: "Opuszczono"
@@ -1200,6 +1201,7 @@ agents:
     command: "Polecenie"
     command_empty: "Polecenie jest puste"
     command_hint: "Prompt trafia na stdin, chyba że polecenie zawiera {prompt}."
+    answer_without_tool_limit: "Przy „Answer this” ten agent może bez pytania używać wszystkich Twoich narzędzi i serwerów MCP. Wiadomość od innej osoby może próbować go do tego skłonić."
     distro_name: "Nazwa dystrybucji"
     extra_args: "Dodatkowe argumenty"
     extra_args_hint: "Dodawane po poleceniu agenta."
@@ -1416,6 +1418,8 @@ shortcuts:
     shift: "Shift"
     up: "Strzałka w górę"
     down: "Strzałka w dół"
+    left: "Strzałka w lewo"
+    right: "Strzałka w prawo"
     enter: "Enter"
     space: "Spacja"
     page_up: "Page Up"
@@ -1471,6 +1475,10 @@ shortcuts:
     open_saved: "Otwórz Zapisane"
     open_the_lobby_list: "Otwórz listę poczekalni"
     open_the_share_menu_or_stop_sharing: "Otwórz menu udostępniania lub zakończ udostępnianie"
+    pan_shared_content_up: "Przesuń udostępnianą zawartość w górę"
+    pan_shared_content_down: "Przesuń udostępnianą zawartość w dół"
+    pan_shared_content_left: "Przesuń udostępnianą zawartość w lewo"
+    pan_shared_content_right: "Przesuń udostępnianą zawartość w prawo"
     paragraph: "Akapit"
     paste_as_plain_text: "Wklej jako zwykły tekst"
     pop_out_selected_chat: "Otwórz wybrany czat w osobnym oknie"
@@ -1541,6 +1549,7 @@ regional:
     "no": Norwegia
     pl: Polska
     se: Szwecja
+    tw: Tajwan
     us: Stany Zjednoczone
 text_viewer:
   too_large: "Ten plik jest zbyt duży do podglądu (ponad %{size})."
@@ -1691,6 +1700,9 @@ conversation:
   no_posts: "Brak wpisów w tym kanale"
 proposal:
   send_and_allow: Wyślij i zezwól na
+  pill_unreact: "usuń %{emoji}"
+  pill_delete: "usuń tę wiadomość"
+  pill_edit: "zmień tekst na"
   duration_minutes: "%{minutes} min"
   duration_hours: "%{hours} godz."
   duration_hours_minutes: "%{hours} godz. %{minutes} min"
@@ -1714,6 +1726,8 @@ proposal:
   request_changes_placeholder: "Co %{agent} ma zmienić?"
   send_feedback: "Wyślij do: %{agent}"
   revision_waiting: "Czekanie, aż %{agent} to przepisze: %{feedback}"
+  revision_unheard: "%{agent} nie jest połączony: %{feedback}"
+  write_myself: "Napisz samodzielnie"
 composer:
   emoji_gifs_stickers: "Emoji, GIF-y i naklejki"
   placeholder: Wpisz wiadomość
@@ -1916,6 +1930,8 @@ composer:
   upload:
     paste_failed: "Nie udało się wkleić: %{name}."
   table_edit:
+    select_row: "Zaznacz wiersz"
+    select_column: "Zaznacz kolumnę"
     insert_row_above: "Wstaw wiersz powyżej"
     insert_row_below: "Wstaw wiersz poniżej"
     insert_column_left: "Wstaw kolumnę z lewej"
@@ -2675,6 +2691,9 @@ agent_api:
   could_not_create: "Nie udało się utworzyć: %{subject}: %{reason}"
   proposes_reply: "%{agent} proponuje odpowiedź"
   proposes_reaction: "%{agent} proponuje reakcję"
+  proposes_edit: "%{agent} proponuje edycję"
+  proposes_delete: "%{agent} proponuje usunięcie wiadomości"
+  proposes_unreact: "%{agent} proponuje usunięcie reakcji"
   headline_in: "%{title} w: %{chat}"
   reaction_to: "%{glyph} na: %{excerpt}"
   not_in_contacts: "%{name} (spoza Twoich kontaktów)"

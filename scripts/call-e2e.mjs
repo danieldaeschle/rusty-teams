@@ -4,6 +4,7 @@
 // and process loopback records what the app plays. Both directions must show speech with pauses.
 // After audio it runs the video, screen share, mute and rejoin scenarios and judges each from both sides' stats.
 // Usage: node scripts/call-e2e.mjs <work dir> [meeting link]
+// The default speaker is muted during the run (AUDIBLE=1 keeps it); start the guest browser with --mute-audio too.
 // On Linux and macOS the app's sign-in Chrome talks over a private pipe and has no port: start the
 // app with TEAMS_DEBUG_PORT=1 for OWN_CDP (anything on the computer can then drive that session).
 import { spawn, execFileSync } from 'node:child_process';
@@ -364,15 +365,17 @@ async function runScenarios(report, tab, workDir) {
   await scenario('guest-stop-share', report, tab, workDir, () => guestClick(tab, ['Stop sharing', 'Stop presenting']),
     (m) => !m.app.screenSharer && m.appShareIn < 20);
   await scenario('app-mute', report, tab, workDir, () => runTeams('--call', 'mute'), (m) => m.app.muted);
-  const muted = await sampleWeb(tab, 6);
-  report.scenarios['app-mute'].guestHeardWhileMuted = judge(muted, WEB_THRESHOLD);
-  if (report.scenarios['app-mute'].guestHeardWhileMuted.p90 >= WEB_THRESHOLD.speech) report.scenarios['app-mute'].pass = false;
+  const muteEntry = report.scenarios['app-mute'];
+  if (muteEntry) {
+    muteEntry.guestHeardWhileMuted = judge(await sampleWeb(tab, 6), WEB_THRESHOLD);
+    if (muteEntry.guestHeardWhileMuted.p90 >= WEB_THRESHOLD.speech) muteEntry.pass = false;
+  }
   await scenario('app-unmute', report, tab, workDir, () => runTeams('--call', 'unmute'), (m) => !m.app.muted);
-  await audioCheck(report, 'app-unmute', tab, true);
+  await audioCheck(report, 'app-unmute', tab, workDir, true);
   await scenario('mic-to-other-device', report, tab, workDir, () => runTeams('--call', 'input microphone array'),
     (m) => m.app.inCall && /Device/.test(m.app.input ?? ''));
   await scenario('mic-back-to-cable', report, tab, workDir, () => runTeams('--call', 'input cable output'), (m) => m.app.inCall);
-  await audioCheck(report, 'mic-back-to-cable', tab, true);
+  await audioCheck(report, 'mic-back-to-cable', tab, workDir, true);
   await scenario('leave-and-rejoin', report, tab, workDir, async () => {
     runTeams('--hang-up');
     await delay(8_000);
@@ -380,14 +383,20 @@ async function runScenarios(report, tab, workDir) {
     await delay(APP_JOIN_WAIT_MS);
     runTeams('--unmute');
   }, (m) => m.app.inCall);
-  await audioCheck(report, 'leave-and-rejoin', tab, true);
+  await audioCheck(report, 'leave-and-rejoin', tab, workDir, true);
 }
 
-async function audioCheck(report, name, tab, expectSpeech) {
+async function audioCheck(report, name, tab, workDir, expectSpeech) {
   const entry = report.scenarios[name];
   if (!entry) return;
   entry.guestHears = judge(await sampleWeb(tab, 8), WEB_THRESHOLD);
-  if (entry.guestHears.pass !== expectSpeech) entry.pass = false;
+  if (entry.guestHears.pass === expectSpeech) return;
+  entry.pass = false;
+  await tab.shot(`${workDir}/${name}-audio.png`).catch(() => {});
+  const before = await tab.evaluate(PEER_STATS).catch(() => ({}));
+  await delay(2_000);
+  const after = await tab.evaluate(PEER_STATS).catch(() => ({}));
+  entry.guestAudio = { peers: after.peers, before: { in: before.audioIn, out: before.audioOut }, after: { in: after.audioIn, out: after.audioOut } };
 }
 
 const report = { started: new Date().toISOString() };
@@ -397,9 +406,14 @@ if (missingProbeFiles.length) {
   process.exit(2);
 }
 const savedCapture = defaultAudio('get', 'capture');
-const restoreCapture = () => defaultAudio('set', 'capture', savedCapture);
+let speakerWasMuted = null;
+const restoreCapture = () => {
+  defaultAudio('set', 'capture', savedCapture);
+  if (speakerWasMuted === '0') defaultAudio('mute', 'render', '0');
+};
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { restoreCapture(); process.exit(130); });
 const browser = await new Browser(OWN_ENDPOINT).connect();
+if (!process.env.AUDIBLE) speakerWasMuted = defaultAudio('mute', 'render', '1');
 const tab = new GuestTab(browser);
 const secondTab = process.env.SECOND_GUEST ? new GuestTab(browser) : null;
 try {

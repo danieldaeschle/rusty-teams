@@ -1157,14 +1157,45 @@ impl CallModel {
                 || app_base::ui_locale::tr("calls.model.someone"),
                 str::to_owned,
             );
+        let key = if share.whiteboard {
+            "calls.model.is_sharing_whiteboard"
+        } else {
+            "calls.model.is_sharing_document"
+        };
         Some(app_base::ui_locale::tr_with(
-            "calls.model.is_sharing_whiteboard",
+            key,
             &[("name", name.as_str())],
         ))
     }
 
+    pub fn content_share_is_whiteboard(&self) -> bool {
+        self.whiteboard
+            .as_ref()
+            .is_some_and(|share| share.whiteboard)
+    }
+
+    pub fn content_share_subject(&self) -> Option<&str> {
+        let share = self.whiteboard.as_ref()?;
+        (!share.whiteboard)
+            .then_some(share.subject.trim())
+            .filter(|subject| !subject.is_empty())
+    }
+
+    pub fn content_share_url(&self) -> Option<&str> {
+        self.whiteboard
+            .as_ref()?
+            .url
+            .as_deref()
+            .filter(|url| is_web_share_url(url))
+    }
+
     pub fn whiteboard_url(&self) -> Option<&str> {
-        self.whiteboard.as_ref()?.url.as_deref()
+        self.whiteboard
+            .as_ref()
+            .filter(|share| share.whiteboard)?
+            .url
+            .as_deref()
+            .filter(|url| is_web_share_url(url))
     }
 
     pub fn health_banner(&self) -> Option<HealthBanner> {
@@ -1374,6 +1405,11 @@ pub fn ended_notice(reason: &EndReason, elapsed: Option<Duration>, peer_name: &s
         }
         EndReason::Remote(_) => ended(),
     }
+}
+
+fn is_web_share_url(raw: &str) -> bool {
+    app_base::open_link::openable_url(raw)
+        .is_some_and(|url| url.starts_with("https://") || url.starts_with("http://"))
 }
 
 #[cfg(test)]
@@ -2623,6 +2659,69 @@ mod tests {
         assert_eq!(model.whiteboard_url(), None);
         model.apply(CallUpdate::Whiteboard(None));
         assert_eq!(model.whiteboard_label(), None);
+    }
+
+    #[test]
+    fn a_document_share_exposes_its_label_subject_and_link_without_impersonating_a_whiteboard() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Roster(vec![entry(
+            "8:orgid:ana",
+            "Ana",
+            false,
+            false,
+        )]));
+        model.apply(CallUpdate::Whiteboard(Some(calling::ContentShare {
+            session_id: "s-ppt".into(),
+            presenter: Some("8:orgid:ana".into()),
+            subject: "Quarterly slides.pptx".into(),
+            url: Some("https://contoso.sharepoint.com/sites/team/slides.pptx".into()),
+            whiteboard: false,
+        })));
+        assert!(model.has_content());
+        assert!(!model.content_share_is_whiteboard());
+        assert_eq!(
+            model.whiteboard_label().as_deref(),
+            Some("Ana is sharing a document")
+        );
+        assert_eq!(model.content_share_subject(), Some("Quarterly slides.pptx"));
+        assert_eq!(
+            model.content_share_url(),
+            Some("https://contoso.sharepoint.com/sites/team/slides.pptx")
+        );
+        assert_eq!(model.whiteboard_url(), None);
+
+        model.apply(CallUpdate::Whiteboard(Some(calling::ContentShare {
+            session_id: "s-bad".into(),
+            presenter: None,
+            subject: "   ".into(),
+            url: Some("javascript:alert(1)".into()),
+            whiteboard: false,
+        })));
+        assert_eq!(
+            model.whiteboard_label().as_deref(),
+            Some("Someone is sharing a document")
+        );
+        assert_eq!(model.content_share_subject(), None);
+        assert_eq!(model.content_share_url(), None);
+
+        for non_web in [
+            "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx",
+            "mailto:someone@example.com",
+            "tel:+491234",
+            "msteams:/l/chat/0/0",
+            "onenote:https://contoso.sharepoint.com/n.one",
+            "file:///etc/passwd",
+        ] {
+            model.apply(CallUpdate::Whiteboard(Some(calling::ContentShare {
+                session_id: "s-wb-unsafe".into(),
+                presenter: None,
+                subject: "Whiteboard".into(),
+                url: Some(non_web.into()),
+                whiteboard: true,
+            })));
+            assert_eq!(model.content_share_url(), None, "{non_web}");
+            assert_eq!(model.whiteboard_url(), None, "{non_web}");
+        }
     }
 
     #[test]

@@ -75,6 +75,14 @@ fn hint(text: String) -> AnyElement {
         .into_any_element()
 }
 
+fn warning(text: String) -> AnyElement {
+    div()
+        .text_size(px(12.))
+        .text_color(theme::amber())
+        .child(text)
+        .into_any_element()
+}
+
 fn raised_button(id: &'static str, label: String) -> Stateful<Div> {
     h_flex()
         .id(id)
@@ -388,6 +396,13 @@ impl AgentsSettings {
                             command_problem,
                         ))
                     })
+                    .into_any_element(),
+                div()
+                    .w_full()
+                    .when(
+                        !chat && agents::answers_without_tool_limit(&profile.command),
+                        |slot| slot.child(warning(tr("agents.settings.answer_without_tool_limit"))),
+                    )
                     .into_any_element(),
                 div()
                     .w_full()

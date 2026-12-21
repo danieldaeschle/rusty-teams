@@ -456,6 +456,9 @@ impl ReactionPicker {
                 match self.app.read(cx).directory.image(&emoji.image_url()) {
                     Some(image) => cell.child(
                         img(bounded(image.path.clone()))
+                            .id(ElementId::Name(
+                                format!("reaction-picker-emoji-{}", emoji.object_id).into(),
+                            ))
                             .size(px(22.))
                             .object_fit(ObjectFit::Contain),
                     ),
