@@ -1483,6 +1483,20 @@ mod tests {
             "https://noam.presence.teams.microsoft.com",
             "user_impersonation"
         )));
+        for gov in [
+            "https://presence.gcc.teams.microsoft.com",
+            "https://presence.gov.teams.microsoft.us",
+            "https://presence.dod.teams.microsoft.us",
+        ] {
+            assert!(
+                !reload_helps(&Scope::new(gov, "user_impersonation")),
+                "{gov}"
+            );
+        }
+        assert!(reload_helps(&Scope::new(
+            "https://presence.teams.microsoft.com.evil.example",
+            "user_impersonation"
+        )));
         assert!(reload_helps(&Scope::graph("User.Read")));
         assert!(reload_helps(&Scope::new(
             "https://api.spaces.skype.com",

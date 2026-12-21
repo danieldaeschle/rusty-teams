@@ -287,6 +287,8 @@ pub async fn pin_presence(session: &Session, presence: PresenceEndpoint) {
     if let Some(known) = ENDPOINTS.lock().await.get_mut(&tenant) {
         known.fields.presence = Some(presence.clone());
         known.endpoints.presence = presence;
+    } else {
+        log::warn!("presence: no endpoints known yet for this tenant, route not pinned");
     }
 }
 
