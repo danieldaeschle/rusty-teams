@@ -89,10 +89,11 @@ impl ServiceEndpoints {
         format!("{}/", self.ams.trim_end_matches('/'))
     }
 
-    /// authsvc on the cloud of this tenant, the host the page calls it on: the origin of the
-    /// middle tier (teams.microsoft.com for gcc, gov.teams.microsoft.us for gcc high)
+    /// authsvc on the cloud of this tenant, the host the page calls it on: the Teams front
+    /// origin (teams.microsoft.com for gcc, gov.teams.microsoft.us for gcc high). The registrar
+    /// has it also when discovery gave no middle tier
     pub fn authz_url(&self) -> String {
-        let origin = Url::parse(&self.middle_tier)
+        let origin = Url::parse(&self.registrar)
             .ok()
             .and_then(|url| url.host_str().map(|host| format!("https://{host}")))
             .unwrap_or_else(|| "https://teams.cloud.microsoft".to_owned());
@@ -720,6 +721,20 @@ mod tests {
         assert_eq!(
             endpoints.urlp,
             "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url"
+        );
+    }
+
+    #[test]
+    fn authz_stays_in_the_government_cloud_without_a_middle_tier() {
+        let gtms = json!({
+            "chatService": "https://amer.ng.msg.teams.microsoft.us",
+            "presenceUPS": "https://gov.teams.microsoft.us/ups/usgov/",
+            "unifiedPresence": "https://presence.teams.microsoft.us/"
+        });
+        let endpoints = from_region_gtms(&gtms).unwrap();
+        assert_eq!(
+            endpoints.authz_url(),
+            "https://gov.teams.microsoft.us/api/authsvc/v1.0/authz"
         );
     }
 
