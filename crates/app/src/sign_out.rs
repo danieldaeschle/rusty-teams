@@ -180,9 +180,16 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
     let data_dir = marker.parent()?;
     let attempt = attempts(&std::fs::read_to_string(&marker).unwrap_or_default()) + 1;
     app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
-    let failed = remove_account(account, data_dir);
+    let mut failed = remove_account(account, data_dir);
+    if let Some(path) = app_base::account_context::AccountContext::path(account)
+        && path.exists()
+    {
+        failed.push(format!("{}: still present", path.display()));
+    }
     if failed.is_empty() {
         let _ = std::fs::remove_file(&marker);
+        // Same prompt as a first start: leftover Work profiles must not adopt Work silently.
+        app_base::account_context::clear_and_skip_profile_detection(account);
         app_base::diagnostics::record("sign-out: account removed from this device");
         return None;
     }
@@ -220,6 +227,11 @@ fn remove_account(account: &Account, data_dir: &Path) -> Vec<String> {
     remove_calendar_credentials(&account_paths(data_dir));
     // Listed after the caches were read: opening one may have left its journal files.
     let mut targets = account_paths(data_dir);
+    if let Some(path) = app_base::account_context::AccountContext::path(account)
+        && !targets.iter().any(|target| target == &path)
+    {
+        targets.push(path);
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     targets.extend(browser_profiles(account));
     #[cfg(windows)]

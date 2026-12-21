@@ -548,9 +548,22 @@ impl BrowserHost {
             None
         };
         let typed_email = self.0.typed_email.clone();
+        let saved_personal_account = personal
+            .then(|| {
+                AccountContext::path(&self.0.account)
+                    .map(|path| AccountContext::load(&path))
+                    .and_then(|context| personal_login_hint_account(&context))
+            })
+            .flatten();
         browser.set_login_hint({
             let store = store.clone();
-            move || login_hint(&|key: &str| store.meta(key), &typed_email)
+            move || {
+                login_hint(
+                    &|key: &str| store.meta(key),
+                    &typed_email,
+                    saved_personal_account.as_deref(),
+                )
+            }
         });
         let meta = move |key: &str| {
             store
@@ -732,18 +745,61 @@ impl crate::browser_control::BrowserControl for BrowserHost {
 fn login_hint<E>(
     meta: &impl Fn(&str) -> Result<Option<String>, E>,
     typed_email: &TypedEmail,
+    saved_account: Option<&str>,
 ) -> Option<String> {
     let known = |key: &str| meta(key).map(|value| value.filter(|value| !value.is_empty()));
     if let Ok(Some(upn)) = known(META_UPN) {
         return Some(upn);
     }
-    let email = known(META_EMAIL).ok()?;
-    if email.is_some() {
-        return email;
+    match known(META_EMAIL) {
+        Ok(Some(email)) => return Some(email),
+        Ok(None) => {}
+        Err(_) => return saved_login_hint(saved_account),
     }
     match known(META_USER_ID) {
-        Ok(None) => typed_email.get(),
-        _ => None,
+        Ok(None) => typed_email
+            .get()
+            .or_else(|| saved_login_hint(saved_account)),
+        Ok(Some(_)) | Err(_) => saved_login_hint(saved_account),
+    }
+}
+
+/// Personal path: the handoff name, else the cold-start mail. Work passes `None`.
+fn personal_login_hint_account(context: &AccountContext) -> Option<String> {
+    context
+        .personal_account
+        .as_deref()
+        .and_then(|account| saved_login_hint(Some(account)))
+        .or_else(|| context.typed_email().map(str::to_owned))
+}
+
+fn saved_login_hint(account: Option<&str>) -> Option<String> {
+    let account = account?.trim();
+    account.contains('@').then(|| account.to_owned())
+}
+
+/// How [`LinuxTransport::check`] treats a personal-account look after the browser answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PersonalCheckWait {
+    Ready,
+    Wait,
+    LoginRequired,
+}
+
+fn personal_check_wait(
+    check: session::PersonalAccountCheck,
+    unverified_for: Option<Duration>,
+) -> PersonalCheckWait {
+    match check {
+        session::PersonalAccountCheck::Match => PersonalCheckWait::Ready,
+        session::PersonalAccountCheck::Mismatch => PersonalCheckWait::LoginRequired,
+        session::PersonalAccountCheck::Unverified => {
+            if unverified_for.is_some_and(|elapsed| elapsed >= STARTUP_WAIT) {
+                PersonalCheckWait::LoginRequired
+            } else {
+                PersonalCheckWait::Wait
+            }
+        }
     }
 }
 
@@ -1088,9 +1144,7 @@ impl LinuxTransport {
             session::PersonalAccountCheck::Mismatch => app_base::diagnostics::record(
                 "browser_sign_in: the Teams Free profile is signed in to a different Microsoft account",
             ),
-            session::PersonalAccountCheck::Unverified => app_base::diagnostics::record(
-                "browser_sign_in: the Teams Free profile could not verify the expected Microsoft account",
-            ),
+            session::PersonalAccountCheck::Unverified => {}
         }
         check
     }
@@ -1132,27 +1186,46 @@ impl session::Transport for LinuxTransport {
             let mut init_done = self.init_done.clone();
             let _ = tokio::time::timeout(STARTUP_WAIT, init_done.wait_for(|done| *done)).await;
             let mut down_since: Option<tokio::time::Instant> = None;
+            let mut unverified_since: Option<tokio::time::Instant> = None;
+            let mut logged_unverified = false;
             loop {
                 self.refuse_another_browser().await?;
                 let busy = self.browser.is_busy();
                 let visible_login = self.browser.is_visible_managed();
                 if !busy && !visible_login && self.inner.check().await.is_ok() {
-                    match self.personal_account_check().await {
-                        session::PersonalAccountCheck::Match => return Ok(()),
-                        session::PersonalAccountCheck::Mismatch => {
+                    let check = self.personal_account_check().await;
+                    let unverified_for = unverified_since.map(|started| started.elapsed());
+                    match personal_check_wait(check, unverified_for) {
+                        PersonalCheckWait::Ready => return Ok(()),
+                        PersonalCheckWait::LoginRequired
+                            if check == session::PersonalAccountCheck::Mismatch =>
+                        {
                             return Err(session::Error::LoginRequired(
                                 "the Teams Free profile is signed in to a different Microsoft account"
                                     .into(),
                             ));
                         }
-                        session::PersonalAccountCheck::Unverified => {
+                        PersonalCheckWait::LoginRequired => {
                             return Err(session::Error::LoginRequired(
                                 "the Teams Free profile could not verify the expected Microsoft account"
                                     .into(),
                             ));
                         }
+                        PersonalCheckWait::Wait => {
+                            if !logged_unverified {
+                                app_base::diagnostics::record(
+                                    "browser_sign_in: the Teams Free profile could not verify the expected Microsoft account",
+                                );
+                                logged_unverified = true;
+                            }
+                            unverified_since.get_or_insert_with(tokio::time::Instant::now);
+                            tokio::time::sleep(CHECK_WAIT).await;
+                            continue;
+                        }
                     }
                 }
+                unverified_since = None;
+                logged_unverified = false;
                 if visible_login && (busy || self.browser.is_running().await) {
                     down_since = None;
                     tokio::select! {
@@ -1265,7 +1338,7 @@ mod tests {
             let found = cache.iter().find(|(name, _)| *name == key);
             Ok::<_, ()>(found.map(|(_, value)| (*value).to_owned()))
         };
-        login_hint(&meta, typed_email)
+        login_hint(&meta, typed_email, None)
     }
 
     fn typed_context() -> AccountContext {
@@ -1324,6 +1397,65 @@ mod tests {
     }
 
     #[test]
+    fn a_personal_start_names_the_handoff_account_when_the_cache_is_empty() {
+        let typed_email = TypedEmail::new(None, TeamsContext::Personal, false);
+        let meta = |_: &str| Ok::<Option<String>, ()>(None);
+        assert_eq!(login_hint(&meta, &typed_email, None), None);
+        assert_eq!(
+            login_hint(&meta, &typed_email, Some("ada@example.test")).as_deref(),
+            Some("ada@example.test")
+        );
+        assert_eq!(
+            personal_login_hint_account(&AccountContext {
+                context: TeamsContext::Personal,
+                account_key: String::new(),
+                personal_account: Some("ada@example.test".to_owned()),
+            })
+            .as_deref(),
+            Some("ada@example.test")
+        );
+        assert_eq!(
+            personal_login_hint_account(&AccountContext {
+                context: TeamsContext::Personal,
+                account_key: "grace@example.test".to_owned(),
+                personal_account: None,
+            })
+            .as_deref(),
+            Some("grace@example.test")
+        );
+        assert_eq!(
+            personal_login_hint_account(&AccountContext {
+                context: TeamsContext::Personal,
+                account_key: "not-a-mail".to_owned(),
+                personal_account: None,
+            }),
+            None
+        );
+    }
+
+    #[test]
+    fn unverified_waits_until_startup_wait_and_mismatch_stops_at_once() {
+        use session::PersonalAccountCheck::{Match, Mismatch, Unverified};
+        assert_eq!(personal_check_wait(Match, None), PersonalCheckWait::Ready);
+        assert_eq!(
+            personal_check_wait(Mismatch, None),
+            PersonalCheckWait::LoginRequired
+        );
+        assert_eq!(
+            personal_check_wait(Unverified, None),
+            PersonalCheckWait::Wait
+        );
+        assert_eq!(
+            personal_check_wait(Unverified, Some(STARTUP_WAIT - Duration::from_millis(1))),
+            PersonalCheckWait::Wait
+        );
+        assert_eq!(
+            personal_check_wait(Unverified, Some(STARTUP_WAIT)),
+            PersonalCheckWait::LoginRequired
+        );
+    }
+
+    #[test]
     fn a_cache_that_cannot_be_read_names_nobody() {
         let folder = tempfile::tempdir().unwrap();
         let context_path = folder.path().join("account-context.json");
@@ -1331,12 +1463,12 @@ mod tests {
         let typed_email = TypedEmail::new(Some(context_path), TeamsContext::Work, false);
 
         let unreadable = |_: &str| Err::<Option<String>, ()>(());
-        assert_eq!(login_hint(&unreadable, &typed_email), None);
+        assert_eq!(login_hint(&unreadable, &typed_email, None), None);
         let only_the_email_reads = |key: &str| match key {
             META_EMAIL => Ok::<Option<String>, ()>(None),
             _ => Err(()),
         };
-        assert_eq!(login_hint(&only_the_email_reads, &typed_email), None);
+        assert_eq!(login_hint(&only_the_email_reads, &typed_email, None), None);
         assert_eq!(typed_email.get().as_deref(), Some("ada@contoso.example"));
     }
 

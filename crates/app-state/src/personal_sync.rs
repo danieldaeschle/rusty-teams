@@ -26,6 +26,9 @@ use crate::backend::{BackendEvent, ConnectionState, EventSender};
 
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
+/// Same budget as the Linux/macOS browser start: a page that is not ready yet is not a logout.
+const PERSONAL_UNVERIFIED_WAIT: Duration = Duration::from_secs(20);
+const UNVERIFIED_POLL: Duration = Duration::from_millis(250);
 const CONVERSATIONS_PAGE_SIZE: usize = 200;
 const MAX_CONVERSATION_PAGES: usize = 10;
 const OWNER_ROLE: &str = "admin";
@@ -186,31 +189,50 @@ pub async fn supervise_personal(
         ..Default::default()
     };
     loop {
+        let mut unverified_since: Option<Instant> = None;
+        let mut logged_unverified = false;
         let session = loop {
             match Session::with_transport(transport.clone(), SessionConfig::for_personal()).await {
                 Ok(session) => {
-                    match check_personal_session(&session, expected_personal_account.as_deref())
-                        .await
-                    {
-                        PersonalAccountCheck::Match => break session,
-                        check => {
+                    let check =
+                        check_personal_session(&session, expected_personal_account.as_deref())
+                            .await;
+                    let unverified_for = unverified_since.map(|started| started.elapsed());
+                    match connect_personal_check(check, unverified_for) {
+                        ConnectPersonalCheck::Ready => break session,
+                        ConnectPersonalCheck::Wait => {
+                            if !logged_unverified {
+                                crate::diagnostics::record(
+                                    "personal sync: the Teams Free profile could not verify the expected Microsoft account",
+                                );
+                                logged_unverified = true;
+                            }
+                            unverified_since.get_or_insert_with(Instant::now);
+                            let _ =
+                                events.send(BackendEvent::Connection(ConnectionState::Connecting));
+                            tokio::time::sleep(UNVERIFIED_POLL).await;
+                        }
+                        ConnectPersonalCheck::LoginRequired => {
                             let message = match check {
                                 PersonalAccountCheck::Mismatch => {
                                     "the Teams Free profile is signed in to a different Microsoft account"
                                 }
-                                PersonalAccountCheck::Unverified => {
+                                PersonalAccountCheck::Unverified | PersonalAccountCheck::Match => {
                                     "the Teams Free profile could not verify the expected Microsoft account"
                                 }
-                                PersonalAccountCheck::Match => unreachable!(),
                             };
                             crate::diagnostics::record(format!("personal sync: {message}"));
                             let _ = events
                                 .send(BackendEvent::Connection(ConnectionState::LoginRequired));
+                            unverified_since = None;
+                            logged_unverified = false;
                             tokio::time::sleep(CONNECT_RETRY).await;
                         }
                     }
                 }
                 Err(error) => {
+                    unverified_since = None;
+                    logged_unverified = false;
                     let _ = events.send(BackendEvent::Connection(
                         crate::backend::classify_session_error(&error),
                     ));
@@ -223,20 +245,28 @@ pub async fn supervise_personal(
         let lanes = lanes(&session);
         let connected_at = Instant::now();
         let mut first_pass = true;
+        let mut logged_sync_unverified = false;
         loop {
-            match check_personal_session(&session, expected_personal_account.as_deref()).await {
-                PersonalAccountCheck::Match => {}
-                check => {
-                    let message = match check {
-                        PersonalAccountCheck::Mismatch => {
-                            "the Teams Free profile is signed in to a different Microsoft account"
-                        }
-                        PersonalAccountCheck::Unverified => {
-                            "the Teams Free profile could not verify the expected Microsoft account"
-                        }
-                        PersonalAccountCheck::Match => unreachable!(),
-                    };
-                    crate::diagnostics::record(format!("personal sync: {message}"));
+            match sync_personal_check(
+                check_personal_session(&session, expected_personal_account.as_deref()).await,
+            ) {
+                SyncPersonalCheck::Continue => {
+                    logged_sync_unverified = false;
+                }
+                SyncPersonalCheck::Skip => {
+                    if !logged_sync_unverified {
+                        crate::diagnostics::record(
+                            "personal sync: the Teams Free profile could not verify the expected Microsoft account",
+                        );
+                        logged_sync_unverified = true;
+                    }
+                    tokio::time::sleep(SYNC_INTERVAL).await;
+                    continue;
+                }
+                SyncPersonalCheck::LoginRequired => {
+                    crate::diagnostics::record(
+                        "personal sync: the Teams Free profile is signed in to a different Microsoft account",
+                    );
                     let _ = events.send(BackendEvent::Connection(ConnectionState::LoginRequired));
                     tokio::time::sleep(CONNECT_RETRY).await;
                     break;
@@ -262,6 +292,45 @@ pub async fn supervise_personal(
             }
             tokio::time::sleep(SYNC_INTERVAL).await;
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConnectPersonalCheck {
+    Ready,
+    Wait,
+    LoginRequired,
+}
+
+fn connect_personal_check(
+    check: PersonalAccountCheck,
+    unverified_for: Option<Duration>,
+) -> ConnectPersonalCheck {
+    match check {
+        PersonalAccountCheck::Match => ConnectPersonalCheck::Ready,
+        PersonalAccountCheck::Mismatch => ConnectPersonalCheck::LoginRequired,
+        PersonalAccountCheck::Unverified => {
+            if unverified_for.is_some_and(|elapsed| elapsed >= PERSONAL_UNVERIFIED_WAIT) {
+                ConnectPersonalCheck::LoginRequired
+            } else {
+                ConnectPersonalCheck::Wait
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyncPersonalCheck {
+    Continue,
+    Skip,
+    LoginRequired,
+}
+
+fn sync_personal_check(check: PersonalAccountCheck) -> SyncPersonalCheck {
+    match check {
+        PersonalAccountCheck::Match => SyncPersonalCheck::Continue,
+        PersonalAccountCheck::Mismatch => SyncPersonalCheck::LoginRequired,
+        PersonalAccountCheck::Unverified => SyncPersonalCheck::Skip,
     }
 }
 
@@ -1917,5 +1986,51 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].id, "48:notes");
         assert_eq!(merged[1].id, "19:uni01_example@thread.v2");
+    }
+
+    #[test]
+    fn connect_waits_on_unverified_and_stops_on_mismatch() {
+        assert_eq!(
+            connect_personal_check(PersonalAccountCheck::Match, None),
+            ConnectPersonalCheck::Ready
+        );
+        assert_eq!(
+            connect_personal_check(PersonalAccountCheck::Mismatch, None),
+            ConnectPersonalCheck::LoginRequired
+        );
+        assert_eq!(
+            connect_personal_check(PersonalAccountCheck::Unverified, None),
+            ConnectPersonalCheck::Wait
+        );
+        assert_eq!(
+            connect_personal_check(
+                PersonalAccountCheck::Unverified,
+                Some(PERSONAL_UNVERIFIED_WAIT - Duration::from_millis(1))
+            ),
+            ConnectPersonalCheck::Wait
+        );
+        assert_eq!(
+            connect_personal_check(
+                PersonalAccountCheck::Unverified,
+                Some(PERSONAL_UNVERIFIED_WAIT)
+            ),
+            ConnectPersonalCheck::LoginRequired
+        );
+    }
+
+    #[test]
+    fn a_running_sync_skips_unverified_without_asking_to_sign_in() {
+        assert_eq!(
+            sync_personal_check(PersonalAccountCheck::Match),
+            SyncPersonalCheck::Continue
+        );
+        assert_eq!(
+            sync_personal_check(PersonalAccountCheck::Unverified),
+            SyncPersonalCheck::Skip
+        );
+        assert_eq!(
+            sync_personal_check(PersonalAccountCheck::Mismatch),
+            SyncPersonalCheck::LoginRequired
+        );
     }
 }
