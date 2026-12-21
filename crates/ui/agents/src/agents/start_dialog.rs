@@ -151,20 +151,22 @@ impl StartDialog {
             return;
         }
         let environment = self.environment.clone();
-        let known_session_ids = runs_handle(cx)
-            .map(|runs| runs.read(cx).session_ids())
+        let (known_session_ids, session_folders) = runs_handle(cx)
+            .map(|runs| {
+                let runs = runs.read(cx);
+                (runs.session_ids(), runs.settings().session_folders.clone())
+            })
             .unwrap_or_default();
         let demo = crate::agent_api::is_demo(cx);
         cx.spawn(async move |this, cx| {
             let loaded = cx
                 .background_executor()
-                .spawn(async move { load_sessions(&environment, demo) })
+                .spawn(async move { load_sessions(&environment, demo, &session_folders) })
                 .await;
             this.update(cx, |this, cx| {
                 this.external_sessions = merged_options(
                     &loaded.desktop,
-                    &loaded.running,
-                    &loaded.sessions_dir,
+                    &loaded.registries,
                     &known_session_ids,
                     Utc::now(),
                 );
