@@ -77,6 +77,9 @@ pub struct Revision {
     pub original_text: String,
     #[serde(default)]
     pub mentions: Vec<ProposalMention>,
+    /// The names of its files. The files stay with its other attachments.
+    #[serde(default)]
+    pub files: Vec<String>,
     pub feedback: String,
     pub agent: Option<String>,
     pub session_id: Option<String>,
@@ -129,6 +132,17 @@ impl Proposal {
         }
         let names: Vec<&str> = self.files.iter().map(|file| file.name.as_str()).collect();
         names.join(", ")
+    }
+}
+
+impl Revision {
+    /// As `Proposal::summary`.
+    pub fn summary(&self) -> String {
+        if self.original_text.is_empty() {
+            self.files.join(", ")
+        } else {
+            self.original_text.clone()
+        }
     }
 }
 
@@ -964,16 +978,15 @@ impl AgentHub {
         {
             return Ok(false);
         }
-        state.pending.remove(conversation_id);
+        let current = state.pending.remove(conversation_id);
         state.uploading.remove(conversation_id);
-        push_event(
+        // `queue_agent_proposal` stored the sent state with the outbox row.
+        self.announce(
             &mut state,
-            EventKind::ProposalResolved {
-                proposal_id: proposal.id.clone(),
-                conversation_id: conversation_id.clone(),
-                outcome: Outcome::Sent,
-                feedback: None,
-            },
+            current.as_ref().unwrap_or(proposal),
+            Outcome::Sent,
+            None,
+            false,
         );
         let _ = self.ui.send(UiEvent::ProposalRemoved {
             conversation_id: conversation_id.clone(),
@@ -1026,8 +1039,13 @@ impl AgentHub {
         let revision = Revision {
             proposal_id: proposal.id.clone(),
             conversation_id: conversation_id.clone(),
-            original_text: proposal.summary(),
+            original_text: proposal.text.clone(),
             mentions: proposal.mentions.clone(),
+            files: proposal
+                .files
+                .iter()
+                .map(|file| file.name.clone())
+                .collect(),
             feedback: feedback.to_owned(),
             agent: proposal.agent.clone(),
             session_id: proposal.session_id.clone(),
@@ -1746,6 +1764,18 @@ impl AgentHub {
         {
             eprintln!("mcp: could not store proposal state: {error}");
         }
+        self.announce(state, proposal, outcome, feedback, suppress_outcome);
+    }
+
+    /// Tells the agent what became of the draft, without storing its state.
+    fn announce(
+        &self,
+        state: &mut HubState,
+        proposal: &Proposal,
+        outcome: Outcome,
+        feedback: Option<String>,
+        suppress_outcome: bool,
+    ) {
         push_event(
             state,
             EventKind::ProposalResolved {
@@ -1970,10 +2000,13 @@ fn stored_file(attachment: AttachmentImage) -> ProposalFile {
     }
 }
 
-fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
-    let mut files = Vec::new();
+/// The pictures and the files among the stored attachments of a draft.
+pub fn stored_attachments(
+    attachments: Vec<AttachmentImage>,
+) -> (Vec<ProposalImage>, Vec<ProposalFile>) {
     let mut images = Vec::new();
-    for attachment in record.images {
+    let mut files = Vec::new();
+    for attachment in attachments {
         if attachment.format == FILE_FORMAT {
             files.push(stored_file(attachment));
         } else {
@@ -1984,6 +2017,11 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
             });
         }
     }
+    (images, files)
+}
+
+fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
+    let (images, files) = stored_attachments(record.images);
     Proposal {
         id: record.id,
         conversation_id: record.conversation_id,
@@ -2853,6 +2891,40 @@ mod tests {
     }
 
     #[test]
+    fn the_writer_hears_that_its_uploaded_files_were_sent() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let report = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".into(),
+                files: vec![ProposalFile {
+                    name: "notes.md".into(),
+                    path: None,
+                    bytes: Arc::new(b"# Notes".to_vec()),
+                }],
+                writer: Some("connection:a".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(hub.begin_upload(&report));
+        let record = store::OutboxRecord {
+            id: "outgoing".into(),
+            conversation_id: "c1".into(),
+            target: store::OutboxTarget::Flat,
+            thread_root_id: None,
+            payload: "{}".into(),
+            images: Vec::new(),
+            state: store::OutboxState::Sending,
+            last_error: None,
+            created_at: now_millis(),
+        };
+        assert!(hub.queue_uploaded(&report, &record).unwrap());
+        let outcomes = hub.take_outcomes(&["connection:a".to_owned()]);
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].proposal_id, report.id);
+        assert_eq!(outcomes[0].outcome, "sent");
+    }
+
+    #[test]
     fn a_held_message_shows_as_outdated_when_the_user_answers() {
         let policy = AgentPolicy {
             review: false,
@@ -2942,7 +3014,11 @@ mod tests {
             })
             .unwrap();
         let revision = hub.request_revision(&proposal.id, "shorter").unwrap();
-        assert_eq!(revision.original_text, "notes.md, report.pdf");
+        assert_eq!(revision.summary(), "notes.md, report.pdf");
+        assert_eq!(
+            revision.original_text, "",
+            "writing it yourself starts without text"
+        );
     }
 
     #[test]

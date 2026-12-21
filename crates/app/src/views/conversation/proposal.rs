@@ -152,7 +152,7 @@ impl ConversationView {
         Some(
             proposal_card::revision_bar(
                 agent,
-                &revision.original_text,
+                &revision.summary(),
                 &revision.feedback,
                 take_over,
                 dismiss,
@@ -173,7 +173,7 @@ impl ConversationView {
             .iter()
             .map(|mention| MentionInput::user(&mention.user_id, &mention.name))
             .collect();
-        let Ok(images) = self
+        let Ok(stored) = self
             .app
             .read(cx)
             .store
@@ -181,14 +181,15 @@ impl ConversationView {
         else {
             return;
         };
+        let (images, files) = mcp::stored_attachments(stored);
         let pictures = images
             .into_iter()
-            .map(|image| (image.name, image.bytes))
+            .map(|image| (image.name, image.bytes.to_vec()))
             .collect();
         if self.load_draft(
             &revision.original_text,
             &mentions,
-            (pictures, &[]),
+            (pictures, &files),
             (
                 revision.reply_to_message_id.as_deref(),
                 revision.subject.as_deref(),

@@ -15,7 +15,7 @@ pub use hub::{
     AgentHub, CaptionLine, Event, EventKind, FreeWriting, FreeWritingAsk, MeetingOutcome,
     MeetingProposal, MessageAction, NewProposal, NewReactionProposal, Outcome, Proposal,
     ProposalFile, ProposalImage, ProposalMention, ReactionOutcome, ReactionProposal, Revision,
-    UiEvent, Wakeup,
+    UiEvent, Wakeup, stored_attachments,
 };
 pub use outcomes::{LISTEN_WINDOW, UnseenOutcome};
 pub use policy::{Access, AgentPolicy, ConversationKind, DEFAULT_PORT};
