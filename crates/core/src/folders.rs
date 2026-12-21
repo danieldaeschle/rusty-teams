@@ -588,34 +588,46 @@ fn from_record(record: FolderRecord) -> ChatFolder {
 }
 
 pub fn stored_section_settings(store: &Store) -> ChatSectionSettings {
-    let read = |key: &str| {
-        store
-            .meta(key)
-            .ok()
-            .flatten()
-            .and_then(|value| value.parse().ok())
-    };
+    let [
+        muted,
+        meeting,
+        message_previews,
+        adaptive_rail,
+        combined_view,
+    ] = store
+        .org_meta_snapshot([
+            META_MUTED_SECTION,
+            META_MEETING_SECTION,
+            META_MESSAGE_PREVIEWS,
+            META_ADAPTIVE_RAIL,
+            META_COMBINED_VIEW,
+        ])
+        .unwrap_or_default()
+        .map(|value| value.and_then(|value| value.parse().ok()));
     ChatSectionSettings {
-        muted: read(META_MUTED_SECTION),
-        meeting: read(META_MEETING_SECTION),
-        message_previews: read(META_MESSAGE_PREVIEWS),
-        adaptive_rail: read(META_ADAPTIVE_RAIL),
-        combined_view: read(META_COMBINED_VIEW),
+        muted,
+        meeting,
+        message_previews,
+        adaptive_rail,
+        combined_view,
     }
 }
 
 pub fn store_section_settings(store: &Store, settings: &ChatSectionSettings) -> Result<()> {
-    for (key, value) in [
+    let values = [
         (META_MUTED_SECTION, settings.muted),
         (META_MEETING_SECTION, settings.meeting),
         (META_ADAPTIVE_RAIL, settings.adaptive_rail),
         (META_COMBINED_VIEW, settings.combined_view),
         (META_MESSAGE_PREVIEWS, settings.message_previews),
-    ] {
-        let text = value.map(|enabled| enabled.to_string()).unwrap_or_default();
-        store.set_meta(key, &text)?;
-    }
-    Ok(())
+    ]
+    .map(|(key, value)| {
+        (
+            key,
+            value.map(|enabled| enabled.to_string()).unwrap_or_default(),
+        )
+    });
+    Ok(store.set_org_meta_batch(&values)?)
 }
 
 impl<R: Remote> SyncEngine<R> {

@@ -101,6 +101,10 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.appearance.color_scheme"),
         ],
         SettingsSection::Chats => vec![
+            tr("settings.chats.viewing_chats_channels"),
+            tr("settings.chats.combined"),
+            tr("settings.chats.separate"),
+            tr("settings.chats.customize_view"),
             tr("settings.chats.density"),
             tr("settings.chats.channel_posts"),
             tr("settings.chats.read_receipts"),

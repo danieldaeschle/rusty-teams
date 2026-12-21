@@ -311,7 +311,7 @@ settings:
     viewing_chats_channels: "チャットとチャネルの表示"
     viewing_chats_channels_detail: "チャット、チーム、チャネルをサイドバーに表示する方法を選択します。"
     combined: "結合"
-    separate: "分離"
+    separate: "個別"
     channel_newest_first: "新しいアクティビティ順"
     channel_oldest_first: "古い順"
     channel_posts: "チャネルの投稿"

@@ -819,6 +819,7 @@ impl SidebarView {
         let section_ids = self.section_ids.borrow().clone();
         let read_only = self.state.read(cx).mode.read_only;
         let supports_channels = self.state.read(cx).mode.capabilities().teams_and_channels;
+        let view = cx.entity().downgrade();
         Button::new("chat-list-more")
             .icon(IconName::Ellipsis)
             .ghost()
@@ -835,12 +836,18 @@ impl SidebarView {
                     .section_settings
                     .enabled(ChatSection::MessagePreviews);
                 let section_ids = section_ids.clone();
+                let view = view.clone();
                 menu.item(
                     PopupMenuItem::new(tr("sidebar.mark_all_read"))
                         .icon(menu_icon(IconName::CheckCheck))
                         .disabled(read_only)
                         .on_click(move |_, _, cx| {
-                            read_state.update(cx, |state, cx| state.mark_all_chats_read(cx));
+                            read_state.update(cx, |state, cx| {
+                                state.mark_all_chats_read(cx);
+                                if state.combined_chat_view() {
+                                    state.mark_all_channels_read(cx);
+                                }
+                            });
                         }),
                 )
                 .item(
@@ -848,8 +855,21 @@ impl SidebarView {
                         .icon(menu_icon(IconName::ChevronsDownUp))
                         .on_click(move |_, _, cx| {
                             let ids = section_ids.clone();
-                            collapse_state
-                                .update(cx, |state, cx| state.collapse_sections(&ids, cx));
+                            let team_ids = collapse_state.update(cx, |state, cx| {
+                                state.collapse_sections(&ids, cx);
+                                state.combined_chat_view().then(|| {
+                                    state
+                                        .sidebar
+                                        .teams
+                                        .iter()
+                                        .map(|entry| entry.team.id.clone())
+                                        .collect()
+                                })
+                            });
+                            if let Some(team_ids) = team_ids {
+                                view.update(cx, |this, cx| this.collapse_all_teams(team_ids, cx))
+                                    .ok();
+                            }
                         }),
                 )
                 .item(
