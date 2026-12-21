@@ -335,6 +335,9 @@ fn sync_personal_check(check: PersonalAccountCheck) -> SyncPersonalCheck {
 }
 
 async fn check_personal_session(session: &Session, expected: Option<&str>) -> PersonalAccountCheck {
+    if session.is_revoked() {
+        return PersonalAccountCheck::Mismatch;
+    }
     let Some(expected) = expected else {
         return PersonalAccountCheck::Match;
     };

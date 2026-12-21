@@ -27,7 +27,7 @@ pub use page_script::token_acquirer_script;
 pub use personal_account::{
     OS_SSO_TOOK_PERSONAL_ACCOUNT, PERSONAL_SIGN_IN_EXPRESSION, PersonalAccountCheck,
     PersonalSignIn, check_personal_account, is_consumer_token_refused, is_personal_terms_page,
-    parse_personal_sign_in, personal_accounts_match,
+    parse_personal_sign_in, personal_accounts_match, ready_personal_account,
 };
 pub use request::{
     ApiResponse, AugloopExchange, AugloopStage, BodyToken, Method, Request, SignalrExchange,

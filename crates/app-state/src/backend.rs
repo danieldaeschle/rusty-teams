@@ -33,6 +33,8 @@ const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60);
 /// How long the work path waits to read the signed-in personal account before declining an
 /// automatic handoff that could otherwise open a different profile.
 const PERSONAL_ACCOUNT_WAIT: Duration = Duration::from_secs(10);
+/// How often that wait looks again while the Teams Free tab or its account metadata is still loading.
+const PERSONAL_ACCOUNT_POLL: Duration = Duration::from_millis(250);
 /// How often the chat list and the folders are read again while live updates are off or failing,
 /// and how soon a failed read is tried again.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
@@ -263,27 +265,32 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
     std::future::pending::<()>().await;
 }
 
-/// Switches only when the signed-in personal account can be named; an unnamed destination
-/// could be another account in an existing Teams Free profile, so leave the stop banner up.
+/// Switches only when the signed-in personal account is ready and can be named; an unnamed
+/// destination could be another account in an existing Teams Free profile, so leave the stop banner up.
 async fn follow_personal_account(refusal: &RefusalOnce, events: &EventSender) -> bool {
-    let account = tokio::time::timeout(PERSONAL_ACCOUNT_WAIT, refusal.transport.personal_account())
-        .await
-        .ok()
-        .flatten();
-    match account {
-        Some(account) => {
-            let _ = events.send(BackendEvent::SwitchToPersonal {
-                account: Some(account),
-            });
-            true
+    let deadline = Instant::now() + PERSONAL_ACCOUNT_WAIT;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
         }
-        None => {
-            app_base::diagnostics::record(
-                "connection: personal account refusal without an account name; staying on sign-in",
-            );
-            false
+        match tokio::time::timeout(remaining, refusal.transport.personal_account()).await {
+            Ok(Some(account)) if !account.trim().is_empty() => {
+                let _ = events.send(BackendEvent::SwitchToPersonal {
+                    account: Some(account),
+                });
+                return true;
+            }
+            Ok(_) if Instant::now() < deadline => {
+                tokio::time::sleep(PERSONAL_ACCOUNT_POLL).await;
+            }
+            Ok(_) | Err(_) => break,
         }
     }
+    app_base::diagnostics::record(
+        "connection: personal account refusal without a ready account name; staying on sign-in",
+    );
+    false
 }
 
 /// One decision per session: the sync and realtime loops and the call engine can refuse at the
@@ -2039,7 +2046,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_refusal_without_an_account_does_not_start_personal_sync() {
         let (events, mut receiver) = mpsc::unbounded_channel();
         let refusal = RefusalOnce {
@@ -2053,6 +2060,65 @@ mod tests {
         let refusal = RefusalOnce {
             account: Account::default(),
             transport: Arc::new(AccountTransport(Some("ada@example.test"))),
+            handled: Arc::default(),
+        };
+        assert!(follow_personal_account(&refusal, &events).await);
+        match receiver.try_recv() {
+            Ok(BackendEvent::SwitchToPersonal { account }) => {
+                assert_eq!(account.as_deref(), Some("ada@example.test"));
+            }
+            _ => panic!("expected a named personal switch"),
+        }
+    }
+
+    struct LateAccountTransport {
+        remaining_empty: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Transport for LateAccountTransport {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+
+        fn personal_account(&self) -> session::BoxFuture<'_, Option<String>> {
+            Box::pin(async move {
+                if self
+                    .remaining_empty
+                    .fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
+                    > 0
+                {
+                    None
+                } else {
+                    Some("ada@example.test".to_owned())
+                }
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_account_name_still_starts_the_personal_handoff() {
+        let (events, mut receiver) = mpsc::unbounded_channel();
+        let refusal = RefusalOnce {
+            account: Account::default(),
+            transport: Arc::new(LateAccountTransport {
+                remaining_empty: std::sync::atomic::AtomicUsize::new(2),
+            }),
             handled: Arc::default(),
         };
         assert!(follow_personal_account(&refusal, &events).await);

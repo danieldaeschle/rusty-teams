@@ -8,9 +8,9 @@ use serde_json::Value;
 /// account name come back.
 pub const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
   const now = Date.now();
-  let ready = false;
   let activeHome = null;
   const accounts = [];
+  const tokens = [];
   const add = (value, homeAccountId) => {
     if (typeof value !== 'string') return;
     const trimmed = value.trim();
@@ -42,12 +42,31 @@ pub const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
     if (typeof entry.secret !== 'string' || !entry.secret) continue;
     if (Number(entry.expiresOn) * 1000 <= now) continue;
     if (/auth\.fl\.teams\.microsoft\.com/i.test(entry.target || '')) {
-      if (!activeHome || entry.homeAccountId === activeHome) ready = true;
+      tokens.push(entry.homeAccountId || null);
     }
   }
-  const active = activeHome && accounts.find((entry) => entry.home === activeHome);
-  if (activeHome && !active) return {ready: false, account: null};
-  return {ready, account: active ? active.name : (accounts.length ? accounts[0].name : null)};
+  // Bind the name and the ready token to the same account. A token seen before the
+  // active-account record must not mark another identity ready.
+  if (activeHome) {
+    const active = accounts.find((entry) => entry.home === activeHome);
+    if (!active) return {ready: false, account: null};
+    return {ready: tokens.some((home) => home === activeHome), account: active.name};
+  }
+  const homes = [];
+  for (const account of accounts) {
+    if (account.home && !homes.includes(account.home)) homes.push(account.home);
+  }
+  for (const home of tokens) {
+    if (home && !homes.includes(home)) homes.push(home);
+  }
+  if (homes.length > 1) return {ready: false, account: null};
+  const home = homes.length === 1 ? homes[0] : null;
+  const named = home
+    ? accounts.find((entry) => entry.home === home)
+    : (accounts.length === 1 ? accounts[0] : null);
+  if (accounts.length > 1 && !named) return {ready: false, account: null};
+  const ready = tokens.some((tokenHome) => !home || !tokenHome || tokenHome === home);
+  return {ready, account: named ? named.name : null};
 })()"#;
 
 /// What the Teams Free page reports about its session.
@@ -55,6 +74,20 @@ pub const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
 pub struct PersonalSignIn {
     pub ready: bool,
     pub account: Option<String>,
+}
+
+/// The account name only when the page is ready for that same account. A name without a
+/// matching fresh token stays unnamed so the handoff keeps waiting instead of switching early.
+pub fn ready_personal_account(sign_in: &PersonalSignIn) -> Option<String> {
+    if !sign_in.ready {
+        return None;
+    }
+    sign_in
+        .account
+        .as_deref()
+        .map(str::trim)
+        .filter(|account| !account.is_empty())
+        .map(str::to_owned)
 }
 
 /// How the destination Teams Free profile compares with the account saved at the handoff.
@@ -251,5 +284,108 @@ mod tests {
         assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("username"));
         assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("active-account-filters"));
         assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("homeAccountId"));
+    }
+
+    #[test]
+    fn the_page_report_binds_ready_to_the_active_account() {
+        let report = |entries: &str| {
+            let script = format!(
+                "const store = new Map({entries});
+                 global.localStorage = {{
+                   get length() {{ return store.size; }},
+                   key(i) {{ return [...store.keys()][i]; }},
+                   getItem(k) {{ return store.get(k) ?? null; }}
+                 }};
+                 Promise.resolve({PERSONAL_SIGN_IN_EXPRESSION}).then((value) => {{
+                   process.stdout.write(JSON.stringify(value));
+                 }});"
+            );
+            let output = std::process::Command::new("node")
+                .args(["-e", &script])
+                .output()
+                .expect("node runs the Teams Free page probe");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            parse_personal_sign_in(&serde_json::from_slice(&output.stdout).unwrap())
+        };
+        let fresh = (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600)
+            .to_string();
+        let token = |home: &str| {
+            format!(
+                r#"{{"credentialType":"AccessToken","tokenType":"Bearer","secret":"t","expiresOn":"{fresh}","target":"https://auth.fl.teams.microsoft.com","homeAccountId":"{home}"}}"#
+            )
+        };
+        let account =
+            |name: &str, home: &str| format!(r#"{{"username":"{name}","homeAccountId":"{home}"}}"#);
+
+        // Token A is stored before the active-account record for B, and B has no fresh token.
+        let mixed = report(&format!(
+            r#"[
+              ["token-a", {}],
+              ["account-a", {}],
+              ["account-b", {}],
+              ["msal.active-account-filters", "{{\"homeAccountId\":\"home-b\"}}"]
+            ]"#,
+            serde_json::to_string(&token("home-a")).unwrap(),
+            serde_json::to_string(&account("ada@example.test", "home-a")).unwrap(),
+            serde_json::to_string(&account("bea@example.test", "home-b")).unwrap(),
+        ));
+        assert_eq!(
+            mixed,
+            PersonalSignIn {
+                ready: false,
+                account: Some("bea@example.test".into())
+            }
+        );
+        assert_eq!(
+            check_personal_account(Some("bea@example.test"), &mixed),
+            PersonalAccountCheck::Unverified
+        );
+        assert_eq!(ready_personal_account(&mixed), None);
+
+        let matched = report(&format!(
+            r#"[
+              ["token-b", {}],
+              ["account-b", {}],
+              ["msal.active-account-filters", "{{\"homeAccountId\":\"home-b\"}}"]
+            ]"#,
+            serde_json::to_string(&token("home-b")).unwrap(),
+            serde_json::to_string(&account("bea@example.test", "home-b")).unwrap(),
+        ));
+        assert_eq!(
+            check_personal_account(Some("bea@example.test"), &matched),
+            PersonalAccountCheck::Match
+        );
+        assert_eq!(
+            ready_personal_account(&matched).as_deref(),
+            Some("bea@example.test")
+        );
+
+        let ambiguous = report(&format!(
+            r#"[
+              ["token-a", {}],
+              ["account-a", {}],
+              ["token-b", {}],
+              ["account-b", {}]
+            ]"#,
+            serde_json::to_string(&token("home-a")).unwrap(),
+            serde_json::to_string(&account("ada@example.test", "home-a")).unwrap(),
+            serde_json::to_string(&token("home-b")).unwrap(),
+            serde_json::to_string(&account("bea@example.test", "home-b")).unwrap(),
+        ));
+        assert_eq!(
+            ambiguous,
+            PersonalSignIn {
+                ready: false,
+                account: None
+            }
+        );
     }
 }

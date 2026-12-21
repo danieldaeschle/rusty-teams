@@ -7,6 +7,8 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::personal_account::personal_accounts_match;
+
 /// How long a copied session cookie stays after the handoff. The personal profile renews the
 /// Microsoft session on its own; this only has to outlive the browser restart.
 const SESSION_LIFETIME_SECS: u64 = 14 * 24 * 60 * 60;
@@ -23,6 +25,21 @@ const CARRIED_FIELDS: [&str; 10] = [
     "sourceScheme",
     "sourcePort",
 ];
+
+/// True when the work Teams Free page still names the account saved at the handoff.
+/// Cookies are copied only then, so a later profile check is not the first identity gate.
+pub fn carry_session_for_account(expected: Option<&str>, observed: Option<&str>) -> bool {
+    let expected = expected
+        .map(str::trim)
+        .filter(|account| !account.is_empty());
+    let observed = observed
+        .map(str::trim)
+        .filter(|account| !account.is_empty());
+    match (expected, observed) {
+        (Some(expected), Some(observed)) => personal_accounts_match(expected, observed),
+        _ => false,
+    }
+}
 
 /// `Storage.setCookies` parameters for the Teams Free session in `get_cookies`.
 /// `None` when the work browser holds no personal-session cookie.
@@ -131,5 +148,19 @@ mod tests {
              "path": "/", "expires": -1}
         ]});
         assert!(personal_session_cookies(&jar, NOW).is_none());
+    }
+
+    #[test]
+    fn cookies_move_only_for_the_named_handoff_account() {
+        assert!(carry_session_for_account(
+            Some("Ada@Example.Test"),
+            Some("ada@example.test")
+        ));
+        assert!(!carry_session_for_account(
+            Some("ada@example.test"),
+            Some("other@example.test")
+        ));
+        assert!(!carry_session_for_account(Some("ada@example.test"), None));
+        assert!(!carry_session_for_account(None, Some("ada@example.test")));
     }
 }

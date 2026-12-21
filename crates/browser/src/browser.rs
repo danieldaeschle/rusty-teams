@@ -15,7 +15,9 @@ use crate::http;
 use crate::launch::{LaunchRequest, Launcher, Owner, SystemLauncher};
 use crate::pipe::PipeConnection;
 use crate::targets::{self, APPS, App, LoginState, Mode, Tab};
-use session::{PERSONAL_SIGN_IN_EXPRESSION, PersonalSignIn, parse_personal_sign_in};
+use session::{
+    PERSONAL_SIGN_IN_EXPRESSION, PersonalSignIn, parse_personal_sign_in, ready_personal_account,
+};
 
 const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(10);
 const CDP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -827,9 +829,9 @@ impl Browser {
         self.personal_sign_in(tab).await.ready
     }
 
-    /// The account name the personal tab's page cache reports, when any.
+    /// The account name the personal tab names, when that same account is ready.
     pub async fn personal_account(&self) -> Option<String> {
-        self.personal_sign_in_report().await.account
+        ready_personal_account(&self.personal_sign_in_report().await)
     }
 
     /// Ready flag and account name from the unparked Teams Free tab, if any.

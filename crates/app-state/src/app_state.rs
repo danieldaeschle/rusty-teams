@@ -180,6 +180,8 @@ pub struct AppState {
     personal_image_cache: Option<Arc<store::ImageFileCache>>,
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
+    /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
+    personal_realtime_generation: u64,
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
     pub sidebar: Sidebar,
@@ -487,6 +489,7 @@ impl AppState {
             personal_session: None,
             personal_image_cache: None,
             personal_realtime_started: false,
+            personal_realtime_generation: 0,
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
             sidebar,
             selection: None,
@@ -1514,8 +1517,13 @@ impl AppState {
 
     /// Personal Teams Free has no Graph engine, so Trouter presence writes straight to the
     /// directory with the same value mapping the work path uses.
-    fn apply_personal_presence(&mut self, updates: Vec<PresenceUpdate>, cx: &mut Context<Self>) {
-        if self.personal_session.is_none() {
+    fn apply_personal_presence(
+        &mut self,
+        updates: Vec<PresenceUpdate>,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if self.personal_session.is_none() || self.personal_realtime_generation != generation {
             return;
         }
         let received = updates.len();
@@ -1548,6 +1556,7 @@ impl AppState {
         if self.personal_realtime_started {
             return;
         }
+        let generation = self.personal_realtime_generation;
         cx.spawn(async move |this, cx| {
             // The Trouter client is built with Tokio timers and sockets, so it has to start on
             // the network runtime. The GPUI executor only waits for the result.
@@ -1558,7 +1567,22 @@ impl AppState {
                 Ok(Ok(realtime)) => {
                     // Only a successful start disables retries; a transient failure must not
                     // leave personal presence disabled for the whole process.
-                    let _ = this.update(cx, |state, _| state.personal_realtime_started = true);
+                    let current = this.update(cx, |state, _| {
+                        if state.personal_realtime_generation != generation
+                            || state.personal_session.is_none()
+                        {
+                            return false;
+                        }
+                        state.personal_realtime_started = true;
+                        true
+                    });
+                    if !matches!(current, Ok(true)) {
+                        let _ = app_base::runtime::spawn(async move {
+                            realtime.stop().await;
+                        })
+                        .await;
+                        return;
+                    }
                     realtime
                 }
                 Ok(Err(error)) => {
@@ -1571,10 +1595,19 @@ impl AppState {
                 }
             };
             while let Some(event) = realtime.recv().await {
+                let live = this
+                    .update(cx, |state, _| {
+                        state.personal_realtime_generation == generation
+                            && state.personal_session.is_some()
+                    })
+                    .unwrap_or(false);
+                if !live {
+                    break;
+                }
                 match event {
                     RealtimeEvent::Presence(updates) => {
                         let _ = this.update(cx, |state, cx| {
-                            state.apply_personal_presence(updates, cx);
+                            state.apply_personal_presence(updates, generation, cx);
                         });
                     }
                     RealtimeEvent::Status(status) if status.kind != StatusKind::Connected => {
@@ -1586,6 +1619,10 @@ impl AppState {
                     _ => {}
                 }
             }
+            let _ = app_base::runtime::spawn(async move {
+                realtime.stop().await;
+            })
+            .await;
         })
         .detach();
     }
@@ -1617,7 +1654,17 @@ impl AppState {
             // page-fetch session the personal chats use.
             self.directory.mark_presence_requested(&wanted, now);
             let ids = wanted.clone();
+            let generation = self.personal_realtime_generation;
             cx.spawn(async move |this, cx| {
+                if session.is_revoked() {
+                    let _ = this.update(cx, |state, cx| {
+                        if state.directory.settle_presence(&ids) {
+                            cx.emit(AppEvent::Directory);
+                            cx.notify();
+                        }
+                    });
+                    return;
+                }
                 let transport = chatsvc::personal::PersonalCookieTransport::new(&session);
                 let lookups = ids.clone();
                 let found = app_base::runtime::spawn(async move {
@@ -1643,7 +1690,7 @@ impl AppState {
                     }
                 };
                 let _ = this.update(cx, |state, cx| {
-                    state.apply_personal_presence(updates, cx);
+                    state.apply_personal_presence(updates, generation, cx);
                     if state.directory.settle_presence(&ids) {
                         cx.emit(AppEvent::Directory);
                         cx.notify();
@@ -1651,6 +1698,9 @@ impl AppState {
                 });
             })
             .detach();
+        } else if self.directory.settle_presence(&wanted) {
+            cx.emit(AppEvent::Directory);
+            cx.notify();
         }
     }
 
@@ -1787,6 +1837,9 @@ impl AppState {
                 .unwrap_or_else(|error| error.into_inner())
                 .insert(conversation_id.clone(), horizon.clone());
             drop(crate::runtime::spawn(async move {
+                if session.is_revoked() {
+                    return;
+                }
                 match chatsvc::personal::read_horizon::set_read_horizon(
                     &session,
                     &conversation_id,
@@ -1820,7 +1873,7 @@ impl AppState {
 
     /// Retry receipts that failed while the personal session was unavailable.
     fn resend_pending_receipts(&self, session: &session::Session) {
-        if self.mode.read_only {
+        if self.mode.read_only || session.is_revoked() {
             return;
         }
         let pending: Vec<(String, String)> = self
@@ -1834,6 +1887,9 @@ impl AppState {
             let session = session.clone();
             let pending = self.pending_receipts.clone();
             drop(crate::runtime::spawn(async move {
+                if session.is_revoked() {
+                    return;
+                }
                 match chatsvc::personal::read_horizon::set_read_horizon(
                     &session,
                     &conversation_id,
@@ -2100,8 +2156,14 @@ impl AppState {
             BackendEvent::Connection(connection) => {
                 if matches!(connection, ConnectionState::LoginRequired) {
                     // A stored Teams Free session would keep sending through a tab that no
-                    // longer matches the expected account.
-                    self.personal_session = None;
+                    // longer matches the expected account. Clones in the outbox and the
+                    // realtime receiver share this revoke.
+                    if let Some(session) = self.personal_session.take() {
+                        session.revoke();
+                    }
+                    self.personal_realtime_started = false;
+                    self.personal_realtime_generation =
+                        self.personal_realtime_generation.wrapping_add(1);
                 }
                 // A later "sign in again" from another scope must not hide the personal-account stop.
                 if matches!(

@@ -6,6 +6,7 @@ use std::time::Duration;
 use session::{
     App, BoxFuture, Diagnosis, Error, OpenedTab, PERSONAL_SIGN_IN_EXPRESSION, Result, TabChannel,
     TabCommand, TabEvent, Transport, is_login_url, is_personal_terms_page, parse_personal_sign_in,
+    ready_personal_account,
 };
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -250,7 +251,7 @@ impl Transport for WebViewTransport {
             }
             let (control, _) = self.open(app, false).await.ok()??;
             let value = control.evaluate(PERSONAL_SIGN_IN_EXPRESSION).await.ok()?;
-            parse_personal_sign_in(&value).account
+            ready_personal_account(&parse_personal_sign_in(&value))
         })
     }
 }

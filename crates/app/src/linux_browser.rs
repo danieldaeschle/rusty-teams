@@ -749,34 +749,112 @@ impl crate::browser_control::BrowserControl for BrowserHost {
     fn carry_personal_session(&self) -> session::BoxFuture<'_, ()> {
         let host = self.clone();
         Box::pin(async move {
+            let live = Arc::new(CarryLive::default());
             let outcome =
-                tokio::time::timeout(CARRY_TIMEOUT, host.carry_personal_session_now()).await;
+                tokio::time::timeout(CARRY_TIMEOUT, host.carry_personal_session_now(live.clone()))
+                    .await;
             if outcome.is_err() {
                 app_base::diagnostics::record(
                     "browser_sign_in: personal session handoff timed out",
                 );
-                if let Some(config) =
-                    account_browser_config(&host.0.account, TeamsContext::Personal)
-                {
-                    let personal = browser::Browser::with_apps(config, &browser::PERSONAL_APPS);
-                    let _ = personal.stop().await;
+                if live.stop_personal().await {
+                    live.discard_if_written();
                 }
             }
         })
     }
 }
 
+/// Personal browser started for one cookie copy, so a timeout can stop that same instance
+/// instead of deleting the profile under a dropped writer.
+#[derive(Default)]
+struct CarryLive {
+    personal: Mutex<Option<browser::Browser>>,
+    profile: Mutex<Option<String>>,
+    wrote: AtomicBool,
+    written_ok: AtomicBool,
+    carried: AtomicBool,
+}
+
+impl CarryLive {
+    /// Stops the personal browser this copy started. The handle stays until the stop finishes, so a
+    /// timeout during stop can try again instead of treating a missing handle as already stopped.
+    async fn stop_personal(&self) -> bool {
+        let personal = self
+            .personal
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let Some(personal) = personal else {
+            return true;
+        };
+        let stopped = if personal.stop().await.is_ok() {
+            true
+        } else {
+            match personal.stop_or_kill().await {
+                Ok(()) => true,
+                Err(error) => {
+                    app_base::diagnostics::record(format!(
+                        "browser_sign_in: personal profile still running after a failed session handoff: {error}"
+                    ));
+                    false
+                }
+            }
+        };
+        if stopped {
+            self.personal
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .take();
+        }
+        stopped
+    }
+
+    fn discard_if_written(&self) {
+        if !self.wrote.load(Ordering::SeqCst)
+            || self.written_ok.load(Ordering::SeqCst)
+            || self.carried.load(Ordering::SeqCst)
+        {
+            return;
+        }
+        if let Some(profile) = self
+            .profile
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+        {
+            discard_personal_profile(&profile);
+        }
+    }
+}
+
 impl BrowserHost {
     /// Copies the Teams Free cookies from the work browser into the personal profile, so the
     /// relaunch does not ask for the same Microsoft sign-in again. The profiles themselves stay
-    /// separate. A failure leaves the personal profile empty and the next start asks to sign in.
-    async fn carry_personal_session_now(&self) {
+    /// separate. Cookies this copy wrote are dropped on a failed write; a profile this copy never
+    /// wrote stays in place and the next start asks to sign in.
+    async fn carry_personal_session_now(&self, live: Arc<CarryLive>) {
         if self.0.context == TeamsContext::Personal {
             return;
         }
         let Some(work) = self.browser() else {
             return;
         };
+        let expected = AccountContext::path(&self.0.account)
+            .map(|path| AccountContext::load(&path).personal_account)
+            .unwrap_or_default();
+        let report = work.personal_sign_in_report().await;
+        if !report.ready
+            || !session::personal_handoff::carry_session_for_account(
+                expected.as_deref(),
+                report.account.as_deref(),
+            )
+        {
+            app_base::diagnostics::record(
+                "browser_sign_in: Teams Free cookies stay put until the work profile names the handoff account",
+            );
+            return;
+        }
         let cookies = match work.cookies().await {
             Ok(cookies) => cookies,
             Err(error) => {
@@ -800,23 +878,61 @@ impl BrowserHost {
         let Some(config) = account_browser_config(&self.0.account, TeamsContext::Personal) else {
             return;
         };
+        let profile = config.profile.clone();
         let personal = browser::Browser::with_apps(config, &browser::PERSONAL_APPS);
+        *live
+            .profile
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(profile.clone());
+        *live
+            .personal
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(personal.clone());
         if let Err(error) = personal.ensure_running().await {
             app_base::diagnostics::record(format!(
                 "browser_sign_in: personal profile not started for the session handoff: {error}"
             ));
+            live.stop_personal().await;
             return;
         }
+        // Mark the write before `set_cookies`: a timeout in that call can still leave cookies.
+        live.wrote.store(true, Ordering::SeqCst);
         let written = personal.set_cookies(params).await;
-        let stopped = personal.stop().await;
-        match (written, stopped) {
-            (Ok(()), Ok(())) => app_base::diagnostics::record(format!(
-                "browser_sign_in: carried {count} Teams Free cookies into the personal profile"
-            )),
-            (Err(error), _) | (_, Err(error)) => app_base::diagnostics::record(format!(
-                "browser_sign_in: personal session handoff failed: {error}"
-            )),
+        if written.is_ok() {
+            live.written_ok.store(true, Ordering::SeqCst);
         }
+        let stopped = live.stop_personal().await;
+        match (written, stopped) {
+            (Ok(()), true) => {
+                live.carried.store(true, Ordering::SeqCst);
+                app_base::diagnostics::record(format!(
+                    "browser_sign_in: carried {count} Teams Free cookies into the personal profile"
+                ));
+            }
+            (Err(error), true) => {
+                app_base::diagnostics::record(format!(
+                    "browser_sign_in: personal session handoff failed: {error}"
+                ));
+                live.discard_if_written();
+            }
+            (_, false) => {
+                app_base::diagnostics::record(
+                    "browser_sign_in: personal session handoff left the profile in place because the browser did not stop",
+                );
+            }
+        }
+    }
+}
+
+/// Drops a personal profile that received a partial or unverified cookie copy, so the next
+/// start asks to sign in instead of reusing a half-written Microsoft session.
+fn discard_personal_profile(profile: &str) {
+    if let Err(error) = std::fs::remove_dir_all(profile)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        app_base::diagnostics::record(format!(
+            "browser_sign_in: personal profile not cleared after a failed session handoff: {error}"
+        ));
     }
 }
 

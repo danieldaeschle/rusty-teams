@@ -971,10 +971,10 @@ impl ConversationView {
             self.keep_sent_previews(key, message_id);
             crate::views::jumbo_emoji::hand_over_sent(key, message_id, cx);
         }
-        let failure = match result {
+        let failure = match &result {
             Ok(Ok(_)) => None,
-            Ok(Err(error)) => Some(short_error(&error)),
-            Err(error) => Some(short_error(&error)),
+            Ok(Err(error)) => Some(short_error(error)),
+            Err(error) => Some(short_error(error)),
         };
         let store = self.app.read(cx).store.clone();
         match failure {
@@ -983,6 +983,7 @@ impl ConversationView {
                 self.pending.retain(|row| row.key != key);
                 self.pending_outgoing.remove(key);
             }
+            Some(_) if send_left_queued(&result) => {}
             Some(error) => {
                 store.mark_outbox_failed(key, &error).ok();
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
@@ -1039,6 +1040,17 @@ fn right_click_drops_quote(quoted: Option<&str>, editing: bool, clicked: &str) -
 
 type SendResult = Result<teams_core::Result<Delivered>, tokio::sync::oneshot::error::RecvError>;
 
+/// A withdrawn personal session fails the page fetch with LoginRequired. Leave the row Sending so
+/// the next verified session resends it instead of parking it as Failed.
+fn send_left_queued(result: &SendResult) -> bool {
+    matches!(
+        result,
+        Ok(Err(teams_core::Error::Graph(graph::Error::Session(
+            session::Error::LoginRequired(_)
+        ))))
+    )
+}
+
 /// Hands the result to the conversation, or settles the outbox row itself when the conversation is
 /// gone: on Linux closing into the tray drops the window, and a reply still on its way would
 /// otherwise leave the row sending, shown again as unsent next to the delivered message.
@@ -1072,6 +1084,7 @@ fn settle_outbox_row(
     app.update(cx, |state, cx| {
         match result {
             Ok(Ok(_)) => state.store.delete_outbox(id).ok(),
+            result if send_left_queued(&result) => None,
             Ok(Err(error)) => state
                 .store
                 .mark_outbox_failed(id, &short_error(&error))
@@ -1230,16 +1243,27 @@ mod tests {
         };
         store.put_outbox(&row("sent")).unwrap();
         store.put_outbox(&row("refused")).unwrap();
+        store.put_outbox(&row("withdrawn")).unwrap();
         let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
         let delivered = Ok(Ok(Delivered::Complete { message_id: None }));
         settle_outbox_row(&app, "sent", "19:chat".to_owned(), delivered, cx);
         let refused = Ok(Err(teams_core::Error::Unsupported("refused")));
         settle_outbox_row(&app, "refused", "19:chat".to_owned(), refused, cx);
+        let withdrawn = Ok(Err(teams_core::Error::Graph(graph::Error::Session(
+            session::Error::LoginRequired(
+                "the personal session no longer matches the expected account".into(),
+            ),
+        ))));
+        settle_outbox_row(&app, "withdrawn", "19:chat".to_owned(), withdrawn, cx);
         let left = store.outbox_for_conversation("19:chat").unwrap();
-        assert_eq!(left.len(), 1);
-        assert_eq!(
-            (left[0].id.as_str(), left[0].state),
-            ("refused", OutboxState::Failed)
+        assert_eq!(left.len(), 2);
+        assert!(
+            left.iter()
+                .any(|row| { row.id == "refused" && row.state == OutboxState::Failed })
+        );
+        assert!(
+            left.iter()
+                .any(|row| { row.id == "withdrawn" && row.state == OutboxState::Sending })
         );
     }
 

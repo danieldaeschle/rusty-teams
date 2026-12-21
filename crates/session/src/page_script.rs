@@ -28,6 +28,7 @@ pub fn token_acquirer_script() -> String {
 impl Session {
     /// Reads the Teams Free page's ready token and account name. Bearers stay in the page.
     pub async fn personal_sign_in(&self) -> Result<PersonalSignIn> {
+        self.ensure_live()?;
         let body = format!("return await {PERSONAL_SIGN_IN_EXPRESSION};");
         let value = self
             .run_page_script(App::Personal, &body, &json!({}))
@@ -138,6 +139,7 @@ impl Session {
         args: &Value,
         extra: Duration,
     ) -> Result<Value> {
+        self.ensure_live()?;
         let script = format!("(async () => {{\nconst args = {args};\n{body}\n}})");
         let expression = format!("({script})()");
         // Same cold-start race as `run_with_token`: the app tab can still hold a document

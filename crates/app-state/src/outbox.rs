@@ -507,11 +507,17 @@ async fn personal_resend(
     let mut failure = String::new();
     let mut uploaded = Vec::new();
     for attempt_number in 0..=RETRY_BACKOFF.len() {
+        if session.is_revoked() {
+            return Err(String::new());
+        }
         if let Some(delay) = attempt_number
             .checked_sub(1)
             .map(|index| RETRY_BACKOFF[index])
         {
             tokio::time::sleep(delay).await;
+        }
+        if session.is_revoked() {
+            return Err(String::new());
         }
         match personal_attempt(
             session,
@@ -539,6 +545,9 @@ async fn personal_resend_record(
     record: OutboxRecord,
     display_name: &str,
 ) {
+    if session.is_revoked() {
+        return;
+    }
     let outcome = match outgoing_of(&record) {
         Some(outgoing) => {
             personal_resend(session, messages, store, &record, &outgoing, display_name).await
@@ -547,6 +556,8 @@ async fn personal_resend_record(
     };
     match outcome {
         Ok(()) => store.delete_outbox(&record.id).ok(),
+        // A withdrawn session must not fail a queued message; the next verified session resends it.
+        Err(_) if session.is_revoked() => None,
         Err(error) => store.mark_outbox_failed(&record.id, &error).ok(),
     };
 }
