@@ -60,20 +60,27 @@ impl SharePopOutView {
     }
 }
 
+/// Runs `change` on the app state when action `A` fires.
+fn app_listener<A: Action>(
+    app: &Entity<AppState>,
+    change: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    let app = app.clone();
+    move |_, _, cx| app.update(cx, |state, cx| change(state, cx))
+}
+
 fn zoom_listener<A: Action>(
     app: &Entity<AppState>,
     step: ZoomStep,
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
-    let app = app.clone();
-    move |_, _, cx| app.update(cx, |state, cx| state.zoom_share(step, cx))
+    app_listener(app, move |state, cx| state.zoom_share(step, cx))
 }
 
 fn pan_listener<A: Action>(
     app: &Entity<AppState>,
     step: PanStep,
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
-    let app = app.clone();
-    move |_, _, cx| app.update(cx, |state, cx| state.pan_share(step, cx))
+    app_listener(app, move |state, cx| state.pan_share(step, cx))
 }
 
 /// The zoom and pan shortcuts for shared content.

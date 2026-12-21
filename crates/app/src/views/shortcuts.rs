@@ -427,6 +427,15 @@ mod tests {
         (shortcut.action)().name().to_owned()
     }
 
+    fn action_for(label: &str) -> String {
+        action_name(
+            SHORTCUTS
+                .iter()
+                .find(|shortcut| shortcut.label == label)
+                .unwrap(),
+        )
+    }
+
     #[test]
     fn push_to_talk_lasts_while_its_modifier_is_held() {
         let option = Modifiers {
@@ -526,21 +535,11 @@ mod tests {
         let typing = ["AppShell", "Composer", "Input"];
         assert_eq!(
             bound_action(cx, "ctrl-k", &typing),
-            Some(action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == "Insert link")
-                    .unwrap()
-            ))
+            Some(action_for("Insert link"))
         );
         assert_eq!(
             bound_action(cx, "ctrl-k", &["AppShell"]),
-            Some(action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == "Search and switch chats")
-                    .unwrap()
-            ))
+            Some(action_for("Search and switch chats"))
         );
     }
 
@@ -549,14 +548,6 @@ mod tests {
     #[gpui_kit::test]
     fn share_zoom_keys_resolve_as_linux_sends_them(cx: &mut TestAppContext) {
         registered(cx);
-        let action_of = |label: &str| {
-            action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == label)
-                    .unwrap(),
-            )
-        };
         for (keys, label) in [
             ("alt-+", "Zoom in on shared content"),
             ("alt-_", "Zoom out on shared content"),
@@ -564,7 +555,7 @@ mod tests {
         ] {
             assert_eq!(
                 bound_action(cx, keys, &["AppShell"]),
-                Some(action_of(label)),
+                Some(action_for(label)),
                 "{keys}"
             );
         }
@@ -594,14 +585,6 @@ mod tests {
     #[gpui_kit::test]
     fn teams_message_presence_and_call_keys_resolve(cx: &mut TestAppContext) {
         registered(cx);
-        let action_of = |label: &str| {
-            action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == label)
-                    .unwrap(),
-            )
-        };
         let typing = ["AppShell", "Composer", "Input"];
         for (keys, label) in [
             ("ctrl-r", "Go to compose box"),
@@ -622,7 +605,7 @@ mod tests {
         ] {
             assert_eq!(
                 bound_action(cx, keys, &typing),
-                Some(action_of(label)),
+                Some(action_for(label)),
                 "{keys}"
             );
         }
@@ -669,23 +652,15 @@ mod tests {
     #[gpui_kit::test]
     fn ctrl_tab_switches_chats_also_while_typing(cx: &mut TestAppContext) {
         registered(cx);
-        let action_of = |label: &str| {
-            action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == label)
-                    .unwrap(),
-            )
-        };
         for contexts in [&["AppShell"][..], &["AppShell", "Composer", "Input"][..]] {
             assert_eq!(
                 bound_action(cx, "ctrl-tab", contexts),
-                Some(action_of("Next chat or channel")),
+                Some(action_for("Next chat or channel")),
                 "{contexts:?}"
             );
             assert_eq!(
                 bound_action(cx, "ctrl-shift-tab", contexts),
-                Some(action_of("Previous chat or channel")),
+                Some(action_for("Previous chat or channel")),
                 "{contexts:?}"
             );
         }
@@ -694,14 +669,6 @@ mod tests {
     #[gpui_kit::test]
     fn zoom_keys_match_teams_and_leave_the_composer_subscript_alone(cx: &mut TestAppContext) {
         registered(cx);
-        let action_of = |label: &str| {
-            action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == label)
-                    .unwrap(),
-            )
-        };
         for (keys, label) in [
             ("ctrl-=", "Zoom in"),
             ("ctrl-+", "Zoom in"),
@@ -712,18 +679,18 @@ mod tests {
         ] {
             assert_eq!(
                 bound_action(cx, keys, &["AppShell"]),
-                Some(action_of(label)),
+                Some(action_for(label)),
                 "{keys}"
             );
         }
         let typing = ["AppShell", "Composer", "Input"];
         assert_eq!(
             bound_action(cx, "ctrl-=", &typing),
-            Some(action_of("Subscript"))
+            Some(action_for("Subscript"))
         );
         assert_eq!(
             bound_action(cx, "ctrl--", &typing),
-            Some(action_of("Zoom out"))
+            Some(action_for("Zoom out"))
         );
         assert_eq!(display_keys("ctrl-="), "Ctrl+Plus");
     }
@@ -732,14 +699,6 @@ mod tests {
     fn composer_format_and_table_keys_match_teams(cx: &mut TestAppContext) {
         registered(cx);
         let typing = ["AppShell", "Composer", "Input"];
-        let action_of = |label: &str| {
-            action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == label)
-                    .unwrap(),
-            )
-        };
         for (keys, label) in [
             ("ctrl-shift-x", "Expand compose box"),
             ("ctrl-enter", "Send (expanded compose box)"),
@@ -755,7 +714,7 @@ mod tests {
         ] {
             assert_eq!(
                 bound_action(cx, keys, &typing),
-                Some(action_of(label)),
+                Some(action_for(label)),
                 "{keys}"
             );
         }
