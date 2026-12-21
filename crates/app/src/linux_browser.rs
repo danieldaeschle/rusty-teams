@@ -1,3 +1,5 @@
+//! Managed sign-in browser for Linux and macOS.
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
@@ -26,6 +28,8 @@ const GUEST_RENEW_GAP: Duration = Duration::from_secs(10 * 60);
 // Chromium: MSAL key budget (500 ms) + CDP close (up to 3 s) + profile release (2 s) must fit.
 // Firefox quits about 2 s after `browser.close`; a hung one still gets SIGTERM at about 5.5 s.
 const STOP_TIMEOUT: Duration = Duration::from_secs(6);
+/// Work cookie read, personal browser start, cookie write and stop. A miss falls back to sign-in.
+const CARRY_TIMEOUT: Duration = Duration::from_secs(25);
 const GUEST_SIGN_IN_MAX_TRIES: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -740,6 +744,79 @@ impl crate::browser_control::BrowserControl for BrowserHost {
 
     fn personal_handoff_failed(&self) {
         self.0.personal_follow_retry.store(true, Ordering::SeqCst);
+    }
+
+    fn carry_personal_session(&self) -> session::BoxFuture<'_, ()> {
+        let host = self.clone();
+        Box::pin(async move {
+            let outcome =
+                tokio::time::timeout(CARRY_TIMEOUT, host.carry_personal_session_now()).await;
+            if outcome.is_err() {
+                app_base::diagnostics::record(
+                    "browser_sign_in: personal session handoff timed out",
+                );
+                if let Some(config) =
+                    account_browser_config(&host.0.account, TeamsContext::Personal)
+                {
+                    let personal = browser::Browser::with_apps(config, &browser::PERSONAL_APPS);
+                    let _ = personal.stop().await;
+                }
+            }
+        })
+    }
+}
+
+impl BrowserHost {
+    /// Copies the Teams Free cookies from the work browser into the personal profile, so the
+    /// relaunch does not ask for the same Microsoft sign-in again. The profiles themselves stay
+    /// separate. A failure leaves the personal profile empty and the next start asks to sign in.
+    async fn carry_personal_session_now(&self) {
+        if self.0.context == TeamsContext::Personal {
+            return;
+        }
+        let Some(work) = self.browser() else {
+            return;
+        };
+        let cookies = match work.cookies().await {
+            Ok(cookies) => cookies,
+            Err(error) => {
+                app_base::diagnostics::record(format!(
+                    "browser_sign_in: personal session cookies not read: {error}"
+                ));
+                return;
+            }
+        };
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let Some(params) = session::personal_handoff::personal_session_cookies(&cookies, now_secs)
+        else {
+            app_base::diagnostics::record(
+                "browser_sign_in: work browser had no Teams Free session to carry",
+            );
+            return;
+        };
+        let count = params["cookies"].as_array().map_or(0, Vec::len);
+        let Some(config) = account_browser_config(&self.0.account, TeamsContext::Personal) else {
+            return;
+        };
+        let personal = browser::Browser::with_apps(config, &browser::PERSONAL_APPS);
+        if let Err(error) = personal.ensure_running().await {
+            app_base::diagnostics::record(format!(
+                "browser_sign_in: personal profile not started for the session handoff: {error}"
+            ));
+            return;
+        }
+        let written = personal.set_cookies(params).await;
+        let stopped = personal.stop().await;
+        match (written, stopped) {
+            (Ok(()), Ok(())) => app_base::diagnostics::record(format!(
+                "browser_sign_in: carried {count} Teams Free cookies into the personal profile"
+            )),
+            (Err(error), _) | (_, Err(error)) => app_base::diagnostics::record(format!(
+                "browser_sign_in: personal session handoff failed: {error}"
+            )),
+        }
     }
 }
 

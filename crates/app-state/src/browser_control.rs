@@ -15,4 +15,10 @@ pub trait BrowserControl: Send + Sync {
     /// The app could not commit the automatic personal handoff; the browser watcher may
     /// offer it again after a later sign-in. Default no-op for hosts without a tab watcher.
     fn personal_handoff_failed(&self) {}
+
+    /// Copies the signed-in Teams Free session into the personal profile before the relaunch.
+    /// Default no-op: Windows and hosts without a managed browser sign in again on that profile.
+    fn carry_personal_session(&self) -> session::BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }

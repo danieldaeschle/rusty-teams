@@ -1074,6 +1074,37 @@ impl Browser {
         self.launch_with_urls_locked(true, urls).await
     }
 
+    /// Every cookie the running browser holds, in the CDP `Storage.getCookies` shape.
+    pub async fn cookies(&self) -> Result<Value, BrowserError> {
+        if let Some(bidi) = self.bidi() {
+            return crate::bidi_transport::all_cookies(bidi).await;
+        }
+        let Some(devtools) = self.devtools() else {
+            return Err(BrowserError::NoBrowser(
+                "the browser's debugging pipe is closed".into(),
+            ));
+        };
+        devtools
+            .browser_call("Storage.getCookies", json!({}), CDP_TIMEOUT)
+            .await
+    }
+
+    /// Writes cookies from [`Browser::cookies`] / `Storage.setCookies` parameters.
+    pub async fn set_cookies(&self, params: Value) -> Result<(), BrowserError> {
+        if let Some(bidi) = self.bidi() {
+            return crate::bidi_transport::set_cookies(bidi, &params).await;
+        }
+        let Some(devtools) = self.devtools() else {
+            return Err(BrowserError::NoBrowser(
+                "the browser's debugging pipe is closed".into(),
+            ));
+        };
+        devtools
+            .browser_call("Storage.setCookies", params, CDP_TIMEOUT)
+            .await
+            .map(drop)
+    }
+
     pub async fn stop(&self) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
         self.inner.wanted.store(false, Ordering::SeqCst);

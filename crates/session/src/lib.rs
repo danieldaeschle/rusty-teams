@@ -6,6 +6,7 @@ pub mod msal_key;
 mod native;
 mod page_script;
 pub mod personal_account;
+pub mod personal_handoff;
 mod request;
 mod request_count;
 mod scope;

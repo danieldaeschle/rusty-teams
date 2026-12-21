@@ -2326,7 +2326,26 @@ impl AppState {
                 );
                 match app_base::account_context::try_adopt_personal_handoff(&self.account, account)
                 {
-                    Ok(_) => self.relaunch_once(cx, "personal path", true, true),
+                    Ok(_) => {
+                        if std::mem::replace(&mut self.relaunching, true) {
+                            return;
+                        }
+                        let browser = self.browser.clone();
+                        cx.spawn(async move |this, cx| {
+                            if let Some(browser) = browser {
+                                let carried = browser.clone();
+                                let _ = app_base::runtime::spawn(async move {
+                                    carried.carry_personal_session().await;
+                                })
+                                .await;
+                            }
+                            this.update(cx, |state, cx| {
+                                state.relaunch_process(cx, "personal path", true, true);
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    }
                     Err(error) => {
                         if let Some(browser) = &self.browser {
                             browser.personal_handoff_failed();
