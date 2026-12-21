@@ -111,7 +111,11 @@ pub(super) fn custom_image(key: &str, directory: &Directory, size: f32) -> AnyEl
         return div().into_any_element();
     };
     match directory.image(&emoji.image_url()) {
+        // An `img` without an id keeps its first frame: gpui only plays animations for elements with state.
         Some(image) => img(bounded(image.path.clone()))
+            .id(ElementId::Name(
+                format!("custom-emoji-{}", emoji.object_id).into(),
+            ))
             .size(px(size))
             .object_fit(ObjectFit::Contain)
             .into_any_element(),
@@ -216,7 +220,8 @@ fn row(
         })
 }
 
-fn key(label: &'static str) -> Div {
+fn key(label: impl Into<SharedString>) -> Div {
+    let label: SharedString = label.into();
     div()
         .px(px(5.))
         .py(px(1.))
@@ -239,9 +244,9 @@ fn hint() -> Div {
         .child(key("↑↓"))
         .child(tr("emoji_popup.select"))
         .child(key("Tab"))
-        .child(key("Enter"))
+        .child(key(tr("shortcuts.key.enter")))
         .child(tr("emoji_popup.insert"))
-        .child(key("Esc"))
+        .child(key(tr("shortcuts.key.escape")))
         .child(tr("emoji_popup.close"))
 }
 

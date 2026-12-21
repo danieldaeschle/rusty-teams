@@ -151,9 +151,19 @@ pub fn graph_chat_from_aggregator(chat: &Value, members: Vec<Value>) -> Option<C
         "members": members,
         "lastMessagePreview": preview,
         "viewpoint": {"lastMessageReadDateTime": read_time(read_ms), "isHidden": null},
-        "onlineMeetingInfo": {"joinWebUrl": chat.pointer("/meetingInformation/meetingJoinUrl")},
+        "onlineMeetingInfo": {
+            "joinWebUrl": chat.pointer("/meetingInformation/meetingJoinUrl"),
+            "tenantId": meeting_info_text(chat, "tenantId"),
+            "organizerId": meeting_info_text(chat, "organizerId"),
+        },
     }))
     .ok()
+}
+
+fn meeting_info_text<'a>(chat: &'a Value, key: &str) -> Option<&'a str> {
+    chat.pointer(&format!("/meetingInformation/{key}"))?
+        .as_str()
+        .filter(|value| !value.is_empty())
 }
 
 pub fn aggregator_members(chat: &Value) -> Vec<NativeMember> {
@@ -421,6 +431,24 @@ mod tests {
         }));
         assert!(deleted.last_message_deleted);
         assert!(!deleted.keeps_stored_preview);
+    }
+
+    #[test]
+    fn meeting_metadata_without_a_url_keeps_tenant_and_organizer() {
+        let chat = json!({
+            "id": "19:meeting_x@thread.v2",
+            "chatType": "meeting",
+            "meetingInformation": {
+                "tenantId": "tenant-1",
+                "organizerId": "organizer-1"
+            },
+            "members": []
+        });
+        let graph = graph_chat_from_aggregator(&chat, Vec::new()).unwrap();
+        let info = graph.online_meeting_info.unwrap();
+        assert_eq!(info.join_web_url, None);
+        assert_eq!(info.tenant_id.as_deref(), Some("tenant-1"));
+        assert_eq!(info.organizer_id.as_deref(), Some("organizer-1"));
     }
 
     #[test]

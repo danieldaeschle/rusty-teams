@@ -676,7 +676,7 @@ fn senders_of(state: &AppState, conversation_id: &str) -> Vec<Sender> {
             push(user_id, name);
         }
     }
-    senders.sort_by_key(|sender| sender.name.to_lowercase());
+    senders.sort_by_cached_key(|sender| store::name_sort_key(&sender.name));
     senders
 }
 
@@ -696,6 +696,7 @@ mod tests {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         let channel = "19:reviews@thread.tacv2";
+        crate::views::attachment_tray::tests::add_channel(&store, channel);
         store
             .upsert_messages(&[store::MessageRecord {
                 conversation_id: channel.into(),

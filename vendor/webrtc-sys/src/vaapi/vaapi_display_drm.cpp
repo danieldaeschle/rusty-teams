@@ -13,6 +13,7 @@
 #include <va/va_drm.h>
 #endif
 
+#include "livekit/vaapi_probe.h"
 #include "rtc_base/logging.h"
 
 static bool check_h264_encoding_support(VADisplay va_display) {
@@ -73,14 +74,24 @@ static bool check_h264_encoding_support(VADisplay va_display) {
   return true;
 }
 
-static VADisplay va_open_display_drm(int* drm_fd) {
+static VADisplay va_open_display_drm(int* drm_fd, std::string* out_path) {
   VADisplay va_dpy;
   int i;
 
-  static const char* drm_device_paths[] = {"/dev/dri/renderD128",
-                                           "/dev/dri/renderD129", NULL};
+  static const char* drm_device_paths[] = {
+      "/dev/dri/renderD128", "/dev/dri/renderD129", "/dev/dri/renderD130",
+      "/dev/dri/renderD131", NULL};
   for (i = 0; drm_device_paths[i]; i++) {
-    *drm_fd = open(drm_device_paths[i], O_RDWR);
+    const char* path = drm_device_paths[i];
+    if (livekit_ffi::IsNvidiaDrmRenderNode(path)) {
+      RTC_LOG(LS_INFO) << "Skipping NVIDIA DRM node " << path
+                       << " for VA-API encoding (decode-only driver)";
+      continue;
+    }
+    if (!livekit_ffi::IsVaapiDrmNodeSafe(path)) {
+      continue;
+    }
+    *drm_fd = open(path, O_RDWR | O_CLOEXEC);
     if (*drm_fd < 0)
       continue;
 
@@ -99,6 +110,9 @@ static VADisplay va_open_display_drm(int* drm_fd) {
     VAStatus va_status = vaInitialize(va_dpy, &major_ver, &minor_ver);
     if (va_status == VA_STATUS_SUCCESS && check_h264_encoding_support(va_dpy)) {
       RTC_LOG(LS_INFO) << "Initialized VAAPI successfully with version " << major_ver << "." << minor_ver;
+      if (out_path) {
+        *out_path = path;
+      }
       return va_dpy;
     }
     RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI with status: "
@@ -118,8 +132,9 @@ VaapiDisplayDrm::~VaapiDisplayDrm() {
 
 bool VaapiDisplayDrm::Open() {
   Close();
-  va_display_ = va_open_display_drm(&drm_fd_);
+  va_display_ = va_open_display_drm(&drm_fd_, &drm_device_path_);
   if (!va_display_) {
+    drm_device_path_.clear();
     RTC_LOG(LS_ERROR) << "Failed to open VA drm display. Maybe the AMD video "
                          "driver or libva-dev/libdrm-dev is not installed?";
     return false;
@@ -140,6 +155,7 @@ void VaapiDisplayDrm::Close() {
     close(drm_fd_);
     drm_fd_ = -1;
   }
+  drm_device_path_.clear();
 }
 
 }  // namespace livekit_ffi

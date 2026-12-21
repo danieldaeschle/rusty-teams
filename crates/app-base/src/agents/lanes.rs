@@ -202,6 +202,7 @@ mod tests {
                 args: Vec::new(),
                 cwd: None,
                 stdin: None,
+                env: Vec::new(),
             }),
         }
     }

@@ -33,6 +33,7 @@ impl<R: Remote> SyncEngine<R> {
                 .fetch_channel_delta(team_id, channel_id, &with_link, start)
                 .await
             {
+                self.announce(channel_id, !delta.is_empty());
                 return Ok(delta);
             }
             self.store.set_sync_state(channel_id, &previous)?;
@@ -71,11 +72,13 @@ impl<R: Remote> SyncEngine<R> {
         self.apply_chat_emotions(channel_id, &mut records).await;
         let mut delta = self.ingest(channel_id, records)?;
         self.store.set_sync_state(channel_id, &state)?;
+        self.announce(channel_id, !delta.is_empty());
         let since = bootstrap_start(previous.newest_seen, started_at);
         if let Ok(extra) = self
             .fetch_channel_delta(team_id, channel_id, &state, DeltaStart::Since(since))
             .await
         {
+            self.announce(channel_id, !extra.is_empty());
             delta.merge(extra);
         }
         Ok(delta)

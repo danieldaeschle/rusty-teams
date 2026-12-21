@@ -14,7 +14,21 @@ pub const UNKNOWN_REACTOR: &str = "Unknown";
 pub struct Reactor {
     pub user_id: Option<String>,
     pub name: String,
+    pub is_own: bool,
     pub created_at: Option<DateTime<Utc>>,
+}
+
+impl Reactor {
+    pub fn display_name(&self) -> String {
+        // The optimistic own-reaction name stays language-independent in the cache.
+        if self.is_own && self.name == "You" {
+            app_base::ui_locale::tr("common.you")
+        } else if self.name == UNKNOWN_REACTOR {
+            app_base::ui_locale::tr("common.unknown")
+        } else {
+            self.name.clone()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,11 +71,8 @@ pub fn tooltip_text(names: &[&str]) -> String {
 }
 
 pub fn chip_tooltip(chip: &ReactionChip) -> String {
-    let names: Vec<&str> = chip
-        .reactors
-        .iter()
-        .map(|reactor| reactor.name.as_str())
-        .collect();
+    let names: Vec<String> = chip.reactors.iter().map(Reactor::display_name).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
     tooltip_text(&names)
 }
 
@@ -73,7 +84,7 @@ where
     let local = time.with_timezone(&now.timezone());
     let day = local.date_naive();
     let today = now.date_naive();
-    let clock = local.format(app_base::format::clock_format()).to_string();
+    let clock = app_base::format::clock_label(&local);
     let clock = ("clock", clock.as_str());
     if day == today {
         tr_with("regional.today_at", &[clock])
@@ -133,8 +144,19 @@ mod tests {
         Reactor {
             user_id: None,
             name: name.to_owned(),
+            is_own: false,
             created_at,
         }
+    }
+
+    #[test]
+    fn unknown_reactor_label_is_localized_without_changing_the_sentinel() {
+        let _guard = app_base::ui_locale::locale_test_lock();
+        app_base::ui_locale::apply_locale("fr");
+        let unknown = reactor(UNKNOWN_REACTOR, None);
+        assert_eq!(unknown.display_name(), "Inconnu");
+        assert_eq!(unknown.name, UNKNOWN_REACTOR);
+        assert_eq!(chip_tooltip(&chip("like", vec![unknown])), "Inconnu");
     }
 
     fn chip(reaction_type: &str, reactors: Vec<Reactor>) -> ReactionChip {

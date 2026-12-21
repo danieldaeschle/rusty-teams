@@ -10,21 +10,29 @@ use ksni::blocking::{Handle, TrayMethods as _};
 use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
 use ksni::{Category, Icon, MenuItem, ToolTip};
 
-use super::{TrayCommand, TrayPresence};
-use crate::linux_desktop::{DESKTOP_ID, Layout, TRAY_GLYPH_NAMES, refresh_desktop_caches};
+use super::{TrayCommand, TrayPresence, TrayPresenceKind};
+use crate::linux_desktop::{
+    DESKTOP_ID, Layout, STALE_TRAY_GLYPH_NAMES, TRAY_GLYPH_NAME, refresh_desktop_caches,
+};
 use crate::notify::tray_status;
 use crate::notify::wake::Waker;
 
 const TRAY_ICON_SIZES: [u32; 3] = [22, 32, 64];
-const DOT_COLOR: [u8; 4] = [0xef, 0x44, 0x44, 0xff];
-/// One-colour glyphs the tray host paints in the panel's text colour: Plasma through the
-/// `ColorScheme-Text` class, GTK hosts through the `-symbolic` name (the dot keeps a red
-/// through the `error` class). An icon theme without `FollowsColorScheme` shows the colour in
-/// the file, which is light for the dark panel most desktops have.
-const SYMBOLIC_GLYPHS: [&str; 2] = [
-    include_str!("tray-symbolic.svg"),
-    include_str!("tray-unread-symbolic.svg"),
-];
+/// The presence colours of `status_glyph` in `crates/app/src/views/avatar.rs`, which decides what
+/// each one means, in the dark scheme's values. `theme` would answer from the tray's thread, but
+/// it answers for the app's window: the panel the icon is drawn into has a shade of its own, and
+/// nothing re-renders the icon when the app's changes. Dark, because that is the panel most
+/// desktops have.
+const AVAILABLE_DOT: [u8; 4] = [0x22, 0xc5, 0x5e, 0xff];
+const BUSY_DOT: [u8; 4] = [0xef, 0x44, 0x44, 0xff];
+const AWAY_DOT: [u8; 4] = [0xfb, 0xbf, 0x24, 0xff];
+const OUT_OF_OFFICE_DOT: [u8; 4] = [0xc2, 0x39, 0xb3, 0xff];
+const OFFLINE_DOT: [u8; 4] = [0xa1, 0xa1, 0xa6, 0xff];
+/// A one-colour glyph the tray host paints in the panel's text colour: Plasma through the
+/// `ColorScheme-Text` class, GTK hosts through the `-symbolic` name. An icon theme without
+/// `FollowsColorScheme` shows the colour in the file, which is light for the dark panel most
+/// desktops have. It carries no presence, so it only serves a presence nobody knows yet.
+const SYMBOLIC_GLYPH: &str = include_str!("tray-symbolic.svg");
 
 #[derive(Clone)]
 struct Labels {
@@ -55,11 +63,11 @@ struct Item {
     labels: Labels,
     title: String,
     forced: Option<ForcedKind>,
-    mention: bool,
-    plain: Vec<Icon>,
-    dotted: Vec<Icon>,
-    /// The host gets the name of a symbolic glyph. False when the glyphs could not be written
-    /// or the user chose another app icon: the host then shows the coloured pixmap.
+    presence: TrayPresenceKind,
+    /// The app icon at every tray size, before the presence dot goes on.
+    base: Vec<image::RgbaImage>,
+    /// The host may get the name of the symbolic glyph. False when the glyph could not be
+    /// written or the user chose another app icon: the host then shows the coloured pixmap.
     symbolic: bool,
 }
 
@@ -143,20 +151,18 @@ impl ksni::Tray for Item {
         Category::Communications
     }
 
+    /// Empty for a presence the host must see in colour, and for an icon with no glyph at all.
+    /// Either way the host falls back to the pixmap.
     fn icon_name(&self) -> String {
-        if !self.symbolic {
+        if !self.symbolic || presence_dot(self.presence).is_some() {
             return String::new();
         }
-        TRAY_GLYPH_NAMES[usize::from(self.mention)].to_owned()
+        TRAY_GLYPH_NAME.to_owned()
     }
 
-    /// What a host shows when it cannot load the named glyph.
+    /// The icon itself, and what a host shows when it cannot load the named glyph.
     fn icon_pixmap(&self) -> Vec<Icon> {
-        if self.mention {
-            self.dotted.clone()
-        } else {
-            self.plain.clone()
-        }
+        tray_icons(&self.base, presence_dot(self.presence))
     }
 
     fn tool_tip(&self) -> ToolTip {
@@ -207,7 +213,7 @@ impl Tray {
     /// `None` when there is no session bus or no tray host (no StatusNotifierWatcher).
     /// Menu clicks wake `waker`'s loop, which then polls them.
     pub fn new(presence: TrayPresence, icon_png: &[u8], waker: Waker) -> Option<Self> {
-        let (plain, dotted) = tray_icons(icon_png)?;
+        let base = tray_bases(icon_png)?;
         let (sender, receiver) = channel();
         let item = Item {
             commands: sender,
@@ -215,10 +221,9 @@ impl Tray {
             labels: Labels::current(),
             title: presence.title,
             forced: presence.forced,
-            mention: presence.mention,
-            plain,
-            dotted,
-            symbolic: is_default_icon(icon_png) && install_symbolic_icons(),
+            presence: presence.kind,
+            base,
+            symbolic: install_symbolic_icons(icon_png),
         };
         // Flatpak's bus proxy does not let the app own `org.kde.StatusNotifierItem-*`, so there the
         // item registers with the host by its unique bus name instead.
@@ -247,16 +252,13 @@ impl Tray {
         receiver.try_iter().collect()
     }
 
-    pub fn set_app_icon(&mut self, icon_png: &[u8], mention: bool) {
-        let Some((plain, dotted)) = tray_icons(icon_png) else {
+    pub fn set_app_icon(&mut self, icon_png: &[u8], _mention: bool) {
+        let Some(base) = tray_bases(icon_png) else {
             return;
         };
-        // The app icon chosen in Settings shows as it is; only the default one has a glyph.
-        let symbolic = is_default_icon(icon_png) && install_symbolic_icons();
+        let symbolic = install_symbolic_icons(icon_png);
         self.handle.update(move |item| {
-            item.plain = plain;
-            item.dotted = dotted;
-            item.mention = mention;
+            item.base = base;
             item.symbolic = symbolic;
         });
     }
@@ -267,7 +269,7 @@ impl Tray {
             item.labels = labels;
             item.title = presence.title;
             item.forced = presence.forced;
-            item.mention = presence.mention;
+            item.presence = presence.kind;
         });
     }
 }
@@ -286,7 +288,9 @@ fn in_flatpak() -> bool {
     std::env::var_os("FLATPAK_ID").is_some()
 }
 
-fn install_symbolic_icons() -> bool {
+/// True when the host can be given the glyph's name. The glyphs of earlier versions go either
+/// way, so a name the app no longer serves does not stay in the user's theme.
+fn install_symbolic_icons(icon_png: &[u8]) -> bool {
     // The tray host cannot read the sandbox's data folder: it would get a name it cannot load.
     if in_flatpak() {
         return false;
@@ -294,65 +298,113 @@ fn install_symbolic_icons() -> bool {
     let Some(layout) = Layout::current() else {
         return false;
     };
-    match write_symbolic_icons(&layout) {
-        Ok(written) => {
-            // A GTK host trusts the theme's cache file and would miss a new name.
-            if written {
-                refresh_desktop_caches(&layout);
-            }
-            true
-        }
-        Err(error) => {
+    let removed = remove_stale_glyphs(&layout);
+    // The app icon chosen in Settings shows as it is; only the default one has a glyph.
+    let written = is_default_icon(icon_png).then(|| write_symbolic_icon(&layout));
+    // A GTK host trusts the theme's cache file and would miss a name that came or went.
+    if removed || matches!(written, Some(Ok(true))) {
+        refresh_desktop_caches(&layout);
+    }
+    match written {
+        Some(Err(error)) => {
             log::warn!("tray icon stays coloured: {error}");
             false
         }
+        Some(Ok(_)) => true,
+        None => false,
     }
 }
 
-/// True when a file was new or changed.
-fn write_symbolic_icons(layout: &Layout) -> io::Result<bool> {
-    let mut written = false;
-    for (name, svg) in TRAY_GLYPH_NAMES.into_iter().zip(SYMBOLIC_GLYPHS) {
-        let file = layout.tray_glyph_file(name);
-        if fs::read(&file).is_ok_and(|current| current == svg.as_bytes()) {
-            continue;
-        }
-        if let Some(folder) = file.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        // The host may read the file at any moment, and a second account writes the same one.
-        let partial = file.with_extension(format!("svg.partial-{}", std::process::id()));
-        fs::write(&partial, svg)?;
-        fs::rename(partial, file)?;
-        written = true;
-    }
-    Ok(written)
+/// True when one was there to delete.
+fn remove_stale_glyphs(layout: &Layout) -> bool {
+    STALE_TRAY_GLYPH_NAMES
+        .into_iter()
+        .filter(|name| fs::remove_file(layout.tray_glyph_file(name)).is_ok())
+        .count()
+        > 0
 }
 
-/// The icon in every tray size, plain and with the unread dot, as ARGB32 big endian.
-fn tray_icons(icon_png: &[u8]) -> Option<(Vec<Icon>, Vec<Icon>)> {
+/// True when the glyph was new or changed.
+fn write_symbolic_icon(layout: &Layout) -> io::Result<bool> {
+    let file = layout.tray_glyph_file(TRAY_GLYPH_NAME);
+    if fs::read(&file).is_ok_and(|current| current == SYMBOLIC_GLYPH.as_bytes()) {
+        return Ok(false);
+    }
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    // The host may read the file at any moment, and a second account writes the same one.
+    let partial = file.with_extension(format!("svg.partial-{}", std::process::id()));
+    fs::write(&partial, SYMBOLIC_GLYPH)?;
+    fs::rename(partial, file)?;
+    Ok(true)
+}
+
+/// The colour the presence puts in the corner of the tray icon. `None` leaves it plain.
+fn presence_dot(presence: TrayPresenceKind) -> Option<[u8; 4]> {
+    Some(match presence {
+        TrayPresenceKind::Available => AVAILABLE_DOT,
+        TrayPresenceKind::Busy | TrayPresenceKind::DoNotDisturb => BUSY_DOT,
+        TrayPresenceKind::Away => AWAY_DOT,
+        TrayPresenceKind::OutOfOffice => OUT_OF_OFFICE_DOT,
+        TrayPresenceKind::Offline => OFFLINE_DOT,
+        TrayPresenceKind::Unknown => return None,
+    })
+}
+
+/// The app icon in every tray size, which the presence dot then goes on.
+fn tray_bases(icon_png: &[u8]) -> Option<Vec<image::RgbaImage>> {
     let decoded = image::load_from_memory(icon_png).ok()?;
-    let mut plain = Vec::new();
-    let mut dotted = Vec::new();
-    for size in TRAY_ICON_SIZES {
-        let resized = decoded
-            .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
-            .to_rgba8();
-        let mut with_dot = resized.clone();
+    let bases = TRAY_ICON_SIZES
+        .into_iter()
+        .map(|size| {
+            decoded
+                .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
+                .to_rgba8()
+        })
+        .collect();
+    Some(bases)
+}
+
+/// Every tray size with the presence dot in the corner, as ARGB32 big endian.
+fn tray_icons(bases: &[image::RgbaImage], dot: Option<[u8; 4]>) -> Vec<Icon> {
+    let mut icons = Vec::with_capacity(bases.len());
+    for base in bases {
+        let size = base.width();
+        let Some(color) = dot else {
+            icons.push(argb_icon(size, base.as_raw()));
+            continue;
+        };
+        let mut with_dot = base.clone();
         let radius = size as f32 * 0.22;
         let center = size as f32 - radius - 0.5;
         for (column, row, pixel) in with_dot.enumerate_pixels_mut() {
             let distance = ((column as f32 + 0.5 - center).powi(2)
                 + (row as f32 + 0.5 - center).powi(2))
             .sqrt();
-            if distance <= radius {
-                *pixel = image::Rgba(DOT_COLOR);
+            // A hard cutoff steps visibly at 22 px, where the radius is under 5 px.
+            let coverage = (radius - distance + 0.5).clamp(0.0, 1.0);
+            if coverage > 0.0 {
+                *pixel = blend_dot(color, *pixel, coverage);
             }
         }
-        plain.push(argb_icon(size, resized.as_raw()));
-        dotted.push(argb_icon(size, with_dot.as_raw()));
+        icons.push(argb_icon(size, with_dot.as_raw()));
     }
-    Some((plain, dotted))
+    icons
+}
+
+/// `coverage` of `dot` over `pixel`, source-over on straight alpha. The dot sits where the
+/// icon is transparent, and a per-channel lerp there pulls the edge towards the empty pixel's
+/// black, which the panel then composites as a dark fringe. `coverage` is above zero, so the
+/// result's alpha is too.
+fn blend_dot(dot: [u8; 4], pixel: image::Rgba<u8>, coverage: f32) -> image::Rgba<u8> {
+    let under = pixel.0[3] as f32 / 255.0 * (1.0 - coverage);
+    let alpha = coverage + under;
+    let mix = |channel: usize| {
+        let weighted = dot[channel] as f32 * coverage + pixel.0[channel] as f32 * under;
+        (weighted / alpha).round() as u8
+    };
+    image::Rgba([mix(0), mix(1), mix(2), (alpha * 255.0).round() as u8])
 }
 
 fn argb_icon(size: u32, rgba: &[u8]) -> Icon {
@@ -375,44 +427,59 @@ mod tests {
     fn symbolic_icons_are_written_once_and_can_be_recoloured() {
         let data = std::env::temp_dir().join(format!("tray-glyph-test-{}", std::process::id()));
         let layout = Layout::new(&data);
-        assert!(write_symbolic_icons(&layout).unwrap());
-        // Unchanged files are left alone, so the host's icon cache stays valid.
-        assert!(!write_symbolic_icons(&layout).unwrap());
-        for (name, svg) in TRAY_GLYPH_NAMES.into_iter().zip(SYMBOLIC_GLYPHS) {
-            // Both kinds of host must be able to recolour the glyph.
-            assert!(name.ends_with("-symbolic"));
-            assert!(svg.contains("current-color-scheme") && svg.contains("ColorScheme-Text"));
-            let file = layout.tray_glyph_file(name);
-            assert!(file.ends_with(format!("icons/hicolor/symbolic/apps/{name}.svg")));
-            assert_eq!(fs::read_to_string(file).unwrap(), svg);
-        }
+        assert!(write_symbolic_icon(&layout).unwrap());
+        // An unchanged file is left alone, so the host's icon cache stays valid.
+        assert!(!write_symbolic_icon(&layout).unwrap());
+        // Both kinds of host must be able to recolour the glyph.
+        assert!(TRAY_GLYPH_NAME.ends_with("-symbolic"));
+        assert!(
+            SYMBOLIC_GLYPH.contains("current-color-scheme")
+                && SYMBOLIC_GLYPH.contains("ColorScheme-Text")
+        );
+        let file = layout.tray_glyph_file(TRAY_GLYPH_NAME);
+        assert!(file.ends_with(format!("icons/hicolor/symbolic/apps/{TRAY_GLYPH_NAME}.svg")));
+        assert_eq!(fs::read_to_string(file).unwrap(), SYMBOLIC_GLYPH);
         fs::remove_dir_all(data).unwrap();
     }
 
-    fn item(symbolic: bool, mention: bool) -> Item {
+    #[test]
+    fn the_glyph_of_an_earlier_version_is_taken_out_of_the_icon_theme() {
+        let data = std::env::temp_dir().join(format!("tray-stale-test-{}", std::process::id()));
+        let layout = Layout::new(&data);
+        write_symbolic_icon(&layout).unwrap();
+        let stale = layout.tray_glyph_file(STALE_TRAY_GLYPH_NAMES[0]);
+        fs::write(&stale, "left over").unwrap();
+        assert!(remove_stale_glyphs(&layout));
+        assert!(!stale.exists());
+        // Nothing left to delete, so the host's icon cache is not refreshed again.
+        assert!(!remove_stale_glyphs(&layout));
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    fn item(symbolic: bool, presence: TrayPresenceKind) -> Item {
         Item {
             commands: channel().0,
             waker: crate::notify::wake::channel().0,
             labels: Labels::current(),
             title: String::new(),
             forced: None,
-            mention,
-            plain: Vec::new(),
-            dotted: Vec::new(),
+            presence,
+            base: Vec::new(),
             symbolic,
         }
     }
 
     #[test]
-    fn the_host_gets_the_glyph_name_or_none_for_the_pixmap() {
+    fn the_host_gets_the_glyph_name_only_where_no_presence_has_to_show() {
         use ksni::Tray as _;
 
-        assert_eq!(item(true, false).icon_name(), "rusty-teams-tray-symbolic");
-        assert_eq!(
-            item(true, true).icon_name(),
-            "rusty-teams-tray-unread-symbolic"
-        );
-        assert!(item(false, true).icon_name().is_empty());
+        let unknown = item(true, TrayPresenceKind::Unknown);
+        assert_eq!(unknown.icon_name(), "rusty-teams-tray-symbolic");
+        // A one-colour glyph takes the panel's colour, so a known presence needs the pixmap.
+        let available = item(true, TrayPresenceKind::Available);
+        assert!(available.icon_name().is_empty());
+        let chosen_icon = item(false, TrayPresenceKind::Unknown);
+        assert!(chosen_icon.icon_name().is_empty());
         assert!(is_default_icon(
             crate::appearance::AppIcon::RustyTeams.png()
         ));
@@ -422,19 +489,111 @@ mod tests {
     #[test]
     fn icons_come_in_every_size_as_argb() {
         let png = crate::appearance::AppIcon::RustyTeams.png();
-        let (plain, dotted) = tray_icons(png).unwrap();
+        let bases = tray_bases(png).unwrap();
+        let plain = tray_icons(&bases, None);
         assert_eq!(plain.len(), TRAY_ICON_SIZES.len());
         for (icon, size) in plain.iter().zip(TRAY_ICON_SIZES) {
             assert_eq!((icon.width, icon.height), (size as i32, size as i32));
             assert_eq!(icon.data.len(), (size * size * 4) as usize);
         }
-        let last = dotted.last().unwrap();
-        let bottom_right = last.data.len() - 4 * (last.width as usize * 12 + 12);
-        assert_eq!(
-            &last.data[bottom_right..bottom_right + 4],
-            &[0xff, 0xef, 0x44, 0x44]
-        );
-        assert!(tray_icons(b"not a png").is_none());
+        assert!(tray_bases(b"not a png").is_none());
+    }
+
+    /// The middle of the dot, which sits a fifth of the icon in from the bottom right corner.
+    fn dot_pixel(icon: &Icon) -> &[u8] {
+        let inset = (icon.width as f32 * 0.22).round() as usize;
+        let offset = icon.data.len() - 4 * (icon.width as usize * inset + inset);
+        &icon.data[offset..offset + 4]
+    }
+
+    #[test]
+    fn the_dot_takes_the_colour_of_the_presence_in_every_size() {
+        let bases = tray_bases(crate::appearance::AppIcon::RustyTeams.png()).unwrap();
+        let colours = [
+            (TrayPresenceKind::Available, [0xff, 0x22, 0xc5, 0x5e]),
+            (TrayPresenceKind::Busy, [0xff, 0xef, 0x44, 0x44]),
+            (TrayPresenceKind::DoNotDisturb, [0xff, 0xef, 0x44, 0x44]),
+            (TrayPresenceKind::Away, [0xff, 0xfb, 0xbf, 0x24]),
+            (TrayPresenceKind::OutOfOffice, [0xff, 0xc2, 0x39, 0xb3]),
+            (TrayPresenceKind::Offline, [0xff, 0xa1, 0xa1, 0xa6]),
+        ];
+        for (presence, argb) in colours {
+            // The panel almost always draws the smallest one, so every size has to carry the dot.
+            for icon in tray_icons(&bases, presence_dot(presence)) {
+                assert_eq!(dot_pixel(&icon), &argb, "{presence:?} at {}", icon.width);
+            }
+        }
+    }
+
+    #[test]
+    fn a_presence_nobody_knows_yet_composites_no_dot() {
+        assert!(presence_dot(TrayPresenceKind::Unknown).is_none());
+        let bases = tray_bases(crate::appearance::AppIcon::RustyTeams.png()).unwrap();
+        let unknown = tray_icons(&bases, presence_dot(TrayPresenceKind::Unknown));
+        for (icon, base) in unknown.iter().zip(&bases) {
+            assert_eq!(icon.data, argb_icon(base.width(), base.as_raw()).data);
+        }
+    }
+
+    #[test]
+    fn the_dot_leaves_the_rest_of_the_icon_alone() {
+        let bases = tray_bases(crate::appearance::AppIcon::RustyTeams.png()).unwrap();
+        let plain = tray_icons(&bases, None);
+        let busy = tray_icons(&bases, presence_dot(TrayPresenceKind::Busy));
+        for (busy, plain) in busy.iter().zip(&plain) {
+            // The dot reaches a little under half the height, so the top half is the glyph alone.
+            let top_half = busy.data.len() / 2;
+            assert_eq!(busy.data[..top_half], plain.data[..top_half]);
+            assert_ne!(dot_pixel(busy), dot_pixel(plain));
+        }
+    }
+
+    #[test]
+    fn the_edge_of_the_dot_blends_into_the_icon() {
+        let bases = tray_bases(crate::appearance::AppIcon::RustyTeams.png()).unwrap();
+        let plain = tray_icons(&bases, None);
+        let colour = presence_dot(TrayPresenceKind::Available).unwrap();
+        let flat = [colour[3], colour[0], colour[1], colour[2]];
+        let available = tray_icons(&bases, Some(colour));
+        for (icon, plain) in available.iter().zip(&plain) {
+            let mut edges = 0;
+            for (pixel, under) in icon.data.chunks_exact(4).zip(plain.data.chunks_exact(4)) {
+                // A hard cutoff leaves every pixel either untouched or exactly the dot colour.
+                if pixel == under || pixel == flat.as_slice() {
+                    continue;
+                }
+                for channel in 0..4 {
+                    let low = under[channel].min(flat[channel]);
+                    let high = under[channel].max(flat[channel]);
+                    assert!(
+                        (low..=high).contains(&pixel[channel]),
+                        "{} is outside {low}..={high} at {}",
+                        pixel[channel],
+                        icon.width
+                    );
+                }
+                edges += 1;
+            }
+            assert!(edges > 0, "nothing blended at {}", icon.width);
+        }
+    }
+
+    #[test]
+    fn the_dot_keeps_its_colour_where_the_icon_is_empty() {
+        // The corner is transparent, where a per-channel lerp would pull the edge towards the
+        // empty pixel's black and hand the panel a dark fringe to composite.
+        let empty = vec![image::RgbaImage::new(22, 22)];
+        let colour = presence_dot(TrayPresenceKind::Available).unwrap();
+        let icon = tray_icons(&empty, Some(colour)).remove(0);
+        let mut ramp = 0;
+        for pixel in icon.data.chunks_exact(4) {
+            if pixel[0] == 0 {
+                continue;
+            }
+            assert_eq!(&pixel[1..], &colour[..3], "at alpha {}", pixel[0]);
+            ramp += usize::from(pixel[0] < 0xff);
+        }
+        assert!(ramp > 0, "the edge is not ramped");
     }
 
     #[test]
@@ -457,9 +616,8 @@ mod tests {
             labels: Labels::current(),
             title: "Available".into(),
             forced: Some(ForcedKind::Busy),
-            mention: false,
-            plain: Vec::new(),
-            dotted: Vec::new(),
+            presence: TrayPresenceKind::Busy,
+            base: Vec::new(),
             symbolic: false,
         };
         let MenuItem::SubMenu(menu) = status_submenu(&item) else {

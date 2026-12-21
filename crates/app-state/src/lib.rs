@@ -30,6 +30,7 @@ pub mod delivery_options;
 pub mod demo;
 pub mod demo_meetings;
 pub mod demo_profiles;
+pub mod download_actions;
 pub mod emoji;
 pub mod external_browser;
 pub mod find_in_chat;
@@ -61,6 +62,7 @@ pub mod profile_model;
 pub mod profile_state;
 pub mod reaction_model;
 pub mod regional_format;
+pub mod renewal_wait;
 pub mod restorable_deletes;
 pub mod rows;
 pub mod scheduled;
@@ -71,6 +73,8 @@ pub mod share_outlook;
 mod sidebar_load;
 pub mod sidebar_model;
 pub mod sound_actions;
+pub mod spellcheck;
+mod spellcheck_actions;
 pub mod stored_outgoing;
 pub mod support_actions;
 pub mod support_bundle;
@@ -80,6 +84,8 @@ pub mod translation_actions;
 pub mod typing;
 pub mod urgent_ack;
 mod warm_chats;
+#[cfg(windows)]
+pub mod webview_sign_in;
 
 pub use app_base::{
     APP_NAME, app_name, appearance, autostart, avatar_image, channel_files, crash_log, demo_cards,

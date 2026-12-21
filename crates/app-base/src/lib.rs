@@ -54,6 +54,7 @@ pub mod start_flags;
 pub mod status_choice;
 pub mod stickers;
 pub mod support;
+pub mod system_font;
 pub mod task_dialog;
 pub mod theme;
 pub mod translation;
@@ -61,6 +62,7 @@ pub mod ui_locale;
 pub mod updater;
 pub mod user_activity;
 pub mod version;
+pub mod window_focus;
 pub mod zoom;
 
 pub const APP_NAME: &str = "Rusty Teams";

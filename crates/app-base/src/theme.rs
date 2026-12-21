@@ -1,15 +1,20 @@
 use std::borrow::Cow;
+use std::sync::RwLock;
 
 use gpui_kit::component::elevation::{self, Elevation, ElevationTokens};
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
+pub mod custom;
+mod omarchy;
 mod schemes;
+pub mod watch;
 
 pub use schemes::{
-    ColorScheme, HIGH_CONTRAST, Palette, SCHEMES, Shade, active_palette as palette,
-    active_scheme as scheme, active_shade as shade, default_scheme, palettes, scheme_by_id,
-    set_active_scheme, set_active_shade, set_thread_scheme, set_thread_shade,
+    ColorScheme, HIGH_CONTRAST, Palette, SCHEMES, Shade, activate_scheme,
+    active_palette as palette, active_scheme as scheme, active_shade as shade, default_scheme,
+    palettes, scheme_by_id, schemes, set_active_scheme, set_active_shade, set_thread_scheme,
+    set_thread_shade,
 };
 
 const FONT_FAMILY: &str = "Google Sans Flex";
@@ -21,8 +26,6 @@ const FONT_FILES: [&[u8]; 4] = [
     include_bytes!("../../app/assets/fonts/GoogleSansFlex-Bold.ttf"),
     include_bytes!("../../app/assets/fonts/GoogleSansFlex-Italic.ttf"),
 ];
-#[cfg(target_os = "linux")]
-const EMOJI_FONT: &[u8] = include_bytes!("../../app/assets/fonts/NotoColorEmoji.ttf");
 
 /// Family used for emoji glyphs. On Linux this is the bundled CBDT face.
 #[cfg(target_os = "windows")]
@@ -37,6 +40,39 @@ const PLATFORM_FONT_FILES: [&[u8]; 1] =
     [include_bytes!("../../app/assets/fonts/NotoColorEmoji.ttf")];
 #[cfg(not(target_os = "linux"))]
 const PLATFORM_FONT_FILES: [&[u8]; 0] = [];
+
+/// Families picked from the desktop. `None` keeps the bundled font.
+static SYSTEM_FAMILIES: RwLock<Option<SystemFamilies>> = RwLock::new(None);
+
+#[derive(Clone)]
+struct SystemFamilies {
+    ui: Option<SharedString>,
+    mono: Option<SharedString>,
+}
+
+/// Use the desktop's fonts, or the bundled ones for `None`. A family the text system
+/// does not know is ignored so a stale name never leaves the UI without a font.
+pub fn use_system_fonts(fonts: Option<crate::system_font::SystemFonts>, cx: &App) {
+    let installed = cx.text_system().all_font_names();
+    let known = |name: Option<String>| {
+        name.filter(|name| installed.iter().any(|family| family == name))
+            .map(SharedString::from)
+    };
+    let families = fonts.map(|fonts| SystemFamilies {
+        ui: known(fonts.ui),
+        mono: known(fonts.mono),
+    });
+    *SYSTEM_FAMILIES
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = families;
+}
+
+fn system_families() -> Option<SystemFamilies> {
+    SYSTEM_FAMILIES
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
 
 const WHITE: u32 = 0xffffff;
 const CLOSE_BUTTON_ICON: u32 = 0xffffff;
@@ -60,10 +96,14 @@ pub fn load_fonts(cx: &mut App) {
 
 pub fn apply(cx: &mut App) {
     let installed = cx.text_system().all_font_names();
-    let mono = MONO_FAMILIES
-        .iter()
-        .find(|family| installed.iter().any(|name| name == *family))
-        .map(|family| SharedString::from(*family));
+    let mono = system_families()
+        .and_then(|families| families.mono)
+        .or_else(|| {
+            MONO_FAMILIES
+                .iter()
+                .find(|family| installed.iter().any(|name| name == *family))
+                .map(|family| SharedString::from(*family))
+        });
     let mode = if palette().shade.is_dark() {
         ThemeMode::Dark
     } else {
@@ -71,7 +111,7 @@ pub fn apply(cx: &mut App) {
     };
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
-        theme.font_family = FONT_FAMILY.into();
+        theme.font_family = font_family();
         theme.font_size = px(BASE_FONT_SIZE);
         if let Some(mono) = mono {
             theme.mono_font_family = mono;
@@ -189,7 +229,9 @@ pub trait ElevatedSurface: Styled + Sized {
 impl<T: Styled + Sized> ElevatedSurface for T {}
 
 pub fn font_family() -> SharedString {
-    FONT_FAMILY.into()
+    system_families()
+        .and_then(|families| families.ui)
+        .unwrap_or_else(|| FONT_FAMILY.into())
 }
 
 pub fn background() -> Hsla {
@@ -406,6 +448,20 @@ pub fn calendar_color(index: usize) -> Hsla {
     }
 }
 
+/// Outlook's category presets in order (`preset0` Red .. `preset24` DarkCranberry).
+const CATEGORY_PRESETS: [u32; 25] = [
+    0xd13438, 0xf7630c, 0x8e562e, 0xffb900, 0x107c10, 0x00b7c3, 0x498205, 0x0078d4, 0x8764b8,
+    0xc50f1f, 0x69797e, 0x4a5459, 0x7a7574, 0x5d5a58, 0x393939, 0xa4262c, 0xca5010, 0x603d30,
+    0xc19c00, 0x0b6a0b, 0x038387, 0x5c7e10, 0x004e8c, 0x5c2e91, 0x750b1c,
+];
+
+/// `None` for a preset Outlook does not define.
+pub fn category_color(preset: u8) -> Option<Hsla> {
+    CATEGORY_PRESETS
+        .get(usize::from(preset))
+        .map(|hex| color(*hex))
+}
+
 pub fn avatar_palette_len() -> usize {
     palette().avatar_palette.len()
 }
@@ -425,6 +481,13 @@ mod tests {
             super::calendar_color(1 + avatar_palette_len()),
             avatar_color(0)
         );
+    }
+
+    #[test]
+    fn category_presets_cover_outlooks_twenty_five_colors() {
+        assert_eq!(super::category_color(0), Some(color(0xd13438)));
+        assert_eq!(super::category_color(24), Some(color(0x750b1c)));
+        assert_eq!(super::category_color(25), None);
     }
 
     #[test]

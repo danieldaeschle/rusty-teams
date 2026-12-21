@@ -16,22 +16,24 @@ use serde_json::Value;
 /// Page script. Returns `{opened, freshResources, asksForSignIn}`. `opened` counts sealed entries
 /// decrypted with the `msal.cache.encryption` cookie. `freshResources` lists the origins (never the
 /// tokens) of bearer access tokens whose `expiresOn` is still in the future, in the clear or opened.
-/// `asksForSignIn` is Teams web's own state after a failed renewal: an access token issued before
-/// it can still be valid for hours while the page already shows "We need you to sign in again".
-pub(crate) static PAGE_EXPRESSION: LazyLock<String> =
-    LazyLock::new(|| PAGE_TEMPLATE.replace("__UNSEAL__", session::UNSEAL_SCRIPT));
+/// `asksForSignIn` is Teams web's own state after a failed renewal of the active account: an access
+/// token issued before it can still be valid for hours while the page already shows "We need you to
+/// sign in again". The record of an org whose tenant login fails (a guest org that asks for MFA)
+/// does not count, else the sign-in window never closes for a user with such an org.
+pub(crate) static PAGE_EXPRESSION: LazyLock<String> = LazyLock::new(|| {
+    PAGE_TEMPLATE
+        .replace("__UNSEAL__", session::UNSEAL_SCRIPT)
+        .replace("__ASKS_FOR_SIGN_IN__", session::ASKS_FOR_SIGN_IN_SCRIPT)
+});
 
 const PAGE_TEMPLATE: &str = r#"(async () => {
   const sealed = [];
   const plain = [];
-  let asksForSignIn = false;
+  const asksForSignIn = (__ASKS_FOR_SIGN_IN__)();
   for (let index = 0; index < localStorage.length; index++) {
     const key = localStorage.key(index);
-    const text = localStorage.getItem(key) || '';
-    if (/^tmp\.auth\.v1\..+\.UserAuthState\.UserAuthState$/.test(key)
-      && /"(LoginError|InteractionRequired)"/.test(text)) asksForSignIn = true;
     let entry;
-    try { entry = JSON.parse(text); } catch (error) { continue; }
+    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
     if (!entry || typeof entry !== 'object') continue;
     if (entry.id && entry.nonce && entry.data) sealed.push([key, entry]);
     else plain.push(entry);
@@ -123,6 +125,44 @@ pub(crate) fn sign_in_ready(
         }
     }
 }
+
+/// Removes stale MSAL cache entries and Teams auth-error records from `localStorage` on
+/// `teams.cloud.microsoft` without touching Microsoft's sign-in cookies (`ESTSAUTHPERSISTENT`).
+///
+/// When every 24-hour refresh token has expired, Teams keeps rendering cached chats with an
+/// auth-error flag (`tmp.auth.v1.*.UserAuthState`) instead of redirecting to
+/// `login.microsoftonline.com`. Clearing those stale entries forces a top-level OAuth authorize
+/// on the next load, which renews silently when the sign-in cookie is still valid or shows the
+/// real Microsoft sign-in prompt when interaction (e.g. MFA) is required.
+pub(crate) const CLEAR_STALE_AUTH_EXPRESSION: &str = r#"(() => {
+  let removed = 0;
+  const keys = [];
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index);
+    if (key) keys.push(key);
+  }
+  for (const key of keys) {
+    if (key.startsWith('tmp.auth.v1.') || key.startsWith('msal.') || key.endsWith('active-account-filters')) {
+      localStorage.removeItem(key);
+      removed++;
+      continue;
+    }
+    let entry;
+    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
+    if (!entry || typeof entry !== 'object') continue;
+    const isMsal = entry.credentialType === 'AccessToken'
+      || entry.credentialType === 'RefreshToken'
+      || entry.credentialType === 'IdToken'
+      || entry.credentialType === 'Account'
+      || typeof entry.homeAccountId === 'string'
+      || (entry.id && entry.nonce && entry.data);
+    if (isMsal) {
+      localStorage.removeItem(key);
+      removed++;
+    }
+  }
+  return removed;
+})()"#;
 
 /// Scope the guest-org probe asks Graph for. A leftover token for another resource does not
 /// satisfy that call, which is why a guest sign-in must not treat every fresh realm token as done.
@@ -219,6 +259,13 @@ mod tests {
             page_tokens(&json!({"opened": 3, "freshResources": []})),
             PageTokens::None
         );
+    }
+
+    #[test]
+    fn the_page_script_uses_the_shared_sign_in_check() {
+        assert!(PAGE_EXPRESSION.contains(session::ASKS_FOR_SIGN_IN_SCRIPT));
+        assert!(!PAGE_EXPRESSION.contains("__ASKS_FOR_SIGN_IN__"));
+        assert!(!PAGE_EXPRESSION.contains("__UNSEAL__"));
     }
 
     #[test]
