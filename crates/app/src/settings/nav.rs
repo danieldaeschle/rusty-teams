@@ -99,6 +99,9 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.appearance.theme"),
             tr("settings.appearance.font"),
             tr("settings.appearance.color_scheme"),
+            tr("settings.appearance.accent"),
+            tr("settings.appearance.ui_font"),
+            tr("settings.appearance.code_font"),
         ],
         SettingsSection::Chats => vec![
             tr("settings.chats.density"),
@@ -488,6 +491,9 @@ mod tests {
                 "settings.appearance.language.title",
                 "settings.appearance.theme",
                 "settings.appearance.color_scheme",
+                "settings.appearance.accent",
+                "settings.appearance.ui_font",
+                "settings.appearance.code_font",
             ],
             SettingsSection::Chats => &[
                 "settings.chats.density",
