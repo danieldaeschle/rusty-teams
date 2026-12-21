@@ -157,6 +157,8 @@ pub(crate) struct Fake {
     pub(crate) window_requests: Mutex<Vec<(String, chatsvc::WindowDirection)>>,
     pub(crate) search_identities: Mutex<Vec<substrate_search::SearchIdentity>>,
     pub(crate) omit_member_email: Mutex<bool>,
+    pub(crate) delete_status: Mutex<Option<u16>>,
+    pub(crate) cloud_file: Mutex<Option<UploadedFile>>,
     pub(crate) activity_feed: Mutex<chatsvc::ActivitySnapshot>,
     pub(crate) app_channel_horizon_ms: Mutex<i64>,
     pub(crate) chat_pictures: Mutex<Vec<SentPicture>>,
@@ -844,8 +846,20 @@ impl Remote for Handle {
         Ok(())
     }
 
-    async fn delete_file(&self, file: &UploadedFile) -> Result<()> {
+    async fn cloud_file_reference(&self, _file: &graph::CloudFile) -> Result<UploadedFile> {
+        Ok(self.cloud_file.lock().unwrap().clone().unwrap())
+    }
+
+    async fn delete_file(&self, file: &store::DiscardedUpload) -> Result<()> {
         self.record(format!("delete_file {}", file.item_id));
+        if let Some(status) = *self.delete_status.lock().unwrap() {
+            return Err(graph::Error::Session(session::Error::api(
+                status,
+                "https://graph.microsoft.com/v1.0/drives/drive/items/item",
+                json!({}),
+            ))
+            .into());
+        }
         Ok(())
     }
 

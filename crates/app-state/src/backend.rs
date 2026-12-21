@@ -110,7 +110,10 @@ pub enum BackendEvent {
     Core(CoreEvent),
     Live(LiveState),
     Typing(TypingEvent),
-    Synced(DateTime<Utc>),
+    Synced {
+        at: DateTime<Utc>,
+        full: bool,
+    },
     LiveRetry(Arc<Notify>),
     Orgs(Vec<app_base::orgs::Org>),
     /// Opens the account's guest orgs on the home org's session.
@@ -155,7 +158,7 @@ impl BackendEvent {
             }
             BackendEvent::Live(_) => "Live".into(),
             BackendEvent::Typing(_) => "Typing".into(),
-            BackendEvent::Synced(_) => "Synced".into(),
+            BackendEvent::Synced { .. } => "Synced".into(),
             BackendEvent::LiveRetry(_) => "LiveRetry".into(),
             BackendEvent::Orgs(_) => "Orgs".into(),
             BackendEvent::Opener(_) => "Opener".into(),
@@ -414,6 +417,7 @@ async fn supervise(
     let _ = events.send(BackendEvent::CallPresence(call_presence));
     let _ = events.send(BackendEvent::Opener(OrgOpener {
         home: home.clone(),
+        home_engine: org.engine.clone(),
         launcher,
         activity: activity.clone(),
         presence: presence.clone(),
@@ -427,6 +431,7 @@ async fn supervise(
 #[derive(Clone)]
 pub struct OrgOpener {
     home: Home,
+    home_engine: Arc<Engine>,
     launcher: Arc<CallLauncher>,
     activity: watch::Receiver<bool>,
     presence: presence_link::Unregister,
@@ -437,7 +442,12 @@ impl OrgOpener {
     pub fn open(&self, tenant: &str, store: Arc<Store>) -> OpenOrg {
         self.watches.opened(tenant);
         let (events, receiver) = mpsc::unbounded_channel();
-        let org = OrgBackend::open(&self.home, Some(tenant.to_owned()), store, &events);
+        let org = OrgBackend::open(
+            &self.home,
+            Some((tenant, &self.home_engine)),
+            store,
+            &events,
+        );
         let _ = events.send(BackendEvent::Calls(
             self.launcher.clone(),
             Arc::new(org.session.clone()),
@@ -565,23 +575,25 @@ impl OrgBackend {
     /// Builds the org's engine and hands it to the window.
     fn open(
         home: &Home,
-        guest_tenant: Option<String>,
+        guest: Option<(&str, &Arc<Engine>)>,
         store: Arc<Store>,
         events: &EventSender,
     ) -> OrgBackend {
         // Chat files of a guest org go to the home OneDrive: the guest tenant has none.
-        let (session, home_drive) = match &guest_tenant {
-            Some(tenant) => (home.session.in_tenant(tenant), Some(home.session.clone())),
-            None => (home.session.clone(), None),
+        let session = match guest {
+            Some((tenant, _)) => home.session.in_tenant(tenant),
+            None => home.session.clone(),
         };
         let build = || {
             let graph = Graph::new(session.clone());
-            let graph = match &home_drive {
-                Some(home) => graph.with_home_drive(home.clone()),
-                None => graph,
+            let engine = match guest {
+                Some((_, owner)) => {
+                    SyncEngine::new(graph.with_home_drive(home.session.clone()), store.clone())
+                        .with_home_engine(owner.clone())
+                }
+                None => SyncEngine::new(graph, store.clone()),
             };
-            SyncEngine::new(graph, store.clone())
-                .with_folder_source(Arc::new(ChatsvcFolderSource::new(&session)))
+            engine.with_folder_source(Arc::new(ChatsvcFolderSource::new(&session)))
         };
         let engine = image_directory(&home.account)
             .and_then(|directory| {
@@ -595,7 +607,7 @@ impl OrgBackend {
         OrgBackend {
             home: home.clone(),
             session,
-            guest_tenant,
+            guest_tenant: guest.map(|(tenant, _)| tenant.to_owned()),
             store,
             engine,
         }
@@ -914,7 +926,10 @@ async fn refresh_loop(
                     live_refused.load(Ordering::SeqCst),
                     &renewal,
                 )));
-                let _ = events.send(BackendEvent::Synced(Utc::now()));
+                let _ = events.send(BackendEvent::Synced {
+                    at: Utc::now(),
+                    full: resync == Resync::Full,
+                });
                 if resync == Resync::Chats {
                     clock.record(resync, started, true, false);
                     continue;
