@@ -1,19 +1,20 @@
 use std::time::{Duration, Instant};
 
-pub(super) struct ReceiveGate {
+/// Limits a video source to a frame rate and keeps its average there, whatever the source sends.
+pub struct ReceiveGate {
     period: Duration,
     next: Option<Instant>,
 }
 
 impl ReceiveGate {
-    pub(super) fn new(fps: u32) -> Self {
+    pub fn new(fps: u32) -> Self {
         Self {
             period: Duration::from_secs(1) / fps.max(1),
             next: None,
         }
     }
 
-    pub(super) fn admit(&mut self, now: Instant) -> bool {
+    pub fn admit(&mut self, now: Instant) -> bool {
         // Keep the cadence through jitter, but never bank unused slots during a pause.
         let due = self.next.unwrap_or(now);
         if due.saturating_duration_since(now) > self.period / 3 {
@@ -47,6 +48,18 @@ mod tests {
                 };
                 assert!(gate.admit(start + period * i + jitter));
             }
+        }
+    }
+
+    #[test]
+    fn a_source_a_little_faster_than_the_limit_is_shown_at_the_limit() {
+        for source_fps in [36, 40, 50] {
+            let mut gate = ReceiveGate::new(30);
+            let start = Instant::now();
+            let shown = (0..source_fps * 10)
+                .filter(|frame| gate.admit(start + Duration::from_secs(1) / source_fps * *frame))
+                .count();
+            assert!((290..=301).contains(&shown), "{source_fps} fps: {shown}");
         }
     }
 

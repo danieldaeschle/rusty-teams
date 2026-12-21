@@ -165,10 +165,11 @@ pub fn health_indicator(app: &Entity<AppState>, model: &CallModel) -> Option<Any
                     ),
             )
             .content(move |_, _, cx| {
-                app.read(cx)
-                    .call
-                    .as_ref()
-                    .map_or_else(div, |call| health_popover(&call.model))
+                let state = app.read(cx);
+                match state.call.as_ref() {
+                    Some(call) => health_popover(&call.model),
+                    None => div(),
+                }
             })
             .into_any_element(),
     )

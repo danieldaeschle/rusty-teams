@@ -116,14 +116,17 @@ impl<C> Default for Sleep<C> {
 }
 
 impl<C> Sleep<C> {
+    #[cfg(windows)]
     pub(crate) fn touch(&mut self, now: Instant) {
         self.last_use = now;
     }
 
+    #[cfg(windows)]
     pub(crate) fn asleep(&self) -> bool {
         self.asleep
     }
 
+    #[cfg(test)]
     pub(crate) fn should_sleep(&self, activity: Activity, now: Instant) -> bool {
         self.quiet(now) && blocker(activity).is_none()
     }

@@ -313,21 +313,22 @@ impl AppState {
                 cx.notify();
             }
             TaskDialogKind::Url { url, fallback_url } => {
-                let allowed = match &app {
-                    Some((app, _)) => app.allows_task_url(&url),
-                    None => url.starts_with("https://"),
+                let allowed = |candidate: &str| match &app {
+                    Some((app, _)) => app.allows_task_url(candidate),
+                    None => candidate.starts_with("https://"),
                 };
-                if !allowed {
+                if !allowed(&url) {
                     app_base::diagnostics::record(
                         "task dialog: refused a url outside the app's domains",
                     );
                     return;
                 }
+                let fallback_url = allowed_fallback(&url, fallback_url, allowed);
                 let (app_id, bot_id, web_application_resource, valid_domains) = match app {
                     Some((app, bot_id)) => (
-                        app.app_id,
+                        app.app_id.clone(),
                         bot_id,
-                        app.web_application_resource,
+                        app.own_sso_resource(&url),
                         app.valid_domains,
                     ),
                     None => (String::new(), String::new(), None, Vec::new()),
@@ -414,21 +415,30 @@ impl AppState {
     }
 
     pub fn bot_identity(&self, conversation_id: &str, application_id: &str) -> Option<BotIdentity> {
-        let apps = self.bot_apps.get(conversation_id)?;
-        let matched = apps
+        let sender = |app: &&ChatApp| app.has_bot(application_id) || app.app_id == application_id;
+        let app = self
+            .bot_apps
+            .get(conversation_id)?
             .iter()
-            .find(|app| app.has_bot(application_id) || app.app_id == application_id);
-        let app = matched?;
+            .find(sender)
+            .or_else(|| self.user_apps.iter().flatten().find(sender))?;
         Some(BotIdentity {
             name: app.name.clone(),
-            icon_url: app.small_image_url.clone(),
+            // An AMS icon needs the account; without one the stored bot avatar, fetched with it, shows.
+            icon_url: app
+                .small_image_url
+                .clone()
+                .filter(|url| !chatsvc::is_ams_object_url(url)),
         })
     }
 
+    /// A call for a chat whose apps are in means the bot is not among them.
     pub fn request_chat_apps(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        if self.bot_apps.contains_key(conversation_id)
-            || self.bot_apps_pending.contains(conversation_id)
-        {
+        if self.bot_apps.contains_key(conversation_id) {
+            self.request_user_apps(cx);
+            return;
+        }
+        if self.bot_apps_pending.contains(conversation_id) {
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -455,6 +465,26 @@ impl AppState {
         .detach();
     }
 
+    fn request_user_apps(&mut self, cx: &mut Context<Self>) {
+        if self.user_apps.is_some() {
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        self.user_apps = Some(Vec::new());
+        let receiver = runtime::spawn(async move { engine.user_apps().await.map(<[_]>::to_vec) });
+        cx.spawn(async move |this, cx| {
+            let apps = receiver.await.ok().and_then(Result::ok).unwrap_or_default();
+            this.update(cx, |state, cx| {
+                state.user_apps = Some(apps);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn apply_bot_titles(&mut self) {
         let me = self.directory.me.clone();
         for chat in self.sidebar.chats.iter_mut() {
@@ -472,6 +502,15 @@ impl AppState {
     }
 }
 
+/// The fallback is what opens outside a web view, so it meets the same domains as the url.
+fn allowed_fallback(url: &str, fallback_url: String, allowed: impl Fn(&str) -> bool) -> String {
+    if allowed(&fallback_url) {
+        fallback_url
+    } else {
+        url.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -480,10 +519,52 @@ mod tests {
     use store::Store;
     use teams_core::{CardActionOutcome, TaskDialog, TaskDialogKind};
 
-    use super::CardAnswer;
+    use super::{CardAnswer, allowed_fallback};
     use crate::app_state::{AppState, Mode};
     use crate::card_state::CardScope;
     use crate::task_dialog::UrlDialogNext;
+
+    fn app(id: &str, name: &str, bot_ids: &[&str]) -> teams_core::ChatApp {
+        teams_core::ChatApp {
+            app_id: id.into(),
+            name: name.into(),
+            bot_ids: bot_ids.iter().map(|bot| (*bot).into()).collect(),
+            small_image_url: None,
+            accent_color: None,
+            web_application_resource: None,
+            valid_domains: Vec::new(),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_bot_missing_from_the_chat_apps_takes_its_name_from_the_user_apps(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app_state = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let chat = "19:me_bot@unq.gbl.spaces";
+        let cdn = "https://res.cdn.office.net/teamsappdata/polls.png";
+        let ams = "https://eu-api.asyncgw.teams.microsoft.com/v1/objects/0-x/views/imgpsh_fullsize";
+        let (before, notices, polls) = cx.update(|cx| {
+            app_state.update(cx, |state, _| {
+                let mut polls = app("app-polls", "Polls", &["bot-polls"]);
+                polls.small_image_url = Some(cdn.into());
+                state.bot_apps.insert(chat.into(), vec![polls]);
+                let before = state.bot_identity(chat, "28:bot-notices");
+                let mut notices = app("app-notices", "Notices", &["bot-notices"]);
+                notices.small_image_url = Some(ams.into());
+                state.user_apps = Some(vec![app("app-other", "Other", &["bot-polls"]), notices]);
+                (
+                    before,
+                    state.bot_identity(chat, "28:bot-notices").unwrap(),
+                    state.bot_identity(chat, "28:bot-polls").unwrap(),
+                )
+            })
+        });
+        assert!(before.is_none());
+        assert_eq!(notices.name, "Notices");
+        assert_eq!(notices.icon_url, None);
+        assert_eq!(polls.name, "Polls");
+        assert_eq!(polls.icon_url.as_deref(), Some(cdn));
+    }
 
     fn finish(cx: &mut TestAppContext, answer: CardAnswer) -> (UrlDialogNext, Option<String>) {
         let store = Arc::new(Store::open_in_memory().unwrap());
@@ -525,6 +606,29 @@ mod tests {
         let (next, note) = finish(cx, Err("Not connected".into()));
         assert_eq!(next, UrlDialogNext::Close);
         assert_eq!(note.as_deref(), Some("Not connected"));
+    }
+
+    #[test]
+    fn a_fallback_outside_the_apps_domains_opens_the_checked_url_instead() {
+        let app = chatsvc::ChatApp {
+            app_id: "a".into(),
+            name: "Bot".into(),
+            bot_ids: Vec::new(),
+            small_image_url: None,
+            accent_color: None,
+            web_application_resource: None,
+            valid_domains: vec!["bot.example".into()],
+        };
+        let allowed = |candidate: &str| app.allows_task_url(candidate);
+        let url = "https://bot.example/ok";
+        assert_eq!(
+            allowed_fallback(url, "https://other.example/x".into(), allowed),
+            url
+        );
+        assert_eq!(
+            allowed_fallback(url, "https://bot.example/web".into(), allowed),
+            "https://bot.example/web"
+        );
     }
 
     #[gpui_kit::test]

@@ -118,7 +118,7 @@ pub fn folded_items(
     }
     for item in &folded.items {
         popup = match item {
-            Foldable::View => view_submenu(popup, window, cx, app, model, folded.fullscreen),
+            Foldable::View => view_submenu(popup, window, cx, app, folded.fullscreen),
             Foldable::Reactions => reactions_submenu(popup, window, cx, app, model),
             Foldable::RaiseHand => hand_item(popup, app, model),
             Foldable::People => people_item(popup, app, folded.people_open),
@@ -134,7 +134,6 @@ fn view_submenu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
     app: &Entity<AppState>,
-    _model: &CallModel,
     fullscreen: bool,
 ) -> PopupMenu {
     let app = app.clone();

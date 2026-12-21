@@ -3,6 +3,8 @@ use gpui_kit::*;
 
 use crate::i18n::tr;
 
+use crate::keyboard_layout::{self, LayoutBinding};
+
 use super::actions::{
     COMPOSER_KEY_CONTEXT as COMPOSER_CONTEXT, EditLastMessage, EditLink, InsertTableLine, NewChat,
     OpenSwitcher, PastePlainText, RemoveTableLine, ReplyToHovered, ScheduleSend, SetHeading1,
@@ -25,6 +27,13 @@ const ALTERNATE_KEYS: &[(&str, &str)] = &[
     ("Zoom in", "ctrl-shift-+"),
     ("Zoom out", "ctrl-_"),
     ("Zoom out", "ctrl-shift--"),
+];
+
+/// Linux folds Shift into the symbol (Alt+Shift+= arrives as Alt++), so these are bound there only.
+const LINUX_SHIFTED_KEYS: &[(&str, &str)] = &[
+    ("Zoom in on shared content", "alt-+"),
+    ("Zoom out on shared content", "alt-_"),
+    ("Reset zoom on shared content", "alt-)"),
 ];
 
 actions!(
@@ -79,6 +88,10 @@ actions!(
         ZoomShareIn,
         ZoomShareOut,
         ZoomShareReset,
+        PanShareUp,
+        PanShareDown,
+        PanShareLeft,
+        PanShareRight,
         ShowShortcuts,
         OpenSettings,
         ZoomIn,
@@ -128,7 +141,7 @@ pub struct Shortcut {
     pub keys: &'static str,
     pub mac_keys: Option<&'static str>,
     pub scope: Scope,
-    bind: fn(&str, Option<&str>) -> KeyBinding,
+    action: fn() -> Box<dyn Action>,
 }
 
 macro_rules! shortcut {
@@ -139,7 +152,7 @@ macro_rules! shortcut {
             keys: $keys,
             mac_keys: $mac_keys,
             scope: Scope::$scope,
-            bind: |keys, context| KeyBinding::new(keys, $action, context),
+            action: || Box::new($action),
         }
     };
 }
@@ -212,7 +225,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Calls, GlobalOverTextFields, "Decline call", "ctrl-shift-d", Some("cmd-shift-d"), DeclineCall),
     shortcut!(Calls, GlobalOverTextFields, "Join the meeting from its reminder", "ctrl-shift-j", Some("cmd-shift-j"), JoinMeetingFromToast),
     shortcut!(Calls, GlobalOverTextFields, "Hang up or leave", "ctrl-shift-h", Some("cmd-shift-h"), HangUpCall),
-    shortcut!(Calls, GlobalOverTextFields, "Mute or unmute", "ctrl-shift-m", None, ToggleCallMute),
+    shortcut!(Calls, GlobalOverTextFields, "Mute or unmute", "ctrl-shift-m", Some("cmd-shift-m"), ToggleCallMute),
     shortcut!(Calls, GlobalOverTextFields, "Turn camera on or off", "ctrl-shift-o", Some("cmd-shift-o"), ToggleCallCamera),
     shortcut!(Calls, GlobalOverTextFields, "Open the share menu or stop sharing", "ctrl-shift-e", Some("cmd-shift-e"), ToggleCallShare),
     shortcut!(Calls, GlobalOverTextFields, "Raise or lower hand", "ctrl-shift-k", Some("cmd-shift-k"), ToggleCallHand),
@@ -222,11 +235,20 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Calls, GlobalOverTextFields, "Start an audio call in this chat", "alt-shift-a", None, StartAudioCall),
     shortcut!(Calls, GlobalOverTextFields, "Start a video call in this chat", "alt-shift-v", None, StartVideoCall),
     shortcut!(Calls, GlobalOverTextFields, "Full screen", "f11", None, ToggleCallFullscreen),
-    shortcut!(Calls, GlobalOverTextFields, "Zoom in on shared content", "alt-shift-=", None, ZoomShareIn),
-    shortcut!(Calls, GlobalOverTextFields, "Zoom out on shared content", "alt-shift--", None, ZoomShareOut),
-    shortcut!(Calls, GlobalOverTextFields, "Reset zoom on shared content", "alt-shift-0", None, ZoomShareReset),
-    shortcut!(Calls, OutsideTextFields, "Hold to talk while muted", "ctrl-space", None, PushToTalk),
+    shortcut!(Calls, GlobalOverTextFields, "Zoom in on shared content", "alt-shift-=", Some("cmd-alt-="), ZoomShareIn),
+    shortcut!(Calls, GlobalOverTextFields, "Zoom out on shared content", "alt-shift--", Some("cmd-alt--"), ZoomShareOut),
+    shortcut!(Calls, GlobalOverTextFields, "Reset zoom on shared content", "alt-shift-0", Some("cmd-alt-0"), ZoomShareReset),
+    shortcut!(Calls, OutsideTextFields, "Pan shared content up", "alt-shift-up", Some("cmd-alt-up"), PanShareUp),
+    shortcut!(Calls, OutsideTextFields, "Pan shared content down", "alt-shift-down", Some("cmd-alt-down"), PanShareDown),
+    shortcut!(Calls, OutsideTextFields, "Pan shared content left", "alt-shift-left", Some("cmd-alt-left"), PanShareLeft),
+    shortcut!(Calls, OutsideTextFields, "Pan shared content right", "alt-shift-right", Some("cmd-alt-right"), PanShareRight),
+    shortcut!(Calls, OutsideTextFields, PUSH_TO_TALK_LABEL, "ctrl-space", Some("alt-space"), PushToTalk),
 ];
+
+/// Push to talk lasts while Ctrl, or Option on a Mac, is held with Space.
+pub fn push_to_talk_modifier_held(modifiers: &Modifiers) -> bool {
+    modifiers.control || (cfg!(target_os = "macos") && modifiers.alt)
+}
 
 impl Shortcut {
     pub fn keys_for_platform(&self) -> &'static str {
@@ -240,8 +262,9 @@ impl Shortcut {
         display_keys(self.keys_for_platform())
     }
 
-    fn bindings(&self) -> Vec<KeyBinding> {
-        let contexts: &[Option<&str>] = match self.scope {
+    /// Every key and context this shortcut is bound to, in binding order.
+    fn sources(&self) -> Vec<LayoutBinding> {
+        let contexts: &[Option<&'static str>] = match self.scope {
             Scope::Global => &[None],
             Scope::OutsideComposer => &[Some(OUTSIDE_COMPOSER_CONTEXT)],
             Scope::GlobalOverTextFields => &[None, Some(TEXT_FIELD_CONTEXT)],
@@ -249,15 +272,25 @@ impl Shortcut {
             Scope::Composer => &[Some(COMPOSER_CONTEXT)],
         };
         let mut keys = vec![self.keys];
+        let linux_keys = LINUX_SHIFTED_KEYS
+            .iter()
+            .filter(|_| cfg!(target_os = "linux"));
         keys.extend(
             ALTERNATE_KEYS
                 .iter()
+                .chain(linux_keys)
                 .filter(|(label, _)| *label == self.label)
                 .map(|(_, alternate)| *alternate),
         );
         keys.extend(self.mac_keys.filter(|_| cfg!(target_os = "macos")));
         keys.iter()
-            .flat_map(|keys| contexts.iter().map(|context| (self.bind)(keys, *context)))
+            .flat_map(|keys| {
+                contexts.iter().map(|context| LayoutBinding {
+                    keys,
+                    context: *context,
+                    action: self.action,
+                })
+            })
             .collect()
     }
 }
@@ -273,6 +306,8 @@ pub fn label_text(label: &str) -> String {
     tr(&format!("shortcuts.label.{slug}"))
 }
 
+pub const PUSH_TO_TALK_LABEL: &str = "Hold to talk while muted";
+
 pub fn keys_for_label(label: &str) -> Option<String> {
     SHORTCUTS
         .iter()
@@ -281,6 +316,15 @@ pub fn keys_for_label(label: &str) -> Option<String> {
 }
 
 pub fn display_keys(keys: &str) -> String {
+    format_keys(keys, true)
+}
+
+/// Keep English key names searchable when a different UI language is selected.
+pub(super) fn english_display_keys(keys: &str) -> String {
+    format_keys(keys, false)
+}
+
+fn format_keys(keys: &str, localized: bool) -> String {
     let (modifiers, key) = match keys.strip_suffix("--") {
         Some(modifiers) => (modifiers, "-"),
         None => keys.rsplit_once('-').unwrap_or(("", keys)),
@@ -289,34 +333,44 @@ pub fn display_keys(keys: &str) -> String {
         .split('-')
         .filter(|part| !part.is_empty())
         .chain([key])
-        .map(|part| match part {
-            "ctrl" => "Ctrl".to_owned(),
-            "cmd" => "Cmd".to_owned(),
-            "alt" => "Alt".to_owned(),
-            "shift" => "Shift".to_owned(),
-            "up" => "Up".to_owned(),
-            "down" => "Down".to_owned(),
-            "enter" => "Enter".to_owned(),
-            "space" => "Space".to_owned(),
-            "pageup" => "Page Up".to_owned(),
-            "pagedown" => "Page Down".to_owned(),
-            "home" => "Home".to_owned(),
-            "end" => "End".to_owned(),
-            "=" => "Plus".to_owned(),
-            "-" => "Minus".to_owned(),
-            other => other.to_uppercase(),
+        .map(|part| {
+            let (catalog_key, english) = match part {
+                "ctrl" => return "Ctrl".to_owned(),
+                "cmd" => return "Cmd".to_owned(),
+                "alt" => return "Alt".to_owned(),
+                "shift" => ("shortcuts.key.shift", "Shift"),
+                "up" => ("shortcuts.key.up", "Up"),
+                "down" => ("shortcuts.key.down", "Down"),
+                "left" => ("shortcuts.key.left", "Left"),
+                "right" => ("shortcuts.key.right", "Right"),
+                "enter" => ("shortcuts.key.enter", "Enter"),
+                "space" => ("shortcuts.key.space", "Space"),
+                "pageup" => ("shortcuts.key.page_up", "Page Up"),
+                "pagedown" => ("shortcuts.key.page_down", "Page Down"),
+                "home" => ("shortcuts.key.home", "Home"),
+                "end" => ("shortcuts.key.end", "End"),
+                "=" => ("shortcuts.key.plus", "Plus"),
+                "-" => ("shortcuts.key.minus", "Minus"),
+                "escape" => ("shortcuts.key.escape", "Esc"),
+                other => return other.to_uppercase(),
+            };
+            if localized {
+                tr(catalog_key)
+            } else {
+                english.to_owned()
+            }
         })
         .collect::<Vec<_>>()
         .join("+")
 }
 
 pub fn bind_scopes(cx: &mut App, scopes: &[Scope]) {
-    cx.bind_keys(
-        SHORTCUTS
-            .iter()
-            .filter(|shortcut| scopes.contains(&shortcut.scope))
-            .flat_map(Shortcut::bindings),
-    );
+    let sources = SHORTCUTS
+        .iter()
+        .filter(|shortcut| scopes.contains(&shortcut.scope))
+        .flat_map(Shortcut::sources)
+        .collect();
+    keyboard_layout::bind(cx, sources);
 }
 
 /// Only these keys, not every key bound to the same caret movements (Cmd+Left on
@@ -341,9 +395,12 @@ pub fn shortcuts_in(group: Group) -> impl Iterator<Item = &'static Shortcut> {
 mod tests {
     use std::collections::HashSet;
 
-    use gpui_kit::{KeyContext, Keystroke, TestAppContext};
+    use gpui_kit::{KeyContext, Keystroke, Modifiers, TestAppContext};
 
-    use super::{Group, SHORTCUTS, Scope, Shortcut, display_keys, shortcuts_in};
+    use super::{
+        Group, SHORTCUTS, Scope, Shortcut, display_keys, label_text, push_to_talk_modifier_held,
+        shortcuts_in,
+    };
     use crate::views::shell::bind_keys;
 
     fn bound_action(cx: &mut TestAppContext, keys: &str, contexts: &[&str]) -> Option<String> {
@@ -367,7 +424,63 @@ mod tests {
     }
 
     fn action_name(shortcut: &Shortcut) -> String {
-        shortcut.bindings()[0].action().name().to_owned()
+        (shortcut.action)().name().to_owned()
+    }
+
+    fn action_for(label: &str) -> String {
+        action_name(
+            SHORTCUTS
+                .iter()
+                .find(|shortcut| shortcut.label == label)
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn push_to_talk_lasts_while_its_modifier_is_held() {
+        let option = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        assert!(push_to_talk_modifier_held(&Modifiers::control()));
+        assert_eq!(
+            push_to_talk_modifier_held(&option),
+            cfg!(target_os = "macos")
+        );
+        assert!(!push_to_talk_modifier_held(&Modifiers::shift()));
+    }
+
+    #[test]
+    fn shortcut_keys_are_displayed_in_french() {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("fr");
+        assert_eq!(display_keys("ctrl-shift-a"), "Ctrl+Maj+A");
+        assert_eq!(display_keys("pageup"), "Page préc.");
+        assert_eq!(display_keys("home"), "Début");
+        assert_eq!(display_keys("alt-shift--"), "Alt+Maj+Moins");
+    }
+
+    #[test]
+    fn every_shortcut_label_resolves_in_english_german_and_french() {
+        let _guard = crate::i18n::locale_test_lock();
+        for locale in ["en", "de", "fr"] {
+            app_base::ui_locale::apply_locale(locale);
+            for shortcut in SHORTCUTS {
+                let text = label_text(shortcut.label);
+                assert!(
+                    !text.starts_with("shortcuts.label.") && !text.is_empty(),
+                    "{locale}: {} resolved to {text}",
+                    shortcut.label
+                );
+                if locale == "en" {
+                    assert_eq!(text, shortcut.label);
+                }
+            }
+        }
+        assert_eq!(
+            label_text("Scroll messages to the top"),
+            "Aller au début de la conversation"
+        );
     }
 
     #[gpui_kit::test]
@@ -422,44 +535,56 @@ mod tests {
         let typing = ["AppShell", "Composer", "Input"];
         assert_eq!(
             bound_action(cx, "ctrl-k", &typing),
-            Some(action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == "Insert link")
-                    .unwrap()
-            ))
+            Some(action_for("Insert link"))
         );
         assert_eq!(
             bound_action(cx, "ctrl-k", &["AppShell"]),
-            Some(action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == "Search and switch chats")
-                    .unwrap()
-            ))
+            Some(action_for("Search and switch chats"))
         );
     }
 
+    /// Linux sends Alt+Shift+= as Alt++, with Shift folded into the symbol (US layout).
+    #[cfg(target_os = "linux")]
+    #[gpui_kit::test]
+    fn share_zoom_keys_resolve_as_linux_sends_them(cx: &mut TestAppContext) {
+        registered(cx);
+        for (keys, label) in [
+            ("alt-+", "Zoom in on shared content"),
+            ("alt-_", "Zoom out on shared content"),
+            ("alt-)", "Reset zoom on shared content"),
+        ] {
+            assert_eq!(
+                bound_action(cx, keys, &["AppShell"]),
+                Some(action_for(label)),
+                "{keys}"
+            );
+        }
+    }
+
+    /// On a Mac both `keys` and `mac_keys` are bound, so neither may clash.
     #[test]
     fn no_two_shortcuts_share_keys_in_the_same_scope() {
         let mut seen = HashSet::new();
         for shortcut in SHORTCUTS {
             let scope = matches!(shortcut.scope, Scope::Composer);
-            assert!(seen.insert((shortcut.keys, scope)), "{}", shortcut.keys);
+            for keys in std::iter::once(shortcut.keys).chain(shortcut.mac_keys) {
+                assert!(seen.insert((keys, scope)), "{keys}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_mac_key_parses() {
+        for keys in SHORTCUTS.iter().filter_map(|shortcut| shortcut.mac_keys) {
+            for keystroke in keys.split(' ') {
+                assert!(Keystroke::parse(keystroke).is_ok(), "{keys}");
+            }
         }
     }
 
     #[gpui_kit::test]
     fn teams_message_presence_and_call_keys_resolve(cx: &mut TestAppContext) {
         registered(cx);
-        let action_of = |label: &str| {
-            action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == label)
-                    .unwrap(),
-            )
-        };
         let typing = ["AppShell", "Composer", "Input"];
         for (keys, label) in [
             ("ctrl-r", "Go to compose box"),
@@ -480,7 +605,7 @@ mod tests {
         ] {
             assert_eq!(
                 bound_action(cx, keys, &typing),
-                Some(action_of(label)),
+                Some(action_for(label)),
                 "{keys}"
             );
         }
@@ -527,23 +652,15 @@ mod tests {
     #[gpui_kit::test]
     fn ctrl_tab_switches_chats_also_while_typing(cx: &mut TestAppContext) {
         registered(cx);
-        let action_of = |label: &str| {
-            action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == label)
-                    .unwrap(),
-            )
-        };
         for contexts in [&["AppShell"][..], &["AppShell", "Composer", "Input"][..]] {
             assert_eq!(
                 bound_action(cx, "ctrl-tab", contexts),
-                Some(action_of("Next chat or channel")),
+                Some(action_for("Next chat or channel")),
                 "{contexts:?}"
             );
             assert_eq!(
                 bound_action(cx, "ctrl-shift-tab", contexts),
-                Some(action_of("Previous chat or channel")),
+                Some(action_for("Previous chat or channel")),
                 "{contexts:?}"
             );
         }
@@ -552,14 +669,6 @@ mod tests {
     #[gpui_kit::test]
     fn zoom_keys_match_teams_and_leave_the_composer_subscript_alone(cx: &mut TestAppContext) {
         registered(cx);
-        let action_of = |label: &str| {
-            action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == label)
-                    .unwrap(),
-            )
-        };
         for (keys, label) in [
             ("ctrl-=", "Zoom in"),
             ("ctrl-+", "Zoom in"),
@@ -570,18 +679,18 @@ mod tests {
         ] {
             assert_eq!(
                 bound_action(cx, keys, &["AppShell"]),
-                Some(action_of(label)),
+                Some(action_for(label)),
                 "{keys}"
             );
         }
         let typing = ["AppShell", "Composer", "Input"];
         assert_eq!(
             bound_action(cx, "ctrl-=", &typing),
-            Some(action_of("Subscript"))
+            Some(action_for("Subscript"))
         );
         assert_eq!(
             bound_action(cx, "ctrl--", &typing),
-            Some(action_of("Zoom out"))
+            Some(action_for("Zoom out"))
         );
         assert_eq!(display_keys("ctrl-="), "Ctrl+Plus");
     }
@@ -590,14 +699,6 @@ mod tests {
     fn composer_format_and_table_keys_match_teams(cx: &mut TestAppContext) {
         registered(cx);
         let typing = ["AppShell", "Composer", "Input"];
-        let action_of = |label: &str| {
-            action_name(
-                SHORTCUTS
-                    .iter()
-                    .find(|shortcut| shortcut.label == label)
-                    .unwrap(),
-            )
-        };
         for (keys, label) in [
             ("ctrl-shift-x", "Expand compose box"),
             ("ctrl-enter", "Send (expanded compose box)"),
@@ -613,7 +714,7 @@ mod tests {
         ] {
             assert_eq!(
                 bound_action(cx, keys, &typing),
-                Some(action_of(label)),
+                Some(action_for(label)),
                 "{keys}"
             );
         }

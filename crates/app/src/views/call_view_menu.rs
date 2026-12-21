@@ -169,11 +169,7 @@ pub(super) fn view_items(
         )
 }
 
-pub(super) fn view_button(
-    app: &Entity<AppState>,
-    _model: &CallModel,
-    fullscreen: bool,
-) -> AnyElement {
+pub(super) fn view_button(app: &Entity<AppState>, fullscreen: bool) -> AnyElement {
     let app = app.clone();
     tool_trigger(
         "call-view",

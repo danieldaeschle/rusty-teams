@@ -76,9 +76,22 @@ impl DeviceLists {
     }
 }
 
+static FACTORY: OnceLock<PeerConnectionFactory> = OnceLock::new();
+
 pub fn shared_factory() -> PeerConnectionFactory {
-    static FACTORY: OnceLock<PeerConnectionFactory> = OnceLock::new();
     FACTORY.get_or_init(PeerConnectionFactory::default).clone()
+}
+
+/// Initializes the shared `PeerConnectionFactory` on a blocking thread on first
+/// use so one-time platform probes (such as the Linux VA-API DRM subprocess
+/// probe) do not stall a Tokio async worker thread.
+pub async fn shared_factory_async() -> PeerConnectionFactory {
+    if let Some(factory) = FACTORY.get() {
+        return factory.clone();
+    }
+    tokio::task::spawn_blocking(shared_factory)
+        .await
+        .expect("peer connection factory initialization panicked")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -380,25 +393,24 @@ fn pause_for_endpoint_retry() {
 /// `StartRecording` arrives before the first one is ready. One open is enough.
 const CAPTURE_SETTLE: Duration = Duration::from_secs(2);
 
-fn capture_still_settling(started: Option<Instant>, now: Instant) -> bool {
-    started.is_some_and(|started| now.saturating_duration_since(started) < CAPTURE_SETTLE)
-}
+static CAPTURE_STARTED: Mutex<Option<(Instant, AudioDevice)>> = Mutex::new(None);
 
-fn capture_started_at() -> Option<Instant> {
+fn last_capture() -> std::sync::MutexGuard<'static, Option<(Instant, AudioDevice)>> {
     CAPTURE_STARTED
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .as_ref()
-        .copied()
 }
 
-fn note_capture_started(now: Instant) {
-    *CAPTURE_STARTED
-        .lock()
-        .unwrap_or_else(|error| error.into_inner()) = Some(now);
+/// Whether `device` was opened a moment ago. Another device is always opened at once.
+fn capture_still_settling(
+    started: Option<&(Instant, AudioDevice)>,
+    device: &AudioDevice,
+    now: Instant,
+) -> bool {
+    started.is_some_and(|(started, opened)| {
+        opened == device && now.saturating_duration_since(*started) < CAPTURE_SETTLE
+    })
 }
-
-static CAPTURE_STARTED: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub fn select_input_index(factory: &PeerConnectionFactory, index: u16) -> bool {
     // The call records later (`mic_start`). Starting here, while recording is still
@@ -407,8 +419,14 @@ pub fn select_input_index(factory: &PeerConnectionFactory, index: u16) -> bool {
     if !factory.adm_recording_enabled() {
         return factory.set_recording_device(index);
     }
-    if factory.recording_is_initialized()
-        && capture_still_settling(capture_started_at(), Instant::now())
+    let device = AudioDevice {
+        index,
+        guid: factory.recording_device_guid(index),
+        name: factory.recording_device_name(index),
+    };
+    if cfg!(target_os = "linux")
+        && factory.recording_is_initialized()
+        && capture_still_settling(last_capture().as_ref(), &device, Instant::now())
     {
         return true;
     }
@@ -417,9 +435,7 @@ pub fn select_input_index(factory: &PeerConnectionFactory, index: u16) -> bool {
     }
     let selected = factory.set_recording_device(index);
     let started = factory.init_recording() && factory.start_recording();
-    if started {
-        note_capture_started(Instant::now());
-    }
+    *last_capture() = (selected && started).then(|| (Instant::now(), device));
     #[cfg(windows)]
     let started = if selected && !started {
         // Bluetooth headsets (HFP/A2DP profile switch) can momentarily reject Init/StartRecording.
@@ -454,30 +470,29 @@ pub fn select_output_index(factory: &PeerConnectionFactory, index: u16) -> bool 
     if !factory.adm_playout_enabled() {
         return factory.set_playout_device(index);
     }
-    // Playout that has not started yet has nothing to tear down. Stopping it
-    // anyway makes the voice engine's own init open the speakers a second time.
-    if factory.playout_is_initialized() {
+    start_playout_with_retry(|| {
+        // Playout that has not started yet has nothing to tear down. Stopping it anyway makes the
+        // voice engine's own init open the speakers a second time.
+        if factory.playout_is_initialized() {
+            factory.stop_playout();
+        }
         factory.stop_playout();
+        let selected = factory.set_playout_device(index);
+        let started = factory.init_playout() && factory.start_playout();
+        (selected, started)
+    })
+}
+
+fn start_playout_with_retry(mut attempt: impl FnMut() -> (bool, bool)) -> bool {
+    let (selected, started) = attempt();
+    if device_switch_applied(selected, started) {
+        return true;
     }
-    let selected = factory.set_playout_device(index);
-    let started = factory.init_playout() && factory.start_playout();
+    // Bluetooth A2DP/HFP endpoint renegotiation can briefly reject startup.
     #[cfg(windows)]
-    let started = if selected && !started {
-        // Retry once after Bluetooth A2DP/HFP endpoint renegotiation settles.
-        pause_for_endpoint_retry();
-        factory.stop_playout();
-        let reselected = factory.set_playout_device(index);
-        reselected && factory.init_playout() && factory.start_playout()
-    } else {
-        started
-    };
-    #[cfg(windows)]
-    return device_switch_applied(selected, started);
-    #[cfg(not(windows))]
-    {
-        let _ = started;
-        selected
-    }
+    pause_for_endpoint_retry();
+    let (selected, started) = attempt();
+    device_switch_applied(selected, started)
 }
 
 #[cfg(test)]
@@ -495,13 +510,15 @@ mod tests {
     #[test]
     fn a_capture_that_just_started_is_left_alone_for_two_seconds() {
         let start = Instant::now();
-        assert!(capture_still_settling(Some(start), start));
-        assert!(capture_still_settling(
-            Some(start),
-            start + Duration::from_millis(1900)
-        ));
-        assert!(!capture_still_settling(Some(start), start + CAPTURE_SETTLE));
-        assert!(!capture_still_settling(None, start));
+        let headset = device(1, "Headset", "headset");
+        let opened = (start, headset.clone());
+        let settling =
+            |device: &AudioDevice, now| capture_still_settling(Some(&opened), device, now);
+        assert!(settling(&headset, start));
+        assert!(settling(&headset, start + Duration::from_millis(1900)));
+        assert!(!settling(&headset, start + CAPTURE_SETTLE));
+        assert!(!settling(&device(2, "Webcam", "webcam"), start));
+        assert!(!capture_still_settling(None, &headset, start));
     }
 
     #[test]
@@ -612,6 +629,23 @@ mod tests {
             ),
             Some(1)
         );
+    }
+
+    #[test]
+    fn playout_retries_once_and_requires_both_selection_and_startup() {
+        for (outcomes, expected) in [
+            (vec![(true, true)], true),
+            (vec![(true, false), (true, true)], true),
+            (vec![(true, false), (true, false)], false),
+            (vec![(false, true), (false, true)], false),
+        ] {
+            let mut attempts = outcomes.into_iter();
+            assert_eq!(
+                start_playout_with_retry(|| attempts.next().unwrap()),
+                expected
+            );
+            assert_eq!(attempts.next(), None);
+        }
     }
 
     #[test]

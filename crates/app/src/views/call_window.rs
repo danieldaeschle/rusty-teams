@@ -5,7 +5,7 @@ use gpui_kit::*;
 
 use super::actions::ToggleCallMute;
 use super::call_end_view::render_call_end;
-use super::call_pop_out::zoom_listener;
+use super::call_pop_out::on_share_view_keys;
 use super::call_stage::{StageMode, render_stage_overlay, share_stage_size_changed};
 use super::call_view::render_call_view;
 use super::conversation::{CallChat, ConversationView, hosted_conversation};
@@ -13,11 +13,10 @@ use super::image_viewer_host::ImageViewerHost;
 use super::prejoin_view::PrejoinView;
 use super::shortcuts::{
     HangUpCall, OpenLobbyList, PushToTalk, ToggleCallCamera, ToggleCallFullscreen, ToggleCallHand,
-    ToggleCallShare, ZoomShareIn, ZoomShareOut, ZoomShareReset,
+    ToggleCallShare, push_to_talk_modifier_held,
 };
 use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
 use crate::app_state::AppState;
-use crate::call::ZoomStep;
 use crate::i18n::tr;
 use crate::theme;
 use crate::window_corners::WindowCorners as _;
@@ -55,7 +54,7 @@ pub struct CallWindowView {
     last_stage_mode: Option<StageMode>,
     last_stage_size: Option<(f32, f32)>,
     last_maximized: Option<bool>,
-    last_title: String,
+    last_window_title: Option<String>,
     _app_subscription: Subscription,
     _media_subscription: Option<Subscription>,
     _activation_subscription: Subscription,
@@ -76,12 +75,18 @@ impl CallWindowView {
             }
         });
         let closing_app = app.clone();
+        let closing_view = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            leave_or_dismiss(&closing_app, cx);
-            true
+            let Ok(pending_id) = closing_view.read_with(cx, Self::pending_id) else {
+                return true;
+            };
+            leave_or_dismiss(&closing_app, pending_id, cx)
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        // A focused call button can vanish; the call shortcuts then still need the window.
+        cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx))
+            .detach();
         let viewer_app = app.clone();
         let viewer_focus = Some(focus.clone());
         let image_viewer =
@@ -97,7 +102,7 @@ impl CallWindowView {
             last_stage_mode: None,
             last_stage_size: None,
             last_maximized: None,
-            last_title: String::new(),
+            last_window_title: None,
             _app_subscription: app_subscription,
             _media_subscription: media_subscription,
             _activation_subscription: activation_subscription,
@@ -116,10 +121,18 @@ impl CallWindowView {
         }
     }
 
+    fn pending_id(&self, cx: &App) -> Option<u64> {
+        self.prejoin.as_ref().map(|view| view.read(cx).pending_id())
+    }
+
     fn sync_prejoin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self.app.read(cx).prejoin.clone();
-        let open = self.prejoin.as_ref().map(|view| view.read(cx).pending_id());
-        match (wanted, open) {
+        let wanted = self
+            .app
+            .read(cx)
+            .prejoin
+            .clone()
+            .filter(|pending| !pending.separate_window);
+        match (wanted, self.pending_id(cx)) {
             (Some(pending), Some(id)) if pending.id == id => {}
             (Some(pending), _) => {
                 let app = self.app.clone();
@@ -179,42 +192,100 @@ impl CallWindowView {
             self.app.update(cx, |state, cx| state.fit_share_stage(cx));
         }
     }
+}
 
-    fn title_bar(&self, title: String, cx: &App) -> impl IntoElement {
-        let app_icon = crate::active_appearance::current(cx).app_icon;
-        let app = self.app.clone();
-        TitleBar::new()
-            .h(px(TITLE_BAR_HEIGHT))
-            .border_b_0()
+/// A second meeting's preview must leave the live call and its controls visible.
+pub struct MeetingPreviewWindow {
+    app: Entity<AppState>,
+    preview: Entity<PrejoinView>,
+    title: String,
+}
+
+impl MeetingPreviewWindow {
+    pub fn new(
+        app: Entity<AppState>,
+        pending: &crate::call::PendingJoin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let id = pending.id;
+        let closing = app.clone();
+        window.on_window_should_close(cx, move |_, cx| leave_or_dismiss(&closing, Some(id), cx));
+        let preview = cx.new(|cx| PrejoinView::new(app.clone(), pending, window, cx));
+        Self {
+            app,
+            preview,
+            title: pending.join.title.clone(),
+        }
+    }
+}
+
+impl Render for MeetingPreviewWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = self.preview.read(cx).pending_id();
+        v_flex()
+            .size_full()
             .bg(theme::background())
-            .on_close_window(move |_, window, cx| {
-                leave_or_dismiss(&app, cx);
-                window.remove_window();
-            })
+            .window_corners(window, cx)
+            .text_color(theme::text())
+            .text_size(px(14.))
+            .child(title_bar(
+                self.app.clone(),
+                Some(id),
+                self.title.clone(),
+                cx,
+            ))
             .child(
                 h_flex()
-                    .debug_selector(|| "call-window/title-bar".into())
                     .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .gap(px(12.))
-                    .items_center()
-                    .child(
-                        img(app_icon_image(app_icon))
-                            .size(px(APP_ICON_SIZE))
-                            .flex_none(),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child(title),
-                    ),
+                    .min_h_0()
+                    .w_full()
+                    .px(px(ISLAND_GAP))
+                    .pb(px(ISLAND_GAP))
+                    .child(self.preview.clone()),
             )
     }
+}
+
+fn title_bar(
+    app: Entity<AppState>,
+    pending_id: Option<u64>,
+    title: String,
+    cx: &App,
+) -> impl IntoElement {
+    let app_icon = crate::active_appearance::current(cx).app_icon;
+    TitleBar::new()
+        .h(px(TITLE_BAR_HEIGHT))
+        .border_b_0()
+        .bg(theme::background())
+        .on_close_window(move |_, window, cx| {
+            if leave_or_dismiss(&app, pending_id, cx) {
+                window.remove_window();
+            }
+        })
+        .child(
+            h_flex()
+                .debug_selector(|| "call-window/title-bar".into())
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .gap(px(12.))
+                .items_center()
+                .child(
+                    img(app_icon_image(app_icon))
+                        .size(px(APP_ICON_SIZE))
+                        .flex_none(),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text())
+                        .child(title),
+                ),
+        )
 }
 
 fn call_action<A: Action>(
@@ -225,16 +296,29 @@ fn call_action<A: Action>(
     move |_, _, cx| app.update(cx, |state, cx| action(state, cx))
 }
 
-fn leave_or_dismiss(app: &Entity<AppState>, cx: &mut App) {
+fn leave_or_dismiss(app: &Entity<AppState>, pending_id: Option<u64>, cx: &mut App) -> bool {
     app.update(cx, |state, cx| {
+        if let Some(id) = pending_id {
+            return state.cancel_pending_join(id, cx);
+        }
+        if state
+            .prejoin
+            .as_ref()
+            .is_some_and(|pending| !pending.separate_window)
+        {
+            return false;
+        }
         if state.call.is_some() {
             state.leave_call(cx);
-        } else if state.prejoin.is_some() {
-            state.cancel_prejoin(cx);
-        } else {
-            state.dismiss_call_end(cx);
+            // Keep the stage for the remaining meeting's Resume screen.
+            return !state
+                .held_call
+                .as_ref()
+                .is_some_and(|held| held.model.kind == crate::call::CallKind::Meeting);
         }
-    });
+        state.dismiss_call_end(cx);
+        true
+    })
 }
 
 impl Focusable for CallWindowView {
@@ -265,9 +349,9 @@ impl Render for CallWindowView {
         .filter(|open| *open)
         .count();
         let title = call_window_title(state);
-        if self.last_title != title {
+        if self.last_window_title.as_deref() != Some(title.as_str()) {
             window.set_window_title(&title);
-            self.last_title.clone_from(&title);
+            self.last_window_title = Some(title.clone());
         }
         let window_width = f32::from(window.viewport_size().width);
         // The row is inset by ISLAND_GAP on both sides except in fullscreen.
@@ -294,11 +378,12 @@ impl Render for CallWindowView {
         );
         elevation::set_app_modal_layers(window, open_dialogs, cx);
         self.sync_fullscreen(fullscreen, window);
-        let title_bar = (!fullscreen).then(|| self.title_bar(title, cx));
+        let title_bar =
+            (!fullscreen).then(|| title_bar(self.app.clone(), self.pending_id(cx), title, cx));
         let release_app = self.app.clone();
         let modifier_app = self.app.clone();
         let escape_app = self.app.clone();
-        v_flex()
+        let root = v_flex()
             .id(CALL_WINDOW_TAG)
             .debug_selector(|| CALL_WINDOW_TAG.into())
             .key_context(KEY_CONTEXT)
@@ -308,7 +393,8 @@ impl Render for CallWindowView {
             .bg(theme::background())
             .window_corners(window, cx)
             .text_color(theme::text())
-            .text_size(px(14.))
+            .text_size(px(14.));
+        on_share_view_keys(root, &self.app)
             .on_action(call_action::<ToggleCallMute>(
                 &self.app,
                 AppState::toggle_call_mute,
@@ -338,9 +424,6 @@ impl Render for CallWindowView {
                 &self.app,
                 AppState::toggle_call_fullscreen,
             ))
-            .on_action(zoom_listener::<ZoomShareIn>(&self.app, ZoomStep::In))
-            .on_action(zoom_listener::<ZoomShareOut>(&self.app, ZoomStep::Out))
-            .on_action(zoom_listener::<ZoomShareReset>(&self.app, ZoomStep::Reset))
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     escape_app.update(cx, |state, cx| state.escape_call_fullscreen(cx));
@@ -352,7 +435,7 @@ impl Render for CallWindowView {
                 }
             })
             .on_modifiers_changed(move |event: &ModifiersChangedEvent, _, cx| {
-                if !event.modifiers.control {
+                if !push_to_talk_modifier_held(&event.modifiers) {
                     modifier_app.update(cx, |state, cx| state.release_push_to_talk(cx));
                 }
             })
