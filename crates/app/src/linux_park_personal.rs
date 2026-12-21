@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::json;
-use session::{App, TabControl, Transport as _};
+use session::{App, TabControl};
 
 use crate::linux_park::{Attempt, PARK_WAIT, ParkClock, landed_on};
 
@@ -222,7 +222,7 @@ impl Unreadable {
 pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
     let keep_full = std::env::var_os(FULL_PAGE_VARIABLE).is_some();
     let page = Page {
-        transport: session::CdpTransport::new(endpoint),
+        transport: browser::session_transport(&browser, endpoint),
         browser,
         clock,
     };
@@ -244,7 +244,7 @@ fn record(line: &str) {
 }
 
 struct Page {
-    transport: session::CdpTransport,
+    transport: Arc<dyn session::Transport>,
     browser: browser::Browser,
     clock: Arc<ParkClock>,
 }

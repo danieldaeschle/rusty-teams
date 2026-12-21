@@ -1,9 +1,11 @@
+mod bidi_rows;
 mod font_fallbacks;
 mod font_features;
 mod line;
 mod line_layout;
 mod line_wrapper;
 
+pub use bidi_rows::{ReorderedLine, reads_from_right};
 pub use font_fallbacks::*;
 pub use font_features::*;
 pub use line::*;
@@ -439,6 +441,13 @@ impl TextSystem {
             / self.units_per_em(font_id) as f32;
 
         Ok(result * font_size)
+    }
+
+    /// Whether the glyph takes no room of its own, like an accent or the dots of an Arabic letter.
+    pub(crate) fn is_mark(&self, font_id: FontId, glyph_id: GlyphId) -> bool {
+        self.platform_text_system
+            .advance(font_id, glyph_id)
+            .is_ok_and(|advance| advance.width == 0.)
     }
 
     // Consider removing this?

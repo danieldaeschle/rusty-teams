@@ -4,7 +4,7 @@ date: 2026-12-16
 superseded-by:
 ---
 
-# ADR 0043: The idle page of a personal account gets light
+# ADR 0059: The idle page of a personal account gets light
 
 ## Context
 

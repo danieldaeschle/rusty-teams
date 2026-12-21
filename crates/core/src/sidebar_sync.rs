@@ -109,7 +109,7 @@ impl<R: Remote> SyncEngine<R> {
             }
             page = self.remote.chats_at(&link).await?;
         }
-        crate::native::refresh_saved_profiles();
+        crate::native::refresh_saved_profiles(self.remote.guest_tenant());
         self.store.remove_chats(&hidden_ids)?;
         kept_ids.extend(
             self.refresh_notes_chat(states.as_deref(), &my_user_id)
@@ -354,7 +354,10 @@ impl<R: Remote> SyncEngine<R> {
     async fn store_external_people(&self) -> Result<()> {
         let home_tenant = self.my_tenant_id().await.ok();
         self.store
-            .upsert_external_people(&crate::native::external_people(home_tenant.as_deref()))?;
+            .upsert_external_people(&crate::native::external_people(
+                self.remote.guest_tenant(),
+                home_tenant.as_deref(),
+            ))?;
         Ok(())
     }
 
@@ -449,13 +452,36 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     async fn refresh_teams_now(&self, refresh: &mut TeamsRefresh) -> Result<()> {
-        let teams = self.remote.joined_teams().await?;
+        let (teams, listed) = match self.remote.joined_teams().await {
+            Ok(teams) => (teams, None),
+            Err(error) if is_forbidden(&error) => {
+                let Some(source) = &self.folder_source else {
+                    return Err(error);
+                };
+                let listed = source.team_listing().await?;
+                let teams = listed
+                    .iter()
+                    .map(|team| graph::Team {
+                        id: team.id.clone(),
+                        display_name: team.name.clone(),
+                    })
+                    .collect();
+                (teams, Some(listed))
+            }
+            Err(error) => return Err(error),
+        };
         let records: Vec<_> = teams.iter().map(team_record).collect();
         self.store.upsert_teams(&records)?;
         let team_ids: Vec<String> = records.iter().map(|team| team.id.clone()).collect();
         self.store.remove_teams_except(&team_ids)?;
         refresh.teams = records.len();
-        let listings = self.remote.channels_for_teams(&team_ids).await?;
+        let listings = match listed {
+            Some(listed) => listed
+                .into_iter()
+                .map(|team| Ok(team.channels.into_iter().map(listed_channel).collect()))
+                .collect(),
+            None => self.remote.channels_for_teams(&team_ids).await?,
+        };
         let deleted = self.deleted_channel_ids();
         for (team_id, listing) in team_ids.iter().zip(listings) {
             match listing {
@@ -481,6 +507,26 @@ impl<R: Remote> SyncEngine<R> {
             }
         }
         Ok(())
+    }
+}
+
+/// Graph refuses `/me/joinedTeams` for a guest of an org that does not let guests read its groups
+/// (`GetUserGroupsRequest` … Forbidden), while Teams itself still lists the teams.
+fn is_forbidden(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Graph(graph::Error::Session(session::Error::Api {
+            status: 403,
+            ..
+        }))
+    )
+}
+
+fn listed_channel(channel: chatsvc::ListedChannel) -> graph::Channel {
+    graph::Channel {
+        id: channel.id,
+        display_name: channel.name,
+        membership_type: Some(channel.membership_type),
     }
 }
 

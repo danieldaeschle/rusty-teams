@@ -18,6 +18,7 @@ const POLL_STEP: Duration = Duration::from_millis(100);
 const CHECK_WAIT: Duration = Duration::from_millis(250);
 const HIDE_POLL: Duration = Duration::from_millis(500);
 const META_EMAIL: &str = "me_email";
+const META_UPN: &str = "me_upn";
 const META_USER_ID: &str = "me_user_id";
 const HIDE_STABLE_CHECKS: u32 = 4;
 /// A refusal sooner than this after a guest window signed in means the window did not help: leave instead.
@@ -86,6 +87,10 @@ fn describe_browser_error(error: &browser::BrowserError) -> String {
         BrowserError::StartTimeout { port, seconds } => tr_with(
             "errors.browser.start_timeout",
             &[("port", &number(port)), ("seconds", &number(seconds))],
+        ),
+        BrowserError::PipeTimeout { seconds } => tr_with(
+            "errors.browser.pipe_timeout",
+            &[("seconds", &number(seconds))],
         ),
         BrowserError::StopTimeout { port, seconds } => tr_with(
             "errors.browser.stop_timeout",
@@ -222,13 +227,18 @@ impl BrowserHost {
     }
 
     /// Opens the managed browser for Microsoft sign-in when it is hidden.
-    /// `force` is the banner action: it may open the window again after the user closed it.
+    /// `force` is the banner action: it may open the window again after the user closed it,
+    /// and brings a window that is already open to the front.
     /// An automatic request opens it once and does not reopen a closed window.
     pub fn request_login_window(&self, force: bool) {
         let Some(browser) = self.browser() else {
             return;
         };
         let visible = browser.is_visible_managed();
+        if force && visible {
+            bring_login_window_forward(browser);
+            return;
+        }
         let busy = browser.is_busy();
         let current = self.login_launch();
         let Some(next) = login_launch_decision(current, visible, busy, force) else {
@@ -459,7 +469,7 @@ impl BrowserHost {
     }
 
     /// The work or personal Teams Free browser, with account- and context-scoped profile names.
-    /// Personal opens `teams.live.com`, whose idle page gets light (`linux_park_personal`, ADR 0043).
+    /// Personal opens `teams.live.com`, whose idle page gets light (`linux_park_personal`, ADR 0059).
     pub fn start(&self, store: Arc<store::Store>) -> Arc<dyn session::Transport> {
         let (account, context) = (&self.0.account, self.0.context);
         let personal = context == TeamsContext::Personal;
@@ -477,7 +487,7 @@ impl BrowserHost {
             Err(error) => {
                 log::warn!("Could not detect Chrome/Chromium on system: {error}");
                 self.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
-                return Arc::new(session::CdpTransport::new(&endpoint(candidates[0])));
+                return Arc::new(browser::PipeTransport::without_browser());
             }
         };
         let endpoint = &endpoint(browser.config().port);
@@ -646,6 +656,9 @@ fn login_hint<E>(
     typed_email: &TypedEmail,
 ) -> Option<String> {
     let known = |key: &str| meta(key).map(|value| value.filter(|value| !value.is_empty()));
+    if let Ok(Some(upn)) = known(META_UPN) {
+        return Some(upn);
+    }
     let email = known(META_EMAIL).ok()?;
     if email.is_some() {
         return email;
@@ -757,6 +770,30 @@ async fn open_login_window(browser: &browser::Browser) -> Result<(), browser::Br
     Err(second)
 }
 
+/// The banner's Sign in while the window is open: it may be hidden behind other windows.
+fn bring_login_window_forward(browser: browser::Browser) {
+    app_base::runtime::handle().spawn(async move {
+        let pid = browser.show_login_window().await;
+        app_base::diagnostics::record(format!(
+            "browser_sign_in: bring the open window forward (pid {pid:?})"
+        ));
+        #[cfg(target_os = "macos")]
+        raise_browser_app(pid);
+    });
+}
+
+/// macOS keeps another app's window behind ours until that app is activated.
+#[cfg(target_os = "macos")]
+fn raise_browser_app(pid: Option<u32>) {
+    let Some(pid) = pid else {
+        return;
+    };
+    let raised = app_base::window_focus::activate_process(pid);
+    if !raised {
+        log::warn!("could not bring the sign-in browser to the front");
+    }
+}
+
 /// `Some(Opening)` means start the visible window. `None` means leave it alone.
 fn login_launch_decision(
     current: LoginLaunch,
@@ -837,6 +874,11 @@ fn with_own_port(
     config: browser::Config,
     candidates: &[u16],
 ) -> browser::Config {
+    if !config.listens_on_port() || config.debug_port_requested() {
+        // On the debugging pipe each account's browser is reached through its own pipe: no
+        // port to share out, and none to probe. A port a developer asked for stays theirs.
+        return config;
+    }
     let launcher = browser::SystemLauncher::new(config.clone());
     let fallbacks = account.fallback_ports(browser::DEFAULT_PORT);
     let port = browser::own_port_with_fallbacks(&launcher, candidates, &fallbacks)
@@ -1081,6 +1123,25 @@ mod tests {
         assert_eq!(
             hint(&[(META_EMAIL, "grace@contoso.example")], &work).as_deref(),
             Some("grace@contoso.example")
+        );
+        assert_eq!(
+            hint(
+                &[
+                    (META_EMAIL, "grace.hopper@contoso.example"),
+                    (META_UPN, "ghopper@contoso.example"),
+                ],
+                &work
+            )
+            .as_deref(),
+            Some("ghopper@contoso.example")
+        );
+        assert_eq!(
+            hint(
+                &[(META_EMAIL, "grace.hopper@contoso.example"), (META_UPN, ""),],
+                &work
+            )
+            .as_deref(),
+            Some("grace.hopper@contoso.example")
         );
         assert_eq!(hint(&[], &typed_email(TeamsContext::Work, true)), None);
         assert_eq!(hint(&[], &typed_email(TeamsContext::Personal, false)), None);

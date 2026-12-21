@@ -3,17 +3,18 @@ use std::ops::Range;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{
-    Copy, Cut, InlineToken, InputEvent, Paste, Textarea, TextareaState,
+    Copy, Cut, InlineToken, InputContent, InputEvent, Paste, Textarea, TextareaState,
 };
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{
-    Cell, Draft, MarkKind, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit, TypingStyle,
+    CUSTOM_EMOJI_MARK, Cell, Draft, MarkKind, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table,
+    TableEdit, TypingStyle,
 };
 
-use super::{Composer, DraftDecorations, StepKind};
+use super::{Composer, DraftDecorations, StepKind, custom_emoji};
 use crate::i18n::{tr, tr_with};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::actions::{
@@ -131,6 +132,20 @@ fn caret_on_last_line(state: &TextareaState) -> bool {
     !state.value()[state.cursor()..].contains('\n')
 }
 
+fn cell_content(table: &Table, cell: Cell) -> InputContent {
+    let text = table.cell(cell).unwrap_or_default();
+    let mut content = InputContent::new(text);
+    for mark in table.cell_marks(cell) {
+        if let MarkKind::CustomEmoji(key) = &mark.kind {
+            content = content
+                .clone()
+                .with_token(mark.range.clone(), custom_emoji::token(key))
+                .unwrap_or(content);
+        }
+    }
+    content
+}
+
 impl Composer {
     fn table_tokens(&self, cx: &App) -> Vec<(Range<usize>, String)> {
         self.input
@@ -185,6 +200,7 @@ impl Composer {
         }
         self.sync_rules(window, cx);
         self.sync_code_headers(window, cx);
+        self.sync_custom_emoji(window, cx);
     }
 
     fn sync_table_view(
@@ -203,10 +219,16 @@ impl Composer {
             let cells = self.tables[token_id].cells.clone();
             for (row, inputs) in cells.iter().enumerate() {
                 for (column, input) in inputs.iter().enumerate() {
-                    let text = table.cell(Cell::new(row, column)).unwrap_or_default();
-                    if input.read(cx).value().as_ref() != text {
-                        let text = text.to_owned();
-                        input.update(cx, |state, cx| state.set_value(text, window, cx));
+                    let cell = Cell::new(row, column);
+                    let state = input.read(cx);
+                    let text = table.cell(cell).unwrap_or_default();
+                    if state.value().as_ref() == text && !text.contains(CUSTOM_EMOJI_MARK) {
+                        continue;
+                    }
+                    // Undo can replace the emoji ID without changing the marker text.
+                    let content = cell_content(table, cell);
+                    if state.content() != content {
+                        input.update(cx, |state, cx| state.set_value(content, window, cx));
                     }
                 }
             }
@@ -226,14 +248,18 @@ impl Composer {
                     .iter()
                     .enumerate()
                     .map(|(column, text)| {
-                        let text = text.clone();
+                        let cell = Cell::new(row, column);
                         let input = cx.new(|cx| {
-                            TextareaState::new(window, cx)
-                                .auto_grow(1, CELL_MAX_ROWS)
-                                .default_value(text)
+                            let mut state =
+                                TextareaState::new(window, cx).auto_grow(1, CELL_MAX_ROWS);
+                            if text.contains(CUSTOM_EMOJI_MARK) {
+                                state.set_value(cell_content(table, cell), window, cx);
+                                state
+                            } else {
+                                state.default_value(text.clone())
+                            }
                         });
                         let id = token_id.to_owned();
-                        let cell = Cell::new(row, column);
                         subscriptions.push(cx.subscribe_in(
                             &input,
                             window,
@@ -426,6 +452,30 @@ impl Composer {
     ) -> Option<Entity<TextareaState>> {
         let (token_id, cell) = self.focused_cell(window, cx)?;
         self.cell_input(&token_id, cell)
+    }
+
+    /// Leave ordinary text selections to the cell's native copy and cut handlers.
+    pub(super) fn copy_cell_emoji(
+        &mut self,
+        id: &str,
+        cell: Cell,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TextareaState>> {
+        let input = self.cell_input(id, cell)?;
+        let state = input.read(cx);
+        let selection = state.selected_range();
+        if !state.value()[selection.clone()].contains(CUSTOM_EMOJI_MARK) {
+            return None;
+        }
+        let table = self.draft.table(self.table_line(id, cx)?)?;
+        let lines = table.cell_draft(cell).slice(selection);
+        let text = Draft::from_lines(&lines).plain_text();
+        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
+            text.clone(),
+            lines.clone(),
+        ));
+        self.copied = Some((text, lines));
+        Some(input)
     }
 
     /// The cell that has the keyboard, if any.
@@ -846,6 +896,15 @@ impl Composer {
                         .when(selected, |cell| cell.bg(theme::selection()))
                         .child(
                             Textarea::new(input)
+                                .token(|context, _, _| {
+                                    div()
+                                        .h(context.line_height())
+                                        .when(context.is_selected(), |cell| {
+                                            cell.bg(theme::selection())
+                                        })
+                                        .child(context.token().label().clone())
+                                        .into_any_element()
+                                })
                                 .appearance(false)
                                 .bordered(false)
                                 .small()
@@ -928,9 +987,114 @@ pub(super) type TableViews = HashMap<String, TableView>;
 
 #[cfg(test)]
 mod tests {
-    use teams_core::TableEdit;
+    use gpui_kit::component::input::InputContent;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+    use teams_core::{Cell, Draft, Table, TableEdit};
 
-    use super::{TableLineMenu, TableMenu};
+    use super::{Composer, TableLineMenu, TableMenu, custom_emoji};
+    use crate::app_state::{AppState, Mode};
+
+    fn emoji_table(key: &str) -> Table {
+        let mut cell = Draft::plain("éX");
+        cell.replace_with_custom_emoji(2..3, key);
+        let mut table = Table::new(1, 1);
+        table.set_cell_draft(Cell::new(0, 0), &cell);
+        table
+    }
+
+    #[test]
+    fn custom_emoji_cell_preserves_adjacent_pasted_ids_in_display_order() {
+        let mut draft = Draft::plain("| icons |\n| --- |\n| XX |");
+        for key in ["wave;demo-wave", "cat;demo-cat"] {
+            let at = draft.text().find('X').unwrap();
+            draft.replace_with_custom_emoji(at..at + 1, key);
+        }
+        let draft = draft.into_markdown();
+        let table = draft.table(0).unwrap();
+        let content = super::cell_content(table, Cell::new(1, 0));
+        let labels: Vec<&str> = content
+            .tokens()
+            .iter()
+            .map(|span| span.token().label().as_ref())
+            .collect();
+        assert_eq!(labels, [":wave:", ":cat:"]);
+        assert_eq!(table.plain_text(), "icons\n:wave::cat:");
+    }
+
+    #[gpui_kit::test]
+    fn custom_emoji_cell_shows_shortcodes_and_keeps_identity_on_edit(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(super::super::bind_keys);
+        let (handle, composer) = cx.update(|cx| {
+            let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+            let app = cx.new(|_| {
+                AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Composer::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let input = cx
+            .update_window(handle, |_, window, cx| {
+                let input = composer.update(cx, |this, cx| {
+                    let mut draft = Draft::default();
+                    let line = draft.insert_table(0, emoji_table("cat;demo-cat"));
+                    let content = InputContent::new(draft.text().to_owned());
+                    this.load_draft(draft, content, window, cx);
+                    this.focus_table_line(line, false, window, cx);
+                    let input = this.focused_cell_input(window, cx).unwrap();
+                    let token = &input.read(cx).tokens()[0];
+                    assert_eq!(token.range(), 2..5);
+                    assert_eq!(token.token().label().as_ref(), ":cat:");
+
+                    this.draft.set_table(line, emoji_table("wave;demo-wave"));
+                    this.sync_tables(window, cx);
+                    let token = input.read(cx).tokens()[0].token();
+                    assert_eq!(custom_emoji::key(token), Some("wave;demo-wave"));
+                    assert_eq!(token.label().as_ref(), ":wave:");
+                    input
+                });
+                window.render_frame(cx);
+                input.update(cx, |state, cx| {
+                    state.set_selected_range(5..5, cx);
+                    state.replace("!", window, cx);
+                });
+                input
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let html = composer.read(cx).outgoing(cx).unwrap().html();
+            assert!(html.contains(r#"itemid="wave;demo-wave""#));
+            assert!(html.contains("!</td>"));
+        });
+        let (copy, cut) = if cfg!(target_os = "macos") {
+            ("cmd-c", "cmd-x")
+        } else {
+            ("ctrl-c", "ctrl-x")
+        };
+        for (keys, selection, expected) in [(copy, 0..6, "é:wave:!"), (cut, 2..5, ":wave:")] {
+            cx.update_window(handle, |_, window, cx| {
+                input.update(cx, |state, cx| state.set_selected_range(selection, cx));
+                window.press(keys, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some(expected)
+            );
+        }
+        cx.update(|cx| assert_eq!(composer.read(cx).draft.plain_text().trim(), "é!"));
+    }
 
     #[test]
     fn the_line_menus_list_teams_entries_in_teams_order() {

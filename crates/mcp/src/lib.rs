@@ -6,13 +6,14 @@ mod policy;
 mod remote;
 mod server;
 mod settings;
+mod skills;
 mod source;
 mod tools;
 
 pub use hub::{
     AgentHub, CaptionLine, Event, EventKind, FreeWriting, FreeWritingAsk, MeetingOutcome,
     MeetingProposal, NewProposal, NewReactionProposal, Outcome, Proposal, ProposalImage,
-    ProposalMention, ReactionOutcome, ReactionProposal, UiEvent, Wakeup,
+    ProposalMention, ReactionOutcome, ReactionProposal, Revision, UiEvent, Wakeup,
 };
 pub use policy::{Access, AgentPolicy, ConversationKind, DEFAULT_PORT};
 pub use remote::{ListedTool, ToolSession};

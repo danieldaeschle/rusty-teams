@@ -21,6 +21,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Same version in test.yml, so a release is built with the toolchain its tests ran on.
+  RUST_TOOLCHAIN: 1.100.1
   # Public half of the update signing key (repository variable). Builds with it refuse unsigned updates.
   TEAMS_RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
 
@@ -42,22 +44,26 @@ jobs:
       CXX: clang++-21
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang-21
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-linux
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       # Its own key: build scripts cached on a newer Ubuntu would need a newer glibc.
-      - uses: Swatinem/rust-cache@v2
+      # No job here saves: a cache saved on a tag is only restorable by that same tag.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: build-ubuntu-22.04
+          save-if: false
 
       - name: Build
-        run: cargo build -p app --release
+        run: cargo build -p app --release --locked
 
       # Before packaging. A later Flatpak or package failure must not drop the binary.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: teams-linux-amd64
           path: target/release/teams
@@ -85,7 +91,7 @@ jobs:
 
       # deb, rpm, AppImage and its .zsync. Uploaded before Arch and Flatpak, so a
       # later failure leaves these artifacts in the run.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: teams-linux-packages
           path: dist/release/*
@@ -100,7 +106,7 @@ jobs:
           RUSTY_TEAMS_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: packaging/linux/package.sh --skip-build --formats archlinux
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.arch.outcome == 'success'
         with:
           name: teams-linux-arch
@@ -120,7 +126,7 @@ jobs:
           DIST="$RUNNER_TEMP/flatpak" packaging/linux/package.sh --skip-build --formats tar
           packaging/linux/flatpak-bundle.sh --no-test "$RUNNER_TEMP"/flatpak/rusty-teams-*-linux-x86_64.tar.gz
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.flatpak.outcome == 'success'
         with:
           name: teams-linux-flatpak
@@ -141,13 +147,16 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: build
+          save-if: false
 
       # After the toolchain: staging runs `cargo metadata`.
       - uses: ./.github/actions/setup-windows
@@ -157,7 +166,7 @@ jobs:
         run: cargo build -p app --release --config "patch.crates-io.gpui-pre-windows.path=\"$GPUI_PRE_WINDOWS_PATCHED\""
 
       # The runner is x86_64; the artifact name carries the architecture.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: teams-windows-amd64
           path: target/release/teams.exe
@@ -170,13 +179,16 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: build-windows-arm
+          save-if: false
 
       # After the toolchain: staging runs `cargo metadata` for aarch64.
       - uses: ./.github/actions/setup-windows
@@ -184,7 +196,7 @@ jobs:
       - name: Build
         run: cargo build -p app --release --config "patch.crates-io.gpui-pre-windows.path=\"$GPUI_PRE_WINDOWS_PATCHED\""
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: teams-windows-arm64
           path: target/release/teams.exe
@@ -194,20 +206,23 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: build
+          save-if: false
 
       # scripts/build-macos.sh builds the aarch64-apple-darwin binary and wraps
       # it in a .app with the icon (README "Quick start"); it needs Xcode CLT only.
       - name: Build
         run: scripts/build-macos.sh crates/app teams
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: teams-macos
           path: target/aarch64-apple-darwin/release/teams-macos.zip
@@ -221,18 +236,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       # Full history and tags for the release notes.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
 
-      # Highlights from the body of the chore(release) commit, then git-cliff's list
-      # of every feat and fix since the previous release (cliff.toml).
+      # Format and rules in .github/scripts/release_notes.sh.
       - name: Release notes
         env:
           TAG: ${{ github.ref_name }}
@@ -246,22 +262,8 @@ jobs:
             "https://github.com/orhun/git-cliff/releases/download/v$GIT_CLIFF_VERSION/$archive" &&
             echo "$GIT_CLIFF_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c - &&
             tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" || true
-          cliff="$RUNNER_TEMP/git-cliff-$GIT_CLIFF_VERSION/git-cliff"
-          highlights="$(git log -1 --format=%b "$TAG" | grep -v -e '^Co-Authored-By:' -e 'Workspace version' | sed '/./,$!d' || true)"
           # Notes must never block publishing the assets.
-          if ! {
-            # cliff.toml's tag_pattern skips nightly tags: a nightly lists everything since the last release.
-            if [[ "$TAG" == *-nightly.* ]]; then
-              printf 'Nightly build of main at %s. Not a release.\n\n' "$(git rev-parse --short "$TAG")"
-              "$cliff" --config cliff.toml --unreleased --strip all
-            elif [[ -n "${highlights//[[:space:]]/}" ]]; then
-              printf '## Highlights\n\n%s\n\n<details>\n<summary>All changes</summary>\n\n' "$highlights"
-              "$cliff" --config cliff.toml --current --strip all
-              printf '\n</details>\n'
-            else
-              "$cliff" --config cliff.toml --current --strip all
-            fi
-          } > "$RUNNER_TEMP/notes.md"; then
+          if ! .github/scripts/release_notes.sh "$TAG" "$RUNNER_TEMP/git-cliff-$GIT_CLIFF_VERSION/git-cliff" > "$RUNNER_TEMP/notes.md"; then
             echo "Release notes could not be generated, see the commits since the previous tag." > "$RUNNER_TEMP/notes.md"
           fi
           cat "$RUNNER_TEMP/notes.md"
@@ -354,15 +356,72 @@ jobs:
             openssl pkeyutl -verify -pubin -inkey "$public" -rawin -in "$binary" -sigfile "$signature"
           done
 
-      - uses: softprops/action-gh-release@v3
+      - name: Checksums
+        if: steps.package.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
+          cat SHA256SUMS
+
+      # A Sigstore outage must not hold back the assets; the last step turns the job red instead.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        id: attest
+        if: steps.package.outputs.publish == 'true'
+        continue-on-error: true
+        with:
+          subject-path: release/*
+
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         if: steps.package.outputs.publish == 'true'
         with:
           files: release/*
           body_path: ${{ runner.temp }}/notes.md
           prerelease: ${{ contains(github.ref_name, '-') }}
 
+      # Points the Homebrew cask (Casks/rusty-teams.rb) at a stable release. Never moves it back.
+      - name: Update Homebrew cask
+        if: steps.package.outputs.publish == 'true' && !contains(github.ref_name, '-')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ver="${TAG#v}"
+          zip="release/rusty-teams-$ver-macos-arm64.zip"
+          if [[ ! -f "$zip" ]]; then
+            echo "No macOS zip, the cask stays as it is."
+            exit 0
+          fi
+          sha="$(sha256sum "$zip" | cut -d' ' -f1)"
+          cask=Casks/rusty-teams.rb
+          # A push to main between the fetch and the push makes it fail; try again on top of it.
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -q --detach FETCH_HEAD
+            current="$(sed -n -E 's/^  version "(.*)"$/\1/p' "$cask")"
+            [[ -n "$current" ]] || { echo "No version line in $cask." >&2; exit 1; }
+            newest="$(printf '%s\n%s\n' "$current" "$ver" | sort -V | tail -1)"
+            if [[ "$newest" != "$ver" ]] || grep -q "^  sha256 \"$sha\"$" "$cask"; then
+              echo "The cask is already at $current."
+              exit 0
+            fi
+            sed -i -E "s/^  version \".*\"$/  version \"$ver\"/; s/^  sha256 \".*\"$/  sha256 \"$sha\"/" "$cask"
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "chore(release): Homebrew cask $ver" -- "$cask"
+            git push origin HEAD:main && exit 0
+            sleep $((attempt * 5))
+          done
+          exit 1
+
       - name: Fail when an asset is missing
         if: always() && !cancelled() && steps.package.outputs.complete != 'true'
         run: |
           echo "Published the assets that were built. Still missing: ${{ steps.package.outputs.missing }}"
+          exit 1
+
+      - name: Fail when the attestation is missing
+        if: always() && !cancelled() && steps.attest.outcome == 'failure'
+        run: |
+          echo "Published without build provenance. Re-run the Release job to attest the assets."
           exit 1

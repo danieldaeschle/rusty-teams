@@ -2,10 +2,12 @@ use std::ffi::OsString;
 use std::net::{Ipv4Addr, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::config::{Config, Engine, Platform, flatpak_browser};
 use crate::error::BrowserError;
+use crate::pipe::PipeConnection;
 
 #[derive(Debug, Clone)]
 pub struct LaunchRequest {
@@ -14,7 +16,16 @@ pub struct LaunchRequest {
 }
 
 pub trait Launcher: Send + Sync {
-    fn spawn(&self, request: &LaunchRequest) -> Result<(), BrowserError>;
+    /// Starts the browser. A Chromium browser on the debugging pipe comes back with the app's end
+    /// of it; a browser on a debugging port with `None`.
+    fn spawn(&self, request: &LaunchRequest) -> Result<Option<PipeConnection>, BrowserError>;
+
+    /// Stops a browser that holds this profile without the app having started it in this run,
+    /// for example one an earlier app version left running on a debugging port. Only for the
+    /// pipe, where no port tells about such a browser.
+    fn stop_profile_holder(&self) -> Result<(), BrowserError> {
+        Ok(())
+    }
     fn kill_listener(&self, port: u16) -> Result<(), BrowserError>;
 
     /// Lets the browser on `port` quit cleanly and returns once it is gone.
@@ -27,6 +38,11 @@ pub trait Launcher: Send + Sync {
         None
     }
 
+    /// The PID of the running browser, to bring its window forward.
+    fn window_pid(&self, _port: u16) -> Option<u32> {
+        None
+    }
+
     /// Gives `pid` until `term_at` to quit by itself, then SIGTERM, and waits until `give_up`.
     fn stop_pid(
         &self,
@@ -35,6 +51,12 @@ pub trait Launcher: Send + Sync {
         _give_up: std::time::Instant,
     ) -> Result<(), BrowserError> {
         Ok(())
+    }
+
+    /// Whether the pipe browser this launcher started still runs; `None` when this launcher
+    /// does not track one.
+    fn child_alive(&self) -> Option<bool> {
+        None
     }
 
     /// Who listens on `port`; `None` when that cannot be told.
@@ -101,6 +123,8 @@ pub(crate) async fn answers(port: u16) -> bool {
 
 pub struct ArgumentSpec<'a> {
     pub port: u16,
+    /// DevTools over `--remote-debugging-pipe` instead of `port` (Chromium only).
+    pub pipe: bool,
     pub profile: &'a str,
     pub headless: bool,
     pub user_agent: &'a str,
@@ -121,8 +145,13 @@ const HEADLESS_MEMORY_FLAGS: [&str; 10] = [
 ];
 
 pub fn chrome_arguments(spec: &ArgumentSpec) -> Vec<String> {
+    let debugging = if spec.pipe {
+        "--remote-debugging-pipe".to_owned()
+    } else {
+        format!("--remote-debugging-port={}", spec.port)
+    };
     let mut arguments = vec![
-        format!("--remote-debugging-port={}", spec.port),
+        debugging,
         format!("--user-data-dir={}", spec.profile),
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
@@ -230,28 +259,19 @@ pub(crate) fn major_from_version_output(output: &str) -> Option<u32> {
 
 const FALLBACK_MAJOR: u32 = 150;
 
-/// Marker directory used by `app_base::linux_fonts::hide_system_color_emoji`.
-/// Only that app-generated conf must be cleared for Chrome; a user-provided
-/// `FONTCONFIG_FILE` / `FONTCONFIG_PATH` stays inherited.
-const APP_EMOJI_FONTCONFIG_MARKER: &str = "fontconfig-emoji";
-
-fn is_app_emoji_fontconfig(value: &std::ffi::OsStr) -> bool {
-    std::path::Path::new(value)
-        .components()
-        .any(|component| component.as_os_str() == APP_EMOJI_FONTCONFIG_MARKER)
-}
+/// Only strip the exact file set by app_base::linux_fonts.
+const OWN_FONT_FILE: &str = "RUSTY_TEAMS_FONTCONFIG_FILE";
 
 fn strip_app_fontconfig(command: &mut Command) {
-    for key in app_fontconfig_keys(|key| std::env::var_os(key)) {
-        command.env_remove(key);
+    if app_fontconfig_is_set(|key| std::env::var_os(key)) {
+        command.env_remove("FONTCONFIG_FILE");
     }
+    command.env_remove(OWN_FONT_FILE);
 }
 
-fn app_fontconfig_keys(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<&'static str> {
-    ["FONTCONFIG_FILE", "FONTCONFIG_PATH"]
-        .into_iter()
-        .filter(|key| lookup(key).is_some_and(|value| is_app_emoji_fontconfig(&value)))
-        .collect()
+fn app_fontconfig_is_set(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    let installed = lookup(OWN_FONT_FILE);
+    installed.is_some() && installed == lookup("FONTCONFIG_FILE")
 }
 
 fn chrome_major(platform: Platform, executable: &Path) -> u32 {
@@ -279,25 +299,213 @@ fn chrome_major(platform: Platform, executable: &Path) -> u32 {
 
 pub struct SystemLauncher {
     config: Config,
+    /// The browser this launcher started last on the debugging pipe. It is signalled as the app's
+    /// own child, never by a PID looked up on the host, and its own reaper thread waits for it,
+    /// so its PID cannot be reused while it is held. Inside a Flatpak the child is
+    /// `flatpak-spawn`, which passes SIGTERM on and, started with `--watch-bus`, takes the host
+    /// browser down with the app.
+    child: std::sync::Mutex<Option<Arc<PipeChild>>>,
+}
+
+/// One pipe browser and whether it has exited. Shared by the launcher, which signals it, and
+/// its reaper thread, which is the only one that waits for it.
+struct PipeChild {
+    child: std::sync::Mutex<std::process::Child>,
+    exited: std::sync::atomic::AtomicBool,
+}
+
+impl PipeChild {
+    fn alive(&self) -> bool {
+        if self.exited.load(std::sync::atomic::Ordering::SeqCst) {
+            return false;
+        }
+        let running = self
+            .child
+            .lock()
+            .is_ok_and(|mut child| matches!(child.try_wait(), Ok(None)));
+        if !running {
+            self.exited.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        running
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.lock().map_or(0, |child| child.id())
+    }
+
+    fn signal(&self, signal: ChildSignal) {
+        if self.exited.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let Ok(mut child) = self.child.lock() else {
+            return;
+        };
+        // The exit check and the kill share one guard: once reaped, the PID may belong to
+        // another process.
+        if !matches!(child.try_wait(), Ok(None)) {
+            self.exited.store(true, std::sync::atomic::Ordering::SeqCst);
+            return;
+        }
+        match signal {
+            ChildSignal::Kill => {
+                let _ = child.kill();
+            }
+            #[cfg(unix)]
+            ChildSignal::Terminate => {
+                // SAFETY: plain kill(2) on our own child, which only its reaper waits for.
+                unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+            }
+            #[cfg(not(unix))]
+            ChildSignal::Terminate => {
+                let _ = child.kill();
+            }
+        }
+    }
+
+    /// Waits until the process has exited, at most until `give_up`.
+    fn exited_by(&self, give_up: std::time::Instant) -> bool {
+        while self.alive() {
+            if std::time::Instant::now() >= give_up {
+                return false;
+            }
+            std::thread::sleep(CHILD_POLL);
+        }
+        true
+    }
+}
+
+/// Waits for `child` until it exits, so it leaves no zombie, polling so the signalling side can
+/// always take the lock.
+fn reap_when_exited(child: Arc<PipeChild>) {
+    while child.alive() {
+        std::thread::sleep(CHILD_POLL * 5);
+    }
 }
 
 impl SystemLauncher {
     pub fn new(config: Config) -> SystemLauncher {
-        SystemLauncher { config }
+        SystemLauncher {
+            config,
+            child: std::sync::Mutex::new(None),
+        }
+    }
+
+    fn pipe_child(&self) -> Option<Arc<PipeChild>> {
+        self.child.lock().ok()?.clone()
+    }
+
+    #[cfg(unix)]
+    fn spawn_on_pipe(&self, command: &mut Command) -> Result<PipeConnection, BrowserError> {
+        let (child, pipe) = crate::pipe::spawn_with_pipe(command)?;
+        let child = Arc::new(PipeChild {
+            child: std::sync::Mutex::new(child),
+            exited: std::sync::atomic::AtomicBool::new(false),
+        });
+        if let Ok(mut held) = self.child.lock() {
+            // An earlier browser keeps its own reaper, which waits for it until it is gone.
+            *held = Some(child.clone());
+        }
+        std::thread::spawn(move || reap_when_exited(child));
+        Ok(pipe)
+    }
+
+    #[cfg(not(unix))]
+    fn spawn_on_pipe(&self, _command: &mut Command) -> Result<PipeConnection, BrowserError> {
+        Err(BrowserError::Launch(std::io::Error::other(
+            "the debugging pipe needs Linux or macOS",
+        )))
+    }
+
+    /// Stops the pipe browser this launcher started: SIGTERM, then SIGKILL after `term_wait`.
+    /// Inside a Flatpak only SIGTERM reaches the host browser through `flatpak-spawn`, so it
+    /// always goes first there.
+    fn stop_child(&self, term_wait: Duration) -> bool {
+        let Some(child) = self.pipe_child() else {
+            return true;
+        };
+        if !child.alive() {
+            return true;
+        }
+        child.signal(ChildSignal::Terminate);
+        if child.exited_by(std::time::Instant::now() + term_wait) {
+            return true;
+        }
+        child.signal(ChildSignal::Kill);
+        child.exited_by(std::time::Instant::now() + crate::process::EXIT_WAIT)
     }
 }
 
+// Launch Services can route a Dock click to our windowless Chrome if it registered
+// first. Opt in because starting the personal browser can restore the user's tabs.
+#[cfg(target_os = "macos")]
+fn chrome_bundle(executable: &Path, headless: bool, enabled: bool) -> Option<&Path> {
+    if enabled && headless && executable.ends_with("Google Chrome.app/Contents/MacOS/Google Chrome")
+    {
+        executable.ancestors().nth(3)
+    } else {
+        None
+    }
+}
+
+// A reused session counts as a start too. Never reopen the personal browser
+// when the watchdog later replaces a hung or closed session.
+#[cfg(target_os = "macos")]
+pub(crate) static FIRST_CHROME_START: std::sync::Once = std::sync::Once::new();
+
+#[cfg(target_os = "macos")]
+fn start_chrome_first(executable: &Path, headless: bool) {
+    use std::os::unix::ffi::OsStrExt;
+
+    let enabled = std::env::var("TEAMS_CHROME_FIRST").as_deref() == Ok("1");
+    FIRST_CHROME_START.call_once(|| {
+        let Some(bundle) = chrome_bundle(executable, headless, enabled) else {
+            return;
+        };
+        let Ok(processes) = Command::new("/bin/ps").args(["-x", "-o", "comm="]).output() else {
+            return;
+        };
+        if !processes.status.success()
+            || processes
+                .stdout
+                .split(|&b| b == b'\n')
+                .any(|line| line == executable.as_os_str().as_bytes())
+        {
+            return;
+        }
+        // Open the bundle in the background, without Teams URLs, profile or debug port.
+        let _ = Command::new("/usr/bin/open")
+            .arg("-gj")
+            .arg(bundle)
+            .status();
+    });
+}
+
+#[derive(Clone, Copy)]
+enum ChildSignal {
+    Terminate,
+    Kill,
+}
+
+const CHILD_POLL: Duration = Duration::from_millis(100);
+/// How long a pipe browser gets after SIGTERM before SIGKILL, when it is killed rather than
+/// stopped.
+const KILL_TERM_WAIT: Duration = Duration::from_secs(3);
+
 impl Launcher for SystemLauncher {
-    fn spawn(&self, request: &LaunchRequest) -> Result<(), BrowserError> {
+    fn spawn(&self, request: &LaunchRequest) -> Result<Option<PipeConnection>, BrowserError> {
         let executable = self.config.executable()?;
+        let pipe = self.config.uses_pipe();
         let arguments = match self.config.engine {
             Engine::Chromium => {
+                #[cfg(target_os = "macos")]
+                start_chrome_first(&executable, request.headless);
                 let agent = user_agent(
                     self.config.platform,
                     chrome_major(self.config.platform, &executable),
                 );
                 chrome_arguments(&ArgumentSpec {
                     port: self.config.port,
+                    pipe,
                     profile: &self.config.profile,
                     headless: request.headless,
                     user_agent: &agent,
@@ -306,8 +514,15 @@ impl Launcher for SystemLauncher {
             }
             Engine::Firefox => {
                 write_firefox_prefs(&self.config.profile)?;
+                if let Err(error) = crate::firefox_exceptions::allow_app_sites(
+                    Path::new(&self.config.profile),
+                    &request.start_urls,
+                ) {
+                    log::warn!("could not add the Teams tracking protection exception: {error}");
+                }
                 firefox_arguments(&ArgumentSpec {
                     port: self.config.port,
+                    pipe: false,
                     profile: &self.config.profile,
                     headless: request.headless,
                     user_agent: "",
@@ -315,7 +530,7 @@ impl Launcher for SystemLauncher {
                 })
             }
         };
-        let mut command = browser_command(&executable, &self.config.profile);
+        let mut command = browser_command(&executable, &self.config.profile, pipe);
         strip_app_fontconfig(&mut command);
         command
             .args(arguments)
@@ -326,23 +541,90 @@ impl Launcher for SystemLauncher {
             command.current_dir("/mnt/c");
         }
         detach(&mut command);
+        if pipe {
+            return self.spawn_on_pipe(&mut command).map(Some);
+        }
         let mut child = command.spawn()?;
         std::thread::spawn(move || {
             let _ = child.wait();
         });
-        Ok(())
+        Ok(None)
+    }
+
+    fn stop_profile_holder(&self) -> Result<(), BrowserError> {
+        if !self.config.uses_pipe() {
+            return Ok(());
+        }
+        let platform = self.config.platform;
+        let Some(pid) = crate::process::profile_holder(platform, &self.config.profile) else {
+            return Ok(());
+        };
+        // The app's own live browser is stopped through its pipe and its child, never here.
+        // Inside a Flatpak the child is `flatpak-spawn`, whose PID the host never shows.
+        if let Some(own) = self.pipe_child()
+            && own.alive()
+            && (crate::host::in_flatpak() || own.pid().to_string() == pid)
+        {
+            return Ok(());
+        }
+        log::info!("stopping a browser left running on this profile (pid {pid})");
+        let now = std::time::Instant::now();
+        if crate::process::stop_pid(platform, &pid, now, now + crate::process::EXIT_WAIT).is_ok() {
+            return Ok(());
+        }
+        // Checked again right before SIGKILL: the PID may have been freed and reused since.
+        match crate::process::profile_holder(platform, &self.config.profile) {
+            Some(still) if still == pid => crate::process::kill_pid(platform, &pid),
+            _ => Ok(()),
+        }
     }
 
     fn kill_listener(&self, port: u16) -> Result<(), BrowserError> {
+        if self.config.uses_pipe() {
+            if self.stop_child(KILL_TERM_WAIT) {
+                return Ok(());
+            }
+            return Err(BrowserError::Cdp(
+                "the browser did not exit after SIGKILL".into(),
+            ));
+        }
         crate::process::kill_listener(self.config.platform, port)
     }
 
     fn terminate_listener(&self, port: u16) -> Result<(), BrowserError> {
+        if self.config.uses_pipe() {
+            if self.stop_child(crate::process::EXIT_WAIT) {
+                return Ok(());
+            }
+            return Err(BrowserError::Cdp(
+                "the browser did not exit after SIGTERM".into(),
+            ));
+        }
         crate::process::terminate_listener(self.config.platform, port)
     }
 
+    fn child_alive(&self) -> Option<bool> {
+        if !self.config.uses_pipe() {
+            return None;
+        }
+        Some(self.pipe_child().is_some_and(|child| child.alive()))
+    }
+
     fn browser_pid(&self, port: u16) -> Option<String> {
+        if self.config.uses_pipe() {
+            return None;
+        }
         crate::process::browser_pid(self.config.platform, port)
+    }
+
+    fn window_pid(&self, port: u16) -> Option<u32> {
+        if self.config.uses_pipe() {
+            return self
+                .pipe_child()
+                .filter(|child| child.alive())
+                .map(|child| child.pid());
+        }
+        self.browser_pid(port)?.parse().ok()
     }
 
     fn stop_pid(
@@ -359,6 +641,9 @@ impl Launcher for SystemLauncher {
     }
 
     fn runs_own_profile(&self, port: u16) -> Option<Owner> {
+        if self.config.uses_pipe() {
+            return None;
+        }
         crate::process::listener_runs_profile(
             self.config.platform,
             port,
@@ -371,9 +656,15 @@ impl Launcher for SystemLauncher {
 /// The command that starts `executable` with `profile`. A Flatpak browser started from the
 /// app's own Flatpak cannot see the profile in the app's data folder, so it runs through
 /// `flatpak run` with that one folder opened to it instead of through its export script.
-fn browser_command(executable: &Path, profile: &str) -> Command {
+/// `pipe`: the browser gets the debugging pipe on descriptors 3 and 4, which `flatpak-spawn`
+/// passes on to the host.
+fn browser_command(executable: &Path, profile: &str, pipe: bool) -> Command {
     let program = browser_program(executable, profile, crate::host::in_flatpak());
-    let mut command = crate::host::command(&program[0]);
+    let mut command = if pipe {
+        crate::host::command_with_pipe_fds(&program[0])
+    } else {
+        crate::host::command(&program[0])
+    };
     command.args(&program[1..]);
     command
 }
@@ -414,11 +705,25 @@ fn detach(command: &mut Command) {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn chrome_first_only_applies_to_opted_in_headless_google_chrome() {
+        let chrome = Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        assert_eq!(
+            chrome_bundle(chrome, true, true),
+            Some(Path::new("/Applications/Google Chrome.app"))
+        );
+        assert_eq!(chrome_bundle(chrome, true, false), None);
+        assert_eq!(chrome_bundle(chrome, false, true), None);
+        let other = Path::new("/Applications/Chromium.app/Contents/MacOS/Chromium");
+        assert_eq!(chrome_bundle(other, true, true), None);
+    }
+
     struct Owners(Vec<(u16, bool)>);
 
     impl Launcher for Owners {
-        fn spawn(&self, _request: &LaunchRequest) -> Result<(), BrowserError> {
-            Ok(())
+        fn spawn(&self, _request: &LaunchRequest) -> Result<Option<PipeConnection>, BrowserError> {
+            Ok(None)
         }
 
         fn kill_listener(&self, _port: u16) -> Result<(), BrowserError> {
@@ -522,11 +827,38 @@ mod tests {
     fn spec<'a>(headless: bool, urls: &'a [String]) -> ArgumentSpec<'a> {
         ArgumentSpec {
             port: 9222,
+            pipe: false,
             profile: r"C:\p\rusty-teams-chrome",
             headless,
             user_agent: "UA",
             start_urls: urls,
         }
+    }
+
+    #[test]
+    fn the_pipe_replaces_the_debugging_port() {
+        let urls = vec!["https://teams.cloud.microsoft/".to_owned()];
+        let arguments = chrome_arguments(&ArgumentSpec {
+            pipe: true,
+            ..spec(true, &urls)
+        });
+        assert_eq!(arguments[0], "--remote-debugging-pipe");
+        assert!(
+            arguments
+                .iter()
+                .all(|argument| !argument.starts_with("--remote-debugging-port")),
+            "{arguments:?}"
+        );
+        assert_eq!(arguments.last(), Some(&urls[0]));
+    }
+
+    #[test]
+    fn firefox_keeps_its_port_even_when_the_pipe_is_asked_for() {
+        let arguments = firefox_arguments(&ArgumentSpec {
+            pipe: true,
+            ..spec(false, &[])
+        });
+        assert_eq!(arguments[0], "--remote-debugging-port=9222");
     }
 
     #[test]
@@ -662,13 +994,17 @@ mod tests {
 
     #[test]
     fn chrome_drops_only_app_emoji_fontconfig() {
-        let keys = app_fontconfig_keys(|key| match key {
-            "FONTCONFIG_FILE" => Some("/tmp/cache/fontconfig-emoji/fonts.conf".into()),
-            "FONTCONFIG_PATH" => Some("/etc/fonts".into()),
+        assert!(app_fontconfig_is_set(|key| match key {
+            OWN_FONT_FILE | "FONTCONFIG_FILE" =>
+                Some("/tmp/cache/fontconfig-emoji/fonts.conf".into()),
             _ => None,
-        });
-        assert_eq!(keys, vec!["FONTCONFIG_FILE"]);
-        assert!(app_fontconfig_keys(|_| None).is_empty());
+        }));
+        assert!(!app_fontconfig_is_set(|key| match key {
+            "FONTCONFIG_FILE" => Some("/custom/fontconfig-emoji/fonts.conf".into()),
+            OWN_FONT_FILE => Some("/tmp/cache/fontconfig-emoji/fonts.conf".into()),
+            _ => None,
+        }));
+        assert!(!app_fontconfig_is_set(|_| None));
     }
 
     #[test]

@@ -5,6 +5,9 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 base64.workspace = true
 chrono.workspace = true
@@ -16,6 +19,7 @@ futures-util.workspace = true
 libwebrtc = { version = "=0.3.51", features = ["glib-main-loop"] }
 deep_filter = { path = "../../vendor/deep_filter" }
 ndarray = "0.17"
+realfft = "3.5"
 nokhwa = { version = "0.10", default-features = false, features = ["input-native"] }
 zune-core = "0.5"
 zune-jpeg = "0.5"
@@ -31,8 +35,10 @@ uuid.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+log = "0.4"
 # Ubuntu ships ONNX Runtime 1.23. Newer libraries also support this API.
-ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-23"] }
+# Execution provider features only enable dynamic registration hooks; no GPU SDKs are linked.
+ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-23", "openvino", "cuda", "rocm", "webgpu"] }
 # GPU compositing of camera backgrounds (gpu_effects); the same wgpu the UI renders with.
 pollster = "0.2"
 wgpu = "29.0.4"

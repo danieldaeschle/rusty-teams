@@ -124,7 +124,7 @@ impl Realtime {
 
     pub async fn start_with(session: &Session, config: RealtimeConfig) -> Result<Realtime> {
         let session = session.clone();
-        let host = host::resolve(&session, &config).await;
+        let (host, registrar) = host::resolve(&session, &config).await;
         let (output, events) = mpsc::unbounded_channel();
         let (callback_output, callbacks) = mpsc::unbounded_channel();
         let (reply_sender, replies) = mpsc::unbounded_channel();
@@ -147,6 +147,7 @@ impl Realtime {
                 session,
                 config,
                 host.clone(),
+                registrar,
                 output,
                 pipes,
                 activity_receiver,

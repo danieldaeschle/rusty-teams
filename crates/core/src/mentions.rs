@@ -12,11 +12,47 @@ use crate::markdown::escape_html;
 pub struct MentionInput {
     pub target: MentionTarget,
     pub text: String,
+    /// In-memory edit tokens distinguish a real mention from identical literal text.
+    #[serde(skip)]
+    occurrence: Option<Occurrence>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Occurrence {
+    before: usize,
+    after: usize,
+}
+
+impl Occurrence {
+    /// Don't guess if rendering changed the number of matches.
+    fn select<T>(&self, mut matches: impl Iterator<Item = T>) -> Option<T> {
+        let selected = matches.nth(self.before)?;
+        (matches.count() == self.after).then_some(selected)
+    }
 }
 
 impl MentionInput {
+    /// Recompute each edit token's position, including mentions added during the edit.
+    pub fn at_offset(mut self, draft: &Draft, offset: usize) -> Option<Self> {
+        let mut spans = plain_mention_spans(draft, &self.text, false).into_iter();
+        self.occurrence = Some(Occurrence {
+            before: spans.position(|span| span.start == offset)?,
+            after: spans.len(),
+        });
+        Some(self)
+    }
+
+    pub fn draft_range(&self, draft: &Draft, cursor: usize) -> Option<Range<usize>> {
+        let mut spans = plain_mention_spans(draft, &self.text, false).into_iter();
+        match &self.occurrence {
+            Some(at) => at.select(spans).filter(|span| span.start >= cursor),
+            None => spans.find(|span| span.start >= cursor),
+        }
+    }
+
     pub fn user(user_id: &str, text: &str) -> Self {
         MentionInput {
+            occurrence: None,
             target: MentionTarget::User {
                 user_id: user_id.to_owned(),
             },
@@ -26,6 +62,7 @@ impl MentionInput {
 
     pub fn channel(channel_id: &str, text: &str) -> Self {
         MentionInput {
+            occurrence: None,
             target: MentionTarget::Channel {
                 channel_id: channel_id.to_owned(),
             },
@@ -35,6 +72,7 @@ impl MentionInput {
 
     pub fn team(team_id: &str, text: &str) -> Self {
         MentionInput {
+            occurrence: None,
             target: MentionTarget::Team {
                 team_id: team_id.to_owned(),
             },
@@ -44,6 +82,7 @@ impl MentionInput {
 
     pub fn everyone(chat_id: &str, text: &str) -> Self {
         MentionInput {
+            occurrence: None,
             target: MentionTarget::Everyone {
                 chat_id: chat_id.to_owned(),
             },
@@ -53,6 +92,7 @@ impl MentionInput {
 
     pub fn tag(tag_id: &str, text: &str) -> Self {
         MentionInput {
+            occurrence: None,
             target: MentionTarget::Tag {
                 tag_id: tag_id.to_owned(),
             },
@@ -157,7 +197,7 @@ fn decode_entity(rest: &str) -> Option<(char, usize)> {
 }
 
 /// The characters of the text nodes with their HTML offsets; `plain` is false inside a, code and pre.
-fn text_characters(html: &str) -> Vec<TextChar> {
+fn text_characters(html: &str, positioned: bool) -> Vec<TextChar> {
     let mut characters = Vec::new();
     let mut depth = 0usize;
     let mut offset = 0;
@@ -174,15 +214,27 @@ fn text_characters(html: &str) -> Vec<TextChar> {
                 .take_while(|character| character.is_ascii_alphanumeric())
                 .collect::<String>()
                 .to_ascii_lowercase();
-            if matches!(name.as_str(), "a" | "code" | "pre") && !tag.ends_with('/') {
+            if (matches!(name.as_str(), "a" | "code" | "pre") || (positioned && name == "table"))
+                && !tag.ends_with('/')
+            {
                 depth = if closing {
                     depth.saturating_sub(1)
                 } else {
                     depth + 1
                 };
             }
+            let tag_start = offset;
             offset += close + 1;
-            if matches!(
+            // Emoji become images on send. Like the draft glyph, an image ends
+            // a word but does not allow an immediately following @ to open one.
+            if positioned && name == "img" && !closing {
+                characters.push(TextChar {
+                    character: crate::draft::OBJECT_MARK,
+                    start: tag_start,
+                    end: offset,
+                    plain: false,
+                });
+            } else if matches!(
                 name.as_str(),
                 "br" | "p"
                     | "div"
@@ -246,18 +298,26 @@ fn spelled_at(characters: &[TextChar], at: usize, name: &[char]) -> bool {
         )
 }
 
-/// Mentions are matched in order, each at the first `@text` after the previous one that sits in a plain text run (see `plain_mention_spans`). Unmatched mentions stay plain text.
+/// Match in order in plain text runs. Edit tokens identify their own occurrence;
+/// other inputs take the first match after the previous one.
 pub fn apply_mentions(html: &str, inputs: &[MentionInput]) -> (String, Vec<OutgoingMention>) {
-    let characters = text_characters(html);
+    // Tables occupy one placeholder in the editor. Cell text is not a token candidate.
+    let positioned = inputs.iter().any(|input| input.occurrence.is_some());
+    let characters = text_characters(html, positioned);
     let mut output = String::with_capacity(html.len());
     let mut outgoing = Vec::new();
     let mut cursor = 0;
     let mut next_character = 0;
     for input in inputs {
         let name: Vec<char> = input.text.chars().collect();
-        let Some(at) = (next_character..characters.len())
-            .find(|at| !name.is_empty() && spelled_at(&characters, *at, &name))
-        else {
+        let matches = |at: &usize| !name.is_empty() && spelled_at(&characters, *at, &name);
+        let at = match &input.occurrence {
+            Some(expected) => expected
+                .select((0..characters.len()).filter(matches))
+                .filter(|at| *at >= next_character),
+            None => (next_character..characters.len()).find(matches),
+        };
+        let Some(at) = at else {
             continue;
         };
         let last = &characters[at + name.len()];
@@ -425,6 +485,74 @@ mod tests {
         );
         assert_eq!(html, "<at id=\"0\">Ada</at> then <at id=\"1\">Ada</at>");
         assert_eq!(mentions.len(), 2);
+    }
+
+    #[test]
+    fn emoji_images_preserve_edit_token_boundaries_on_both_sides() {
+        use crate::emoticon_tags::{EmoticonTag, emoticon_tags};
+
+        for (text, offset) in [
+            ("@Ada then 👍@Ada", 0),
+            ("👍@Ada then @Ada", "👍@Ada then ".len()),
+            ("@Ada👍word then @Ada", 0),
+        ] {
+            let draft = Draft::plain(text);
+            let token = MentionInput::user("u1", "Ada")
+                .at_offset(&draft, offset)
+                .unwrap();
+            let rendered = emoticon_tags(draft.text(), |glyph| {
+                (glyph == "👍").then(|| EmoticonTag {
+                    id: "like".into(),
+                    title: "Like".into(),
+                    image_url: "https://example.test/like.png".into(),
+                })
+            });
+            assert!(rendered.contains("<img "));
+            let mut expected = rendered.clone();
+            let start = if offset == 0 {
+                0
+            } else {
+                expected.rfind("@Ada").unwrap()
+            };
+            expected.replace_range(start..start + 4, r#"<at id="0">Ada</at>"#);
+            let (html, placed) = apply_mentions(&rendered, &[token]);
+            assert_eq!(html, expected, "{text}");
+            assert_eq!(placed.len(), 1);
+            assert_eq!(
+                placed[0].target,
+                MentionTarget::User {
+                    user_id: "u1".into()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn an_edit_token_ignores_identical_text_in_table_cells() {
+        let draft = Draft::plain("@Ada asked @Ada");
+        let token = MentionInput::user("u1", "Ada")
+            .at_offset(&draft, 11)
+            .unwrap();
+        let table = "<table><tr><td>@Ada</td></tr></table>";
+        let (html, placed) = apply_mentions(&format!("{table}@Ada asked @Ada{table}"), &[token]);
+        assert_eq!(
+            html,
+            format!(r#"{table}@Ada asked <at id="0">Ada</at>{table}"#)
+        );
+        assert_eq!(placed.len(), 1);
+    }
+
+    #[test]
+    fn an_edit_token_never_falls_back_to_a_literal_when_html_matches_change() {
+        let draft = Draft::plain("@Ada asked @Ada");
+        let token = MentionInput::user("u1", "Ada")
+            .at_offset(&draft, 11)
+            .unwrap();
+        for html in ["@Ada asked", "@Ada asked @Ada and @Ada"] {
+            let (tagged, placed) = apply_mentions(html, std::slice::from_ref(&token));
+            assert_eq!(tagged, html);
+            assert!(placed.is_empty());
+        }
     }
 
     #[test]

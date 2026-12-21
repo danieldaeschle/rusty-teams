@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use session::{Method, Request, Scope, Session};
 use uuid::Uuid;
 
+use crate::CLIENT_VERSION;
 use crate::cards::{CardTransport, SessionCardTransport};
 use crate::error::{Error, Result};
 
@@ -13,13 +14,11 @@ pub use base::{PresenceEndpoint, endpoint_from_answer};
 pub use lookup::{MAX_PRESENCE_IDS, PresenceLookup, UserPresence};
 
 const PRESENCE_SCOPE: &str = "user_impersonation";
-const CLIENT_VERSION: &str = "1415/26091712213";
 const ORGID_PREFIX: &str = "8:orgid:";
 const PINNED_NOTE_SUFFIX: &str = "<pinnednote></pinnednote>";
 const NEVER_EXPIRES: &str = "9999-12-31T23:59:59.999Z";
 const NEVER_YEAR: i32 = 9999;
 const OFFLINE_ACTIVITY: &str = "OffWork";
-const DESKTOP_USER_AGENT: &str = "Teams-V2-Desktop";
 const WEB_USER_AGENT: &str = "Teams-V2-Web";
 const ENDPOINT_ID_HEADER: &str = "x-ms-endpoint-id";
 
@@ -272,12 +271,12 @@ fn endpoint_body(endpoint_id: &str, reporting: ActivityReporting) -> Value {
         "availability": "Available",
         "activity": "Available",
         "activityReporting": reporting.code(),
-        "deviceType": "Desktop",
+        "deviceType": "Web",
     })
 }
 
 fn endpoint_headers(endpoint_id: &str) -> Vec<(String, String)> {
-    let mut headers = service_headers(DESKTOP_USER_AGENT);
+    let mut headers = service_headers(WEB_USER_AGENT);
     headers.insert(1, (ENDPOINT_ID_HEADER.into(), endpoint_id.to_owned()));
     headers
 }
@@ -529,7 +528,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn register_endpoint_puts_the_transport_endpoint_as_desktop() {
+    async fn register_endpoint_puts_the_transport_endpoint_as_web() {
         let service = service(200, Value::Null);
         service
             .register_endpoint("epid-1", ActivityReporting::Transport)
@@ -548,14 +547,14 @@ mod tests {
                 "availability": "Available",
                 "activity": "Available",
                 "activityReporting": "Transport",
-                "deviceType": "Desktop",
+                "deviceType": "Web",
             }))
         );
         assert_eq!(scope, Scope::new(PRESENCE, "user_impersonation"));
         assert_eq!(
             header_pairs(&request),
             [
-                ("x-ms-client-user-agent", "Teams-V2-Desktop"),
+                ("x-ms-client-user-agent", "Teams-V2-Web"),
                 ("x-ms-endpoint-id", "epid-1"),
                 ("x-ms-client-version", CLIENT_VERSION),
             ]

@@ -239,6 +239,11 @@ impl AppState {
         moved: calling::BreakoutMove,
         cx: &mut Context<Self>,
     ) {
+        // First transition wins: a confirmed Join or Resume already owns this
+        // call until its hold acknowledgement. Treat it as parked for moves.
+        if self.meeting_switch.is_some() {
+            return;
+        }
         let Some(call) = self
             .call
             .as_mut()
@@ -312,9 +317,12 @@ impl AppState {
             lobby: false,
             organizer: false,
         };
-        let Some(handle) =
-            self.place_call(CallSpec::Meeting(moved.target.clone()), demo, false, cx)
-        else {
+        let Some(handle) = self.place_call(
+            CallSpec::Meeting(moved.target.clone()),
+            demo,
+            calling::camera::CameraStart::Off,
+            cx,
+        ) else {
             return;
         };
         let mut model = CallModel::meeting(&moved.title, false);

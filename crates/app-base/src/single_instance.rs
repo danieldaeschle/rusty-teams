@@ -1,14 +1,34 @@
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use crate::notify::wake::Waker;
 
 static ACTIVATION: AtomicBool = AtomicBool::new(false);
+static ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 static COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// The socket and its command queue belong to the process, so the waker of the center
-/// that reads the queue is kept beside them.
-static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
+// Dropping the last sender schedules the sleeping receiver. A new center
+// (possibly on another GPUI test thread) must never own that last sender.
+static WAKER: CommandWaker = CommandWaker(Mutex::new(Weak::new()));
+
+struct CommandWaker(Mutex<Weak<Waker>>);
+
+impl CommandWaker {
+    fn register(&self, waker: &Arc<Waker>) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Arc::downgrade(waker);
+    }
+
+    fn wake(&self) {
+        let current = self.0.lock().unwrap_or_else(|p| p.into_inner()).upgrade();
+        if let Some(waker) = current {
+            waker.wake();
+        }
+    }
+}
+
+/// Starts the first line of a forwarded message that carries the launch's activation token.
+/// The command, if any, follows on the next line. A message without it is only the command.
+const ACTIVATION_TOKEN_LINE: &str = "activation-token ";
 
 const RETRY_INTERVAL: Duration = Duration::from_millis(200);
 const RETRY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -21,6 +41,15 @@ pub enum Claim {
 
 pub fn take_activation() -> bool {
     ACTIVATION.swap(false, Ordering::AcqRel)
+}
+
+/// The xdg-activation token the desktop gave the second instance whose launch woke this one,
+/// for the window that launch shows.
+pub fn take_activation_token() -> Option<String> {
+    ACTIVATION_TOKEN
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .take()
 }
 
 pub fn queue_command(command: &str) {
@@ -36,20 +65,52 @@ pub fn take_commands() -> Vec<String> {
 /// A command from a second instance wakes the loop of `waker`, the one that reads
 /// `take_activation` and `take_commands`. A command that came before stays queued for
 /// that loop's first tick.
-pub fn wake_on_command(waker: Waker) {
-    *WAKER.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(waker);
+pub fn wake_on_command(waker: &Arc<Waker>) {
+    WAKER.register(waker);
+}
+
+fn encode(command: &str, activation_token: Option<&str>) -> String {
+    match activation_token {
+        Some(token) => format!("{ACTIVATION_TOKEN_LINE}{token}\n{command}"),
+        None => command.to_owned(),
+    }
+}
+
+fn decode(message: &str) -> (Option<&str>, &str) {
+    let Some(rest) = message.strip_prefix(ACTIVATION_TOKEN_LINE) else {
+        return (None, message);
+    };
+    let (token, command) = rest.split_once('\n').unwrap_or((rest, ""));
+    let token = token.trim();
+    ((!token.is_empty()).then_some(token), command)
+}
+
+/// The token the desktop gave this process for its launch. A process that forwards its launch
+/// hands it on, so the running instance can end the launch when it shows its window.
+///
+/// Only a launch without a command, such as a dock click, has one to hand on. A command run
+/// from a terminal may carry that terminal's own old token, and a running instance from
+/// before this message format would drop a command that comes with a token.
+fn launch_activation_token(command: &str) -> Option<String> {
+    if !cfg!(target_os = "linux") || !command.is_empty() {
+        return None;
+    }
+    std::env::var("XDG_ACTIVATION_TOKEN")
+        .ok()
+        .filter(|token| !token.is_empty() && !token.contains('\n'))
 }
 
 fn received(message: &[u8]) {
-    queue_command(String::from_utf8_lossy(message).trim());
-    ACTIVATION.store(true, Ordering::Release);
-    if let Some(waker) = WAKER
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .as_ref()
-    {
-        waker.wake();
+    let message = String::from_utf8_lossy(message);
+    let (token, command) = decode(&message);
+    if let Some(token) = token {
+        *ACTIVATION_TOKEN
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(token.to_owned());
     }
+    queue_command(command.trim());
+    ACTIVATION.store(true, Ordering::Release);
+    WAKER.wake();
 }
 
 /// `command` travels to the running instance, which queues it for `take_commands`.
@@ -61,7 +122,8 @@ pub fn claim(name: &str, wait_for_previous: bool, command: &str) -> Claim {
             return Claim::Primary;
         }
         if !wait_for_previous {
-            platform::notify_primary(name, command);
+            let token = launch_activation_token(command);
+            platform::notify_primary(name, &encode(command, token.as_deref()));
             return Claim::Forwarded;
         }
         if started.elapsed() >= RETRY_TIMEOUT {
@@ -251,6 +313,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn replacing_the_command_waker_does_not_wake_another_centers_scheduler() {
+        use std::sync::{Arc, mpsc};
+        use std::task::{Context, Wake};
+
+        struct RecordThread(mpsc::Sender<std::thread::ThreadId>);
+        impl Wake for RecordThread {
+            fn wake(self: Arc<Self>) {
+                let _ = self.0.send(std::thread::current().id());
+            }
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let task = std::task::Waker::from(Arc::new(RecordThread(tx)));
+        let (sender, mut wakes) = crate::notify::wake::channel();
+        let mut sleep = std::pin::pin!(wakes.sleep_or_wake(std::future::pending()));
+        assert!(
+            sleep
+                .as_mut()
+                .poll(&mut Context::from_waker(&task))
+                .is_pending()
+        );
+        let commands = CommandWaker(Mutex::new(Weak::new()));
+        let sender = Arc::new(sender);
+        commands.register(&sender);
+        drop(sender);
+        std::thread::spawn(move || {
+            let (next, _wakes) = crate::notify::wake::channel();
+            commands.register(&Arc::new(next));
+        })
+        .join()
+        .unwrap();
+        assert_eq!(rx.try_recv(), Ok(std::thread::current().id()));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn commands_wake_only_the_current_center() {
+        use futures_util::FutureExt;
+        let commands = CommandWaker(Mutex::new(Weak::new()));
+        let (old, mut retired) = crate::notify::wake::channel();
+        let (new, mut active) = crate::notify::wake::channel();
+        let old = Arc::new(old);
+        let new = Arc::new(new);
+        commands.register(&old);
+        commands.register(&new);
+        commands.wake();
+        assert!(
+            retired
+                .sleep_or_wake(std::future::pending())
+                .now_or_never()
+                .is_none()
+        );
+        assert!(
+            active
+                .sleep_or_wake(std::future::pending())
+                .now_or_never()
+                .is_some()
+        );
+    }
+
+    #[test]
     fn second_claim_forwards_and_stale_socket_is_reclaimed() {
         let name = format!("rusty-teams-test-{}", std::process::id());
         assert_eq!(
@@ -272,11 +395,20 @@ mod tests {
         let stale_name = format!("{name}-stale");
         #[cfg(unix)]
         {
+            use socket2::{Domain, SockAddr, Socket, Type};
+
+            // Bind without listening. A child spawned by a parallel test can
+            // briefly inherit a listener and keep it reachable after drop.
             let path = platform::socket_path(&stale_name);
-            drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+            let socket = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
+            socket.bind(&SockAddr::unix(&path).unwrap()).unwrap();
+            drop(socket);
             assert!(path.exists());
         }
         assert_eq!(claim(&stale_name, false, ""), Claim::Primary);
+        // An unavailable socket also returns Primary. Verify we rebound it.
+        #[cfg(unix)]
+        assert!(is_running(&stale_name));
         assert_eq!(
             claim("missing-directory/rusty-teams", false, ""),
             Claim::Primary
@@ -287,5 +419,17 @@ mod tests {
         for leftover in [&name, &stale_name] {
             let _ = std::fs::remove_file(platform::socket_path(leftover));
         }
+    }
+
+    #[test]
+    fn a_forwarded_launch_carries_its_activation_token() {
+        assert_eq!(encode("hang-up", None), "hang-up");
+        assert_eq!(decode("hang-up"), (None, "hang-up"));
+        assert_eq!(
+            decode(&encode("hang-up", Some("t0k"))),
+            (Some("t0k"), "hang-up")
+        );
+        assert_eq!(decode(&encode("", Some("t0k"))), (Some("t0k"), ""));
+        assert_eq!(decode("activation-token "), (None, ""));
     }
 }
