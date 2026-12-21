@@ -285,7 +285,8 @@ impl Composer {
                 }
                 PasteAction::Image(pasted) => {
                     if let Some(text) = item.text().filter(|text| !text.trim().is_empty()) {
-                        if self.in_table(window, cx) {
+                        if self.draft.in_code(self.selection(cx).start) || self.in_table(window, cx)
+                        {
                             return false;
                         }
                         self.paste_rich(text, Some(pasted), window, cx);
