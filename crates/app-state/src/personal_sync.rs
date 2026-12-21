@@ -262,18 +262,6 @@ async fn sync_once(
         fetch_all_conversations(&lanes[1], max_pages),
         folders_fut
     );
-    let mut folders_changed = false;
-    if let Some(result) = folders_result {
-        cache.last_folders_sync = Some(Instant::now());
-        match result {
-            Ok(folders) => {
-                folders_changed = store_personal_folders(store, &folders);
-            }
-            Err(error) => {
-                crate::diagnostics::record(format!("personal folders: not refreshed: {error}"));
-            }
-        }
-    }
     let mut name_hints = HashMap::new();
     let updates = match csa_result {
         Ok(updates) => {
@@ -305,6 +293,18 @@ async fn sync_once(
         (Err(csa_error), Err(_)) => return Err(csa_error),
     };
     let (updates, conversations) = conversations;
+    let mut folders_changed = false;
+    if let Some(result) = folders_result {
+        cache.last_folders_sync = Some(Instant::now());
+        match result {
+            Ok(folders) => {
+                folders_changed = store_personal_folders(store, &folders);
+            }
+            Err(error) => {
+                crate::diagnostics::record(format!("personal folders: not refreshed: {error}"));
+            }
+        }
+    }
     collect_name_hints_from_conversations(&conversations, &mut name_hints);
 
     let my_user_id = store.meta(META_USER_ID).ok().flatten().unwrap_or_default();
