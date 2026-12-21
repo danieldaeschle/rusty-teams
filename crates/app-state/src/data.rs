@@ -135,6 +135,8 @@ pub struct Directory {
     pub avatars: HashMap<String, AvatarState>,
     pub presence: HashMap<String, (PresenceKind, Instant)>,
     pub activity: HashMap<String, Activity>,
+    pub off_work: HashSet<String>,
+    pub last_active: HashMap<String, String>,
     pub presence_cached: HashMap<String, PresenceKind>,
     pub presence_requested: HashMap<String, Instant>,
     pub presence_pending: HashSet<String>,
@@ -361,10 +363,53 @@ impl Directory {
         }
     }
 
+    pub fn set_presence_detail(
+        &mut self,
+        user_id: &str,
+        off_work: bool,
+        last_active_at: Option<String>,
+    ) -> bool {
+        let off_changed = if off_work {
+            self.off_work.insert(user_id.to_owned())
+        } else {
+            self.off_work.remove(user_id)
+        };
+        let last_changed = match last_active_at {
+            Some(timestamp) => {
+                self.last_active
+                    .insert(user_id.to_owned(), timestamp.clone())
+                    .as_deref()
+                    != Some(timestamp.as_str())
+            }
+            None => self.last_active.remove(user_id).is_some(),
+        };
+        off_changed || last_changed
+    }
+
     pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
-        match self.activity.get(user_id) {
-            Some(activity) if matches!(presence, Presence::Live(_)) => activity_label(*activity),
-            _ => presence.kind().label(),
+        let base = if presence.kind() == PresenceKind::Offline && self.off_work.contains(user_id) {
+            "Teams is off".to_owned()
+        } else {
+            match self.activity.get(user_id) {
+                Some(activity) if matches!(presence, Presence::Live(_)) => {
+                    activity_label(*activity)
+                }
+                _ => presence.kind().label(),
+            }
+        };
+        if presence.kind() != PresenceKind::Available
+            && let Some(when) = self
+                .last_active
+                .get(user_id)
+                .and_then(|iso| format_last_seen(iso))
+        {
+            if base.is_empty() {
+                format!("Last seen {when}")
+            } else {
+                format!("{base} · Last seen {when}")
+            }
+        } else {
+            base
         }
     }
 
@@ -753,6 +798,26 @@ pub fn unread_importance(
         .map(|chat| (chat.id.clone(), engine.unread_importance(&chat.id)))
         .filter(|(_, importance)| importance.is_marked())
         .collect()
+}
+
+fn format_last_seen(iso: &str) -> Option<String> {
+    let parsed = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
+    let elapsed = chrono::Utc::now().signed_duration_since(parsed.with_timezone(&chrono::Utc));
+    let secs = elapsed.num_seconds();
+    if secs < 0 {
+        return None;
+    }
+    if secs < 60 {
+        Some("just now".to_owned())
+    } else if secs < 3600 {
+        Some(format!("{}m ago", secs / 60))
+    } else if secs < 86_400 {
+        Some(format!("{}h ago", secs / 3600))
+    } else if secs < 172_800 {
+        Some("yesterday".to_owned())
+    } else {
+        Some(parsed.format("%b %-d").to_string())
+    }
 }
 
 pub fn presence_kind_of(availability: Availability) -> PresenceKind {
