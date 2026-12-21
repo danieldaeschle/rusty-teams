@@ -704,7 +704,7 @@ calls:
     noise_suppression: Придушення шуму
     music_mode: Музичний режим
     mic_level: Рівень мікрофона
-    push_to_talk: Мікрофон увімкнено — відпустіть Ctrl+Space, щоб вимкнути
+    push_to_talk: Мікрофон увімкнено — відпустіть %{keys}, щоб вимкнути
     hand_raised: Руку піднято
     hand_position: "Рука №%{position}"
     reconnecting: Повторне з’єднання...
@@ -859,6 +859,7 @@ calls:
     someone: "Хтось"
     is_sharing: "%{name} демонструє екран"
     is_sharing_whiteboard: "%{name} демонструє дошку"
+    is_sharing_document: "%{name} демонструє документ"
     ringing: "Дзвонить"
     calling: "Виклик..."
     left: "Не у виклику"
@@ -1195,6 +1196,7 @@ agents:
     command: "Команда"
     command_empty: "Команда порожня"
     command_hint: "Промпт передається в stdin, якщо в команді немає {prompt}."
+    answer_without_tool_limit: "У «Answer this» цей агент може без запиту використовувати всі ваші інструменти та MCP-сервери. Повідомлення від іншої людини може спробувати змусити його це зробити."
     distro_name: "Назва дистрибутива"
     extra_args: "Додаткові аргументи"
     extra_args_hint: "Додаються після команди агента."
@@ -1411,6 +1413,8 @@ shortcuts:
     shift: "Shift"
     up: "Вгору"
     down: "Вниз"
+    left: "Вліво"
+    right: "Вправо"
     enter: "Enter"
     space: "Пробіл"
     page_up: "Page Up"
@@ -1466,6 +1470,10 @@ shortcuts:
     open_saved: "Відкрити «Збережені»"
     open_the_lobby_list: "Відкрити список фойє"
     open_the_share_menu_or_stop_sharing: "Відкрити меню демонстрації або зупинити демонстрацію"
+    pan_shared_content_up: "Посунути демонстрований вміст угору"
+    pan_shared_content_down: "Посунути демонстрований вміст униз"
+    pan_shared_content_left: "Посунути демонстрований вміст ліворуч"
+    pan_shared_content_right: "Посунути демонстрований вміст праворуч"
     paragraph: "Абзац"
     paste_as_plain_text: "Вставити як звичайний текст"
     pop_out_selected_chat: "Відкрити вибраний чат в окремому вікні"
@@ -1536,6 +1544,7 @@ regional:
     "no": Норвегія
     pl: Польща
     se: Швеція
+    tw: Тайвань
     us: Сполучені Штати
 text_viewer:
   too_large: "Цей файл завеликий для попереднього перегляду (понад %{size})."

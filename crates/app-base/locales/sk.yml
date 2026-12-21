@@ -704,7 +704,7 @@ calls:
     noise_suppression: Potlačenie šumu
     music_mode: Hudobný režim
     mic_level: Úroveň mikrofónu
-    push_to_talk: Mikrofón je zapnutý – uvoľnením Ctrl+Space ho stíšite
+    push_to_talk: Mikrofón je zapnutý – uvoľnením klávesov %{keys} ho stíšite
     hand_raised: Zdvihnutá ruka
     hand_position: "Ruka %{position}"
     reconnecting: Znova sa pripája...
@@ -859,6 +859,7 @@ calls:
     someone: "Niekto"
     is_sharing: "Používateľ %{name} zdieľa obsah"
     is_sharing_whiteboard: "Používateľ %{name} zdieľa tabuľu"
+    is_sharing_document: "Používateľ %{name} zdieľa dokument"
     ringing: "Vyzváňa"
     calling: "Volá sa..."
     left: "Odišiel"
@@ -1195,6 +1196,7 @@ agents:
     command: "Príkaz"
     command_empty: "Príkaz je prázdny"
     command_hint: "Zadanie sa odošle na štandardný vstup, pokiaľ príkaz neobsahuje {prompt}."
+    answer_without_tool_limit: "Pri „Answer this“ môže tento agent bez opýtania použiť všetky vaše nástroje a servery MCP. Správa od niekoho iného sa ho k tomu môže pokúsiť naviesť."
     distro_name: "Názov distribúcie"
     extra_args: "Ďalšie argumenty"
     extra_args_hint: "Pridajú sa za príkaz agenta."
@@ -1411,6 +1413,8 @@ shortcuts:
     shift: "Shift"
     up: "Hore"
     down: "Dole"
+    left: "Doľava"
+    right: "Doprava"
     enter: "Enter"
     space: "Medzerník"
     page_up: "Page Up"
@@ -1466,6 +1470,10 @@ shortcuts:
     open_saved: "Otvoriť Uložené"
     open_the_lobby_list: "Otvoriť zoznam čakárne"
     open_the_share_menu_or_stop_sharing: "Otvoriť ponuku zdieľania alebo zastaviť zdieľanie"
+    pan_shared_content_up: "Posunúť zdieľaný obsah nahor"
+    pan_shared_content_down: "Posunúť zdieľaný obsah nadol"
+    pan_shared_content_left: "Posunúť zdieľaný obsah doľava"
+    pan_shared_content_right: "Posunúť zdieľaný obsah doprava"
     paragraph: "Odsek"
     paste_as_plain_text: "Vložiť ako obyčajný text"
     pop_out_selected_chat: "Otvoriť vybraný chat v samostatnom okne"
@@ -1536,6 +1544,7 @@ regional:
     "no": Nórsko
     pl: Poľsko
     se: Švédsko
+    tw: Taiwan
     us: Spojené štáty
 text_viewer:
   too_large: "Tento súbor je príliš veľký na zobrazenie náhľadu (viac ako %{size})."

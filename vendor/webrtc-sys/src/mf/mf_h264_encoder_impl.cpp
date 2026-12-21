@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <string>
 
 #include "api/video/i420_buffer.h"
 #include "modules/video_coding/include/video_codec_interface.h"
@@ -20,7 +21,15 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-bool ContainsIdrNal(const uint8_t* data, size_t size) {
+struct NalTypes {
+  bool sps = false;
+  bool pps = false;
+  bool idr = false;
+  std::string list;
+};
+
+NalTypes ScanNalTypes(const uint8_t* data, size_t size, bool with_list) {
+  NalTypes types;
   for (size_t i = 0; i + 4 <= size; ++i) {
     size_t start_len = 0;
     if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
@@ -30,14 +39,20 @@ bool ContainsIdrNal(const uint8_t* data, size_t size) {
       start_len = 4;
     }
     if (start_len > 0) {
-      uint8_t nal_type = data[i + start_len] & 0x1F;
-      if (nal_type == 5) {
-        return true;
+      const uint8_t nal_type = data[i + start_len] & 0x1F;
+      types.sps |= nal_type == 7;
+      types.pps |= nal_type == 8;
+      types.idr |= nal_type == 5;
+      if (with_list) {
+        if (!types.list.empty()) {
+          types.list += ",";
+        }
+        types.list += std::to_string(nal_type);
       }
       i += start_len;
     }
   }
-  return false;
+  return types;
 }
 
 // Hardware encoders (AMD's amdh264enc64) copy the NV12 input in 16-row and
@@ -49,6 +64,7 @@ constexpr uint32_t kOutputTimingInputs = 60;
 
 constexpr uint32_t kTimestampSummaryOutputs = 300;
 constexpr uint32_t kTimestampProblemLines = 10;
+constexpr int32_t kMaxInputRtpGap = 90000;
 
 uint32_t EvenSize(int size) {
   return size > 0 ? static_cast<uint32_t>(size) & ~1u : 0;
@@ -285,6 +301,10 @@ int32_t MFH264EncoderImpl::InitEncode(const VideoCodec* inst,
   target_bps_ = std::max<uint32_t>(inst->startBitrate * 1000, 150000);
   frame_index_ = 0;
   last_sample_time_ = -1;
+  input_rtp_ticks_ = 0;
+  last_input_rtp_timestamp_.reset();
+  keyframe_lines_ = 0;
+  frames_since_key_request_ = 0;
   last_rtp_timestamp_.reset();
   sending_ = true;
   key_frame_request_ = true;
@@ -369,7 +389,24 @@ void MFH264EncoderImpl::EmitEncodedBuffer(const uint8_t* data,
   }
 
   ++outputs_;
-  const bool is_key = clean_point || ContainsIdrNal(data, size);
+  const bool log_key = keyframe_lines_ < kTimestampProblemLines;
+  const NalTypes nal_types = ScanNalTypes(data, size, log_key);
+  const bool is_key = clean_point || nal_types.idr;
+  if (is_key) {
+    ++keyframes_out_;
+    const bool complete = nal_types.sps && nal_types.pps && nal_types.idr;
+    if (!complete) {
+      ++incomplete_keyframes_;
+    }
+    if (log_key) {
+      ++keyframe_lines_;
+      RTC_LOG(LS_INFO) << "MFH264: " << width_ << "x" << height_
+                       << " key output, clean point " << clean_point
+                       << ", NAL types [" << nal_types.list << "], " << size
+                       << " bytes, " << frames_since_key_request_
+                       << " inputs since the last key request";
+    }
+  }
 
   encoded_image_.SetEncodedData(EncodedImageBuffer::Create(data, size));
   h264_bitstream_parser_.ParseBitstream(encoded_image_);
@@ -598,6 +635,16 @@ void MFH264EncoderImpl::NoteOutputTimestamps() {
 }
 
 void MFH264EncoderImpl::LogTimestampSummary() {
+  if (keyframes_requested_ || incomplete_keyframes_) {
+    RTC_LOG(LS_INFO) << "MFH264: " << width_ << "x" << height_ << " last "
+                     << timestamp_outputs_ << " outputs: "
+                     << keyframes_requested_ << " key frames requested, "
+                     << keyframes_out_ << " sent, " << incomplete_keyframes_
+                     << " of them without SPS, PPS or IDR";
+  }
+  keyframes_requested_ = 0;
+  keyframes_out_ = 0;
+  incomplete_keyframes_ = 0;
   if (outputs_without_input_ || rtp_timestamps_backwards_ ||
       sample_times_backwards_ || frame_rate_changes_) {
     RTC_LOG(LS_WARNING) << "MFH264: " << width_ << "x" << height_ << " last "
@@ -678,7 +725,10 @@ int32_t MFH264EncoderImpl::Encode(
       key_frame_request_ ||
       (frame_types && !frame_types->empty() &&
        (*frame_types)[0] == VideoFrameType::kVideoFrameKey);
+  ++frames_since_key_request_;
   if (send_key_frame) {
+    ++keyframes_requested_;
+    frames_since_key_request_ = 0;
     key_frame_request_ = false;
     SetCodecUint32(CODECAPI_AVEncVideoForceKeyFrame, 1);
   }
@@ -710,16 +760,29 @@ int32_t MFH264EncoderImpl::Encode(
   in_sample->AddBuffer(in_buffer.Get());
 
   const LONGLONG duration_100ns = 10000000LL / std::max<uint32_t>(max_fps_, 1);
-  const LONGLONG sample_time = frame_index_ * duration_100ns;
+  const uint32_t input_rtp_timestamp = input_frame.rtp_timestamp();
+  if (last_input_rtp_timestamp_) {
+    const int32_t rtp_delta =
+        static_cast<int32_t>(input_rtp_timestamp - *last_input_rtp_timestamp_);
+    // A pause (sending_ false) must not reach CBR rate control as elapsed time.
+    input_rtp_ticks_ += rtp_delta > kMaxInputRtpGap ? duration_100ns * 9 / 1000
+                                                    : rtp_delta;
+  }
+  last_input_rtp_timestamp_ = input_rtp_timestamp;
+  LONGLONG sample_time = input_rtp_ticks_ * 1000 / 9;
   if (sample_time <= last_sample_time_) {
     ++sample_times_backwards_;
     NoteTimestampProblem(sample_time_problem_lines_,
                          "input sample time went back by",
                          last_sample_time_ - sample_time);
+    sample_time = last_sample_time_ + duration_100ns;
+    input_rtp_ticks_ = sample_time * 9 / 1000;
   }
+  const LONGLONG sample_duration =
+      last_sample_time_ >= 0 ? sample_time - last_sample_time_ : duration_100ns;
   last_sample_time_ = sample_time;
   in_sample->SetSampleTime(sample_time);
-  in_sample->SetSampleDuration(duration_100ns);
+  in_sample->SetSampleDuration(sample_duration);
   ++frame_index_;
 
   uint32_t outputs_ready = 0;

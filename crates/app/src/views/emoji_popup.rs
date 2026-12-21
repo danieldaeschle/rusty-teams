@@ -111,7 +111,11 @@ pub(super) fn custom_image(key: &str, directory: &Directory, size: f32) -> AnyEl
         return div().into_any_element();
     };
     match directory.image(&emoji.image_url()) {
+        // An `img` without an id keeps its first frame: gpui only plays animations for elements with state.
         Some(image) => img(bounded(image.path.clone()))
+            .id(ElementId::Name(
+                format!("custom-emoji-{}", emoji.object_id).into(),
+            ))
             .size(px(size))
             .object_fit(ObjectFit::Contain)
             .into_any_element(),

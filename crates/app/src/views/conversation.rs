@@ -41,6 +41,7 @@ mod absence;
 mod appear_tracker;
 mod header;
 mod header_fit;
+#[cfg(test)]
 pub(crate) use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
 mod jump;
 mod notes_space;
@@ -854,19 +855,6 @@ impl ConversationView {
         self.app.update(cx, |state, cx| {
             state.start_download(key, card, source, target, replace, cx);
         });
-    }
-
-    pub fn retry_download(&mut self, key: DownloadKey, cx: &mut Context<Self>) {
-        let Some(request) = self.app.read(cx).download_request(&key) else {
-            return;
-        };
-        self.activate_file(
-            &key.conversation_id,
-            &key.message_key,
-            request.card,
-            request.source,
-            cx,
-        );
     }
 
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {

@@ -1294,8 +1294,15 @@ impl Composer {
             .iter()
             .filter_map(|span| {
                 let input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
-                if self.editing.is_some() {
-                    input.at_offset(&draft, span.range().start)
+                // Shortening a name can make it match an earlier literal @name.
+                let offset = span.range().start;
+                if self.editing.is_some()
+                    || draft
+                        .text()
+                        .get(..offset)
+                        .is_some_and(|prefix| prefix.contains(&format!("@{}", input.text)))
+                {
+                    input.at_offset(&draft, offset)
                 } else {
                     Some(input)
                 }
@@ -1461,7 +1468,8 @@ impl Composer {
             let token = InlineToken::new(token_id.clone(), text[range.clone()].to_owned());
             if let Ok(next) = content.clone().with_token(range.clone(), token) {
                 content = next;
-                self.mention_inputs.insert(token_id, mention.clone());
+                self.mention_inputs
+                    .insert(token_id, mention.clone().without_occurrence());
                 cursor = range.end;
             }
         }

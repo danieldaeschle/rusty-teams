@@ -704,7 +704,7 @@ calls:
     noise_suppression: 噪音抑制
     music_mode: 音乐模式
     mic_level: 麦克风音量
-    push_to_talk: 已取消静音，松开 Ctrl+Space 即可静音
+    push_to_talk: 已取消静音，松开 %{keys} 即可静音
     hand_raised: 已举手
     hand_position: "举手顺序 %{position}"
     reconnecting: 正在重新连接…
@@ -859,6 +859,7 @@ calls:
     someone: "某人"
     is_sharing: "%{name} 正在共享"
     is_sharing_whiteboard: "%{name} 正在共享白板"
+    is_sharing_document: "%{name} 正在共享文档"
     ringing: "正在响铃"
     calling: "正在呼叫…"
     left: "已离开"
@@ -1195,6 +1196,7 @@ agents:
     command: "命令"
     command_empty: "命令为空"
     command_hint: "如果命令中没有 {prompt}，提示词会通过标准输入传入。"
+    answer_without_tool_limit: "使用\"Answer this\"时，此代理可以不经询问使用你的所有工具和 MCP 服务器。他人的消息可能会试图诱导它这样做。"
     distro_name: "发行版名称"
     extra_args: "附加参数"
     extra_args_hint: "追加到智能体命令之后。"
@@ -1411,6 +1413,8 @@ shortcuts:
     shift: "Shift"
     up: "向上键"
     down: "向下键"
+    left: "向左键"
+    right: "向右键"
     enter: "Enter"
     space: "Space"
     page_up: "Page Up"
@@ -1466,6 +1470,10 @@ shortcuts:
     open_saved: "打开“已保存”"
     open_the_lobby_list: "打开大厅列表"
     open_the_share_menu_or_stop_sharing: "打开共享菜单或停止共享"
+    pan_shared_content_up: "向上平移共享内容"
+    pan_shared_content_down: "向下平移共享内容"
+    pan_shared_content_left: "向左平移共享内容"
+    pan_shared_content_right: "向右平移共享内容"
     paragraph: "段落"
     paste_as_plain_text: "粘贴为纯文本"
     pop_out_selected_chat: "弹出所选聊天"
@@ -1536,6 +1544,7 @@ regional:
     "no": 挪威
     pl: 波兰
     se: 瑞典
+    tw: 台湾
     us: 美国
 text_viewer:
   too_large: "文件过大，无法预览（超过 %{size}）。"

@@ -1027,8 +1027,7 @@ impl AppState {
         cx.notify();
     }
 
-    /// Calls need a new sign-in. Offers the sign-in window where the app has one and it helps;
-    /// Windows signs in through the embedded view.
+    /// Calls need a new sign-in. Offers the sign-in window where the app has one and it helps.
     pub(super) fn raise_sign_in_notice(&mut self, cx: &mut Context<Self>) {
         let helps = self
             .call_launcher
@@ -3757,6 +3756,37 @@ mod tests {
                     })),
                     cx,
                 );
+                state.open_call_whiteboard(cx);
+            })
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::OpenWhiteboard {
+                title: "Standup".into()
+            })
+        );
+        assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_whiteboard_menu_still_opens_a_whiteboard_while_a_document_is_shared(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(
+                    7,
+                    CallUpdate::Whiteboard(Some(calling::ContentShare {
+                        session_id: "s-ppt".into(),
+                        presenter: Some("8:orgid:ana".into()),
+                        subject: "Quarterly slides.pptx".into(),
+                        url: Some("https://contoso.sharepoint.com/slides.pptx".into()),
+                        whiteboard: false,
+                    })),
+                    cx,
+                );
+                state.open_call_content_share(cx);
                 state.open_call_whiteboard(cx);
             })
         });

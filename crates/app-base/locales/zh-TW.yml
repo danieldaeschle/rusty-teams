@@ -704,7 +704,7 @@ calls:
     noise_suppression: 雜音抑制
     music_mode: 音樂模式
     mic_level: 麥克風音量
-    push_to_talk: 已取消靜音 - 放開 Ctrl+Space 鍵即可靜音
+    push_to_talk: 已取消靜音 - 放開 %{keys} 即可靜音
     hand_raised: 已舉手
     hand_position: "舉手順序 %{position}"
     reconnecting: 重新連線中...
@@ -859,6 +859,7 @@ calls:
     someone: "某人"
     is_sharing: "%{name} 正在分享"
     is_sharing_whiteboard: "%{name} 正在共用白板"
+    is_sharing_document: "%{name} 正在共用文件"
     ringing: "響鈴中"
     calling: "撥號中..."
     left: "已離開"
@@ -1195,6 +1196,7 @@ agents:
     command: "指令"
     command_empty: "指令不可為空"
     command_hint: "除非指令包含 {prompt}，否則提示詞會傳送至標準輸入（stdin）。"
+    answer_without_tool_limit: "使用「Answer this」時，此代理程式可以不經詢問使用你的所有工具和 MCP 伺服器。他人的訊息可能會試圖誘使它這麼做。"
     distro_name: "發行版本名稱"
     extra_args: "額外參數"
     extra_args_hint: "附加在代理程式指令後方。"
@@ -1411,6 +1413,8 @@ shortcuts:
     shift: "Shift"
     up: "上"
     down: "下"
+    left: "左"
+    right: "右"
     enter: "Enter"
     space: "空白鍵"
     page_up: "Page Up"
@@ -1466,6 +1470,10 @@ shortcuts:
     open_saved: "開啟已儲存項目"
     open_the_lobby_list: "開啟大廳清單"
     open_the_share_menu_or_stop_sharing: "開啟分享選單或停止分享"
+    pan_shared_content_up: "向上移動分享的內容"
+    pan_shared_content_down: "向下移動分享的內容"
+    pan_shared_content_left: "向左移動分享的內容"
+    pan_shared_content_right: "向右移動分享的內容"
     paragraph: "段落"
     paste_as_plain_text: "以純文字貼上"
     pop_out_selected_chat: "彈出所選聊天"
@@ -1536,6 +1544,7 @@ regional:
     "no": 挪威
     pl: 波蘭
     se: 瑞典
+    tw: 台灣
     us: 美國
 text_viewer:
   too_large: "此檔案太大無法預覽（超過 %{size}）。"

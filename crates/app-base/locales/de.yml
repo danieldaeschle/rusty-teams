@@ -704,7 +704,7 @@ calls:
     noise_suppression: Rauschunterdrückung
     music_mode: Musikmodus
     mic_level: Mikrofonpegel
-    push_to_talk: Entstummt – Strg+Leertaste loslassen zum Stummschalten
+    push_to_talk: Entstummt – %{keys} loslassen zum Stummschalten
     hand_raised: Hand gehoben
     hand_position: "Hand %{position}"
     reconnecting: Verbindung wird wiederhergestellt...
@@ -859,6 +859,7 @@ calls:
     someone: "Jemand"
     is_sharing: "%{name} gibt den Bildschirm frei"
     is_sharing_whiteboard: "%{name} teilt ein Whiteboard"
+    is_sharing_document: "%{name} teilt ein Dokument"
     ringing: "Es klingelt"
     calling: "Anruf wird aufgebaut..."
     left: "Hat verlassen"
@@ -1195,6 +1196,7 @@ agents:
     command: "Befehl"
     command_empty: "Der Befehl ist leer"
     command_hint: "Der Prompt geht an stdin, ausser der Befehl enthält {prompt}."
+    answer_without_tool_limit: "Bei \"Answer this\" kann dieser Agent alle deine Werkzeuge und MCP-Server ohne Rückfrage nutzen. Eine Nachricht von jemand anderem könnte versuchen, ihn dazu zu bringen."
     distro_name: "Distributionsname"
     extra_args: "Zusätzliche Argumente"
     extra_args_hint: "Werden nach dem Agentenbefehl angefügt."
@@ -1411,6 +1413,8 @@ shortcuts:
     shift: "Umschalt"
     up: "Nach oben"
     down: "Nach unten"
+    left: "Nach links"
+    right: "Nach rechts"
     enter: "Eingabe"
     space: "Leertaste"
     page_up: "Bild auf"
@@ -1466,6 +1470,10 @@ shortcuts:
     open_saved: "Gespeichert öffnen"
     open_the_lobby_list: "Warteraumliste öffnen"
     open_the_share_menu_or_stop_sharing: "Freigabemenü öffnen oder Freigabe beenden"
+    pan_shared_content_up: "Freigegebenen Inhalt nach oben verschieben"
+    pan_shared_content_down: "Freigegebenen Inhalt nach unten verschieben"
+    pan_shared_content_left: "Freigegebenen Inhalt nach links verschieben"
+    pan_shared_content_right: "Freigegebenen Inhalt nach rechts verschieben"
     paragraph: "Absatz"
     paste_as_plain_text: "Als reinen Text einfügen"
     pop_out_selected_chat: "Ausgewählten Chat in eigenem Fenster öffnen"
@@ -1536,6 +1544,7 @@ regional:
     "no": Norwegen
     pl: Polen
     se: Schweden
+    tw: Taiwan
     us: Vereinigte Staaten
 text_viewer:
   too_large: "Diese Datei ist zu gross für die Vorschau (über %{size})."

@@ -880,6 +880,7 @@ impl Render for Composer {
                 if this.link_editor.is_none()
                     && !this.cell_has_focus(window, cx)
                     && (this.undo_conversion(window, cx)
+                        || this.shorten_mention(window, cx)
                         || this.backspace_at_start(window, cx)
                         || this.enter_table_beside(true, window, cx))
                 {

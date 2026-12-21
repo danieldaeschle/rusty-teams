@@ -704,7 +704,7 @@ calls:
     noise_suppression: Gürültü engelleme
     music_mode: Müzik modu
     mic_level: Mikrofon düzeyi
-    push_to_talk: Ses açık - sesi kapatmak için Ctrl+Space'i bırakın
+    push_to_talk: "Ses açık - sesi kapatmak için %{keys} tuşunu bırakın"
     hand_raised: El kaldırıldı
     hand_position: El %{position}
     reconnecting: Yeniden bağlanılıyor...
@@ -859,6 +859,7 @@ calls:
     someone: Biri
     is_sharing: "%{name} paylaşıyor"
     is_sharing_whiteboard: "%{name} bir beyaz tahta paylaşıyor"
+    is_sharing_document: "%{name} bir belge paylaşıyor"
     ringing: Çalıyor
     calling: Aranıyor...
     left: Ayrıldı
@@ -1195,6 +1196,7 @@ agents:
     command: Komut
     command_empty: Komut boş
     command_hint: Komutta {prompt} yoksa istem stdin'e gider.
+    answer_without_tool_limit: "\"Answer this\" ile bu ajan tüm araçlarınızı ve MCP sunucularınızı sormadan kullanabilir. Başka birinin mesajı onu buna yöneltmeye çalışabilir."
     distro_name: Dağıtım adı
     extra_args: Ek argümanlar
     extra_args_hint: Agent komutundan sonra eklenir.
@@ -1411,6 +1413,8 @@ shortcuts:
     shift: "Shift"
     up: "Yukarı Ok"
     down: "Aşağı Ok"
+    left: "Sol Ok"
+    right: "Sağ Ok"
     enter: "Enter"
     space: "Boşluk"
     page_up: "Page Up"
@@ -1466,6 +1470,10 @@ shortcuts:
     open_saved: Kaydedilenler'i aç
     open_the_lobby_list: Lobi listesini aç
     open_the_share_menu_or_stop_sharing: Paylaşım menüsünü aç veya paylaşımı durdur
+    pan_shared_content_up: "Paylaşılan içeriği yukarı kaydır"
+    pan_shared_content_down: "Paylaşılan içeriği aşağı kaydır"
+    pan_shared_content_left: "Paylaşılan içeriği sola kaydır"
+    pan_shared_content_right: "Paylaşılan içeriği sağa kaydır"
     paragraph: Paragraf
     paste_as_plain_text: Düz metin olarak yapıştır
     pop_out_selected_chat: Seçili sohbeti ayrı pencerede aç
@@ -1536,6 +1544,7 @@ regional:
     "no": Norveç
     pl: Polonya
     se: İsveç
+    tw: Tayvan
     us: Amerika Birleşik Devletleri
 text_viewer:
   too_large: Bu dosya önizlemek için çok büyük (%{size} üzerinde).

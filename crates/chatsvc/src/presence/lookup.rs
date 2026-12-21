@@ -16,6 +16,24 @@ pub struct UserPresence {
     pub user_id: String,
     pub availability: String,
     pub activity: Option<String>,
+    pub last_active_at: Option<String>,
+    pub device_type: Option<String>,
+}
+
+impl UserPresence {
+    /// Returns `true` when the service reports `Offline` with `activity: "OffWork"`.
+    pub fn is_off_work(&self) -> bool {
+        self.availability == "Offline" && self.activity.as_deref() == Some(super::OFFLINE_ACTIVITY)
+    }
+}
+
+pub(crate) fn non_empty_str(presence: &Value, key: &str) -> Option<String> {
+    presence
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 pub struct PresenceLookup {
@@ -121,6 +139,8 @@ fn parse_service_presences(body: &Value) -> Vec<UserPresence> {
                         .and_then(Value::as_str)
                         .map(str::to_owned)
                 },
+                last_active_at: non_empty_str(presence, "lastActiveTime"),
+                device_type: non_empty_str(presence, "deviceType"),
             })
         })
         .collect()
@@ -179,5 +199,38 @@ mod tests {
         ]));
         assert_eq!(parsed[0].activity.as_deref(), Some("OutOfOffice"));
         assert_eq!(parsed[1].activity.as_deref(), Some("Available"));
+    }
+
+    #[test]
+    fn service_presences_parse_last_active_device_and_off_work() {
+        let parsed = parse_service_presences(&json!([
+            {
+                "mri": "8:orgid:offwork",
+                "presence": {
+                    "availability": "Offline",
+                    "activity": "OffWork",
+                    "deviceType": "Mobile",
+                    "lastActiveTime": "2026-12-21T10:00:00Z"
+                }
+            },
+            {
+                "mri": "8:orgid:plain",
+                "presence": {
+                    "availability": "Offline",
+                    "activity": "Offline",
+                    "lastActiveTime": "   "
+                }
+            }
+        ]));
+        assert_eq!(parsed.len(), 2);
+        assert!(parsed[0].is_off_work());
+        assert_eq!(parsed[0].device_type.as_deref(), Some("Mobile"));
+        assert_eq!(
+            parsed[0].last_active_at.as_deref(),
+            Some("2026-12-21T10:00:00Z")
+        );
+        assert!(!parsed[1].is_off_work());
+        assert_eq!(parsed[1].device_type, None);
+        assert_eq!(parsed[1].last_active_at, None);
     }
 }
