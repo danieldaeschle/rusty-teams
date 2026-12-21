@@ -67,7 +67,11 @@ impl<R: Remote> SyncEngine<R> {
             }
             resolved => resolved,
         };
-        let (html, mentions) = outgoing(&conversation, html, mentions)?;
+        let mentions = match conversation {
+            Conversation::Chat => self.with_bot_app_ids(conversation_id, mentions).await,
+            Conversation::Channel { .. } => mentions.to_vec(),
+        };
+        let (html, mentions) = outgoing(&conversation, html, &mentions)?;
         let sent = match (conversation, thread_root_id) {
             (Conversation::Chat, None) => {
                 let sent = self

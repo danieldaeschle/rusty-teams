@@ -908,6 +908,39 @@ fn add_bot_member(engine: &SyncEngine<Handle>, bot_id: &str, name: &str) {
     engine.store().upsert_chats(&[record]).unwrap();
 }
 #[tokio::test]
+async fn a_bot_member_without_a_known_app_is_still_offered_as_a_bot() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps_fail.lock().unwrap() = true;
+    let engine = chat_engine(&fake, small_pages()).await;
+    add_bot_member(&engine, "28:bot-2", "Helper");
+    let found = engine.mention_candidates(CHAT, "helper", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Helper"]);
+    assert_eq!(
+        found[0].to_mention().target,
+        MentionTarget::Bot {
+            bot_id: "bot-2".into(),
+            app_id: None,
+        }
+    );
+
+    *fake.apps_fail.lock().unwrap() = false;
+    *fake.apps.lock().unwrap() = vec![chat_app("app-helper", "Helper App", &["bot-2"])];
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    engine
+        .send_message_with_mentions(CHAT, "@Helper hi", None, &[found[0].to_mention()])
+        .await
+        .unwrap();
+    let posts = fake.chatsvc_posts.lock().unwrap().clone();
+    let mentions: serde_json::Value =
+        serde_json::from_str(posts[0].3["mentions"].as_str().unwrap()).unwrap();
+    assert_eq!(mentions[0]["mri"], "28:bot-2");
+    assert_eq!(
+        mentions[0]["appId"], "app-helper",
+        "a send looks the app id up, as an edit does"
+    );
+}
+#[tokio::test]
 async fn a_slow_user_apps_lookup_keeps_the_chat_apps_and_tries_again_soon() {
     let fake = Arc::new(Fake::default());
     *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];

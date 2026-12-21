@@ -695,7 +695,15 @@ impl ConversationView {
                 .collect();
             teams_core::Draft::from_spans_with_mentions(&spans, &teams_core::mentions(&record))
         };
-        if !in_chat {
+        if in_chat {
+            // A chat edit keeps its people and bots; an Everyone mention stays text as before.
+            mentions.retain(|mention| {
+                matches!(
+                    mention.target,
+                    graph::MentionTarget::User { .. } | graph::MentionTarget::Bot { .. }
+                )
+            });
+        } else {
             // A channel offers no bots, so a bot mention there stays text as before.
             mentions.retain(|mention| !matches!(mention.target, graph::MentionTarget::Bot { .. }));
         }

@@ -103,7 +103,11 @@ impl MentionCandidate {
                 app_id,
                 name,
                 ..
-            } => crate::MentionInput::bot(bot_id, Some(app_id), name),
+            } => crate::MentionInput::bot(
+                bot_id,
+                Some(app_id.as_str()).filter(|app_id| !app_id.is_empty()),
+                name,
+            ),
         }
     }
 }
@@ -196,12 +200,26 @@ impl<R: Remote> SyncEngine<R> {
             Conversation::Channel { .. } => Vec::new(),
         };
         let everyone = ranked(self.everyone_entry(conversation_id)?.into_iter(), &query);
-        // A bot member, such as the partner of a 1:1 bot chat, is mentioned only as a bot.
+        // A bot member, such as the partner of a 1:1 bot chat, is mentioned only as a bot. Its app
+        // lists it when known; otherwise it is offered by its member name and sent without an app id.
         let people = self
             .local_people(conversation_id)?
             .into_iter()
-            .filter(|person| !is_bot_id(&person.user_id) && seen.insert(person.user_id.clone()))
-            .map(MentionCandidate::Person);
+            .filter(|person| seen.insert(person.user_id.clone()))
+            .filter_map(|person| {
+                if !is_bot_id(&person.user_id) {
+                    return Some(MentionCandidate::Person(person));
+                }
+                (!apps.iter().any(|app| app.has_bot(&person.user_id))).then(|| {
+                    MentionCandidate::Bot {
+                        bot_id: bot_guid(&person.user_id).to_owned(),
+                        app_id: String::new(),
+                        name: person.display_name,
+                        description: None,
+                        icon_url: None,
+                    }
+                })
+            });
         let mut candidates = ranked(apps.iter().filter_map(bot_candidate).chain(people), &query);
         // Below the members, like Teams, and never cut off by a long member list.
         candidates.truncate(limit.saturating_sub(everyone.len()));

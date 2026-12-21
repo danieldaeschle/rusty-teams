@@ -52,8 +52,11 @@ impl<R: Remote> SyncEngine<R> {
             return Ok(cached.clone());
         }
         let apps = self.remote.chat_apps(conversation_id).await?;
-        locked(&self.chat_apps).insert(conversation_id.to_owned(), apps.clone());
-        Ok(apps)
+        // The `@` picker may have stored a fuller list meanwhile, with the member bots it found.
+        Ok(locked(&self.chat_apps)
+            .entry(conversation_id.to_owned())
+            .or_insert(apps)
+            .clone())
     }
 
     pub async fn user_apps(&self) -> Result<&[ChatApp]> {
