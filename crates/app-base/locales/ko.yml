@@ -1310,6 +1310,7 @@ downloads:
 status_menu:
   guest_org: "%{name}(게스트)"
   org_sign_in: "이 조직에 문제가 있습니다. 자세한 내용을 보려면 이 조직으로 전환하세요."
+  org_live_blocked: 이 조직의 알림이 없습니다. 조직의 네트워크에서 알림을 차단합니다. 새 메시지를 보려면 이 조직으로 전환하세요.
   view_account: "계정 보기"
   sign_out: "로그아웃"
   switch_account: "계정 전환"
