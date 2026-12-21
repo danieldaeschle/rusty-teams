@@ -185,6 +185,16 @@ impl NativeBuffer {
     }
 
     #[cfg(target_os = "linux")]
+    pub fn from_sys_handle(
+        sys_handle: UniquePtr<vfb_sys::ffi::VideoFrameBuffer>,
+    ) -> Option<vf::native::NativeBuffer> {
+        if sys_handle.is_null() {
+            return None;
+        }
+        Some(vf::native::NativeBuffer { handle: NativeBuffer { sys_handle } })
+    }
+
+    #[cfg(target_os = "linux")]
     pub fn get_dmabuf_fd(&self) -> Option<vf::native::DmaBufFileDescriptor> {
         let fd = vfb_sys::ffi::native_buffer_to_dmabuf_fd(&self.sys_handle);
         (fd >= 0).then_some(fd)
@@ -204,6 +214,14 @@ impl NativeBuffer {
 
     pub fn to_i420(&self) -> I420Buffer {
         I420Buffer { sys_handle: unsafe { self.sys_handle.to_i420() } }
+    }
+
+    pub fn try_to_i420(&self) -> Option<vf::I420Buffer> {
+        let sys_handle = unsafe { self.sys_handle.to_i420() };
+        if sys_handle.is_null() {
+            return None;
+        }
+        Some(vf::I420Buffer { handle: I420Buffer { sys_handle } })
     }
 
     pub fn to_argb(

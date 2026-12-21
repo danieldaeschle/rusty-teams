@@ -377,14 +377,20 @@ impl ActivityPanel {
             PendingKind::Reaction { glyph, .. } => {
                 images.render(glyph, pending.detail(), group.clone())
             }
-            PendingKind::Reply { .. } => (
-                marker_frame(group.clone()).child(icon(
-                    IconName::MessageCircle,
-                    10.,
-                    theme::text_muted(),
-                )),
-                detail_text(pending.detail()),
-            ),
+            PendingKind::Reply { .. } | PendingKind::Change { .. } => {
+                let marker_icon = match &pending.kind {
+                    PendingKind::Change {
+                        action: mcp::MessageAction::Delete,
+                        ..
+                    } => IconName::Trash,
+                    PendingKind::Change { .. } => IconName::Pencil,
+                    _ => IconName::MessageCircle,
+                };
+                (
+                    marker_frame(group.clone()).child(icon(marker_icon, 10., theme::text_muted())),
+                    detail_text(pending.detail()),
+                )
+            }
         };
         row_frame(RowParts {
             element_id: format!("activity-proposal-{}", pending.id),
@@ -639,6 +645,9 @@ impl<'a> ReactionImages<'a> {
                 .items_center()
                 .child(
                     img(source.clone())
+                        .id(ElementId::Name(
+                            format!("activity-reaction-preview-{}", glyph).into(),
+                        ))
                         .h(px(14.))
                         .min_w(px(14.))
                         .max_w(px(96.))
@@ -656,6 +665,9 @@ impl<'a> ReactionImages<'a> {
         (
             marker.child(
                 img(source)
+                    .id(ElementId::Name(
+                        format!("activity-reaction-badge-{}", glyph).into(),
+                    ))
                     .size(px(KIND_MARKER_SIZE - 4.))
                     .object_fit(ObjectFit::Contain)
                     .with_fallback(heart)

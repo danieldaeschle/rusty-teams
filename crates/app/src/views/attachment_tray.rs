@@ -896,7 +896,8 @@ pub fn prepare_fetched_image(
     prepare_pasted_image(Image::from_bytes(format, bytes), destination)
 }
 
-/// Office and browser copies carry text next to a bitmap; the text is what was meant.
+/// Keep Office text and tables when accompanied by a bitmap preview. A URL alone can
+/// accompany a copied picture, in which case the clipboard bitmap is the picture to paste.
 pub fn paste_action(item: &ClipboardItem) -> PasteAction {
     let mut pasted = None;
     for entry in item.entries() {
@@ -912,7 +913,12 @@ pub fn paste_action(item: &ClipboardItem) -> PasteAction {
             _ => {}
         }
     }
-    let has_text = item.text().is_some_and(|text| !text.trim().is_empty());
+    let has_text = item.text().is_some_and(|text| {
+        let text = text.trim();
+        !text.is_empty()
+            && (text.contains(char::is_whitespace)
+                || !url::Url::parse(text).is_ok_and(|url| matches!(url.scheme(), "http" | "https")))
+    });
     match pasted {
         Some(image) if !has_text => PasteAction::Image(image),
         _ => PasteAction::Text,

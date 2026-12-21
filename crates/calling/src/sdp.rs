@@ -820,8 +820,8 @@ pub fn to_browser_answer(
                 browser_rtp_line(
                     teams_line,
                     offered_line,
-                    signaled.role,
-                    stream_index as u32,
+                    signaled,
+                    stream_index,
                     index == 0,
                     &answer.session,
                 )
@@ -1036,8 +1036,8 @@ fn with_fmtp_parameters(fmtp: &str, parameters: &[(&str, &str)]) -> String {
 fn browser_rtp_line(
     teams_line: &Media,
     offered: &Media,
-    role: LineRole,
-    stream_index: u32,
+    signaled: &SignaledLine,
+    stream_index: usize,
     carries_candidates: bool,
     session: &Session,
 ) -> Media {
@@ -1171,7 +1171,19 @@ fn browser_rtp_line(
                 .map(|value| Attribute::new("candidate", browser_candidate(value))),
         );
     }
-    attributes.extend(stream_ssrc_attributes(teams_line, stream_index, role));
+    if signaled.role == LineRole::ScreenShare && has_share_ranges(teams_line) {
+        if let Some((primary, rtx)) =
+            folded_share_ssrcs(teams_line, stream_index, signaled.browser_mids.len())
+        {
+            attributes.extend(ssrc_attributes(primary, rtx, signaled.role));
+        }
+    } else {
+        attributes.extend(stream_ssrc_attributes(
+            teams_line,
+            stream_index as u32,
+            signaled.role,
+        ));
+    }
     attributes.push(Attribute::flag("rtcp-mux"));
     if teams_line.has("rtcp-rsize") {
         attributes.push(Attribute::flag("rtcp-rsize"));
@@ -1218,6 +1230,10 @@ fn stream_ssrc_attributes(teams_line: &Media, stream_index: u32, role: LineRole)
     let (Some(primary), retransmission) = stream_ssrcs(teams_line, stream_index) else {
         return Vec::new();
     };
+    ssrc_attributes(primary, retransmission, role)
+}
+
+fn ssrc_attributes(primary: u32, retransmission: Option<u32>, role: LineRole) -> Vec<Attribute> {
     let stream = format!("{}-{primary}", role.stream_prefix());
     let mut attributes = Vec::new();
     for ssrc in [Some(primary), retransmission].into_iter().flatten() {
@@ -1392,35 +1408,41 @@ fn role_of_teams_line(line: &Media) -> LineRole {
     }
 }
 
-/// Folded gallery lines get the mids just below the carrier line's own mid, unless another line already uses one of them.
+/// Prefer adjacent numeric mids. Both naming schemes must avoid all offered
+/// mids (including later lines) and the mids allocated to earlier groups.
 fn folded_mids(carrier: &str, count: usize, taken: &[String]) -> Vec<String> {
-    let below = match carrier.parse::<usize>() {
-        Ok(last) if last + 1 >= count => Some(
-            (last + 1 - count..=last)
-                .map(|mid| mid.to_string())
-                .collect::<Vec<_>>(),
-        ),
-        _ => None,
-    };
-    match below.filter(|mids| {
-        mids.iter()
-            .all(|mid| mid == carrier || !taken.contains(mid))
-    }) {
-        Some(mids) => mids,
-        None => (0..count)
-            .map(|index| {
-                if index + 1 == count {
-                    carrier.to_owned()
-                } else {
-                    format!("{carrier}-{index}")
-                }
-            })
-            .collect(),
-    }
+    let extra = count - 1;
+    let below = carrier.parse::<usize>().ok().and_then(|last| {
+        let start = last.checked_sub(extra)?;
+        Some((start..last).map(|mid| mid.to_string()).collect::<Vec<_>>())
+    });
+    let mut mids = below
+        .filter(|mids| mids.iter().all(|mid| !taken.contains(mid)))
+        .unwrap_or_else(|| {
+            (0..)
+                .map(|index| format!("{carrier}-{index}"))
+                .filter(|mid| !taken.contains(mid))
+                .take(extra)
+                .collect()
+        });
+    mids.push(carrier.to_owned());
+    mids
 }
 
 pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
+    translate_offer(teams_sdp, None)
+}
+
+// Bound the extra sections across the whole offer, including gallery lines.
+// Leave room for several galleries beyond our nine normal receive slots.
+const MAX_EXTRA_SECTIONS: usize = 64;
+
+pub(crate) fn translate_offer(
+    teams_sdp: &str,
+    previous: Option<&OfferPlan>,
+) -> Result<RemoteOffer> {
     let teams = parse(teams_sdp)?;
+    let mut remaining = MAX_EXTRA_SECTIONS;
     let mut media = Vec::new();
     let mut lines = Vec::new();
     let mut taken: Vec<String> = teams
@@ -1431,15 +1453,33 @@ pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
     for source in &teams.media {
         let role = role_of_teams_line(source);
         let carrier = source.mid().unwrap_or_default().to_owned();
+        let ranged_share = role == LineRole::ScreenShare && has_share_ranges(source);
         let folded = source
             .value("x-multi-stream")
-            .and_then(|value| value.split(' ').next()?.parse::<usize>().ok())
+            .and_then(|value| value.split_ascii_whitespace().next()?.parse::<usize>().ok())
             .filter(|count| *count > 1)
-            // The screen line stays one line, as in the Teams web client: unfolded,
-            // it carries no remote share video.
-            .filter(|_| role != LineRole::ScreenShare);
-        let mids = match folded {
-            Some(count) => folded_mids(&carrier, count, &taken),
+            .filter(|_| role != LineRole::ScreenShare || ranged_share);
+        // A reoffer may change the SSRC ranges, but adding sections before
+        // an existing carrier would move it and every subsequent m-line.
+        let negotiated = previous.filter(|plan| {
+            role == LineRole::ScreenShare && plan.screen_share_mids.contains(&carrier)
+        });
+        let group = negotiated.and_then(|plan| {
+            plan.fold_groups
+                .iter()
+                .find(|group| group.last() == Some(&carrier))
+        });
+        let count = if negotiated.is_some() {
+            group.map_or(1, Vec::len)
+        } else {
+            folded.unwrap_or(1)
+        };
+        remaining = remaining
+            .checked_sub(count - 1)
+            .ok_or_else(|| Error::Sdp("too many folded media sections".into()))?;
+        let mids = match group {
+            Some(group) => group.clone(),
+            None if count > 1 => folded_mids(&carrier, count, &taken),
             None => vec![carrier.clone()],
         };
         taken.extend(mids.iter().cloned());
@@ -1451,7 +1491,10 @@ pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
                     source,
                     mid,
                     role,
-                    folded.is_some(),
+                    // If a folded share becomes plain again, only the carrier
+                    // takes its explicit SSRCs. Keep the other slots empty.
+                    (ranged_share || folded.is_some() || index + 1 < count)
+                        .then_some((index, count)),
                     index == 0 && lines.is_empty(),
                     &teams.session,
                 )
@@ -1516,7 +1559,7 @@ fn browser_rtp_from_teams(
     source: &Media,
     mid: &str,
     role: LineRole,
-    folded: bool,
+    folded: Option<(usize, usize)>,
     carries_candidate: bool,
     session: &Session,
 ) -> Media {
@@ -1541,6 +1584,9 @@ fn browser_rtp_from_teams(
             }
             name if name.starts_with("x-") => {}
             "mid" | "rtcp-mux" => {}
+            // Folded slots get per-stream identities or stay empty. Only
+            // the plain carrier keeps the media-level track on a reoffer.
+            "msid" if role == LineRole::ScreenShare && folded.is_some() => {}
             name if TRANSPORT_ATTRIBUTES.contains(&name) => {}
             "candidate" => {
                 if carries_candidate && !value.contains(PLACEHOLDER_CANDIDATE_TAIL) {
@@ -1549,13 +1595,13 @@ fn browser_rtp_from_teams(
             }
             "ssrc" => {
                 let placeholder = value.contains("fake_attribute") || value.starts_with("1 ");
-                if !folded && !placeholder {
+                if folded.is_none() && !placeholder {
                     signals_ssrc = true;
                     attributes.push(attribute.clone());
                 }
             }
             "ssrc-group" => {
-                if !folded {
+                if folded.is_none() {
                     ssrc_groups.push(attribute.clone());
                 }
             }
@@ -1602,7 +1648,14 @@ fn browser_rtp_from_teams(
     attributes.push(Attribute::new("mid", mid));
     if signals_ssrc {
         attributes.extend(ssrc_groups);
-    } else if !folded {
+    } else if let Some((index, count)) = folded {
+        if role == LineRole::ScreenShare
+            && has_share_ranges(source)
+            && let Some((primary, rtx)) = folded_share_ssrcs(source, index, count)
+        {
+            attributes.extend(ssrc_attributes(primary, rtx, role));
+        }
+    } else {
         attributes.extend(stream_ssrc_attributes(source, 0, role));
     }
     attributes.push(Attribute::flag("rtcp-mux"));
@@ -1619,6 +1672,67 @@ fn browser_rtp_from_teams(
         bandwidths: Vec::new(),
         attributes,
     }
+}
+
+// The 1:1 offer advertises capacity with `count 1 1 1`. Keep its screen line
+// intact as Teams web does; only mixer ranges identify separate streams.
+fn has_share_ranges(source: &Media) -> bool {
+    let Some(value) = source.value("x-multi-stream") else {
+        return false;
+    };
+    let mut fields = value.split_ascii_whitespace();
+    let (Some(count), Some(start), Some(stride)) = (
+        fields.next().and_then(|v| v.parse::<u32>().ok()),
+        fields.next().and_then(|v| v.parse::<u32>().ok()),
+        fields.next().and_then(|v| v.parse::<u32>().ok()),
+    ) else {
+        return false;
+    };
+    if (start, stride, fields.next()) == (1, 1, Some("1")) {
+        return false;
+    }
+    count > 0 && stride > 0 && u64::from(start) + u64::from(count) * u64::from(stride) <= 1 << 32
+}
+
+/// Teams web assigns substream zero to the original presentation mid. Unlike
+/// gallery lines, additional presentation streams follow it in SSRC order.
+fn folded_share_ssrcs(
+    source: &Media,
+    browser_index: usize,
+    browser_count: usize,
+) -> Option<(u32, Option<u32>)> {
+    // The browser plan keeps the carrier last, including on same-peer reoffers.
+    let index = (browser_index + 1) % browser_count;
+    let mut fields = source.value("x-multi-stream")?.split_ascii_whitespace();
+    if source.port == "0" || index >= fields.next()?.parse::<usize>().ok()? {
+        return None;
+    }
+    let start = fields.next()?.parse::<u32>().ok()?;
+    let stride = fields.next()?.parse::<u32>().ok()?;
+    let offset = stride.checked_mul(u32::try_from(index).ok()?)?;
+    let base = start.checked_add(offset)?;
+    let end = base.checked_add(stride.checked_sub(1)?)?;
+    if let Some(delta) = fields
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|&delta| delta > 0 && delta < stride)
+    {
+        return Some((base, Some(base + delta)));
+    }
+    for group in source.values("ssrc-group") {
+        let mut parts = group.split_ascii_whitespace();
+        if parts.next() == Some("FID")
+            && let Some(primary) = parts.next().and_then(|s| s.parse::<u32>().ok())
+            && let Some(rtx) = parts.next().and_then(|s| s.parse::<u32>().ok())
+            && parts.next().is_none()
+            && primary != rtx
+            && (base..=end).contains(&primary)
+            && (base..=end).contains(&rtx)
+        {
+            return Some((primary, Some(rtx)));
+        }
+    }
+    Some((base, None))
 }
 
 fn browser_rtpmap(value: &str) -> String {
@@ -2015,6 +2129,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_offer_with_a_huge_multi_stream_count_is_refused() {
+        let offer = |count: u64| {
+            let folded = format!(
+                "m=video 1234 RTP/SAVP 102\r\nc=IN IP4 10.10.10.10\r\na=rtpmap:102 H264/90000\r\na=mid:3\r\na=sendrecv\r\na=x-multi-stream:{count} 1 1 1\r\n"
+            );
+            format!(
+                "{}{folded}",
+                ONE_TO_ONE_VIDEO_OFFER.replace("BUNDLE 0 1 2", "BUNDLE 0 1 2 3")
+            )
+        };
+        assert!(from_teams_offer(&offer(49)).is_ok());
+        assert!(from_teams_offer(&offer(1 << 40)).is_err());
+    }
+
     /// Mid 2 is already taken, so mid 3 with x-multi-stream:2 folds to 3-0 + 3 (as in the Hyprland 1:1 call report).
     fn folded_carrier_neighbor_taken(label: &str) -> String {
         format!(
@@ -2039,10 +2168,201 @@ mod tests {
     }
 
     #[test]
+    fn folded_sections_share_one_offer_budget() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video");
+        let limit = offer.replace("2 1 1 1", &format!("{} 5000 80 40", MAX_EXTRA_SECTIONS + 1));
+        assert!(from_teams_offer(&limit).is_ok());
+        let over = limit.replace("a=mid:2", "a=mid:2\r\na=x-multi-stream:2 1 1 1");
+        assert!(matches!(from_teams_offer(&over), Err(Error::Sdp(_))));
+        let huge = offer.replace("2 1 1 1", "1000000000 5000 2 1");
+        assert!(matches!(from_teams_offer(&huge), Err(Error::Sdp(_))));
+    }
+
+    #[test]
+    fn folded_screen_skips_occupied_fallback_mids() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video")
+            .replace("2 1 1 1", "3 5000 80 40")
+            .replace("1 2 5 3 4", "1 2 3-0 3 3-2")
+            .replace("a=mid:5", "a=mid:3-0")
+            .replace("a=mid:4", "a=mid:3-2");
+        let remote = from_teams_offer(&offer).unwrap();
+        assert_eq!(remote.plan().screen_share_mids, ["3-1", "3-3", "3"]);
+        let browser = parse(&remote.browser_sdp).unwrap();
+        let mids: HashSet<_> = browser.media.iter().filter_map(Media::mid).collect();
+        assert_eq!(mids.len(), browser.media.len());
+    }
+
+    #[test]
+    fn screen_reoffers_keep_negotiated_sections_when_the_count_changes() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video");
+        let ranged = offer.replace("2 1 1 1", "3 5000 80 40");
+        let plain = offer.replace(
+            "a=x-multi-stream:2 1 1 1",
+            "a=msid:shared track\r\na=ssrc:9000 cname:screen",
+        );
+        for (first, next) in [(&offer, &ranged), (&ranged, &plain)] {
+            let before = from_teams_offer(first).unwrap();
+            let after = translate_offer(next, Some(&before.plan())).unwrap();
+            assert_eq!(before.lines, after.lines);
+            if next == &plain {
+                assert_eq!(after.browser_sdp.matches("a=ssrc:9000 ").count(), 1);
+                assert_eq!(after.browser_sdp.matches("a=msid:shared track").count(), 1);
+                let browser = parse(&after.browser_sdp).unwrap();
+                let carrier = browser.media.iter().find(|m| m.mid() == Some("3")).unwrap();
+                assert_eq!(carrier.value("msid"), Some("shared track"));
+            }
+            assert_eq!(
+                after.browser_sdp.contains("a=ssrc-group:FID 5000 5040"),
+                next == &ranged
+            );
+        }
+    }
+
+    #[test]
+    fn a_mixer_answer_can_supply_ranges_for_a_single_screen_line() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video");
+        let remote = from_teams_offer(&offer).unwrap();
+        let signaled = to_teams_offer(&remote.browser_sdp, &remote.plan(), &mut counter()).unwrap();
+        let answer = offer.replace("2 1 1 1", "2 5000 80 40");
+        let browser = to_browser_answer(&answer, &signaled, &remote.browser_sdp).unwrap();
+        let browser = parse(&browser).unwrap();
+        let carrier = browser.media.iter().find(|m| m.mid() == Some("3")).unwrap();
+        assert_eq!(carrier.value("ssrc-group"), Some("FID 5000 5040"));
+        assert_eq!(browser.media.len(), remote.lines.len());
+    }
+
+    #[test]
+    fn a_mixer_reoffer_routes_the_base_share_stream_to_the_subscribed_carrier() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video").replace(
+            "a=x-multi-stream:2 1 1 1",
+            "a=x-multi-stream:2 5000 80 40\r\na=x-source-streamid:72\r\na=msid:shared track",
+        );
+        let remote = from_teams_offer(&offer).unwrap();
+        let streams = stream_lines(&offer, &remote.lines).unwrap();
+        let carrier = streams
+            .iter()
+            .find(|s| s.source_stream_id == Some(72))
+            .unwrap();
+        let browser = parse(&remote.browser_sdp).unwrap();
+        let line = |mid: &str| browser.media.iter().find(|m| m.mid() == Some(mid)).unwrap();
+        assert_eq!(carrier.browser_mid, "3");
+        assert_eq!(
+            line(&carrier.browser_mid).value("ssrc-group"),
+            Some("FID 5000 5040")
+        );
+        assert_eq!(line("3-0").value("ssrc-group"), Some("FID 5080 5120"));
+        assert_eq!(line("3").values("ssrc").count(), 4);
+        assert!(!line("3").has("msid") && !line("3-0").has("msid"));
+        assert!(!line("3").has("x-multi-stream"));
+    }
+
+    #[test]
+    fn a_same_peer_answer_keeps_the_folded_share_on_the_subscribed_carrier() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video")
+            .replace("2 1 1 1", "2 3000 80 40");
+        let remote = from_teams_offer(&offer).unwrap();
+        let signaled = to_teams_offer(&remote.browser_sdp, &remote.plan(), &mut counter()).unwrap();
+        let answer = offer.replace(
+            "a=x-multi-stream:2 3000 80 40",
+            "a=x-multi-stream:2 5000 80 40\r\na=x-source-streamid:72",
+        );
+        let streams = stream_lines(&answer, &signaled.lines).unwrap();
+        let carrier = streams
+            .iter()
+            .find(|stream| stream.source_stream_id == Some(72))
+            .unwrap();
+        assert_eq!(carrier.browser_mid, "3");
+        let browser = to_browser_answer(&answer, &signaled, &remote.browser_sdp).unwrap();
+        let browser = parse(&browser).unwrap();
+        let pairs: Vec<_> = browser
+            .media
+            .iter()
+            .filter_map(|line| Some((line.mid()?, line.value("ssrc-group")?)))
+            .collect();
+        assert_eq!(pairs, [("3-0", "FID 5080 5120"), ("3", "FID 5000 5040")]);
+
+        let reduced = answer.replace("2 5000 80 40", "1 5000 80 40");
+        let browser = to_browser_answer(&reduced, &signaled, &remote.browser_sdp).unwrap();
+        let browser = parse(&browser).unwrap();
+        let line = |mid: &str| browser.media.iter().find(|m| m.mid() == Some(mid)).unwrap();
+        assert_eq!(line("3").value("ssrc-group"), Some("FID 5000 5040"));
+        assert!(!line("3-0").has("ssrc") && !line("3-0").has("ssrc-group"));
+    }
+
+    #[test]
+    fn a_folded_share_keeps_the_base_on_the_carrier_with_numeric_neighbors() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video")
+            .replace("BUNDLE 1 2 5 3 4", "BUNDLE 1 2 5 9 4")
+            .replace("a=mid:3", "a=mid:9")
+            .replace("a=x-multi-stream:2 1 1 1", "a=x-multi-stream:3 5000 80 40");
+        let remote = from_teams_offer(&offer).unwrap();
+        let browser = parse(&remote.browser_sdp).unwrap();
+        for (mid, pair) in [
+            ("9", "FID 5000 5040"),
+            ("7", "FID 5080 5120"),
+            ("8", "FID 5160 5200"),
+        ] {
+            let line = browser.media.iter().find(|m| m.mid() == Some(mid)).unwrap();
+            assert_eq!(line.value("ssrc-group"), Some(pair));
+        }
+    }
+
+    #[test]
+    fn a_folded_share_keeps_only_the_matching_explicit_retransmission_pair() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video").replace(
+            "a=x-multi-stream:2 1 1 1",
+            "a=x-multi-stream:2 6000 100\r\na=ssrc-group:FID 6000 6050",
+        );
+        let remote = from_teams_offer(&offer).unwrap();
+        let browser = parse(&remote.browser_sdp).unwrap();
+        let extra = browser
+            .media
+            .iter()
+            .find(|m| m.mid() == Some("3-0"))
+            .unwrap();
+        assert!(!extra.has("ssrc-group"));
+        assert!(extra.value("ssrc").unwrap().starts_with("6100 "));
+        let carrier = browser.media.iter().find(|m| m.mid() == Some("3")).unwrap();
+        assert_eq!(carrier.value("ssrc-group"), Some("FID 6000 6050"));
+    }
+
+    #[test]
+    fn a_folded_share_cannot_claim_the_next_stream_as_its_retransmission() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video").replace(
+            "a=x-multi-stream:2 1 1 1",
+            "a=x-multi-stream:2 6000 100\r\na=ssrc-group:FID 6000 6100",
+        );
+        let remote = from_teams_offer(&offer).unwrap();
+        let browser = parse(&remote.browser_sdp).unwrap();
+        for (mid, primary) in [("3", "6000 "), ("3-0", "6100 ")] {
+            let line = browser.media.iter().find(|m| m.mid() == Some(mid)).unwrap();
+            assert!(!line.has("ssrc-group"));
+            assert!(line.values("ssrc").all(|value| value.starts_with(primary)));
+            assert_eq!(line.values("ssrc").count(), 2);
+        }
+    }
+
+    #[test]
+    fn malformed_folded_share_ranges_do_not_invent_streams() {
+        for fields in ["2", "2 0 0", "2 4294967290 100 50", "2 4294967196 100 50"] {
+            let offer = folded_carrier_neighbor_taken("applicationsharing-video")
+                .replace("2 1 1 1", fields);
+            let remote = from_teams_offer(&offer).unwrap();
+            assert!(remote.plan().fold_groups.is_empty());
+            let browser = parse(&remote.browser_sdp).unwrap();
+            assert!(
+                browser
+                    .media
+                    .iter()
+                    .all(|m| !m.has("ssrc") && !m.has("ssrc-group"))
+            );
+        }
+    }
+
+    #[test]
     fn a_folded_answer_keeps_one_teams_line_when_carrier_neighbors_are_taken() {
-        {
-            let label = "main-video";
-            let offer = folded_carrier_neighbor_taken(label);
+        for label in ["main-video", "applicationsharing-video"] {
+            let offer = folded_carrier_neighbor_taken(label).replace("2 1 1 1", "2 5000 80 40");
             let remote = from_teams_offer(&offer).unwrap();
             let folded = remote
                 .lines

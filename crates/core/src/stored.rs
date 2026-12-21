@@ -669,9 +669,15 @@ impl FileCard {
         if !(matches!(self.kind, FileKind::Image | FileKind::Video) || self.kind.is_document()) {
             return None;
         }
+        let url = crate::call_event::sharepoint_thumbnail_url(&self.open_url).or_else(|| {
+            (self.kind == FileKind::Image)
+                .then(|| chatsvc::personal::personal_file_url(&self.open_url))
+                .flatten()
+                .and_then(|url| chatsvc::personal::personal_image_url(&url))
+        })?;
         Some(ImageRef {
             id: format!("file-preview-{}", self.open_url),
-            url: crate::call_event::sharepoint_thumbnail_url(&self.open_url)?,
+            url,
             width: None,
             height: None,
             alt: Some(self.name.clone()),
@@ -1744,6 +1750,13 @@ mod tests {
             card("clip.mov", "https://example.com/clip.mov").preview(),
             None
         );
+        let ams = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example";
+        let ams_preview = card("shot.png", ams).preview().unwrap();
+        assert_eq!(
+            ams_preview.url,
+            "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example/views/original"
+        );
+        assert_eq!(card("report.pdf", ams).preview(), None);
     }
 
     #[test]

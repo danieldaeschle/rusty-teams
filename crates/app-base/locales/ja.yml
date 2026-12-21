@@ -672,7 +672,7 @@ calls:
     noise_suppression: ノイズ抑制
     music_mode: 音楽モード
     mic_level: マイクのレベル
-    push_to_talk: ミュート解除中 - Ctrl+Space を離すとミュートします
+    push_to_talk: ミュート解除中 - %{keys} を離すとミュートします
     hand_raised: 手を挙げています
     hand_position: "挙手 %{position}"
     reconnecting: 再接続しています...
@@ -1151,6 +1151,7 @@ agents:
     command: "コマンド"
     command_empty: "コマンドが空です"
     command_hint: "コマンドに {prompt} がない場合、プロンプトは stdin に渡されます。"
+    answer_without_tool_limit: "「Answer this」では、このエージェントは確認なしですべてのツールと MCP サーバーを使えます。他の人のメッセージがそうさせようとする可能性があります。"
     distro_name: "ディストリビューション名"
     extra_args: "追加の引数"
     extra_args_hint: "エージェントのコマンドの後に追加されます。"
@@ -1470,6 +1471,7 @@ regional:
     "no": ノルウェー
     pl: ポーランド
     se: スウェーデン
+    tw: 台湾
     us: アメリカ合衆国
 text_viewer:
   too_large: "このファイルは大きすぎるため (%{size} 超)、プレビューできません。"

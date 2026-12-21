@@ -308,6 +308,9 @@ impl Composer {
         self.clear_stored_draft(cx);
         self.reply = None;
         self.close_popup();
+        if self.preserve_stored_draft.is_some() {
+            self.load_stored_draft(window, cx);
+        }
         cx.notify();
     }
 

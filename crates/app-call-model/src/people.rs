@@ -97,6 +97,19 @@ fn by_name(rows: &mut [PersonRow]) {
     rows.sort_by_cached_key(|row| (!row.own, store::name_sort_key(&row.name)));
 }
 
+/// How many people the People list shows: everyone in the call or being rung,
+/// the user included, without the lobby and bots. Same count as
+/// [`people_sections`], without building the rows.
+pub fn people_count(model: &CallModel) -> usize {
+    let others = model
+        .tiles
+        .iter()
+        .filter(|tile| !tile.mri.starts_with(BOT_PREFIX))
+        .filter(|tile| matches!(tile.state, TileState::Present | TileState::Invited))
+        .count();
+    others + usize::from(model.own_mri.is_some())
+}
+
 pub fn people_sections(model: &CallModel) -> PeopleSections {
     let in_meeting = model.kind == CallKind::Meeting;
     let own_role = in_meeting.then(|| {
@@ -234,6 +247,7 @@ mod tests {
             assert_eq!(model.hold, calling::HoldState::Active);
             let sections = people_sections(&model);
             assert_eq!(sections.count, 2);
+            assert_eq!(people_count(&model), sections.count);
             let row = sections
                 .groups
                 .iter()
@@ -262,6 +276,7 @@ mod tests {
         assert_eq!(names(&sections.groups[0]), vec!["You"]);
         assert_eq!(names(&sections.groups[1]), vec!["Ana", "bo", "Cy"]);
         assert_eq!(sections.count, 4);
+        assert_eq!(people_count(&model), sections.count);
         let presenter = meeting(vec![entry(
             "8:orgid:p",
             "Pia",
@@ -320,6 +335,7 @@ mod tests {
         assert_eq!(sections.lobby.len(), 1);
         assert_eq!(sections.lobby[0].name, "Wen");
         assert_eq!(sections.count, 3);
+        assert_eq!(people_count(&model), sections.count);
     }
 
     #[test]
@@ -331,6 +347,7 @@ mod tests {
         )]);
         let sections = people_sections(&model);
         assert_eq!(sections.count, 1);
+        assert_eq!(people_count(&model), sections.count);
         assert_eq!(sections.groups[0].title, "Organizers");
         assert_eq!(sections.groups[0].rows[0].label, Some("Organizer"));
     }

@@ -465,17 +465,24 @@ fn response_shape(body: &Value) -> String {
     }
 }
 
+const MISSING_THREAD_SUB_CODE: &str = "LocationLookupFailed";
+
 /// A failed message post is reported by status and response shape only; the body can hold
-/// private error text and is never copied into the notice.
+/// private error text. Of it only the sub code that asks for a new 1:1 thread is kept.
 fn post_failure(answer: &ApiResponse) -> Error {
     if answer.status == 403 && acl_check_failed(&answer.body) {
         return Error::AccessDenied;
     }
+    let body = if missing_thread(answer.status, &answer.body) {
+        json!({"message": json!({"subCode": MISSING_THREAD_SUB_CODE}).to_string()})
+    } else {
+        Value::Null
+    };
     Error::Session(session::Error::Api {
         status: answer.status,
         url: "chatsvc".to_owned(),
         message: format!("HTTP {} ({})", answer.status, response_shape(&answer.body)),
-        body: Box::new(Value::Null),
+        body: Box::new(body),
     })
 }
 
@@ -517,7 +524,7 @@ pub(crate) fn acl_check_failed(body: &Value) -> bool {
 }
 
 pub fn missing_thread(status: u16, body: &Value) -> bool {
-    status == 404 && has_sub_code(body, "LocationLookupFailed")
+    status == 404 && has_sub_code(body, MISSING_THREAD_SUB_CODE)
 }
 
 #[cfg(test)]
@@ -592,6 +599,35 @@ mod acl_check_tests {
             retry_after: None,
         };
         assert!(matches!(post_failure(&denied), Error::AccessDenied));
+    }
+
+    #[test]
+    fn a_failed_post_keeps_only_the_missing_thread_signal() {
+        let failure = |status, body| {
+            post_failure(&ApiResponse {
+                status,
+                body,
+                retry_after: None,
+            })
+        };
+        let missing = json!({
+            "errorCode": 404,
+            "message": r#"{"subCode":"LocationLookupFailed","details":"private text"}"#
+        });
+        let Error::Session(session::Error::Api { status, body, .. }) =
+            failure(404, missing.clone())
+        else {
+            panic!("a missing thread is an API error");
+        };
+        assert!(super::missing_thread(status, &body));
+        assert!(!body.to_string().contains("private text"));
+
+        for (status, body) in [(403, missing), (404, json!({"message": "private text"}))] {
+            let Error::Session(session::Error::Api { body, .. }) = failure(status, body) else {
+                panic!("an unrelated failure is an API error");
+            };
+            assert!(body.is_null());
+        }
     }
 
     #[test]

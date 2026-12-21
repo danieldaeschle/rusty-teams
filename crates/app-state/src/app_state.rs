@@ -165,7 +165,8 @@ pub struct AppState {
     pub account: Account,
     /// The cache the `--database` flag names. Such a run is not held to one instance per account.
     pub database: Option<std::path::PathBuf>,
-    /// The session's managed sign-in browser on Linux and macOS.
+    /// The session's sign-in browser: managed Chrome or Firefox on Linux and macOS, WebView2
+    /// on Windows. `--endpoint` and the demo have none.
     pub browser: Option<Arc<dyn BrowserControl>>,
     /// The session's WebView2 sign-in host, which also hosts task module dialogs.
     #[cfg(windows)]
@@ -185,6 +186,8 @@ pub struct AppState {
     personal_image_cache: Option<Arc<store::ImageFileCache>>,
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
+    /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
+    personal_realtime_generation: u64,
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
     pub sidebar: Sidebar,
@@ -197,6 +200,14 @@ pub struct AppState {
     pub(crate) pictures_in_flight: HashSet<String>,
     /// A resend of the outbox runs: a second Engine or PersonalSession event would send its rows again.
     pub(crate) outbox_resending: bool,
+    /// Compose still owns these outbox rows. A resend must not post a copied row while that send
+    /// can still succeed and delete it.
+    pub(crate) outbox_compose: Arc<Mutex<HashSet<String>>>,
+    /// A compose send left a row queued while a resend was running. Replay it when that pass ends.
+    pub(crate) outbox_resend_again: bool,
+    /// Rows compose released as still sending. The next resend takes them even when the cutoff
+    /// falls in the same stored millisecond.
+    pub(crate) outbox_replay_now: HashSet<String>,
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
     pub sign_in_host: Option<String>,
@@ -253,6 +264,14 @@ pub struct AppState {
     pub scheduled_polling: bool,
     pub saved: SavedSet,
     pub downloads: app_base::downloads::Downloads,
+    pub downloads_open: bool,
+    pub(crate) downloads_open_in_title: bool,
+    /// Teams shows the title bar Downloads button while a download runs and for 10 s after the last one ends.
+    pub downloads_in_title: bool,
+    pub(crate) downloads_title_generation: u64,
+    /// The list Teams shows for 3 s when a download starts, without taking focus.
+    pub downloads_peek: bool,
+    pub(crate) downloads_peek_generation: u64,
     /// Whether the saved history snapshot was read successfully and may be overwritten.
     pub(crate) downloads_history_loaded: bool,
     pub(crate) download_requests:
@@ -294,6 +313,7 @@ pub struct AppState {
     pub call_launcher: Option<Arc<CallLauncher>>,
     #[cfg(test)]
     pub(crate) next_demo_call: Option<calling::CallHandle>,
+    pub(crate) call_presence: Option<crate::call::actions::CallPresenceHandle>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
@@ -483,6 +503,7 @@ impl AppState {
             personal_session: None,
             personal_image_cache: None,
             personal_realtime_started: false,
+            personal_realtime_generation: 0,
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
             sidebar,
             selection: None,
@@ -492,6 +513,9 @@ impl AppState {
             new_chat_people: Vec::new(),
             pictures_in_flight: HashSet::new(),
             outbox_resending: false,
+            outbox_compose: Arc::new(Mutex::new(HashSet::new())),
+            outbox_resend_again: false,
+            outbox_replay_now: HashSet::new(),
             connection: if mode.demo {
                 ConnectionState::Online
             } else {
@@ -543,6 +567,12 @@ impl AppState {
             saved: SavedSet::default(),
             downloads: Default::default(),
             downloads_history_loaded: false,
+            downloads_open: false,
+            downloads_open_in_title: false,
+            downloads_in_title: false,
+            downloads_title_generation: 0,
+            downloads_peek: false,
+            downloads_peek_generation: 0,
             download_requests: HashMap::new(),
             call_history: Vec::new(),
             calendar_events: Vec::new(),
@@ -576,6 +606,7 @@ impl AppState {
             call_launcher: None,
             #[cfg(test)]
             next_demo_call: None,
+            call_presence: None,
             system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,
@@ -1503,7 +1534,15 @@ impl AppState {
 
     /// Personal Teams Free has no Graph engine, so Trouter presence writes straight to the
     /// directory with the same value mapping the work path uses.
-    fn apply_personal_presence(&mut self, updates: Vec<PresenceUpdate>, cx: &mut Context<Self>) {
+    fn apply_personal_presence(
+        &mut self,
+        updates: Vec<PresenceUpdate>,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if self.personal_session.is_none() || self.personal_realtime_generation != generation {
+            return;
+        }
         let received = updates.len();
         let mut changed = Vec::new();
         for update in updates {
@@ -1534,6 +1573,7 @@ impl AppState {
         if self.personal_realtime_started {
             return;
         }
+        let generation = self.personal_realtime_generation;
         cx.spawn(async move |this, cx| {
             // The Trouter client is built with Tokio timers and sockets, so it has to start on
             // the network runtime. The GPUI executor only waits for the result.
@@ -1544,7 +1584,22 @@ impl AppState {
                 Ok(Ok(realtime)) => {
                     // Only a successful start disables retries; a transient failure must not
                     // leave personal presence disabled for the whole process.
-                    let _ = this.update(cx, |state, _| state.personal_realtime_started = true);
+                    let current = this.update(cx, |state, _| {
+                        if state.personal_realtime_generation != generation
+                            || state.personal_session.is_none()
+                        {
+                            return false;
+                        }
+                        state.personal_realtime_started = true;
+                        true
+                    });
+                    if !matches!(current, Ok(true)) {
+                        let _ = app_base::runtime::spawn(async move {
+                            realtime.stop().await;
+                        })
+                        .await;
+                        return;
+                    }
                     realtime
                 }
                 Ok(Err(error)) => {
@@ -1557,10 +1612,19 @@ impl AppState {
                 }
             };
             while let Some(event) = realtime.recv().await {
+                let live = this
+                    .update(cx, |state, _| {
+                        state.personal_realtime_generation == generation
+                            && state.personal_session.is_some()
+                    })
+                    .unwrap_or(false);
+                if !live {
+                    break;
+                }
                 match event {
                     RealtimeEvent::Presence(updates) => {
                         let _ = this.update(cx, |state, cx| {
-                            state.apply_personal_presence(updates, cx);
+                            state.apply_personal_presence(updates, generation, cx);
                         });
                     }
                     RealtimeEvent::Status(status) if status.kind != StatusKind::Connected => {
@@ -1572,6 +1636,10 @@ impl AppState {
                     _ => {}
                 }
             }
+            let _ = app_base::runtime::spawn(async move {
+                realtime.stop().await;
+            })
+            .await;
         })
         .detach();
     }
@@ -1581,6 +1649,15 @@ impl AppState {
         let pushed = self.live == LiveState::Live;
         let wanted = self.directory.stale_presence(user_ids, now, pushed);
         if wanted.is_empty() {
+            return;
+        }
+        if self.engine.is_none() && self.personal_session.is_none() {
+            // Nothing can answer: only clear what an earlier session left loading. Marking these
+            // pending again would notify on every frame that asks for them.
+            if self.directory.settle_presence(&wanted) {
+                cx.emit(AppEvent::Directory);
+                cx.notify();
+            }
             return;
         }
         self.directory.mark_presence_pending(&wanted);
@@ -1603,34 +1680,65 @@ impl AppState {
             // page-fetch session the personal chats use.
             self.directory.mark_presence_requested(&wanted, now);
             let ids = wanted.clone();
+            let generation = self.personal_realtime_generation;
             cx.spawn(async move |this, cx| {
+                if session.is_revoked() {
+                    let _ = this.update(cx, |state, cx| {
+                        if state.directory.settle_presence(&ids) {
+                            cx.emit(AppEvent::Directory);
+                            cx.notify();
+                        }
+                    });
+                    return;
+                }
                 let transport = chatsvc::personal::PersonalCookieTransport::new(&session);
                 let lookups = ids.clone();
                 let found = app_base::runtime::spawn(async move {
                     chatsvc::personal::presences(&transport, &lookups).await
                 })
                 .await;
-                let updates = match found {
-                    Ok(Ok(presences)) => presences
-                        .into_iter()
-                        .map(|presence| PresenceUpdate {
-                            user_id: presence.user_id,
-                            availability: presence.availability,
-                            activity: presence.activity,
-                        })
-                        .collect::<Vec<_>>(),
+                let (updates, details) = match found {
+                    Ok(Ok(presences)) => {
+                        let mut updates = Vec::with_capacity(presences.len());
+                        let mut details = Vec::with_capacity(presences.len());
+                        for presence in presences {
+                            details.push((
+                                presence.user_id.clone(),
+                                presence.is_off_work(),
+                                presence.last_active_at,
+                            ));
+                            updates.push(PresenceUpdate {
+                                user_id: presence.user_id,
+                                availability: presence.availability,
+                                activity: presence.activity,
+                            });
+                        }
+                        (updates, details)
+                    }
                     Ok(Err(error)) => {
                         crate::diagnostics::record(format!("personal presence: {error}"));
-                        Vec::new()
+                        (Vec::new(), Vec::new())
                     }
                     Err(_) => {
                         crate::diagnostics::record("personal presence: task dropped".to_owned());
-                        Vec::new()
+                        (Vec::new(), Vec::new())
                     }
                 };
                 let _ = this.update(cx, |state, cx| {
-                    state.apply_personal_presence(updates, cx);
-                    if state.directory.settle_presence(&ids) {
+                    let live = state.personal_session.is_some()
+                        && state.personal_realtime_generation == generation;
+                    let mut detail_changed = false;
+                    if live {
+                        for (user_id, off_work, last_active_at) in details {
+                            detail_changed |= state.directory.set_presence_detail(
+                                &user_id,
+                                off_work,
+                                last_active_at,
+                            );
+                        }
+                        state.apply_personal_presence(updates, generation, cx);
+                    }
+                    if detail_changed || state.directory.settle_presence(&ids) {
                         cx.emit(AppEvent::Directory);
                         cx.notify();
                     }
@@ -1653,13 +1761,17 @@ impl AppState {
         &mut self,
         conversation_id: &str,
         target_conversation_id: &str,
+        edge: data::DropEdge,
         folder_id: &str,
         cx: &mut Context<Self>,
     ) {
         if conversation_id == target_conversation_id {
             return;
         }
-        let Some(slot) = self.directory.slot_of(folder_id, target_conversation_id) else {
+        let Some(slot) =
+            self.directory
+                .drop_slot(folder_id, conversation_id, target_conversation_id, edge)
+        else {
             return;
         };
         self.place_chat(conversation_id, Some(folder_id), Some(slot), cx);
@@ -1751,17 +1863,24 @@ impl AppState {
         // Read up to what the receipt says, not now: a message the receipt misses stays unread.
         let _ = self.store.mark_chat_read(conversation_id, last_message_at);
         self.reload_sidebar(cx);
-        if let Some(session) = self.personal_session.clone() {
+        if self.engine.is_none() {
+            let session = self
+                .personal_session
+                .clone()
+                .filter(|session| !session.is_revoked());
             // A chat that already looked read has no new receipt, but a receipt that failed on
             // an earlier open is still pending. Keep the server value untouched otherwise.
+            // A withdrawn session still records the horizon: the successor retries what is pending.
             let horizon = if was_unread {
                 Some(chatsvc::read_horizon::read_up_to(last_message_at, now))
-            } else {
+            } else if session.is_some() {
                 let mut pending = self
                     .pending_receipts
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
                 pending.remove(conversation_id)
+            } else {
+                None
             };
             let Some(horizon) = horizon else {
                 return;
@@ -1772,7 +1891,13 @@ impl AppState {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .insert(conversation_id.clone(), horizon.clone());
+            let Some(session) = session else {
+                return;
+            };
             drop(crate::runtime::spawn(async move {
+                if session.is_revoked() {
+                    return;
+                }
                 match chatsvc::personal::read_horizon::set_read_horizon(
                     &session,
                     &conversation_id,
@@ -1780,12 +1905,7 @@ impl AppState {
                 )
                 .await
                 {
-                    Ok(()) => {
-                        pending
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner())
-                            .remove(&conversation_id);
-                    }
+                    Ok(()) => forget_pending_receipt(&pending, &conversation_id, &horizon),
                     Err(error) => {
                         // The badge already cleared locally; the receipt stays pending and is
                         // retried on the next open or when the personal session reconnects.
@@ -1806,6 +1926,9 @@ impl AppState {
 
     /// Retry receipts that failed while the personal session was unavailable.
     fn resend_pending_receipts(&self, session: &session::Session) {
+        if self.mode.read_only || session.is_revoked() {
+            return;
+        }
         let pending: Vec<(String, String)> = self
             .pending_receipts
             .lock()
@@ -1817,6 +1940,9 @@ impl AppState {
             let session = session.clone();
             let pending = self.pending_receipts.clone();
             drop(crate::runtime::spawn(async move {
+                if session.is_revoked() {
+                    return;
+                }
                 match chatsvc::personal::read_horizon::set_read_horizon(
                     &session,
                     &conversation_id,
@@ -1824,12 +1950,7 @@ impl AppState {
                 )
                 .await
                 {
-                    Ok(()) => {
-                        pending
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner())
-                            .remove(&conversation_id);
-                    }
+                    Ok(()) => forget_pending_receipt(&pending, &conversation_id, &horizon),
                     Err(error) => {
                         app_base::diagnostics::record(format!(
                             "personal read horizon retry: {error}"
@@ -2128,6 +2249,17 @@ impl AppState {
     pub fn apply(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
             BackendEvent::Connection(connection) => {
+                if matches!(connection, ConnectionState::LoginRequired) {
+                    // A stored Teams Free session would keep sending through a tab that no
+                    // longer matches the expected account. Clones in the outbox and the
+                    // realtime receiver share this revoke.
+                    if let Some(session) = self.personal_session.take() {
+                        session.revoke();
+                    }
+                    self.personal_realtime_started = false;
+                    self.personal_realtime_generation =
+                        self.personal_realtime_generation.wrapping_add(1);
+                }
                 // A later "sign in again" from another scope must not hide the personal-account stop.
                 if matches!(
                     self.connection,
@@ -2178,6 +2310,9 @@ impl AppState {
                 if let Some(selection) = self.selection.clone() {
                     self.refresh_live_meeting(selection.conversation_id(), cx);
                 }
+            }
+            BackendEvent::CallPresence(handle) => {
+                self.set_call_presence(handle);
             }
             BackendEvent::Calendar(events) => {
                 self.apply_calendar(events, cx);
@@ -2329,17 +2464,84 @@ impl AppState {
                 self.refresh_saved(cx);
                 cx.emit(AppEvent::Status);
             }
-            BackendEvent::SwitchToPersonal => {
+            BackendEvent::SwitchToPersonal { account } => {
+                if self.relaunching {
+                    return;
+                }
+                // Custom `--database` runs share the account-context file but skip the
+                // per-account instance claim. An automatic successor would then read another
+                // run's handoff, so leave the stop banner up instead of writing that file.
+                if self.database.is_some() {
+                    app_base::diagnostics::record(
+                        "connection: personal account handoff skipped for a custom database",
+                    );
+                    return;
+                }
+                // A handoff without an account could activate a different personal profile;
+                // leave the account stop up for the user instead of relaunching blindly.
+                let Some(account) = account else {
+                    app_base::diagnostics::record(
+                        "connection: personal account refusal without an account name; staying on sign-in",
+                    );
+                    return;
+                };
                 app_base::diagnostics::record(
                     "connection: switching to the personal Teams Free path",
                 );
-                self.relaunch_once(cx, "personal path");
+                let previous = app_base::account_context::AccountContext::path(&self.account)
+                    .map(|path| app_base::account_context::AccountContext::load(&path))
+                    .as_ref()
+                    .and_then(previous_personal_cache_owner);
+                match app_base::account_context::try_adopt_personal_handoff(
+                    &self.account,
+                    account.clone(),
+                ) {
+                    Ok(_) => {
+                        if let Some(previous) = previous.as_deref()
+                            && !session::personal_accounts_match(previous, &account)
+                        {
+                            remember_personal_cache_owner(&self.account, previous);
+                        }
+                        if std::mem::replace(&mut self.relaunching, true) {
+                            return;
+                        }
+                        let browser = self.browser.clone();
+                        cx.spawn(async move |this, cx| {
+                            if let Some(browser) = browser {
+                                let carried = browser.clone();
+                                let _ = app_base::runtime::spawn(async move {
+                                    carried.carry_personal_session().await;
+                                })
+                                .await;
+                            }
+                            this.update(cx, |state, cx| {
+                                state.relaunch_process(cx, "personal path", true, true);
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    }
+                    Err(error) => {
+                        if let Some(browser) = &self.browser {
+                            browser.personal_handoff_failed();
+                        }
+                        app_base::diagnostics::record(format!(
+                            "connection: could not save the personal account context: {error}"
+                        ));
+                        let text = app_base::ui_locale::tr("notice.generic_detail")
+                            .replace("%{detail}", &error.to_string());
+                        self.raise_notice(text, None, cx);
+                    }
+                }
             }
             BackendEvent::RetryWithoutOsSso => {
+                if self.relaunching {
+                    return;
+                }
                 app_base::diagnostics::record(
                     "connection: consumer token refused, retrying without OS single sign-on",
                 );
-                self.relaunch_once(cx, "os sso refused");
+                self.relaunch_once(cx, "os sso refused", true, false);
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
@@ -2389,47 +2591,129 @@ impl AppState {
         realm: session::RealmKind,
         cx: &mut Context<Self>,
     ) {
-        match realm {
+        if std::mem::replace(&mut self.relaunching, true) {
+            return;
+        }
+        let adopted = match realm {
             session::RealmKind::Personal => {
-                app_base::account_context::adopt_personal(&self.account, email.to_owned());
+                app_base::account_context::try_adopt_personal(&self.account, email.to_owned())
             }
             session::RealmKind::Work | session::RealmKind::Unknown => {
-                app_base::account_context::adopt_work(&self.account, email.to_owned());
+                app_base::account_context::try_adopt_work(&self.account, email.to_owned())
+            }
+        };
+        match adopted {
+            Ok(_) => self.relaunch_process(cx, "cold start email", true, true),
+            Err(error) => {
+                self.relaunch_failed(cx, "cold start email", &error.to_string());
             }
         }
-        self.relaunch_process(cx, "cold start email");
+    }
+}
+
+/// The personal account a slot last used, from the handoff name or the typed personal email.
+fn previous_personal_cache_owner(
+    context: &app_base::account_context::AccountContext,
+) -> Option<String> {
+    context
+        .personal_account
+        .as_deref()
+        .map(str::trim)
+        .filter(|account| !account.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            (context.context == app_base::account_context::TeamsContext::Personal)
+                .then(|| context.typed_email().map(str::to_owned))
+                .flatten()
+        })
+}
+
+/// Records the personal cache owner before a handoff or account switch replaces the saved name.
+fn remember_personal_cache_owner(account: &store::account::Account, owner: &str) {
+    let Some(dir) = account.data_local_dir() else {
+        return;
+    };
+    let path = dir.join(app_base::account_context::TeamsContext::Personal.database_file());
+    if !path.is_file() {
+        return;
+    }
+    if let Ok(store) = Store::open(&path) {
+        crate::personal_sync::remember_cache_account_if_missing(&store, owner);
+    }
+}
+
+/// Drops a pending receipt only when this success still matches the horizon that was sent.
+/// A newer horizon written after the request left stays pending for its own retry.
+fn forget_pending_receipt(
+    pending: &Mutex<HashMap<String, String>>,
+    conversation_id: &str,
+    horizon: &str,
+) {
+    let mut pending = pending.lock().unwrap_or_else(|error| error.into_inner());
+    if pending.get(conversation_id).map(String::as_str) == Some(horizon) {
+        pending.remove(conversation_id);
     }
 }
 
 impl AppState {
-    fn relaunch_once(&mut self, cx: &mut Context<Self>, reason: &'static str) {
+    fn relaunch_once(
+        &mut self,
+        cx: &mut Context<Self>,
+        reason: &'static str,
+        keep_endpoint: bool,
+        drop_database: bool,
+    ) {
         if std::mem::replace(&mut self.relaunching, true) {
             return;
         }
-        self.relaunch_process(cx, reason);
+        self.relaunch_process(cx, reason, keep_endpoint, drop_database);
     }
 
     /// «Switch account» (banner/settings action): clears the persisted context and relaunches
     /// onto the email prompt (ADR 0031), the same cold start a fresh install gets.
     pub fn switch_account(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.relaunching, true) {
+            return;
+        }
         app_base::diagnostics::record("connection: switching account, back to the email prompt");
+        let previous = app_base::account_context::AccountContext::path(&self.account)
+            .map(|path| app_base::account_context::AccountContext::load(&path))
+            .as_ref()
+            .and_then(previous_personal_cache_owner);
+        if let Some(previous) = previous.as_deref() {
+            remember_personal_cache_owner(&self.account, previous);
+        }
         app_base::account_context::clear_and_skip_profile_detection(&self.account);
-        self.relaunch_process(cx, "switch account");
+        self.relaunch_process(cx, "switch account", false, true);
     }
 
     /// Stops the managed browser, then re-execs this binary. The next process reads whatever
     /// [`app_base::account_context::AccountContext`] is on disk now (already updated by the
-    /// caller before this runs). Argv keeps only the account flag instead of threading the
-    /// target context through it.
-    fn relaunch_process(&self, cx: &mut Context<Self>, reason: &'static str) {
-        let Ok(executable) = std::env::current_exe() else {
-            return;
+    /// caller before this runs). Normal process flags (`--read-only`, and `--endpoint` on an
+    /// automatic switch) are kept; `--personal` is not, because it would override the persisted
+    /// context. `--database` is dropped only when the relaunch changes the cache context.
+    fn relaunch_process(
+        &mut self,
+        cx: &mut Context<Self>,
+        reason: &'static str,
+        keep_endpoint: bool,
+        drop_database: bool,
+    ) {
+        let executable = match std::env::current_exe() {
+            Ok(executable) => executable,
+            Err(error) => {
+                self.relaunch_failed(cx, reason, &error.to_string());
+                return;
+            }
         };
         if let Some(browser) = &self.browser {
             browser.stop();
         }
         let mut command = std::process::Command::new(executable);
-        command.args(store::account::process().arguments());
+        command.args(app_base::start_flags::current_context_switch_arguments(
+            keep_endpoint,
+            drop_database,
+        ));
         if let Some(link) = self.pending_link_to_keep() {
             command.arg(app_base::orgs::OPEN_LINK_FLAG).arg(link);
         }
@@ -2439,10 +2723,15 @@ impl AppState {
         );
         match command.spawn() {
             Ok(_) => cx.quit(),
-            Err(error) => {
-                app_base::diagnostics::record(format!("could not relaunch for {reason}: {error}"))
-            }
+            Err(error) => self.relaunch_failed(cx, reason, &error.to_string()),
         }
+    }
+
+    fn relaunch_failed(&mut self, cx: &mut Context<Self>, reason: &'static str, error: &str) {
+        self.relaunching = false;
+        app_base::diagnostics::record(format!("could not relaunch for {reason}: {error}"));
+        let text = app_base::ui_locale::tr("notice.generic_detail").replace("%{detail}", error);
+        self.raise_notice(text, None, cx);
     }
 }
 
@@ -2615,7 +2904,8 @@ pub fn test_engine(store: Arc<Store>) -> Arc<Engine> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
 
     use chatsvc::TypingEvent;
     use chrono::{Duration, Utc};
@@ -2628,7 +2918,10 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
-    use super::{AppEvent, AppState, Mode, Selection, chat_title, selection_for, selection_title};
+    use super::{
+        AppEvent, AppState, Mode, Selection, chat_title, forget_pending_receipt, selection_for,
+        selection_title,
+    };
     use crate::backend::BackendEvent;
     use crate::data::Person;
     use store::Sidebar;
@@ -2858,6 +3151,38 @@ mod tests {
             store.presences().unwrap(),
             vec![("alice".to_owned(), "Available".to_owned())]
         );
+    }
+
+    #[test]
+    fn an_older_receipt_success_leaves_a_newer_horizon_pending() {
+        let pending = Mutex::new(HashMap::from([("c1".to_owned(), "newer".to_owned())]));
+        forget_pending_receipt(&pending, "c1", "older");
+        assert_eq!(
+            pending.lock().unwrap().get("c1").map(String::as_str),
+            Some("newer")
+        );
+        forget_pending_receipt(&pending, "c1", "newer");
+        assert!(pending.lock().unwrap().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_read_during_a_withdrawn_personal_session_stays_pending(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut unread = chat("c1", "First", true);
+        unread.last_message_at = Some(Utc::now());
+        store.upsert_chats(&[unread]).unwrap();
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.mark_chat_read("c1", cx);
+                assert!(
+                    state.pending_receipts.lock().unwrap().contains_key("c1"),
+                    "the successor must still owe the server receipt"
+                );
+            });
+        });
+        assert!(!store.chat("c1").unwrap().unwrap().unread);
     }
 
     #[test]

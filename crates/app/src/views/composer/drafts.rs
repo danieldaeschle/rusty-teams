@@ -207,12 +207,13 @@ impl Composer {
         saved
     }
 
-    pub fn save_draft_now(&mut self, cx: &mut Context<Self>) {
+    pub fn save_draft_now(&mut self, cx: &mut Context<Self>) -> bool {
         let Some((write, fingerprint)) = self.pending_draft_write(cx) else {
-            return;
+            return true;
         };
         let saved = self.write_draft_now(write, cx);
         self.saved_images = fingerprint.filter(|_| saved);
+        saved
     }
 
     pub(super) fn clear_stored_draft(&mut self, cx: &mut Context<Self>) {

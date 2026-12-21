@@ -24,7 +24,9 @@ const VERSION_FILE_NAME: &str = "version.txt";
 pub const RELAUNCH_ENV: &str = "RUSTY_TEAMS_RELAUNCH";
 const CLEANUP_ATTEMPTS: u32 = 30;
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(1);
-const QUIT_GRACE: Duration = Duration::from_secs(3);
+/// Long enough for the Linux stop after `run` to SIGTERM a hung Firefox (about 5.5 s) and
+/// finish within `STOP_TIMEOUT` (6 s). The kill is only the backstop if stop hangs.
+const QUIT_GRACE: Duration = Duration::from_secs(8);
 const PREVIOUS_EXIT_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn running_version() -> &'static str {
