@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use graph::Message;
 use serde_json::{Value, json};
 
-use super::markup::graph_body;
+use super::markup::{QuotedMessage, graph_body};
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
 use chatsvc::graph_events::{event_detail, is_event, user_id};
 
@@ -76,11 +76,7 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
         json!({
             "id": quote.message_id,
             "contentType": "messageReference",
-            "content": json!({
-                "messageId": quote.message_id,
-                "messagePreview": quote.preview,
-                "messageSender": quote.sender_mri.as_deref().map(|mri| json!({"user": {"id": user_id(mri), "displayName": quote.sender_name}})),
-            }).to_string(),
+            "content": quote.reference_content(),
         })
     }));
     attachments.extend(
@@ -110,6 +106,22 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
     message["mentions"] = mentions(properties, &body.mention_texts);
     message["attachments"] = Value::Array(attachments);
     Some(message)
+}
+
+impl QuotedMessage {
+    pub(crate) fn reference_content(&self) -> String {
+        let mri = self.sender_mri.as_deref();
+        let identity = json!({"id": mri, "displayName": self.sender_name});
+        let sender = if mri.is_some_and(|id| id.starts_with(BOT_PREFIX)) {
+            json!({"application":identity})
+        } else if mri.is_some() || self.sender_name.is_some() {
+            json!({"user":identity})
+        } else {
+            Value::Null
+        };
+        json!({"messageId":self.message_id, "messagePreview":self.preview, "messageSender":sender})
+            .to_string()
+    }
 }
 
 fn is_user_message(message_type: &str) -> bool {

@@ -5,6 +5,9 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 base64.workspace = true
 chrono.workspace = true
@@ -14,7 +17,6 @@ serde_json.workspace = true
 session.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-uuid.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

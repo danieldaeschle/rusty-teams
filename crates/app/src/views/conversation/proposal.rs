@@ -2,28 +2,66 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use chrono::Utc;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
-use mcp::{Outcome, ReactionOutcome};
+use mcp::{MessageAction, Outcome, ReactionOutcome};
+use teams_core::MentionInput;
 
-use super::{ConversationView, ReactionAttempt};
+use super::{ConversationView, ReactionAttempt, ReactionChange};
 use crate::agent_api::{self, ProposalEntry};
+use crate::i18n::tr;
 use crate::rows::reaction_glyph;
 use crate::views::attachment_tray::Destination;
 use crate::views::composer::ComposerEvent;
 use crate::views::proposal_card::{
-    self, CardAction, CardActions, needs_upload, outgoing_for, picture_files,
+    self, CardAction, CardActions, FeedbackField, needs_upload, outgoing_for, picture_files,
 };
 
 const QUOTE_CHARS: usize = 80;
 
+pub(super) struct Feedback {
+    proposal_id: String,
+    input: Entity<InputState>,
+    _subscription: Subscription,
+}
+
 impl ConversationView {
-    pub(super) fn render_proposal_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Above the chat composer the free-writing bar floats over the timeline, so the chat is not cut off above it.
+    pub(super) fn render_floating_free_writing_bar(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.draft_active {
+            return None;
+        }
+        let conversation_id = self.conversation_id()?;
+        if agent_api::proposal(&conversation_id, cx).is_some() {
+            return None;
+        }
+        self.render_free_writing_bar(&conversation_id, cx)
+    }
+
+    pub(super) fn render_proposal_card(
+        &self,
+        floating_free_writing: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if self.draft_active {
             return None;
         }
         let conversation_id = self.conversation_id()?;
         let Some(entry) = agent_api::proposal(&conversation_id, cx) else {
-            return self.render_free_writing_bar(&conversation_id, cx);
+            let bars: Vec<AnyElement> = [
+                self.render_revision_bar(&conversation_id, cx),
+                (!floating_free_writing)
+                    .then(|| self.render_free_writing_bar(&conversation_id, cx))
+                    .flatten(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            return (!bars.is_empty()).then(|| div().flex_none().children(bars).into_any_element());
         };
         let quote = entry
             .proposal
@@ -47,8 +85,145 @@ impl ConversationView {
             allow: Rc::new(move |minutes, window, cx| {
                 allow_view.update(cx, |this, cx| this.send_and_allow(minutes, window, cx))
             }),
+            request_changes: action(Self::open_feedback),
         };
-        Some(proposal_card::render(&entry, quote, actions, Utc::now(), cx).into_any_element())
+        let field = self
+            .feedback
+            .as_ref()
+            .filter(|feedback| feedback.proposal_id == entry.proposal.id)
+            .map(|feedback| FeedbackField {
+                input: feedback.input.clone(),
+                submit: action(Self::submit_feedback),
+                cancel: action(Self::close_feedback),
+            });
+        let max_height = window.viewport_size().height * proposal_card::MAX_HEIGHT_SHARE;
+        let card = proposal_card::render(&entry, quote, actions, field.as_ref(), Utc::now(), cx)
+            .max_h(max_height);
+        let stop_bar = self.render_free_writing_bar(&conversation_id, cx);
+        Some(
+            div()
+                .flex_none()
+                .child(card)
+                .children(stop_bar)
+                .into_any_element(),
+        )
+    }
+
+    fn render_revision_bar(
+        &self,
+        conversation_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let revision = agent_api::revision(conversation_id, cx)?;
+        let agent = agent_api::agent_label(revision.agent.as_deref());
+        let take_over = (!agent_api::revision_reaches_agent(&revision, cx)).then(|| {
+            let view = cx.entity();
+            let action: CardAction = Rc::new(move |window, cx| {
+                view.update(cx, |this, cx| this.write_revision_myself(window, cx));
+            });
+            action
+        });
+        let conversation_id = conversation_id.to_owned();
+        let dismiss: CardAction =
+            Rc::new(move |_, cx| agent_api::dismiss_revision(&conversation_id, cx));
+        Some(
+            proposal_card::revision_bar(
+                agent,
+                &revision.original_text,
+                &revision.feedback,
+                take_over,
+                dismiss,
+            )
+            .into_any_element(),
+        )
+    }
+
+    fn write_revision_myself(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let Some(revision) = agent_api::revision(&conversation_id, cx) else {
+            return;
+        };
+        let mentions: Vec<_> = revision
+            .mentions
+            .iter()
+            .map(|mention| MentionInput::user(&mention.user_id, &mention.name))
+            .collect();
+        let Ok(images) = self
+            .app
+            .read(cx)
+            .store
+            .agent_proposal_images(&revision.proposal_id)
+        else {
+            return;
+        };
+        let pictures = images
+            .into_iter()
+            .map(|image| (image.name, image.bytes))
+            .collect();
+        if self.load_draft(
+            &revision.original_text,
+            &mentions,
+            pictures,
+            (
+                revision.reply_to_message_id.as_deref(),
+                revision.subject.as_deref(),
+            ),
+            window,
+            cx,
+        ) {
+            agent_api::dismiss_revision(&conversation_id, cx);
+        }
+    }
+
+    fn open_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, entry)) = self.pending_proposal(cx) else {
+            return;
+        };
+        let agent = agent_api::agent_label(entry.proposal.agent.as_deref());
+        let placeholder =
+            crate::i18n::tr_with("proposal.request_changes_placeholder", &[("agent", agent)]);
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        input.update(cx, |state, cx| state.focus(window, cx));
+        let subscription = cx.subscribe_in(&input, window, Self::on_feedback_event);
+        self.feedback = Some(Feedback {
+            proposal_id: entry.proposal.id.clone(),
+            input,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    fn on_feedback_event(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let InputEvent::PressEnter { .. } = event {
+            self.submit_feedback(window, cx);
+        }
+    }
+
+    fn submit_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(conversation_id), Some(feedback)) =
+            (self.conversation_id(), self.feedback.as_ref())
+        else {
+            return;
+        };
+        let text = feedback.input.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        agent_api::request_revision(&conversation_id, &feedback.proposal_id, &text, cx);
+        self.close_feedback(window, cx);
+    }
+
+    fn close_feedback(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.feedback = None;
+        cx.notify();
     }
 
     fn render_free_writing_bar(
@@ -68,7 +243,7 @@ impl ConversationView {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
-        agent_api::allow_free_writing(&conversation_id, minutes, entry.proposal.agent.clone(), cx);
+        agent_api::allow_free_writing(&conversation_id, minutes, &entry.proposal, cx);
         self.send_proposal(window, cx);
     }
 
@@ -96,21 +271,18 @@ impl ConversationView {
         let state = self.app.read(cx);
         let destination = Destination::of(Some(&conversation_id), &state.store);
         let refusal = if state.mode.read_only || state.mode.demo {
-            Some("read-only mode")
+            Some(tr("proposal.read_only"))
         } else if state.engine.is_none() {
-            Some("not connected yet")
+            Some(tr("proposal.not_connected"))
         } else {
             None
         };
         if let Some(reason) = refusal {
-            agent_api::fail_proposal(&conversation_id, reason.to_owned(), cx);
+            agent_api::fail_proposal(&conversation_id, reason, cx);
             return;
         }
         if needs_upload(&entry, destination) {
-            self.show_notice(
-                "Large images upload as files - check the draft and press Send",
-                cx,
-            );
+            self.show_notice(&crate::i18n::tr("conversation.notice.large_images"), cx);
             self.edit_proposal(window, cx);
             return;
         }
@@ -143,26 +315,65 @@ impl ConversationView {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
-        let reply_to = entry.proposal.reply_to_message_id.as_deref();
+        let mentions = proposal_card::mentions(&entry);
+        let pictures = picture_files(&entry);
+        if self.load_draft(
+            &entry.proposal.text,
+            &mentions,
+            pictures,
+            (
+                entry.proposal.reply_to_message_id.as_deref(),
+                entry.proposal.subject.as_deref(),
+            ),
+            window,
+            cx,
+        ) {
+            agent_api::resolve_proposal(&conversation_id, Outcome::Edited, cx);
+        }
+    }
+
+    fn load_draft(
+        &mut self,
+        text: &str,
+        mentions: &[MentionInput],
+        pictures: Vec<(String, Vec<u8>)>,
+        (reply_to, subject): (Option<&str>, Option<&str>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if let Some(message_id) = reply_to {
+            if self.reply_target(message_id, cx).is_none() {
+                return false;
+            }
+            // `begin_reply` still cancels an edit and restores the previous draft. Leave
+            // edit mode first so a reply takeover does not mix that draft back in.
+            if !self.in_feed() {
+                self.composer.update(cx, |composer, cx| {
+                    if composer.is_editing() {
+                        composer.abandon_edit(cx);
+                    }
+                });
+            }
             self.begin_reply(message_id, window, cx);
         } else if self.in_feed() {
             self.open_new_post(window, cx);
-            if let Some(subject) = entry.proposal.subject.as_deref() {
-                self.restore_subject(Some(subject), window, cx);
-            }
+            self.restore_subject(subject, window, cx);
         }
         let composer = match self.reply_composer.clone() {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
             _ => self.composer.clone(),
         };
-        let mentions = proposal_card::mentions(&entry);
-        let pictures = picture_files(&entry);
         composer.update(cx, |composer, cx| {
-            composer.load_proposal(&entry.proposal.text, &mentions, pictures, window, cx);
+            if reply_to.is_none() {
+                composer.set_reply(None, cx);
+            }
+            let loaded = composer.load_proposal(text, mentions, pictures, window, cx);
+            if !loaded || !composer.save_draft_now(cx) {
+                return false;
+            }
             composer.focus(window, cx);
-        });
-        agent_api::resolve_proposal(&conversation_id, Outcome::Edited, cx);
+            true
+        })
     }
 
     fn discard_proposal(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -194,15 +405,20 @@ impl ConversationView {
         {
             return;
         }
-        let outcome =
-            match self.change_reaction(message_id, emoji, true, Some(proposal_id.to_owned()), cx) {
-                ReactionAttempt::Started => return,
-                ReactionAttempt::Acted => ReactionOutcome::Accepted,
-                ReactionAttempt::AlreadyThere | ReactionAttempt::MissingMessage => {
-                    ReactionOutcome::Stale
-                }
-                ReactionAttempt::Blocked => return,
-            };
+        let outcome = match self.change_reaction(
+            message_id,
+            emoji,
+            ReactionChange::Add,
+            Some(proposal_id.to_owned()),
+            cx,
+        ) {
+            ReactionAttempt::Started => return,
+            ReactionAttempt::Acted => ReactionOutcome::Accepted,
+            ReactionAttempt::AlreadyThere | ReactionAttempt::MissingMessage => {
+                ReactionOutcome::Stale
+            }
+            ReactionAttempt::Blocked => return,
+        };
         agent_api::resolve_reaction_proposal(
             &conversation_id,
             message_id,
@@ -210,6 +426,79 @@ impl ConversationView {
             outcome,
             cx,
         );
+    }
+
+    pub(super) fn accept_change(
+        &mut self,
+        message_id: &str,
+        proposal_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let Some(proposal) = agent_api::reaction_proposals(&conversation_id, cx)
+            .remove(message_id)
+            .filter(|pending| pending.id == proposal_id)
+        else {
+            return;
+        };
+        let outcome = match &proposal.action {
+            MessageAction::React { emoji } => {
+                let emoji = emoji.clone();
+                return self.accept_reaction(message_id, proposal_id, &emoji, cx);
+            }
+            MessageAction::Unreact { emoji } => match self.change_reaction(
+                message_id,
+                emoji,
+                ReactionChange::Remove,
+                Some(proposal_id.to_owned()),
+                cx,
+            ) {
+                ReactionAttempt::Started | ReactionAttempt::Blocked => return,
+                ReactionAttempt::Acted | ReactionAttempt::AlreadyThere => ReactionOutcome::Accepted,
+                ReactionAttempt::MissingMessage => ReactionOutcome::Stale,
+            },
+            MessageAction::Edit { text, mentions } => {
+                let Some(outgoing) = self.agent_edit(message_id, text, mentions, cx) else {
+                    return self.resolve_change(
+                        message_id,
+                        proposal_id,
+                        ReactionOutcome::Stale,
+                        cx,
+                    );
+                };
+                return self.send_edit(outgoing, Some(proposal_id.to_owned()), window, cx);
+            }
+            MessageAction::Delete => {
+                if self.own_record(message_id, cx).is_none() {
+                    ReactionOutcome::Stale
+                } else {
+                    self.delete(message_id, Some(proposal_id.to_owned()), cx);
+                    return;
+                }
+            }
+        };
+        self.resolve_change(message_id, proposal_id, outcome, cx);
+    }
+
+    fn resolve_change(
+        &self,
+        message_id: &str,
+        proposal_id: &str,
+        outcome: ReactionOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(conversation_id) = self.conversation_id() {
+            agent_api::resolve_reaction_proposal(
+                &conversation_id,
+                message_id,
+                proposal_id,
+                outcome,
+                cx,
+            );
+        }
     }
 
     fn reaction_proposal_is_current(

@@ -4,6 +4,8 @@ mod windows_impl;
 pub use windows_impl::*;
 
 #[cfg(target_os = "linux")]
+mod linux_badge;
+#[cfg(target_os = "linux")]
 mod linux_notifications;
 #[cfg(any(windows, target_os = "macos"))]
 mod tray_icon_impl;
@@ -16,10 +18,14 @@ mod linux_sound;
 mod linux_tray;
 #[cfg(target_os = "macos")]
 mod macos_audio_device;
+#[cfg(target_os = "macos")]
+mod macos_badge;
 #[cfg(not(windows))]
 mod stub;
 #[cfg(target_os = "linux")]
 mod x11_input;
+#[cfg(target_os = "linux")]
+pub use linux_badge::LauncherBadge;
 #[cfg(target_os = "linux")]
 pub use linux_notifications::{
     BusNotification, DesktopNotifications, NotificationEvent, NotificationImage,
@@ -27,6 +33,8 @@ pub use linux_notifications::{
 };
 #[cfg(target_os = "linux")]
 pub use linux_tray::Tray;
+#[cfg(target_os = "macos")]
+pub use macos_badge::LauncherBadge;
 #[cfg(not(windows))]
 pub use stub::*;
 
@@ -79,21 +87,39 @@ pub enum TrayCommand {
     Quit,
 }
 
+/// Own presence as the tray shows it. Mirrors `app_state::PresenceKind`, which `app-base`
+/// sits below and cannot name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayPresenceKind {
+    Available,
+    Busy,
+    DoNotDisturb,
+    Away,
+    OutOfOffice,
+    Offline,
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayPresence {
     pub title: String,
+    pub kind: TrayPresenceKind,
     pub forced: Option<chatsvc::ForcedKind>,
+    /// Unread mentions, which only the Windows and macOS tray icons still carry. The Linux
+    /// icon shows the presence instead, as Teams does, and the count stays on the badge.
     pub mention: bool,
 }
 
 impl TrayPresence {
     pub fn new(
         title: impl Into<String>,
+        kind: TrayPresenceKind,
         forced: Option<chatsvc::ForcedKind>,
         mention: bool,
     ) -> Self {
         Self {
             title: title.into(),
+            kind,
             forced,
             mention,
         }

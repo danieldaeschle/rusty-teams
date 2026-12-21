@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{Engine, Platform};
 use crate::error::BrowserError;
+use crate::launch::Owner;
 
 pub(crate) fn parse_ss_pid(output: &str) -> Option<u32> {
     let after = output.split("pid=").nth(1)?;
@@ -79,10 +80,18 @@ fn parse_ss_listener(output: &str, port: u16) -> Listener {
         })
 }
 
-/// `lsof` lists only the sockets it may see, so on macOS another user's listener reads as
-/// nobody.
-fn parse_lsof_listener(output: &str) -> Listener {
-    parse_lsof_pid(output).map_or(Listener::Nobody, Listener::Pid)
+/// `lsof` hides other users' sockets: an answering port with no listed PID is not ours.
+fn parse_lsof_listener(output: &str, port: u16) -> Listener {
+    parse_lsof_pid(output).map_or_else(
+        || {
+            if crate::launch::listening(port) {
+                Listener::Hidden
+            } else {
+                Listener::Nobody
+            }
+        },
+        Listener::Pid,
+    )
 }
 
 /// Like [`run`], but a failed command is an error: inside the Flatpak `flatpak-spawn` starts
@@ -110,7 +119,7 @@ fn localhost_listener(platform: Platform, port: u16) -> Result<Listener, Browser
         Platform::Macos => {
             let address = format!("-iTCP@127.0.0.1:{port}");
             let output = run_listing("lsof", &["-nP", &address, "-sTCP:LISTEN"], Some(1))?;
-            Ok(parse_lsof_listener(&output))
+            Ok(parse_lsof_listener(&output, port))
         }
         Platform::Windows | Platform::Wsl => Err(BrowserError::Cdp(
             "the owner of a port is not read here".into(),
@@ -124,23 +133,95 @@ fn profile_lock_pid(profile: &str) -> Option<u32> {
     target.to_str()?.rsplit('-').next()?.parse().ok()
 }
 
+/// The PID of a running Chromium that holds `profile`: its profile lock names it, it runs as
+/// this user, and its command line runs that profile, so a PID reused by another program never
+/// counts. `None` when no browser holds the profile. Inside a Flatpak the lock names a host
+/// PID, which is checked on the host.
+pub(crate) fn profile_holder(platform: Platform, profile: &str) -> Option<String> {
+    let pid = profile_lock_pid(profile)?;
+    let running = if crate::host::in_flatpak() {
+        host_alive(&pid.to_string())
+    } else {
+        alive(pid)
+    };
+    if running && chromium_runs_profile(platform, pid, profile) {
+        return Some(pid.to_string());
+    }
+    profile_browser_by_command_line(platform, profile)
+}
+
+/// The main process of a Chromium of this user started with `--user-data-dir=<profile>`, found
+/// in the host's process list. A Flatpak browser writes its sandbox PID into the profile lock,
+/// which the host cannot use, so this is how such a browser is found.
+fn profile_browser_by_command_line(platform: Platform, profile: &str) -> Option<String> {
+    if !matches!(platform, Platform::Linux | Platform::Macos) {
+        return None;
+    }
+    let listing = run("ps", &["-x", "-ww", "-o", "pid=,command="]).ok()?;
+    main_browser_of_profile(&listing, profile)
+}
+
+fn main_browser_of_profile(listing: &str, profile: &str) -> Option<String> {
+    listing.lines().find_map(|line| {
+        let (pid, command) = line.trim_start().split_once(char::is_whitespace)?;
+        let main = command_runs_chromium_profile(command, profile)
+            && !command
+                .split(' ')
+                .any(|argument| argument.starts_with("--type="));
+        (main && pid.parse::<u32>().is_ok()).then(|| pid.to_owned())
+    })
+}
+
+/// `kill -0` on the host: whether `pid` there runs as this user.
+fn host_alive(pid: &str) -> bool {
+    crate::host::command("kill")
+        .args(["-0", pid])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
 /// Whether the browser listening on `port` runs `profile`. `None` when nothing listens or that
-/// cannot be told: Windows, WSL, `ss`/`lsof` failed, or a Firefox whose command line cannot be
-/// read. Chromium is told by the pid in its profile lock, Firefox by its `--profile` argument.
+/// cannot be told: Windows, WSL, `ss`/`lsof` failed or saw no socket (another network
+/// namespace), or a Firefox whose command line cannot be read. Chromium is told by the pid in
+/// its profile lock or its `--user-data-dir` argument, Firefox by its `--profile` argument.
 pub(crate) fn listener_runs_profile(
     platform: Platform,
     port: u16,
     engine: Engine,
     profile: &str,
-) -> Option<bool> {
+) -> Option<Owner> {
     let pid = match localhost_listener(platform, port).ok()? {
         Listener::Nobody => return None,
-        Listener::Hidden => return Some(false),
+        Listener::Hidden => return Some(Owner::Other),
         Listener::Pid(pid) => pid,
     };
-    match engine {
-        Engine::Chromium => Some(profile_lock_pid(profile) == Some(pid)),
-        Engine::Firefox => firefox_runs_profile(platform, pid, profile),
+    let own = match engine {
+        Engine::Chromium => {
+            profile_lock_pid(profile) == Some(pid) || chromium_runs_profile(platform, pid, profile)
+        }
+        Engine::Firefox => firefox_runs_profile(platform, pid, profile)?,
+    };
+    Some(if own {
+        Owner::This { pid }
+    } else {
+        Owner::Other
+    })
+}
+
+/// Whether `pid` runs as this user. `kill(pid, 0)` fails for another user's process, so a PID
+/// taken over by another user never passes. Inside the Flatpak the PID is the host's and
+/// cannot be signalled from the sandbox, and Windows is not told here.
+pub(crate) fn alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        !crate::host::in_flatpak()
+            // SAFETY: signal 0 sends nothing; it only checks that the process may be signalled.
+            && i32::try_from(pid).is_ok_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
     }
 }
 
@@ -167,6 +248,25 @@ fn process_command_line(platform: Platform, pid: &str) -> Option<String> {
 fn command_runs_firefox_profile(command: &str, profile: &str) -> bool {
     let flag = format!("--profile {profile}");
     command.ends_with(&flag) || command.contains(&format!("{flag} "))
+}
+
+/// Whether `pid` was started with `--user-data-dir=<profile>`. A Flatpak browser writes the PID
+/// of its own namespace into `SingletonLock`, the same small number in every sandbox, so only
+/// its command line tells it apart from another sandboxed browser.
+fn chromium_runs_profile(platform: Platform, pid: u32, profile: &str) -> bool {
+    process_command_line(platform, &pid.to_string())
+        .is_some_and(|command| command_runs_chromium_profile(&command, profile))
+}
+
+/// `ps` joins the arguments with spaces, so the argument must end at a space or the end.
+fn command_runs_chromium_profile(command: &str, profile: &str) -> bool {
+    let wanted = format!("--user-data-dir={profile}");
+    command.match_indices(&wanted).any(|(start, _)| {
+        let before = command[..start].chars().next_back();
+        let after = command[start + wanted.len()..].chars().next();
+        before.is_none_or(|separator| separator == ' ')
+            && after.is_none_or(|separator| separator == ' ')
+    })
 }
 
 /// Lowercased basename: macOS `ps -o comm=` may return a full path.
@@ -284,7 +384,7 @@ fn browser_listener_pid(platform: Platform, port: u16) -> Result<String, Browser
     Ok(pid)
 }
 
-fn kill_pid(platform: Platform, pid: &str) -> Result<(), BrowserError> {
+pub(crate) fn kill_pid(platform: Platform, pid: &str) -> Result<(), BrowserError> {
     let (program, arguments): (&str, Vec<&str>) = match platform {
         Platform::Linux | Platform::Macos => ("kill", vec!["-KILL", pid]),
         Platform::Windows => ("taskkill", vec!["/PID", pid, "/T", "/F"]),
@@ -304,6 +404,20 @@ fn kill_pid(platform: Platform, pid: &str) -> Result<(), BrowserError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_main_browser_of_a_profile_in_the_process_list() {
+        let listing = "\
+  101 /app/chromium/chrome --type=renderer --user-data-dir=/p/teams
+  102 /app/chromium/chrome --user-data-dir=/p/teams-other --headless
+  103 /app/chromium/chrome --remote-debugging-port=9222 --user-data-dir=/p/teams --headless
+";
+        assert_eq!(
+            main_browser_of_profile(listing, "/p/teams"),
+            Some("103".into())
+        );
+        assert_eq!(main_browser_of_profile(listing, "/p/none"), None);
+    }
 
     #[test]
     fn reads_pid_from_ss() {
@@ -458,6 +572,31 @@ mod tests {
     }
 
     #[test]
+    fn a_chromium_runs_the_profile_its_command_line_names() {
+        let profile = "/home/joe/.var/app/org.chromium.Chromium/data/rusty-teams-chrome";
+        let own = format!(
+            "/app/chromium/chrome --remote-debugging-port=9222 --user-data-dir={profile} --headless=new"
+        );
+        assert!(command_runs_chromium_profile(&own, profile));
+        assert!(command_runs_chromium_profile(
+            &format!("chrome --user-data-dir={profile}"),
+            profile
+        ));
+        assert!(!command_runs_chromium_profile(
+            &own.replace("rusty-teams-chrome", "rusty-teams-chrome-personal"),
+            profile
+        ));
+        assert!(!command_runs_chromium_profile(
+            &format!("chrome --user-data-dir={profile}-2 --headless=new"),
+            profile
+        ));
+        assert!(!command_runs_chromium_profile(
+            "/app/chromium/chrome --remote-debugging-port=9222",
+            profile
+        ));
+    }
+
+    #[test]
     fn reads_the_loopback_listener_from_ss() {
         let own = r#"LISTEN 0 10 127.0.0.1:9555 0.0.0.0:* users:(("helium",pid=363277,fd=84))"#;
         assert_eq!(parse_ss_listener(own, 9555), Listener::Pid(363277));
@@ -474,8 +613,11 @@ mod tests {
     #[test]
     fn reads_the_listener_from_lsof() {
         let table = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nHelium 4242 joe 45u IPv4 0xabc 0t0 TCP 127.0.0.1:9222 (LISTEN)\n";
-        assert_eq!(parse_lsof_listener(table), Listener::Pid(4242));
-        assert_eq!(parse_lsof_listener(""), Listener::Nobody);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert_eq!(parse_lsof_listener(table, port), Listener::Pid(4242));
+        assert_eq!(parse_lsof_listener("", port), Listener::Hidden);
+        assert_eq!(parse_lsof_listener("", 0), Listener::Nobody);
     }
 
     #[test]

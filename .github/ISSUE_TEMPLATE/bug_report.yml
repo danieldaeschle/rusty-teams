@@ -1,12 +1,13 @@
 name: Bug report
 description: Report a bug with client data and a local support package
 title: "Bug: "
-labels: ["bug"]
+type: Bug
 body:
   - type: markdown
     attributes:
       value: |
         File bugs on [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams/issues). Prefer **Settings → Help → Create support package**, then attach those files. Do not paste tokens, cookies, or passwords.
+        A hang dump can contain sign-in tokens and messages from memory, so share it only with people you trust.
   - type: textarea
     id: what-happened
     attributes:

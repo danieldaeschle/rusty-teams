@@ -15,7 +15,7 @@ use super::avatar::{person_avatar, status_glyph, with_presence, with_presence_ba
 use super::widgets::{count_badge, icon, menu_icon, symbol};
 use crate::app_state::AppState;
 use crate::data::{Person, PresenceKind};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::notify::pause;
 use crate::own_status::{
     STATUS_CHOICES, STATUS_DURATIONS, StateSummary, StatusDuration, choice_label, duration_target,
@@ -152,9 +152,10 @@ pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<Any
 fn version_tooltip() -> String {
     let build_id = crate::updater::running_version();
     format!(
-        "{} {}\nBuild {build_id}",
+        "{} {}\n{}",
         app_base::app_name(),
         crate::format::short_version(build_id, env!("CARGO_PKG_VERSION")),
+        tr_with("status_menu.build", &[("build_id", build_id)]),
     )
 }
 
@@ -348,8 +349,11 @@ fn pause_item(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenuItem {
     let paused_until = app.read(cx).notifications_paused_until;
-    let paused = pause::is_paused(paused_until, Utc::now());
-    let label = pause::menu_label(paused_until, Local::now());
+    let now = Local::now();
+    let paused = pause::is_paused(paused_until, now.with_timezone(&Utc));
+    let weekly_pause = app.read(cx).weekly_pause;
+    let scheduled = weekly_pause.active(now.naive_local());
+    let label = pause::menu_label(paused_until, now, scheduled);
     let app = app.clone();
     let submenu = PopupMenu::build(window, cx, move |menu, _, _| {
         let resume_app = app.clone();
@@ -363,28 +367,49 @@ fn pause_item(
                 }),
             )
         });
+        let menu = menu.when(weekly_pause.enabled, |menu| {
+            menu.separator().item(
+                PopupMenuItem::new(tr("settings.notifications.weekly_pause"))
+                    .icon(menu_icon(IconName::Bell))
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |state, cx| {
+                            state.open_settings(SettingsSection::Notifications, cx)
+                        });
+                    }),
+            )
+        });
         if !paused {
             return menu;
         }
         menu.separator().item(
-            PopupMenuItem::new(tr("status_menu.resume_notifications"))
-                .icon(menu_icon(IconName::BellRing))
-                .on_click(move |_, _, cx| {
-                    resume_app.update(cx, |state, cx| state.resume_notifications(cx));
-                }),
+            PopupMenuItem::new(if scheduled {
+                tr("settings.notifications.end_manual")
+            } else {
+                tr("status_menu.resume_notifications")
+            })
+            .icon(menu_icon(IconName::BellRing))
+            .on_click(move |_, _, cx| {
+                resume_app.update(cx, |state, cx| state.resume_notifications(cx));
+            }),
         )
     });
-    PopupMenuItem::submenu(label, submenu).icon(menu_icon(if paused {
+    PopupMenuItem::submenu(label, submenu).icon(menu_icon(if paused || scheduled {
         IconName::BellOff
     } else {
         IconName::Bell
     }))
 }
 
-pub fn settings_more_button(app: &Entity<AppState>) -> AnyElement {
+pub fn settings_more_button(
+    app: &Entity<AppState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let downloads = super::downloads_dialog::downloads_menu_anchor(app, window, cx);
     let app = app.clone();
     div()
         .debug_selector(|| SETTINGS_MORE_TAG.into())
+        .relative()
         .flex_none()
         .child(
             Button::new("title-settings-more")
@@ -395,6 +420,7 @@ pub fn settings_more_button(app: &Entity<AppState>) -> AnyElement {
                     settings_more_menu(popup, window, cx, &app)
                 }),
         )
+        .children(downloads)
         .into_any_element()
 }
 
@@ -405,6 +431,7 @@ fn settings_more_menu(
     app: &Entity<AppState>,
 ) -> PopupMenu {
     let settings_app = app.clone();
+    let downloads_app = app.clone();
     let chat_list_app = app.clone();
     let translation_app = app.clone();
     let notification_app = app.clone();
@@ -422,6 +449,13 @@ fn settings_more_menu(
                     settings_app.update(cx, |state, cx| {
                         state.open_settings(SettingsSection::General, cx)
                     });
+                }),
+        )
+        .item(
+            PopupMenuItem::new(tr("downloads.title"))
+                .icon(menu_icon(IconName::Download))
+                .on_click(move |_, _, cx| {
+                    downloads_app.update(cx, |state, cx| state.set_downloads_open(true, cx));
                 }),
         )
         .separator()
@@ -471,7 +505,7 @@ fn settings_more_menu(
             PopupMenuItem::new(tr("status_menu.switch_account"))
                 .icon(menu_icon(IconName::LogOut).text_color(theme::red_soft()))
                 .on_click(move |_, _, cx| {
-                    switch_account_app.update(cx, |_, cx| crate::app_state::switch_account(cx));
+                    switch_account_app.update(cx, |state, cx| state.switch_account(cx));
                 }),
         )
     };

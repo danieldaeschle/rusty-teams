@@ -84,7 +84,7 @@ fn elapsed_text(run: &AgentRun) -> Div {
 
 fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
     let run_id = run.id;
-    let step = run.current_step.clone();
+    let step = run.shown_step();
     let session_id = run.session_id.clone();
     let row = h_flex()
         .id(("agent-chip", run_id as usize))
@@ -108,7 +108,7 @@ fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
             .w(px(CHIP_MAX_WIDTH))
             .child(spinner(STATUS_ICON))
             .child(label(action_label, theme::text_soft()))
-            .child(step_text(run.current_step.clone()).flex_1())
+            .child(step_text(run.shown_step()).flex_1())
             .child(elapsed_text(run))
             .child(
                 div()
@@ -130,7 +130,7 @@ fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
         RunState::Done => row
             .child(icon(IconName::Check, STATUS_ICON, theme::accent_text()))
             .child(label(action_label, theme::text_soft()))
-            .child(step_text(run.current_step.clone()))
+            .child(step_text(run.shown_step()))
             .child(elapsed_text(run))
             .when(!session_id.is_empty(), |row| {
                 row.child(
@@ -149,7 +149,7 @@ fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
         RunState::Failed { .. } => {
             row.child(icon(IconName::X, STATUS_ICON, theme::red_soft()))
                 .child(label(tr("agents.run.failed"), theme::red_tint()))
-                .child(step_text(run.current_step.clone()))
+                .child(step_text(run.shown_step()))
                 .child(
                     chip_button(format!("agent-log-{run_id}"), tr("agents.run.log"), false)
                         .on_click(move |_, _, cx| {

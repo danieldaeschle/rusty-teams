@@ -12,6 +12,7 @@ use super::syntax::{self, Token};
 use crate::widgets::symbol;
 use app_base::emoji::fluent;
 use app_base::theme;
+use app_base::ui_locale::tr;
 use teams_core::Align;
 
 const LIST_GAP: f32 = 2.;
@@ -34,25 +35,51 @@ pub const CODE_LINE_TAG: &str = "message/code-line";
 pub const CODE_BLOCK_TAG: &str = "message/code-block";
 pub const CODE_BODY_TAG: &str = "message/code-block-body";
 pub const CODE_LINES_TAG: &str = "message/code-block-lines";
+pub const TABLE_TAG: &str = "message/table";
+pub const TABLE_SCROLL_TAG: &str = "message/table-scroll";
 
 pub fn render_blocks(blocks: &[Block], id: &str, own: bool, cx: &App) -> AnyElement {
-    render_block_list(blocks, id, own, 0, cx)
+    render_blocks_with_images(blocks, id, own, cx, &|_, _| None)
 }
 
-fn render_block_list(blocks: &[Block], id: &str, own: bool, depth: usize, cx: &App) -> AnyElement {
+type ImageView<'a> = dyn Fn(&str, &str) -> Option<AnyElement> + 'a;
+
+pub fn render_blocks_with_images(
+    blocks: &[Block],
+    id: &str,
+    own: bool,
+    cx: &App,
+    image: &ImageView<'_>,
+) -> AnyElement {
+    render_block_list(blocks, id, own, 0, 6., cx, image)
+}
+
+fn render_block_list(
+    blocks: &[Block],
+    id: &str,
+    own: bool,
+    depth: usize,
+    gap: f32,
+    cx: &App,
+    image: &ImageView<'_>,
+) -> AnyElement {
     v_flex()
         .w_full()
-        .gap(px(6.))
-        .children(
-            blocks
-                .iter()
-                .enumerate()
-                .map(|(index, block)| render_block(block, format!("{id}-{index}"), own, depth, cx)),
-        )
+        .gap(px(gap))
+        .children(blocks.iter().enumerate().map(|(index, block)| {
+            render_block(block, format!("{id}-{index}"), own, depth, cx, image)
+        }))
         .into_any_element()
 }
 
-fn render_block(block: &Block, id: String, own: bool, depth: usize, cx: &App) -> AnyElement {
+fn render_block(
+    block: &Block,
+    id: String,
+    own: bool,
+    depth: usize,
+    cx: &App,
+    image: &ImageView<'_>,
+) -> AnyElement {
     match block {
         Block::Paragraph(inline) => render_inline(inline, id, own, cx),
         Block::Heading { level, inline } => div()
@@ -87,7 +114,7 @@ fn render_block(block: &Block, id: String, own: bool, depth: usize, cx: &App) ->
             .bg(theme::quote_fill())
             .text_size(px(12.5))
             .text_color(theme::text_muted())
-            .child(render_block_list(children, &id, own, depth, cx))
+            .child(render_block_list(children, &id, own, depth, 6., cx, image))
             .into_any_element(),
         Block::Quote(children) => div()
             .w_full()
@@ -98,19 +125,29 @@ fn render_block(block: &Block, id: String, own: bool, depth: usize, cx: &App) ->
             .rounded_r(px(4.))
             .bg(theme::quote_fill())
             .text_color(theme::text_soft())
-            .child(render_block_list(children, &id, own, depth, cx))
+            .child(render_block_list(children, &id, own, depth, 6., cx, image))
             .into_any_element(),
         Block::Indent { level, children } => div()
             .w_full()
             .pl(px(f32::from(*level) * INDENT_STEP))
-            .child(render_block_list(children, &id, own, depth, cx))
+            .child(render_block_list(children, &id, own, depth, 6., cx, image))
             .into_any_element(),
         Block::List {
             ordered,
             start,
             items,
-        } => render_list(*ordered, *start, items, &id, own, depth, cx),
-        Block::Image { .. } => div().into_any_element(),
+        } => render_list(*ordered, *start, items, own, depth, |index, item| {
+            render_block_list(
+                item,
+                &format!("{id}-{index}"),
+                own,
+                depth + 1,
+                LIST_GAP,
+                cx,
+                image,
+            )
+        }),
+        Block::Image { url } => image(url, &id).unwrap_or_else(|| div().into_any_element()),
         Block::Table { header, rows } => render_table(*header, rows, &id, own, cx, &|_| None),
         Block::Rule => div()
             .w_full()
@@ -332,8 +369,7 @@ impl RenderOnce for CodeBody {
             .left_0()
             .size_full()
         };
-        // The cap sits on this outer box: the scrollable copies its own max height onto its
-        // content too, which would stop the content from overflowing.
+        // The cap sits on this outer box, which bounds the absolutely placed scroll area.
         v_flex()
             .debug_selector(|| CODE_BODY_TAG.into())
             .relative()
@@ -421,7 +457,12 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::inline_code_fill(false)))
                 .tooltip(move |window, cx| {
-                    Tooltip::new(if copied { "Copied" } else { "Copy" }).build(window, cx)
+                    Tooltip::new(if copied {
+                        tr("common.copied")
+                    } else {
+                        tr("common.copy")
+                    })
+                    .build(window, cx)
                 })
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
@@ -513,10 +554,9 @@ fn render_list(
     ordered: bool,
     start: u32,
     items: &[Vec<Block>],
-    id: &str,
     own: bool,
     depth: usize,
-    cx: &App,
+    render_item: impl Fn(usize, &[Block]) -> AnyElement,
 ) -> AnyElement {
     let last_number = start as usize + items.len().saturating_sub(1);
     let marker_width = if ordered && last_number >= 10 {
@@ -538,38 +578,23 @@ fn render_list(
             } else {
                 BULLETS[depth.min(BULLETS.len() - 1)].to_owned()
             };
+            let rtl = item.first().is_some_and(Block::starts_rtl);
             h_flex()
                 .w_full()
                 .items_start()
+                .when(rtl, |row| row.flex_row_reverse())
                 .child(
                     div()
                         .flex_none()
                         .w(px(marker_width))
-                        .when(ordered, |marker| marker.pr(px(4.)).text_right())
+                        .when(rtl && !ordered, |marker| marker.text_right())
+                        .when(rtl && ordered, |marker| marker.pl(px(4.)))
+                        .when(!rtl && ordered, |marker| marker.pr(px(4.)).text_right())
                         .text_color(marker_color)
                         .child(marker),
                 )
-                .child(div().flex_1().min_w_0().child(render_list_item(
-                    item,
-                    &format!("{id}-{index}"),
-                    own,
-                    depth + 1,
-                    cx,
-                )))
+                .child(div().flex_1().min_w_0().child(render_item(index, item)))
         }))
-        .into_any_element()
-}
-
-fn render_list_item(blocks: &[Block], id: &str, own: bool, depth: usize, cx: &App) -> AnyElement {
-    v_flex()
-        .w_full()
-        .gap(px(LIST_GAP))
-        .children(
-            blocks
-                .iter()
-                .enumerate()
-                .map(|(index, block)| render_block(block, format!("{id}-{index}"), own, depth, cx)),
-        )
         .into_any_element()
 }
 
@@ -663,18 +688,46 @@ pub fn render_table(
                     }
                 }))
         }));
-    // Only a horizontal delta (shift and wheel, or a trackpad) moves the table: a plain wheel
-    // scrolls the chat.
-    let scroll_id = SharedString::from(format!("{id}-scroll"));
-    div()
-        .id(scroll_id.clone())
-        .max_w_full()
-        .min_w_0()
-        .restrict_scroll_to_axis()
-        .child(table)
-        .overflow_x_scrollbar()
-        .id(scroll_id)
-        .into_any_element()
+    TableScroll {
+        id: SharedString::from(format!("{id}-scroll")).into(),
+        table,
+    }
+    .into_any_element()
+}
+
+#[derive(IntoElement)]
+struct TableScroll {
+    id: ElementId,
+    table: Div,
+}
+
+impl RenderOnce for TableScroll {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window
+            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::default())
+            .read(cx)
+            .clone();
+
+        // GPUI measures scroll extent from immediate children. Keep the table directly
+        // inside the viewport so the columns' minimum widths contribute to that extent.
+        div()
+            .id(self.id)
+            .relative()
+            .max_w_full()
+            .min_w_0()
+            .child(
+                div()
+                    .id("viewport")
+                    .flex()
+                    .max_w_full()
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&handle)
+                    .debug_selector(|| TABLE_SCROLL_TAG.into())
+                    .child(self.table.flex_none().debug_selector(|| TABLE_TAG.into())),
+            )
+            .horizontal_scrollbar(&handle)
+    }
 }
 
 /// The width a table asks for: every column at its longest line, plus the borders.
@@ -832,9 +885,10 @@ fn column_widths(
 /// The longest line and the longest piece the line wrapper keeps whole, by the rule of GPUI's
 /// `LineLayout::compute_wrap_boundaries`: a line may break before a word character that follows
 /// a space, and before any other character but a space, never before the first character that
-/// is not a space. So `-` and no-break spaces stay inside a word, a break comes before `/`, `?`
-/// and each CJK character, and the spaces after a word count with it. Rounded up by a pixel so
-/// a measured line never wraps by a rounding error.
+/// is not a space, never right after a no-break space, a narrow no-break space or a
+/// non-breaking hyphen. So `-` and no-break spaces stay inside a word, a break comes before
+/// `/`, `?` and each CJK character, and the spaces after a word count with it. Rounded up by a
+/// pixel so a measured line never wraps by a rounding error.
 fn line_and_word_width(advances: &[(char, f32)]) -> (f32, f32) {
     let (mut line, mut piece, mut longest_line, mut longest_piece) = (0., 0., 0f32, 0f32);
     let (mut previous, mut started) = ('\n', false);
@@ -846,7 +900,9 @@ fn line_and_word_width(advances: &[(char, f32)]) -> (f32, f32) {
             continue;
         }
         line += advance;
-        let breaks = started && ch != ' ' && (!is_word_char(ch) || previous == ' ');
+        let breaks = started
+            && ch != ' '
+            && ((!is_word_char(ch) && !is_glue_char(previous)) || previous == ' ');
         if breaks {
             longest_piece = longest_piece.max(piece);
             piece = 0.;
@@ -872,6 +928,9 @@ fn is_word_char(c: char) -> bool {
         || matches!(c, '\u{1E00}'..='\u{1EFF}')
         || matches!(c, '\u{0300}'..='\u{036F}')
         || matches!(c, '\u{0980}'..='\u{09FF}')
+        || matches!(c, '\u{0590}'..='\u{08FF}')
+        || matches!(c, '\u{FB1D}'..='\u{FDFF}')
+        || matches!(c, '\u{FE70}'..='\u{FEFC}')
         || matches!(
             c,
             '-' | '_'
@@ -890,9 +949,15 @@ fn is_word_char(c: char) -> bool {
                 | ':'
                 | ';'
         )
-        || matches!(c, '!' | ')' | ']' | '}' | '"' | '”' | '»' | '…')
+        || matches!(c, '!' | '?' | ')' | ']' | '}' | '"' | '”' | '»' | '…')
         || matches!(c, '⋯')
-        || matches!(c, '\u{202F}' | '\u{00A0}' | '\u{2011}')
+        || is_glue_char(c)
+}
+
+/// A copy of `LineWrapper::is_glue_char` in `vendor/gpui-pre`: the characters a line never
+/// breaks after.
+fn is_glue_char(c: char) -> bool {
+    matches!(c, '\u{202F}' | '\u{00A0}' | '\u{2011}')
 }
 
 /// The fonts a table cell is drawn with (`render_inline`): the body font, monospace for inline
@@ -984,6 +1049,84 @@ pub fn emoji_glyph_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     }
     ranges.sort_by_key(|range| range.start);
     ranges
+}
+
+/// A one-line label whose emoji take the color emoji font. The parent keeps the same weight and
+/// color: a name without emoji takes them from there, and truncation measures with them. Left to the system fallback, an
+/// emoji in bold text comes out as a monochrome outline: for a heavier weight the fallback skips
+/// the color font, which only has a regular face.
+pub fn emoji_label(text: SharedString, weight: FontWeight, color: Hsla) -> StyledText {
+    match emoji_label_runs(&text, weight, color) {
+        Some(runs) => StyledText::new(text).with_runs(runs),
+        None => StyledText::new(text),
+    }
+}
+
+type TextStyles = Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>;
+type TextFamilies = Vec<(std::ops::Range<usize>, SharedString)>;
+
+/// Plain text, such as a message preview, whose emoji take the color emoji font. Everything else
+/// comes from the parent: weight, color, italics. Left to the system fallback, an installed font
+/// such as Segoe UI Emoji or DejaVu Sans can win and draw the emoji without color.
+pub fn emoji_text(text: impl Into<SharedString>) -> StyledText {
+    let text = text.into();
+    let (splits, families) = emoji_text_styles(&text);
+    let styled = StyledText::new(text);
+    if families.is_empty() {
+        return styled;
+    }
+    styled
+        .with_highlights(splits)
+        .with_font_family_overrides(families)
+}
+
+/// The font is set per run, so the empty highlights are needed: they give every emoji a run of
+/// its own.
+fn emoji_text_styles(text: &str) -> (TextStyles, TextFamilies) {
+    emoji_glyph_ranges(text)
+        .into_iter()
+        .map(|range| {
+            (
+                (range.clone(), gpui_kit::HighlightStyle::default()),
+                (range, SharedString::from(theme::EMOJI_FONT_FAMILY)),
+            )
+        })
+        .unzip()
+}
+
+fn emoji_label_runs(text: &str, weight: FontWeight, color: Hsla) -> Option<Vec<TextRun>> {
+    let glyphs = emoji_glyph_ranges(text);
+    if glyphs.is_empty() {
+        return None;
+    }
+    let run = |len: usize, family: SharedString| TextRun {
+        len,
+        font: Font {
+            weight,
+            ..font(family)
+        },
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let mut runs = Vec::new();
+    let mut at = 0;
+    for range in glyphs {
+        if range.end <= at {
+            continue;
+        }
+        let start = range.start.max(at);
+        if at < start {
+            runs.push(run(start - at, theme::font_family()));
+        }
+        runs.push(run(range.end - start, theme::EMOJI_FONT_FAMILY.into()));
+        at = range.end;
+    }
+    if at < text.len() {
+        runs.push(run(text.len() - at, theme::font_family()));
+    }
+    Some(runs)
 }
 
 /// The first code point of every emoji in the picker's index (emojibase). ✓, ★ and other
@@ -1200,6 +1343,7 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
                     theme::text(),
                 ),
             )
+            .right_to_left(inline.starts_rtl())
             .links(inline.links())
             .font_overrides(font_overrides)
             .pills(pills)
@@ -1370,12 +1514,13 @@ fn luminance(color: Rgba) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{Rgba, rgb, transparent_black};
+    use app_base::theme;
+    use gpui_kit::{FontWeight, Rgba, black, rgb, transparent_black};
 
     use super::{
         ColumnWidth, IMAGE_CELL_MIN, MIN_CONTRAST, column_widths, contrast, emoji_glyph_ranges,
-        hide_ranges, keycap_ranges, line_and_word_width, readable, shrink_factors,
-        split_highlights,
+        emoji_label_runs, emoji_text_styles, hide_ranges, keycap_ranges, line_and_word_width,
+        readable, shrink_factors, split_highlights,
     };
     use crate::render::TableCell;
 
@@ -1396,6 +1541,13 @@ mod tests {
         assert_eq!(line_and_word_width(&tens("DEMO-CPU-14700K")).1, 151.);
         assert_eq!(line_and_word_width(&tens("10\u{a0}kg")).1, 51.);
         assert_eq!(line_and_word_width(&tens("3.40/LGA1700")).1, 81.);
+        // No break after a no-break space, a narrow one or a non-breaking hyphen, so the
+        // mark stays with its word.
+        assert_eq!(line_and_word_width(&tens("ab cd\u{a0}?")).1, 41.);
+        assert_eq!(line_and_word_width(&tens("ab cd\u{202f}?")).1, 41.);
+        assert_eq!(line_and_word_width(&tens("ab cd\u{2011}/")).1, 41.);
+        // `?` never starts a line, glue or not.
+        assert_eq!(line_and_word_width(&tens("ab cdef?")).1, 51.);
         assert_eq!(line_and_word_width(&tens("好world")).1, 61.);
         assert_eq!(line_and_word_width(&tens("ab (cd)")).1, 41.);
         assert_eq!(line_and_word_width(&[]), (0., 0.));
@@ -1513,8 +1665,61 @@ mod tests {
         );
         assert!(emoji_glyph_ranges("plain text").is_empty());
     }
-    use app_base::theme;
-    use gpui_kit::{FontWeight, HighlightStyle};
+
+    #[test]
+    fn a_label_gives_only_its_emoji_the_emoji_font() {
+        let runs = |text| {
+            emoji_label_runs(text, FontWeight::BOLD, black()).map(|runs| {
+                runs.iter()
+                    .map(|run| (run.len, run.font.family.to_string(), run.font.weight))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let (text, emoji) = (
+            theme::font_family().to_string(),
+            theme::EMOJI_FONT_FAMILY.to_owned(),
+        );
+        assert_eq!(runs("Team ✔ ▶"), None);
+        assert_eq!(
+            runs("Team 🤘 now"),
+            Some(vec![
+                (5, text.clone(), FontWeight::BOLD),
+                ("🤘".len(), emoji, FontWeight::BOLD),
+                (4, text, FontWeight::BOLD),
+            ])
+        );
+    }
+
+    #[test]
+    fn every_emoji_of_a_preview_gets_a_run_in_the_emoji_font() {
+        let (splits, families) = emoji_text_styles("no emoji ✔");
+        assert!(splits.is_empty() && families.is_empty());
+
+        let text = "ok 😂👍 1\u{fe0f}\u{20e3}";
+        let (splits, families) = emoji_text_styles(text);
+        let emoji = ["😂", "👍", "1\u{fe0f}\u{20e3}"];
+        let split: Vec<_> = splits
+            .iter()
+            .map(|(range, _)| &text[range.clone()])
+            .collect();
+        let set: Vec<_> = families
+            .iter()
+            .map(|(range, _)| &text[range.clone()])
+            .collect();
+        assert_eq!(split, emoji);
+        assert_eq!(set, emoji);
+        assert!(
+            splits
+                .iter()
+                .all(|(_, style)| *style == HighlightStyle::default())
+        );
+        assert!(
+            families
+                .iter()
+                .all(|(_, family)| *family == theme::EMOJI_FONT_FAMILY)
+        );
+    }
+    use gpui_kit::HighlightStyle;
 
     #[test]
     fn a_keycap_inside_bold_text_gets_runs_of_its_own() {

@@ -113,10 +113,8 @@ impl Feeder {
     }
 }
 
-const DEFAULT_MICROPHONE_NOTICE: &str =
-    "The picked microphone could not be captured while sharing sound, using the default one";
-const NO_MICROPHONE_NOTICE: &str =
-    "The microphone could not be captured while sharing sound, others cannot hear you";
+const DEFAULT_MICROPHONE_NOTICE: &str = crate::notices::MIC_DEFAULT_FALLBACK_NOTICE;
+const NO_MICROPHONE_NOTICE: &str = crate::notices::MIC_UNAVAILABLE_SHARING_NOTICE;
 
 /// Mic through our own processing, plus computer sound when planned, as one track that replaces the device track.
 pub struct SoftwareAudio {
@@ -305,6 +303,8 @@ impl Drop for SoftwareAudio {
         // workers. Joining the feeder on a Tokio worker used to hang when capture_frame waited on a
         // drained queue; aborting the far-end mid-OnData raced with remove_sink.
         self.running.store(false, Ordering::SeqCst);
+        // Until another track replaces it, WebRTC may still send its own recording through this one.
+        self.track.set_enabled(false);
         drop(self.far_end_task.take());
         drop(self.feeder.take());
     }

@@ -72,7 +72,19 @@ impl Recent {
     }
 
     pub fn glyphs(&self) -> Vec<String> {
-        self.0.iter().map(|entry| entry.glyph.clone()).collect()
+        self.reaction_glyphs(&[])
+    }
+
+    /// Drop keys removed from the current (sorted) catalog, including ones from an earlier sync.
+    pub fn reaction_glyphs(&self, custom: &[String]) -> Vec<String> {
+        self.0
+            .iter()
+            .filter(|entry| {
+                chatsvc::custom_emoji(&entry.glyph).is_none()
+                    || custom.binary_search(&entry.glyph).is_ok()
+            })
+            .map(|entry| entry.glyph.clone())
+            .collect()
     }
 
     pub fn most_used(&self, count: usize) -> Vec<String> {
@@ -90,7 +102,9 @@ impl Recent {
     }
 
     pub fn record_use(&mut self, glyph: &str) {
-        self.bump(glyph, 1);
+        if !glyph.contains(['\n', '\r', COUNT_SEPARATOR]) {
+            self.bump(glyph, 1);
+        }
     }
 
     fn bump(&mut self, glyph: &str, uses: u32) {
@@ -127,6 +141,19 @@ mod tests {
         recent.record_use("❤️");
         recent.record_use("👍");
         assert_eq!(recent.glyphs(), ["👍", "❤️"]);
+    }
+
+    #[test]
+    fn recent_custom_reactions_are_not_composer_text_or_deleted_choices() {
+        let mut recent = Recent::parse("👍");
+        recent.record_use("team-party;0-demo-1");
+        recent.record_use("removed;0-demo-2");
+        let recent = Recent::parse(&recent.serialize());
+        assert_eq!(recent.glyphs(), ["👍"]);
+        assert_eq!(
+            recent.reaction_glyphs(&["team-party;0-demo-1".into()]),
+            ["team-party;0-demo-1", "👍"]
+        );
     }
 
     #[test]

@@ -7,7 +7,9 @@ use chrono::{DateTime, Utc};
 use store::{CalendarAccounts, IcsSubscription};
 use uuid::Uuid;
 
-use chatsvc::{CalendarEvent, CalendarSource, expand_events, object_id_for, parse_calendar};
+use chatsvc::{
+    CalendarEvent, CalendarSource, ExpansionBudget, expand_events, object_id_for, parse_calendar,
+};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -71,7 +73,7 @@ pub async fn fetch_ics_events(
 pub fn normalize_ics_url(url: &str) -> Result<String, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
-        return Err("ICS URL is empty".into());
+        return Err(app_base::ui_locale::tr("state.calendar.ics_url_empty"));
     }
     let lowered = trimmed.to_ascii_lowercase();
     let with_scheme = if let Some(rest) = lowered.strip_prefix("webcals://") {
@@ -85,7 +87,10 @@ pub fn normalize_ics_url(url: &str) -> Result<String, String> {
     };
     let parsed = url::Url::parse(&with_scheme).map_err(|e| e.to_string())?;
     if parsed.scheme() != "https" && parsed.scheme() != "http" {
-        return Err(format!("Unsupported ICS URL scheme: {}", parsed.scheme()));
+        return Err(app_base::ui_locale::tr_with(
+            "state.calendar.ics_scheme",
+            &[("scheme", parsed.scheme())],
+        ));
     }
     Ok(parsed.to_string())
 }
@@ -114,7 +119,8 @@ async fn fetch_one(
         })
         .map(|event| event.uid.clone())
         .collect();
-    let expanded = expand_events(parsed, start, end);
+    let mut budget = ExpansionBudget::default();
+    let expanded = expand_events(parsed, start, end, &mut budget);
     Ok(expanded
         .into_iter()
         .map(|item| {

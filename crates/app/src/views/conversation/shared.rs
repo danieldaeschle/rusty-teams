@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
@@ -14,6 +15,7 @@ use crate::channel_files::{
     library_file, shared_items, sorted_entries,
 };
 use crate::downloads::DownloadKey;
+use crate::i18n::{tr, tr_with};
 use crate::notice::short_error;
 use crate::runtime;
 use crate::views::attachment_tray::{display_name, read_attachment};
@@ -27,7 +29,7 @@ use crate::views::shared_tab::{
 };
 
 const LIBRARY_KEY: &str = "library";
-const NEW_FOLDER_PLACEHOLDER: &str = "Folder name";
+const NEW_FOLDER_PLACEHOLDER: &str = "conversation.shared.folder_name";
 const ITEM_SCAN_LIMIT: usize = 5000;
 
 pub(super) struct SharedState {
@@ -35,6 +37,7 @@ pub(super) struct SharedState {
     filter: MessageFilter,
     path: Option<LibraryPath>,
     listing: Listing,
+    selected: BTreeSet<usize>,
     generation: u64,
     new_folder_open: bool,
     uploads_running: usize,
@@ -49,12 +52,68 @@ impl Default for SharedState {
             filter: MessageFilter::All,
             path: None,
             listing: Listing::Loading,
+            selected: BTreeSet::new(),
             generation: 0,
             new_folder_open: false,
             uploads_running: 0,
             items: Vec::new(),
             listed_at: None,
         }
+    }
+}
+
+impl SharedState {
+    fn select_file(&mut self, index: usize, checked: bool) {
+        let Listing::Ready(entries) = &self.listing else {
+            return;
+        };
+        if checked && entries.get(index).is_some_and(|entry| !entry.is_folder()) {
+            self.selected.insert(index);
+        } else {
+            self.selected.remove(&index);
+        }
+    }
+
+    fn select_all_files(&mut self, checked: bool) {
+        self.selected.clear();
+        if checked && let Listing::Ready(entries) = &self.listing {
+            self.selected.extend(
+                entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, entry)| (!entry.is_folder()).then_some(index)),
+            );
+        }
+    }
+
+    pub(super) fn entry_at(&self, web_url: &str) -> Option<&DriveEntry> {
+        match &self.listing {
+            Listing::Ready(entries) => entries.iter().find(|entry| entry.web_url == web_url),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn listing(entries: Vec<DriveEntry>) -> Self {
+        SharedState {
+            listing: Listing::Ready(entries),
+            ..Default::default()
+        }
+    }
+
+    fn selected_links(&self) -> Option<String> {
+        let Listing::Ready(entries) = &self.listing else {
+            return None;
+        };
+        let links = self
+            .selected
+            .iter()
+            .map(|&index| {
+                let url = entries.get(index)?.web_url.trim();
+                (!url.is_empty()).then_some(url)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (!links.is_empty()).then(|| links.join("\n"))
     }
 }
 
@@ -113,8 +172,8 @@ impl ConversationView {
             .current
             .as_ref()
             .map_or("", |current| current.title.as_str());
-        let row = self.header_width(window) - 2. * super::HEADER_PADDING;
-        let available = if self.tabs_below_title(window) {
+        let row = self.header_width(window, cx) - 2. * super::HEADER_PADDING;
+        let available = if self.tabs_below_title(window, cx) {
             row
         } else {
             row - super::HEADER_LEAD_SIZE - 2. * super::HEADER_GAP - header_title_width(title)
@@ -191,6 +250,7 @@ impl ConversationView {
             return;
         }
         self.pane = pane;
+        self.shared.selected.clear();
         if pane == ChannelPane::Shared {
             self.refresh_shared_items(cx);
             if self.in_chat() {
@@ -234,7 +294,10 @@ impl ConversationView {
         }
     }
 
-    fn library_download_states(&self) -> Vec<Option<crate::downloads::DownloadState>> {
+    fn library_download_states(
+        &self,
+        downloads: &crate::downloads::Downloads,
+    ) -> Vec<Option<crate::downloads::DownloadState>> {
         let conversation_id = self.conversation_id().unwrap_or_default();
         let Listing::Ready(entries) = &self.shared.listing else {
             return Vec::new();
@@ -243,12 +306,15 @@ impl ConversationView {
             .iter()
             .map(|entry| {
                 let key = DownloadKey::new(&conversation_id, LIBRARY_KEY, &entry.web_url);
-                self.downloads.state(&key).cloned()
+                downloads.state(&key).cloned()
             })
             .collect()
     }
 
-    pub(super) fn item_download_states(&self) -> Vec<Option<crate::downloads::DownloadState>> {
+    pub(super) fn item_download_states(
+        &self,
+        downloads: &crate::downloads::Downloads,
+    ) -> Vec<Option<crate::downloads::DownloadState>> {
         let conversation_id = self.conversation_id().unwrap_or_default();
         self.shared
             .items
@@ -256,7 +322,7 @@ impl ConversationView {
             .map(|item| match &item.content {
                 SharedContent::File(card) => {
                     let key = DownloadKey::new(&conversation_id, &item.message_id, &card.open_url);
-                    self.downloads.state(&key).cloned()
+                    downloads.state(&key).cloned()
                 }
                 SharedContent::Link(_) => None,
             })
@@ -269,20 +335,27 @@ impl ConversationView {
             view.update(cx, |this, cx| this.run_shared(command, window, cx))
                 .ok();
         });
+        let state = self.app.read(cx);
+        let downloads = &state.downloads;
         match self.shared.scope {
             SharedScope::Library => {
-                let status = (self.shared.uploads_running > 0)
-                    .then(|| format!("Uploading {} ...", self.shared.uploads_running));
+                let status = (self.shared.uploads_running > 0).then(|| {
+                    crate::i18n::tr_with(
+                        "conversation.notice.uploading",
+                        &[("count", &self.shared.uploads_running.to_string())],
+                    )
+                });
                 render_library(
                     LibraryView {
                         path: self.shared.path.as_ref(),
                         listing: &self.shared.listing,
+                        selected: &self.shared.selected,
                         new_folder: self
                             .new_folder_input
                             .as_ref()
                             .filter(|_| self.shared.new_folder_open),
                         status: status.as_deref(),
-                        download_states: self.library_download_states(),
+                        download_states: self.library_download_states(downloads),
                     },
                     &run,
                 )
@@ -291,7 +364,7 @@ impl ConversationView {
                 MessagesView {
                     items: &self.shared.items,
                     filter: self.shared.filter,
-                    download_states: self.item_download_states(),
+                    download_states: self.item_download_states(downloads),
                     has_library: !self.in_chat(),
                 },
                 &run,
@@ -308,6 +381,9 @@ impl ConversationView {
         let conversation_id = self.conversation_id().unwrap_or_default();
         match command {
             SharedCommand::Scope(scope) => {
+                if self.shared.scope != scope {
+                    self.shared.selected.clear();
+                }
                 self.shared.scope = scope;
                 if scope == SharedScope::Messages {
                     self.refresh_shared_items(cx);
@@ -324,6 +400,22 @@ impl ConversationView {
                 }
                 self.shared.new_folder_open = false;
                 self.load_library(cx);
+            }
+            SharedCommand::SelectFile(index, checked) => {
+                self.shared.select_file(index, checked);
+                cx.notify();
+            }
+            SharedCommand::SelectAllFiles(checked) => {
+                self.shared.select_all_files(checked);
+                cx.notify();
+            }
+            SharedCommand::CopySelectedLinks => {
+                if let Some(links) = self.shared.selected_links() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(links));
+                    self.app.update(cx, |state, cx| {
+                        state.raise_notice(tr("common.copied"), None, cx)
+                    });
+                }
             }
             SharedCommand::Open(index) => {
                 let Some(entry) = self.library_entry(index) else {
@@ -361,7 +453,11 @@ impl ConversationView {
                 if let Some(entry) = self.library_entry(index) {
                     cx.write_to_clipboard(ClipboardItem::new_string(entry.web_url));
                     self.app.update(cx, |state, cx| {
-                        state.raise_notice("Link copied".to_owned(), None, cx)
+                        state.raise_notice(
+                            crate::i18n::tr("conversation.notice.link_copied"),
+                            None,
+                            cx,
+                        )
                     });
                 }
             }
@@ -417,6 +513,7 @@ impl ConversationView {
             return;
         };
         self.shared.generation += 1;
+        self.shared.selected.clear();
         let generation = self.shared.generation;
         self.shared.listing = Listing::Loading;
         cx.notify();
@@ -428,7 +525,8 @@ impl ConversationView {
             return;
         }
         let Some(engine) = engine else {
-            self.shared.listing = Listing::Failed("not connected".to_owned());
+            self.shared.listing =
+                Listing::Failed(crate::i18n::tr("conversation.notice.not_connected"));
             return;
         };
         let receiver = runtime::spawn(async move {
@@ -513,8 +611,8 @@ impl ConversationView {
         let input = match &self.new_folder_input {
             Some(input) => input.clone(),
             None => {
-                let input =
-                    cx.new(|cx| InputState::new(window, cx).placeholder(NEW_FOLDER_PLACEHOLDER));
+                let input = cx
+                    .new(|cx| InputState::new(window, cx).placeholder(tr(NEW_FOLDER_PLACEHOLDER)));
                 let subscription = cx.subscribe_in(&input, window, Self::on_new_folder_event);
                 self._subscriptions.push(subscription);
                 self.new_folder_input = Some(input.clone());
@@ -582,7 +680,12 @@ impl ConversationView {
                 Err(error) => Err(short_error(&error)),
             };
             this.update(cx, |this, cx| {
-                this.finish_change(&parent, outcome, "Folder not created", cx)
+                this.finish_change(
+                    &parent,
+                    outcome,
+                    &crate::i18n::tr("conversation.notice.folder_not_created"),
+                    cx,
+                )
             })
             .ok();
         })
@@ -654,7 +757,7 @@ impl ConversationView {
                         Ok(())
                     }
                     Ok(file) => match engine {
-                        None => Err("not connected".to_owned()),
+                        None => Err(crate::i18n::tr("conversation.notice.not_connected")),
                         Some(engine) => {
                             let (target, file_name) = (folder.clone(), name.clone());
                             let receiver = runtime::spawn(async move {
@@ -672,7 +775,7 @@ impl ConversationView {
                 };
                 this.update(cx, |this, cx| {
                     this.shared.uploads_running = this.shared.uploads_running.saturating_sub(1);
-                    let failure = format!("{name} not uploaded");
+                    let failure = tr_with("conversation.shared.not_uploaded", &[("name", &name)]);
                     if this.shared.uploads_running == 0 || outcome.is_err() {
                         this.finish_change(&folder, outcome, &failure, cx);
                     } else {
@@ -684,5 +787,59 @@ impl ConversationView {
             .detach();
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DriveEntry, Listing, SharedState, sorted_entries};
+    use crate::demo_library::DemoLibrary;
+
+    fn library() -> SharedState {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        SharedState {
+            listing: Listing::Ready(sorted_entries(demo.children(&root.id))),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn select_all_skips_folders_and_clears_the_selection() {
+        let mut state = library();
+        let Listing::Ready(entries) = &state.listing else {
+            unreachable!()
+        };
+        let folder = entries.iter().position(DriveEntry::is_folder).unwrap();
+        let files = entries.iter().filter(|entry| !entry.is_folder()).count();
+        state.select_file(folder, true);
+        state.select_file(usize::MAX, true);
+        assert!(state.selected.is_empty());
+        state.select_all_files(true);
+        assert_eq!(state.selected.len(), files);
+        assert!(!state.selected.contains(&folder));
+        state.select_all_files(false);
+        assert_eq!(state.selected_links(), None);
+    }
+
+    #[test]
+    fn links_follow_display_order_and_exclude_unchecked_files() {
+        let mut state = library();
+        let Listing::Ready(entries) = &state.listing else {
+            unreachable!()
+        };
+        let mut files = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !entry.is_folder());
+        let (first, a) = files.next().unwrap();
+        let (second, b) = files.next().unwrap();
+        let expected = format!("{}\n{}", a.web_url, b.web_url);
+        let remaining = b.web_url.clone();
+        state.select_file(second, true);
+        state.select_file(first, true);
+        assert_eq!(state.selected_links(), Some(expected));
+        state.select_file(first, false);
+        assert_eq!(state.selected_links(), Some(remaining));
     }
 }

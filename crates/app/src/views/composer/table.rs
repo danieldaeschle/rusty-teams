@@ -1,19 +1,23 @@
 use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{
-    Copy, Cut, InlineToken, InputEvent, Paste, Textarea, TextareaState,
+    Copy, Cut, InlineToken, InputContent, InputEvent, Paste, Textarea, TextareaState,
 };
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use serde::Deserialize;
 use teams_core::{
-    Cell, Draft, MarkKind, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit, TypingStyle,
+    CUSTOM_EMOJI_MARK, Cell, Draft, DraftLine, LineKind, MarkKind, PICKER_COLUMNS, PICKER_ROWS,
+    TABLE_MARK, Table, TableEdit, TypingStyle,
 };
 
-use super::{Composer, DraftDecorations, StepKind};
+use super::{Composer, DraftDecorations, StepKind, custom_emoji};
+use crate::i18n::{tr, tr_with};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::actions::{
     DeleteTable, DeleteTableColumn, DeleteTableRow, InsertTableColumnLeft, InsertTableColumnRight,
@@ -38,6 +42,7 @@ pub(super) struct TableView {
     cells: Vec<Vec<Entity<TextareaState>>>,
     styles: Vec<Vec<DraftDecorations>>,
     header_rows: usize,
+    context_press: Rc<std::cell::Cell<Option<Cell>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -50,6 +55,48 @@ pub(super) struct CellFormat {
 impl TableView {
     fn shape(&self) -> (usize, usize) {
         (self.cells.len(), self.cells.first().map_or(0, Vec::len))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub(super) enum TableLine {
+    Row(usize),
+    Column(usize),
+}
+
+impl TableLine {
+    fn includes(self, cell: Cell) -> bool {
+        match self {
+            Self::Row(row) => row == cell.row,
+            Self::Column(column) => column == cell.column,
+        }
+    }
+
+    fn cells(self, table: &Table) -> (Range<usize>, Range<usize>) {
+        match self {
+            Self::Row(row) => (row..row + 1, 0..table.column_count()),
+            Self::Column(column) => (0..table.row_count(), column..column + 1),
+        }
+    }
+}
+
+#[derive(Action, Clone, Deserialize, PartialEq, Eq)]
+#[action(namespace = composer, no_json)]
+pub struct SelectTableLine {
+    token_id: String,
+    row: usize,
+    column: usize,
+    line: TableLine,
+}
+
+impl SelectTableLine {
+    pub(super) fn new(token_id: String, cell: Cell, line: TableLine) -> Self {
+        Self {
+            token_id,
+            row: cell.row,
+            column: cell.column,
+            line,
+        }
     }
 }
 
@@ -130,6 +177,20 @@ fn caret_on_last_line(state: &TextareaState) -> bool {
     !state.value()[state.cursor()..].contains('\n')
 }
 
+fn cell_content(table: &Table, cell: Cell) -> InputContent {
+    let text = table.cell(cell).unwrap_or_default();
+    let mut content = InputContent::new(text);
+    for mark in table.cell_marks(cell) {
+        if let MarkKind::CustomEmoji(key) = &mark.kind {
+            content = content
+                .clone()
+                .with_token(mark.range.clone(), custom_emoji::token(key))
+                .unwrap_or(content);
+        }
+    }
+    content
+}
+
 impl Composer {
     fn table_tokens(&self, cx: &App) -> Vec<(Range<usize>, String)> {
         self.input
@@ -176,6 +237,13 @@ impl Composer {
         let tokens = self.table_tokens(cx);
         self.tables
             .retain(|id, _| tokens.iter().any(|(_, token_id)| token_id == id));
+        if self
+            .table_selection
+            .as_ref()
+            .is_some_and(|(id, _)| !self.tables.contains_key(id))
+        {
+            self.table_selection = None;
+        }
         for (range, id) in tokens {
             let Some(table) = self.draft.table(self.draft.line_at(range.start)).cloned() else {
                 continue;
@@ -184,6 +252,7 @@ impl Composer {
         }
         self.sync_rules(window, cx);
         self.sync_code_headers(window, cx);
+        self.sync_custom_emoji(window, cx);
     }
 
     fn sync_table_view(
@@ -202,10 +271,16 @@ impl Composer {
             let cells = self.tables[token_id].cells.clone();
             for (row, inputs) in cells.iter().enumerate() {
                 for (column, input) in inputs.iter().enumerate() {
-                    let text = table.cell(Cell::new(row, column)).unwrap_or_default();
-                    if input.read(cx).value().as_ref() != text {
-                        let text = text.to_owned();
-                        input.update(cx, |state, cx| state.set_value(text, window, cx));
+                    let cell = Cell::new(row, column);
+                    let state = input.read(cx);
+                    let text = table.cell(cell).unwrap_or_default();
+                    if state.value().as_ref() == text && !text.contains(CUSTOM_EMOJI_MARK) {
+                        continue;
+                    }
+                    // Undo can replace the emoji ID without changing the marker text.
+                    let content = cell_content(table, cell);
+                    if state.content() != content {
+                        input.update(cx, |state, cx| state.set_value(content, window, cx));
                     }
                 }
             }
@@ -214,6 +289,13 @@ impl Composer {
             }
             self.style_cells(token_id, table, cx);
             return;
+        }
+        if self
+            .table_selection
+            .as_ref()
+            .is_some_and(|(id, _)| id == token_id)
+        {
+            self.table_selection = None;
         }
         let mut subscriptions = Vec::new();
         let cells: Vec<Vec<Entity<TextareaState>>> = table
@@ -225,14 +307,18 @@ impl Composer {
                     .iter()
                     .enumerate()
                     .map(|(column, text)| {
-                        let text = text.clone();
+                        let cell = Cell::new(row, column);
                         let input = cx.new(|cx| {
-                            TextareaState::new(window, cx)
-                                .auto_grow(1, CELL_MAX_ROWS)
-                                .default_value(text)
+                            let mut state =
+                                TextareaState::new(window, cx).auto_grow(1, CELL_MAX_ROWS);
+                            if text.contains(CUSTOM_EMOJI_MARK) {
+                                state.set_value(cell_content(table, cell), window, cx);
+                                state
+                            } else {
+                                state.default_value(text.clone())
+                            }
                         });
                         let id = token_id.to_owned();
-                        let cell = Cell::new(row, column);
                         subscriptions.push(cx.subscribe_in(
                             &input,
                             window,
@@ -240,6 +326,20 @@ impl Composer {
                                 this.on_cell_event(&id, cell, event, window, cx)
                             },
                         ));
+                        let id = token_id.to_owned();
+                        subscriptions.push(cx.observe(&input, move |this, input, cx| {
+                            if this.active_cell.as_ref().is_some_and(|(table_id, active)| {
+                                *table_id == id && *active == cell
+                            }) && this
+                                .table_selection
+                                .as_ref()
+                                .is_some_and(|(table_id, _)| *table_id == id)
+                                && !cell_caret_is_at_end(&input, cx)
+                            {
+                                this.table_selection = None;
+                                cx.notify();
+                            }
+                        }));
                         input
                     })
                     .collect()
@@ -264,6 +364,7 @@ impl Composer {
         self.tables.insert(
             token_id.to_owned(),
             TableView {
+                context_press: Rc::default(),
                 cells,
                 styles,
                 header_rows: table.header_rows(),
@@ -364,6 +465,13 @@ impl Composer {
     ) {
         match event {
             InputEvent::Focus => {
+                if self
+                    .active_cell
+                    .as_ref()
+                    .is_none_or(|(id, active)| id != token_id || *active != cell)
+                {
+                    self.table_selection = None;
+                }
                 self.active_cell = Some((token_id.to_owned(), cell));
                 self.table_picker = None;
             }
@@ -384,6 +492,7 @@ impl Composer {
                 if table.cell(cell) == Some(text.as_str()) {
                     return;
                 }
+                self.table_selection = None;
                 let typing = self
                     .cell_style
                     .take()
@@ -425,6 +534,30 @@ impl Composer {
     ) -> Option<Entity<TextareaState>> {
         let (token_id, cell) = self.focused_cell(window, cx)?;
         self.cell_input(&token_id, cell)
+    }
+
+    /// Leave ordinary text selections to the cell's native copy and cut handlers.
+    pub(super) fn copy_cell_emoji(
+        &mut self,
+        id: &str,
+        cell: Cell,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TextareaState>> {
+        let input = self.cell_input(id, cell)?;
+        let state = input.read(cx);
+        let selection = state.selected_range();
+        if !state.value()[selection.clone()].contains(CUSTOM_EMOJI_MARK) {
+            return None;
+        }
+        let table = self.draft.table(self.table_line(id, cx)?)?;
+        let lines = table.cell_draft(cell).slice(selection);
+        let text = Draft::from_lines(&lines).plain_text();
+        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
+            text.clone(),
+            lines.clone(),
+        ));
+        self.copied = Some((text, lines));
+        Some(input)
     }
 
     /// The cell that has the keyboard, if any.
@@ -523,6 +656,7 @@ impl Composer {
         };
         let cursor = self.draft.line_beside_table(index, below);
         self.active_cell = None;
+        self.table_selection = None;
         self.focus(window, cx);
         self.commit(Some(cursor), window, cx);
     }
@@ -547,6 +681,7 @@ impl Composer {
         let Some(input) = self.cell_input(&token_id, cell) else {
             return false;
         };
+        self.table_selection = None;
         let target = match key {
             TableKey::Next => {
                 let (next, added_row) = table.next_cell(cell);
@@ -594,6 +729,7 @@ impl Composer {
         let Some(mut table) = self.draft.table(index).cloned() else {
             return;
         };
+        self.table_selection = None;
         match table.apply(edit, cell) {
             Some(target) => {
                 self.cell_style = None;
@@ -700,6 +836,31 @@ impl Composer {
         self.edit_table(edit.unwrap_or(menu.chosen()), window, cx);
     }
 
+    pub(super) fn compact_table_remove_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::views::format_toolbar::{self, ButtonState, FormatButton};
+        use teams_core::FormatState;
+
+        let kind = TableLineMenu::Remove;
+        let menu = self.table_menu.is_some_and(|menu| menu.kind == kind);
+        let composer = cx.weak_entity();
+        format_toolbar::button(
+            FormatButton::TableRemoveLine,
+            ButtonState::enabled(if menu {
+                FormatState::On
+            } else {
+                FormatState::Off
+            }),
+            std::rc::Rc::new(move |_, _, cx| {
+                let _ = composer.update(cx, |this, cx| {
+                    this.table_menu = (!menu).then(|| TableMenu::new(kind));
+                    cx.notify();
+                });
+            }),
+            self.render_table_menu(kind, cx),
+        )
+        .debug_selector(|| "composer/table-remove".into())
+    }
+
     pub(super) fn render_table_menu(
         &self,
         kind: TableLineMenu,
@@ -710,6 +871,7 @@ impl Composer {
             let edit = *edit;
             div()
                 .id(ElementId::Name(format!("table-menu-{edit:?}").into()))
+                .debug_selector(move || format!("composer/table-menu-{edit:?}").into())
                 .px(px(MENU_ROW_PADDING_X))
                 .py(px(MENU_ROW_PADDING_Y))
                 .rounded(px(6.))
@@ -727,7 +889,7 @@ impl Composer {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.accept_table_menu(Some(edit), window, cx)
                 }))
-                .child(edit.label())
+                .child(edit_label(edit))
         });
         Some(
             v_flex()
@@ -801,11 +963,113 @@ impl Composer {
                     div()
                         .text_size(px(12.))
                         .text_color(theme::text_muted())
-                        .child(format!("Insert {}x{} table", picker.columns, picker.rows)),
+                        .child(tr_with(
+                            "composer.table.insert",
+                            &[
+                                ("columns", &picker.columns.to_string()),
+                                ("rows", &picker.rows.to_string()),
+                            ],
+                        )),
                 )
                 .child(grid)
                 .into_any_element(),
         )
+    }
+
+    pub(super) fn select_table_line(
+        &mut self,
+        action: &SelectTableLine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cell = Cell::new(action.row, action.column);
+        if self.cell_input(&action.token_id, cell).is_none() {
+            return;
+        }
+        self.focus_cell(&action.token_id, cell, window, cx);
+        self.table_selection = Some((action.token_id.clone(), action.line));
+        cx.notify();
+    }
+
+    fn selected_table_line(&self, window: &Window, cx: &App) -> Option<(String, Cell, TableLine)> {
+        let (selected_id, line) = self.table_selection.as_ref()?;
+        let (id, cell) = self.focused_cell(window, cx)?;
+        (*selected_id == id
+            && line.includes(cell)
+            && self
+                .cell_input(&id, cell)
+                .is_some_and(|input| cell_caret_is_at_end(&input, cx)))
+        .then_some((id, cell, *line))
+    }
+
+    pub(super) fn copy_table_line(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let Some((id, _, line)) = self.selected_table_line(window, cx) else {
+            return false;
+        };
+        let Some(table) = self
+            .table_line(&id, cx)
+            .and_then(|index| self.draft.table(index))
+        else {
+            return false;
+        };
+        let (rows, columns) = line.cells(table);
+        let header_rows = rows
+            .clone()
+            .take_while(|row| *row < table.header_rows())
+            .count();
+        let cells = rows
+            .map(|row| {
+                columns
+                    .clone()
+                    .map(|column| {
+                        let cell = Cell::new(row, column);
+                        (
+                            table.cell(cell).unwrap_or_default().to_owned(),
+                            table.cell_marks(cell).to_vec(),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let table = Table::from_rich_rows(cells).with_header_rows(header_rows);
+        let lines = vec![DraftLine {
+            kind: LineKind::Table(table),
+            number: None,
+            content: TABLE_MARK.to_string(),
+            marks: Vec::new(),
+        }];
+        let text = Draft::from_lines(&lines).plain_text();
+        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
+            text.clone(),
+            lines.clone(),
+        ));
+        self.copied = Some((text, lines));
+        true
+    }
+
+    pub(super) fn clear_table_line(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((id, cell, line)) = self.selected_table_line(window, cx) else {
+            return false;
+        };
+        let Some(index) = self.table_line(&id, cx) else {
+            return false;
+        };
+        let Some(mut table) = self.draft.table(index).cloned() else {
+            return false;
+        };
+        let (rows, columns) = line.cells(&table);
+        for row in rows {
+            for column in columns.clone() {
+                table.set_cell_draft(Cell::new(row, column), &Draft::default());
+            }
+        }
+        self.cell_style = None;
+        self.draft.set_table(index, table);
+        self.record(StepKind::Other, cx);
+        self.sync_tables(window, cx);
+        self.schedule_draft_save(cx);
+        self.focus_cell(&id, cell, window, cx);
+        true
     }
 
     /// The table token: a grid of cell inputs over the full width, solid lines like Teams.
@@ -816,8 +1080,16 @@ impl Composer {
         token_id: &str,
         width: Pixels,
         selected: bool,
+        composer: WeakEntity<Composer>,
     ) -> Option<AnyElement> {
         let view = self.tables.get(token_id)?;
+        let line = self
+            .table_selection
+            .as_ref()
+            .filter(|(id, _)| id == token_id)
+            .map(|(_, line)| *line);
+        let draft_input = self.input.clone();
+        let cell_composer = composer.clone();
         let rows = view.cells.iter().enumerate().map(|(row, inputs)| {
             h_flex()
                 .w_full()
@@ -827,8 +1099,64 @@ impl Composer {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
                 })
-                .children(inputs.iter().map(|input| {
+                .children(inputs.iter().enumerate().map(|(column, input)| {
+                    let token_id = token_id.to_owned();
+                    let focus_input = input.clone();
+                    let cell = Cell::new(row, column);
+                    let menu_composer = cell_composer.clone();
+                    let menu_table_id = token_id.clone();
+                    let press_composer = cell_composer.clone();
+                    let press_table_id = token_id.clone();
+                    let press = view.context_press.clone();
+                    let release = press.clone();
+                    let cell_selected = selected || line.is_some_and(|line| line.includes(cell));
                     div()
+                        .capture_any_mouse_down(move |event, window, cx| {
+                            if event.button != MouseButton::Right {
+                                return;
+                            }
+                            let selected = press_composer
+                                .read_with(cx, |this, cx| {
+                                    this.selected_table_line(window, cx).is_some_and(
+                                        |(id, _, line)| id == press_table_id && line.includes(cell),
+                                    )
+                                })
+                                .unwrap_or(false);
+                            press.set(selected.then_some(cell));
+                            if selected {
+                                cx.stop_propagation();
+                            }
+                        })
+                        .capture_any_mouse_up(move |event, window, cx| {
+                            if event.button != MouseButton::Right || release.take() != Some(cell) {
+                                return;
+                            }
+                            let opened = menu_composer
+                                .update(cx, |this, cx| {
+                                    if !this.selected_table_line(window, cx).is_some_and(
+                                        |(id, _, line)| id == menu_table_id && line.includes(cell),
+                                    ) {
+                                        return false;
+                                    }
+                                    this.focus_cell(&menu_table_id, cell, window, cx);
+                                    let menu =
+                                        table_menu(NativeMenu::new(), &menu_table_id, row, column);
+                                    let position = event.position;
+                                    cx.defer_in(window, move |_, window, cx| {
+                                        menu.show(position, window, cx)
+                                    });
+                                    true
+                                })
+                                .unwrap_or(false);
+                            if opened {
+                                cx.stop_propagation();
+                            }
+                        })
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            if !focus_input.focus_handle(cx).is_focused(window) {
+                                focus_input.update(cx, |state, cx| state.focus(window, cx));
+                            }
+                        })
                         .flex_1()
                         .min_w_0()
                         .px(px(CELL_PADDING_X))
@@ -836,19 +1164,39 @@ impl Composer {
                         .border_r_1()
                         .border_b_1()
                         .border_color(theme::border_strong())
-                        .when(selected, |cell| cell.bg(theme::selection()))
+                        .when(cell_selected, |cell| cell.bg(theme::selection()))
+                        .when(cell_selected && !selected, |cell| {
+                            cell.debug_selector(move || {
+                                format!("composer/table-selected-cell-{row}-{column}").into()
+                            })
+                        })
                         .child(
                             Textarea::new(input)
+                                .token(|context, _, _| {
+                                    div()
+                                        .h(context.line_height())
+                                        .when(context.is_selected(), |cell| {
+                                            cell.bg(theme::selection())
+                                        })
+                                        .child(context.token().label().clone())
+                                        .into_any_element()
+                                })
                                 .appearance(false)
                                 .bordered(false)
                                 .small()
-                                .context_menu(|menu, _, _| table_menu(menu)),
+                                .context_menu(move |menu, _, _| {
+                                    table_menu(menu, &token_id, row, column)
+                                }),
                         )
                 }))
         });
+        let release_inside = view.context_press.clone();
+        let release_outside = release_inside.clone();
         Some(
             v_flex()
                 .id(ElementId::Name(format!("composer-{token_id}").into()))
+                .on_mouse_up(MouseButton::Right, move |_, _, _| release_inside.set(None))
+                .on_mouse_up_out(MouseButton::Right, move |_, _, _| release_outside.set(None))
                 .when(selected, |table| {
                     table.debug_selector(|| SELECTED_TABLE_TAG.into())
                 })
@@ -857,9 +1205,26 @@ impl Composer {
                 .border_t_1()
                 .border_l_1()
                 .border_color(theme::border_strong())
-                .on_any_mouse_down(|_, window, cx| {
+                .capture_any_mouse_down(move |event, _, cx| {
+                    if event.button == MouseButton::Left {
+                        let _ = composer.update(cx, |this, cx| {
+                            if this.table_selection.take().is_some() {
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .on_any_mouse_down(move |event, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
+                    if event.button == MouseButton::Left
+                        && !draft_input.read(cx).selected_range().is_empty()
+                    {
+                        draft_input.update(cx, |state, cx| {
+                            let cursor = state.cursor();
+                            state.set_selected_range(cursor..cursor, cx);
+                        });
+                    }
                 })
                 .children(rows)
                 .into_any_element(),
@@ -867,22 +1232,57 @@ impl Composer {
     }
 }
 
-fn table_menu(menu: NativeMenu) -> NativeMenu {
+fn cell_caret_is_at_end(input: &Entity<TextareaState>, cx: &App) -> bool {
+    let state = input.read(cx);
+    let end = state.value().len();
+    state.selected_range() == (end..end)
+}
+
+fn edit_label(edit: TableEdit) -> String {
+    tr(match edit {
+        TableEdit::InsertRowAbove => "composer.table_edit.insert_row_above",
+        TableEdit::InsertRowBelow => "composer.table_edit.insert_row_below",
+        TableEdit::InsertColumnLeft => "composer.table_edit.insert_column_left",
+        TableEdit::InsertColumnRight => "composer.table_edit.insert_column_right",
+        TableEdit::DeleteRow => "composer.table_edit.delete_row",
+        TableEdit::DeleteColumn => "composer.table_edit.delete_column",
+        TableEdit::DeleteTable => "composer.table_edit.delete_table",
+    })
+}
+
+fn table_menu(menu: NativeMenu, token_id: &str, row: usize, column: usize) -> NativeMenu {
+    let select = |line| {
+        Box::new(SelectTableLine::new(
+            token_id.to_owned(),
+            Cell::new(row, column),
+            line,
+        ))
+    };
+    let menu = menu
+        .menu(
+            tr("composer.table_edit.select_row"),
+            select(TableLine::Row(row)),
+        )
+        .menu(
+            tr("composer.table_edit.select_column"),
+            select(TableLine::Column(column)),
+        )
+        .separator();
     let menu = TableEdit::INSERTS
         .into_iter()
         .fold(menu, |menu, edit| {
-            menu.menu(edit.label(), edit_action(edit))
+            menu.menu(edit_label(edit), edit_action(edit))
         })
         .separator();
     TableEdit::DELETES
         .into_iter()
         .fold(menu, |menu, edit| {
-            menu.menu(edit.label(), edit_action(edit))
+            menu.menu(edit_label(edit), edit_action(edit))
         })
         .separator()
-        .menu("Cut", Box::new(Cut))
-        .menu("Copy", Box::new(Copy))
-        .menu("Paste", Box::new(Paste))
+        .menu(tr("app_menu.cut"), Box::new(Cut))
+        .menu(tr("app_menu.copy"), Box::new(Copy))
+        .menu(tr("app_menu.paste"), Box::new(Paste))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -909,9 +1309,114 @@ pub(super) type TableViews = HashMap<String, TableView>;
 
 #[cfg(test)]
 mod tests {
-    use teams_core::TableEdit;
+    use gpui_kit::component::input::InputContent;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+    use teams_core::{Cell, Draft, Table, TableEdit};
 
-    use super::{TableLineMenu, TableMenu};
+    use super::{Composer, TableLineMenu, TableMenu, custom_emoji};
+    use crate::app_state::{AppState, Mode};
+
+    fn emoji_table(key: &str) -> Table {
+        let mut cell = Draft::plain("éX");
+        cell.replace_with_custom_emoji(2..3, key);
+        let mut table = Table::new(1, 1);
+        table.set_cell_draft(Cell::new(0, 0), &cell);
+        table
+    }
+
+    #[test]
+    fn custom_emoji_cell_preserves_adjacent_pasted_ids_in_display_order() {
+        let mut draft = Draft::plain("| icons |\n| --- |\n| XX |");
+        for key in ["wave;demo-wave", "cat;demo-cat"] {
+            let at = draft.text().find('X').unwrap();
+            draft.replace_with_custom_emoji(at..at + 1, key);
+        }
+        let draft = draft.into_markdown();
+        let table = draft.table(0).unwrap();
+        let content = super::cell_content(table, Cell::new(1, 0));
+        let labels: Vec<&str> = content
+            .tokens()
+            .iter()
+            .map(|span| span.token().label().as_ref())
+            .collect();
+        assert_eq!(labels, [":wave:", ":cat:"]);
+        assert_eq!(table.plain_text(), "icons\n:wave::cat:");
+    }
+
+    #[gpui_kit::test]
+    fn custom_emoji_cell_shows_shortcodes_and_keeps_identity_on_edit(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(super::super::bind_keys);
+        let (handle, composer) = cx.update(|cx| {
+            let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+            let app = cx.new(|_| {
+                AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Composer::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let input = cx
+            .update_window(handle, |_, window, cx| {
+                let input = composer.update(cx, |this, cx| {
+                    let mut draft = Draft::default();
+                    let line = draft.insert_table(0, emoji_table("cat;demo-cat"));
+                    let content = InputContent::new(draft.text().to_owned());
+                    this.load_draft(draft, content, window, cx);
+                    this.focus_table_line(line, false, window, cx);
+                    let input = this.focused_cell_input(window, cx).unwrap();
+                    let token = &input.read(cx).tokens()[0];
+                    assert_eq!(token.range(), 2..5);
+                    assert_eq!(token.token().label().as_ref(), ":cat:");
+
+                    this.draft.set_table(line, emoji_table("wave;demo-wave"));
+                    this.sync_tables(window, cx);
+                    let token = input.read(cx).tokens()[0].token();
+                    assert_eq!(custom_emoji::key(token), Some("wave;demo-wave"));
+                    assert_eq!(token.label().as_ref(), ":wave:");
+                    input
+                });
+                window.render_frame(cx);
+                input.update(cx, |state, cx| {
+                    state.set_selected_range(5..5, cx);
+                    state.replace("!", window, cx);
+                });
+                input
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let html = composer.read(cx).outgoing(cx).unwrap().html();
+            assert!(html.contains(r#"itemid="wave;demo-wave""#));
+            assert!(html.contains("!</td>"));
+        });
+        let (copy, cut) = if cfg!(target_os = "macos") {
+            ("cmd-c", "cmd-x")
+        } else {
+            ("ctrl-c", "ctrl-x")
+        };
+        for (keys, selection, expected) in [(copy, 0..6, "é:wave:!"), (cut, 2..5, ":wave:")] {
+            cx.update_window(handle, |_, window, cx| {
+                input.update(cx, |state, cx| state.set_selected_range(selection, cx));
+                window.press(keys, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some(expected)
+            );
+        }
+        cx.update(|cx| assert_eq!(composer.read(cx).draft.plain_text().trim(), "é!"));
+    }
 
     #[test]
     fn the_line_menus_list_teams_entries_in_teams_order() {

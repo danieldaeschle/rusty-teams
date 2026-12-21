@@ -7,12 +7,14 @@ use gpui_kit::*;
 use teams_core::{ChatNotificationMode, DesktopNotifications, chat_link, is_notes_chat};
 
 use super::chat_pop_out;
+use super::proposal_card::duration_label;
 use super::widgets::menu_icon;
+use crate::agent_api;
 use crate::app_state::{AppState, chat_title};
 use crate::chat_actions::TITLE_LIMIT;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
-use crate::presence_follow::{NOTIFY_WHEN_AVAILABLE, TURN_OFF_NOTIFICATIONS};
+use crate::presence_follow::{notify_when_available, turn_off_notifications};
 use crate::theme;
 
 const GROUP_KIND: &str = "group";
@@ -80,9 +82,9 @@ pub(crate) fn chat_menu(
     let notes = is_notes_chat(&target.id);
     popup = popup.item(
         PopupMenuItem::new(if unread {
-            "Mark as read"
+            tr("chat_menu.mark_read")
         } else {
-            "Mark as unread"
+            tr("chat_menu.mark_unread")
         })
         .icon(menu_icon(if unread {
             IconName::MailOpen
@@ -111,7 +113,7 @@ pub(crate) fn chat_menu(
         let move_id = target.id.clone();
         popup = popup.submenu_with_icon(
             Some(menu_icon(IconName::Folder)),
-            "Move to section",
+            tr("chat_menu.move_to_section"),
             window,
             cx,
             move |submenu, _, _| {
@@ -131,14 +133,14 @@ pub(crate) fn chat_menu(
         let remove_state = context.state.clone();
         let remove_id = target.id.clone();
         popup = popup.item(
-            PopupMenuItem::new("Remove from section")
+            PopupMenuItem::new(tr("chat_menu.remove_from_section"))
                 .icon(menu_icon(IconName::FolderMinus))
                 .on_click(move |_, _, cx| {
                     remove_state.update(cx, |state, cx| state.move_chat(&remove_id, None, cx));
                 }),
         );
     }
-    let hide_item = PopupMenuItem::new("Hide")
+    let hide_item = PopupMenuItem::new(tr("chat_menu.hide"))
         .icon(menu_icon(IconName::EyeOff))
         .on_click(move |_, _, cx| {
             hide_state.update(cx, |state, cx| state.hide_chat(&hide_id, cx));
@@ -150,17 +152,22 @@ pub(crate) fn chat_menu(
             .item(hide_item);
     }
     popup = popup.item(
-        PopupMenuItem::new(if muted { "Unmute" } else { "Mute" })
-            .icon(menu_icon(if muted {
-                IconName::Bell
-            } else {
-                IconName::BellOff
-            }))
-            .on_click(move |_, _, cx| {
-                mute_state.update(cx, |state, cx| state.set_chat_muted(&mute_id, !muted, cx));
-            }),
+        PopupMenuItem::new(if muted {
+            tr("chat_menu.unmute")
+        } else {
+            tr("chat_menu.mute")
+        })
+        .icon(menu_icon(if muted {
+            IconName::Bell
+        } else {
+            IconName::BellOff
+        }))
+        .on_click(move |_, _, cx| {
+            mute_state.update(cx, |state, cx| state.set_chat_muted(&mute_id, !muted, cx));
+        }),
     );
     popup = chat_notifications_submenu(popup, window, cx, context, target);
+    popup = agent_writing_submenu(popup, window, cx, &target.id);
     let partner = (!target.is_group)
         .then(|| context.state.read(cx).one_on_one_partner(&target.id))
         .flatten();
@@ -172,9 +179,9 @@ pub(crate) fn chat_menu(
             .is_presence_followed(&partner.user_id);
         popup = popup.item(
             PopupMenuItem::new(if follow {
-                NOTIFY_WHEN_AVAILABLE
+                notify_when_available()
             } else {
-                TURN_OFF_NOTIFICATIONS
+                turn_off_notifications()
             })
             .icon(menu_icon(if follow {
                 IconName::BellRing
@@ -191,12 +198,12 @@ pub(crate) fn chat_menu(
     let (link_state, link_id) = (context.state.clone(), target.id.clone());
     popup = popup
         .item(
-            PopupMenuItem::new("Copy link")
+            PopupMenuItem::new(tr("common.copy_link"))
                 .icon(menu_icon(IconName::Link))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(chat_link(&link_id)));
                     link_state.update(cx, |state, cx| {
-                        state.raise_notice("Link copied".to_owned(), None, cx)
+                        state.raise_notice(tr("shell.link_copied"), None, cx)
                     });
                 }),
         )
@@ -207,7 +214,7 @@ pub(crate) fn chat_menu(
         let remove_state = context.state.clone();
         let remove_id = target.id.clone();
         popup = popup.item(
-            PopupMenuItem::new(REMOVE_HISTORY_LABEL)
+            PopupMenuItem::new(tr("chat_menu.remove_history"))
                 .icon(menu_icon(IconName::Trash))
                 .on_click(move |_, window, cx| {
                     confirm_remove_history(&remove_state, &remove_id, window, cx);
@@ -221,7 +228,9 @@ pub(crate) fn chat_menu(
         let member_count = target.member_count;
         popup = popup.item(
             PopupMenuItem::element(|_, _| {
-                div().text_color(theme::red_soft()).child("Leave chat...")
+                div()
+                    .text_color(theme::red_soft())
+                    .child(tr("chat_menu.leave"))
             })
             .icon(menu_icon(IconName::LogOut).text_color(theme::red_soft()))
             .on_click(move |_, window, cx| {
@@ -234,23 +243,92 @@ pub(crate) fn chat_menu(
 
 fn pop_out_item(context: &MenuContext, target: &ChatMenuTarget) -> PopupMenuItem {
     let (state, chat_id) = (context.state.clone(), target.id.clone());
-    PopupMenuItem::new(chat_pop_out::POP_OUT_CHAT_LABEL)
+    PopupMenuItem::new(chat_pop_out::pop_out_chat_label())
         .icon(menu_icon(IconName::ExternalLink))
         .on_click(move |_, _, cx| chat_pop_out::pop_out_chat(&state, &chat_id, cx))
 }
 
 const CHAT_NOTIFICATION_MODES: [(&str, ChatNotificationMode); 2] = [
-    ("All new messages", ChatNotificationMode::AllNewMessages),
-    ("Mute", ChatNotificationMode::Mute),
+    (
+        "chat_menu.all_new_messages",
+        ChatNotificationMode::AllNewMessages,
+    ),
+    ("chat_menu.mute", ChatNotificationMode::Mute),
 ];
 
 const DESKTOP_NOTIFICATIONS: [(&str, DesktopNotifications); 2] = [
     (
-        "Match settings used for all chats",
+        "chat_menu.desktop_match",
         DesktopNotifications::MatchAllChats,
     ),
-    ("Don't get desktop notifications", DesktopNotifications::Off),
+    ("chat_menu.desktop_off", DesktopNotifications::Off),
 ];
+
+const AGENT_WRITING_CHOICES: [(u32, fn() -> chrono::DateTime<chrono::Utc>); 3] = [
+    (15, || chrono::Utc::now() + chrono::Duration::minutes(15)),
+    (60, || chrono::Utc::now() + chrono::Duration::minutes(60)),
+    (240, || chrono::Utc::now() + chrono::Duration::minutes(240)),
+];
+
+fn end_of_today() -> chrono::DateTime<chrono::Utc> {
+    let tomorrow = chrono::Local::now().date_naive() + chrono::Duration::days(1);
+    tomorrow
+        .and_hms_opt(0, 0, 0)
+        .and_then(|midnight| midnight.and_local_timezone(chrono::Local).earliest())
+        .map(|midnight| midnight.with_timezone(&chrono::Utc))
+        .unwrap_or_else(|| chrono::Utc::now() + chrono::Duration::hours(8))
+}
+
+fn agent_writing_submenu(
+    popup: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    chat_id: &str,
+) -> PopupMenu {
+    let chat_id = chat_id.to_owned();
+    let running = agent_api::free_writing(&chat_id, cx);
+    popup.submenu_with_icon(
+        Some(menu_icon(IconName::Bot)),
+        tr("chat_menu.let_agents_write"),
+        window,
+        cx,
+        move |submenu, _, _| {
+            let grant = |until: fn() -> chrono::DateTime<chrono::Utc>| {
+                let chat_id = chat_id.clone();
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    agent_api::let_agents_write(&chat_id, until(), cx)
+                }
+            };
+            let submenu = AGENT_WRITING_CHOICES
+                .iter()
+                .fold(
+                    submenu.label(tr("chat_menu.let_agents_write_hint")),
+                    |submenu, (minutes, until)| {
+                        submenu.item(
+                            PopupMenuItem::new(duration_label(*minutes)).on_click(grant(*until)),
+                        )
+                    },
+                )
+                .item(
+                    PopupMenuItem::new(tr("chat_menu.until_end_of_day"))
+                        .on_click(grant(end_of_today)),
+                );
+            let Some(running) = &running else {
+                return submenu;
+            };
+            let until = running.until.with_timezone(&chrono::Local);
+            let until = crate::format::clock_label(&until);
+            let chat_id = chat_id.clone();
+            submenu.separator().item(
+                PopupMenuItem::new(tr_with(
+                    "chat_menu.stop_agents_writing",
+                    &[("time", &until)],
+                ))
+                .on_click(move |_, _, cx| agent_api::stop_free_writing(&chat_id, cx)),
+            )
+        },
+    )
+}
 
 fn chat_notifications_submenu(
     popup: PopupMenu,
@@ -269,7 +347,7 @@ fn chat_notifications_submenu(
     let desktop = state.read(cx).chat_desktop_notifications(&chat_id);
     popup.submenu_with_icon(
         Some(menu_icon(IconName::Bell)),
-        "Manage notifications",
+        tr("chat_menu.manage_notifications"),
         window,
         cx,
         move |submenu, _, _| {
@@ -282,25 +360,25 @@ fn chat_notifications_submenu(
                     });
                 }
             };
-            let submenu = submenu.label("Chat notification mode");
+            let submenu = submenu.label(tr("chat_menu.notification_mode"));
             let submenu =
                 CHAT_NOTIFICATION_MODES
                     .iter()
                     .fold(submenu, |submenu, (label, value)| {
                         submenu.item(
-                            PopupMenuItem::new(*label)
+                            PopupMenuItem::new(tr(label))
                                 .checked(*value == mode)
                                 .on_click(choose(*value, desktop)),
                         )
                     });
             let submenu = submenu
                 .separator()
-                .label("Set a desktop notification preference");
+                .label(tr("chat_menu.desktop_preference"));
             DESKTOP_NOTIFICATIONS
                 .iter()
                 .fold(submenu, |submenu, (label, value)| {
                     submenu.item(
-                        PopupMenuItem::new(*label)
+                        PopupMenuItem::new(tr(label))
                             .checked(*value == desktop)
                             .on_click(choose(mode, *value)),
                     )
@@ -310,19 +388,12 @@ fn chat_notifications_submenu(
 }
 
 pub(crate) fn leave_description(member_count: usize) -> String {
-    let who = match member_count {
-        0 | 1 => "The other members".to_owned(),
-        2 => "The other member".to_owned(),
-        count => format!("The {} other members", count - 1),
-    };
-    let verb = if member_count == 2 { "sees" } else { "see" };
-    format!("{who} {verb} that you left. You can only come back if someone adds you.")
+    match member_count {
+        0 | 1 => tr("chat_menu.leave_many"),
+        2 => tr("chat_menu.leave_one"),
+        count => tr_with("chat_menu.leave_n", &[("count", &(count - 1).to_string())]),
+    }
 }
-
-const REMOVE_HISTORY_LABEL: &str = "Remove chat history";
-const REMOVE_HISTORY_TITLE: &str = "Remove chat history?";
-const REMOVE_HISTORY_TEXT: &str =
-    "This will remove the chat from your list and search. It affects you only.";
 
 fn confirm_remove_history(
     state: &Entity<AppState>,
@@ -346,8 +417,8 @@ fn confirm_remove_history(
                 window.close_dialog(cx);
             });
         alert
-            .title(REMOVE_HISTORY_TITLE)
-            .description(REMOVE_HISTORY_TEXT)
+            .title(tr("chat_menu.remove_history_title"))
+            .description(tr("chat_menu.remove_history_text"))
             .footer(DialogFooter::new().child(cancel).child(remove))
             .on_ok(|_, _, _| false)
     });
@@ -363,7 +434,10 @@ pub(crate) fn confirm_leave(
 ) {
     let state = state.clone();
     let chat_id = chat_id.to_owned();
-    let heading = format!("Leave \"{}\"?", truncated(title, TITLE_LIMIT));
+    let heading = tr_with(
+        "chat_menu.leave_title",
+        &[("title", &truncated(title, TITLE_LIMIT))],
+    );
     let description = leave_description(member_count);
     window.open_alert_dialog(cx, move |alert, _, _| {
         let state = state.clone();

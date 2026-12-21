@@ -246,7 +246,7 @@ fn render_svg_in_child(source: &str, dark: bool) -> Result<String, DiagramError>
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(dirs) = store::account::project_dirs() {
+    if let Some(dirs) = store::account::process().dirs() {
         command.env("XDG_CACHE_HOME", dirs.cache_dir().join("mermaid"));
     }
     #[cfg(windows)]
@@ -322,6 +322,11 @@ fn svg_options() -> &'static usvg::Options<'static> {
         usvg::Options {
             font_family: FONT_FAMILY.to_owned(),
             fontdb: Arc::new(fonts),
+            // Diagrams come from shared files: an <image href> must never read a local or UNC path.
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+                resolve_string: Box::new(|_, _| None),
+            },
             ..usvg::Options::default()
         }
     })
@@ -367,6 +372,19 @@ fn rasterize(svg: &str) -> Option<Picture> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_image_href_never_reads_a_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let png = directory.path().join("dot.png");
+        let pixmap = tiny_skia::Pixmap::new(1, 1).unwrap();
+        std::fs::write(&png, pixmap.encode_png().unwrap()).unwrap();
+        let path = png.to_str().unwrap();
+        let defaults = usvg::Options::default();
+        assert!((defaults.image_href_resolver.resolve_string)(path, &defaults).is_some());
+        let options = svg_options();
+        assert!((options.image_href_resolver.resolve_string)(path, options).is_none());
+    }
 
     #[test]
     fn raster_scale_caps_width_and_pixel_count() {

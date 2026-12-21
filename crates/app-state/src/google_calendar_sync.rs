@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use store::account::Account;
 use store::{CalendarAccounts, GoogleTokenSet, Store};
 
 use chatsvc::{
@@ -8,12 +9,13 @@ use chatsvc::{
 
 /// Refresh tokens when needed and load events from every selected Google calendar.
 pub async fn fetch_google_events(
+    teams_account: &Account,
     store: &Store,
     accounts: &mut CalendarAccounts,
     start: DateTime<Utc>,
     end: DateTime<Utc>,
 ) -> Result<(Vec<CalendarEvent>, Vec<String>), String> {
-    let Some(oauth) = crate::google_oauth_client::resolve(store).await else {
+    let Some(oauth) = crate::google_oauth_client::resolve(teams_account, store).await else {
         // Connected accounts but no client id compiled in: say so instead of an empty week.
         if accounts.has_google() {
             return Err(missing_client_id());
@@ -24,13 +26,9 @@ pub async fn fetch_google_events(
     // One rejected token must not hide calendars that still refresh.
     let mut account_errors = Vec::new();
     for index in 0..accounts.google_accounts.len() {
-        match ensure_access_token(accounts, index, &oauth).await {
-            Ok(true) => {}
-            Ok(false) => continue,
-            Err(error) => {
-                remember_account_error(&mut account_errors, error);
-                continue;
-            }
+        if let Err(error) = ensure_access_token(accounts, index, &oauth).await {
+            remember_account_error(&mut account_errors, error);
+            continue;
         }
         let account = &accounts.google_accounts[index];
         let access = account.tokens.access_token.clone();
@@ -87,23 +85,22 @@ fn remember_account_error(errors: &mut Vec<String>, error: String) {
 }
 
 pub async fn insert_google_event(
+    teams_account: &Account,
     store: &Store,
     accounts: &mut CalendarAccounts,
     account_id: &str,
     calendar_id: &str,
     draft: &GoogleEventDraft,
 ) -> Result<(), String> {
-    let oauth = crate::google_oauth_client::resolve(store)
+    let oauth = crate::google_oauth_client::resolve(teams_account, store)
         .await
         .ok_or_else(|| missing_client_id())?;
     let index = accounts
         .google_accounts
         .iter()
         .position(|account| account.id == account_id)
-        .ok_or_else(|| format!("Google account {account_id} missing"))?;
-    if !ensure_access_token(accounts, index, &oauth).await? {
-        return Err("Google access token missing".into());
-    }
+        .ok_or_else(|| app_base::ui_locale::tr("state.calendar.google_account_missing"))?;
+    ensure_access_token(accounts, index, &oauth).await?;
     let access = accounts.google_accounts[index].tokens.access_token.clone();
     GoogleCalendar::new(access)
         .insert_event(calendar_id, draft)
@@ -113,6 +110,7 @@ pub async fn insert_google_event(
 }
 
 pub async fn respond_google_event(
+    teams_account: &Account,
     store: &Store,
     accounts: &mut CalendarAccounts,
     account_id: &str,
@@ -121,17 +119,15 @@ pub async fn respond_google_event(
     reply: Reply,
     send_updates: bool,
 ) -> Result<(), String> {
-    let oauth = crate::google_oauth_client::resolve(store)
+    let oauth = crate::google_oauth_client::resolve(teams_account, store)
         .await
         .ok_or_else(|| missing_client_id())?;
     let index = accounts
         .google_accounts
         .iter()
         .position(|account| account.id == account_id)
-        .ok_or_else(|| format!("Google account {account_id} missing"))?;
-    if !ensure_access_token(accounts, index, &oauth).await? {
-        return Err("Google access token missing".into());
-    }
+        .ok_or_else(|| app_base::ui_locale::tr("state.calendar.google_account_missing"))?;
+    ensure_access_token(accounts, index, &oauth).await?;
     let access = accounts.google_accounts[index].tokens.access_token.clone();
     GoogleCalendar::new(access)
         .respond(
@@ -145,6 +141,7 @@ pub async fn respond_google_event(
 }
 
 pub async fn delete_google_event(
+    teams_account: &Account,
     store: &Store,
     accounts: &mut CalendarAccounts,
     account_id: &str,
@@ -152,17 +149,15 @@ pub async fn delete_google_event(
     event_id: &str,
     send_updates: bool,
 ) -> Result<(), String> {
-    let oauth = crate::google_oauth_client::resolve(store)
+    let oauth = crate::google_oauth_client::resolve(teams_account, store)
         .await
         .ok_or_else(|| missing_client_id())?;
     let index = accounts
         .google_accounts
         .iter()
         .position(|account| account.id == account_id)
-        .ok_or_else(|| format!("Google account {account_id} missing"))?;
-    if !ensure_access_token(accounts, index, &oauth).await? {
-        return Err("Google access token missing".into());
-    }
+        .ok_or_else(|| app_base::ui_locale::tr("state.calendar.google_account_missing"))?;
+    ensure_access_token(accounts, index, &oauth).await?;
     let access = accounts.google_accounts[index].tokens.access_token.clone();
     GoogleCalendar::new(access)
         .delete_event(calendar_id, event_id, send_updates)
@@ -174,13 +169,15 @@ async fn ensure_access_token(
     accounts: &mut CalendarAccounts,
     index: usize,
     oauth: &GoogleOAuth,
-) -> Result<bool, String> {
+) -> Result<(), String> {
     let now = Utc::now().timestamp();
     let account = &mut accounts.google_accounts[index];
-    if account.tokens.refresh_token.is_empty() && account.tokens.access_token.is_empty() {
-        return Ok(false);
+    let needs_refresh =
+        account.tokens.expires_at <= now + 60 || account.tokens.access_token.is_empty();
+    if needs_refresh && account.tokens.refresh_token.is_empty() {
+        return Err(refresh_failed(CREDENTIALS_MISSING));
     }
-    if account.tokens.expires_at <= now + 60 && !account.tokens.refresh_token.is_empty() {
+    if needs_refresh {
         match refresh_access_token(oauth, &account.tokens.refresh_token).await {
             Ok(bundle) => {
                 account.tokens = GoogleTokenSet {
@@ -194,28 +191,72 @@ async fn ensure_access_token(
                 };
             }
             Err(error) => {
-                let message = format!("google token refresh failed: {error}");
+                let message = refresh_failed(&error.to_string());
                 crate::diagnostics::record(format!("calls: {message}"));
                 // Surface to week load as CalendarLoadFailure — never Ok([]) for auth fail.
                 return Err(message);
             }
         }
     }
-    Ok(!account.tokens.access_token.is_empty())
+    Ok(())
+}
+
+// Errors stay in English while they are passed around and compared; `localize_error`
+// translates them where they are shown.
+const REFRESH_FAILED_PREFIX: &str = "google token refresh failed: ";
+const CREDENTIALS_MISSING: &str = "credentials missing; sign in again";
+const MISSING_CLIENT_ID: &str = "Google Calendar is not included in this build.";
+
+fn refresh_failed(detail: &str) -> String {
+    format!("{REFRESH_FAILED_PREFIX}{detail}")
 }
 
 fn missing_client_id() -> String {
-    app_base::ui_locale::tr("settings.calendar.not_in_build")
+    MISSING_CLIENT_ID.to_owned()
 }
 
 /// True when another fetch cannot succeed until the user signs in to Google again.
 pub fn needs_sign_in(message: &str) -> bool {
-    message.starts_with("google token refresh failed:") || message == missing_client_id()
+    message.starts_with(REFRESH_FAILED_PREFIX) || message == MISSING_CLIENT_ID
+}
+
+/// The error text in the UI language. Other messages are returned as they are.
+pub fn localize_error(message: &str) -> String {
+    if message == MISSING_CLIENT_ID {
+        return app_base::ui_locale::tr("settings.calendar.not_in_build");
+    }
+    let Some(detail) = message.strip_prefix(REFRESH_FAILED_PREFIX) else {
+        return message.to_owned();
+    };
+    let detail = if detail == CREDENTIALS_MISSING {
+        app_base::ui_locale::tr("state.calendar.google_credentials_missing")
+    } else {
+        detail.to_owned()
+    };
+    app_base::ui_locale::tr_with(
+        "state.calendar.google_refresh_failed",
+        &[("error", &detail)],
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::{needs_sign_in, remember_account_error};
+
+    #[tokio::test]
+    async fn missing_credentials_surface_a_sign_in_again_error_without_a_request() {
+        let mut accounts =
+            store::CalendarAccounts::from_json(r#"{"google_accounts":[{"id":"g1"}]}"#).unwrap();
+        let oauth = chatsvc::GoogleOAuth {
+            client_id: "test-client".into(),
+            client_secret: String::new(),
+        };
+        let error = super::ensure_access_token(&mut accounts, 0, &oauth)
+            .await
+            .unwrap_err();
+        assert!(needs_sign_in(&error));
+        assert!(error.contains("sign in again"));
+    }
 
     #[test]
     fn a_rejected_token_does_not_hide_another_accounts_error_notice() {

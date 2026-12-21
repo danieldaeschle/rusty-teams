@@ -1,18 +1,23 @@
 use std::collections::HashMap;
 
+use crate::i18n::tr;
 use app_ui_kit::layout::ISLAND_GAP;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::conversation::{ConversationView, hosted_conversation};
 use super::image_viewer_host::ImageViewerHost;
-use super::shell::AppShell;
 use crate::app_state::{AppState, Selection, selection_title};
 use crate::theme;
 use crate::window_corners::WindowCorners as _;
 
-pub const POP_OUT_CHAT_LABEL: &str = "Pop out chat";
-pub const POP_IN_TOOLTIP: &str = "Pop in back to the main window";
+pub fn pop_out_chat_label() -> String {
+    tr("chat_pop_out.pop_out")
+}
+
+pub fn pop_in_tooltip() -> String {
+    tr("chat_pop_out.pop_in")
+}
 const CHAT_WINDOW_SIZE: (f32, f32) = (760., 820.);
 const CHAT_WINDOW_MIN_SIZE: (f32, f32) = (420., 480.);
 
@@ -137,7 +142,7 @@ pub fn return_to_main_window(
     let main_window = cx
         .windows()
         .into_iter()
-        .find(|handle| handle.downcast::<AppShell>().is_some());
+        .find(|handle| handle.downcast::<crate::loaded_orgs::MainRoot>().is_some());
     if let Some(main_window) = main_window {
         main_window
             .update(cx, |_, window, _| window.activate_window())

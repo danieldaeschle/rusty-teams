@@ -59,6 +59,7 @@ impl PersonalOperation {
                 | Self::ReadReceipts
                 | Self::Presence
                 | Self::RealtimeConnect
+                | Self::UploadChatMedia
         )
     }
 }
@@ -133,6 +134,7 @@ mod tests {
             PersonalOperation::ReadReceipts,
             PersonalOperation::Presence,
             PersonalOperation::RealtimeConnect,
+            PersonalOperation::UploadChatMedia,
         ] {
             assert!(protocol.ensure_researched(operation).is_ok());
         }

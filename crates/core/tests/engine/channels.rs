@@ -8,6 +8,59 @@ use teams_core::{ChannelPrivacy, CoreEvent, Error, SyncConfig, SyncEngine};
 use super::common::*;
 use super::folders::FakeFolders;
 
+#[tokio::test]
+async fn channel_posts_are_published_while_the_initial_delta_is_pending() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *fake.channel_delta_gate.lock().unwrap() = Some(gate.clone());
+    let mut events = engine.subscribe();
+    let fetch = engine.fetch_newer(CHANNEL);
+    tokio::pin!(fetch);
+
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(std::future::Future::poll(fetch.as_mut(), &mut context).is_pending());
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::MessagesChanged {
+            conversation_id: CHANNEL.to_owned(),
+        }
+    );
+    assert!(!engine.open_conversation(CHANNEL).unwrap().is_empty());
+
+    gate.notify_one();
+    assert!(!fetch.await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn channel_reaction_requests_run_in_parallel_with_a_limit() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_pages.lock().unwrap() = vec![vec![
+        thread(30, 30, 1),
+        thread(20, 20, 1),
+        thread(10, 10, 1),
+    ]];
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *fake.emotion_page_gate.lock().unwrap() = Some(gate.clone());
+    let fetch = engine.fetch_newer(CHANNEL);
+    tokio::pin!(fetch);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    let reaction_calls = || {
+        fake.calls()
+            .iter()
+            .filter(|call| *call == "message_emotions")
+            .count()
+    };
+
+    assert!(std::future::Future::poll(fetch.as_mut(), &mut context).is_pending());
+    assert_eq!(reaction_calls(), 3);
+
+    gate.add_permits(4);
+    assert!(!fetch.await.unwrap().is_empty());
+    assert_eq!(reaction_calls(), 4);
+}
+
 pub(crate) fn thread(id: u32, minute: i64, reply_count: u32) -> Message {
     let mut value = json!({
         "id": format!("m{id:04}"),
@@ -66,6 +119,43 @@ async fn channel_threads_are_flattened_and_paged_by_cursor() {
         engine.send_message(CHANNEL, "x", None).await,
         Err(Error::Unsupported(_))
     ));
+}
+
+#[tokio::test]
+async fn a_flat_send_in_a_channel_meeting_chat_goes_to_chatsvc_not_a_new_post() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    let meeting = "19:meeting_abc@thread.v2";
+    engine
+        .store()
+        .upsert_channels(&[store::ChannelRecord {
+            id: meeting.into(),
+            team_id: "team-1".into(),
+            name: "Standup".into(),
+            membership_type: None,
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+
+    engine
+        .send_message(meeting, "anchor test", None)
+        .await
+        .unwrap();
+
+    let posts = fake.chatsvc_posts.lock().unwrap();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].0, meeting);
+    assert!(
+        fake.calls()
+            .iter()
+            .all(|call| !call.starts_with("post subject")),
+        "{:?}",
+        fake.calls()
+    );
 }
 async fn squad_channel(fake: &Arc<Fake>, pages: Vec<Vec<Message>>) -> SyncEngine<Handle> {
     *fake.teams.lock().unwrap() =
@@ -160,6 +250,62 @@ async fn opening_an_uncached_post_stores_it_with_its_replies_in_one_go() {
     assert_eq!(thread.len(), 3);
 }
 #[tokio::test]
+async fn channel_meeting_opens_an_older_root_and_refreshes_its_replies_on_reopen() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    fake.channel_pages
+        .lock()
+        .unwrap()
+        .push(vec![thread(10, 10, 0)]);
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let messages = || engine.store().thread_messages(CHANNEL, "m0010").unwrap();
+    assert!(messages().is_empty());
+
+    engine.open_channel_thread(CHANNEL, "m0010").await.unwrap();
+    assert_eq!(messages()[0].message_id, "m0010");
+    let mut reply = message(11, 11, "<p>hello</p>");
+    reply.reply_to_id = Some("m0010".into());
+    fake.thread_replies.lock().unwrap().push(reply);
+    engine.open_channel_thread(CHANNEL, "m0010").await.unwrap();
+    assert_eq!(messages()[1].message_id, "m0011");
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|call| *call == "channel_message m0010")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn channel_meeting_quotes_cannot_redirect_a_reply_to_a_different_thread() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let extras = MessageExtras::default();
+    for quote in ["m0030", "r0030-0", "uncached"] {
+        let result = engine
+            .reply_in_thread_with_extras(CHANNEL, quote, Some("m0010"), "hello", &[], &extras)
+            .await;
+        assert!(matches!(result, Err(Error::Unsupported(_))));
+    }
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("chatsvc post") || call.starts_with("reply to"))
+    );
+    engine
+        .reply_in_thread_with_extras(CHANNEL, "m0030", Some("m0030"), "hello", &[], &extras)
+        .await
+        .unwrap();
+    assert!(
+        fake.calls()
+            .contains(&format!("chatsvc post {CHANNEL};messageid=m0030"))
+    );
+}
+
+#[tokio::test]
 async fn channel_delta_picks_up_new_and_edited_posts_and_stores_the_link() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
@@ -198,6 +344,100 @@ async fn channel_delta_picks_up_new_and_edited_posts_and_stores_the_link() {
             .as_deref(),
         Some("delta:2")
     );
+}
+/// Post `id` is created and last changed `id` minutes after this time yesterday.
+fn dated_post(id: u32) -> Message {
+    let time = chrono::Utc::now() - Duration::days(1) + Duration::minutes(i64::from(id));
+    let mut post = thread(id, 0, 0);
+    post.created_date_time = Some(time);
+    post.last_modified_date_time = Some(time);
+    post
+}
+/// A channel with only post 1 cached, then `backlog` more posts on the server while the delta fails.
+async fn channel_behind_a_failed_delta(fake: &Arc<Fake>, backlog: u32) -> SyncEngine<Handle> {
+    let engine = channel_engine(fake).await;
+    *fake.channel_pages.lock().unwrap() = vec![vec![dated_post(1)]];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    let posts: Vec<_> = (1..=backlog + 1).rev().map(dated_post).collect();
+    *fake.delta_items.lock().unwrap() = posts.clone();
+    *fake.channel_pages.lock().unwrap() = posts
+        .chunks(small_pages().page_size)
+        .map(<[Message]>::to_vec)
+        .collect();
+    *fake.delta_fails.lock().unwrap() = true;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    engine
+}
+#[tokio::test]
+async fn posts_beyond_the_first_page_arrive_once_a_failed_delta_works_again() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_behind_a_failed_delta(&fake, 25).await;
+    // The first page shows at once, also while the delta keeps failing.
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 11);
+
+    *fake.delta_fails.lock().unwrap() = false;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 26);
+}
+#[tokio::test]
+async fn an_own_post_after_a_failed_delta_does_not_hide_the_missing_posts() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_behind_a_failed_delta(&fake, 25).await;
+    *fake.sent_at.lock().unwrap() = Some(chrono::Utc::now());
+    engine
+        .post_to_channel(CHANNEL, "hello", None)
+        .await
+        .unwrap();
+
+    *fake.delta_fails.lock().unwrap() = false;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 27);
+}
+#[tokio::test]
+async fn a_thread_whose_replies_are_refused_does_not_stop_the_channel() {
+    // A refusal is skipped; a passing failure keeps the gap open for the next refresh.
+    for (status, expected) in [(403, 26), (404, 26), (429, 11), (503, 11)] {
+        let fake = Arc::new(Fake::default());
+        let engine = channel_behind_a_failed_delta(&fake, 25).await;
+        *fake.delta_fails.lock().unwrap() = false;
+        *fake.failing_replies.lock().unwrap() = Some((dated_post(2).id, status));
+        engine.fetch_newer(CHANNEL).await.unwrap();
+        let count = engine.store().message_count(CHANNEL).unwrap();
+        assert_eq!(count, expected, "status {status}");
+
+        *fake.failing_replies.lock().unwrap() = None;
+        engine.fetch_newer(CHANNEL).await.unwrap();
+        assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 26);
+    }
+}
+#[tokio::test]
+async fn a_delta_cut_off_by_the_page_limit_resumes_before_its_unread_pages() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_pages.lock().unwrap() = vec![vec![dated_post(1)]];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let known = engine
+        .store()
+        .sync_state(CHANNEL)
+        .unwrap()
+        .unwrap()
+        .newest_seen;
+
+    *fake.delta_items.lock().unwrap() = vec![dated_post(30)];
+    *fake.delta_next.lock().unwrap() = Some("delta:more".to_owned());
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let state = engine.store().sync_state(CHANNEL).unwrap().unwrap();
+    assert_eq!(state.delta_link.as_deref(), Some("delta:more"));
+    assert_eq!(state.newest_seen, known);
+
+    *fake.delta_next.lock().unwrap() = None;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    *fake.delta_items.lock().unwrap() = vec![dated_post(31)];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let state = engine.store().sync_state(CHANNEL).unwrap().unwrap();
+    assert!(state.newest_seen > known);
 }
 #[tokio::test]
 async fn channel_delta_failure_falls_back_to_the_first_page() {

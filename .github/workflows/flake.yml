@@ -30,13 +30,13 @@ jobs:
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           diagnostic-endpoint: ""
 
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
         with:
           diagnostic-endpoint: ""
           use-flakehub: false
@@ -57,7 +57,7 @@ jobs:
           echo "pixel spread $spread"
           awk -v spread="$spread" 'BEGIN { exit !(spread > 0.01) }'
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: flake-demo-${{ matrix.system }}
@@ -71,7 +71,7 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -87,7 +87,7 @@ jobs:
     timeout-minutes: 15
     environment: flake-bot
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -95,14 +95,14 @@ jobs:
         id: tag
         run: python3 -I .github/scripts/flake_webrtc.py
 
-      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           diagnostic-endpoint: ""
 
       - name: Lock the new inputs
         run: nix flake lock
 
-      - uses: actions/create-github-app-token@v3
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app
         with:
           client-id: ${{ vars.FLAKE_BOT_CLIENT_ID }}
@@ -110,11 +110,11 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - uses: peter-evans/create-pull-request@v8
+      - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ steps.app.outputs.token }}
           branch: chore/flake-libwebrtc
           commit-message: "build(nix): move libwebrtc to ${{ steps.tag.outputs.tag }}"
           title: "build(nix): move libwebrtc to ${{ steps.tag.outputs.tag }}"
           body: |
-            vendor/webrtc-sys now downloads libwebrtc `${{ steps.tag.outputs.tag }}` (WEBRTC_TAG of the webrtc-sys-build version in Cargo.lock). This moves the flake's libwebrtc inputs to the same release and relocks them.
+            vendor/webrtc-sys now downloads libwebrtc `${{ steps.tag.outputs.tag }}` (WEBRTC_TAG in vendor/webrtc-sys-build). This moves the flake's libwebrtc inputs to the same release and relocks them.

@@ -53,13 +53,16 @@ impl AppState {
         let url = self.github_issue_url_for_bundle(&bundle);
         let folder = bundle.directory.clone();
         crate::external_browser::open_url(cx, &self.store, &url);
-        let action = NoticeAction::new("Open folder", move |_, _| {
-            crate::downloads::reveal_in_file_manager(&folder);
-        });
+        let action = NoticeAction::new(
+            &app_base::ui_locale::tr("state.support.open_folder"),
+            move |_, _| {
+                crate::downloads::reveal_in_file_manager(&folder);
+            },
+        );
         self.raise_notice(
-            format!(
-                "Support package ready: {}. Attach those files to the GitHub issue.",
-                bundle.folder_name
+            app_base::ui_locale::tr_with(
+                "state.support.package_ready",
+                &[("folder", &bundle.folder_name)],
             ),
             Some(action),
             cx,

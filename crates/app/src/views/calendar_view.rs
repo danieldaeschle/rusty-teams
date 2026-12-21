@@ -1,6 +1,7 @@
 use std::time::Duration;
 
-use app_base::format::{self, WeekdayWidth, clock_format, weekday_name};
+use app_base::format::{self, WeekdayWidth, weekday_name};
+use chatsvc::outlook_cloud_settings::ShortenEvents;
 use chatsvc::{CalendarEvent, ResponseType, join_info_text};
 use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, Offset, Timelike, Utc};
 use gpui_kit::assets::IconName;
@@ -26,7 +27,7 @@ use crate::call::calendar_now::{
     now_scroll_offset_y, offset_differs, shows_hour_grid, work_start_scroll_offset_y,
 };
 use crate::call::schedule::DEFAULT_LENGTH_MINUTES;
-use crate::call::slot_select::{SlotSelection, minute_at};
+use crate::call::slot_select::{FormTimes, SlotSelection, minute_at};
 use crate::call::week::CalendarLoadFailure;
 use crate::call::week_grid::{
     CalendarSpan, EventLook, WeekBlock, WeekDay, WeekLayout, all_day_bars, all_day_lanes,
@@ -37,6 +38,8 @@ use crate::theme;
 use crate::views::widgets::icon;
 
 const GUTTER_WIDTH: f32 = 50.;
+/// Room for "오후 11시": a 12-hour clock that writes the hour with units.
+const UNIT_GUTTER_WIDTH: f32 = 60.;
 const HEADER_HEIGHT: f32 = 52.;
 const DAY_HEADER_HEIGHT: f32 = 56.;
 const ALL_DAY_HEIGHT: f32 = 26.;
@@ -47,6 +50,7 @@ const NOW_ELSEWHERE_OPACITY: f32 = 0.4;
 pub const CALENDAR_HEADER_TAG: &str = "shell/islands/calendar/header";
 pub const CALENDAR_DAY_HEADERS_TAG: &str = "shell/islands/calendar/day-headers";
 pub const CALENDAR_NEW_MEETING_TAG: &str = "shell/islands/calendar/header/new-meeting";
+pub const CALENDAR_SPAN_BUTTON_TAG: &str = "shell/islands/calendar/header/span";
 pub const COMPACT_HEADER_WIDTH: f32 = 960.;
 /// Header widths below which button labels give way to icons (German labels are longest).
 const SECONDARY_LABELS_WIDTH: f32 = 1080.;
@@ -461,9 +465,7 @@ impl CalendarView {
         let top = selection.start_minute as f32 / 60. * row;
         let height = (selection.end_minute - selection.start_minute) as f32 / 60. * row;
         // The times New meeting will open with, so the label and the form agree.
-        let label = selection
-            .form_times(grid_offset(), &Local)
-            .label(clock_format());
+        let label = selection.form_times(grid_offset(), &Local).label();
         div()
             .absolute()
             .top(px(top))
@@ -591,10 +593,19 @@ impl CalendarView {
             )))
             .child(
                 Button::new("calendar-span")
+                    .debug_selector(|| CALENDAR_SPAN_BUTTON_TAG.into())
                     .small()
                     .ghost()
                     .icon(IconName::LayoutGrid)
-                    .when(labels.primary, |button| button.label(span.label()))
+                    .map(|button| {
+                        if labels.primary {
+                            button.label(span.label())
+                        } else {
+                            // An icon-only button is a square, which cuts the arrow off.
+                            // It gets the width and padding it has with a label.
+                            button.w_auto().px_2()
+                        }
+                    })
                     .dropdown_caret(true)
                     .dropdown_menu(move |menu, _, _| {
                         CalendarSpan::ALL.iter().fold(menu, |menu, &choice| {
@@ -659,7 +670,7 @@ impl CalendarView {
             .flex_none()
             .border_b_1()
             .border_color(theme::border())
-            .child(div().w(px(GUTTER_WIDTH)).flex_none())
+            .child(div().w(px(gutter_width())).flex_none())
             .children(days.iter().map(|day| {
                 let is_today = day.date == today;
                 let (number_color, name_color) = if is_today {
@@ -727,7 +738,7 @@ impl CalendarView {
                 .flex_none()
                 .border_b_1()
                 .border_color(theme::border())
-                .child(div().w(px(GUTTER_WIDTH)).flex_none())
+                .child(div().w(px(gutter_width())).flex_none())
                 .child(
                     div()
                         .relative()
@@ -745,6 +756,7 @@ impl CalendarView {
                         .children(bars.iter().filter_map(|bar| {
                             let event = events.get(bar.event_index)?.clone();
                             let color = *colors.get(bar.event_index)?;
+                            let look = event_look(&event);
                             let open_state = self.state.clone();
                             let (menu_state, menu_event) = (self.state.clone(), event.clone());
                             // Day-qualified id: a multi-day event has one bar per week.
@@ -764,15 +776,24 @@ impl CalendarView {
                                         div()
                                             .id(id)
                                             .h(px(chip_height))
-                                            .px(px(6.))
                                             .flex()
                                             .items_center()
+                                            .overflow_hidden()
                                             .rounded(px(6.))
-                                            .bg(event_fill(event_look(&event), color))
-                                            .text_size(px(12.))
-                                            .truncate()
+                                            .bg(event_fill(look, color))
                                             .cursor_pointer()
-                                            .child(event_title(&event))
+                                            .when(look == EventLook::OutOfOffice, |chip| {
+                                                chip.child(hatched_bar(theme::out_of_office()))
+                                            })
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .px(px(6.))
+                                                    .text_size(px(12.))
+                                                    .truncate()
+                                                    .child(event_title(&event)),
+                                            )
                                             .on_click(move |_, window, cx| {
                                                 open_calendar_event(
                                                     open_state.clone(),
@@ -829,7 +850,7 @@ impl CalendarView {
             event.subject.clone(),
         );
         let (title_color, detail_color) = match look {
-            EventLook::Busy => (theme::text(), theme::text_soft()),
+            EventLook::Busy | EventLook::OutOfOffice => (theme::text(), theme::text_soft()),
             EventLook::Free | EventLook::Tentative => (theme::text_soft(), theme::text_muted()),
         };
         // Day-qualified id: overnight / multi-day spans reuse object_id per column.
@@ -927,7 +948,7 @@ impl CalendarView {
         let row = self.hour_height;
         let steps = self.steps_per_hour;
         let total_height = 24. * row;
-        let twelve_hour = clock_format().contains("%p") || clock_format().contains("%P");
+        let twelve_hour = format::twelve_hour_clock();
         let now_minute = {
             let local = now.with_timezone(&Local);
             local.hour() * 60 + local.minute()
@@ -968,7 +989,7 @@ impl CalendarView {
                     .w_full()
                     .child(
                         v_flex()
-                            .w(px(GUTTER_WIDTH))
+                            .w(px(gutter_width()))
                             .flex_none()
                             .children((0..24).map(|hour| {
                                 div()
@@ -1077,9 +1098,41 @@ impl CalendarView {
     }
 }
 
+/// Width of the column of hour labels.
+fn gutter_width() -> f32 {
+    if format::twelve_hour_clock() && format::writes_units() {
+        UNIT_GUTTER_WIDTH
+    } else {
+        GUTTER_WIDTH
+    }
+}
+
 /// The one UTC offset the hour grid lays every shown day out with.
 fn grid_offset() -> FixedOffset {
     Local::now().offset().fix()
+}
+
+/// The form times of a picked block, shortened as Teams web shortens a meeting made from the grid
+/// (Outlook's "end meetings early"). The form ends a block that runs to midnight at 23:59, so a
+/// late start can leave no time: the block is then kept as picked.
+fn shortened_form<Tz: chrono::TimeZone>(
+    picked: SlotSelection,
+    shorten: ShortenEvents,
+    offset: FixedOffset,
+    zone: &Tz,
+) -> FormTimes {
+    let (start_minute, end_minute) = shorten.apply(picked.start_minute, picked.end_minute);
+    let shortened = SlotSelection {
+        start_minute,
+        end_minute,
+        ..picked
+    }
+    .form_times(offset, zone);
+    if shortened.end > shortened.start {
+        shortened
+    } else {
+        picked.form_times(offset, zone)
+    }
 }
 
 /// New meeting for a block picked on the grid.
@@ -1089,7 +1142,7 @@ fn open_meeting_for(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let form = picked.form_times(grid_offset(), &Local);
+    let form = shortened_form(picked, state.read(cx).shorten_events, grid_offset(), &Local);
     open_new_meeting_at(state, form.date, form.start, form.end, window, cx);
 }
 
@@ -1210,7 +1263,10 @@ pub(super) fn event_menu(
                 }),
         );
     }
-    if event.response == ResponseType::Organizer || event.organizer_name.is_none() {
+    if event.source.is_read_only()
+        || event.response == ResponseType::Organizer
+        || event.organizer_name.is_none()
+    {
         return menu;
     }
     rsvp_menu(
@@ -1224,25 +1280,32 @@ pub(super) fn event_menu(
 
 fn event_fill(look: EventLook, color: Hsla) -> Hsla {
     match look {
-        EventLook::Busy => color.opacity(BUSY_FILL_OPACITY),
+        EventLook::Busy | EventLook::OutOfOffice => color.opacity(BUSY_FILL_OPACITY),
         EventLook::Free | EventLook::Tentative => color.opacity(FREE_FILL_OPACITY),
     }
 }
 
 fn status_bar(look: EventLook, color: Hsla) -> Option<Div> {
-    let bar = div().flex_none().w(px(STATUS_BAR_WIDTH)).h_full();
     match look {
-        EventLook::Busy => Some(bar.bg(color)),
-        EventLook::Tentative => Some(
-            bar.bg(color.opacity(BUSY_FILL_OPACITY))
-                .child(
-                    div()
-                        .size_full()
-                        .bg(pattern_slash(color, HATCH_STRIPE, HATCH_GAP)),
-                ),
-        ),
+        EventLook::Busy => Some(plain_bar().bg(color)),
+        EventLook::Tentative => Some(hatched_bar(color)),
+        EventLook::OutOfOffice => Some(hatched_bar(theme::out_of_office())),
         EventLook::Free => None,
     }
+}
+
+fn plain_bar() -> Div {
+    div().flex_none().w(px(STATUS_BAR_WIDTH)).h_full()
+}
+
+fn hatched_bar(color: Hsla) -> Div {
+    plain_bar()
+        .bg(color.opacity(BUSY_FILL_OPACITY))
+        .child(
+            div()
+                .size_full()
+                .bg(pattern_slash(color, HATCH_STRIPE, HATCH_GAP)),
+        )
 }
 
 /// "Daily Standup Zulal Fouque": bold title, organizer right after it on the same line.
@@ -1276,15 +1339,24 @@ fn event_title(event: &CalendarEvent) -> String {
     }
 }
 
-fn source_label(event: &CalendarEvent) -> String {
+/// What follows the subject: nothing for the default Outlook calendar, the calendar's name for
+/// another Outlook calendar, otherwise the sources ("Google", "Outlook+Google").
+pub(crate) fn source_label(event: &CalendarEvent) -> String {
     let mut sources = event.sources.clone();
     if sources.is_empty() {
         sources.push(event.source);
+    }
+    // A group copy of a meeting already in the default calendar adds nothing to say.
+    if sources.contains(&chatsvc::CalendarSource::Outlook) {
+        sources.retain(|source| *source != chatsvc::CalendarSource::OutlookOther);
     }
     sources.sort_by_key(|source| source.label());
     sources.dedup();
     if sources.len() == 1 && sources[0] == chatsvc::CalendarSource::Outlook {
         return String::new();
+    }
+    if sources.len() == 1 && sources[0] == chatsvc::CalendarSource::OutlookOther {
+        return event.calendar_name.clone().unwrap_or_default();
     }
     sources
         .iter()
@@ -1321,13 +1393,17 @@ impl Render for CalendarView {
         let accounts = state.calendar_accounts();
         let colors: Vec<Hsla> = events
             .iter()
-            .map(|event| theme::calendar_color(calendar_index(event, &accounts)))
+            .map(|event| {
+                crate::call::calendar_settings::category_preset(event, &state.category_presets)
+                    .and_then(theme::category_color)
+                    .unwrap_or_else(|| theme::calendar_color(calendar_index(event, &accounts)))
+            })
             .collect();
         let work_minutes = state.calendar_prefs.work_hours.minute_range();
         let show_picker = !compact && !state.calendar_prefs.pane_hidden;
         // Width left for the header: window minus rail, island gaps and the pane.
         let header_width = window_width
-            - app_ui_kit::layout::RAIL_WIDTH
+            - app_ui_kit::layout::rail_space(window_width)
             - 2. * app_ui_kit::layout::ISLAND_GAP
             - if show_picker {
                 calendar_picker::PICKER_WIDTH
@@ -1391,7 +1467,26 @@ impl Render for CalendarView {
 
 #[cfg(test)]
 mod tests {
-    use super::header_labels;
+    use super::{FixedOffset, SlotSelection, header_labels, shortened_form, source_label};
+    use chatsvc::outlook_cloud_settings::{ShortenEvents, ShortenScope};
+    use chatsvc::{CalendarEvent, CalendarSource};
+
+    #[test]
+    fn another_outlook_calendar_shows_its_name_unless_the_default_has_the_meeting() {
+        let mut event = CalendarEvent {
+            source: CalendarSource::OutlookOther,
+            sources: vec![CalendarSource::OutlookOther],
+            calendar_name: Some("Holidays".into()),
+            ..CalendarEvent::default()
+        };
+        assert_eq!(source_label(&event), "Holidays");
+        // The group copy of a meeting in the default calendar.
+        event.source = CalendarSource::Outlook;
+        event.sources = vec![CalendarSource::Outlook, CalendarSource::OutlookOther];
+        assert_eq!(source_label(&event), "");
+        event.sources = vec![CalendarSource::Google, CalendarSource::Outlook];
+        assert_eq!(source_label(&event), "Google+Outlook");
+    }
 
     #[test]
     fn header_buttons_drop_their_text_as_the_header_narrows() {
@@ -1401,5 +1496,36 @@ mod tests {
         assert!(middle.primary && !middle.secondary);
         let narrow = header_labels(600.);
         assert!(!narrow.primary && !narrow.secondary);
+    }
+
+    #[test]
+    fn a_late_start_never_leaves_a_midnight_block_without_time() {
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 10, 14).unwrap();
+        let utc = FixedOffset::east_opt(0).unwrap();
+        let time = |hour, minute| chrono::NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
+        let block = |start_minute, end_minute| SlotSelection {
+            date,
+            start_minute,
+            end_minute,
+        };
+        let late = ShortenEvents {
+            scope: ShortenScope::StartLate,
+            short_minutes: 29,
+            long_minutes: 10,
+        };
+        // 23:30-24:00 starting 29 minutes late would be 23:59-23:59 in the form.
+        let kept = shortened_form(block(1410, 1440), late, utc, &utc);
+        assert_eq!((kept.start, kept.end), (time(23, 30), time(23, 59)));
+        let shortened = shortened_form(block(780, 870), late, utc, &utc);
+        assert_eq!(
+            (shortened.start, shortened.end),
+            (time(13, 10), time(14, 30))
+        );
+        let early = ShortenEvents {
+            scope: ShortenScope::EndEarly,
+            ..late
+        };
+        let ended = shortened_form(block(1380, 1440), early, utc, &utc);
+        assert_eq!((ended.start, ended.end), (time(23, 0), time(23, 50)));
     }
 }

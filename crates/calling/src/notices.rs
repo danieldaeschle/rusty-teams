@@ -38,8 +38,10 @@ pub const CAPTIONS_START_FAILED_NOTICE: &str = "calls.notice.captions_start_fail
 pub const HOLD_CHANGE_FAILED_NOTICE: &str = "calls.notice.hold_change_failed";
 pub const RECORDING_STOP_FAILED_NOTICE: &str = "calls.notice.recording_stop_failed";
 pub const BACKGROUND_IMAGE_FAILED_NOTICE: &str = "calls.notice.background_image_failed";
+pub const CAMERA_EFFECTS_FAILED_NOTICE: &str = "calls.notice.camera_effects_failed";
 pub const CAMERA_STOPPED_NOTICE: &str = "calls.notice.camera_stopped";
 pub const SCREEN_SHARE_STOPPED_NOTICE: &str = "calls.notice.screen_share_stopped";
+pub const SHARE_STOPPED_GROUP_CALL_NOTICE: &str = "calls.notice.share_stopped_group_call";
 pub const ADMIT_FAILED_NOTICE: &str = "calls.notice.admit_failed";
 pub const ADMIT_ALL_FAILED_NOTICE: &str = "calls.notice.admit_all_failed";
 pub const DENY_FAILED_NOTICE: &str = "calls.notice.deny_failed";
@@ -54,6 +56,28 @@ pub const ATTENDEE_SETTINGS_FAILED_NOTICE: &str = "calls.notice.attendee_setting
 pub const INVITE_PERSON_FAILED_NOTICE: &str = "calls.notice.invite_person_failed";
 pub const SPOTLIGHT_FAILED_NOTICE: &str = "calls.notice.spotlight_failed";
 pub const STOP_SPOTLIGHT_FAILED_NOTICE: &str = "calls.notice.stop_spotlight_failed";
+
+pub const CAPTIONS_NO_CHAT_NOTICE: &str = "calls.notice.captions_no_chat";
+pub const MIC_DEFAULT_FALLBACK_NOTICE: &str = "calls.notice.mic_default_fallback";
+pub const MIC_UNAVAILABLE_SHARING_NOTICE: &str = "calls.notice.mic_unavailable_sharing";
+pub const COMPUTER_SOUND_FAILED_NOTICE: &str = "calls.notice.computer_sound_failed";
+pub const MIC_PROCESSING_FAILED_NOTICE: &str = "calls.notice.mic_processing_failed";
+pub const MIC_STARTING_NOTICE: &str = "calls.notice.mic_starting";
+pub const MIC_START_FAILED_NOTICE: &str = "calls.notice.mic_start_failed";
+pub const DEVICE_DISCONNECTED_NOTICE: &str = "calls.notice.device_disconnected";
+pub const DEVICE_DISCONNECTED_USING_NOTICE: &str = "calls.notice.device_disconnected_using";
+/// Details of a screen share stop. They are catalog keys, resolved when the notice is shown.
+pub const STOP_REASON_MACOS: &str = "calls.notice.stop_reason_macos";
+pub const STOP_REASON_SYSTEM: &str = "calls.notice.stop_reason_system";
+
+/// Two details after the key: `detail` then `detail2` in the catalog text.
+pub fn notice_with_two_details(
+    key: &'static str,
+    detail: impl std::fmt::Display,
+    detail2: impl std::fmt::Display,
+) -> String {
+    format!("{key}{NOTICE_DETAIL_SEP}{detail}{NOTICE_DETAIL_SEP}{detail2}")
+}
 
 pub fn notice_with_detail(key: &'static str, detail: impl std::fmt::Display) -> String {
     format!("{key}{NOTICE_DETAIL_SEP}{detail}")

@@ -20,16 +20,12 @@ pub fn start(cx: &mut App) {
     let (Ok(executable), Some(layout)) = (std::env::current_exe(), Layout::current()) else {
         return;
     };
-    if linux_desktop::is_packaged(&executable, std::env::var_os("APPIMAGE").as_deref()) {
+    // Before the package check: an `APPIMAGE` inherited from a launcher must not hide this copy.
+    if linux_desktop::is_installed(&executable, &layout) {
+        restore_menu_entry(&layout, &executable);
         return;
     }
-    if linux_desktop::is_installed(&executable, &layout) {
-        // Keeps the menu entry pointing at this file, e.g. after it was deleted by hand.
-        if !layout.desktop_file().is_file()
-            && linux_desktop::write_desktop_entry(&layout, &executable).is_ok()
-        {
-            linux_desktop::refresh_desktop_caches(&layout);
-        }
+    if is_packaged() {
         return;
     }
     let dont_ask = cx
@@ -128,6 +124,13 @@ pub enum Installation {
     NotInstalled,
 }
 
+/// Installed by a package or started from an AppImage, which the app does not install itself.
+pub fn is_packaged() -> bool {
+    std::env::current_exe().is_ok_and(|executable| {
+        linux_desktop::is_packaged(&executable, std::env::var_os("APPIMAGE").as_deref())
+    })
+}
+
 pub fn installation() -> Installation {
     let (Ok(executable), Some(layout)) = (std::env::current_exe(), Layout::current()) else {
         return Installation::NotInstalled;
@@ -145,6 +148,18 @@ pub fn install_folder() -> String {
     Layout::current()
         .map(|layout| display_home(&layout.install_dir()))
         .unwrap_or_default()
+}
+
+/// Puts back a missing menu entry or icon, e.g. after the install script or a manual delete.
+fn restore_menu_entry(layout: &Layout, executable: &Path) {
+    let entry_written = !layout.desktop_file().is_file()
+        && linux_desktop::write_desktop_entry(layout, executable).is_ok();
+    let default_icon = app_base::appearance::AppIcon::RustyTeams.png();
+    let icon_written = !layout.largest_icon().is_file()
+        && linux_desktop::install_icon(layout, default_icon).is_ok();
+    if entry_written || icon_written {
+        linux_desktop::refresh_desktop_caches(layout);
+    }
 }
 
 /// Settings > General: installs (or replaces the installed copy with) this binary.
@@ -202,7 +217,7 @@ pub fn updatable_release() -> Option<&'static str> {
 /// of the single-instance socket.
 fn relaunch(installed: &Path, cx: &mut App) {
     let started = std::process::Command::new(installed)
-        .args(store::account::arguments())
+        .args(store::account::process().arguments())
         .env(crate::updater::RELAUNCH_ENV, std::process::id().to_string())
         .spawn();
     match started {

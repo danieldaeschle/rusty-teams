@@ -27,14 +27,18 @@ impl RingEntry {
 
     pub fn subtitle(&self) -> &'static str {
         match (self.ring.video, self.ring.is_group) {
-            (true, _) => "Incoming video call",
-            (false, true) => "Incoming group audio call",
-            (false, false) => "Incoming audio call",
+            (true, _) => crate::i18n::tr_static("calls.model.ring_video"),
+            (false, true) => crate::i18n::tr_static("calls.model.ring_group_audio"),
+            (false, false) => crate::i18n::tr_static("calls.model.ring_audio"),
         }
     }
 
     pub fn accept_label(&self) -> &'static str {
-        if self.ring.video { "Audio" } else { "Accept" }
+        crate::i18n::tr_static(if self.ring.video {
+            "notify.audio"
+        } else {
+            "notify.accept"
+        })
     }
 }
 

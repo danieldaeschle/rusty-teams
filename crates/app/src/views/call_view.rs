@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use calling::{DeviceEntry, MicSettings, Reaction, ShareKind, ShareSource, VideoKey};
+use calling::{DeviceEntry, MicSettings, MicStatus, Reaction, ShareKind, ShareSource, VideoKey};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -20,8 +21,8 @@ use super::call_control_fold::{
     leave_width,
 };
 use super::call_extras::{
-    CameraMenu, consent_overlay, consult_banner, hold_panel, recording_chip, return_button,
-    room_chip, whiteboard_stage,
+    CameraMenu, consent_overlay, consult_banner, held_meeting_banner, hold_panel, recording_chip,
+    return_button, room_chip, whiteboard_stage,
 };
 use super::call_health::{health_banner, health_indicator};
 use super::call_layouts::stage_region;
@@ -31,12 +32,13 @@ use super::call_organizer::{
     spotlight_chip, with_tile_menu,
 };
 use super::call_people::{lock_banner, lock_chip, options_dialog, people_button, people_panel};
-use super::call_stage::{POP_OUT_TOOLTIP, StageMode, popped_placeholder, render_stage};
+use super::call_stage::{StageMode, popped_placeholder, render_stage};
 use super::call_toolbar::{
-    GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, group_divider, split_chevron,
-    tool_face, tool_trigger,
+    GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, group_divider, on_tool_click,
+    split_chevron, tool_face, tool_trigger,
 };
 use super::call_view_menu::{menu_switch, switch_item, view_button};
+use super::title_bar::TITLE_BAR_HEIGHT;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::REACTION_SHOWN;
@@ -46,7 +48,7 @@ use crate::call::side_panel::{
 };
 use crate::call::{ActiveCall, CallKind, CallModel, Tile, TileState};
 use crate::emoticons::emoji_presentation;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_args, tr_with};
 use crate::rows::reaction_glyph as chat_reaction_glyph;
 use crate::theme;
 use app_ui_kit::layout::ISLAND_GAP;
@@ -65,20 +67,30 @@ pub(super) const DISABLED_OPACITY: f32 = 0.4;
 const TILE_RADIUS: f32 = 12.;
 const NAME_PLATE_BACKGROUND: f32 = 0.6;
 const COMPACT_PLATE_BELOW: f32 = 200.;
+/// The badge row (8 + 24 px) above a compact name plate (22 + 4 px), 4 px apart, rounded up for
+/// the plate's text. A shorter tile carries its badges inside the name plate.
+const BADGES_ABOVE_PLATE_MIN: f32 = 64.;
+const NAME_PLATE_NAME: &str = "call/name-plate/name";
+const NAME_PLATE_CAPTION: &str = "call/name-plate/caption";
+/// Gap between an avatar and the name below it.
+const AVATAR_NAME_GAP: f32 = 12.;
+/// One line of the 14 px name below an avatar, and of the 12 px caption with its 2 px gap, at
+/// GPUI's default line height of 1.618.
+const NAME_LINE: f32 = 23.;
+const CAPTION_LINE: f32 = 22.;
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
-pub const NO_MICROPHONE_HINT: &str = "No microphone found";
-const AUDIO_OFF_HINT: &str = "Audio is off for this meeting";
-pub const NO_CAMERA_HINT: &str = "No camera found";
-pub const NO_SHARE_HINT: &str = "Sharing starts once the call is connected";
-pub const NO_WINDOWS_HINT: &str = "No windows found";
 pub(super) const BANNER_HEIGHT: f32 = 40.;
-const SHARE_MENU_MAX_HEIGHT: f32 = 460.;
+/// A header menu keeps at least this much height for its rows in a very short window.
+const HEADER_MENU_FLOOR_HEIGHT: f32 = 200.;
+/// Space a header menu leaves free: the call header above it and a margin below.
+const HEADER_MENU_RESERVED_HEIGHT: f32 = HEADER_HEIGHT + 24.;
+/// Outside full screen the title bar and the island padding sit around the header too.
+const HEADER_MENU_WINDOW_CHROME: f32 = TITLE_BAR_HEIGHT + 2. * ISLAND_GAP;
 pub const SHARE_THUMBNAIL_TAG: &str = "call/share-menu/thumbnail";
 const SCREEN_THUMBNAIL: (f32, f32) = (128., 72.);
 const WINDOW_THUMBNAIL: (f32, f32) = (96., 54.);
 const THUMBNAIL_RADIUS: f32 = 6.;
 const THUMBNAIL_ICON: f32 = 22.;
-pub const LOBBY_TEXT: &str = "Waiting in the lobby...";
 pub const SIDE_PANEL_HANDLE_TAG: &str = "shell/islands/main/call-side-panel-handle";
 const HEADER_END_PADDING: f32 = 8.;
 const HEADER_START_PADDING: f32 = 20.;
@@ -93,11 +105,6 @@ const CHAT_HEADER_HEIGHT: f32 = 48.;
 const REACTION_RISE: f32 = 24.;
 const REACTION_FADE_FROM: f32 = 0.75;
 const REACTION_CELL: f32 = 40.;
-const SHARE_SOUND_LABEL: &str = "Include computer sound";
-const SHARE_MOTION_LABEL: &str = "Optimize for motion";
-const SHARE_STANDOUT_LABEL: &str = "Show me over my content";
-const SHARE_STANDOUT_NEEDS_CAMERA: &str = "Turn your camera on first";
-const PUSH_TO_TALK_HINT: &str = "Unmuted - release Ctrl+Space to mute";
 const PUSH_TO_TALK_TOP: f32 = 12.;
 
 /// The glyph drawn for a call reaction, with emoji presentation for the heart.
@@ -124,6 +131,7 @@ struct TileExtras {
 
 fn hand_badge(position: usize, own: bool) -> Div {
     h_flex()
+        .flex_none()
         .h(px(24.))
         .px(px(8.))
         .gap(px(4.))
@@ -134,10 +142,44 @@ fn hand_badge(position: usize, own: bool) -> Div {
         .text_size(px(12.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(if own {
-            "Hand raised".to_owned()
+            tr("calls.chrome.hand_raised")
         } else {
-            format!("Hand {position}")
+            tr_with(
+                "calls.chrome.hand_position",
+                &[("position", &position.to_string())],
+            )
         })
+}
+
+/// As in the People panel: the hand icon and the position, without the word.
+fn compact_hand_badge(position: usize, own: bool) -> Div {
+    let text = hsla(0., 0., 0.08, 1.);
+    h_flex()
+        .flex_none()
+        .h(px(16.))
+        .px(px(5.))
+        .gap(px(3.))
+        .items_center()
+        .rounded_full()
+        .bg(theme::amber())
+        .text_color(text)
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(icon(IconName::Hand, 11., text))
+        .when(!own, |badge| badge.child(position.to_string()))
+}
+
+/// Spotlight or pin inside a name plate: the chip's icon without its label.
+fn compact_focus_chip(glyph: IconName, background: Hsla, foreground: Hsla) -> Div {
+    div()
+        .flex_none()
+        .size(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(background)
+        .child(icon(glyph, 11., foreground))
 }
 
 fn reaction_chip(reaction: Reaction, serial: u64) -> AnyElement {
@@ -169,18 +211,46 @@ fn reaction_chip(reaction: Reaction, serial: u64) -> AnyElement {
         .into_any_element()
 }
 
-fn tile_overlays(extras: &TileExtras) -> Vec<AnyElement> {
-    let badges = (extras.hand.is_some() || extras.spotlight || extras.pinned).then(|| {
+fn badges_above_plate(size: TileSize) -> bool {
+    size.height >= BADGES_ABOVE_PLATE_MIN
+}
+
+/// Raised hand, spotlight and pin, in that order. `compact` sizes them for a name plate.
+fn badges(extras: &TileExtras, compact: bool) -> Option<Div> {
+    let dark = hsla(0., 0., 0.08, 1.);
+    (extras.hand.is_some() || extras.spotlight || extras.pinned).then(|| {
         h_flex()
-            .absolute()
-            .top(px(8.))
-            .left(px(8.))
-            .gap(px(6.))
-            .children(extras.hand.map(|position| hand_badge(position, extras.own)))
-            .when(extras.spotlight, |row| row.child(spotlight_chip()))
-            .when(extras.pinned, |row| row.child(pin_chip()))
-            .into_any_element()
-    });
+            .flex_none()
+            .gap(px(if compact { 4. } else { 6. }))
+            .items_center()
+            .children(extras.hand.map(|position| {
+                if compact {
+                    compact_hand_badge(position, extras.own)
+                } else {
+                    hand_badge(position, extras.own)
+                }
+            }))
+            .when(extras.spotlight, |row| {
+                row.child(if compact {
+                    compact_focus_chip(IconName::Star, theme::amber(), dark)
+                } else {
+                    spotlight_chip()
+                })
+            })
+            .when(extras.pinned, |row| {
+                row.child(if compact {
+                    compact_focus_chip(IconName::Frame, hsla(0., 0., 0., 0.6), theme::white())
+                } else {
+                    pin_chip()
+                })
+            })
+    })
+}
+
+fn tile_overlays(size: TileSize, extras: &TileExtras) -> Vec<AnyElement> {
+    let badges = badges(extras, false)
+        .filter(|_| badges_above_plate(size))
+        .map(|row| row.absolute().top(px(8.)).left(px(8.)).into_any_element());
     let reaction = extras
         .reaction
         .clone()
@@ -190,11 +260,11 @@ fn tile_overlays(extras: &TileExtras) -> Vec<AnyElement> {
 
 pub fn status_line(model: &CallModel, now: Instant) -> (String, Hsla) {
     if model.lobby {
-        (LOBBY_TEXT.to_owned(), theme::amber())
+        (tr("calls.chrome.lobby_waiting"), theme::amber())
     } else if model.is_connecting() {
         (model.connecting_text().to_owned(), theme::text_muted())
     } else if model.is_reconnecting() {
-        ("Reconnecting...".to_owned(), theme::amber())
+        (tr("calls.chrome.reconnecting"), theme::amber())
     } else if model.view.hide_timer {
         (String::new(), theme::text_muted())
     } else {
@@ -239,12 +309,15 @@ fn speaking_ring(avatar: AnyElement, speaking: bool) -> Div {
         .child(avatar)
 }
 
+pub(super) const MUTE_BADGE_INSET: f32 = 8.;
+pub(super) const MUTE_BADGE_SIZE: f32 = 24.;
+
 fn mute_badge() -> Div {
     div()
         .absolute()
-        .top(px(8.))
-        .right(px(8.))
-        .size(px(24.))
+        .top(px(MUTE_BADGE_INSET))
+        .right(px(MUTE_BADGE_INSET))
+        .size(px(MUTE_BADGE_SIZE))
         .flex()
         .items_center()
         .justify_center()
@@ -284,16 +357,35 @@ fn name_plate_metrics(size: TileSize) -> NamePlate {
     }
 }
 
-fn name_plate(size: TileSize, name: &str) -> Div {
+fn name_plate(
+    size: TileSize,
+    name: &str,
+    caption: Option<AnyElement>,
+    muted: bool,
+    extras: &TileExtras,
+) -> Div {
     let plate = name_plate_metrics(size);
-    div()
+    let short = !badges_above_plate(size);
+    let badges = badges(extras, true).filter(|_| short);
+    let width_share = if badges.is_some() || caption.is_some() {
+        1.
+    } else {
+        plate.max_width_share
+    };
+    let mut max_width = (size.width - 3. * plate.inset) * width_share;
+    // On a short tile the plate reaches the height of the mute badge in the top right corner.
+    if muted && short {
+        max_width =
+            max_width.min(size.width - plate.inset - MUTE_BADGE_INSET - MUTE_BADGE_SIZE - 4.);
+    }
+    h_flex()
         .absolute()
+        .overflow_hidden()
         .left(px(plate.inset))
         .bottom(px(plate.inset))
-        .max_w(px(((size.width - 3. * plate.inset)
-            * plate.max_width_share)
-            .max(0.)))
-        .truncate()
+        .max_w(px(max_width.max(0.)))
+        .gap(px(4.))
+        .items_center()
         .px(px(plate.padding_x))
         .py(px(plate.padding_y))
         .rounded(px(plate.radius))
@@ -301,7 +393,51 @@ fn name_plate(size: TileSize, name: &str) -> Div {
         .text_size(px(plate.text_size))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::white())
-        .child(name.to_owned())
+        .children(badges)
+        .child(
+            // The name never shrinks below its text while the row has room for it, so the caption
+            // gives up all of its width first. Past that the name is held to the row and truncates.
+            h_flex()
+                .min_w_0()
+                .gap(px(4.))
+                .items_center()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(relative(1.))
+                        .truncate()
+                        .debug_selector(|| NAME_PLATE_NAME.into())
+                        .child(name.to_owned()),
+                )
+                .children(caption.map(|caption| {
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .debug_selector(|| NAME_PLATE_CAPTION.into())
+                        .child(caption)
+                })),
+        )
+}
+
+/// Whether the avatar, its ring, the name and the caption fit stacked in the tile.
+fn name_fits_below_avatar(size: TileSize, caption: bool) -> bool {
+    let ring = 2. * (RING_GAP + RING_WIDTH);
+    let caption = if caption { CAPTION_LINE } else { 0. };
+    size.height >= size.avatar + ring + AVATAR_NAME_GAP + NAME_LINE + caption
+}
+
+/// Wider than any tile.
+const PICTURE_SHAPE: f32 = 100.;
+
+/// An image element takes the shape of its picture, also against a given size: a tall picture then
+/// runs out of the bottom of a wide tile, and only its top shows. Only a shape narrower than the
+/// tile makes it grow, so a wide one keeps it at the tile's size.
+pub(super) fn picture_filling(image: Arc<RenderImage>) -> Img {
+    img(ImageSource::Render(image))
+        .size_full()
+        .aspect_ratio(PICTURE_SHAPE)
 }
 
 fn video_tile(
@@ -319,7 +455,7 @@ fn video_tile(
         .flex_none()
         .overflow_hidden()
         .rounded(px(TILE_RADIUS))
-        .bg(theme::row_hover())
+        .when(extras.fitted, |tile| tile.bg(theme::row_hover()))
         .border_2()
         .border_color(if speaking {
             theme::green()
@@ -327,8 +463,8 @@ fn video_tile(
             transparent_black()
         })
         .child(
-            img(ImageSource::Render(image))
-                .size_full()
+            picture_filling(image)
+                .debug_selector(|| "call-tile-picture".into())
                 .object_fit(if extras.fitted {
                     ObjectFit::Contain
                 } else {
@@ -336,9 +472,9 @@ fn video_tile(
                 })
                 .rounded(px(TILE_RADIUS)),
         )
-        .child(name_plate(size, name))
+        .child(name_plate(size, name, None, muted, extras))
         .when(muted, |tile| tile.child(mute_badge()))
-        .children(tile_overlays(extras))
+        .children(tile_overlays(size, extras))
 }
 
 fn tile(
@@ -351,33 +487,38 @@ fn tile(
     extras: &TileExtras,
 ) -> Div {
     let badge = mute_badge();
+    let (below, plate) = if name_fits_below_avatar(size, caption.is_some()) {
+        let below = v_flex()
+            .items_center()
+            .gap(px(2.))
+            .max_w(px(size.width - 16.))
+            .child(
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name.to_owned()),
+            )
+            .children(caption);
+        (Some(below), None)
+    } else {
+        (None, Some(name_plate(size, name, caption, muted, extras)))
+    };
     v_flex()
         .relative()
         .w(px(size.width))
         .h(px(size.height))
         .items_center()
         .justify_center()
-        .gap(px(12.))
+        .gap(px(AVATAR_NAME_GAP))
         .rounded(px(12.))
         .bg(theme::row_hover())
         .child(speaking_ring(avatar, speaking))
-        .child(
-            v_flex()
-                .items_center()
-                .gap(px(2.))
-                .max_w(px(size.width - 16.))
-                .child(
-                    div()
-                        .max_w_full()
-                        .truncate()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(name.to_owned()),
-                )
-                .children(caption),
-        )
+        .children(below)
+        .children(plate)
         .when(muted, |tile| tile.child(badge))
-        .children(tile_overlays(extras))
+        .children(tile_overlays(size, extras))
 }
 
 fn control_shell(id: &'static str, background: Hsla) -> Stateful<Div> {
@@ -427,23 +568,37 @@ fn toolbar_mic(app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {
     } else {
         IconName::Mic
     };
-    mic_action(tool_face("call-mute", glyph, "Mic", false), app, model)
+    mic_action(
+        tool_face("call-mute", glyph, tr("calls.chrome.mic"), false),
+        app,
+        model,
+    )
 }
 
 fn mic_action(button: Stateful<Div>, app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {
     if !model.can_unmute() {
         let hint = if model.audio_off {
-            AUDIO_OFF_HINT
+            tr("calls.chrome.audio_off_meeting")
         } else {
-            NO_MICROPHONE_HINT
+            tr("calls.chrome.no_microphone")
         };
         return button
             .opacity(DISABLED_OPACITY)
             .cursor_default()
-            .tooltip(move |window, cx| Tooltip::new(hint).build(window, cx));
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx));
     }
+    let hint = model.unheard().map(|status| match status {
+        MicStatus::Failed => tr("calls.notice.mic_start_failed"),
+        MicStatus::FailedWhileSharing => tr("calls.notice.mic_unavailable_sharing"),
+        _ => tr("calls.notice.mic_starting"),
+    });
+    let button = button.when_some(hint, |button, hint| {
+        button
+            .opacity(DISABLED_OPACITY)
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+    });
     let app = app.clone();
-    button.on_click(move |_, _, cx| {
+    on_tool_click(button, tr("calls.chrome.mic").into(), move |_, _, cx| {
         cx.stop_propagation();
         app.update(cx, |state, cx| state.toggle_call_mute(cx));
     })
@@ -456,9 +611,9 @@ pub fn leave_button(
     compact: bool,
 ) -> Stateful<Div> {
     let label = if model.is_connecting() {
-        "Cancel"
+        tr("common.cancel")
     } else {
-        "Leave"
+        tr("common.leave")
     };
     let app = app.clone();
     h_flex()
@@ -519,7 +674,11 @@ fn toolbar_camera(app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {
     } else {
         IconName::VideoOff
     };
-    camera_action(tool_face("call-camera", glyph, "Camera", false), app, model)
+    camera_action(
+        tool_face("call-camera", glyph, tr("calls.chrome.camera"), false),
+        app,
+        model,
+    )
 }
 
 fn camera_action(
@@ -531,10 +690,10 @@ fn camera_action(
         return button
             .opacity(DISABLED_OPACITY)
             .cursor_default()
-            .tooltip(|window, cx| Tooltip::new(NO_CAMERA_HINT).build(window, cx));
+            .tooltip(|window, cx| Tooltip::new(tr("calls.chrome.no_camera")).build(window, cx));
     }
     let app = app.clone();
-    button.on_click(move |_, _, cx| {
+    on_tool_click(button, tr("calls.chrome.camera").into(), move |_, _, cx| {
         cx.stop_propagation();
         app.update(cx, |state, cx| state.toggle_call_camera(cx));
     })
@@ -568,7 +727,7 @@ fn standout_switch_item(app: &Entity<AppState>) -> PopupMenuItem {
                     .gap(px(16.))
                     .items_center()
                     .justify_between()
-                    .child(SHARE_STANDOUT_LABEL)
+                    .child(tr("calls.chrome.show_me_over_content"))
                     .child(menu_switch("call-share-standout", standout_on(state))),
             )
             .when(!camera_on, |row| {
@@ -576,11 +735,11 @@ fn standout_switch_item(app: &Entity<AppState>) -> PopupMenuItem {
                     div()
                         .text_size(px(11.))
                         .text_color(theme::text_muted())
-                        .child(SHARE_STANDOUT_NEEDS_CAMERA),
+                        .child(tr("calls.chrome.camera_on_first")),
                 )
             })
     })
-    .aria_label(SHARE_STANDOUT_LABEL)
+    .aria_label(tr("calls.chrome.show_me_over_content"))
     .toggled_when(move |cx| standout_on(toggled_app.read(cx)))
     .inactive_when(move |cx| !camera_on(inactive_app.read(cx)))
     .keep_open(true)
@@ -606,14 +765,14 @@ fn share_switch_items(app: &Entity<AppState>) -> [PopupMenuItem; 3] {
     [
         switch_item(
             "call-share-sound",
-            SHARE_SOUND_LABEL,
+            tr("calls.chrome.include_computer_sound"),
             app,
             |state| state.call_share_sound,
             |state, cx| state.set_call_share_sound(!state.call_share_sound, cx),
         ),
         switch_item(
             "call-share-motion",
-            SHARE_MOTION_LABEL,
+            tr("calls.chrome.optimize_motion"),
             app,
             |state| state.call_share_motion,
             |state, cx| state.set_call_share_motion(!state.call_share_motion, cx),
@@ -702,19 +861,37 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
                     .bg(hsla(0., 0., 0., NAME_PLATE_BACKGROUND))
                     .text_color(theme::white())
                     .text_size(px(13.))
-                    .child(PUSH_TO_TALK_HINT),
+                    .child(tr("calls.chrome.push_to_talk")),
             )
             .into_any_element()
     })
 }
 
-fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
+/// A menu of the call header (Share, microphone, camera) fills the call window below the
+/// header, so a long list of windows or devices shows as many rows as fit and scrolls only for
+/// the rest.
+pub(super) fn header_menu_max_height(window_height: f32, fullscreen: bool) -> f32 {
+    let chrome = if fullscreen {
+        0.
+    } else {
+        HEADER_MENU_WINDOW_CHROME
+    };
+    (window_height - chrome - HEADER_MENU_RESERVED_HEIGHT).max(HEADER_MENU_FLOOR_HEIGHT)
+}
+
+fn share_items(
+    popup: PopupMenu,
+    app: &Entity<AppState>,
+    model: &CallModel,
+    window_height: f32,
+    fullscreen: bool,
+) -> PopupMenu {
     let mut popup = popup.min_w(px(SHARE_MENU_WIDTH));
     for item in share_switch_items(app) {
         popup = popup.item(item);
     }
     popup = popup
-        .max_h(px(SHARE_MENU_MAX_HEIGHT))
+        .max_h(px(header_menu_max_height(window_height, fullscreen)))
         .scrollable(true)
         .separator();
     if model.uses_portal_picker() {
@@ -722,14 +899,16 @@ fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
         let window_app = app.clone();
         return popup
             .item(
-                PopupMenuItem::new("Share entire screen").on_click(move |_, _, cx| {
-                    screen_app.update(cx, |state, cx| {
-                        state.start_portal_share(ShareKind::Screen, cx)
-                    })
-                }),
+                PopupMenuItem::new(tr("calls.chrome.share_entire_screen")).on_click(
+                    move |_, _, cx| {
+                        screen_app.update(cx, |state, cx| {
+                            state.start_portal_share(ShareKind::Screen, cx)
+                        })
+                    },
+                ),
             )
             .item(
-                PopupMenuItem::new("Share a window").on_click(move |_, _, cx| {
+                PopupMenuItem::new(tr("calls.chrome.share_window")).on_click(move |_, _, cx| {
                     window_app.update(cx, |state, cx| {
                         state.start_portal_share(ShareKind::Window, cx)
                     })
@@ -740,9 +919,12 @@ fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
     let single_screen = screens.len() == 1;
     for (index, source) in screens.into_iter().enumerate() {
         let label = if single_screen {
-            "Share entire screen".to_owned()
+            tr("calls.chrome.share_entire_screen")
         } else {
-            format!("Share screen {}", index + 1)
+            tr_args(
+                "calls.chrome.share_screen_n",
+                &HashMap::from([("n".to_owned(), (index + 1).to_string())]),
+            )
         };
         let item = share_source_item(label, app, source, IconName::Monitor, SCREEN_THUMBNAIL);
         let source = source.clone();
@@ -751,12 +933,12 @@ fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
             app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
         }));
     }
-    popup = popup
-        .separator()
-        .item(PopupMenuItem::label("Share a window..."));
+    popup = popup.separator().item(PopupMenuItem::label(tr(
+        "calls.chrome.share_window_ellipsis",
+    )));
     let windows = model.windows();
     if windows.is_empty() {
-        return popup.item(PopupMenuItem::new(NO_WINDOWS_HINT).disabled(true));
+        return popup.item(PopupMenuItem::new(tr("calls.chrome.no_windows")).disabled(true));
     }
     for source in windows {
         let label = source.label();
@@ -820,31 +1002,52 @@ fn share_source_item(
     })
 }
 
-fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> AnyElement {
+fn share_button(
+    app: &Entity<AppState>,
+    model: &CallModel,
+    menu_open: bool,
+    fullscreen: bool,
+) -> AnyElement {
     if model.local_share_source.is_some() {
         let app = app.clone();
-        return tool_face("call-share-stop", IconName::ScreenShareOff, "Stop", true)
-            .tooltip(|window, cx| Tooltip::new("Stop sharing").build(window, cx))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                app.update(cx, |state, cx| state.stop_call_share(cx));
-            })
-            .into_any_element();
+        return tool_face(
+            "call-share-stop",
+            IconName::ScreenShareOff,
+            tr("common.stop"),
+            true,
+        )
+        .tooltip(|window, cx| Tooltip::new(tr("calls.chrome.stop_sharing")).build(window, cx))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            app.update(cx, |state, cx| state.stop_call_share(cx));
+        })
+        .into_any_element();
     }
-    let face = tool_face("call-share-face", IconName::ScreenShare, "Share", false);
+    let face = tool_face(
+        "call-share-face",
+        IconName::ScreenShare,
+        tr("calls.chrome.share"),
+        false,
+    );
     if !model.can_share() {
+        let tooltip_key = if model.is_live() {
+            "calls.chrome.no_share_sources"
+        } else {
+            "calls.chrome.sharing_when_connected"
+        };
         return face
             .opacity(DISABLED_OPACITY)
             .cursor_default()
-            .tooltip(|window, cx| Tooltip::new(NO_SHARE_HINT).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(tr(tooltip_key)).build(window, cx))
             .into_any_element();
     }
     let app = app.clone();
     let open_app = app.clone();
     let model = model.clone();
     tool_trigger("call-share", face)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            share_items(popup, &app, &model)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, _| {
+            let window_height = f32::from(window.viewport_size().height);
+            share_items(popup, &app, &model, window_height, fullscreen)
         })
         .open(menu_open)
         .on_open_change(move |open, _, cx| {
@@ -872,7 +1075,10 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
             .text_size(px(13.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(icon(IconName::ScreenShare, 16., theme::on_accent()))
-            .child(format!("You are sharing: {label}"))
+            .child(tr_args(
+                "calls.chrome.sharing_label",
+                &HashMap::from([("label".to_owned(), label.to_string())]),
+            ))
             .child(
                 div()
                     .id("call-sharing-sound")
@@ -885,9 +1091,9 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
                     .cursor_pointer()
                     .hover(|button| button.opacity(0.9))
                     .child(if sound {
-                        "Computer sound on"
+                        tr("calls.chrome.computer_sound_on")
                     } else {
-                        "Computer sound off"
+                        tr("calls.chrome.computer_sound_off")
                     })
                     .on_click(move |_, _, cx| {
                         sound_app.update(cx, |state, cx| state.set_call_share_sound(!sound, cx))
@@ -905,7 +1111,7 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
                     .text_color(theme::accent())
                     .cursor_pointer()
                     .hover(|button| button.opacity(0.9))
-                    .child("Stop sharing")
+                    .child(tr("calls.chrome.stop_sharing"))
                     .on_click(move |_, _, cx| {
                         app.update(cx, |state, cx| state.stop_call_share(cx))
                     }),
@@ -916,20 +1122,27 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
 
 fn chat_button(app: &Entity<AppState>, open: bool, unread: u32) -> Stateful<Div> {
     let app = app.clone();
-    tool_face("call-chat", IconName::MessageCircle, "Chat", open)
-        .relative()
-        .tooltip(move |window, cx| {
-            Tooltip::new(if open {
-                "Close the chat"
-            } else {
-                "Open the chat"
-            })
-            .build(window, cx)
+    let button = tool_face(
+        "call-chat",
+        IconName::MessageCircle,
+        tr("common.chat"),
+        open,
+    )
+    .relative()
+    .tooltip(move |window, cx| {
+        Tooltip::new(if open {
+            tr("calls.chrome.close_chat")
+        } else {
+            tr("calls.chrome.open_chat")
         })
-        .when(unread > 0, |button| {
-            button.child(corner_badge(Corner::TopRight, 4.).child(count_badge(unread, false)))
-        })
-        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.toggle_call_chat(cx)))
+        .build(window, cx)
+    })
+    .when(unread > 0, |button| {
+        button.child(corner_badge(Corner::TopRight, 4.).child(count_badge(unread, false)))
+    });
+    on_tool_click(button, tr("common.chat").into(), move |_, _, cx| {
+        app.update(cx, |state, cx| state.toggle_call_chat(cx))
+    })
 }
 
 fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
@@ -937,7 +1150,7 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
     let face = tool_face(
         "call-reactions-face",
         IconName::FaceSlightlySmiling,
-        "React",
+        tr("calls.chrome.reactions"),
         raised,
     );
     if !model.can_react() {
@@ -1001,9 +1214,9 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
                         },
                     ))
                     .child(div().text_size(px(13.)).child(if raised {
-                        "Lower hand"
+                        tr("calls.chrome.lower_hand")
                     } else {
-                        "Raise hand"
+                        tr("calls.chrome.raise_hand")
                     }))
                     .on_click(move |_, window, cx| {
                         hand_app.update(cx, |state, cx| state.toggle_call_hand(cx));
@@ -1021,7 +1234,7 @@ fn pop_out_tool(app: &Entity<AppState>) -> Stateful<Div> {
     tool_face(
         "call-pop-out",
         IconName::ExternalLink,
-        POP_OUT_TOOLTIP,
+        tr("calls.stage.pop_out"),
         false,
     )
     .on_click(move |_, _, cx| app.update(cx, |state, cx| state.pop_out_stage(cx)))
@@ -1081,16 +1294,18 @@ fn leave_menu(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
             let popup = popup.min_w(px(MENU_WIDTH));
             let popup = if can_lower_all {
                 popup.item(
-                    PopupMenuItem::new("Lower all hands").on_click(move |_, _, cx| {
-                        lower_app.update(cx, |state, cx| state.lower_all_call_hands(cx))
-                    }),
+                    PopupMenuItem::new(tr("calls.chrome.lower_all_hands")).on_click(
+                        move |_, _, cx| {
+                            lower_app.update(cx, |state, cx| state.lower_all_call_hands(cx))
+                        },
+                    ),
                 )
             } else {
                 popup
             };
             if can_end {
                 popup.item(
-                    PopupMenuItem::new("End meeting for everyone")
+                    PopupMenuItem::new(tr("calls.chrome.end_meeting_for_all"))
                         .icon(IconName::PhoneOff)
                         .on_click(move |_, _, cx| {
                             end_app.update(cx, |state, cx| state.end_meeting_for_all(cx))
@@ -1124,9 +1339,10 @@ fn devices_menu(
     app: &Entity<AppState>,
     model: &CallModel,
     meter: Entity<MicLevelMeter>,
+    max_height: f32,
 ) -> PopupMenu {
     if model.audio_off {
-        return popup.item(PopupMenuItem::new(AUDIO_OFF_HINT).disabled(true));
+        return popup.item(PopupMenuItem::new(tr("calls.chrome.audio_off_meeting")).disabled(true));
     }
     let input_app = app.clone();
     let output_app = app.clone();
@@ -1146,9 +1362,11 @@ fn devices_menu(
     );
     let mut popup = popup
         .min_w(px(MENU_WIDTH))
-        .item(PopupMenuItem::label("Microphone"));
+        .max_h(px(max_height))
+        .scrollable(true)
+        .item(PopupMenuItem::label(tr("calls.chrome.microphone")));
     if model.listen_only {
-        popup = popup.item(PopupMenuItem::new(NO_MICROPHONE_HINT).disabled(true));
+        popup = popup.item(PopupMenuItem::new(tr("calls.chrome.no_microphone")).disabled(true));
     } else {
         for item in inputs {
             popup = popup.item(item);
@@ -1162,21 +1380,27 @@ fn devices_menu(
     popup = popup
         .item(music_mode_item(app))
         .separator()
-        .item(PopupMenuItem::label("Speaker"));
+        .item(PopupMenuItem::label(tr("calls.chrome.speaker")));
     for item in outputs {
         popup = popup.item(item);
     }
     popup
 }
 
-fn mic_menu_button(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
+fn mic_menu_button(
+    app: &Entity<AppState>,
+    model: &CallModel,
+    fullscreen: bool,
+) -> impl IntoElement {
     let app = app.clone();
     let model = model.clone();
     split_chevron("call-mic-menu", "call-mic-menu-face").dropdown_menu_with_anchor(
         Anchor::TopRight,
-        move |popup, _, cx| {
+        move |popup, window, cx| {
             let meter = cx.new(|cx| MicLevelMeter::new(app.clone(), cx));
-            devices_menu(popup, &app, &model, meter)
+            let max_height =
+                header_menu_max_height(f32::from(window.viewport_size().height), fullscreen);
+            devices_menu(popup, &app, &model, meter, max_height)
         },
     )
 }
@@ -1190,7 +1414,15 @@ pub(super) fn person_tile(
     now: Instant,
 ) -> AnyElement {
     let element = plain_person_tile(state, model, remote, size, now);
-    with_tile_menu(app, model, &remote.mri, &remote.name, false, element)
+    with_tile_menu(
+        app,
+        model,
+        &remote.mri,
+        &remote.name,
+        false,
+        remote.muted,
+        element,
+    )
 }
 
 pub(super) fn plain_person_tile(
@@ -1224,7 +1456,7 @@ fn person_tile_body(
     let video = state
         .call
         .as_ref()
-        .filter(|_| remote.has_video || model.is_one_to_one())
+        .filter(|_| !remote.on_hold && (remote.has_video || model.is_one_to_one()))
         .and_then(|call| {
             call.pictures
                 .live(&VideoKey::Person(remote.mri.clone()), now)
@@ -1282,7 +1514,15 @@ pub(super) fn own_tile(
     if own_mri.is_empty() {
         return element;
     }
-    with_tile_menu(app, model, &own_mri, "You", true, element)
+    with_tile_menu(
+        app,
+        model,
+        &own_mri,
+        &tr("common.you"),
+        true,
+        model.muted,
+        element,
+    )
 }
 
 pub(super) fn plain_own_tile(
@@ -1321,23 +1561,24 @@ fn own_tile_body(
         return video_tile(
             size,
             image,
-            "You",
+            &tr("common.you"),
             model.local_speaking,
             model.muted,
             extras,
         )
         .into_any_element();
     }
+    let you = tr("common.you");
     let avatar = person_avatar(
         &state.directory,
         me.map(|person| person.user_id.as_str()),
-        me.map_or("You", |person| person.display_name.as_str()),
+        me.map_or(you.as_str(), |person| person.display_name.as_str()),
         size.avatar,
     );
     tile(
         size,
         avatar,
-        "You",
+        &you,
         model.local_speaking,
         model.muted,
         None,
@@ -1393,7 +1634,7 @@ fn folded_controls(
     if model.kind != CallKind::Test {
         present.push(Foldable::People);
     }
-    if call.chat_thread().is_some() {
+    if state.call_chat_target().is_some() {
         present.push(Foldable::Chat);
     }
     let leave_menu = has_leave_menu(model);
@@ -1489,21 +1730,21 @@ pub fn render_call_view(
     let share_stage = share_stage_element(app, state, call);
     let region = stage_region(app, state, call, now, hold, share_stage);
 
+    let shows_reactions = model.has_reaction_controls() && !folded.folds(Foldable::Reactions);
+    let shows_chat = state.call_chat_target().is_some() && !folded.folds(Foldable::Chat);
+    let shows_people = model.kind != CallKind::Test && !folded.folds(Foldable::People);
     let panels_and_reactions = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
-        .when(
-            model.has_reaction_controls() && !folded.folds(Foldable::Reactions),
-            |row| row.child(reactions_button(app, model)),
-        )
-        .when(
-            call.chat_thread().is_some() && !folded.folds(Foldable::Chat),
-            |row| row.child(chat_button(app, call.chat_open, state.call_chat_unread())),
-        )
-        .when(
-            model.kind != CallKind::Test && !folded.folds(Foldable::People),
-            |row| row.child(people_button(app, call.people_open, model.raised_hands())),
-        );
+        .when(shows_reactions, |row| {
+            row.child(reactions_button(app, model))
+        })
+        .when(shows_chat, |row| {
+            row.child(chat_button(app, call.chat_open, state.call_chat_unread()))
+        })
+        .when(shows_people, |row| {
+            row.child(people_button(app, model, call.people_open))
+        });
     let stage_and_more = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
@@ -1520,15 +1761,20 @@ pub fn render_call_view(
                 .debug_selector(|| "shell/islands/main/call-header/controls/mic".into())
                 .items_center()
                 .child(toolbar_mic(app, model))
-                .child(mic_menu_button(app, model)),
+                .child(mic_menu_button(app, model, fullscreen)),
         )
         .child(
             h_flex()
                 .items_center()
                 .child(toolbar_camera(app, model))
-                .children(camera_menu_button(app, model, CameraMenu::of(state))),
+                .children(camera_menu_button(
+                    app,
+                    model,
+                    CameraMenu::of(state),
+                    fullscreen,
+                )),
         )
-        .child(share_button(app, model, call.share_menu_open));
+        .child(share_button(app, model, call.share_menu_open, fullscreen));
     let controls = h_flex()
         .debug_selector(|| "shell/islands/main/call-header/controls".into())
         .flex_none()
@@ -1536,8 +1782,9 @@ pub fn render_call_view(
         .items_center()
         .child(devices)
         .child(group_divider())
-        .child(panels_and_reactions)
-        .child(group_divider())
+        .when(shows_reactions || shows_chat || shows_people, |row| {
+            row.child(panels_and_reactions).child(group_divider())
+        })
         .child(stage_and_more);
     let header = header.child(title_group).child(controls).child(end_group);
 
@@ -1551,7 +1798,27 @@ pub fn render_call_view(
         .children(lobby_banner(app, model, call.lobby_list_open))
         .children(lock_banner(app, model))
         .children(health_banner(app, model))
+        .when(
+            model.camera_on && state.call_backgrounds.selection_missing(),
+            |banners| {
+                banners.child(
+                    h_flex()
+                        .id("call-background-banner")
+                        .w_full()
+                        .h(px(BANNER_HEIGHT))
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .bg(theme::surface_raised())
+                        .text_color(theme::text())
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE)),
+                )
+            },
+        )
         .children(sharing_banner(app, model, state.call_share_sound))
+        .children(held_meeting_banner(app, state))
         .children(consult_banner(app, state));
     let (stage_banners, chrome_banners) = if fullscreen {
         (None, Some(banners))
@@ -1769,8 +2036,8 @@ fn chat_panel(app: &Entity<AppState>, chat: impl IntoElement) -> AnyElement {
     let app = app.clone();
     side_panel(
         "call-chat-panel",
-        "Chat",
-        "Close the chat",
+        tr("common.chat"),
+        tr("calls.chrome.close_chat"),
         move |cx| app.update(cx, |state, cx| state.toggle_call_chat(cx)),
         chat,
     )
@@ -1780,11 +2047,12 @@ fn chat_panel(app: &Entity<AppState>, chat: impl IntoElement) -> AnyElement {
 
 pub fn side_panel(
     panel_id: &'static str,
-    title: &'static str,
-    close_tooltip: &'static str,
+    title: impl Into<SharedString>,
+    close_tooltip: impl Into<SharedString>,
     on_close: impl Fn(&mut App) + 'static,
     body: impl IntoElement,
 ) -> Stateful<Div> {
+    let close_tooltip: SharedString = close_tooltip.into();
     v_flex()
         .id(panel_id)
         .size_full()
@@ -1806,7 +2074,7 @@ pub fn side_panel(
                     div()
                         .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
+                        .child(title.into()),
                 )
                 .child(
                     div()
@@ -1818,7 +2086,9 @@ pub fn side_panel(
                         .rounded(px(7.))
                         .cursor_pointer()
                         .hover(|button| button.bg(theme::row_hover()))
-                        .tooltip(move |window, cx| Tooltip::new(close_tooltip).build(window, cx))
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(close_tooltip.clone()).build(window, cx)
+                        })
                         .child(icon(IconName::Close, 14., theme::text_muted()))
                         .on_click(move |_, _, cx| on_close(cx)),
                 ),
@@ -1835,9 +2105,63 @@ mod tests {
     use store::Store;
 
     use super::{
-        TileSize, mic_processing_items, music_mode_item, name_plate_metrics, share_switch_items,
+        BADGES_ABOVE_PLATE_MIN, HEADER_MENU_RESERVED_HEIGHT, HEADER_MENU_WINDOW_CHROME, TileSize,
+        badges_above_plate, header_menu_max_height, mic_processing_items, music_mode_item,
+        name_fits_below_avatar, name_plate_metrics, share_switch_items,
     };
     use crate::app_state::{AppState, Mode};
+    use crate::views::call_window::{CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE};
+    use crate::views::title_bar::TITLE_BAR_HEIGHT;
+
+    /// The old fixed 460 px showed about four windows. The menu now grows with the call window
+    /// and, from the smallest call window up, ends above the window's bottom edge.
+    #[test]
+    fn the_share_menu_fills_the_call_window_and_stays_inside_it() {
+        let menu_top = TITLE_BAR_HEIGHT + super::HEADER_HEIGHT;
+        for height in [CALL_WINDOW_MIN_SIZE.1, CALL_WINDOW_SIZE.1, 1400.] {
+            let menu = header_menu_max_height(height, false);
+            assert!(menu_top + menu < height, "{height}: {menu}");
+            assert_eq!(
+                menu,
+                height - HEADER_MENU_WINDOW_CHROME - HEADER_MENU_RESERVED_HEIGHT
+            );
+        }
+        assert!(header_menu_max_height(CALL_WINDOW_SIZE.1, false) > 460.);
+    }
+
+    /// Full screen has no title bar, so the menu takes that height for more windows too.
+    #[test]
+    fn the_share_menu_takes_the_title_bar_height_in_full_screen() {
+        let height = 1080.;
+        let menu = header_menu_max_height(height, true);
+        assert!(super::HEADER_HEIGHT + menu < height, "{menu}");
+        assert_eq!(menu, height - HEADER_MENU_RESERVED_HEIGHT);
+        assert!(menu > header_menu_max_height(height, false));
+    }
+
+    /// The element took the picture's shape before, so a tall one ran out of the tile.
+    #[gpui_kit::test]
+    fn a_picture_of_any_shape_stays_inside_its_tile(cx: &mut TestAppContext) {
+        use gpui_kit::{IntoElement as _, point, px, size};
+        let window = cx.add_empty_window();
+        for (width, height) in [(36, 64), (64, 36), (48, 48)] {
+            for tile in [480., 160.] {
+                let picture = image::RgbaImage::new(width, height);
+                let image = Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(picture)]));
+                let tile = TileSize::sixteen_by_nine(tile);
+                window.draw(point(px(0.), px(0.)), size(px(800.), px(600.)), |_, _| {
+                    super::video_tile(tile, image, "", false, false, &Default::default())
+                        .into_any_element()
+                });
+                let bounds = window.debug_bounds("call-tile-picture").unwrap();
+                assert_eq!(
+                    bounds.size,
+                    size(px(tile.width - 4.), px(tile.height - 4.)),
+                    "{width}x{height}"
+                );
+            }
+        }
+    }
 
     /// The share menu's switches toggle in place: the menu stays open so the
     /// user can set several options before picking what to share.
@@ -1896,6 +2220,40 @@ mod tests {
     }
 
     #[test]
+    fn a_short_tile_moves_its_badges_into_the_name_plate() {
+        let gallery = |height: f32| TileSize {
+            width: height * 16. / 9.,
+            height,
+            avatar: 32.,
+        };
+        assert!(!badges_above_plate(gallery(44.)));
+        assert!(badges_above_plate(gallery(BADGES_ABOVE_PLATE_MIN)));
+        assert!(badges_above_plate(gallery(121.5)));
+    }
+
+    #[test]
+    fn a_short_avatar_tile_shows_the_name_in_a_plate() {
+        let short = TileSize {
+            width: 80.,
+            height: 45.,
+            avatar: 32.,
+        };
+        assert!(!name_fits_below_avatar(short, false));
+        let tall = TileSize::sixteen_by_nine(640.);
+        assert!(name_fits_below_avatar(tall, true));
+        let between = TileSize::sixteen_by_nine(160.);
+        assert!(name_fits_below_avatar(between, false));
+        assert!(!name_fits_below_avatar(between, true));
+        // A share gallery tile, whose name fitted below the avatar before.
+        let share_gallery = TileSize {
+            width: 186.,
+            height: 104.6,
+            avatar: 43.9,
+        };
+        assert!(name_fits_below_avatar(share_gallery, false));
+    }
+
+    #[test]
     fn small_strip_tiles_get_a_compact_name_plate() {
         let strip = name_plate_metrics(TileSize {
             width: 216.,
@@ -1913,5 +2271,117 @@ mod tests {
             avatar: 96.,
         });
         assert_eq!((stage.text_size, stage.inset), (12., 8.));
+    }
+
+    const PLATE_TILE: TileSize = TileSize {
+        width: 400.,
+        height: 225.,
+        avatar: 96.,
+    };
+
+    struct PlateHost {
+        name: String,
+        caption: bool,
+    }
+
+    impl gpui_kit::Render for PlateHost {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _};
+            let caption = self.caption.then(|| {
+                gpui_kit::div()
+                    .text_size(gpui_kit::px(12.))
+                    .child("Ringing")
+                    .into_any_element()
+            });
+            gpui_kit::div()
+                .relative()
+                .w(gpui_kit::px(PLATE_TILE.width))
+                .h(gpui_kit::px(PLATE_TILE.height))
+                .child(super::name_plate(
+                    PLATE_TILE,
+                    &self.name,
+                    caption,
+                    false,
+                    &super::TileExtras::default(),
+                ))
+        }
+    }
+
+    /// Widths of the name and the caption, and the height of the caption.
+    fn plate_widths(
+        cx: &mut TestAppContext,
+        name: &str,
+        caption: bool,
+    ) -> (f32, Option<(f32, f32)>, f32) {
+        let name = name.to_owned();
+        let (_, cx) = cx.add_window_view(|_, _| PlateHost { name, caption });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let name = cx
+            .debug_bounds(super::NAME_PLATE_NAME)
+            .expect("name rendered");
+        let caption = cx
+            .debug_bounds(super::NAME_PLATE_CAPTION)
+            .map(|bounds| (f32::from(bounds.size.width), f32::from(bounds.size.height)));
+        (
+            f32::from(name.size.width),
+            caption,
+            f32::from(name.origin.x + name.size.width),
+        )
+    }
+
+    /// The name keeps its whole width while it fits; the caption only gets what is left and stays on
+    /// one line.
+    #[gpui_kit::test]
+    fn the_caption_never_takes_width_from_the_name(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let plate = super::name_plate_metrics(PLATE_TILE);
+        let span = PLATE_TILE.width - 3. * plate.inset;
+        // A plate with a caption may take the whole span, one with the name alone a share of it.
+        let room = span - 2. * plate.padding_x;
+        let room_alone = span * plate.max_width_share - 2. * plate.padding_x;
+        let full = "Maximilian Alexander Featherstonehaugh-Whittington the Third";
+        let (caption_width, caption_height) =
+            plate_widths(cx, "Ann", true).1.expect("caption rendered");
+        assert!(
+            caption_width > 20.,
+            "caption beside a short name: {caption_width} px"
+        );
+        let mut squeezed = 0;
+        for end in (3..=full.len()).step_by(2) {
+            let name = &full[..end];
+            let (alone, _, _) = plate_widths(cx, name, false);
+            let (beside, caption, right) = plate_widths(cx, name, true);
+            let content_right = plate.inset + plate.padding_x + room;
+            assert!(
+                right <= content_right + 0.01,
+                "{name:?}: the name ends at {right} px, past the plate's content at {content_right} px"
+            );
+            let (caption, height) = caption.expect("caption rendered");
+            assert!(
+                height <= caption_height + 0.01,
+                "{name:?}: a {caption} px caption wraps to {height} px, one line is {caption_height} px"
+            );
+            if alone < room_alone - 0.5 {
+                assert!(
+                    beside == alone,
+                    "{name:?}: name {alone} px alone, {beside} px beside a {caption} px caption"
+                );
+                if alone + caption_width + 4. > room + 0.01 {
+                    squeezed += 1;
+                }
+            }
+        }
+        assert!(
+            squeezed > 0,
+            "no name length squeezed the caption: room {room}, alone {room_alone}, caption {caption_width}"
+        );
     }
 }

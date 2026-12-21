@@ -13,6 +13,7 @@ use teams_core::{FileKind, FileReference, UploadedFile};
 use super::attachments::{file_badge, kind_description};
 use super::widgets::icon;
 use crate::format;
+use crate::i18n::{tr, tr_with};
 use crate::inline_image::{InlineFormat, image_dimensions, sniff_inline_format};
 pub use crate::outgoing::{InlineImage, OutgoingFile, OutgoingImage};
 use crate::remote_image::{RemoteImage, image_source};
@@ -34,9 +35,6 @@ const CANVAS_JPEG_QUALITY: u8 = 92;
 pub const CHANNEL_INLINE_IMAGE_MAX_BYTES: u64 = 1024 * 1024;
 pub const CHANNEL_INLINE_TOTAL_MAX_BYTES: u64 = 5 * 512 * 1024;
 pub const MAX_FILE_BYTES: u64 = 250 * 1024 * 1024;
-pub const FILES_LATER_NOTICE: &str = "Files can be added once the chat exists.";
-pub const NOT_SHARED_NOTICE: &str =
-    "Your organization does not allow sharing with this chat. People may need to request access.";
 const PASTED_IMAGE_STEM: &str = "pasted-image";
 const PREVIEW_HEIGHT: f32 = 120.;
 const PREVIEW_GAP: f32 = 4.;
@@ -60,6 +58,8 @@ pub enum Destination {
     NewChat,
     /// Each image uploads to AMS on its own.
     Chat,
+    /// A chat with people from another organization: images only, like Teams.
+    ExternalChat,
     Channel,
 }
 
@@ -74,7 +74,7 @@ impl Destination {
 
     fn fits_inline(self, size: u64, inline_used: u64) -> bool {
         match self {
-            Self::NewChat | Self::Chat => size <= CHAT_INLINE_IMAGE_MAX_BYTES,
+            Self::NewChat | Self::Chat | Self::ExternalChat => size <= CHAT_INLINE_IMAGE_MAX_BYTES,
             Self::Channel => {
                 size <= CHANNEL_INLINE_IMAGE_MAX_BYTES
                     && inline_used + size <= CHANNEL_INLINE_TOTAL_MAX_BYTES
@@ -113,12 +113,15 @@ pub fn inline_image(name: String, bytes: Vec<u8>) -> Option<InlineImage> {
 }
 
 pub fn limit_notice(dropped: usize) -> String {
-    let files = if dropped == 1 {
-        "1 file was".to_owned()
+    let max = MAX_ATTACHMENTS.to_string();
+    if dropped == 1 {
+        tr_with("attachments.limit_one", &[("max", &max)])
     } else {
-        format!("{dropped} files were")
-    };
-    format!("Up to {MAX_ATTACHMENTS} attachments per message. {files} not added.")
+        tr_with(
+            "attachments.limit_many",
+            &[("max", &max), ("dropped", &dropped.to_string())],
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -417,7 +420,12 @@ impl AttachmentTray {
             }
             Classification::File { .. } if destination == Destination::NewChat => {
                 self.items.remove(position);
-                self.notice = Some(FILES_LATER_NOTICE.to_owned());
+                self.notice = Some(tr("calls.notice.files_later"));
+                None
+            }
+            Classification::File { .. } if destination == Destination::ExternalChat => {
+                self.items.remove(position);
+                self.notice = Some(tr("attachments.files_external"));
                 None
             }
             Classification::File { sent_as_file } => {
@@ -489,7 +497,7 @@ impl AttachmentTray {
                 UploadResult::Failed => UploadState::Failed,
             };
             if not_shared {
-                self.notice = Some(NOT_SHARED_NOTICE.to_owned());
+                self.notice = Some(tr("attachments.not_shared"));
             }
         }
         None
@@ -552,6 +560,24 @@ impl AttachmentTray {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Takes the file chips out, keeping images; returns their ids and what already uploaded.
+    pub fn take_files(&mut self) -> (Vec<u64>, Vec<UploadedFile>) {
+        let (files, kept): (Vec<_>, Vec<_>) = self
+            .items
+            .drain(..)
+            .partition(|item| matches!(item.kind, ItemKind::File { .. }));
+        self.items = kept;
+        let ids = files.iter().map(|item| item.id).collect();
+        let uploaded = files
+            .into_iter()
+            .filter_map(|item| match item.kind {
+                ItemKind::File { upload, .. } => upload.uploaded(),
+                _ => None,
+            })
+            .collect();
+        (ids, uploaded)
     }
 
     fn inline_bytes(&self) -> u64 {
@@ -672,20 +698,23 @@ pub fn names_of(paths: &[PathBuf]) -> Vec<String> {
 
 pub fn read_attachment(path: &Path) -> Result<LoadedFile, String> {
     let name = display_name(path);
-    let unreadable = || format!("Could not read {name}.");
+    let unreadable = || tr_with("attachments.read_failed", &[("name", &name)]);
     let metadata = std::fs::metadata(path).map_err(|_| unreadable())?;
     if !metadata.is_file() {
         return Err(unreadable());
     }
     if metadata.len() > MAX_FILE_BYTES {
-        return Err(format!(
-            "{name} is larger than {} MB.",
-            MAX_FILE_BYTES / (1024 * 1024)
+        return Err(tr_with(
+            "attachments.too_large",
+            &[
+                ("name", &name),
+                ("size", &(MAX_FILE_BYTES / (1024 * 1024)).to_string()),
+            ],
         ));
     }
     let bytes = std::fs::read(path).map_err(|_| unreadable())?;
     if bytes.is_empty() {
-        return Err(format!("{name} is empty."));
+        return Err(tr_with("attachments.empty_file", &[("name", &name)]));
     }
     Ok(LoadedFile::new(bytes))
 }
@@ -697,7 +726,7 @@ pub fn pasted_image_name() -> String {
 /// Formats the app cannot send inline (bitmaps from the Windows clipboard) become PNG.
 /// A channel keeps the picture as pasted: over the Graph limits it goes as the original file.
 pub fn prepare_pasted_image(pasted: Image, destination: Destination) -> Result<LoadedFile, String> {
-    let unreadable = || format!("Could not read {}.", pasted_image_name());
+    let unreadable = || tr_with("attachments.read_failed", &[("name", &pasted_image_name())]);
     let bytes = match pasted.format {
         ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::Webp => pasted.bytes,
         ImageFormat::Bmp => {
@@ -714,7 +743,9 @@ pub fn prepare_pasted_image(pasted: Image, destination: Destination) -> Result<L
     };
     let bytes = match destination {
         Destination::Channel => bytes,
-        Destination::NewChat | Destination::Chat => shrink_like_teams(bytes),
+        Destination::NewChat | Destination::Chat | Destination::ExternalChat => {
+            shrink_like_teams(bytes)
+        }
     };
     let extension = match sniff_inline_format(&bytes) {
         Some(InlineFormat::Jpeg) => "jpg",
@@ -855,12 +886,18 @@ pub fn prepare_fetched_image(
         Ok(image::ImageFormat::Gif) => ImageFormat::Gif,
         Ok(image::ImageFormat::WebP) => ImageFormat::Webp,
         Ok(image::ImageFormat::Bmp) => ImageFormat::Bmp,
-        _ => return Err(format!("Could not read {}.", pasted_image_name())),
+        _ => {
+            return Err(tr_with(
+                "attachments.read_failed",
+                &[("name", &pasted_image_name())],
+            ));
+        }
     };
     prepare_pasted_image(Image::from_bytes(format, bytes), destination)
 }
 
-/// Office and browser copies carry text next to a bitmap; the text is what was meant.
+/// Keep Office text and tables when accompanied by a bitmap preview. A URL alone can
+/// accompany a copied picture, in which case the clipboard bitmap is the picture to paste.
 pub fn paste_action(item: &ClipboardItem) -> PasteAction {
     let mut pasted = None;
     for entry in item.entries() {
@@ -876,7 +913,12 @@ pub fn paste_action(item: &ClipboardItem) -> PasteAction {
             _ => {}
         }
     }
-    let has_text = item.text().is_some_and(|text| !text.trim().is_empty());
+    let has_text = item.text().is_some_and(|text| {
+        let text = text.trim();
+        !text.is_empty()
+            && (text.contains(char::is_whitespace)
+                || !url::Url::parse(text).is_ok_and(|url| matches!(url.scheme(), "http" | "https")))
+    });
     match pasted {
         Some(image) if !has_text => PasteAction::Image(image),
         _ => PasteAction::Text,
@@ -899,7 +941,7 @@ pub struct ChipState {
 
 pub fn chip_state(item: &TrayItem) -> ChipState {
     let size = if item.size == 0 {
-        kind_description(FileKind::from_name(&item.name)).to_owned()
+        kind_description(FileKind::from_name(&item.name))
     } else {
         format::file_size_label(item.size)
     };
@@ -910,7 +952,7 @@ pub fn chip_state(item: &TrayItem) -> ChipState {
         failed: false,
     };
     match &item.kind {
-        ItemKind::Reading => muted("Reading ...".to_owned()),
+        ItemKind::Reading => muted(tr("attachments.reading")),
         ItemKind::Image { .. } | ItemKind::Remote(_) => muted(size),
         ItemKind::File {
             upload,
@@ -919,23 +961,28 @@ pub fn chip_state(item: &TrayItem) -> ChipState {
         } => match upload {
             UploadState::Uploading(percent) => ChipState {
                 progress: Some(*percent),
-                ..muted(format!("Uploading {percent} %"))
+                ..muted(tr_with(
+                    "attachments.uploading",
+                    &[("percent", &percent.to_string())],
+                ))
             },
             UploadState::Sharing(_) => ChipState {
                 progress: Some(100),
-                ..muted("Uploading 100 %".to_owned())
+                ..muted(tr_with("attachments.uploading", &[("percent", "100")]))
             },
-            UploadState::Done(_) if *sent_as_file => muted(format!("{size}, sent as file")),
+            UploadState::Done(_) if *sent_as_file => {
+                muted(tr_with("attachments.sent_as_file", &[("size", &size)]))
+            }
             UploadState::Done(_) => muted(size),
             UploadState::Failed => ChipState {
                 tone: Tone::Danger,
                 failed: true,
-                ..muted("Upload failed.".to_owned())
+                ..muted(tr("attachments.upload_failed"))
             },
             UploadState::ShareFailed(_) => ChipState {
                 tone: Tone::Danger,
                 failed: true,
-                ..muted("Sharing failed.".to_owned())
+                ..muted(tr("attachments.share_failed"))
             },
         },
     }
@@ -1112,7 +1159,7 @@ fn chip<T: 'static>(
                     .text_color(theme::accent_text())
                     .cursor_pointer()
                     .hover(|button| button.underline())
-                    .child("Retry")
+                    .child(tr("common.retry"))
                     .on_click(cx.listener(move |this, _, window, cx| retry(this, id, window, cx))),
             )
         })
@@ -1169,11 +1216,11 @@ pub(crate) mod tests {
 
     use super::{
         AttachmentTray, CHANNEL_INLINE_IMAGE_MAX_BYTES, CHANNEL_INLINE_TOTAL_MAX_BYTES,
-        CHAT_INLINE_IMAGE_MAX_BYTES, Classification, Destination, DoneFile, FILES_LATER_NOTICE,
-        InlineFormat, ItemKind, LoadedFile, MAX_ATTACHMENTS, NOT_SHARED_NOTICE, OutgoingImage,
-        PasteAction, PreviewImage, RemoteImage, ShareEnd, Tone, UploadResult, chip_state, classify,
-        limit_notice, paste_action, pasted_image_name, prepare_fetched_image, prepare_pasted_image,
-        preview_size, read_attachment, result_of_share, sniff_inline_format, teams_scale,
+        CHAT_INLINE_IMAGE_MAX_BYTES, Classification, Destination, DoneFile, InlineFormat, ItemKind,
+        LoadedFile, MAX_ATTACHMENTS, OutgoingImage, PasteAction, PreviewImage, RemoteImage,
+        ShareEnd, Tone, UploadResult, chip_state, classify, limit_notice, paste_action,
+        pasted_image_name, prepare_fetched_image, prepare_pasted_image, preview_size,
+        read_attachment, result_of_share, sniff_inline_format, teams_scale,
     };
     use crate::remote_image::RemoteKind;
 
@@ -1254,6 +1301,25 @@ pub(crate) mod tests {
         assert_eq!(sniff_inline_format(b"BM......"), None);
         assert_eq!(sniff_inline_format(b"%PDF-1.7"), None);
         assert_eq!(sniff_inline_format(&[]), None);
+    }
+
+    #[test]
+    fn a_chat_with_people_from_another_organization_takes_images_but_no_files() {
+        let mut tray = AttachmentTray::default();
+        let ids = tray.add_pending(&["plan.pdf".to_owned(), "shot.png".to_owned()]);
+        let job = tray.finish_reading(ids[0], loaded_file("plan.pdf"), Destination::ExternalChat);
+        assert!(job.is_none());
+        assert_eq!(
+            tray.notice(),
+            Some(crate::i18n::tr("attachments.files_external").as_str())
+        );
+        tray.finish_reading(
+            ids[1],
+            LoadedFile::new(png(2, 2)),
+            Destination::ExternalChat,
+        );
+        assert_eq!(tray.items().len(), 1);
+        assert!(tray.image(ids[1]).is_some());
     }
 
     #[test]
@@ -1551,7 +1617,10 @@ pub(crate) mod tests {
         );
         tray.finish_reading(ids[1], LoadedFile::new(png(2, 2)), Destination::NewChat);
         assert_eq!(tray.items().len(), 1);
-        assert_eq!(tray.notice(), Some(FILES_LATER_NOTICE));
+        assert_eq!(
+            tray.notice(),
+            Some(crate::i18n::tr("calls.notice.files_later").as_str())
+        );
         assert!(!tray.blocks_send());
     }
 
@@ -1607,7 +1676,10 @@ pub(crate) mod tests {
         tray.finish_upload(id, UploadResult::NotShared(done));
         assert!(!tray.blocks_send());
         assert_eq!(tray.outgoing_files().len(), 1);
-        assert_eq!(tray.notice(), Some(NOT_SHARED_NOTICE));
+        assert_eq!(
+            tray.notice(),
+            Some(crate::i18n::tr("attachments.not_shared").as_str())
+        );
     }
 
     #[test]

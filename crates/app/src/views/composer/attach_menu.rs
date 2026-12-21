@@ -13,8 +13,9 @@ use gpui_kit::*;
 use teams_core::substrate_search::SearchSession;
 use teams_core::{CloudFile, FileKind, FileReference};
 
-use super::cloud_picker::{ATTACH_CLOUD_LABEL, CloudPicker, CloudPickerEvent};
+use super::cloud_picker::{CloudPicker, CloudPickerEvent};
 use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
+use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::attachments::file_badge;
@@ -22,16 +23,16 @@ use crate::views::widgets::symbol;
 
 pub const ATTACH_BUTTON_TAG: &str = "composer/actions/attach";
 pub const ATTACH_MENU_TAG: &str = "composer/attach-menu";
-const BUTTON_LABEL: &str = "Attach file";
-const SEARCH_PLACEHOLDER: &str = "Search cloud files";
-const RECENT_TITLE: &str = "Recent cloud files";
-const RESULTS_TITLE: &str = "Cloud files";
-const UPLOAD_LABEL: &str = "Upload from this device";
-const LOADING: &str = "Loading ...";
-const NO_RECENT: &str = "Your recent files will show up here.";
-const NO_RESULTS: &str = "No files found.";
-const FAILED: &str = "Couldn't load files.";
-const ATTACH_FAILED: &str = "Couldn't attach";
+const BUTTON_LABEL: &str = "composer.attach.button";
+pub(super) const FILES_EXTERNAL: &str = "attachments.files_external";
+const SEARCH_PLACEHOLDER: &str = "composer.attach.search";
+const RECENT_TITLE: &str = "composer.attach.recent";
+const RESULTS_TITLE: &str = "composer.attach.results";
+const UPLOAD_LABEL: &str = "composer.attach.upload";
+const LOADING: &str = "composer.attach.loading";
+const NO_RECENT: &str = "composer.attach.no_recent";
+const NO_RESULTS: &str = "composer.attach.no_results";
+const FAILED: &str = "composer.attach.failed";
 const MENU_WIDTH: f32 = 316.;
 const LIST_MAX_HEIGHT: f32 = 300.;
 const ROW_HEIGHT: f32 = 48.;
@@ -73,15 +74,27 @@ enum Listing {
 
 pub fn opened_label(opened: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let seconds = (now - opened).num_seconds().max(0);
-    let count = |value: i64, unit: &str| {
-        let plural = if value == 1 { "" } else { "s" };
-        format!("Opened {value} {unit}{plural} ago")
+    let count = |value: i64, one: &str, other: &str| {
+        let key = if value == 1 { one } else { other };
+        tr_with(key, &[("count", &value.to_string())])
     };
     match seconds {
-        0..MINUTE => "Opened just now".to_owned(),
-        MINUTE..HOUR => count(seconds / MINUTE, "minute"),
-        HOUR..DAY => count(seconds / HOUR, "hour"),
-        _ => count(seconds / DAY, "day"),
+        0..MINUTE => tr("composer.attach.opened_now"),
+        MINUTE..HOUR => count(
+            seconds / MINUTE,
+            "composer.attach.opened_minute",
+            "composer.attach.opened_minutes",
+        ),
+        HOUR..DAY => count(
+            seconds / HOUR,
+            "composer.attach.opened_hour",
+            "composer.attach.opened_hours",
+        ),
+        _ => count(
+            seconds / DAY,
+            "composer.attach.opened_day",
+            "composer.attach.opened_days",
+        ),
     }
 }
 
@@ -119,7 +132,7 @@ impl Composer {
             .cursor_pointer()
             .when(open, |button| button.bg(theme::popup_hover()))
             .hover(|button| button.bg(theme::popup_hover()))
-            .popup_trigger_tooltip_text(open, BUTTON_LABEL)
+            .popup_trigger_tooltip_text(open, tr(BUTTON_LABEL))
             .child(symbol(
                 "attach_file",
                 COMPOSER_ICON_SIZE,
@@ -169,6 +182,38 @@ impl Composer {
         true
     }
 
+    /// A sync can make the open chat external; its file pickers and file chips then go.
+    pub(super) fn follow_files_refusal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.files_refused(cx) {
+            return;
+        }
+        let mut changed = self.close_attach_menu(window, cx);
+        if self.cloud_picker.take().is_some() {
+            self.focus(window, cx);
+            changed = true;
+        }
+        if self.drop_refused_files(cx) || changed {
+            cx.notify();
+        }
+    }
+
+    /// Removes file chips, which this chat cannot take, and says why.
+    pub(super) fn drop_refused_files(&mut self, cx: &mut Context<Self>) -> bool {
+        let (ids, uploaded) = self.tray.take_files();
+        if ids.is_empty() {
+            return false;
+        }
+        for id in ids {
+            if let Some(upload) = self.uploads.remove(&id) {
+                upload.cancel();
+            }
+        }
+        self.discard_uploaded(uploaded, cx);
+        self.tray.set_notice(tr(FILES_EXTERNAL));
+        self.schedule_draft_save(cx);
+        true
+    }
+
     fn attach_search_input(
         &mut self,
         window: &mut Window,
@@ -177,7 +222,7 @@ impl Composer {
         if let Some(input) = &self.attach_menu.search_input {
             return input.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_PLACEHOLDER));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_PLACEHOLDER)));
         let subscription =
             cx.subscribe_in(&input, window, |this, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -281,8 +326,8 @@ impl Composer {
                 content_url: file.web_url.clone(),
                 name: file.name.clone(),
             };
-            self.tray.add_cloud_file(file.name, file.size, reference);
-            self.schedule_draft_save(cx);
+            let chat = self.conversation_id.clone();
+            self.accept_cloud_file(chat.as_deref(), file, reference, cx);
             cx.notify();
             return;
         }
@@ -292,6 +337,7 @@ impl Composer {
             return;
         };
         let task_file = file.clone();
+        let chat = conversation_id.clone();
         let receiver =
             runtime::spawn(
                 async move { engine.attach_cloud_file(&conversation_id, &task_file).await },
@@ -300,19 +346,36 @@ impl Composer {
             let attached = receiver.await;
             this.update(cx, |this, cx| {
                 match attached {
-                    Ok(Ok(reference)) => {
-                        this.tray.add_cloud_file(file.name, file.size, reference);
-                        this.schedule_draft_save(cx);
-                    }
-                    _ => this
-                        .tray
-                        .set_notice(format!("{ATTACH_FAILED} {}.", file.name)),
+                    Ok(Ok(reference)) => this.accept_cloud_file(Some(&chat), file, reference, cx),
+                    _ => this.tray.set_notice(tr_with(
+                        "composer.attach.attach_failed",
+                        &[("name", file.name.as_str())],
+                    )),
                 }
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// The chat may have changed, or turned external, while the cloud request ran.
+    pub(super) fn accept_cloud_file(
+        &mut self,
+        chat: Option<&str>,
+        file: CloudFile,
+        reference: FileReference,
+        cx: &mut Context<Self>,
+    ) {
+        if self.conversation_id.as_deref() != chat {
+            return;
+        }
+        if self.files_refused(cx) {
+            self.tray.set_notice(tr(FILES_EXTERNAL));
+            return;
+        }
+        self.tray.add_cloud_file(file.name, file.size, reference);
+        self.schedule_draft_save(cx);
     }
 
     fn open_cloud_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -363,18 +426,18 @@ impl Composer {
                 )
         });
         let (title, listing) = match &self.attach_menu.found {
-            Some(found) => (RESULTS_TITLE, found),
-            None => (RECENT_TITLE, &self.attach_menu.recent),
+            Some(found) => (tr(RESULTS_TITLE), found),
+            None => (tr(RECENT_TITLE), &self.attach_menu.recent),
         };
         let now = Utc::now();
         let body = match listing {
-            Listing::Loading => vec![self.menu_note(LOADING)],
-            Listing::Failed => vec![self.menu_note(FAILED)],
+            Listing::Loading => vec![self.menu_note(tr(LOADING))],
+            Listing::Failed => vec![self.menu_note(tr(FAILED))],
             Listing::Ready(files) if files.is_empty() => {
                 vec![self.menu_note(if self.attach_menu.found.is_some() {
-                    NO_RESULTS
+                    tr(NO_RESULTS)
                 } else {
-                    NO_RECENT
+                    tr(NO_RECENT)
                 })]
             }
             Listing::Ready(files) => files
@@ -398,7 +461,7 @@ impl Composer {
                 div()
                     .text_size(px(13.))
                     .text_color(theme::text())
-                    .child(ATTACH_CLOUD_LABEL),
+                    .child(tr("composer.attach.cloud_files")),
             )
             .on_click(cx.listener(|this, _, window, cx| this.open_cloud_picker(window, cx)));
         let upload = h_flex()
@@ -416,7 +479,7 @@ impl Composer {
                 div()
                     .text_size(px(13.))
                     .text_color(theme::text())
-                    .child(UPLOAD_LABEL),
+                    .child(tr(UPLOAD_LABEL)),
             )
             .on_click(cx.listener(|this, _, window, cx| {
                 this.close_attach_menu(window, cx);
@@ -464,7 +527,7 @@ impl Composer {
         )
     }
 
-    fn menu_note(&self, text: &'static str) -> AnyElement {
+    fn menu_note(&self, text: String) -> AnyElement {
         div()
             .px(MENU_ITEM_PADDING_X)
             .py(px(10.))
@@ -526,6 +589,7 @@ mod tests {
 
     #[test]
     fn opened_reads_like_teams() {
+        let _guard = crate::i18n::locale_test_lock();
         let now = chrono::Utc.with_ymd_and_hms(2026, 11, 9, 20, 0, 0).unwrap();
         let ago = |seconds: i64| opened_label(now - chrono::Duration::seconds(seconds), now);
         assert_eq!(ago(20), "Opened just now");

@@ -12,7 +12,10 @@ use std::{
     },
 };
 
-use super::LineWrapper;
+use super::{
+    LineWrapper,
+    bidi_rows::{GlyphBoxes, RowSpan, wrap_in_reading_order},
+};
 
 /// A laid out and styled line of text
 #[derive(Default, Debug)]
@@ -106,14 +109,17 @@ impl LineLayout {
 
     /// The x position of the character at the given index
     pub fn x_for_index(&self, index: usize) -> Pixels {
-        for run in &self.runs {
-            for glyph in &run.glyphs {
-                if glyph.index >= index {
-                    return glyph.position.x;
-                }
+        let mut glyphs = self.runs.iter().flat_map(|run| &run.glyphs).peekable();
+        let Some(mut glyph) = glyphs.find(|glyph| glyph.index >= index) else {
+            return self.width;
+        };
+        if self.is_shaped_from_the_right() {
+            // The marks of a letter come before it and sit inside it.
+            while let Some(next) = glyphs.next_if(|next| next.index == glyph.index) {
+                glyph = next;
             }
         }
-        self.width
+        glyph.position.x
     }
 
     /// The corresponding Font at the given index
@@ -196,80 +202,117 @@ impl LineLayout {
         wrap_width: Pixels,
         max_lines: Option<usize>,
     ) -> SmallVec<[WrapBoundary; 1]> {
-        let mut boundaries = SmallVec::new();
-        let mut first_non_whitespace_ix = None;
-        let mut last_candidate_ix = None;
-        let mut last_candidate_x = px(0.);
-        let mut last_boundary = WrapBoundary {
-            run_ix: 0,
-            glyph_ix: 0,
-        };
-        let mut last_boundary_x = px(0.);
-        let mut prev_ch = '\0';
-        let mut glyphs = self
+        let mut previous_index = None;
+        let glyphs = self
             .runs
             .iter()
             .enumerate()
             .flat_map(move |(run_ix, run)| {
-                run.glyphs.iter().enumerate().map(move |(glyph_ix, glyph)| {
-                    let character = text[glyph.index..].chars().next().unwrap();
-                    (
-                        WrapBoundary { run_ix, glyph_ix },
-                        character,
-                        glyph.position.x,
-                    )
-                })
+                run.glyphs
+                    .iter()
+                    .enumerate()
+                    .map(move |(glyph_ix, glyph)| (WrapBoundary { run_ix, glyph_ix }, glyph))
             })
-            .peekable();
+            // A mark shares the index of its letter and sits inside it: not a place to wrap.
+            .filter(move |(_, glyph)| previous_index.replace(glyph.index) != Some(glyph.index))
+            .map(move |(boundary, glyph)| {
+                let character = text[glyph.index..].chars().next().unwrap();
+                (boundary, character, glyph.position.x)
+            });
+        let line_start = WrapBoundary {
+            run_ix: 0,
+            glyph_ix: 0,
+        };
+        wrap_points(glyphs, line_start, self.width, wrap_width, max_lines)
+    }
 
-        while let Some((boundary, ch, x)) = glyphs.next() {
-            if ch == '\n' {
-                continue;
-            }
+    fn is_in_reading_order(&self) -> bool {
+        self.runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
+            .is_sorted()
+            && !self.is_shaped_from_the_right()
+    }
 
-            // Here is very similar to `LineWrapper::wrap_line` to determine text wrapping,
-            // but there are some differences, so we have to duplicate the code here.
-            if LineWrapper::is_word_char(ch) {
-                if prev_ch == ' ' && ch != ' ' && first_non_whitespace_ix.is_some() {
-                    last_candidate_ix = Some(boundary);
-                    last_candidate_x = x;
-                }
-            } else {
-                if ch != ' ' && first_non_whitespace_ix.is_some() {
-                    last_candidate_ix = Some(boundary);
-                    last_candidate_x = x;
-                }
-            }
+    fn edge_glyphs(&self) -> Option<(&ShapedGlyph, &ShapedGlyph)> {
+        let first = self.runs.iter().find_map(|run| run.glyphs.first())?;
+        let last = self.runs.iter().rev().find_map(|run| run.glyphs.last())?;
+        Some((first, last))
+    }
 
-            if ch != ' ' && first_non_whitespace_ix.is_none() {
-                first_non_whitespace_ix = Some(boundary);
-            }
+    pub(super) fn is_shaped_from_the_right(&self) -> bool {
+        // A lone letter has no direction: its mark can sit on either side of its origin.
+        self.edge_glyphs().is_some_and(|(first, last)| {
+            first.index != last.index && last.position.x < first.position.x
+        })
+    }
+}
 
-            let next_x = glyphs.peek().map_or(self.width, |(_, _, x)| *x);
-            let width = next_x - last_boundary_x;
+pub(super) fn wrap_points<Place: Copy + PartialOrd>(
+    glyphs: impl Iterator<Item = (Place, char, Pixels)>,
+    line_start: Place,
+    line_width: Pixels,
+    wrap_width: Pixels,
+    max_lines: Option<usize>,
+) -> SmallVec<[Place; 1]> {
+    let mut boundaries = SmallVec::new();
+    let mut first_non_whitespace_ix = None;
+    let mut last_candidate_ix = None;
+    let mut last_candidate_x = px(0.);
+    let mut last_boundary = line_start;
+    let mut last_boundary_x = px(0.);
+    let mut prev_ch = '\0';
+    let mut glyphs = glyphs.peekable();
 
-            if width > wrap_width && boundary > last_boundary {
-                // When used line_clamp, we should limit the number of lines.
-                if let Some(max_lines) = max_lines
-                    && boundaries.len() >= max_lines.saturating_sub(1)
-                {
-                    break;
-                }
-
-                if let Some(last_candidate_ix) = last_candidate_ix.take() {
-                    last_boundary = last_candidate_ix;
-                    last_boundary_x = last_candidate_x;
-                } else {
-                    last_boundary = boundary;
-                    last_boundary_x = x;
-                }
-                boundaries.push(last_boundary);
-            }
-            prev_ch = ch;
+    while let Some((boundary, ch, x)) = glyphs.next() {
+        if ch == '\n' {
+            continue;
         }
 
-        boundaries
+        // Here is very similar to `LineWrapper::wrap_line` to determine text wrapping,
+        // but there are some differences, so we have to duplicate the code here.
+        if LineWrapper::is_word_char(ch) {
+            if prev_ch == ' ' && ch != ' ' && first_non_whitespace_ix.is_some() {
+                last_candidate_ix = Some(boundary);
+                last_candidate_x = x;
+            }
+        } else {
+            // No break after a no-break glue character, as in French `vendredi ?`.
+            if ch != ' ' && first_non_whitespace_ix.is_some() && !LineWrapper::is_glue_char(prev_ch)
+            {
+                last_candidate_ix = Some(boundary);
+                last_candidate_x = x;
+            }
+        }
+
+        if ch != ' ' && first_non_whitespace_ix.is_none() {
+            first_non_whitespace_ix = Some(boundary);
+        }
+
+        let next_x = glyphs.peek().map_or(line_width, |(_, _, x)| *x);
+        let width = next_x - last_boundary_x;
+
+        if width > wrap_width && boundary > last_boundary {
+            // When used line_clamp, we should limit the number of lines.
+            if let Some(max_lines) = max_lines
+                && boundaries.len() >= max_lines.saturating_sub(1)
+            {
+                break;
+            }
+
+            if let Some(last_candidate_ix) = last_candidate_ix.take() {
+                last_boundary = last_candidate_ix;
+                last_boundary_x = last_candidate_x;
+            } else {
+                last_boundary = boundary;
+                last_boundary_x = x;
+            }
+            boundaries.push(last_boundary);
+        }
+        prev_ch = ch;
     }
+
+    boundaries
 }
 
 /// A line of text that has been wrapped to fit a given width
@@ -283,6 +326,8 @@ pub struct WrappedLineLayout {
 
     /// The width of the line, if it was wrapped
     pub wrap_width: Option<Pixels>,
+
+    pub(crate) glyph_boxes: Option<GlyphBoxes>,
 }
 
 /// A boundary at which a line was wrapped
@@ -342,6 +387,97 @@ impl WrappedLineLayout {
         &self.unwrapped_layout.runs
     }
 
+    pub(crate) fn row_extent(&self, row: usize) -> Range<Pixels> {
+        let boundary_x = |boundary: &WrapBoundary| {
+            self.unwrapped_layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix]
+                .position
+                .x
+        };
+        let start = row
+            .checked_sub(1)
+            .and_then(|previous| self.wrap_boundaries.get(previous))
+            .map_or(Pixels::ZERO, boundary_x);
+        let end = self
+            .wrap_boundaries
+            .get(row)
+            .map_or(self.unwrapped_layout.width, boundary_x);
+        start..end
+    }
+
+    pub(crate) fn row_start_index(&self, row: usize) -> usize {
+        if let Some(glyph_boxes) = &self.glyph_boxes {
+            return glyph_boxes
+                .row_start(row)
+                .unwrap_or(self.unwrapped_layout.len);
+        }
+        row.checked_sub(1).map_or(0, |previous| {
+            let boundary = self.wrap_boundaries[previous];
+            self.unwrapped_layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index
+        })
+    }
+
+    pub(crate) fn is_reordered(&self) -> bool {
+        self.glyph_boxes.is_some()
+    }
+
+    pub(crate) fn spans(&self, range: Range<usize>) -> Vec<RowSpan> {
+        if let Some(glyph_boxes) = &self.glyph_boxes {
+            return glyph_boxes.spans(range);
+        }
+        let last_row = self.wrap_boundaries.len();
+        (0..=last_row)
+            .filter_map(|row| {
+                let row_end = if row < last_row {
+                    self.row_start_index(row + 1)
+                } else {
+                    self.len()
+                };
+                let start = range.start.max(self.row_start_index(row));
+                let end = range.end.min(row_end);
+                let extent = self.row_extent(row);
+                let right = if end == row_end {
+                    extent.end
+                } else {
+                    self.unwrapped_layout.x_for_index(end)
+                };
+                (start < end).then(|| RowSpan {
+                    row,
+                    left: self.unwrapped_layout.x_for_index(start) - extent.start,
+                    right: right - extent.start,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn caret_index(&self, row: usize, x: Pixels) -> usize {
+        if let Some(glyph_boxes) = &self.glyph_boxes {
+            return glyph_boxes.caret_index(row, x);
+        }
+        let unit_height = px(1.);
+        let middle_of_row = unit_height * (row as f32 + 0.5);
+        let nearest = self
+            .closest_index_for_position(point(x, middle_of_row), unit_height)
+            .unwrap_or_else(|nearest| nearest);
+        let last_glyph = self.runs().last().and_then(|run| run.glyphs.last());
+        match last_glyph {
+            Some(last) if nearest == self.len() => {
+                let x = x + self.row_extent(row).start;
+                let middle = (last.position.x + self.unwrapped_layout.width) / 2.;
+                if x < middle { last.index } else { nearest }
+            }
+            _ => nearest,
+        }
+    }
+
+    pub(crate) fn ends_inside(&self, range: Range<usize>) -> Option<[(usize, Pixels); 2]> {
+        if let Some(glyph_boxes) = &self.glyph_boxes {
+            return glyph_boxes.ends_inside(range);
+        }
+        let spans = self.spans(range);
+        let (first, last) = (spans.first()?, spans.last()?);
+        Some([(first.row, first.left), (last.row, last.right)])
+    }
+
     /// The index corresponding to a given position in this layout for the given line height.
     ///
     /// See also [`Self::closest_index_for_position`].
@@ -382,7 +518,7 @@ impl WrappedLineLayout {
             };
             let run = &self.unwrapped_layout.runs[line_start_boundary.run_ix];
             let glyph = &run.glyphs[line_start_boundary.glyph_ix];
-            wrapped_line_start_index = glyph.index;
+            wrapped_line_start_index = self.row_start_index(wrapped_line_ix);
             wrapped_line_start_x = glyph.position.x;
         } else {
             wrapped_line_start_index = 0;
@@ -396,7 +532,7 @@ impl WrappedLineLayout {
             let next_wrap_boundary = self.wrap_boundaries[next_wrap_boundary_ix];
             let run = &self.unwrapped_layout.runs[next_wrap_boundary.run_ix];
             let glyph = &run.glyphs[next_wrap_boundary.glyph_ix];
-            wrapped_line_end_index = glyph.index;
+            wrapped_line_end_index = self.row_start_index(wrapped_line_ix + 1);
             wrapped_line_end_x = glyph.position.x;
         } else {
             wrapped_line_end_index = self.unwrapped_layout.len;
@@ -427,14 +563,8 @@ impl WrappedLineLayout {
     /// Returns the pixel position for the given byte index.
     pub fn position_for_index(&self, index: usize, line_height: Pixels) -> Option<Point<Pixels>> {
         let mut line_start_ix = 0;
-        let mut line_end_indices = self
-            .wrap_boundaries
-            .iter()
-            .map(|wrap_boundary| {
-                let run = &self.unwrapped_layout.runs[wrap_boundary.run_ix];
-                let glyph = &run.glyphs[wrap_boundary.glyph_ix];
-                glyph.index
-            })
+        let mut line_end_indices = (1..=self.wrap_boundaries.len())
+            .map(|row| self.row_start_index(row))
             .chain([self.len()])
             .enumerate();
         for (ix, line_end_ix) in line_end_indices {
@@ -445,6 +575,10 @@ impl WrappedLineLayout {
                 line_start_ix = line_end_ix;
                 continue;
             } else {
+                if let Some(glyph_boxes) = &self.glyph_boxes {
+                    let x = glyph_boxes.caret_x(ix, index).unwrap_or_default();
+                    return Some(point(x, line_y));
+                }
                 let line_start_x = self.unwrapped_layout.x_for_index(line_start_ix);
                 let x = self.unwrapped_layout.x_for_index(index) - line_start_x;
                 return Some(point(x, line_y));
@@ -637,15 +771,27 @@ impl LineLayoutCache {
             drop(current_frame);
             let text = SharedString::from(text);
             let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
-            let wrap_boundaries = if let Some(wrap_width) = wrap_width {
-                unwrapped_layout.compute_wrap_boundaries(text.as_ref(), wrap_width, max_lines)
+            let (unwrapped_layout, wrap_boundaries, glyph_boxes) = if unwrapped_layout
+                .is_in_reading_order()
+            {
+                let wrap_boundaries = wrap_width.map_or_else(SmallVec::new, |wrap_width| {
+                    unwrapped_layout.compute_wrap_boundaries(text.as_ref(), wrap_width, max_lines)
+                });
+                (unwrapped_layout, wrap_boundaries, None)
             } else {
-                SmallVec::new()
+                let rows =
+                    wrap_in_reading_order(&unwrapped_layout, text.as_ref(), wrap_width, max_lines);
+                (
+                    Arc::new(rows.layout),
+                    rows.wrap_boundaries,
+                    Some(rows.glyph_boxes),
+                )
             };
             let layout = Arc::new(WrappedLineLayout {
                 unwrapped_layout,
                 wrap_boundaries,
                 wrap_width,
+                glyph_boxes,
             });
             let key = Arc::new(CacheKey {
                 text,

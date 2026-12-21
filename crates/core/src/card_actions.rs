@@ -56,8 +56,12 @@ impl<R: Remote> SyncEngine<R> {
         Ok(apps)
     }
 
-    pub fn cached_chat_apps(&self, conversation_id: &str) -> Option<Vec<ChatApp>> {
-        locked(&self.chat_apps).get(conversation_id).cloned()
+    pub async fn user_apps(&self) -> Result<&[ChatApp]> {
+        let apps = self
+            .user_apps
+            .get_or_try_init(|| self.remote.user_apps())
+            .await?;
+        Ok(apps)
     }
 
     pub async fn dialog_identity(&self) -> Result<DialogIdentity> {
@@ -220,16 +224,24 @@ impl<R: Remote> SyncEngine<R> {
             .ok_or(Error::Unsupported("a card from an unknown app"))?;
         let sender_application_id = record.sender_application_id.as_deref();
         let cards = crate::stored::adaptive_cards(&record);
-        let apps = self.chat_apps(conversation_id).await?;
-        let matched = sender_application_id.and_then(|sender| {
+        let sender_of = |apps: &[ChatApp]| {
+            let sender = sender_application_id?;
             apps.iter()
                 .find(|app| app.has_bot(sender) || app.app_id.eq_ignore_ascii_case(sender))
-        });
+                .cloned()
+        };
+        let apps = self.chat_apps(conversation_id).await?;
+        let mut matched = sender_of(&apps);
+        if matched.is_none() && sender_application_id.is_some() {
+            matched = sender_of(self.user_apps().await?);
+        }
         // A message extension posts as the user, but retains its app identity on the card.
         let app = matched
             .or_else(|| {
                 let id = cards.get(card_index)?.teams_app_id.as_deref()?;
-                apps.iter().find(|app| app.app_id.eq_ignore_ascii_case(id))
+                apps.iter()
+                    .find(|app| app.app_id.eq_ignore_ascii_case(id))
+                    .cloned()
             })
             .ok_or(Error::Unsupported("a card from an unknown app"))?;
         let bot_id = sender_application_id
@@ -237,7 +249,7 @@ impl<R: Remote> SyncEngine<R> {
             .map(str::to_owned)
             .or_else(|| app.bot_ids.first().cloned())
             .ok_or(Error::Unsupported("a card from an app without a bot"))?;
-        Ok((app.clone(), bot_id))
+        Ok((app, bot_id))
     }
 }
 

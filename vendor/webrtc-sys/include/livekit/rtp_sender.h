@@ -67,6 +67,8 @@ class RtpSender {
 
   void set_video_encoder_backend(VideoEncoderBackend backend) const;
 
+  void generate_key_frame(const rust::Vec<rust::String>& rids) const;
+
   webrtc::scoped_refptr<webrtc::RtpSenderInterface> rtc_sender() const {
     return sender_;
   }

@@ -435,7 +435,7 @@ async fn a_public_card_picture_uses_the_teams_proxy_and_account_ones_are_refused
     assert!(fake.external_requests.lock().unwrap().is_empty());
     assert_eq!(
         *fake.hosted_requests.lock().unwrap(),
-        [chatsvc::image_proxy_url(public)]
+        [chatsvc::card_image_proxy_url(public)]
     );
     assert_eq!(
         events.try_recv().unwrap(),

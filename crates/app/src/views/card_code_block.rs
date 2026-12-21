@@ -6,7 +6,9 @@ use gpui_kit::*;
 use teams_core::CardCodeBlock;
 
 use super::adaptive_card::{CardContext, slot_handler};
+use super::text_viewer::split_lines;
 use super::widgets::icon;
+use crate::i18n::{tr, tr_with};
 use crate::theme;
 
 const COLLAPSED_LINES: usize = 10;
@@ -20,18 +22,27 @@ const GUTTER_DIGIT_WIDTH: f32 = 8.;
 const GUTTER_GAP: f32 = 12.;
 const COPY_ICON_SIZE: f32 = 14.;
 const TAB_REPLACEMENT: &str = "    ";
-const COPY_TOOLTIP: &str = "Copy code";
 
 pub(super) fn code_block_view(
     block: &CardCodeBlock,
     id: &str,
     context: &CardContext,
 ) -> AnyElement {
-    let lines: Vec<String> = block
+    let normalized = block
         .code
-        .lines()
-        .map(|line| line.replace('\t', TAB_REPLACEMENT))
-        .collect();
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\t', TAB_REPLACEMENT);
+    let highlights = block
+        .language
+        .as_deref()
+        .map(|language| app_ui_kit::render::highlight_styles(&normalized, language))
+        .unwrap_or_default();
+    let lines = if normalized.is_empty() {
+        Vec::new()
+    } else {
+        split_lines(&normalized, &highlights)
+    };
     let expanded_key = format!("{id}-expanded");
     let expanded = context.state.slot(&expanded_key, 0) == 1;
     let hidden = lines.len().saturating_sub(COLLAPSED_LINES);
@@ -70,7 +81,7 @@ pub(super) fn code_block_view(
                         .p(px(2.))
                         .rounded(px(4.))
                         .hover(|button| button.bg(theme::row_hover()))
-                        .tooltip(|window, cx| Tooltip::new(COPY_TOOLTIP).build(window, cx))
+                        .tooltip(|window, cx| Tooltip::new(tr("card.copy_code")).build(window, cx))
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
@@ -85,32 +96,38 @@ pub(super) fn code_block_view(
                 .font_family(context.cx.theme().mono_font_family.clone())
                 .text_size(px(CODE_TEXT_SIZE))
                 .line_height(relative(CODE_LINE_HEIGHT))
-                .children(lines.iter().take(shown).enumerate().map(|(offset, line)| {
-                    h_flex()
-                        .w_full()
-                        .gap(px(GUTTER_GAP))
-                        .child(
-                            div()
-                                .w(px(gutter_width))
-                                .flex_none()
-                                .text_right()
-                                .text_color(theme::text_faint())
-                                .child((block.start_line + offset).to_string()),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_color(theme::text_strong())
-                                .child(if line.is_empty() {
-                                    " ".to_owned()
-                                } else {
-                                    line.clone()
-                                }),
-                        )
-                })),
+                .children(lines.iter().take(shown).enumerate().map(
+                    |(offset, (line, line_highlights))| {
+                        h_flex()
+                            .w_full()
+                            .gap(px(GUTTER_GAP))
+                            .child(
+                                div()
+                                    .w(px(gutter_width))
+                                    .flex_none()
+                                    .text_right()
+                                    .text_color(theme::text_faint())
+                                    .child((block.start_line + offset).to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_color(theme::text_strong())
+                                    .child(if line.is_empty() {
+                                        " ".into_any_element()
+                                    } else if line_highlights.is_empty() {
+                                        line.clone().into_any_element()
+                                    } else {
+                                        StyledText::new(line.clone())
+                                            .with_highlights(line_highlights.clone())
+                                            .into_any_element()
+                                    }),
+                            )
+                    },
+                )),
         )
         .when(hidden > 0, |frame| {
             frame.child(
@@ -130,9 +147,9 @@ pub(super) fn code_block_view(
                         toggle(cx)
                     })
                     .child(if expanded {
-                        "Collapse".to_owned()
+                        tr("card.collapse")
                     } else {
-                        format!("Expand ({hidden} more lines)")
+                        tr_with("card.expand_lines", &[("hidden", &hidden.to_string())])
                     }),
             )
         })

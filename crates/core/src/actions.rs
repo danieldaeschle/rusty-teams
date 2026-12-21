@@ -57,7 +57,16 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         extras: &MessageExtras,
     ) -> Result<MessageRecord> {
-        let conversation = self.resolve(conversation_id).await?;
+        let conversation = match self.resolve(conversation_id).await? {
+            // A flat send in a channel meeting's chat is sent to chatsvc under the meeting's
+            // thread id, as Teams sends it. It is not a new channel post.
+            Conversation::Channel { .. }
+                if thread_root_id.is_none() && is_meeting_thread(conversation_id) =>
+            {
+                Conversation::Chat
+            }
+            resolved => resolved,
+        };
         let (html, mentions) = outgoing(&conversation, html, mentions)?;
         let sent = match (conversation, thread_root_id) {
             (Conversation::Chat, None) => {
@@ -133,6 +142,19 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         extras: &MessageExtras,
     ) -> Result<MessageRecord> {
+        self.reply_in_thread_with_extras(conversation_id, message_id, None, html, mentions, extras)
+            .await
+    }
+
+    pub async fn reply_in_thread_with_extras(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        expected_root: Option<&str>,
+        html: &str,
+        mentions: &[MentionInput],
+        extras: &MessageExtras,
+    ) -> Result<MessageRecord> {
         let conversation = self.resolve(conversation_id).await?;
         let (html, mentions) = outgoing(&conversation, html, mentions)?;
         let quoted = self
@@ -152,6 +174,10 @@ impl<R: Remote> SyncEngine<R> {
                 )
             }
         };
+        // A restored quote must not redirect a send or an outbox retry to another post.
+        if expected_root.is_some() && expected_root != root_id.as_deref() {
+            return Err(Error::Unsupported("a quote outside the selected thread"));
+        }
         if let Some(quoted) = &quoted
             && let Some((sent, html)) = self
                 .quote_reply_via_chatsvc(
@@ -507,7 +533,8 @@ impl<R: Remote> SyncEngine<R> {
                 .set_read_bookmark(conversation_id, &read_horizon::cleared_bookmark(now))
                 .await?;
         }
-        self.store.mark_chat_read(conversation_id, now)?;
+        self.store
+            .mark_chat_read(conversation_id, last_message_at)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }
@@ -823,6 +850,39 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         subject: Option<&str>,
     ) -> Result<()> {
+        let clear_subject = self
+            .write_edited_post(conversation_id, message_id, html, mentions, subject)
+            .await?;
+        self.refresh_edited_post(conversation_id, message_id, clear_subject)
+            .await
+    }
+
+    /// Reports whether Teams saved the edit. A later sync can repair a failed cache refresh.
+    pub async fn edit_post_confirmed(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        html: &str,
+        mentions: &[MentionInput],
+        subject: Option<&str>,
+    ) -> Result<()> {
+        let clear_subject = self
+            .write_edited_post(conversation_id, message_id, html, mentions, subject)
+            .await?;
+        let _ = self
+            .refresh_edited_post(conversation_id, message_id, clear_subject)
+            .await;
+        Ok(())
+    }
+
+    async fn write_edited_post(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        html: &str,
+        mentions: &[MentionInput],
+        subject: Option<&str>,
+    ) -> Result<bool> {
         let conversation = self.resolve(conversation_id).await?;
         let (mut html, mentions) = outgoing(&conversation, html, mentions)?;
         let target = self.message_target(conversation_id, message_id)?;
@@ -834,6 +894,9 @@ impl<R: Remote> SyncEngine<R> {
             .remove(message_id)
         {
             let preserved = crate::stored::edit_preserved(&record);
+            if !preserved.quote_html.is_empty() {
+                html = format!("{}{html}", preserved.quote_html);
+            }
             html.push_str(&preserved.images_html);
             extras.files = preserved.files;
             extras.kept = preserved.kept;
@@ -843,7 +906,16 @@ impl<R: Remote> SyncEngine<R> {
         self.remote
             .edit_message(&target, &html, &mentions, &extras, subject.as_deref())
             .await?;
-        if subject.as_deref() == Some("") {
+        Ok(subject.as_deref() == Some(""))
+    }
+
+    async fn refresh_edited_post(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        clear_subject: bool,
+    ) -> Result<()> {
+        if clear_subject {
             self.store
                 .clear_message_subject(conversation_id, message_id)?;
         }
@@ -852,11 +924,25 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn soft_delete_message(&self, conversation_id: &str, message_id: &str) -> Result<()> {
-        let target = self.message_target(conversation_id, message_id)?;
-        let user_id = self.my_user_id().await?;
-        self.remote.soft_delete_message(&user_id, &target).await?;
+        self.write_soft_delete(conversation_id, message_id).await?;
         self.refresh_message(conversation_id, message_id).await?;
         Ok(())
+    }
+
+    pub async fn soft_delete_confirmed(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<()> {
+        self.write_soft_delete(conversation_id, message_id).await?;
+        let _ = self.refresh_message(conversation_id, message_id).await;
+        Ok(())
+    }
+
+    async fn write_soft_delete(&self, conversation_id: &str, message_id: &str) -> Result<()> {
+        let target = self.message_target(conversation_id, message_id)?;
+        let user_id = self.my_user_id().await?;
+        self.remote.soft_delete_message(&user_id, &target).await
     }
 
     pub async fn undo_soft_delete_message(
@@ -971,15 +1057,9 @@ impl<R: Remote> SyncEngine<R> {
         }
         let _ = self.seed_sent_images(&record, html, extras);
         self.store.upsert_messages(std::slice::from_ref(&record))?;
-        self.update_chat_preview(std::slice::from_ref(&record))?;
-        let mut state = self.store.sync_state(conversation_id)?.unwrap_or_default();
-        if state
-            .newest_seen
-            .is_some_and(|newest| newest < record.created_at)
-        {
-            state.newest_seen = Some(record.created_at);
-            self.store.set_sync_state(conversation_id, &state)?;
-        }
+        self.update_chat_preview(std::slice::from_ref(&record), false)?;
+        // `newest_seen` stays: messages by others may be missing before this one, and the next sync
+        // reads only back to it.
         self.announce(conversation_id, true);
         Ok(record)
     }
@@ -1026,6 +1106,11 @@ pub(crate) fn outgoing(
         ensure_allowed_in_chat(mentions)?;
     }
     Ok(apply_mentions(html, mentions))
+}
+
+/// A channel meeting's chat: its conversation id is the meeting's thread (`19:meeting_…`).
+fn is_meeting_thread(conversation_id: &str) -> bool {
+    conversation_id.starts_with("19:meeting_")
 }
 
 fn missing_attachment_id() -> Error {

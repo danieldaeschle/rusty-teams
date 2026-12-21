@@ -11,4 +11,6 @@ pub mod spinner;
 pub mod widgets;
 
 #[cfg(test)]
+mod scrollable_layout;
+#[cfg(test)]
 mod touch_scroll;

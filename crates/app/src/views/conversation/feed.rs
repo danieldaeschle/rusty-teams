@@ -10,6 +10,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
+use crate::chat_settings_actions::ChannelPostOrder;
+
 use super::{ConversationView, ViewMode};
 use crate::i18n::tr;
 use crate::notice::short_error;
@@ -32,7 +34,8 @@ pub(super) fn subject_input(
     cx: &mut Context<ConversationView>,
 ) -> Entity<InputState> {
     cx.new(|cx| {
-        InputState::new(window, cx).placeholder(crate::views::composer::SUBJECT_PLACEHOLDER)
+        InputState::new(window, cx)
+            .placeholder(crate::i18n::tr(crate::views::composer::SUBJECT_PLACEHOLDER))
     })
 }
 
@@ -43,6 +46,14 @@ impl ConversationView {
                 .current
                 .as_ref()
                 .is_some_and(|current| current.mode == ViewMode::ThreadList)
+    }
+
+    pub(super) fn channel_post_order(&self, cx: &App) -> ChannelPostOrder {
+        self.app.read(cx).channel_post_order
+    }
+
+    pub(super) fn feed_newest_first(&self, cx: &App) -> bool {
+        self.in_feed() && self.channel_post_order(cx) == ChannelPostOrder::NewestFirst
     }
 
     pub fn start_channel_post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -302,12 +313,16 @@ impl ConversationView {
         }
     }
 
-    pub(super) fn render_new_post(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_new_post(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.in_feed() || self.pane != ChannelPane::Posts {
             return None;
         }
         let proposal_card = self
-            .render_proposal_card(cx)
+            .render_proposal_card(false, window, cx)
             .map(|card| div().w_full().pt(px(FEED_CARD_TOP)).child(card));
         if !self.new_post_open {
             let view = cx.entity().downgrade();
@@ -386,6 +401,7 @@ impl ConversationView {
             self.current.as_ref().map(|current| &current.mode),
             Some(ViewMode::Thread(_))
         ) && !self.draft_active
+            && self.pinned_thread.is_none()
         {
             self.back_to_threads(cx);
             return true;
@@ -408,6 +424,7 @@ impl ConversationView {
             self.rows = Rc::new(RefCell::new(Vec::new()));
         }
         current.mode = ViewMode::Thread(root_id);
+        current.pending_reply_jump = None;
         self.reply_root = None;
     }
 
@@ -416,6 +433,7 @@ impl ConversationView {
             return false;
         };
         current.mode = ViewMode::ThreadList;
+        current.pending_reply_jump = None;
         match self.feed_stash.take() {
             Some(stash) => {
                 self.scroller = stash.scroller;
@@ -523,8 +541,122 @@ impl ConversationView {
             Err(error) => Some(short_error(&error)),
         };
         if let Some(failure) = failure {
-            self.notice = Some(format!("Could not load all replies: {failure}"));
+            self.notice = Some(crate::i18n::tr_with(
+                "conversation.notice.load_replies_failed",
+                &[("error", &failure)],
+            ));
         }
         self.rebuild(false, cx);
+        if let Some(reply_id) = self.current.as_mut().and_then(|current| {
+            // Overlapping refreshes may finish before the selected reply arrives.
+            current.pending_reply_jump.take_if(|id| {
+                self.rows
+                    .borrow()
+                    .iter()
+                    .any(|row| row.key() == id.as_str())
+            })
+        }) {
+            self.reveal_row(reply_id.clone(), reply_id, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+    use store::{MessageRecord, Store};
+
+    use super::ConversationView;
+    use crate::app_state::{AppState, MessageJump, Selection};
+
+    #[gpui_kit::test]
+    fn channel_search_reveals_the_reply_when_the_thread_arrives(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let channel = "19:reviews@thread.tacv2";
+        let root = MessageRecord {
+            conversation_id: channel.into(),
+            message_id: "root".into(),
+            body_html: "<p>Review</p>".into(),
+            created_at: chrono::Utc::now(),
+            ..Default::default()
+        };
+        let reply = |id: &str| MessageRecord {
+            message_id: id.into(),
+            reply_to_id: Some(root.message_id.clone()),
+            body_html: "<p>Reply</p>".into(),
+            created_at: root.created_at + chrono::Duration::minutes(1),
+            ..root.clone()
+        };
+        let (app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store.clone(), Default::default());
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (app, view)
+        });
+        let jump = |id: &str| MessageJump {
+            selection: Selection::Channel(channel.into()),
+            message_id: id.into(),
+            root_message_id: Some("root".into()),
+        };
+
+        // Offline, the reply may be the only cached message in its thread.
+        store.upsert_messages(&[reply("cached")]).unwrap();
+        app.update(cx, |state, cx| state.jump_to(jump("cached"), cx));
+        view.update(cx, |view, cx| {
+            assert_eq!(view.open_thread_root().as_deref(), Some("root"));
+            assert_eq!(view.highlighted_message.as_deref(), Some("cached"));
+            view.back_to_threads(cx);
+        });
+
+        // A search pick while the post is loading must survive the post's completion.
+        view.update(cx, |view, cx| view.show_loading_post("root".into(), cx));
+        app.update(cx, |state, cx| state.jump_to(jump("first"), cx));
+        store
+            .upsert_messages(&[root.clone(), reply("first")])
+            .unwrap();
+        view.update(cx, |view, cx| {
+            let post = teams_core::OpenedPost {
+                record: root.clone(),
+                replies_loaded: true,
+            };
+            view.finish_loading_post(channel, "root", Ok(Ok(Some(post))), cx);
+            assert_eq!(view.highlighted_message.as_deref(), Some("first"));
+            view.back_to_threads(cx);
+        });
+
+        // Once the root is cached, the missing reply arrives in the thread refresh instead.
+        app.update(cx, |state, cx| state.jump_to(jump("second"), cx));
+        view.update(cx, |view, cx| {
+            assert_eq!(view.open_thread_root().as_deref(), Some("root"));
+            view.finish_thread_refresh(
+                channel,
+                "root",
+                Ok(Err(teams_core::Error::Io(std::io::Error::other("offline")))),
+                cx,
+            );
+            view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
+            store.upsert_messages(&[reply("second")]).unwrap();
+            view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
+            assert_eq!(view.highlighted_message.as_deref(), Some("second"));
+        });
+
+        // A newer pick supersedes the missing reply even in the same thread.
+        app.update(cx, |state, cx| state.jump_to(jump("late"), cx));
+        app.update(cx, |state, cx| state.jump_to(jump("first"), cx));
+        view.update(cx, |view, cx| {
+            store.upsert_messages(&[reply("late")]).unwrap();
+            view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
+            assert_eq!(view.highlighted_message.as_deref(), Some("first"));
+        });
     }
 }

@@ -70,6 +70,33 @@ impl AppState {
                     .await
                     .map_err(|error| short_error(&error))
             })
+        } else if self.personal_session.is_some() {
+            let display_name = crate::people::resolve_names(self, std::slice::from_ref(&owned_id))
+                .remove(&owned_id);
+            let entry = self.profiles.entry(owned_id.clone()).or_default();
+            entry.profile = Some(Arc::new(PersonProfile {
+                user_id: owned_id,
+                display_name,
+                job_title: None,
+                department: None,
+                company: None,
+                office_location: None,
+                email: None,
+                work_phones: Vec::new(),
+                mobile_phone: None,
+                manager: None,
+                direct_reports: Vec::new(),
+                time_zone: None,
+                availability: None,
+                status_message: None,
+                out_of_office: None,
+                work_location: None,
+            }));
+            entry.fetching = false;
+            entry.failed = false;
+            entry.fetched_at = Some(now);
+            self.changed(cx);
+            return;
         } else {
             entry.failed = true;
             self.changed(cx);
@@ -116,7 +143,11 @@ impl AppState {
 
     pub fn copy_profile_email(&mut self, email: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(email.to_owned()));
-        self.raise_notice("Email copied".to_owned(), None, cx);
+        self.raise_notice(
+            app_base::ui_locale::tr("state.profile.email_copied"),
+            None,
+            cx,
+        );
     }
 
     pub fn open_chat_with(&mut self, user_id: &str, cx: &mut Context<Self>) {
@@ -150,11 +181,19 @@ impl AppState {
             return;
         }
         if self.mode.read_only {
-            self.raise_notice("Read-only mode: chat not created".to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("state.read_only.chat_not_created"),
+                None,
+                cx,
+            );
             return;
         }
         let Some(engine) = self.engine.clone() else {
-            self.raise_notice("No chat with this person yet".to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("state.profile.no_chat_yet"),
+                None,
+                cx,
+            );
             return;
         };
         let user_id = user_id.to_owned();
@@ -167,15 +206,20 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let outcome = receiver
                 .await
-                .unwrap_or_else(|_| Err("cancelled".to_owned()));
+                .unwrap_or_else(|_| Err(app_base::ui_locale::tr("state.cancelled")));
             this.update(cx, |state, cx| match outcome {
                 Ok(chat_id) => {
                     state.reload_sidebar(cx);
                     then(state, &chat_id, cx);
                 }
-                Err(reason) => {
-                    state.raise_notice(format!("Chat could not be opened: {reason}"), None, cx)
-                }
+                Err(reason) => state.raise_notice(
+                    app_base::ui_locale::tr_with(
+                        "state.profile.chat_open_failed",
+                        &[("reason", &reason)],
+                    ),
+                    None,
+                    cx,
+                ),
             })
             .ok();
         })

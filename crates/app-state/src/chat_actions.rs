@@ -57,7 +57,7 @@ impl AppState {
         let revert_id = owned_id.clone();
         let restored_read_at = chat.last_read_at.unwrap_or(last_message_at);
         self.run_chat_action(
-            "Mark as unread",
+            app_base::ui_locale::tr("state.label.mark_unread"),
             async move {
                 match message_created_at {
                     Some(created_at) => engine.mark_unread_from(&owned_id, created_at).await,
@@ -91,7 +91,11 @@ impl AppState {
         let owned_id = chat_id.to_owned();
         let revert_id = owned_id.clone();
         self.run_chat_action(
-            if muted { "Mute" } else { "Unmute" },
+            if muted {
+                app_base::ui_locale::tr("state.label.mute")
+            } else {
+                app_base::ui_locale::tr("state.label.unmute")
+            },
             async move { engine.set_chat_muted(&owned_id, muted).await },
             move |state, cx| {
                 let _ = state.store.set_chat_muted(&revert_id, !muted);
@@ -127,7 +131,7 @@ impl AppState {
         let owned_id = channel_id.to_owned();
         let revert_id = owned_id.clone();
         self.run_chat_action(
-            "Change notifications",
+            app_base::ui_locale::tr("state.label.change_notifications"),
             async move {
                 engine
                     .set_channel_notifications(&owned_id, notifications)
@@ -164,14 +168,19 @@ impl AppState {
         };
         let owned_id = chat_id.to_owned();
         let undo_id = owned_id.clone();
-        let text = format!("\"{}\" hidden", truncated(&chat_title(&chat), TITLE_LIMIT));
+        let text = app_base::ui_locale::tr_with(
+            "state.chat.hidden",
+            &[("title", &truncated(&chat_title(&chat), TITLE_LIMIT))],
+        );
         self.run_chat_action(
-            "Hide",
+            app_base::ui_locale::tr("state.label.hide"),
             async move { engine.hide_chat(&owned_id).await },
             move |state, cx| state.restore_chat_locally(&chat, cx),
             move |state, cx| {
-                let undo =
-                    NoticeAction::new("Undo", move |state, cx| state.unhide_chat(&undo_id, cx));
+                let undo = NoticeAction::new(
+                    &app_base::ui_locale::tr("state.label.undo"),
+                    move |state, cx| state.unhide_chat(&undo_id, cx),
+                );
                 state.raise_notice(text, Some(undo), cx);
             },
             cx,
@@ -184,7 +193,7 @@ impl AppState {
         };
         let owned_id = chat_id.to_owned();
         self.run_chat_action(
-            "Undo",
+            app_base::ui_locale::tr("state.label.undo"),
             async move { engine.unhide_chat(&owned_id).await },
             |_, _| {},
             |_, _| {},
@@ -205,7 +214,7 @@ impl AppState {
         };
         let owned_id = chat_id.to_owned();
         self.run_chat_action(
-            "Leave chat",
+            app_base::ui_locale::tr("state.label.leave_chat"),
             async move { engine.leave_chat(&owned_id).await },
             move |state, cx| state.restore_chat_locally(&chat, cx),
             |_, _| {},
@@ -233,7 +242,7 @@ impl AppState {
         };
         let (owned_chat_id, owned_user_id) = (chat_id.to_owned(), user_id.to_owned());
         self.run_chat_action(
-            "Remove from chat",
+            app_base::ui_locale::tr("state.label.remove_from_chat"),
             async move {
                 engine
                     .remove_chat_member(&owned_chat_id, &owned_user_id)
@@ -268,7 +277,7 @@ impl AppState {
         };
         let owned_chat_id = chat_id.to_owned();
         self.run_chat_action(
-            "Add people",
+            app_base::ui_locale::tr("state.label.add_people"),
             async move {
                 engine
                     .add_chat_members(&owned_chat_id, &people, share)
@@ -343,7 +352,7 @@ impl AppState {
         };
         let owned_id = chat_id.to_owned();
         self.run_chat_action(
-            "Remove chat history",
+            app_base::ui_locale::tr("state.label.remove_history"),
             async move { engine.remove_chat_history(&owned_id).await },
             move |state, cx| state.restore_chat_locally(&chat, cx),
             |_, _| {},
@@ -383,7 +392,7 @@ impl AppState {
         };
         let owned_id = chat_id.to_owned();
         self.run_chat_action(
-            "Rename group chat",
+            app_base::ui_locale::tr("state.label.rename_group"),
             async move { engine.rename_chat(&owned_id, &topic).await },
             move |state, cx| state.restore_chat_locally(&chat, cx),
             |_, _| {},
@@ -431,7 +440,7 @@ impl AppState {
         let owned_id = chat_id.to_owned();
         let (failed_id, done_id) = (owned_id.clone(), owned_id.clone());
         self.run_chat_action(
-            "Change group picture",
+            app_base::ui_locale::tr("state.label.change_picture"),
             async move {
                 let outcome = engine.set_chat_picture(&owned_id, picture).await;
                 if let Err(error) = &outcome {
@@ -455,6 +464,22 @@ impl AppState {
         self.start_new_chat(cx);
     }
 
+    /// Teams offers no file attachments in a chat with people from another organization.
+    pub fn chat_has_external_member(&self, chat_id: &str) -> bool {
+        self.sidebar
+            .chats
+            .iter()
+            .find(|chat| chat.id == chat_id)
+            .is_some_and(|chat| {
+                chat.members.iter().any(|member| {
+                    member
+                        .user_id
+                        .as_deref()
+                        .is_some_and(|user_id| self.directory.is_external(user_id))
+                })
+            })
+    }
+
     pub(crate) fn chat_record(&self, chat_id: &str) -> Option<ChatRecord> {
         self.sidebar
             .chats
@@ -469,7 +494,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Option<Option<std::sync::Arc<crate::backend::Engine>>> {
         if self.mode.read_only {
-            self.raise_notice("Read-only mode: chat not changed".to_owned(), None, cx);
+            self.raise_notice(app_base::ui_locale::tr("state.read_only.chat"), None, cx);
             return None;
         }
         match self.engine.clone() {
@@ -493,7 +518,7 @@ impl AppState {
 
     pub(crate) fn leave_removed_selection(&mut self, next: Option<String>, cx: &mut Context<Self>) {
         match next {
-            Some(next_id) => self.select(Selection::Chat(next_id), cx),
+            Some(next_id) => self.select(self.list_selection(next_id), cx),
             None => {
                 self.selection = None;
                 self.keep_unread = None;
@@ -513,25 +538,36 @@ impl AppState {
         next_chat_id(&self.chat_sections(), chat_id)
     }
 
-    pub fn adjacent_chat_id(&self, step: Step) -> Option<String> {
-        let current = match &self.selection {
-            Some(Selection::Chat(chat_id)) => Some(chat_id.as_str()),
-            _ => None,
-        };
-        step_id(&visible_chat_ids(&self.chat_sections()), current, step)
+    /// A row of the chat list is a chat or a channel kept in a chat folder.
+    fn list_selection(&self, id: String) -> Selection {
+        crate::app_state::selection_for(&self.sidebar, &id).unwrap_or(Selection::Chat(id))
     }
 
-    pub fn adjacent_unread_chat_id(&self, step: Step) -> Option<String> {
-        let current = match &self.selection {
-            Some(Selection::Chat(chat_id)) => Some(chat_id.as_str()),
+    fn list_position(&self) -> Option<&str> {
+        match &self.selection {
+            Some(Selection::Chat(id) | Selection::Channel(id)) => Some(id.as_str()),
             _ => None,
-        };
-        step_unread_id(&self.chat_sections(), current, step)
+        }
+    }
+
+    pub fn adjacent_chat_selection(&self, step: Step) -> Option<Selection> {
+        step_id(
+            &visible_chat_ids(&self.chat_sections()),
+            self.list_position(),
+            step,
+        )
+        .map(|id| self.list_selection(id))
+    }
+
+    pub fn adjacent_unread_chat_selection(&self, step: Step) -> Option<Selection> {
+        step_unread_id(&self.chat_sections(), self.list_position(), step)
+            .map(|id| self.list_selection(id))
     }
 
     fn chat_sections(&self) -> Vec<Section> {
         let input = SectionInput {
             chats: &self.sidebar.chats,
+            teams: &self.sidebar.teams,
             directory: &self.directory,
             collapsed: &self.collapsed,
             expanded_lists: &self.expanded_lists,
@@ -544,24 +580,32 @@ impl AppState {
 
     pub fn run_chat_action(
         &mut self,
-        label: &'static str,
+        label: impl Into<String>,
         call: impl Future<Output = teams_core::Result<()>> + Send + 'static,
         revert: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         on_success: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let label = label.into();
         let receiver = crate::runtime::spawn(call);
         cx.spawn(async move |this, cx| {
             let failure = match receiver.await {
                 Ok(Ok(())) => None,
                 Ok(Err(error)) => Some(short_error(&error)),
-                Err(_) => Some("cancelled".to_owned()),
+                Err(_) => Some(app_base::ui_locale::tr("state.cancelled")),
             };
             this.update(cx, |state, cx| match failure {
                 None => on_success(state, cx),
                 Some(reason) => {
                     revert(state, cx);
-                    state.raise_notice(format!("{label} failed: {reason}"), None, cx);
+                    state.raise_notice(
+                        app_base::ui_locale::tr_with(
+                            "state.action_failed",
+                            &[("label", &label), ("reason", &reason)],
+                        ),
+                        None,
+                        cx,
+                    );
                 }
             })
             .ok();
@@ -598,6 +642,33 @@ mod tests {
             )
             .unwrap();
         teams_core::prepare_group_picture(&bytes).unwrap()
+    }
+
+    #[test]
+    fn a_chat_with_someone_from_another_organization_is_external() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, Mode::default());
+        let member = |user_id: &str| store::MemberRecord {
+            user_id: Some(user_id.into()),
+            display_name: user_id.into(),
+        };
+        state.sidebar.chats = vec![
+            ChatRecord {
+                members: vec![member("me"), member("ann")],
+                ..chat("mixed", "meeting")
+            },
+            ChatRecord {
+                members: vec![member("me"), member("bob")],
+                ..chat("own", "group")
+            },
+        ];
+        state
+            .directory
+            .external
+            .insert("ann".into(), Some("Other Corp".into()));
+        assert!(state.chat_has_external_member("mixed"));
+        assert!(!state.chat_has_external_member("own"));
+        assert!(!state.chat_has_external_member("unknown"));
     }
 
     #[gpui_kit::test]

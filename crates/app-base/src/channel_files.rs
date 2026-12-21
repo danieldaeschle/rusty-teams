@@ -75,8 +75,8 @@ impl LibraryPath {
 
 pub fn count_label(child_count: u64) -> String {
     match child_count {
-        1 => "1 item".to_owned(),
-        count => format!("{count} items"),
+        1 => crate::ui_locale::tr("base.drive.one_item"),
+        count => crate::ui_locale::tr_with("base.drive.items", &[("count", &count.to_string())]),
     }
 }
 
@@ -88,7 +88,7 @@ pub fn size_label(entry: &DriveEntry) -> String {
 }
 
 pub fn sorted_entries(mut entries: Vec<DriveEntry>) -> Vec<DriveEntry> {
-    entries.sort_by_cached_key(|entry| (!entry.is_folder(), entry.name.to_lowercase()));
+    entries.sort_by_cached_key(|entry| (!entry.is_folder(), store::name_sort_key(&entry.name)));
     entries
 }
 
@@ -149,10 +149,10 @@ pub enum SharedGroup {
 }
 
 impl SharedGroup {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            SharedGroup::ThisWeek => "This week",
-            SharedGroup::Earlier => "Earlier",
+            SharedGroup::ThisWeek => crate::ui_locale::tr("status.duration_this_week"),
+            SharedGroup::Earlier => crate::ui_locale::tr("base.drive.earlier"),
         }
     }
 }
@@ -363,6 +363,28 @@ mod tests {
         ]);
         let names: Vec<&str> = sorted.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(names, ["alpha", "Zeta", "a.pdf", "b.pdf"]);
+    }
+
+    #[test]
+    fn names_with_an_accent_sort_under_their_letter() {
+        let sorted = sorted_entries(vec![
+            entry("Zahlen.xlsx", None, 1),
+            entry("Évaluation.docx", None, 1),
+            entry("Fiche.pdf", None, 1),
+            entry("Zeitplan", Some(0), 0),
+            entry("Übersicht", Some(0), 0),
+        ]);
+        let names: Vec<&str> = sorted.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Übersicht",
+                "Zeitplan",
+                "Évaluation.docx",
+                "Fiche.pdf",
+                "Zahlen.xlsx"
+            ]
+        );
     }
 
     #[test]

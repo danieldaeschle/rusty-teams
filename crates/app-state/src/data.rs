@@ -57,15 +57,15 @@ pub enum PresenceKind {
 }
 
 impl PresenceKind {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            PresenceKind::Available => "Available",
-            PresenceKind::Busy => "Busy",
-            PresenceKind::DoNotDisturb => "Do not disturb",
-            PresenceKind::Away => "Away",
-            PresenceKind::OutOfOffice => "Out of office",
-            PresenceKind::Offline => "Offline",
-            PresenceKind::Unknown => "",
+            PresenceKind::Available => app_base::ui_locale::tr("status.available"),
+            PresenceKind::Busy => app_base::ui_locale::tr("status.busy"),
+            PresenceKind::DoNotDisturb => app_base::ui_locale::tr("status.do_not_disturb"),
+            PresenceKind::Away => app_base::ui_locale::tr("status.away"),
+            PresenceKind::OutOfOffice => app_base::ui_locale::tr("state.presence.out_of_office"),
+            PresenceKind::Offline => app_base::ui_locale::tr("status.offline"),
+            PresenceKind::Unknown => String::new(),
         }
     }
 
@@ -124,6 +124,12 @@ pub struct ImageEntry {
     pub size: Option<(u32, u32)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropEdge {
+    Above,
+    Below,
+}
+
 #[derive(Default)]
 pub struct Directory {
     pub me: Option<Person>,
@@ -135,12 +141,16 @@ pub struct Directory {
     pub avatars: HashMap<String, AvatarState>,
     pub presence: HashMap<String, (PresenceKind, Instant)>,
     pub activity: HashMap<String, Activity>,
+    pub off_work: HashSet<String>,
+    pub last_active: HashMap<String, String>,
     pub presence_cached: HashMap<String, PresenceKind>,
     pub presence_requested: HashMap<String, Instant>,
     pub presence_pending: HashSet<String>,
     pub images: HashMap<String, ImageEntry>,
     pub images_requested: HashSet<String>,
     pub(crate) image_prefetch: Option<String>,
+    /// Pictures fetched for a toast that nobody looks at yet, see [`Directory::start_quiet_image`].
+    pub(crate) quiet_images: HashSet<String>,
     pub images_failed: HashMap<String, Instant>,
     pub avatars_failed: HashMap<String, Instant>,
     /// People of other organizations, with their organization's name when known.
@@ -182,6 +192,31 @@ impl Directory {
     pub fn mark_image_failed(&mut self, key: &str) {
         self.images_failed.insert(key.to_owned(), Instant::now());
         self.images_requested.remove(key);
+    }
+
+    /// Whether a toast may fetch `key` on its own: only when nobody has it, fetches it or is waiting
+    /// out a failure, so the quiet fetch never joins, and never shares the outcome of, a chat's.
+    pub fn start_quiet_image(&mut self, key: &str) -> bool {
+        !self.images.contains_key(key)
+            && !self.image_in_cooldown(key)
+            && !self.images_requested.contains(key)
+            && self.image_prefetch.as_deref() != Some(key)
+            && self.quiet_images.insert(key.to_owned())
+    }
+
+    /// Ends a toast's fetch with the stored file, if any. A chat that asked meanwhile waited on it:
+    /// it gets the picture, or may ask again at once, with no cooldown. `true` when it changed.
+    pub fn finish_quiet_image(&mut self, key: &str, path: Option<&Path>) -> bool {
+        if !self.quiet_images.remove(key) {
+            return false;
+        }
+        match path {
+            Some(path) => {
+                self.set_image(key, path);
+                true
+            }
+            None => self.images_requested.remove(key),
+        }
     }
 
     pub fn set_image(&mut self, key: &str, path: &Path) {
@@ -334,10 +369,53 @@ impl Directory {
         }
     }
 
-    pub fn status_label(&self, user_id: &str, presence: Presence) -> &'static str {
-        match self.activity.get(user_id) {
-            Some(activity) if matches!(presence, Presence::Live(_)) => activity_label(*activity),
-            _ => presence.kind().label(),
+    pub fn set_presence_detail(
+        &mut self,
+        user_id: &str,
+        off_work: bool,
+        last_active_at: Option<String>,
+    ) -> bool {
+        let off_changed = if off_work {
+            self.off_work.insert(user_id.to_owned())
+        } else {
+            self.off_work.remove(user_id)
+        };
+        let last_changed = match last_active_at {
+            Some(timestamp) => {
+                self.last_active
+                    .insert(user_id.to_owned(), timestamp.clone())
+                    .as_deref()
+                    != Some(timestamp.as_str())
+            }
+            None => self.last_active.remove(user_id).is_some(),
+        };
+        off_changed || last_changed
+    }
+
+    pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
+        let base = if presence.kind() == PresenceKind::Offline && self.off_work.contains(user_id) {
+            "Teams is off".to_owned()
+        } else {
+            match self.activity.get(user_id) {
+                Some(activity) if matches!(presence, Presence::Live(_)) => {
+                    activity_label(*activity)
+                }
+                _ => presence.kind().label(),
+            }
+        };
+        if presence.kind() != PresenceKind::Available
+            && let Some(when) = self
+                .last_active
+                .get(user_id)
+                .and_then(|iso| format_last_seen(iso))
+        {
+            if base.is_empty() {
+                format!("Last seen {when}")
+            } else {
+                format!("{base} · Last seen {when}")
+            }
+        } else {
+            base
         }
     }
 
@@ -455,7 +533,56 @@ impl Directory {
         }
     }
 
-    pub fn slot_of(&self, folder_id: &str, conversation_id: &str) -> Option<usize> {
+    /// The `move_targets` a conversation can go to: all but the folder that holds it now.
+    pub fn move_targets_for(&self, conversation_id: &str) -> Vec<(String, String)> {
+        let current = self
+            .folder_of(conversation_id)
+            .map(|folder| folder.id.clone());
+        self.move_targets()
+            .into_iter()
+            .filter(|(folder_id, _)| current.as_ref() != Some(folder_id))
+            .collect()
+    }
+
+    /// The index a dropped chat takes beside `target_id`, counted without the dropped chat.
+    pub fn drop_slot(
+        &self,
+        folder_id: &str,
+        conversation_id: &str,
+        target_id: &str,
+        edge: DropEdge,
+    ) -> Option<usize> {
+        let target_slot = self
+            .folders
+            .iter()
+            .find(|folder| folder.id == folder_id)?
+            .conversation_ids
+            .iter()
+            .filter(|id| *id != conversation_id)
+            .position(|id| id == target_id)?;
+        Some(match edge {
+            DropEdge::Above => target_slot,
+            DropEdge::Below => target_slot + 1,
+        })
+    }
+
+    /// The side a drop lands on when no line was shown: below when dragged down, above when up.
+    pub fn edge_from_drag_direction(
+        &self,
+        folder_id: &str,
+        conversation_id: &str,
+        target_id: &str,
+    ) -> DropEdge {
+        let slot = |id: &str| self.slot_of(folder_id, id);
+        match (slot(conversation_id), slot(target_id)) {
+            (Some(dragged_slot), Some(target_slot)) if dragged_slot < target_slot => {
+                DropEdge::Below
+            }
+            _ => DropEdge::Above,
+        }
+    }
+
+    fn slot_of(&self, folder_id: &str, conversation_id: &str) -> Option<usize> {
         self.folders
             .iter()
             .find(|folder| folder.id == folder_id)?
@@ -634,7 +761,8 @@ fn folder_kind(kind: &str) -> FolderKind {
     }
 }
 
-pub fn folders(store: &Store, pinned_ids: &[String]) -> Vec<FolderInfo> {
+/// The stored folders. Before the first folder read, an empty Favorites folder.
+pub fn folders(store: &Store) -> Vec<FolderInfo> {
     let stored: Vec<FolderInfo> = store
         .folders()
         .unwrap_or_default()
@@ -655,7 +783,7 @@ pub fn folders(store: &Store, pinned_ids: &[String]) -> Vec<FolderInfo> {
         name: String::new(),
         kind: FolderKind::Favorites,
         expanded: None,
-        conversation_ids: pinned_ids.to_vec(),
+        conversation_ids: Vec::new(),
     }]
 }
 
@@ -716,6 +844,26 @@ pub fn unread_importance(
         .collect()
 }
 
+fn format_last_seen(iso: &str) -> Option<String> {
+    let parsed = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
+    let elapsed = chrono::Utc::now().signed_duration_since(parsed.with_timezone(&chrono::Utc));
+    let secs = elapsed.num_seconds();
+    if secs < 0 {
+        return None;
+    }
+    if secs < 60 {
+        Some("just now".to_owned())
+    } else if secs < 3600 {
+        Some(format!("{}m ago", secs / 60))
+    } else if secs < 86_400 {
+        Some(format!("{}h ago", secs / 3600))
+    } else if secs < 172_800 {
+        Some("yesterday".to_owned())
+    } else {
+        Some(parsed.format("%b %-d").to_string())
+    }
+}
+
 pub fn presence_kind_of(availability: Availability) -> PresenceKind {
     match availability {
         Availability::Available => PresenceKind::Available,
@@ -734,12 +882,14 @@ pub fn shown_presence(availability: Availability, activity: Option<Activity>) ->
     }
 }
 
-pub fn activity_label(activity: Activity) -> &'static str {
+pub fn activity_label(activity: Activity) -> String {
     match activity {
-        Activity::InACall => "In a call",
-        Activity::InAConferenceCall | Activity::InAMeeting => "In a meeting",
-        Activity::Presenting => "Presenting",
-        Activity::OutOfOffice => "Out of office",
+        Activity::InACall => app_base::ui_locale::tr("state.presence.in_call"),
+        Activity::InAConferenceCall | Activity::InAMeeting => {
+            app_base::ui_locale::tr("state.presence.in_meeting")
+        }
+        Activity::Presenting => app_base::ui_locale::tr("state.presence.presenting"),
+        Activity::OutOfOffice => app_base::ui_locale::tr("state.presence.out_of_office"),
     }
 }
 
@@ -836,7 +986,8 @@ pub async fn download_demo_emoticon(url: String) -> Option<std::path::PathBuf> {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     });
     // The user's own cache folder, not the shared temp folder another user could plant files in.
-    let folder = store::account::project_dirs()?
+    let folder = store::account::process()
+        .dirs()?
         .cache_dir()
         .join("demo-emoticons");
     std::fs::create_dir_all(&folder).ok()?;
@@ -897,6 +1048,31 @@ pub fn remove_from_folder(engine: &Arc<Engine>, conversation_id: &str, folder_id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_toast_fetch_never_puts_the_chat_on_cooldown() {
+        let mut directory = Directory::default();
+        directory.images_requested.insert("visible".to_owned());
+        assert!(!directory.start_quiet_image("visible"));
+        directory.image_prefetch = Some("prefetch".to_owned());
+        assert!(!directory.start_quiet_image("prefetch"));
+        assert!(!directory.images_requested.contains("prefetch"));
+
+        // The chat asks while the toast fetches: after a failure it may ask again at once.
+        assert!(directory.start_quiet_image("emoji"));
+        assert!(!directory.start_quiet_image("emoji"));
+        assert_eq!(directory.images_to_request(["emoji".to_owned()]), ["emoji"]);
+        assert!(directory.finish_quiet_image("emoji", None));
+        assert!(!directory.image_failed("emoji"));
+        assert_eq!(directory.images_to_request(["emoji".to_owned()]), ["emoji"]);
+
+        // A failure nobody waited for changes nothing; a stored file reaches the toast.
+        assert!(directory.start_quiet_image("unseen"));
+        assert!(!directory.finish_quiet_image("unseen", None));
+        assert!(directory.start_quiet_image("unseen"));
+        assert!(directory.finish_quiet_image("unseen", Some(Path::new("/missing.png"))));
+        assert!(directory.image("unseen").is_some());
+    }
 
     #[test]
     fn public_https_card_images_are_requested_apart_from_account_ones() {
@@ -1045,8 +1221,34 @@ mod tests {
         assert!(directory.folders[1].conversation_ids.is_empty());
         directory.place("b", Some("work"), Some(9));
         assert_eq!(directory.folders[1].conversation_ids, vec!["b"]);
-        assert_eq!(directory.slot_of("fav", "c"), Some(1));
-        assert_eq!(directory.slot_of("work", "c"), None);
+    }
+
+    #[test]
+    fn drop_slot_is_above_or_below_the_target_without_the_dropped_chat() {
+        let directory = Directory {
+            folders: vec![folder("fav", FolderKind::Favorites, &["a", "b", "c", "d"])],
+            ..Default::default()
+        };
+        let slot = |chat, target, edge| directory.drop_slot("fav", chat, target, edge);
+        assert_eq!(slot("a", "c", DropEdge::Above), Some(1));
+        assert_eq!(slot("a", "c", DropEdge::Below), Some(2));
+        assert_eq!(slot("d", "b", DropEdge::Above), Some(1));
+        assert_eq!(slot("d", "b", DropEdge::Below), Some(2));
+        assert_eq!(slot("x", "d", DropEdge::Below), Some(4));
+        assert_eq!(slot("a", "missing", DropEdge::Above), None);
+        assert_eq!(directory.drop_slot("work", "a", "b", DropEdge::Above), None);
+    }
+
+    #[test]
+    fn a_drop_without_a_line_lands_on_the_side_the_chat_came_from() {
+        let directory = Directory {
+            folders: vec![folder("fav", FolderKind::Favorites, &["a", "b", "c"])],
+            ..Default::default()
+        };
+        let edge = |chat, target| directory.edge_from_drag_direction("fav", chat, target);
+        assert_eq!(edge("a", "c"), DropEdge::Below);
+        assert_eq!(edge("c", "a"), DropEdge::Above);
+        assert_eq!(edge("x", "b"), DropEdge::Above);
     }
 
     #[test]
@@ -1150,6 +1352,27 @@ mod tests {
                 ("work".to_owned(), "work".to_owned())
             ]
         );
+    }
+
+    #[test]
+    fn move_targets_for_skip_the_folder_that_holds_the_conversation() {
+        let directory = Directory {
+            folders: vec![
+                folder("fav", FolderKind::Favorites, &["channel"]),
+                folder("work", FolderKind::UserCreated, &[]),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            directory.move_targets_for("channel"),
+            [("work".to_owned(), "work".to_owned())]
+        );
+        assert_eq!(directory.move_targets_for("other").len(), 2);
+        let only_favorites = Directory {
+            folders: vec![folder("fav", FolderKind::Favorites, &["channel"])],
+            ..Default::default()
+        };
+        assert!(only_favorites.move_targets_for("channel").is_empty());
     }
 
     #[test]

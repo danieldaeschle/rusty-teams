@@ -137,6 +137,7 @@ mod tests {
             calendar: true,
             transcripts: true,
             meetings: true,
+            granted: BTreeSet::new(),
         };
         assert_eq!(parse(&serialize(&policy)), policy);
     }

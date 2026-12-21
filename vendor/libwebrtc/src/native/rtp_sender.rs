@@ -84,6 +84,12 @@ impl RtpSender {
     pub fn set_video_encoder_backend(&self, backend: VideoEncoderBackend) {
         self.sys_handle.set_video_encoder_backend(backend.into());
     }
+
+    pub fn generate_key_frame(&self, rids: &[String]) -> Result<(), RtcError> {
+        self.sys_handle
+            .generate_key_frame(&rids.to_vec())
+            .map_err(|e| unsafe { sys_err::ffi::RtcError::from(e.what()).into() })
+    }
 }
 
 impl From<VideoEncoderBackend> for sys_webrtc::ffi::VideoEncoderBackend {

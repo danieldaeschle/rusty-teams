@@ -193,7 +193,7 @@ pub fn check(paths: &UpdatePaths) -> bool {
         running_version(),
         published.as_deref(),
         paths.update_exe.exists(),
-    )
+    ) && crate::release_signature::verify_file(&paths.update_exe).is_ok()
 }
 
 pub fn current_paths() -> Option<UpdatePaths> {
@@ -202,12 +202,15 @@ pub fn current_paths() -> Option<UpdatePaths> {
         .map(|exe| UpdatePaths::beside(&exe))
 }
 
-pub fn install_and_relaunch(paths: &UpdatePaths) -> Result<(), String> {
+/// `open_link` is a message link still waiting for its chat; the new version opens it.
+pub fn install_and_relaunch(paths: &UpdatePaths, open_link: Option<&str>) -> Result<(), String> {
     crate::release_signature::verify_file(&paths.update_exe)?;
     let files = RealFileSystem;
     let completed = apply_plan(&files, &swap_plan(paths))?;
+    // A message link still waiting for its chat opens in the new version.
+    let arguments = crate::start_flags::restart_arguments_with_link(open_link);
     match Command::new(&paths.exe)
-        .args(crate::start_flags::current_restart_arguments(None))
+        .args(arguments)
         .env(RELAUNCH_ENV, std::process::id().to_string())
         .spawn()
     {
@@ -280,6 +283,9 @@ mod platform {
 /// build folder or a package location is left alone. macOS ships a `.app` and does not
 /// swap its Mach-O in place.
 pub fn self_update_allowed() -> bool {
+    if !crate::release_signature::required() {
+        return false;
+    }
     #[cfg(target_os = "linux")]
     {
         return std::env::current_exe().is_ok_and(|executable| {
@@ -394,6 +400,27 @@ mod tests {
         fs::write(&paths.update_exe, "new").unwrap();
         fs::write(&paths.version_file, "b-2").unwrap();
         paths
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_keyless_build_installs_a_locally_staged_executable() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        assert!(!crate::release_signature::required());
+        let directory = tempfile::tempdir().unwrap();
+        let paths = install(directory.path());
+        fs::write(&paths.update_exe, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&paths.update_exe, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(check(&paths));
+        install_and_relaunch(&paths, None).unwrap();
+        assert_eq!(
+            fs::read_to_string(&paths.exe).unwrap(),
+            "#!/bin/sh\nexit 0\n"
+        );
+        assert_eq!(fs::read_to_string(&paths.old_exe).unwrap(), "old");
+        assert!(!paths.update_exe.exists());
+        assert!(!paths.version_file.exists());
     }
 
     #[test]

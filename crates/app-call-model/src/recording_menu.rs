@@ -9,20 +9,36 @@ pub enum RecordAction {
 impl RecordAction {
     pub fn label(self) -> &'static str {
         match self {
-            RecordAction::Start(RecordingKind::Video) => "Start recording",
-            RecordAction::Start(RecordingKind::AudioOnly) => "Record audio only",
-            RecordAction::Start(RecordingKind::TranscriptOnly) => "Start transcription only",
-            RecordAction::Stop(StopScope::Both | StopScope::RecordingOnly) => "Stop recording",
-            RecordAction::Stop(StopScope::TranscriptionOnly) => "Stop transcription",
+            RecordAction::Start(RecordingKind::Video) => {
+                crate::i18n::tr_static("calls.model.rec_start")
+            }
+            RecordAction::Start(RecordingKind::AudioOnly) => {
+                crate::i18n::tr_static("calls.model.rec_audio_only")
+            }
+            RecordAction::Start(RecordingKind::TranscriptOnly) => {
+                crate::i18n::tr_static("calls.model.rec_transcript_only")
+            }
+            RecordAction::Stop(StopScope::Both | StopScope::RecordingOnly) => {
+                crate::i18n::tr_static("calls.model.rec_stop")
+            }
+            RecordAction::Stop(StopScope::TranscriptionOnly) => {
+                crate::i18n::tr_static("calls.model.rec_stop_transcription")
+            }
         }
     }
 
     pub fn confirm_title(self) -> Option<&'static str> {
         match self {
             RecordAction::Start(_) => None,
-            RecordAction::Stop(StopScope::Both) => Some("Stop recording and transcription?"),
-            RecordAction::Stop(StopScope::RecordingOnly) => Some("Stop recording?"),
-            RecordAction::Stop(StopScope::TranscriptionOnly) => Some("Stop transcription?"),
+            RecordAction::Stop(StopScope::Both) => {
+                Some(crate::i18n::tr_static("calls.model.rec_confirm_both"))
+            }
+            RecordAction::Stop(StopScope::RecordingOnly) => {
+                Some(crate::i18n::tr_static("calls.model.rec_confirm_recording"))
+            }
+            RecordAction::Stop(StopScope::TranscriptionOnly) => Some(crate::i18n::tr_static(
+                "calls.model.rec_confirm_transcription",
+            )),
         }
     }
 }
@@ -38,7 +54,10 @@ pub fn record_actions(recording: bool, transcribing: bool) -> Vec<(RecordAction,
         (true, true) => vec![
             labelled(RecordAction::Stop(StopScope::RecordingOnly)),
             labelled(RecordAction::Stop(StopScope::TranscriptionOnly)),
-            (RecordAction::Stop(StopScope::Both), "Stop both"),
+            (
+                RecordAction::Stop(StopScope::Both),
+                crate::i18n::tr_static("calls.model.rec_stop_both"),
+            ),
         ],
         (true, false) => vec![labelled(RecordAction::Stop(StopScope::Both))],
         (false, true) => vec![labelled(RecordAction::Stop(StopScope::TranscriptionOnly))],
@@ -55,9 +74,11 @@ pub enum RecordingChip {
 impl RecordingChip {
     pub fn label(self) -> &'static str {
         match self {
-            RecordingChip::Recording => "Recording",
-            RecordingChip::RecordingAudio => "Recording audio",
-            RecordingChip::Transcribing => "Transcribing",
+            RecordingChip::Recording => crate::i18n::tr_static("calls.model.chip_recording"),
+            RecordingChip::RecordingAudio => {
+                crate::i18n::tr_static("calls.model.chip_recording_audio")
+            }
+            RecordingChip::Transcribing => crate::i18n::tr_static("calls.model.chip_transcribing"),
         }
     }
 }
