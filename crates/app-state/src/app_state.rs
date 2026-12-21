@@ -199,6 +199,9 @@ pub struct AppState {
     pub(crate) outbox_compose: Arc<Mutex<HashSet<String>>>,
     /// A compose send left a row queued while a resend was running. Replay it when that pass ends.
     pub(crate) outbox_resend_again: bool,
+    /// Rows compose released as still sending. The next resend takes them even when the cutoff
+    /// falls in the same stored millisecond.
+    pub(crate) outbox_replay_now: HashSet<String>,
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
     pub sign_in_host: Option<String>,
@@ -506,6 +509,7 @@ impl AppState {
             outbox_resending: false,
             outbox_compose: Arc::new(Mutex::new(HashSet::new())),
             outbox_resend_again: false,
+            outbox_replay_now: HashSet::new(),
             connection: if mode.demo {
                 ConnectionState::Online
             } else {
@@ -2414,9 +2418,20 @@ impl AppState {
                 app_base::diagnostics::record(
                     "connection: switching to the personal Teams Free path",
                 );
-                match app_base::account_context::try_adopt_personal_handoff(&self.account, account)
-                {
+                let previous = app_base::account_context::AccountContext::path(&self.account)
+                    .map(|path| app_base::account_context::AccountContext::load(&path))
+                    .as_ref()
+                    .and_then(previous_personal_cache_owner);
+                match app_base::account_context::try_adopt_personal_handoff(
+                    &self.account,
+                    account.clone(),
+                ) {
                     Ok(_) => {
+                        if let Some(previous) = previous.as_deref()
+                            && !session::personal_accounts_match(previous, &account)
+                        {
+                            remember_personal_cache_owner(&self.account, previous);
+                        }
                         if std::mem::replace(&mut self.relaunching, true) {
                             return;
                         }
@@ -2526,6 +2541,37 @@ impl AppState {
     }
 }
 
+/// The personal account a slot last used, from the handoff name or the typed personal email.
+fn previous_personal_cache_owner(
+    context: &app_base::account_context::AccountContext,
+) -> Option<String> {
+    context
+        .personal_account
+        .as_deref()
+        .map(str::trim)
+        .filter(|account| !account.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            (context.context == app_base::account_context::TeamsContext::Personal)
+                .then(|| context.typed_email().map(str::to_owned))
+                .flatten()
+        })
+}
+
+/// Records the personal cache owner before a handoff or account switch replaces the saved name.
+fn remember_personal_cache_owner(account: &store::account::Account, owner: &str) {
+    let Some(dir) = account.data_local_dir() else {
+        return;
+    };
+    let path = dir.join(app_base::account_context::TeamsContext::Personal.database_file());
+    if !path.is_file() {
+        return;
+    }
+    if let Ok(store) = Store::open(&path) {
+        crate::personal_sync::remember_cache_account_if_missing(&store, owner);
+    }
+}
+
 /// Drops a pending receipt only when this success still matches the horizon that was sent.
 /// A newer horizon written after the request left stays pending for its own retry.
 fn forget_pending_receipt(
@@ -2560,6 +2606,13 @@ impl AppState {
             return;
         }
         app_base::diagnostics::record("connection: switching account, back to the email prompt");
+        let previous = app_base::account_context::AccountContext::path(&self.account)
+            .map(|path| app_base::account_context::AccountContext::load(&path))
+            .as_ref()
+            .and_then(previous_personal_cache_owner);
+        if let Some(previous) = previous.as_deref() {
+            remember_personal_cache_owner(&self.account, previous);
+        }
         app_base::account_context::clear_and_skip_profile_detection(&self.account);
         self.relaunch_process(cx, "switch account", false, true);
     }

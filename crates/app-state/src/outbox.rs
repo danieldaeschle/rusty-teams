@@ -192,6 +192,29 @@ fn is_duplicate(
         })
 }
 
+/// Personal replay has no client message id. A row left behind after a successful post is
+/// treated as delivered when the same text is already in the chat.
+async fn personal_already_sent(
+    session: &session::Session,
+    store: &Store,
+    record: &OutboxRecord,
+    outgoing: &Outgoing,
+) -> bool {
+    let _ = refresh_personal_conversation(session, store, &record.conversation_id).await;
+    let Some(me) = store
+        .meta("me_user_id")
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty())
+    else {
+        return false;
+    };
+    let Ok(recent) = store.messages(&record.conversation_id, None, RECENT_MESSAGES) else {
+        return false;
+    };
+    is_duplicate(&recent, &me, record.created_at, &outgoing.text())
+}
+
 async fn already_sent(
     engine: &Engine,
     record: &OutboxRecord,
@@ -380,6 +403,10 @@ async fn personal_attempt(
     display_name: &str,
 ) -> teams_core::Result<Delivered> {
     ensure_personal_sendable(record.target, outgoing)?;
+    // A compose send that posted and then failed to delete its row must not be posted again.
+    if personal_already_sent(session, store, record, outgoing).await {
+        return Ok(Delivered::Complete { message_id: None });
+    }
     let body = personal_body_html(outgoing, uploaded, |image| {
         upload_personal_image(session, &record.conversation_id, image)
     })
@@ -575,23 +602,20 @@ fn replay_row(store: &Store, held: &Mutex<HashSet<String>>, id: &str) -> bool {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .contains(id);
-    !owned
-        && store
-            .sending_outbox()
-            .ok()
-            .is_some_and(|rows| rows.iter().any(|row| row.id == id))
+    !owned && store.outbox_is_sending(id).unwrap_or(false)
 }
 
 /// The rows saved before `cutoff`, by conversation in first-seen order.
 fn saved_before(
     records: Vec<OutboxRecord>,
     cutoff: DateTime<Utc>,
+    released: &HashSet<String>,
 ) -> Vec<(String, Vec<OutboxRecord>)> {
     let mut by_conversation: Vec<(String, Vec<OutboxRecord>)> = Vec::new();
     let mut positions: HashMap<String, usize> = HashMap::new();
     for record in records
         .into_iter()
-        .filter(|record| record.created_at < cutoff)
+        .filter(|record| record.created_at < cutoff || released.contains(&record.id))
     {
         let position = *positions
             .entry(record.conversation_id.clone())
@@ -625,12 +649,13 @@ impl AppState {
         let store = self.store.clone();
         let cutoff = resend_cutoff(Utc::now());
         let held = self.outbox_compose.clone();
+        let released = std::mem::take(&mut self.outbox_replay_now);
         let (finished, finished_conversations) = tokio::sync::mpsc::unbounded_channel();
         runtime::handle().spawn(async move {
             let Ok(records) = store.sending_outbox() else {
                 return;
             };
-            for (conversation_id, records) in saved_before(records, cutoff) {
+            for (conversation_id, records) in saved_before(records, cutoff, &released) {
                 let (engine, store, held, finished) = (
                     engine.clone(),
                     store.clone(),
@@ -653,11 +678,15 @@ impl AppState {
     /// Personal path (ADR 0031): no Engine/SyncEngine, sends through the page-fetch session. Read
     /// off the UI thread with the same cutoff as the engine path.
     fn resend_outbox_via_personal(&mut self, session: session::Session, cx: &mut Context<Self>) {
+        if !personal_queue_belongs_to_session(self) {
+            return;
+        }
         self.outbox_resending = true;
         let pass_session = session.clone();
         let store = self.store.clone();
         let cutoff = resend_cutoff(Utc::now());
         let held = self.outbox_compose.clone();
+        let released = std::mem::take(&mut self.outbox_replay_now);
         let display_name = {
             let name = my_display_name(&store);
             // chatsvc still wants imdisplayname; sync may not have recorded it yet.
@@ -672,7 +701,7 @@ impl AppState {
             let Ok(records) = store.sending_outbox() else {
                 return;
             };
-            for (conversation_id, records) in saved_before(records, cutoff) {
+            for (conversation_id, records) in saved_before(records, cutoff, &released) {
                 let (session, store, held, display_name, finished) = (
                     session.clone(),
                     store.clone(),
@@ -747,25 +776,41 @@ impl AppState {
     }
 
     /// Compose settled. A row it left queued is replayed now, or when the current pass ends.
-    pub fn end_outbox_compose(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub fn end_outbox_compose(&mut self, id: &str, replay_queued: bool, cx: &mut Context<Self>) {
         self.outbox_compose
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .remove(id);
-        let still_sending = self
-            .store
-            .sending_outbox()
-            .ok()
-            .is_some_and(|rows| rows.iter().any(|row| row.id == id));
-        if !still_sending {
+        if !replay_queued || !self.store.outbox_is_sending(id).unwrap_or(false) {
             return;
         }
+        // The cutoff can land in the same stored millisecond as this row. Compose no longer
+        // owns it, so this pass must still be allowed to take it.
+        self.outbox_replay_now.insert(id.to_owned());
         if self.outbox_resending {
             self.outbox_resend_again = true;
         } else {
             self.resend_outbox(cx);
         }
     }
+}
+
+/// The personal cache belongs to the Microsoft account that queued its sends. A later handoff
+/// can sign a different account into the same local slot; those rows stay until that account
+/// is back.
+fn personal_queue_belongs_to_session(state: &AppState) -> bool {
+    let meta = |key: &str| state.store.meta(key).ok().flatten();
+    let expected = app_base::account_context::AccountContext::path(&state.account)
+        .map(|path| app_base::account_context::AccountContext::load(&path))
+        .and_then(|context| context.personal_account);
+    crate::personal_sync::personal_cache_belongs_to_session(
+        meta(crate::personal_sync::PERSONAL_CACHE_ACCOUNT).as_deref(),
+        meta(crate::personal_sync::PERSONAL_CACHE_USER).as_deref(),
+        meta("me_user_id").as_deref(),
+        expected.as_deref(),
+        meta(crate::personal_sync::PERSONAL_CACHE_ACCOUNT_LIVE).as_deref(),
+        meta(crate::personal_sync::PERSONAL_CACHE_USER_LIVE).as_deref(),
+    )
 }
 
 #[cfg(test)]
@@ -905,9 +950,9 @@ mod tests {
         let saved = now + chrono::Duration::nanoseconds(100);
         let mut row = sending("a1", "a", 0);
         row.created_at = DateTime::from_timestamp_millis(saved.timestamp_millis()).unwrap();
-        assert!(saved_before(vec![row.clone()], cutoff).is_empty());
+        assert!(saved_before(vec![row.clone()], cutoff, &HashSet::new()).is_empty());
         row.created_at = sent_at(20);
-        assert_eq!(saved_before(vec![row], cutoff).len(), 1);
+        assert_eq!(saved_before(vec![row], cutoff, &HashSet::new()).len(), 1);
     }
 
     #[test]
@@ -929,13 +974,18 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            ids(saved_before(records, sent_at(20))),
+            ids(saved_before(records, sent_at(20), &HashSet::new())),
             vec![
                 ("a".to_owned(), vec!["a1".to_owned(), "a2".to_owned()]),
                 ("b".to_owned(), vec!["b1".to_owned()]),
             ]
         );
-        assert!(saved_before(vec![sending("c1", "c", 5)], sent_at(5)).is_empty());
+        assert!(saved_before(vec![sending("c1", "c", 5)], sent_at(5), &HashSet::new()).is_empty());
+        let released = HashSet::from(["c1".to_owned()]);
+        assert_eq!(
+            saved_before(vec![sending("c1", "c", 5)], sent_at(5), &released).len(),
+            1
+        );
     }
 
     #[test]

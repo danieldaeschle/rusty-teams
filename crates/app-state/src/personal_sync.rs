@@ -36,6 +36,15 @@ const OWNER_ROLE: &str = "admin";
 /// fewer; anything beyond this still gets a per-chat read instead of being dropped.
 const TRACKED_CHATS: usize = 500;
 const META_USER_ID: &str = "me_user_id";
+/// Microsoft account that owns the personal cache and its queued sends.
+pub(crate) const PERSONAL_CACHE_ACCOUNT: &str = "personal.account";
+/// Account name the current personal session reported. Compared with the cache owner when the
+/// handoff did not save an expected name.
+pub(crate) const PERSONAL_CACHE_ACCOUNT_LIVE: &str = "personal.account.live";
+/// Teams user id that owns the personal cache. Kept when a later session is a different person.
+pub(crate) const PERSONAL_CACHE_USER: &str = "personal.user";
+/// Teams user id the current personal session reported.
+pub(crate) const PERSONAL_CACHE_USER_LIVE: &str = "personal.user.live";
 const META_DISPLAY_NAME: &str = "me_display_name";
 const META_TENANT_ID: &str = "me_tenant_id";
 /// Chats whose newest messages still have to be read. Kept over a restart: the chat row already
@@ -240,6 +249,8 @@ pub async fn supervise_personal(
                 }
             }
         };
+        remember_personal_cache_account(&store, &session, expected_personal_account.as_deref())
+            .await;
         // Lets the outbox send through the same page-fetch session once it is connected.
         let _ = events.send(BackendEvent::PersonalSession(session.clone()));
         let lanes = lanes(&session);
@@ -1201,6 +1212,168 @@ fn remember_sync_token(store: &Store, updates: &Value) {
     }
 }
 
+/// Records which Microsoft account this personal cache belongs to. A different account signing
+/// into the same local slot leaves the previous owner in place, so its queued sends are not
+/// replayed under the new session.
+async fn remember_personal_cache_account(store: &Store, session: &Session, expected: Option<&str>) {
+    let live = session
+        .personal_sign_in()
+        .await
+        .ok()
+        .and_then(|sign_in| session::ready_personal_account(&sign_in));
+    let live_account = live
+        .as_deref()
+        .or(expected)
+        .map(str::trim)
+        .filter(|account| !account.is_empty());
+    let live_user = probe_personal_user_id(session).await;
+    bind_personal_cache_identity(store, live_account, live_user.as_deref());
+}
+
+/// Learns the signed-in Teams user before sync can overwrite the cache's previous `me_user_id`.
+async fn probe_personal_user_id(session: &Session) -> Option<String> {
+    let transport = PersonalCookieTransport::new(session);
+    let updates = fetch_updates(&transport, None).await.ok()?;
+    user_id_from_updates(&updates)
+}
+
+fn user_id_from_updates(updates: &Value) -> Option<String> {
+    if let Some(users) = updates.get("users").and_then(Value::as_array) {
+        let me = users.iter().find(|user| {
+            user.get("isMe").and_then(Value::as_bool) == Some(true)
+                || user.get("isCurrentUser").and_then(Value::as_bool) == Some(true)
+        });
+        if let Some(mri) = me
+            .and_then(|user| user.get("mri").or_else(|| user.get("id")))
+            .and_then(Value::as_str)
+        {
+            let id = chatsvc::graph_events::user_id(mri);
+            if !id.is_empty() {
+                return Some(id.to_owned());
+            }
+        }
+    }
+    let chats = updates.get("chats").and_then(Value::as_array)?;
+    for chat in chats {
+        if chat.get("isLastMessageFromMe").and_then(Value::as_bool) != Some(true) {
+            continue;
+        }
+        let from = chat
+            .pointer("/lastMessage/from")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|from| !from.is_empty())?;
+        let id = mri_user_id(from);
+        if !id.is_empty() {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn meta_text(store: &Store, key: &str) -> Option<String> {
+    store
+        .meta(key)
+        .ok()
+        .flatten()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+/// Binds the cache to the session that owns it. A cache that already names another user keeps
+/// that owner, even when the previous account name was never saved.
+pub(crate) fn bind_personal_cache_identity(
+    store: &Store,
+    live_account: Option<&str>,
+    live_user: Option<&str>,
+) {
+    if let Some(account) = live_account {
+        let _ = store.set_meta(PERSONAL_CACHE_ACCOUNT_LIVE, account);
+    }
+    if let Some(user) = live_user {
+        let _ = store.set_meta(PERSONAL_CACHE_USER_LIVE, user);
+    }
+    if meta_text(store, PERSONAL_CACHE_USER).is_none()
+        && let Some(cached) = meta_text(store, META_USER_ID)
+    {
+        let _ = store.set_meta(PERSONAL_CACHE_USER, &cached);
+    }
+    let stored_user = meta_text(store, PERSONAL_CACHE_USER);
+    let stored_account = meta_text(store, PERSONAL_CACHE_ACCOUNT);
+    if stored_user
+        .as_deref()
+        .zip(live_user)
+        .is_some_and(|(stored, live)| stored != live)
+    {
+        return;
+    }
+    if stored_account.as_deref().is_some_and(|stored| {
+        live_account.is_some_and(|live| !session::personal_accounts_match(stored, live))
+    }) {
+        return;
+    }
+    if stored_user.is_none()
+        && let Some(user) = live_user
+    {
+        let _ = store.set_meta(PERSONAL_CACHE_USER, user);
+    }
+    if stored_account.is_none()
+        && let Some(account) = live_account
+    {
+        let _ = store.set_meta(PERSONAL_CACHE_ACCOUNT, account);
+    }
+}
+
+/// Whether queued personal sends belong to the session that is about to replay them.
+pub(crate) fn personal_cache_belongs_to_session(
+    stored_account: Option<&str>,
+    stored_user: Option<&str>,
+    cached_user: Option<&str>,
+    expected_account: Option<&str>,
+    live_account: Option<&str>,
+    live_user: Option<&str>,
+) -> bool {
+    let nonempty = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let stored_account = nonempty(stored_account);
+    let stored_user = nonempty(stored_user).or_else(|| nonempty(cached_user));
+    let expected_account = nonempty(expected_account);
+    let live_account = nonempty(live_account);
+    let live_user = nonempty(live_user);
+    if let Some(stored) = stored_account.as_deref() {
+        let current = expected_account.as_deref().or(live_account.as_deref());
+        if current.is_some_and(|current| !session::personal_accounts_match(stored, current)) {
+            return false;
+        }
+    }
+    match (stored_user.as_deref(), live_user.as_deref()) {
+        (Some(stored), Some(live)) => stored == live,
+        (Some(_), None) => false,
+        (None, _) => true,
+    }
+}
+
+/// Keeps the previous owner on a cache that has not recorded one yet, before a handoff saves a
+/// different account name.
+pub(crate) fn remember_cache_account_if_missing(store: &Store, account: &str) {
+    let account = account.trim();
+    if account.is_empty() {
+        return;
+    }
+    let missing = store
+        .meta(PERSONAL_CACHE_ACCOUNT)
+        .ok()
+        .flatten()
+        .is_none_or(|stored| stored.trim().is_empty());
+    if missing {
+        let _ = store.set_meta(PERSONAL_CACHE_ACCOUNT, account);
+    }
+}
+
 fn remember_me(store: &Store, updates: &Value) {
     if let Some(tenant) = updates
         .pointer("/metadata/tenantId")
@@ -1529,6 +1702,56 @@ mod tests {
     use store::{ChatRecord, MemberRecord, MessageRecord};
 
     use super::*;
+
+    #[test]
+    fn a_personal_cache_keeps_the_account_that_already_owns_it() {
+        let store = Store::open_in_memory().unwrap();
+        remember_cache_account_if_missing(&store, "ada@example.test");
+        remember_cache_account_if_missing(&store, "other@example.test");
+        assert_eq!(
+            store.meta(PERSONAL_CACHE_ACCOUNT).unwrap().as_deref(),
+            Some("ada@example.test")
+        );
+    }
+
+    #[test]
+    fn a_foreign_personal_cache_does_not_take_the_new_account() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_meta(META_USER_ID, "user-ada").unwrap();
+        bind_personal_cache_identity(&store, Some("other@example.test"), Some("user-other"));
+        assert_eq!(
+            store.meta(PERSONAL_CACHE_USER).unwrap().as_deref(),
+            Some("user-ada")
+        );
+        assert_eq!(store.meta(PERSONAL_CACHE_ACCOUNT).unwrap(), None);
+        assert!(!personal_cache_belongs_to_session(
+            None,
+            store.meta(PERSONAL_CACHE_USER).unwrap().as_deref(),
+            store.meta(META_USER_ID).unwrap().as_deref(),
+            Some("other@example.test"),
+            Some("other@example.test"),
+            Some("user-other"),
+        ));
+    }
+
+    #[test]
+    fn a_matching_personal_cache_records_the_live_account() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_meta(META_USER_ID, "user-ada").unwrap();
+        bind_personal_cache_identity(&store, Some("ada@example.test"), Some("user-ada"));
+        assert_eq!(
+            store.meta(PERSONAL_CACHE_ACCOUNT).unwrap().as_deref(),
+            Some("ada@example.test")
+        );
+        assert!(personal_cache_belongs_to_session(
+            store.meta(PERSONAL_CACHE_ACCOUNT).unwrap().as_deref(),
+            store.meta(PERSONAL_CACHE_USER).unwrap().as_deref(),
+            store.meta(META_USER_ID).unwrap().as_deref(),
+            Some("ada@example.test"),
+            Some("ada@example.test"),
+            Some("user-ada"),
+        ));
+    }
 
     #[test]
     fn members_in_the_chat_list_keep_their_exact_account() {

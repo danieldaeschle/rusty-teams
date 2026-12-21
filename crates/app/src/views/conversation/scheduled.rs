@@ -436,7 +436,7 @@ impl ConversationView {
             };
             app.update(cx, |state, cx| {
                 state.outbox_changed(conversation_id, cx);
-                state.end_outbox_compose(&outbox_id, cx);
+                state.end_outbox_compose(&outbox_id, false, cx);
             });
         })
         .detach();

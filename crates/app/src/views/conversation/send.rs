@@ -999,7 +999,7 @@ impl ConversationView {
         }
         self.app.update(cx, |state, cx| {
             state.refresh_local_previews(cx);
-            state.end_outbox_compose(key, cx);
+            state.end_outbox_compose(key, send_left_queued(&result), cx);
         });
         self.rebuild(false, cx);
     }
@@ -1087,9 +1087,10 @@ fn settle_outbox_row(
     cx: &mut impl AppContext,
 ) {
     app.update(cx, |state, cx| {
+        let queued = send_left_queued(&result);
         match result {
             Ok(Ok(_)) => state.store.delete_outbox(id).ok(),
-            result if send_left_queued(&result) => None,
+            _ if queued => None,
             Ok(Err(error)) => state
                 .store
                 .mark_outbox_failed(id, &short_error(&error))
@@ -1100,7 +1101,7 @@ fn settle_outbox_row(
                 .ok(),
         };
         state.outbox_changed(conversation_id, cx);
-        state.end_outbox_compose(id, cx);
+        state.end_outbox_compose(id, queued, cx);
     });
 }
 
