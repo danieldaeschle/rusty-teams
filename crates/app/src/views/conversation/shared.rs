@@ -503,6 +503,8 @@ impl ConversationView {
                 else {
                     return;
                 };
+                // jump_to_post only leaves the Shared pane for channels; a chat would scroll behind it.
+                self.pane = ChannelPane::Posts;
                 self.jump_to_message(&conversation_id, &message_id, cx);
             }
         }

@@ -492,13 +492,8 @@ impl ConversationView {
                     }
                     other => other,
                 };
-                view.update(cx, |this, cx| {
-                    if matches!(command, SharedCommand::JumpToPost(_)) {
-                        this.pane = ChannelPane::Posts;
-                    }
-                    this.run_shared(command, window, cx)
-                })
-                .ok();
+                view.update(cx, |this, cx| this.run_shared(command, window, cx))
+                    .ok();
             })
         };
         let can_delete = self.can_delete_recording(cx);
