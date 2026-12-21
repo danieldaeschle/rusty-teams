@@ -41,6 +41,7 @@ mod absence;
 mod appear_tracker;
 mod header;
 mod header_fit;
+#[cfg(test)]
 pub(crate) use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
 mod jump;
 mod notes_space;
@@ -247,6 +248,13 @@ struct ReactionDetails {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum ReactionChange {
+    Toggle,
+    Add,
+    Remove,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ReactionAttempt {
     Acted,
     Started,
@@ -308,6 +316,7 @@ pub struct ConversationView {
     current: Option<Current>,
     pending: Vec<MessageRow>,
     saving_edits: HashSet<String>,
+    deleting_messages: HashSet<String>,
     pending_counter: usize,
     pending_outgoing: HashMap<String, Outgoing>,
     sent_previews: VecDeque<(String, Vec<LocalImage>)>,
@@ -848,19 +857,6 @@ impl ConversationView {
         });
     }
 
-    pub fn retry_download(&mut self, key: DownloadKey, cx: &mut Context<Self>) {
-        let Some(request) = self.app.read(cx).download_request(&key) else {
-            return;
-        };
-        self.activate_file(
-            &key.conversation_id,
-            &key.message_key,
-            request.card,
-            request.source,
-            cx,
-        );
-    }
-
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::build(app, None, None, window, cx)
     }
@@ -985,6 +981,7 @@ impl ConversationView {
             current: None,
             pending: Vec::new(),
             saving_edits: HashSet::new(),
+            deleting_messages: HashSet::new(),
             pending_counter: 0,
             pending_outgoing: HashMap::new(),
             sent_previews: VecDeque::new(),
@@ -1758,7 +1755,11 @@ impl ConversationView {
                 .map(|_| action(|this, key, _, cx| this.toggle_post_follow(key, cx))),
             followed: post_followed.unwrap_or_default(),
             edit: own.then(|| action(|this, key, window, cx| this.begin_edit(key, window, cx))),
-            delete: own.then(|| action(|this, key, _, cx| this.delete(key, cx))),
+            delete: own.then(|| {
+                action(|this, key, _, cx| {
+                    this.delete(key, None, cx);
+                })
+            }),
             mark_unread: (in_chat && !own)
                 .then(|| action(|this, key, _, cx| this.mark_unread_from(key, cx))),
             refresh_card,

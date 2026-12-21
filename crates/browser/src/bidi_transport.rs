@@ -315,6 +315,29 @@ async fn translate(
     }
 }
 
+/// Cookies from every open Firefox tab, in the CDP shape `Storage.getCookies` answers.
+pub(crate) async fn all_cookies(bidi: &Bidi) -> std::result::Result<Value, BrowserError> {
+    let mut collected = Vec::new();
+    for context in bidi.contexts().await? {
+        let page = cookies(bidi, &context.id).await?;
+        if let Some(page) = page["cookies"].as_array() {
+            collected.extend(page.iter().cloned());
+        }
+    }
+    Ok(json!({"cookies": collected}))
+}
+
+/// Writes `Storage.setCookies` parameters through BiDi.
+pub(crate) async fn set_cookies(
+    bidi: &Bidi,
+    params: &Value,
+) -> std::result::Result<(), BrowserError> {
+    for cookie in params["cookies"].as_array().into_iter().flatten() {
+        set_cookie(bidi, cookie).await?;
+    }
+    Ok(())
+}
+
 /// `Storage.getCookies` for one tab, answered in the CDP shape `session::msal_key` reads.
 async fn cookies(bidi: &Bidi, context: &str) -> std::result::Result<Value, BrowserError> {
     let result = bidi

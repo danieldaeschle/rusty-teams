@@ -15,7 +15,7 @@ use crate::downloads::{
     self, DownloadEntry, DownloadKey, DownloadState, RevealTarget, percent_label,
 };
 use crate::i18n::{tr, tr_with};
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 
 const CARD_WIDTH: f32 = 520.;
 const CARD_PADDING: f32 = 16.;
@@ -29,52 +29,151 @@ const PROGRESS_HEIGHT: f32 = 4.;
 
 pub const DOWNLOADS_DIALOG_TAG: &str = "downloads-dialog";
 pub const DOWNLOADS_EMPTY_TAG: &str = "downloads-dialog/empty";
-pub const DOWNLOADS_BUTTON_TAG: &str = "title-downloads";
 
 pub fn row_selector(index: usize) -> String {
     format!("downloads-dialog/row-{index}")
 }
 
-/// The title-bar Downloads button: an arrow-down icon that opens the Downloads popover below it.
-pub fn downloads_button(app: &Entity<AppState>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub const DOWNLOADS_BUTTON_TAG: &str = "title-downloads";
+pub const DOWNLOADS_PEEK_TAG: &str = "title-downloads/peek";
+
+/// The title bar Downloads button. Like Teams it only shows while a download runs and for 10 s
+/// after the last one ends; otherwise "Downloads" in the "..." menu opens the popover below "...".
+pub fn downloads_button(
+    app: &Entity<AppState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    if !app.read(cx).downloads_button_shown() {
+        return None;
+    }
+    let popover = downloads_popover(app, window, cx).trigger(
+        Button::new("title-downloads-button")
+            .ghost()
+            .compact()
+            .icon(IconName::Download)
+            .tooltip(tr("downloads.title")),
+    );
+    let peek = downloads_peek(app, window, cx);
+    Some(
+        div()
+            .debug_selector(|| DOWNLOADS_BUTTON_TAG.into())
+            .relative()
+            .flex_none()
+            .child(popover)
+            .children(peek)
+            .into_any_element(),
+    )
+}
+
+/// The list Teams shows for a moment when a download starts. Unlike the popover it is an overlay
+/// that never takes focus, so typing in the composer goes on.
+fn downloads_peek(app: &Entity<AppState>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let state = app.read(cx);
+    if !state.downloads_peek || state.downloads_open {
+        return None;
+    }
+    let slot = window.use_keyed_state("downloads-peek-panel", cx, |_, _| {
+        Rc::new(RefCell::new(None::<Entity<DownloadsDialog>>))
+    });
+    let slot = slot.read(cx).clone();
+    let existing = slot.borrow().clone();
+    let panel = existing.unwrap_or_else(|| {
+        let app = app.clone();
+        let created = cx.new(|cx| DownloadsDialog::new(app, WeakEntity::new_invalid(), cx));
+        *slot.borrow_mut() = Some(created.clone());
+        created
+    });
+    let dismiss_app = app.clone();
+    Some(
+        div()
+            .absolute()
+            .right_0()
+            .bottom_0()
+            .size_0()
+            .child(
+                deferred(
+                    anchored()
+                        .anchor(Anchor::TopRight)
+                        .offset(point(px(0.), px(8.)))
+                        .snap_to_window_with_margin(px(8.))
+                        .child(
+                            div()
+                                .debug_selector(|| DOWNLOADS_PEEK_TAG.into())
+                                .rounded(px(8.))
+                                .overflow_hidden()
+                                .flyout_surface()
+                                .occlude()
+                                .on_mouse_down_out(move |_, _, cx| {
+                                    dismiss_app.update(cx, |state, cx| state.end_downloads_peek(cx))
+                                })
+                                .child(panel),
+                        ),
+                )
+                .with_priority(2),
+            )
+            .into_any_element(),
+    )
+}
+
+/// The popover for "Downloads" in the "..." menu while the title bar has no Downloads button:
+/// an empty anchor at the bottom-right corner of the "..." button it sits in.
+pub fn downloads_menu_anchor(
+    app: &Entity<AppState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    if app.read(cx).downloads_button_shown() {
+        return None;
+    }
+    let popover = downloads_popover(app, window, cx).trigger(
+        Button::new("downloads-menu-anchor")
+            .ghost()
+            .size_0()
+            .p_0()
+            .tab_stop(false),
+    );
+    Some(
+        div()
+            .absolute()
+            .right_0()
+            .bottom_0()
+            .size_0()
+            .child(popover)
+            .into_any_element(),
+    )
+}
+
+fn downloads_popover(app: &Entity<AppState>, window: &mut Window, cx: &mut App) -> Popover {
+    let open = app.read(cx).downloads_open;
+    let open_app = app.clone();
     let app = app.clone();
     let slot = window.use_keyed_state("downloads-panel", cx, |_, _| {
         Rc::new(RefCell::new(None::<Entity<DownloadsDialog>>))
     });
     let panel = slot.read(cx).clone();
     let reset = panel.clone();
-    let trigger = div()
-        .debug_selector(|| DOWNLOADS_BUTTON_TAG.into())
-        .flex_none()
-        .child(
-            Popover::new("downloads-popover")
-                .anchor(Anchor::TopRight)
-                .offset(px(8.))
-                .p(px(0.))
-                .trigger(
-                    Button::new("title-downloads-button")
-                        .ghost()
-                        .compact()
-                        .icon(IconName::Download)
-                        .tooltip(tr("downloads.title")),
-                )
-                .on_open_change(move |open, _, _| {
-                    if !*open {
-                        reset.borrow_mut().take();
-                    }
-                })
-                .content(move |_, _, cx| {
-                    if let Some(existing) = panel.borrow().clone() {
-                        return existing;
-                    }
-                    let popover = cx.entity().downgrade();
-                    let app = app.clone();
-                    let created = cx.new(|cx| DownloadsDialog::new(app, popover, cx));
-                    *panel.borrow_mut() = Some(created.clone());
-                    created
-                }),
-        );
-    trigger.into_any_element()
+    Popover::new("downloads-popover")
+        .anchor(Anchor::TopRight)
+        .offset(px(8.))
+        .p(px(0.))
+        .open(open)
+        .on_open_change(move |open, _, cx| {
+            if !*open {
+                reset.borrow_mut().take();
+            }
+            open_app.update(cx, |state, cx| state.set_downloads_open(*open, cx));
+        })
+        .content(move |_, _, cx| {
+            if let Some(existing) = panel.borrow().clone() {
+                return existing;
+            }
+            let popover = cx.entity().downgrade();
+            let app = app.clone();
+            let created = cx.new(|cx| DownloadsDialog::new(app, popover, cx));
+            *panel.borrow_mut() = Some(created.clone());
+            created
+        })
 }
 
 pub struct DownloadsDialog {
@@ -101,6 +200,8 @@ impl DownloadsDialog {
         self.popover
             .update(cx, |popover, cx| popover.dismiss(window, cx))
             .ok();
+        self.app
+            .update(cx, |state, cx| state.end_downloads_peek(cx));
     }
 
     fn retry(&mut self, key: DownloadKey, cx: &mut Context<Self>) {

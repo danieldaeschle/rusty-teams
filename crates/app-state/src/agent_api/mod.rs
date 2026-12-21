@@ -76,6 +76,7 @@ pub struct AgentApi {
     reinstall_note: Option<String>,
     demo: bool,
     announced_meetings: HashSet<String>,
+    revision_watchers: HashMap<String, Task<()>>,
 }
 
 struct AgentApiHandle(Entity<AgentApi>);
@@ -185,6 +186,7 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         reinstall_note: None,
         demo,
         announced_meetings: HashSet::new(),
+        revision_watchers: HashMap::new(),
     });
     bridge::drain_ui_events(receiver, api.downgrade(), cx);
     api.update(cx, |api, cx| {
@@ -230,12 +232,30 @@ pub fn mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
     }
 }
 
+pub fn session_mcp_endpoint(session_id: &str, cx: &App) -> Option<McpEndpoint> {
+    let mut endpoint = mcp_endpoint(cx)?;
+    endpoint.token = handle(cx)?.read(cx).hub.session_token(session_id);
+    Some(endpoint)
+}
+
 pub fn configured_endpoint(cx: &App) -> Option<McpEndpoint> {
     let api = handle(cx)?.read(cx);
     Some(McpEndpoint {
         url: endpoint_url(api.hub.policy().port),
         token: api.token.clone(),
     })
+}
+
+pub fn rename_session_tokens(from: &str, to: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.rename_session_tokens(from, to);
+    }
+}
+
+pub fn revoke_session_token(session_id: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.revoke_session_token(session_id);
+    }
 }
 
 pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
@@ -421,6 +441,24 @@ pub fn reaction_proposals(conversation_id: &str, cx: &App) -> HashMap<String, Re
         .collect()
 }
 
+pub fn begin_reaction_execution(proposal_id: &str, cx: &App) -> bool {
+    handle(cx).is_some_and(|api| api.read(cx).hub.begin_reaction_execution(proposal_id))
+}
+
+pub fn begin_direct_reaction_execution(proposal_id: &str, cx: &App) -> bool {
+    handle(cx).is_some_and(|api| {
+        api.read(cx)
+            .hub
+            .begin_direct_reaction_execution(proposal_id)
+    })
+}
+
+pub fn release_reaction_execution(proposal_id: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.release_reaction_execution(proposal_id);
+    }
+}
+
 pub fn resolve_reaction_proposal(
     conversation_id: &str,
     message_id: &str,
@@ -527,6 +565,10 @@ pub fn revision(conversation_id: &str, cx: &App) -> Option<mcp::Revision> {
     handle(cx)?.read(cx).hub.revision(conversation_id)
 }
 
+pub fn revision_reaches_agent(revision: &mcp::Revision, cx: &App) -> bool {
+    handle(cx).is_none_or(|api| api.read(cx).hub.revision_reaches_agent(revision))
+}
+
 pub fn mark_revision_delivered(conversation_id: &str, proposal_id: &str, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx)
@@ -535,10 +577,19 @@ pub fn mark_revision_delivered(conversation_id: &str, proposal_id: &str, cx: &Ap
     }
 }
 
+pub fn forget_unseen_outcomes(proposal_ids: &[&str], writers: &[String], cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx)
+            .hub
+            .forget_unseen_outcomes(proposal_ids, writers);
+    }
+}
+
 pub fn dismiss_revision(conversation_id: &str, cx: &mut App) {
     if let Some(api) = handle(cx) {
         api.update(cx, |api, cx| {
             api.hub.dismiss_revision(conversation_id);
+            api.revision_watchers.remove(conversation_id);
             cx.notify();
         });
     }
@@ -593,12 +644,16 @@ pub fn clear_captions(meeting_chat_id: &str, call_id: u64, cx: &App) {
     }
 }
 
-fn forward_revision(revision: &mcp::Revision, cx: &mut Context<AgentApi>) {
+fn forward_revision(hub: &AgentHub, revision: &mcp::Revision, cx: &mut Context<AgentApi>) {
     let (Some(session_id), Some(runs)) =
         (revision.session_id.clone(), crate::agents::runs_handle(cx))
     else {
         return;
     };
+    let writer = hub.revision_writer(revision);
+    if writer.as_deref() != Some(format!("session:{session_id}").as_str()) {
+        return;
+    }
     let prompt = format!(
         "The user asked for changes to your draft in conversation {} (proposal {}): {}\nWrite the message again with write_message.",
         revision.conversation_id, revision.proposal_id, revision.feedback
@@ -617,6 +672,34 @@ fn forward_revision(revision: &mcp::Revision, cx: &mut Context<AgentApi>) {
 }
 
 impl AgentApi {
+    /// One timer per conversation, using the writer's actual last call.
+    fn watch_listening(&mut self, conversation_id: String, cx: &mut Context<Self>) {
+        let Some(deadline) = self
+            .hub
+            .revision(&conversation_id)
+            .and_then(|revision| self.hub.revision_deadline(&revision))
+        else {
+            self.revision_watchers.remove(&conversation_id);
+            return;
+        };
+        if self.revision_watchers.contains_key(&conversation_id) {
+            return;
+        }
+        let watch = conversation_id.clone();
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(deadline.saturating_duration_since(std::time::Instant::now()))
+                .await;
+            this.update(cx, |api, cx| {
+                api.revision_watchers.remove(&watch);
+                api.watch_listening(watch, cx);
+                cx.notify();
+            })
+            .ok();
+        });
+        self.revision_watchers.insert(conversation_id, task);
+    }
+
     fn end_free_writing_at(
         &self,
         conversation_id: String,
@@ -648,6 +731,7 @@ impl AgentApi {
 
     pub fn regenerate_token(&mut self, cx: &mut Context<Self>) {
         if let Ok(token) = mcp::regenerate_token(&self.store) {
+            self.hub.clear_session_tokens();
             self.token = token;
             self.reinstall_agent_configs(cx);
             if self.hub.policy().enabled {
@@ -736,7 +820,12 @@ impl AgentApi {
         cx: &mut Context<Self>,
     ) {
         if let mcp::UiEvent::RevisionRequested(revision) = &event {
-            forward_revision(revision, cx);
+            self.revision_watchers.remove(&revision.conversation_id);
+            forward_revision(&self.hub, revision, cx);
+            self.watch_listening(revision.conversation_id.clone(), cx);
+        }
+        if let mcp::UiEvent::AgentListening { conversation_id } = &event {
+            self.watch_listening(conversation_id.clone(), cx);
         }
         if let mcp::UiEvent::WakeupScheduled(wakeup) = event {
             if let Some(runs) = crate::agents::runs_handle(cx) {
@@ -799,8 +888,8 @@ impl AgentApi {
         {
             return;
         }
-        if let Some(reaction) = self.reactions.remove(&key) {
-            self.hub.resolve_reaction(&reaction.id, outcome);
+        if self.hub.resolve_reaction(proposal_id, outcome) {
+            self.reactions.remove(&key);
             cx.notify();
         }
     }

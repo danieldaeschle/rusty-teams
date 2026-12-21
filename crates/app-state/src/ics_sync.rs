@@ -7,7 +7,9 @@ use chrono::{DateTime, Utc};
 use store::{CalendarAccounts, IcsSubscription};
 use uuid::Uuid;
 
-use chatsvc::{CalendarEvent, CalendarSource, expand_events, object_id_for, parse_calendar};
+use chatsvc::{
+    CalendarEvent, CalendarSource, ExpansionBudget, expand_events, object_id_for, parse_calendar,
+};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -117,7 +119,8 @@ async fn fetch_one(
         })
         .map(|event| event.uid.clone())
         .collect();
-    let expanded = expand_events(parsed, start, end);
+    let mut budget = ExpansionBudget::default();
+    let expanded = expand_events(parsed, start, end, &mut budget);
     Ok(expanded
         .into_iter()
         .map(|item| {

@@ -653,14 +653,18 @@ pub fn item_row(
     run: &SharedRun,
 ) -> Stateful<Div> {
     let (open_run, post_run) = (run.clone(), run.clone());
-    let post =
-        (!item.post_label.is_empty()).then(|| format!("\u{201c}{}\u{201d}", item.post_label));
+    // A file sent without text has no excerpt, so the jump link needs a label of its own.
+    let post = if item.post_label.is_empty() {
+        tr("state.reply_excerpt.message")
+    } else {
+        format!("\u{201c}{}\u{201d}", item.post_label)
+    };
     let source = h_flex()
         .gap(px(4.))
         .text_size(px(12.))
         .text_color(theme::text_muted())
         .child(format!("{} in", item.author))
-        .children(post.map(|label| {
+        .child(
             div()
                 .id(ElementId::NamedInteger("shared-post".into(), index as u64))
                 .truncate()
@@ -670,8 +674,8 @@ pub fn item_row(
                     cx.stop_propagation();
                     post_run(SharedCommand::JumpToPost(index), window, cx)
                 })
-                .child(label)
-        }));
+                .child(post),
+        );
     h_flex()
         .id(ElementId::NamedInteger("shared-item".into(), index as u64))
         .w_full()
