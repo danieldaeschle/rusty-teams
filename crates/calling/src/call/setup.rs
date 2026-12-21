@@ -615,6 +615,7 @@ pub(super) async fn prepare(
                 &current.peer,
                 Some(&track),
                 &teams_offer,
+                None,
                 video_answer,
                 None,
                 None,
