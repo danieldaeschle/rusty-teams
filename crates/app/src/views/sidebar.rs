@@ -1404,6 +1404,7 @@ impl SidebarView {
                     let offset = app_base::format::Zone::Local;
                     let input = SectionInput {
                         chats: &state.sidebar.chats,
+                        teams: &state.sidebar.teams,
                         directory: &state.directory,
                         collapsed: &state.collapsed,
                         expanded_lists: &state.expanded_lists,
