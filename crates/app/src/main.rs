@@ -5,16 +5,15 @@
 
 mod account_session;
 mod active_appearance;
-mod active_locale;
 mod agent_direct;
 pub mod agents;
 #[cfg(target_os = "macos")]
 mod app_menu;
 pub mod call;
 mod http_identity;
-mod i18n;
 mod inline_video;
-mod keyboard_layout;
+#[cfg(test)]
+mod keyboard_layout_tests;
 #[cfg(test)]
 mod layout_guard;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -28,17 +27,16 @@ mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
 mod main_window;
-mod mermaid;
 pub mod notify;
 mod quit;
 mod reopen_view;
 mod settings;
 mod sign_out;
-mod video_player;
 mod views;
-mod window_corners;
 mod window_placement;
 
+use app_viewers::{mermaid, video_player};
+use app_widgets::{active_locale, i18n, keyboard_layout, window_corners};
 pub use state::*;
 
 use std::path::PathBuf;

@@ -18,8 +18,8 @@ use crate::format;
 use crate::i18n::tr;
 use crate::rows::reply_excerpt;
 use crate::theme;
-use crate::views::attachments::file_badge;
 use crate::views::avatar::{person_avatar, with_presence};
+use crate::views::file_badge::file_badge;
 use crate::views::profile_card::opens_profile;
 use crate::views::scroll_edge::with_top_edge;
 
