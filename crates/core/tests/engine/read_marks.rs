@@ -3,6 +3,7 @@ use std::sync::Arc;
 use chrono::Duration;
 use teams_core::SyncConfig;
 
+use super::channels::channel_engine;
 use super::common::*;
 
 /// Ada wrote at minute 10; the server has the chat read up to minute 2.
