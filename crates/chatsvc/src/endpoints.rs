@@ -564,9 +564,15 @@ fn clean_registrar_url(raw: &str) -> Option<String> {
     let url = clean_service_url(raw, &REGISTRAR_HOSTS)?;
     // Native HTTP sends the bearer only for Teams-origin paths under `/registrar/`.
     // The issue reports URLs that are not `/registrar/prod/`; other `/registrar/…` paths stay valid.
-    url.to_ascii_lowercase()
-        .contains("/registrar/")
-        .then_some(url)
+    Url::parse(&url)
+        .ok()
+        .filter(|parsed| {
+            parsed
+                .path()
+                .to_ascii_lowercase()
+                .starts_with("/registrar/")
+        })
+        .map(|_| url)
 }
 
 fn clean_conversation_service_url(raw: &str) -> Option<String> {
@@ -1014,7 +1020,7 @@ mod tests {
         let gtms = json!({
             "middleTier": "https://teams.cloud.microsoft/api/mt/amer",
             "calling_trouterUrl": "https://go-amer.trouter.teams.microsoft.com/v4/c",
-            "calling_registrarUrl": "https://teams.microsoft.com/other/registrations"
+            "calling_registrarUrl": "https://teams.microsoft.com/api/mt/registrar/registrations"
         });
         let endpoints = from_region_gtms(&gtms).unwrap();
         assert_eq!(
