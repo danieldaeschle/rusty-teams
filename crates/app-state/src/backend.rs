@@ -30,6 +30,9 @@ const LINE_FILL_PAUSE: Duration = Duration::from_millis(500);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 /// Personal accounts stay on the stop message. A later work sign-in in the same browser is picked up without a restart, and without the 8s sign-in loop.
 const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60);
+/// How long the work path waits to read the signed-in personal account before declining an
+/// automatic handoff that could otherwise open a different profile.
+const PERSONAL_ACCOUNT_WAIT: Duration = Duration::from_secs(10);
 /// How often the chat list and the folders are read again while live updates are off or failing,
 /// and how soon a failed read is tried again.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
@@ -237,7 +240,7 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
     if refusal.handled.set(()).is_ok() {
         match consumer_refusal(app_base::account_context::os_sso_refused(account)) {
             ConsumerRefusal::FollowPersonal => {
-                let _ = events.send(BackendEvent::SwitchToPersonal { account: None });
+                follow_personal_account(refusal, events).await;
             }
             ConsumerRefusal::RetryWithoutOsSso
                 if app_base::account_context::mark_os_sso_refused(account) =>
@@ -246,11 +249,30 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
             }
             // No marker on disk: a retry would repeat on every start, so follow the account.
             ConsumerRefusal::RetryWithoutOsSso => {
-                let _ = events.send(BackendEvent::SwitchToPersonal { account: None });
+                follow_personal_account(refusal, events).await;
             }
         }
     }
     std::future::pending::<()>().await;
+}
+
+/// Switches only when the signed-in personal account can be named; an unnamed destination
+/// could be another account in an existing Teams Free profile, so leave the stop banner up.
+async fn follow_personal_account(refusal: &RefusalOnce, events: &EventSender) {
+    let account = tokio::time::timeout(PERSONAL_ACCOUNT_WAIT, refusal.transport.personal_account())
+        .await
+        .ok()
+        .flatten();
+    match account {
+        Some(account) => {
+            let _ = events.send(BackendEvent::SwitchToPersonal {
+                account: Some(account),
+            });
+        }
+        None => app_base::diagnostics::record(
+            "connection: personal account refusal without an account name; staying on sign-in",
+        ),
+    }
 }
 
 /// One decision per session: the sync and realtime loops and the call engine can refuse at the
@@ -259,6 +281,7 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
 #[derive(Clone)]
 struct RefusalOnce {
     account: Account,
+    transport: Arc<dyn Transport>,
     handled: Arc<std::sync::OnceLock<()>>,
 }
 
@@ -354,6 +377,7 @@ pub fn start(
         ringable,
         activity,
         TeamsContext::Work,
+        None,
         presence,
     )
 }
@@ -366,6 +390,7 @@ pub fn start_with_context(
     ringable: bool,
     activity: watch::Receiver<bool>,
     context: TeamsContext,
+    personal_account: Option<String>,
     presence: presence_link::Unregister,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
     let (sender, receiver) = mpsc::unbounded_channel();
@@ -373,7 +398,15 @@ pub fn start_with_context(
         crate::runtime::handle().spawn(request_count_loop());
     }
     crate::runtime::handle().spawn(supervise(
-        account, store, transport, ringable, activity, context, presence, sender,
+        account,
+        store,
+        transport,
+        ringable,
+        activity,
+        context,
+        personal_account,
+        presence,
+        sender,
     ));
     receiver
 }
@@ -385,12 +418,13 @@ async fn supervise(
     ringable: bool,
     activity: watch::Receiver<bool>,
     context: TeamsContext,
+    personal_account: Option<String>,
     presence: presence_link::Unregister,
     events: EventSender,
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
     if matches!(context, TeamsContext::Personal) {
-        crate::personal_sync::supervise_personal(store, transport, events).await;
+        crate::personal_sync::supervise_personal(store, transport, events, personal_account).await;
         return;
     }
     let home = Home::connect(account, transport, &events).await;
@@ -530,6 +564,7 @@ impl Home {
     ) -> Home {
         let refusal = RefusalOnce {
             account: account.clone(),
+            transport: transport.clone(),
             handled: Arc::default(),
         };
         let renewal = Arc::new(RenewalWait::default());
@@ -1951,5 +1986,58 @@ mod tests {
         );
         assert_eq!(link_signal_for(StatusKind::MessageLoss), None);
         assert_eq!(link_signal_for(StatusKind::Error), None);
+    }
+
+    struct AccountTransport(Option<&'static str>);
+
+    impl Transport for AccountTransport {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+
+        fn personal_account(&self) -> session::BoxFuture<'_, Option<String>> {
+            Box::pin(async move { self.0.map(str::to_owned) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_without_an_account_does_not_start_personal_sync() {
+        let (events, mut receiver) = mpsc::unbounded_channel();
+        let refusal = RefusalOnce {
+            account: Account::default(),
+            transport: Arc::new(AccountTransport(None)),
+            handled: Arc::default(),
+        };
+        follow_personal_account(&refusal, &events).await;
+        assert!(receiver.try_recv().is_err());
+
+        let refusal = RefusalOnce {
+            account: Account::default(),
+            transport: Arc::new(AccountTransport(Some("ada@example.test"))),
+            handled: Arc::default(),
+        };
+        follow_personal_account(&refusal, &events).await;
+        match receiver.try_recv() {
+            Ok(BackendEvent::SwitchToPersonal { account }) => {
+                assert_eq!(account.as_deref(), Some("ada@example.test"));
+            }
+            _ => panic!("expected a named personal switch"),
+        }
     }
 }

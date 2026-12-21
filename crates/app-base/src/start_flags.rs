@@ -29,6 +29,11 @@ const ONE_SHOT: [&str; 5] = [
     UNMUTE_FLAG,
 ];
 
+/// Flags the startup parser consumes together with the next argument as their value. Kept
+/// out of the context-switch filter so an option-looking value (`--personal`, `--endpoint`)
+/// stays a value instead of being mistaken for a flag.
+const RETAINED_WITH_VALUE: [&str; 3] = [store::account::ACCOUNT_FLAG, "--database", "--demo-sync"];
+
 /// `current` without its one-shot flags.
 pub fn restart_arguments(current: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     let mut arguments = Vec::new();
@@ -53,8 +58,8 @@ pub fn current_restart_arguments() -> Vec<OsString> {
 
 /// Arguments for a relaunch that reads its Teams context from the persisted account context.
 ///
-/// `--personal` is dropped because it would override that context. One-shot flags go through
-/// [`restart_arguments`]. `--endpoint` is kept only when the switch continues an automatic
+/// `--personal` is dropped because it would override that context. One-shot flags and their
+/// values are dropped here. `--endpoint` is kept only when the switch continues an automatic
 /// account handoff on the browser the user pointed the app at; an explicit "switch account"
 /// drops it so the cold-start email prompt is not bypassed.
 pub fn context_switch_arguments(
@@ -64,16 +69,36 @@ pub fn context_switch_arguments(
     let mut arguments = Vec::new();
     let mut current = current.into_iter();
     while let Some(argument) = current.next() {
+        if ONE_SHOT_WITH_VALUE.iter().any(|flag| argument == *flag) {
+            current.next();
+            continue;
+        }
+        if ONE_SHOT.iter().any(|flag| argument == *flag) {
+            continue;
+        }
         if argument == "--personal" {
             continue;
         }
-        if !keep_endpoint && argument == "--endpoint" {
-            current.next();
+        if argument == "--endpoint" {
+            let value = current.next();
+            if keep_endpoint {
+                arguments.push(argument);
+                if let Some(value) = value {
+                    arguments.push(value);
+                }
+            }
+            continue;
+        }
+        if RETAINED_WITH_VALUE.iter().any(|flag| argument == *flag) {
+            arguments.push(argument);
+            if let Some(value) = current.next() {
+                arguments.push(value);
+            }
             continue;
         }
         arguments.push(argument);
     }
-    restart_arguments(arguments)
+    arguments
 }
 
 /// [`context_switch_arguments`] for this process.
@@ -158,6 +183,42 @@ mod tests {
                 "--database",
                 "/tmp/cache.sqlite3",
             ])
+        );
+    }
+
+    #[test]
+    fn a_context_switch_does_not_filter_values_that_look_like_flags() {
+        let current = arguments(&[
+            "--type",
+            "--personal",
+            "--read-only",
+            "--database",
+            "--endpoint",
+            "--demo-sync",
+            "--personal",
+        ]);
+        assert_eq!(
+            context_switch_arguments(current, true),
+            arguments(&[
+                "--read-only",
+                "--database",
+                "--endpoint",
+                "--demo-sync",
+                "--personal",
+            ])
+        );
+        // Dropping --endpoint at the switch still leaves a --database named like it intact.
+        assert_eq!(
+            context_switch_arguments(
+                arguments(&[
+                    "--database",
+                    "--endpoint",
+                    "--endpoint",
+                    "http://127.0.0.1:9222"
+                ]),
+                false
+            ),
+            arguments(&["--database", "--endpoint"])
         );
     }
 

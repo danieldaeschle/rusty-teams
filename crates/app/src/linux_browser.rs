@@ -62,6 +62,9 @@ struct Host {
     /// Guest tenant the shared tab is (or will be) on after a guest sign-in. Survives hide so a later
     /// MFA page in headless does not open the plain home sign-in window.
     guest_session_tenant: Mutex<Option<String>>,
+    /// Set when AppState could not persist an automatic personal handoff, so the watcher may
+    /// offer the next valid sign-in again.
+    personal_follow_retry: AtomicBool,
 }
 
 fn describe_browser_error(error: &browser::BrowserError) -> String {
@@ -145,6 +148,7 @@ impl BrowserHost {
             guest_sign_in_tries: AtomicU8::new(0),
             guest_sign_in_tenant: Mutex::new(None),
             guest_session_tenant: Mutex::new(None),
+            personal_follow_retry: AtomicBool::new(false),
         }))
     }
 
@@ -406,6 +410,9 @@ impl BrowserHost {
         let mut shown_host = None;
         loop {
             tokio::time::sleep(HIDE_POLL).await;
+            if self.0.personal_follow_retry.swap(false, Ordering::SeqCst) {
+                follow.rejected();
+            }
             if browser.is_busy() {
                 tracker.stable = 0;
                 follow.reset();
@@ -440,8 +447,11 @@ impl BrowserHost {
             } else {
                 teams_loaded
                     && browser.teams_sign_in_ready().await
-                    && personal_profile_matches(&browser, expected_personal_account.as_deref())
-                        .await
+                    && matches!(
+                        personal_profile_check(&browser, expected_personal_account.as_deref())
+                            .await,
+                        session::PersonalAccountCheck::Match
+                    )
             };
             // A work sign-in that ended on Teams Free is a personal account: follow it into the
             // personal context (ADR 0031) instead of waiting for a Teams tab forever (issue
@@ -709,6 +719,10 @@ impl crate::browser_control::BrowserControl for BrowserHost {
     fn open_login_window(&self, force: bool) {
         self.request_login_window(force);
     }
+
+    fn personal_handoff_failed(&self) {
+        self.0.personal_follow_retry.store(true, Ordering::SeqCst);
+    }
 }
 
 /// Whose sign-in the Teams start URLs name: the account the app is signed in as. Until the first
@@ -863,20 +877,23 @@ fn has_signed_in_app_tab(tabs: &[browser::Tab]) -> bool {
     })
 }
 
-/// Whether the saved handoff account names the account the personal profile signed in as.
-/// Account names compare case-insensitively, as Microsoft does.
-fn personal_accounts_match(expected: &str, actual: &str) -> bool {
-    expected.trim().eq_ignore_ascii_case(actual.trim())
-}
-
-async fn personal_profile_matches(browser: &browser::Browser, expected: Option<&str>) -> bool {
-    let Some(expected) = expected else {
-        return true;
+/// Compares the account saved at the handoff with the personal profile the browser holds.
+/// Missing page metadata stays unverified instead of being treated as the expected account.
+async fn personal_profile_check(
+    browser: &browser::Browser,
+    expected: Option<&str>,
+) -> session::PersonalAccountCheck {
+    let Some(expected) = expected
+        .map(str::trim)
+        .filter(|expected| !expected.is_empty())
+    else {
+        return session::PersonalAccountCheck::Match;
     };
-    browser
-        .personal_account()
-        .await
-        .is_some_and(|actual| personal_accounts_match(expected, &actual))
+    let sign_in = browser::PersonalSignIn {
+        ready: true,
+        account: browser.personal_account().await,
+    };
+    session::check_personal_account(Some(expected), &sign_in)
 }
 
 /// The Teams Free tab to follow when the visible work window has no ready work session and no
@@ -918,6 +935,13 @@ impl PersonalFollow {
         self.account = None;
     }
 
+    /// The handoff was rejected before it committed; allow a later visible sign-in to offer it
+    /// again.
+    fn rejected(&mut self) {
+        self.sent = false;
+        self.reset();
+    }
+
     /// Counts consecutive eligible polls. Returns the account name to save once the follow
     /// fires, or `None` while it is still waiting or already sent.
     fn step(&mut self, sign_in: &browser::PersonalSignIn) -> Option<String> {
@@ -935,7 +959,7 @@ impl PersonalFollow {
         if self
             .account
             .as_deref()
-            .is_some_and(|previous| !personal_accounts_match(previous, account))
+            .is_some_and(|previous| !session::personal_accounts_match(previous, account))
         {
             self.stable = 0;
         }
@@ -1059,16 +1083,19 @@ impl LinuxTransport {
         }
     }
 
-    async fn personal_account_matches(&self) -> bool {
-        let matches =
-            personal_profile_matches(&self.browser, self.expected_personal_account.as_deref())
-                .await;
-        if !matches {
-            app_base::diagnostics::record(
+    async fn personal_account_check(&self) -> session::PersonalAccountCheck {
+        let check =
+            personal_profile_check(&self.browser, self.expected_personal_account.as_deref()).await;
+        match check {
+            session::PersonalAccountCheck::Match => {}
+            session::PersonalAccountCheck::Mismatch => app_base::diagnostics::record(
+                "browser_sign_in: the Teams Free profile is signed in to a different Microsoft account",
+            ),
+            session::PersonalAccountCheck::Unverified => app_base::diagnostics::record(
                 "browser_sign_in: the Teams Free profile could not verify the expected Microsoft account",
-            );
+            ),
         }
-        matches
+        check
     }
 
     async fn wait_if_busy(&self) {
@@ -1099,6 +1126,10 @@ impl session::Transport for LinuxTransport {
         self.inner.supports_cookie_storage()
     }
 
+    fn personal_account(&self) -> session::BoxFuture<'_, Option<String>> {
+        Box::pin(async move { self.browser.personal_account().await })
+    }
+
     fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
         Box::pin(async move {
             let mut init_done = self.init_done.clone();
@@ -1109,13 +1140,21 @@ impl session::Transport for LinuxTransport {
                 let busy = self.browser.is_busy();
                 let visible_login = self.browser.is_visible_managed();
                 if !busy && !visible_login && self.inner.check().await.is_ok() {
-                    if self.personal_account_matches().await {
-                        return Ok(());
+                    match self.personal_account_check().await {
+                        session::PersonalAccountCheck::Match => return Ok(()),
+                        session::PersonalAccountCheck::Mismatch => {
+                            return Err(session::Error::LoginRequired(
+                                "the Teams Free profile is signed in to a different Microsoft account"
+                                    .into(),
+                            ));
+                        }
+                        session::PersonalAccountCheck::Unverified => {
+                            return Err(session::Error::LoginRequired(
+                                "the Teams Free profile could not verify the expected Microsoft account"
+                                    .into(),
+                            ));
+                        }
                     }
-                    return Err(session::Error::LoginRequired(
-                        "the Teams Free profile could not verify the expected Microsoft account"
-                            .into(),
-                    ));
                 }
                 if visible_login && (busy || self.browser.is_running().await) {
                     down_since = None;
@@ -1657,11 +1696,19 @@ mod tests {
         );
         assert!(follow.sent());
         assert_eq!(follow.step(&personal(Some("grace@example.test"))), None);
-        assert!(personal_accounts_match(
+        follow.rejected();
+        for _ in 0..HIDE_STABLE_CHECKS - 1 {
+            assert_eq!(follow.step(&personal(Some("grace@example.test"))), None);
+        }
+        assert_eq!(
+            follow.step(&personal(Some("grace@example.test"))),
+            Some("grace@example.test".to_owned())
+        );
+        assert!(session::personal_accounts_match(
             "Ada@Example.Test",
             "ada@example.test"
         ));
-        assert!(!personal_accounts_match(
+        assert!(!session::personal_accounts_match(
             "ada@example.test",
             "grace@example.test"
         ));

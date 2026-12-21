@@ -14,7 +14,7 @@ use chrono::{DateTime, Utc};
 use futures_util::{Stream, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use session::{Session, SessionConfig, Transport};
+use session::{PersonalAccountCheck, Session, SessionConfig, Transport};
 use store::{MemberRecord, Store, UNKNOWN_USER_NAME};
 use teams_core::native::{
     NativeMember, aggregator_members, chat_type, graph_chat, graph_chat_from_aggregator,
@@ -175,11 +175,34 @@ pub async fn supervise_personal(
     store: Arc<Store>,
     transport: Arc<dyn Transport>,
     events: EventSender,
+    expected_personal_account: Option<String>,
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
+    let expected_personal_account = expected_personal_account
+        .map(|account| account.trim().to_owned())
+        .filter(|account| !account.is_empty());
     let session = loop {
         match Session::with_transport(transport.clone(), SessionConfig::for_personal()).await {
-            Ok(session) => break session,
+            Ok(session) => {
+                match check_personal_session(&session, expected_personal_account.as_deref()).await {
+                    PersonalAccountCheck::Match => break session,
+                    check => {
+                        let message = match check {
+                            PersonalAccountCheck::Mismatch => {
+                                "the Teams Free profile is signed in to a different Microsoft account"
+                            }
+                            PersonalAccountCheck::Unverified => {
+                                "the Teams Free profile could not verify the expected Microsoft account"
+                            }
+                            PersonalAccountCheck::Match => unreachable!(),
+                        };
+                        crate::diagnostics::record(format!("personal sync: {message}"));
+                        let _ =
+                            events.send(BackendEvent::Connection(ConnectionState::LoginRequired));
+                        tokio::time::sleep(CONNECT_RETRY).await;
+                    }
+                }
+            }
             Err(error) => {
                 let _ = events.send(BackendEvent::Connection(
                     crate::backend::classify_session_error(&error),
@@ -217,6 +240,21 @@ pub async fn supervise_personal(
             }
         }
         tokio::time::sleep(SYNC_INTERVAL).await;
+    }
+}
+
+async fn check_personal_session(session: &Session, expected: Option<&str>) -> PersonalAccountCheck {
+    let Some(expected) = expected else {
+        return PersonalAccountCheck::Match;
+    };
+    match session.personal_sign_in().await {
+        Ok(sign_in) => session::check_personal_account(Some(expected), &sign_in),
+        Err(error) => {
+            crate::diagnostics::record(format!(
+                "personal sync: could not read the Teams Free account: {error}"
+            ));
+            PersonalAccountCheck::Unverified
+        }
     }
 }
 

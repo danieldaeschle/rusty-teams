@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::events::{TabControl, TabEvents};
+use crate::personal_account::{
+    PERSONAL_SIGN_IN_EXPRESSION, PersonalSignIn, parse_personal_sign_in,
+};
 use crate::request::Outcome;
 use crate::scope::Scope;
 use crate::session::{FETCH_SCRIPT, NOT_GRANTED_PREFIX, Session};
@@ -23,6 +26,15 @@ pub fn token_acquirer_script() -> String {
 }
 
 impl Session {
+    /// Reads the Teams Free page's ready token and account name. Bearers stay in the page.
+    pub async fn personal_sign_in(&self) -> Result<PersonalSignIn> {
+        let body = format!("return await {PERSONAL_SIGN_IN_EXPRESSION};");
+        let value = self
+            .run_page_script(App::Personal, &body, &json!({}))
+            .await?;
+        Ok(parse_personal_sign_in(&value))
+    }
+
     /// Opens a dedicated CDP connection to the app tab. Events of the tab arrive on the stream.
     pub async fn subscribe(&self, app: App) -> Result<(TabControl, TabEvents)> {
         let (control, events) = self
