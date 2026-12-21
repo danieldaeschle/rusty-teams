@@ -109,6 +109,105 @@ fn candidate_key(candidate: &MentionCandidate) -> &str {
 }
 
 impl Composer {
+    pub(super) fn shorten_mention(
+        &mut self,
+        backward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let state = self.input.read(cx);
+        let selection = state.selected_range();
+        let cursor_offset = selection.start;
+        // The picker inserts a separating space after the token.
+        let trailing_space = backward
+            && cursor_offset == state.text().len()
+            && cursor_offset
+                .checked_sub(1)
+                .and_then(|at| state.text().get_byte(at))
+                == Some(b' ');
+        let Some(span) = state.tokens().iter().find(|span| {
+            let range = span.range();
+            if selection.is_empty() && backward {
+                (range.start < cursor_offset && cursor_offset <= range.end)
+                    || (trailing_space && cursor_offset == range.end + 1)
+            } else if selection.is_empty() {
+                range.contains(&cursor_offset)
+            } else {
+                range.start <= selection.start && selection.end <= range.end
+            }
+        }) else {
+            return false;
+        };
+        let id = span.token().id();
+        let Some(mention) = self.mention_inputs.get(id.as_ref()) else {
+            return false;
+        };
+        if !matches!(mention.target, teams_core::MentionTarget::User { .. }) {
+            return false;
+        }
+        let Some(name) = span.token().text().strip_prefix('@') else {
+            return false;
+        };
+        let mut range = span.range();
+        let name_start = range.start + 1;
+        let mut rest = name;
+        let words: Vec<_> = name
+            .split_whitespace()
+            .map(|word| {
+                rest = rest.trim_start();
+                let start = name_start + name.len() - rest.len();
+                rest = &rest[word.len()..];
+                (start..start + word.len(), word)
+            })
+            .collect();
+        let (first, end) = if selection.is_empty() {
+            let index = if backward {
+                words
+                    .iter()
+                    .rposition(|(word, _)| word.start < cursor_offset)
+            } else {
+                words.iter().position(|(word, _)| word.end > cursor_offset)
+            };
+            let Some(index) = index else { return false };
+            (index, index + 1)
+        } else {
+            (
+                words.partition_point(|(word, _)| word.end <= selection.start),
+                words.partition_point(|(word, _)| word.start < selection.end),
+            )
+        };
+        if first == end {
+            return true;
+        }
+        if selection.is_empty() && trailing_space && cursor_offset == range.end + 1 {
+            range.end = cursor_offset;
+        }
+        let before = words[..first].iter().map(|(_, word)| *word);
+        let after = words[end..].iter().map(|(_, word)| *word);
+        let caret = if first > 0 {
+            name_start + before.clone().map(str::len).sum::<usize>() + first - 1
+                + usize::from(end < words.len())
+        } else {
+            range.start
+        };
+        let shorter = before.chain(after).collect::<Vec<_>>().join(" ");
+        let token = InlineToken::new(id.clone(), format!("@{shorter}")).display_as_text();
+        self.input.update(cx, |state, cx| {
+            if shorter.is_empty() {
+                state.apply_edits(&[(range, String::new())], window, cx);
+                return true;
+            }
+            if state
+                .replace_range_with_token(range, token, window, cx)
+                .is_err()
+            {
+                return false;
+            }
+            state.set_selected_range(caret..caret, cx);
+            true
+        })
+    }
+
     pub(super) fn update_mention(&mut self, cx: &mut Context<Self>) {
         let state = self.input.read(cx);
         let tokens: Vec<Range<usize>> = state.tokens().iter().map(|span| span.range()).collect();
@@ -246,7 +345,10 @@ impl Composer {
         self.mention_inputs
             .insert(token_id.clone(), candidate.to_mention());
         self.input.update(cx, |state, cx| {
-            let token = InlineToken::new(token_id, label);
+            let mut token = InlineToken::new(token_id, label);
+            if matches!(candidate, MentionCandidate::Person(_)) {
+                token = token.display_as_text();
+            }
             // The input refuses a token while an IME still has the typed name marked.
             state.unmark_text(window, cx);
             let mut range = popup.range;

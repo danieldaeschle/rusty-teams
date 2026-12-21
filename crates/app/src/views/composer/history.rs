@@ -134,20 +134,40 @@ impl Composer {
         self.paste_step = None;
         let step = &self.history[target];
         let (draft, tokens) = (step.draft.clone(), step.tokens.clone());
-        let current = self.input.read(cx).value().to_string();
-        let (start, old_end, new_end) = changed_span(&current, draft.text());
-        let selection = match (start == old_end && start == new_end, back) {
+        let state = self.input.read(cx);
+        let current = state.value();
+        let (mut start, mut old_end, mut new_end) = changed_span(&current, draft.text());
+        let text_changed = start != old_end || start != new_end;
+        let selection = match (!text_changed, back) {
             (false, _) => new_end..new_end,
             (true, true) => source_selection,
             (true, false) => step.selection.clone(),
         };
-        if start != old_end || start != new_end {
+        if text_changed {
             self.shift_anchors(start, old_end, new_end);
+            // History's text diff can start or end inside a shortened mention.
+            // Replay whole tokens on both sides, including their unchanged text.
+            let mut shared_suffix = 0;
+            for (range, end) in state
+                .tokens()
+                .iter()
+                .map(|span| (span.range(), old_end))
+                .chain(tokens.iter().map(|(range, _)| (range.clone(), new_end)))
+            {
+                if range.start < start && start < range.end {
+                    start = range.start;
+                }
+                if range.start < end && end < range.end {
+                    shared_suffix = shared_suffix.max(range.end - end);
+                }
+            }
+            old_end += shared_suffix;
+            new_end += shared_suffix;
         }
         self.draft = draft.clone();
         self.previous_value = draft.text().to_owned();
         self.input.update(cx, |state, cx| {
-            if start != old_end || start != new_end {
+            if text_changed {
                 state.apply_edits(
                     &[(start..old_end, draft.text()[start..new_end].to_owned())],
                     window,

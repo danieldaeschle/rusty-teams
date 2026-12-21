@@ -438,6 +438,74 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_selected_middle_word_can_be_removed_from_a_person_mention(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = crate::views::proposal_card::sample_entry(
+            "@Aditya Sameera Kumar Swami",
+            &[("u1", "Aditya Sameera Kumar Swami")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("home");
+        for _ in "@Aditya ".chars() {
+            typist.press("right");
+        }
+        for _ in "Sameera".chars() {
+            typist.press("shift-right");
+        }
+        typist.press("delete");
+        assert_eq!(typist.value(), "@Aditya Kumar Swami");
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, "<at id=\"0\">Aditya Kumar Swami</at>");
+        assert_eq!(
+            mentions[0].target,
+            teams_core::MentionInput::user("u1", "Aditya").target
+        );
+
+        typist.press("delete");
+        assert_eq!(typist.value(), "@Aditya Swami");
+        typist.press("home");
+        typist.press("delete");
+        assert_eq!(typist.value(), "@Swami");
+        assert_eq!(typist.outgoing().mentions[0].target, mentions[0].target);
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "@Aditya Swami");
+        assert_eq!(typist.outgoing().mentions[0].target, mentions[0].target);
+    }
+
+    #[gpui_kit::test]
+    fn shortening_a_person_mention_keeps_its_recipient(cx: &mut TestAppContext) {
+        use crate::views::proposal_card::sample_entry;
+
+        let mut typist = typist(cx);
+        let entry = sample_entry("@Ada Marie Example", &[("u1", "Ada Marie Example")], &[]);
+        load(&mut typist, &entry);
+        typist.press("end");
+        typist.press("backspace");
+        assert_eq!(typist.value(), "@Ada Marie");
+        typist.press("backspace");
+        assert_eq!(typist.value(), "@Ada");
+
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, "<at id=\"0\">Ada</at>");
+        assert_eq!(
+            mentions[0].target,
+            teams_core::MentionInput::user("u1", "Ada").target
+        );
+
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "@Ada Marie");
+        assert_eq!(typist.outgoing().mentions[0].target, mentions[0].target);
+        typist.press("home");
+        typist.press("delete");
+        assert_eq!(typist.value(), "@Marie");
+        typist.press("delete");
+        assert_eq!(typist.value(), "");
+    }
+
+    #[gpui_kit::test]
     fn a_mention_picked_right_after_an_image_is_sent_and_restored(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();
@@ -463,6 +531,16 @@ mod keys {
             html,
             "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara Lindqvist</at>"
         );
+        typist.press("end");
+        typist.press("backspace");
+        assert_eq!(typist.value(), "hello\u{FFFC} @Mara");
+        let shortened = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&shortened.html(), &shortened.mentions);
+        assert_eq!(
+            html,
+            "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara</at>"
+        );
+        assert_eq!(mentions[0].target, restored.mentions[0].target);
     }
 
     #[gpui_kit::test]

@@ -43,8 +43,9 @@ use gpui_kit::component::{
     button::{Button, ButtonCustomVariant},
     h_flex,
     input::{
-        Backspace, Copy, Cut, Delete, Enter, Escape, IndentInline, MoveDown, MoveEnd, MoveHome,
-        MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveUp, OutdentInline, Redo, Textarea, Undo,
+        Backspace, Copy, Cut, Delete, DeleteToNextWordEnd, DeleteToPreviousWordStart, Enter,
+        Escape, IndentInline, MoveDown, MoveEnd, MoveHome, MoveLeft, MovePageDown, MovePageUp,
+        MoveRight, MoveUp, OutdentInline, Redo, Textarea, Undo,
     },
     popover::Popover,
     tooltip::Tooltip,
@@ -859,6 +860,7 @@ impl Render for Composer {
                     && !this.cell_has_focus(window, cx)
                     && (this.undo_conversion(window, cx)
                         || this.backspace_at_start(window, cx)
+                        || this.shorten_mention(true, window, cx)
                         || this.enter_table_beside(true, window, cx))
                 {
                     cx.stop_propagation();
@@ -870,8 +872,29 @@ impl Render for Composer {
                 }
                 if this.link_editor.is_none()
                     && !this.cell_has_focus(window, cx)
-                    && (this.enter_table_beside(false, window, cx)
+                    && (this.shorten_mention(false, window, cx)
+                        || this.enter_table_beside(false, window, cx)
                         || this.delete_forward(window, cx))
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(
+                cx.listener(|this, _: &DeleteToPreviousWordStart, window, cx| {
+                    if !this.side_input_focused(window, cx)
+                        && this.link_editor.is_none()
+                        && !this.cell_has_focus(window, cx)
+                        && this.shorten_mention(true, window, cx)
+                    {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .capture_action(cx.listener(|this, _: &DeleteToNextWordEnd, window, cx| {
+                if !this.side_input_focused(window, cx)
+                    && this.link_editor.is_none()
+                    && !this.cell_has_focus(window, cx)
+                    && this.shorten_mention(false, window, cx)
                 {
                     cx.stop_propagation();
                 }

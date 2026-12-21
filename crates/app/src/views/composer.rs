@@ -10,7 +10,7 @@ use gpui_kit::component::{
     button::ButtonVariants as _,
     input::{
         InlineToken, InputContent, InputEvent, InputState, RangeDecorationCollection,
-        TextDecorationCollection, TextareaMode, TextareaState,
+        TextDecoration, TextDecorationCollection, TextareaMode, TextareaState,
     },
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -726,7 +726,24 @@ impl Composer {
     /// Ctrl+Z / Ctrl+Y move through the composer's own history; the input's is never used.
 
     fn refresh_style(&mut self, cx: &mut Context<Self>) {
-        let style = draft_style(&self.draft, cx.theme().mono_font_family.clone());
+        let mut style = draft_style(&self.draft, cx.theme().mono_font_family.clone());
+        style.text.extend(
+            self.input
+                .read(cx)
+                .tokens()
+                .iter()
+                .filter(|span| span.token().is_displayed_as_text())
+                .map(|span| {
+                    TextDecoration::new(
+                        span.range(),
+                        HighlightStyle {
+                            color: Some(theme::mention_text()),
+                            font_weight: Some(FontWeight::SEMIBOLD),
+                            ..Default::default()
+                        },
+                    )
+                }),
+        );
         let (text, ranges) = &self.decorations;
         text.set(style.text, cx);
         ranges.set(style.ranges, cx);
@@ -1279,8 +1296,13 @@ impl Composer {
             .tokens()
             .iter()
             .filter_map(|span| {
-                let input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
-                if self.editing.is_some() {
+                let mut input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
+                let text = span.token().text().strip_prefix('@')?;
+                let shortened = text != input.text;
+                if shortened {
+                    input.text = text.to_owned();
+                }
+                if self.editing.is_some() || shortened {
                     input.at_offset(&draft, span.range().start)
                 } else {
                     Some(input)
@@ -1444,7 +1466,10 @@ impl Composer {
             };
             self.mention_counter += 1;
             let token_id = format!("mention-{}", self.mention_counter);
-            let token = InlineToken::new(token_id.clone(), text[range.clone()].to_owned());
+            let mut token = InlineToken::new(token_id.clone(), text[range.clone()].to_owned());
+            if matches!(mention.target, teams_core::MentionTarget::User { .. }) {
+                token = token.display_as_text();
+            }
             if let Ok(next) = content.clone().with_token(range.clone(), token) {
                 content = next;
                 self.mention_inputs.insert(token_id, mention.clone());

@@ -15,6 +15,7 @@ pub struct InlineToken {
     label: SharedString,
     block: bool,
     header: bool,
+    display_as_text: bool,
 }
 
 impl InlineToken {
@@ -26,6 +27,7 @@ impl InlineToken {
             text,
             block: false,
             header: false,
+            display_as_text: false,
         }
     }
     pub fn with_label(mut self, label: impl Into<SharedString>) -> Self {
@@ -49,6 +51,15 @@ impl InlineToken {
     }
     pub fn is_header(&self) -> bool {
         self.header
+    }
+    /// Keep the token metadata while laying out its source as ordinary selectable text.
+    /// A text edit that overlaps the token removes its metadata unless it replaces the token.
+    pub fn display_as_text(mut self) -> Self {
+        self.display_as_text = true;
+        self
+    }
+    pub fn is_displayed_as_text(&self) -> bool {
+        self.display_as_text
     }
     pub fn id(&self) -> &SharedString {
         &self.id
@@ -280,7 +291,10 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub(super) fn token_boundary(&self, offset: usize, bias: sum_tree::Bias) -> usize {
         let spans = self.token_spans();
         let ix = spans.partition_point(|s| s.range.end <= offset);
-        if let Some(span) = spans.get(ix).filter(|s| s.range.start < offset) {
+        if let Some(span) = spans
+            .get(ix)
+            .filter(|s| s.range.start < offset && !s.token.is_displayed_as_text())
+        {
             if bias == sum_tree::Bias::Left {
                 span.range.start
             } else {
