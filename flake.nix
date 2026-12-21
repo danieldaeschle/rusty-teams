@@ -180,6 +180,10 @@
               ''
             );
 
+          shellHook = ''
+            export LD_LIBRARY_PATH="${lib.makeLibraryPath runtimeLibraries}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          '';
+
           meta = {
             description = "A fast, native Microsoft Teams chat client";
             homepage = "https://github.com/danieldaeschle/rusty-teams";
