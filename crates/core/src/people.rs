@@ -68,6 +68,11 @@ pub enum MentionCandidate {
 }
 
 impl MentionCandidate {
+    /// Whether the name or address holds what was typed after the `@`.
+    pub fn matches(&self, query: &str) -> bool {
+        match_tier(self, &normalized(query)).is_some_and(|tier| tier < DIRECTORY_MATCH_TIER)
+    }
+
     pub fn display_name(&self) -> &str {
         match self {
             MentionCandidate::Person(person) => &person.display_name,
@@ -172,8 +177,9 @@ impl<R: Remote> SyncEngine<R> {
         tags
     }
 
-    /// Autocomplete for `@`: the chat's bots, Everyone in a group chat and the members by how well they match, then (channels) the channel,
-    /// its team and the team's tags, then the directory. A failing app, tag or directory lookup still returns the local part.
+    /// Autocomplete for `@`: the chat's bots and the members by how well they match, Everyone in a group chat,
+    /// then (channels) the channel, its team and the team's tags, then the directory.
+    /// A failing app, tag or directory lookup still returns the local part.
     pub async fn mention_candidates(
         &self,
         conversation_id: &str,
@@ -181,7 +187,7 @@ impl<R: Remote> SyncEngine<R> {
         limit: usize,
     ) -> Result<Vec<MentionCandidate>> {
         let conversation = self.resolve(conversation_id).await?;
-        let query = query.trim().trim_start_matches('@').trim().to_lowercase();
+        let query = normalized(query);
         let my_user_id = self.store.meta(META_USER_ID)?.unwrap_or_default();
         let mut seen: HashSet<String> = HashSet::from([my_user_id]);
 
@@ -189,19 +195,17 @@ impl<R: Remote> SyncEngine<R> {
             Conversation::Chat => self.mentionable_apps(conversation_id).await,
             Conversation::Channel { .. } => Vec::new(),
         };
+        let everyone = ranked(self.everyone_entry(conversation_id)?.into_iter(), &query);
         // A bot member, such as the partner of a 1:1 bot chat, is mentioned only as a bot.
         let people = self
             .local_people(conversation_id)?
             .into_iter()
             .filter(|person| !is_bot_id(&person.user_id) && seen.insert(person.user_id.clone()))
             .map(MentionCandidate::Person);
-        let mut candidates = ranked(
-            apps.iter()
-                .filter_map(bot_candidate)
-                .chain(self.everyone_entry(conversation_id)?)
-                .chain(people),
-            &query,
-        );
+        let mut candidates = ranked(apps.iter().filter_map(bot_candidate).chain(people), &query);
+        // Below the members, like Teams, and never cut off by a long member list.
+        candidates.truncate(limit.saturating_sub(everyone.len()));
+        candidates.extend(everyone);
         if let Conversation::Channel { team_id } = &conversation {
             candidates.extend(ranked(
                 self.scope_entries(conversation_id, team_id)?,
@@ -486,6 +490,10 @@ fn directory_person(user: User) -> PersonCandidate {
 
 /// The directory matched it on a field we do not hold, like the alias "bto"; Teams lists it too.
 const DIRECTORY_MATCH_TIER: u8 = 5;
+
+fn normalized(query: &str) -> String {
+    query.trim().trim_start_matches('@').trim().to_lowercase()
+}
 
 /// Keeps matches only. Best match first, the incoming order breaks ties.
 fn ranked(

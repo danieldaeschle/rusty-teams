@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use app_base::format::Zone;
+use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -311,7 +312,7 @@ impl QuickViewPane {
                             .text_size(px(14.))
                             .line_height(relative(1.4))
                             .text_color(theme::text_soft())
-                            .child(row.preview.clone()),
+                            .child(emoji_text(row.preview.clone())),
                     ),
             )
             .children(unsave)

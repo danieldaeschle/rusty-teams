@@ -54,6 +54,9 @@ impl SessionCardTransport {
 
 impl CardTransport for SessionCardTransport {
     async fn send(&self, request: Request, scope: Scope) -> Result<ApiResponse> {
+        let request = crate::endpoints::resolve(&self.session)
+            .await
+            .rewrite_request(request);
         let mut answers = self.session.batch(&[request], &scope).await?;
         Ok(answers.remove(0))
     }

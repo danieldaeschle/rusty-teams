@@ -8,7 +8,7 @@ use crate::outbox::{
     refresh_personal_conversation,
 };
 use crate::pending_rows::pending_row;
-use crate::rows::{Delivery, Row, message_draft, message_draft_with_mentions, reply_excerpt};
+use crate::rows::{Delivery, Row, message_draft_with_mentions, reply_excerpt};
 use crate::runtime;
 use chrono::{DateTime, Utc};
 use store::{MessageRecord, OutboxState, OutboxTarget};
@@ -681,19 +681,24 @@ impl ConversationView {
             scheduled: None,
             post,
         };
-        let (draft, mentions) = if !in_chat && record.reply_to_id.is_some() {
-            let (draft, mut mentions) = teams_core::Draft::from_spans_with_mentions(
+        let (draft, mut mentions) = if in_chat {
+            message_draft_with_mentions(&record)
+        } else if record.reply_to_id.is_some() {
+            teams_core::Draft::from_spans_with_mentions(
                 &teams_core::message_spans(&record),
                 &teams_core::mentions(&record),
-            );
+            )
+        } else {
+            let spans: Vec<_> = teams_core::message_spans(&record)
+                .into_iter()
+                .filter(|span| !matches!(span, teams_core::Span::Quote { .. }))
+                .collect();
+            teams_core::Draft::from_spans_with_mentions(&spans, &teams_core::mentions(&record))
+        };
+        if !in_chat {
             // A channel offers no bots, so a bot mention there stays text as before.
             mentions.retain(|mention| !matches!(mention.target, graph::MentionTarget::Bot { .. }));
-            (draft, mentions)
-        } else if in_chat || self.pinned_thread.is_some() {
-            message_draft_with_mentions(&record)
-        } else {
-            (message_draft(&record), Vec::new())
-        };
+        }
         let draft = Outgoing {
             banner: None,
             draft,

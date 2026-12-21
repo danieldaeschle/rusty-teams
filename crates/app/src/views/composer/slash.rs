@@ -17,7 +17,7 @@ use crate::views::shortcuts::{OpenSettings, ShowShortcuts};
 const GROUP_KIND: &str = "group";
 const WIDTH: f32 = 380.;
 const ROW_HEIGHT: f32 = 32.;
-const HEADER_HEIGHT: f32 = 28.;
+pub(super) const HEADER_HEIGHT: f32 = 28.;
 const VISIBLE_ROWS: usize = 8;
 const NAME_WIDTH: f32 = 128.;
 pub const HEADER: &str = "composer.slash.header";
@@ -228,7 +228,7 @@ fn row(index: usize, command: SlashCommand, selected: bool) -> Stateful<Div> {
         )
 }
 
-fn label(text: String) -> Div {
+pub(super) fn label(text: String) -> Div {
     h_flex()
         .h(px(HEADER_HEIGHT))
         .px(px(8.))

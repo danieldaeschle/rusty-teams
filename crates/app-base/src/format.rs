@@ -244,6 +244,8 @@ pub fn weekday_name(day: Weekday, width: WeekdayWidth) -> String {
         WeekdayWidth::Full => crate::ui_locale::tr(&format!("calendar.weekday.{key}")),
         WeekdayWidth::Short => crate::ui_locale::tr(&format!("calendar.weekday_short.{key}")),
         WeekdayWidth::Letter => crate::ui_locale::tr(&format!("calendar.weekday_short.{key}"))
+            // Chinese short names share a prefix, as in 周五 and 週五 for Friday.
+            .trim_start_matches(['周', '週'])
             .chars()
             .next()
             .map(String::from)
@@ -618,6 +620,8 @@ mod tests {
 
     #[test]
     fn calendar_names_follow_the_app_language() {
+        use chrono::Weekday::{Fri, Mon, Sat, Sun, Thu, Tue, Wed};
+
         let _guard = crate::ui_locale::locale_test_lock();
         let date = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
         crate::ui_locale::apply_locale("de");
@@ -629,6 +633,16 @@ mod tests {
             month_name(NaiveDate::from_ymd_opt(2026, 3, 1).unwrap()),
             "März"
         );
+        for (locale, friday) in [("zh-CN", "周五"), ("zh-TW", "週五")] {
+            crate::ui_locale::apply_locale(locale);
+            assert_eq!(weekday_name(Fri, WeekdayWidth::Full), "星期五");
+            assert_eq!(weekday_name(Fri, WeekdayWidth::Short), friday);
+            assert_eq!(
+                [Mon, Tue, Wed, Thu, Fri, Sat, Sun]
+                    .map(|day| weekday_name(day, WeekdayWidth::Letter)),
+                ["一", "二", "三", "四", "五", "六", "日"]
+            );
+        }
         crate::ui_locale::apply_locale("en");
         assert_eq!(weekday_name(Weekday::Mon, WeekdayWidth::Full), "Monday");
         assert_eq!(weekday_name(Weekday::Thu, WeekdayWidth::Letter), "T");

@@ -229,12 +229,17 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let outcome = created
                 .await
-                .unwrap_or_else(|_| Err(app_base::ui_locale::tr("calls.meeting.err_cancelled")))
-                .map(|_| ());
-            if outcome.is_ok() {
-                this.update(cx, |state, cx| state.refresh_calendar(cx)).ok();
+                .unwrap_or_else(|_| Err(app_base::ui_locale::tr("calls.meeting.err_cancelled")));
+            if let Ok(created) = &outcome {
+                this.update(cx, |state, cx| {
+                    state.refresh_calendar(cx);
+                    if let Some(warning) = &created.warning {
+                        state.raise_notice(warning.clone(), None, cx);
+                    }
+                })
+                .ok();
             }
-            let _ = sender.send(outcome);
+            let _ = sender.send(outcome.map(|_| ()));
         })
         .detach();
         receiver
@@ -415,6 +420,8 @@ impl AppState {
     }
 
     pub fn request_calendar_event_peek(&mut self, event: CalendarEvent, cx: &mut Context<Self>) {
+        // A card the user opens wins over one still waiting from Activity.
+        self.calendar_week.drop_peek_target();
         self.calendar_event_peek_request = Some(event);
         cx.emit(crate::app_state::AppEvent::CalendarEventPeek);
         cx.notify();

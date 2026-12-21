@@ -319,7 +319,7 @@ struct HubState {
     pending_reactions: HashMap<(String, String), ReactionProposal>,
     events: VecDeque<Event>,
     last_seq: u64,
-    captions: HashMap<String, VecDeque<CaptionLine>>,
+    captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
     free_writing: HashMap<String, FreeWriting>,
     pending_meetings: Vec<MeetingProposal>,
     app_sessions: HashMap<String, Option<String>>,
@@ -841,6 +841,17 @@ impl AgentHub {
     }
 
     pub fn push_caption(&self, conversation_id: &str, caption_id: &str, speaker: &str, text: &str) {
+        self.push_call_caption(conversation_id, 0, caption_id, speaker, text);
+    }
+
+    pub fn push_call_caption(
+        &self,
+        conversation_id: &str,
+        call_id: u64,
+        caption_id: &str,
+        speaker: &str,
+        text: &str,
+    ) {
         let mut state = self.lock();
         let lines = state
             .captions
@@ -853,8 +864,10 @@ impl AgentHub {
             at: now_millis(),
         };
         match lines.back_mut() {
-            Some(last) if last.caption_id == caption_id => *last = line,
-            _ => lines.push_back(line),
+            Some((owner, last)) if *owner == call_id && last.caption_id == caption_id => {
+                *last = line
+            }
+            _ => lines.push_back((call_id, line)),
         }
         if lines.len() > CAPTION_CAPACITY {
             lines.pop_front();
@@ -865,8 +878,18 @@ impl AgentHub {
         self.lock()
             .captions
             .get(conversation_id)
-            .map(|lines| lines.iter().cloned().collect())
+            .map(|lines| lines.iter().map(|(_, line)| line.clone()).collect())
             .unwrap_or_default()
+    }
+
+    pub fn clear_call_captions(&self, conversation_id: &str, call_id: u64) {
+        let mut state = self.lock();
+        if let Some(lines) = state.captions.get_mut(conversation_id) {
+            lines.retain(|(owner, _)| *owner != call_id);
+            if lines.is_empty() {
+                state.captions.remove(conversation_id);
+            }
+        }
     }
 
     pub fn clear_captions(&self, conversation_id: &str) {
@@ -1606,6 +1629,20 @@ mod tests {
             receiver.try_recv().unwrap(),
             UiEvent::ProposalChanged(proposal)
         );
+    }
+
+    #[test]
+    fn ending_a_meeting_removes_only_its_captions_from_a_shared_thread() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        hub.push_call_caption("channel", 1, "1", "Ana", "First");
+        hub.push_call_caption("channel", 2, "1", "Bo", "Second");
+        assert_eq!(hub.live_captions("channel").len(), 2);
+        hub.clear_call_captions("channel", 1);
+        let remaining = hub.live_captions("channel");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].text, "Second");
+        hub.clear_call_captions("channel", 2);
+        assert!(hub.live_captions("channel").is_empty());
     }
 
     #[test]

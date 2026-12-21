@@ -468,6 +468,7 @@ quit:
   always_ask: 終了する前に毎回確認する
   hang_up_and_quit: 通話を切断して終了
 tray:
+  back_to_meeting: 会議に戻る
   open: 開く
   quit: 終了
   do_not_disturb: 応答不可
@@ -616,6 +617,7 @@ calls:
     moving_main: "メインの会議に戻っています"
     moving_room: "%{room} に移動しています"
     service_unreachable: "Teams の通話サービスに接続できませんでした。接続を確認してもう一度お試しください。"
+    sign_in_needed: "通話と会議を使用するには、Microsoft への再サインインが必要です。"
     captions_no_chat: "この通話にはキャプションとレコーディング用のチャットがありません"
     mic_default_fallback: "音声の共有中に選択したマイクを使用できなかったため、既定のマイクを使用しています"
     mic_unavailable_sharing: "音声の共有中にマイクを使用できなかったため、ほかの参加者にはあなたの声が聞こえません"
@@ -1718,7 +1720,10 @@ composer:
     style_heading_2: "見出し 2"
     style_heading_3: "見出し 3"
   mention:
+    add_someone: "チャットにユーザーを追加"
     channel: "チャネル"
+    everyone: "チャットの全員に通知"
+    suggestions: "候補"
     tag: "タグ"
     team: "チーム"
   plus:
@@ -2232,6 +2237,7 @@ attachments:
   limit_one: "1 つのメッセージに添付できるのは %{max} 個までです。1 個のファイルは追加されませんでした。"
   loading_image: "画像を読み込んでいます"
   not_shared: "組織の設定により、このチャットとは共有できません。ユーザーがアクセスをリクエストする必要がある場合があります。"
+  files_external: 組織外のユーザーを含むチャットではファイルを送信できません。
   read_failed: "%{name} を読み込めませんでした。"
   reading: "読み込んでいます..."
   sent_as_file: "%{size}、ファイルとして送信"
@@ -2359,6 +2365,7 @@ message_row:
   send_now: "今すぐ送信"
 new_chat:
   group_name_placeholder: "グループ名 (省略可能)"
+  invite_email: "%{email} を招待"
   name: "名前"
   new_group: "あなたと %{count} 人の新しいグループ チャット"
   no_messages: "まだメッセージはありません。あいさつしましょう。"

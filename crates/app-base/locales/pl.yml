@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Jeszcze niedostępne w osobistym Teams Free: reakcja nie została wysłana"
   personal_delete_unavailable: "Jeszcze niedostępne w osobistym Teams Free: wiadomość nie została usunięta"
   personal_reply_unavailable: "Jeszcze niedostępne w osobistym Teams Free: można wysyłać tylko zwykłe wiadomości czatu"
+  personal_library_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: pobieranie z biblioteki plików nie jest obsługiwane"
+  personal_link_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: tego linku do pliku nie można pobrać"
 settings:
   search:
     no_results: Nie znaleziono ustawień
@@ -299,12 +301,19 @@ settings:
   appearance:
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
+    color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"
     theme: Motyw
     theme_detail: Motyw używany w Teams
+    theme_detail_locked_light: Ten schemat kolorów jest zawsze jasny. Duży kontrast nadal obowiązuje
+    theme_detail_locked_dark: Ten schemat kolorów jest zawsze ciemny. Duży kontrast nadal obowiązuje
     theme_follow_os: Zgodnie z motywem systemu
     theme_light: Jasny
     theme_dark: Ciemny
     theme_high_contrast: Duży kontrast
+    font: Czcionka
+    font_detail: Czcionka w Rusty Teams
+    font_teams: Czcionka Teams
+    font_system: Czcionka systemowa
     language:
       title: Język
       detail: Język Rusty Teams i kontrolek
@@ -487,6 +496,7 @@ quit:
   always_ask: Zawsze pytaj przed zakończeniem
   hang_up_and_quit: Rozłącz i zakończ
 tray:
+  back_to_meeting: Wróć do spotkania
   open: Otwórz
   quit: Zakończ
   do_not_disturb: Nie przeszkadzać
@@ -639,6 +649,7 @@ calls:
     moving_main: "Przenoszenie z powrotem do głównego spotkania"
     moving_room: "Przenoszenie do: %{room}"
     service_unreachable: "Nie udało się połączyć z usługą połączeń Teams. Sprawdź połączenie i spróbuj ponownie."
+    sign_in_needed: "Microsoft wymaga ponownego zalogowania, aby można było korzystać z połączeń i spotkań."
     captions_no_chat: "To połączenie nie ma czatu na napisy i nagranie"
     mic_default_fallback: "Nie udało się przechwycić wybranego mikrofonu podczas udostępniania dźwięku, używany jest domyślny"
     mic_unavailable_sharing: "Nie udało się przechwycić mikrofonu podczas udostępniania dźwięku, inni Cię nie słyszą"
@@ -772,6 +783,8 @@ calls:
     err_other_outlook_rsvp: "Kalendarze Outlook tylko do odczytu nie mogą odpowiadać na zaproszenia"
     err_cancelled: "Żądanie zostało anulowane."
     partial_create: "Link do spotkania jest gotowy, ale zapis w kalendarzu nie powiódł się dla: %{calendars}: %{url}"
+    caldav_save_only: "Spotkanie zapisane, ale ten kalendarz CalDAV nie może wysłać zaproszeń: %{url}"
+    invites_unsent: "Spotkanie zapisane, ale zaproszenia nie zostały wysłane: %{url}"
     repeat_never: "Nie powtarza się"
     repeat_daily: "Codziennie"
     repeat_weekdays: "W dni powszednie"
@@ -1287,6 +1300,11 @@ status:
   clear_after: Wyczyść komunikat o stanie po
   show_when_messaged: Pokazuj, gdy ktoś do mnie pisze
   clear_message: Wyczyść komunikat
+downloads:
+  title: "Pobrane"
+  empty: "Pliki z czatów i kanałów, które pobierzesz, pojawią się tutaj."
+  show_in_folder: "Pokaż w folderze"
+  failed: "Zapis nie powiódł się: %{reason}"
 status_menu:
   guest_org: "%{name} (gość)"
   org_sign_in: Wystąpił problem z tą organizacją. Przełącz się, aby dowiedzieć się więcej.
@@ -1632,6 +1650,8 @@ conversation:
     load_post_failed: "Nie udało się wczytać wpisu: %{error}"
     load_replies_failed: "Nie udało się wczytać wszystkich odpowiedzi: %{error}"
     message_not_found: "Nie znaleziono wiadomości"
+    link_unreadable: "Ten link nie otwiera wiadomości Teams"
+    link_other_org: "Ta wiadomość jest w %{name}. Przełącz na %{name} i otwórz link ponownie"
     no_access: "Brak dostępu do tego czatu"
     not_connected: "brak połączenia"
     posted_without_banner: "Opublikowano, ale Teams nie przyjął banera."
@@ -1800,7 +1820,10 @@ composer:
     style_heading_2: "Nagłówek 2"
     style_heading_3: "Nagłówek 3"
   mention:
+    add_someone: "Dodaj kogoś do czatu"
     channel: "Kanał"
+    everyone: "Powiadom wszystkich na czacie"
+    suggestions: "Sugestie"
     tag: "Tag"
     team: "Zespół"
   plus:
@@ -2325,6 +2348,7 @@ attachments:
   limit_one: "Najwyżej %{max} załączników na wiadomość. Nie dodano 1 pliku."
   loading_image: "Wczytywanie obrazu"
   not_shared: "Twoja organizacja nie pozwala udostępniać plików w tym czacie. Inne osoby mogą być zmuszone poprosić o dostęp."
+  files_external: "Nie można wysyłać plików na czatach z osobami spoza Twojej organizacji."
   read_failed: "Nie udało się odczytać: %{name}."
   reading: "Odczytywanie..."
   sent_as_file: "%{size}, wysłano jako plik"
@@ -2458,6 +2482,7 @@ message_row:
   send_now: "Wyślij teraz"
 new_chat:
   group_name_placeholder: "Nazwa grupy (opcjonalnie)"
+  invite_email: "Zaproś %{email}"
   name: "Nazwa"
   new_group: "Nowy czat grupowy z Tobą i innymi osobami (%{count})"
   no_messages: "Brak wiadomości. Przywitaj się."

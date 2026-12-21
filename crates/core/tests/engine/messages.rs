@@ -10,7 +10,7 @@ use teams_core::{
 };
 
 use super::cards::chat_app;
-use super::channels::channel_engine;
+use super::channels::{channel_engine, thread};
 use super::common::*;
 use super::receipts::read_event;
 
@@ -735,7 +735,7 @@ async fn a_bot_of_the_chat_is_offered_and_sent_as_a_bot_mention() {
     let all = engine.mention_candidates(CHAT, "", 10).await.unwrap();
     assert_eq!(
         candidate_names(&all),
-        ["My Ada Wiki", "Everyone", "Ada Example"]
+        ["My Ada Wiki", "Ada Example", "Everyone"]
     );
     let better_match_first = engine.mention_candidates(CHAT, "ada", 10).await.unwrap();
     assert_eq!(
@@ -802,13 +802,13 @@ async fn a_slow_or_failed_app_lookup_keeps_people_and_the_known_bots() {
     *fake.apps_fail.lock().unwrap() = true;
     for _ in 0..2 {
         let people = engine.mention_candidates(CHAT, "", 10).await.unwrap();
-        assert_eq!(candidate_names(&people), ["Everyone", "Ada Example"]);
+        assert_eq!(candidate_names(&people), ["Ada Example", "Everyone"]);
         assert_eq!(calls(), 1, "a failed lookup is not repeated on every key");
     }
 
     *fake.apps_fail.lock().unwrap() = false;
     tokio::time::advance(std::time::Duration::from_secs(31)).await;
-    let with_bot = ["Wiki", "Everyone", "Ada Example"];
+    let with_bot = ["Wiki", "Ada Example", "Everyone"];
     let found = engine.mention_candidates(CHAT, "", 10).await.unwrap();
     assert_eq!(candidate_names(&found), with_bot);
 
@@ -982,12 +982,14 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
 
     let all = engine.mention_candidates(CHAT, "", 10).await.unwrap();
     assert_eq!(all.len(), 2);
-    assert!(matches!(&all[0], MentionCandidate::Everyone { chat_id } if chat_id == CHAT));
+    assert!(matches!(&all[1], MentionCandidate::Everyone { chat_id } if chat_id == CHAT));
     assert_eq!(
-        all[0].to_mention(),
+        all[1].to_mention(),
         MentionInput::everyone(CHAT, "Everyone")
     );
-    assert_eq!(all[1].display_name(), "Ada Example");
+    assert_eq!(all[0].display_name(), "Ada Example");
+    let cut = engine.mention_candidates(CHAT, "", 1).await.unwrap();
+    assert!(matches!(cut[..], [MentionCandidate::Everyone { .. }]));
     assert!(!fake.calls().iter().any(|call| call.starts_with("search")));
 
     let found = engine.mention_candidates(CHAT, "@ada", 10).await.unwrap();
@@ -1021,6 +1023,18 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
         1
     );
     assert!(engine.mention_candidates("unknown", "a", 5).await.is_err());
+
+    let everyone = engine.mention_candidates(CHAT, "every", 10).await.unwrap();
+    assert!(
+        matches!(
+            everyone[..],
+            [
+                MentionCandidate::Everyone { .. },
+                MentionCandidate::Person(_)
+            ]
+        ),
+        "above the directory hits: {everyone:?}"
+    );
 }
 #[tokio::test]
 async fn directory_accounts_without_an_email_address_are_not_offered() {
@@ -1432,7 +1446,42 @@ async fn channel_translation_groups_messages_by_thread_root() {
     assert_eq!(translations.len(), 1);
     assert_eq!(
         *fake.translate_calls.lock().unwrap(),
-        [format!("channel team-1 {CHANNEL} {root_id} fr 1")]
+        // The service names the team by its thread id, the General channel's id, not the group id.
+        [format!("channel {CHANNEL} {CHANNEL} {root_id} fr 1")]
+    );
+}
+#[tokio::test]
+async fn channel_translation_names_the_team_by_its_general_channel() {
+    const OTHER: &str = "19:other@thread.tacv2";
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine
+        .store()
+        .upsert_channels(&[store::ChannelRecord {
+            id: OTHER.to_owned(),
+            team_id: "team-1".to_owned(),
+            name: "Design".to_owned(),
+            membership_type: Some("standard".to_owned()),
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+    let message = teams_core::message_record(OTHER, &thread(30, 30, 1)).unwrap();
+    let message_id = message.message_id.clone();
+    engine.store().upsert_messages(&[message]).unwrap();
+
+    engine
+        .translate_messages(
+            OTHER,
+            std::slice::from_ref(&message_id),
+            "fr",
+            &teams_core::TranslationTrigger::OnDemand,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        *fake.translate_calls.lock().unwrap(),
+        [format!("channel {CHANNEL} {OTHER} {message_id} fr 1")]
     );
 }
 #[tokio::test]

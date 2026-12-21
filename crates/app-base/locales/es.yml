@@ -333,6 +333,7 @@ quit:
   always_ask: Preguntar siempre antes de salir
   hang_up_and_quit: Colgar y salir
 tray:
+  back_to_meeting: Volver a la reunión
   open: Abrir
   quit: Salir
   do_not_disturb: No molestar
@@ -835,3 +836,5 @@ regional:
     us: Estados Unidos
 shared_tab:
   copy_links: "Copiar vínculos (%{count})"
+attachments:
+  files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.

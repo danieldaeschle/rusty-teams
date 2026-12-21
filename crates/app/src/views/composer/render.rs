@@ -1,5 +1,7 @@
 use super::*;
 
+use app_ui_kit::render::elements::emoji_text;
+
 use super::BUTTON_ICON_SCALE;
 use super::COMPOSER_ACTIONS_TAG;
 use super::COMPOSER_BOX_TAG;
@@ -42,7 +44,7 @@ use gpui_kit::component::{
     h_flex,
     input::{
         Backspace, Copy, Cut, Delete, Enter, Escape, IndentInline, MoveDown, MoveEnd, MoveHome,
-        MovePageDown, MovePageUp, MoveRight, MoveUp, OutdentInline, Redo, Textarea, Undo,
+        MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveUp, OutdentInline, Redo, Textarea, Undo,
     },
     popover::Popover,
     tooltip::Tooltip,
@@ -238,7 +240,7 @@ impl Composer {
                                 .truncate()
                                 .text_size(px(12.))
                                 .text_color(theme::text_muted())
-                                .child(edit.excerpt.clone()),
+                                .child(emoji_text(edit.excerpt.clone())),
                         ),
                 )
                 .child(
@@ -290,7 +292,7 @@ impl Composer {
                                 .truncate()
                                 .text_size(px(12.))
                                 .text_color(theme::text_muted())
-                                .child(reply.excerpt.clone()),
+                                .child(emoji_text(reply.excerpt.clone())),
                         ),
                 )
                 .child(
@@ -369,7 +371,7 @@ impl Render for Composer {
                     picker.clone()
                 })
         });
-        let attach = can_attach.then(|| self.render_attach_button(cx));
+        let attach = (can_attach && !self.files_refused(cx)).then(|| self.render_attach_button(cx));
         let markdown_mode = self.app.read(cx).markdown_mode;
         let post_layout = self.post_layout();
         let format_open = (self.format_bar_open() || post_layout) && !markdown_mode;
@@ -775,20 +777,15 @@ impl Render for Composer {
                 } else if this.popup_is_open() {
                     this.move_highlight(1, cx);
                     cx.stop_propagation();
-                } else if this.leave_quote(window, cx) {
+                } else if this.leave_quote(this.selection(cx).start, window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &MoveRight, window, cx| {
-                if this.side_input_focused(window, cx) {
-                    return;
-                }
-                if this.link_editor.is_none()
-                    && !this.cell_has_focus(window, cx)
-                    && this.leave_quote(window, cx)
-                {
-                    cx.stop_propagation();
-                }
+                this.step_out_of_quote(false, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveLeft, window, cx| {
+                this.step_out_of_quote(true, window, cx);
             }))
             .capture_action(cx.listener(|this, action: &Enter, window, cx| {
                 if this.side_input_focused(window, cx) {
@@ -804,7 +801,7 @@ impl Render for Composer {
                 } else if this.schedule.is_some() {
                     this.activate_schedule_row(window, cx);
                     cx.stop_propagation();
-                } else if this.popup_is_open() {
+                } else if this.popup_takes_enter() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
                 } else if !action.secondary && this.break_line(action.shift, window, cx) {
@@ -825,6 +822,9 @@ impl Render for Composer {
                         }),
                         cx,
                     );
+                } else if !action.shift && this.mention_is_pending() {
+                    // It would send the half-typed mention as plain text.
+                    cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
@@ -834,7 +834,7 @@ impl Render for Composer {
                 if this.table_key(TableKey::Next, window, cx) {
                     cx.stop_propagation();
                 } else if this.link_editor.is_some() {
-                } else if this.popup_is_open() {
+                } else if this.popup_takes_enter() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
                 } else if this.indent(false, window, cx) {

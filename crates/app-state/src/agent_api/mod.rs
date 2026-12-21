@@ -567,20 +567,29 @@ pub fn user_sent(conversation_id: &str, cx: &App) {
     }
 }
 
-pub fn note_caption(meeting_chat_id: &str, caption_id: &str, speaker: &str, text: &str, cx: &App) {
+pub fn note_caption(
+    meeting_chat_id: &str,
+    call_id: u64,
+    caption_id: &str,
+    speaker: &str,
+    text: &str,
+    cx: &App,
+) {
     let Some(api) = handle(cx) else {
         return;
     };
     let hub = &api.read(cx).hub;
     let policy = hub.policy();
     if policy.enabled && policy.transcripts {
-        hub.push_caption(meeting_chat_id, caption_id, speaker, text);
+        hub.push_call_caption(meeting_chat_id, call_id, caption_id, speaker, text);
     }
 }
 
-pub fn clear_captions(meeting_chat_id: &str, cx: &App) {
+pub fn clear_captions(meeting_chat_id: &str, call_id: u64, cx: &App) {
     if let Some(api) = handle(cx) {
-        api.read(cx).hub.clear_captions(meeting_chat_id);
+        api.read(cx)
+            .hub
+            .clear_call_captions(meeting_chat_id, call_id);
     }
 }
 

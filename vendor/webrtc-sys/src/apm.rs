@@ -55,6 +55,7 @@ pub mod ffi {
             initial_gain_db: f32,
             fixed_gain_db: f32,
             max_gain_change_db_per_second: f32,
+            max_output_noise_level_dbfs: f32,
         ) -> UniquePtr<AudioProcessingModule>;
     }
 }
@@ -67,8 +68,8 @@ pub struct GainProcessor {
 }
 
 impl GainProcessor {
-    pub fn new(adaptive: bool, initial_gain_db: f32, fixed_gain_db: f32, max_gain_change_db_per_second: f32) -> Self {
-        Self { handle: ffi::create_gain_apm(adaptive, initial_gain_db, fixed_gain_db, max_gain_change_db_per_second) }
+    pub fn new(adaptive: bool, initial_gain_db: f32, fixed_gain_db: f32, max_gain_change_db_per_second: f32, max_output_noise_level_dbfs: f32) -> Self {
+        Self { handle: ffi::create_gain_apm(adaptive, initial_gain_db, fixed_gain_db, max_gain_change_db_per_second, max_output_noise_level_dbfs) }
     }
 
     /// Processes one 10 ms mono frame in place; returns false when the module is missing or rejects the frame.

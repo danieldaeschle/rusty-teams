@@ -44,6 +44,12 @@ impl Error {
         matches!(self, Error::NoFreshToken { detail, .. } if is_refusal(detail))
     }
 
+    /// AADSTS50020: the org removed this guest account. Teams may still list the org, but no
+    /// sign-in can open it again.
+    pub fn account_removed(&self) -> bool {
+        matches!(self, Error::NoFreshToken { detail, .. } if detail.contains("AADSTS50020"))
+    }
+
     /// Every refresh token in Teams web has expired (`fetch.js`). Unlike a refusal by Microsoft,
     /// Teams web keeps renewing in a hidden frame on its own, and that can still work: the sign-in
     /// cookie of login.microsoftonline.com outlives the refresh tokens.
@@ -54,6 +60,11 @@ impl Error {
                 if detail.contains(TEAMS_ASKS_TO_SIGN_IN)
                     || detail.contains(ALL_REFRESH_TOKENS_EXPIRED)
         )
+    }
+
+    /// Teams web itself flags that it needs a sign-in.
+    pub fn teams_asks_for_sign_in(&self) -> bool {
+        matches!(self, Error::NoFreshToken { detail, .. } if detail.contains(TEAMS_ASKS_TO_SIGN_IN))
     }
 }
 
@@ -100,6 +111,21 @@ mod tests {
             " (token refresh failed in teams: interaction_required)"
         ));
         assert!(!refused(" [teams: https://teams.cloud.microsoft/]"));
+        let removed = Error::NoFreshToken {
+            scope: "s".into(),
+            detail: " (token refresh failed in teams: invalid_grant: AADSTS50020: User account \
+                     does not exist in tenant)"
+                .into(),
+        };
+        assert!(removed.account_removed());
+        assert!(removed.refresh_refused());
+        assert!(
+            !Error::NoFreshToken {
+                scope: "s".into(),
+                detail: " (token refresh failed in teams: invalid_grant: AADSTS50076: MFA)".into(),
+            }
+            .account_removed()
+        );
         assert!(!Error::LoginRequired("x".into()).refresh_refused());
     }
 

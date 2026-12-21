@@ -198,6 +198,39 @@ async fn login_window_restarts_visible_and_headless_goes_back() {
 }
 
 #[tokio::test]
+async fn sign_in_brings_the_open_window_forward_without_a_restart() {
+    let harness = harness().await;
+    assert_eq!(harness.browser.show_login_window().await, None);
+
+    harness.browser.login_window().await.unwrap();
+    let launches = harness.launcher.requests.lock().unwrap().len();
+    let pid = harness.mock.starts.load(Ordering::SeqCst);
+    assert_eq!(harness.browser.show_login_window().await, Some(pid));
+    assert_eq!(harness.launcher.requests.lock().unwrap().len(), launches);
+    let brought_forward = |harness: &common::Harness| {
+        let requests = std::mem::take(&mut harness.mock.state.lock().unwrap().requests);
+        requests
+            .iter()
+            .any(|request| request == "CDP Page.bringToFront")
+    };
+    assert!(brought_forward(&harness));
+
+    // The Microsoft sign-in page replaced the Teams tab.
+    harness.mock.set_urls(&[LOGIN]);
+    assert_eq!(harness.browser.show_login_window().await, Some(pid));
+    assert!(brought_forward(&harness));
+
+    // The organization's own sign-in page, reached from Teams.
+    harness.mock.set_urls(&[FOREIGN]);
+    harness.mock.set_history("P0", &[TEAMS]);
+    assert_eq!(harness.browser.show_login_window().await, Some(pid));
+    assert!(brought_forward(&harness));
+
+    harness.browser.headless().await.unwrap();
+    assert_eq!(harness.browser.show_login_window().await, None);
+}
+
+#[tokio::test]
 async fn login_window_without_teams_tab_opens_only_teams() {
     let harness = harness().await;
     harness.browser.login_window().await.unwrap();

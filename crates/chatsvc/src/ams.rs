@@ -40,12 +40,20 @@ pub struct AmsImage {
 }
 
 pub fn full_size_url(object_id: &str) -> String {
-    format!("{AMS_BASE}v1/objects/{object_id}{FULL_SIZE_VIEW}")
+    full_size_url_on(AMS_BASE, object_id)
+}
+
+fn full_size_url_on(base: &str, object_id: &str) -> String {
+    format!("{base}v1/objects/{object_id}{FULL_SIZE_VIEW}")
 }
 
 /// The view a group chat's `picture` thread property points at.
 pub fn group_picture_url(object_id: &str) -> String {
-    format!("{AMS_BASE}v1/objects/{object_id}{GROUP_PICTURE_VIEW}")
+    group_picture_url_on(AMS_BASE, object_id)
+}
+
+fn group_picture_url_on(base: &str, object_id: &str) -> String {
+    format!("{base}v1/objects/{object_id}{GROUP_PICTURE_VIEW}")
 }
 
 pub(crate) fn uploaded_object_id(body: &Value) -> Result<String> {
@@ -62,20 +70,30 @@ pub(crate) fn uploaded_object_id(body: &Value) -> Result<String> {
     Ok(object_id.to_owned())
 }
 
-fn uploaded_image(body: &Value) -> Result<AmsImage> {
+fn uploaded_image_on(base: &str, body: &Value) -> Result<AmsImage> {
     let object_id = uploaded_object_id(body)?;
     Ok(AmsImage {
-        url: full_size_url(&object_id),
+        url: full_size_url_on(base, &object_id),
         object_id,
     })
 }
 
-fn uploaded_group_picture(body: &Value) -> Result<AmsImage> {
+fn uploaded_group_picture_on(base: &str, body: &Value) -> Result<AmsImage> {
     let object_id = uploaded_object_id(body)?;
     Ok(AmsImage {
-        url: group_picture_url(&object_id),
+        url: group_picture_url_on(base, &object_id),
         object_id,
     })
+}
+
+#[cfg(test)]
+fn uploaded_image(body: &Value) -> Result<AmsImage> {
+    uploaded_image_on(AMS_BASE, body)
+}
+
+#[cfg(test)]
+fn uploaded_group_picture(body: &Value) -> Result<AmsImage> {
+    uploaded_group_picture_on(AMS_BASE, body)
 }
 
 pub struct Ams {
@@ -96,8 +114,9 @@ impl Ams {
         bytes: &[u8],
         filename: &str,
     ) -> Result<AmsImage> {
+        let base = crate::endpoints::resolve(&self.session).await.ams_base();
         let arguments = json!({
-            "base": AMS_BASE,
+            "base": base,
             "conversationId": conversation_id,
             "filename": filename,
             "base64": STANDARD.encode(bytes),
@@ -121,7 +140,7 @@ impl Ams {
             answer = skype_fetch_answer(upload().await?);
         }
         ensure_success(&answer)?;
-        uploaded_image(&answer.body)
+        uploaded_image_on(&base, &answer.body)
     }
 
     /// Teams' group chat picture: one `avatar/group` object readable by the chat's members, the picture
@@ -129,8 +148,9 @@ impl Ams {
     /// `avatar_fullsize_transparent`; those two take no upload). Answers the `avatar_fullsize` view the
     /// chat's `picture` property is set to.
     pub async fn upload_group_picture(&self, thread_id: &str, jpeg: &[u8]) -> Result<AmsImage> {
+        let base = crate::endpoints::resolve(&self.session).await.ams_base();
         let arguments = json!({
-            "base": AMS_BASE,
+            "base": base,
             "conversationId": thread_id,
             "jpeg": STANDARD.encode(jpeg),
         });
@@ -146,7 +166,7 @@ impl Ams {
             .await?;
         let answer = skype_fetch_answer(answer);
         ensure_success(&answer)?;
-        uploaded_group_picture(&answer.body)
+        uploaded_group_picture_on(&base, &answer.body)
     }
 
     /// Reads an AMS image view such as `.../v1/objects/{id}/views/imgo` with the Skype token.

@@ -2666,8 +2666,6 @@ fn get_scale_factor(
         DpiMode::NotSet => {}
     }
 
-    // TODO: Use scale factor from XSettings here
-
     if let Some(dpi) = resource_database
         .get_value::<f32>("Xft.dpi", "Xft.dpi")
         .ok()
@@ -2675,6 +2673,13 @@ fn get_scale_factor(
     {
         let scale = dpi / 96.0; // base dpi
         log::info!("Using scale factor from Xft.dpi: {}", scale);
+        return scale;
+    }
+
+    // GNOME and KDE publish the DPI through XSETTINGS, not the resource database. It is
+    // what the desktop's own apps use, so it wins over the monitor's physical size.
+    if let Some(scale) = super::xsettings::scale_factor(connection, screen_index) {
+        log::info!("Using scale factor from XSETTINGS Xft/DPI: {}", scale);
         return scale;
     }
 
