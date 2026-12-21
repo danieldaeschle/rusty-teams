@@ -390,6 +390,7 @@ impl AppState {
             .chats
             .iter()
             .find(|chat| chat.id == conversation_id);
+        let group_chat = chat.is_some_and(|chat| chat.kind.eq_ignore_ascii_case("group"));
         let plan = chat.and_then(|chat| plan_for_chat(chat, self.directory.me.as_ref()));
         let Some(plan) = plan else {
             self.raise_notice(
@@ -428,7 +429,12 @@ impl AppState {
             .filter_map(|(mri, _)| mri.strip_prefix(ORGID_PREFIX).map(str::to_owned))
             .collect();
         self.request_avatars(user_ids, cx);
-        let model = CallModel::people(&plan.title, &plan.callees);
+        let mut model = CallModel::people(&plan.title, &plan.callees);
+        // A group chat stays a group call even when only one other person is left, matching
+        // the invitation Teams receives and the incoming-ring path.
+        if group_chat {
+            model.kind = CallKind::Group;
+        }
         self.begin_call(handle, model, Some(conversation_id.to_owned()), cx);
         if with_video && self.mode.demo {
             self.send_call_command(CallCommand::SetCamera(true));
