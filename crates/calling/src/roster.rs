@@ -389,7 +389,7 @@ impl Roster {
         let waiting = self.waiting_in(snapshot);
         let in_meeting = self.in_meeting(snapshot);
         let partial = snapshot_is_partial(snapshot);
-        let refloored = if partial || waiting {
+        let refloored = if waiting {
             Vec::new()
         } else {
             self.lift_listed_floors(snapshot)
@@ -401,7 +401,9 @@ impl Roster {
         }
         if let Some(sequence) = snapshot["sequenceNumber"].as_u64() {
             for mri in refloored {
-                self.listed_floors.insert(mri, sequence);
+                if self.members.iter().any(|member| member.mri == mri) {
+                    self.listed_floors.insert(mri, sequence);
+                }
             }
         }
         if let (Some(sequence), Some(listed)) = (
@@ -471,10 +473,13 @@ impl Roster {
         }
     }
 
-    /// A complete answer newer than a partial one is the current state of everyone it
-    /// lists, even when their own version is not above the partial answer's floor. Lift
-    /// those floors so the answer applies; the caller puts them back at the answer's
-    /// sequence number, so older updates stay out.
+    /// An answer newer than an earlier partial one is the current state of everyone it
+    /// lists, even when their own version is not above that answer's floor (the listed
+    /// floor of someone present, or the departure floor of someone it showed as gone).
+    /// Lift those floors so the answer applies. A partial answer then sets its own floors
+    /// (`floor_listed`); after a complete one the caller puts the listed floor back at the
+    /// answer's sequence number for those present, and the absence floor covers the rest,
+    /// so older updates stay out.
     fn lift_listed_floors(&mut self, snapshot: &Value) -> Vec<String> {
         let (Some(sequence), Some(listed)) = (
             snapshot["sequenceNumber"].as_u64(),
@@ -482,17 +487,21 @@ impl Roster {
         ) else {
             return Vec::new();
         };
+        let below = |floor: Option<&u64>| floor.is_some_and(|floor| *floor < sequence);
         let lifted: Vec<String> = listed
             .keys()
             .filter(|mri| {
-                self.listed_floors
-                    .get(*mri)
-                    .is_some_and(|floor| *floor < sequence)
+                below(self.listed_floors.get(*mri)) || below(self.departed_versions.get(*mri))
             })
             .cloned()
             .collect();
         for mri in &lifted {
-            self.listed_floors.remove(mri);
+            if below(self.listed_floors.get(mri)) {
+                self.listed_floors.remove(mri);
+            }
+            if below(self.departed_versions.get(mri)) {
+                self.departed_versions.remove(mri);
+            }
         }
         lifted
     }
@@ -1205,6 +1214,53 @@ mod tests {
         let old = delta(json!({"ana": participant("Ana", 9, ACTIVE, false, 201)}));
         assert!(!roster.apply(&old));
         assert!(roster.members()[0].muted);
+    }
+
+    #[test]
+    fn a_newer_partial_answer_updates_someone_an_older_answer_listed() {
+        let mut roster = Roster::default();
+        let partial = |sequence: u64, ana: Value| {
+            json!({
+                "sequenceNumber": sequence,
+                "participantCounts": {"totalParticipants": 3},
+                "participants": {"ana": ana},
+            })
+        };
+        roster.apply_snapshot(&partial(9, participant("Ana", 3, ACTIVE, false, 201)));
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 10,
+            "participants": {"ana": participant("Ana", 4, ACTIVE, false, 201)},
+        }));
+        roster.apply_snapshot(&partial(11, participant("Ana", 10, ACTIVE, true, 201)));
+        assert!(roster.members()[0].muted);
+        let old = delta(json!({"ana": participant("Ana", 11, ACTIVE, false, 201)}));
+        assert!(!roster.apply(&old));
+        assert!(roster.members()[0].muted);
+    }
+
+    #[test]
+    fn a_newer_complete_answer_brings_back_someone_a_partial_answer_showed_gone() {
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 9,
+            "participantCounts": {"totalParticipants": 3},
+            "participants": {
+                "me": participant("Me", 2, ACTIVE, false, 101),
+                "ana": {"version": 3, "state": "inactive"},
+            },
+        }));
+        assert_eq!(roster.members().len(), 1);
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 10,
+            "participants": {
+                "me": participant("Me", 2, ACTIVE, false, 101),
+                "ana": participant("Ana", 4, ACTIVE, false, 201),
+            },
+        }));
+        assert_eq!(roster.members().len(), 2);
+        let old = delta(json!({"ana": {"version": 9, "state": "inactive"}}));
+        assert!(!roster.apply(&old));
+        assert_eq!(roster.members().len(), 2);
     }
 
     #[test]
