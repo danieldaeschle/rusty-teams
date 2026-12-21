@@ -347,6 +347,7 @@ dependencies = [
  "ring",
  "rodio",
  "rust-i18n",
+ "rust-i18n-support",
  "serde",
  "serde_json",
  "session",

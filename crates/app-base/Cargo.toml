@@ -44,6 +44,7 @@ raw-window-handle = "0.6"
 sha2 = "0.10"
 sys-locale = "0.3"
 rust-i18n = "4.2"
+rust-i18n-support = { version = "4.2", features = ["codegen"] }
 resvg = { version = "0.46", default-features = false, features = ["text"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
