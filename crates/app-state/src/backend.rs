@@ -996,7 +996,7 @@ async fn refresh_loop(
                 )));
                 let _ = events.send(BackendEvent::Synced {
                     at: Utc::now(),
-                    full: resync == Resync::Full,
+                    full: false,
                 });
                 if resync == Resync::Chats {
                     clock.record(resync, started, true, false);
@@ -1004,10 +1004,17 @@ async fn refresh_loop(
                 }
                 let folders = engine.refresh_folders().await;
                 clock.record(resync, started, true, folders.is_ok());
-                if let Err(error) = folders {
-                    crate::diagnostics::record(format!(
+                match folders {
+                    Ok(_) if resync == Resync::Full => {
+                        let _ = events.send(BackendEvent::Synced {
+                            at: Utc::now(),
+                            full: true,
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(error) => crate::diagnostics::record(format!(
                         "sync: chat folders and channel layout not refreshed: {error}"
-                    ));
+                    )),
                 }
             }
             Err(error) => {
