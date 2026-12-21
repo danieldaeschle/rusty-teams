@@ -1850,7 +1850,9 @@ impl AppState {
         if self.mode.read_only {
             return;
         }
-        if self.personal_session.is_none() {
+        let personal = self.personal_session.is_some()
+            || self.mode.context == app_base::account_context::TeamsContext::Personal;
+        if !personal {
             self.send_work_read_mark(conversation_id, cx);
             return;
         }
@@ -3184,7 +3186,15 @@ mod tests {
         let mut unread = chat("c1", "First", true);
         unread.last_message_at = Some(Utc::now());
         store.upsert_chats(&[unread]).unwrap();
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let app = cx.update(|cx| {
+            cx.new(|_| {
+                let mode = Mode {
+                    context: app_base::account_context::TeamsContext::Personal,
+                    ..Mode::default()
+                };
+                AppState::new(store.clone(), mode)
+            })
+        });
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.mark_chat_read("c1", cx);
