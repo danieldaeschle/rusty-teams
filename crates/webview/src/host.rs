@@ -74,6 +74,9 @@ pub(crate) struct Shared {
     /// `wake_views` is building views; a Retry drained meanwhile must wait for its outcome.
     waking: Cell<bool>,
     last_login_prompt: Cell<Option<Instant>>,
+    /// An automatic `ShowLogin` already opened the window for this sign-in. Cleared on
+    /// `LoginSettled`, so a closed window stays closed until the banner asks again.
+    login_prompted: Cell<bool>,
     sleep: RefCell<Sleep<TabCommand>>,
     sleep_blocker: Cell<Option<&'static str>>,
     calls: RefCell<CallTally>,
@@ -148,6 +151,7 @@ fn run(
         restarting: Cell::new(false),
         waking: Cell::new(false),
         last_login_prompt: Cell::new(None),
+        login_prompted: Cell::new(false),
         sleep: RefCell::new(Sleep::default()),
         sleep_blocker: Cell::new(None),
         calls: RefCell::new(CallTally::default()),
@@ -503,6 +507,8 @@ fn drain(shared: &Rc<Shared>) {
                     restart(shared);
                 }
             }
+            UiRequest::ShowLogin { force } => show_login(shared, force),
+            UiRequest::LoginSettled => shared.login_prompted.set(false),
             UiRequest::OpenDialog { id, spec, events } => {
                 wake_views(shared, None);
                 host_dialog::open(shared, id, spec, events)
@@ -615,6 +621,40 @@ fn wake(shared: &Rc<Shared>, app: App) {
             webview.Navigate(&HSTRING::from(app.start_url(false)))
         };
     }
+}
+
+/// Shows the sign-in window when Teams asks to sign in again on the app URL, so the login-URL
+/// timer never fires. Sleeping views wake on the app page; a parked `robots.txt` view returns
+/// to Teams. An already loaded Teams page is left alone: the in-page sign-in hint lives there.
+fn show_login(shared: &Rc<Shared>, force: bool) {
+    let Some(&app) = shared.config.apps.first() else {
+        return;
+    };
+    if shared.sleep.borrow().asleep() || webview_of(shared, app).is_none() {
+        wake_views(shared, Some(app));
+    } else {
+        let url = current_url(shared, app);
+        if app.is_park_url(&url)
+            && let Some(webview) = webview_of(shared, app)
+        {
+            unsafe {
+                let _ = webview.Navigate(&HSTRING::from(app.start_url_like(&url)));
+            }
+        }
+    }
+    let Some(&window) = shared.windows.get(&app) else {
+        return;
+    };
+    let visible = unsafe { IsWindowVisible(window) }.as_bool();
+    if !force && shared.login_prompted.get() && !visible {
+        return;
+    }
+    if !force && visible {
+        shared.login_prompted.set(true);
+        return;
+    }
+    show(shared, app);
+    shared.login_prompted.set(true);
 }
 
 fn prompt_login(shared: &Shared, app: App) {

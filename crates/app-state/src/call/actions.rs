@@ -1027,8 +1027,7 @@ impl AppState {
         cx.notify();
     }
 
-    /// Calls need a new sign-in. Offers the sign-in window where the app has one and it helps;
-    /// Windows signs in through the embedded view.
+    /// Calls need a new sign-in. Offers the sign-in window where the app has one and it helps.
     pub(super) fn raise_sign_in_notice(&mut self, cx: &mut Context<Self>) {
         let helps = self
             .call_launcher
