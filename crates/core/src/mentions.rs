@@ -34,16 +34,16 @@ impl Occurrence {
 impl MentionInput {
     /// Recompute each edit token's position, including mentions added during the edit.
     pub fn at_offset(mut self, draft: &Draft, offset: usize) -> Option<Self> {
-        let mut spans = plain_mention_spans(draft, &self.text, false).into_iter();
+        let mut spans = mention_spans(draft, &self.text, false, true);
         self.occurrence = Some(Occurrence {
             before: spans.position(|span| span.start == offset)?,
-            after: spans.len(),
+            after: spans.count(),
         });
         Some(self)
     }
 
     pub fn draft_range(&self, draft: &Draft, cursor: usize) -> Option<Range<usize>> {
-        let mut spans = plain_mention_spans(draft, &self.text, false).into_iter();
+        let mut spans = mention_spans(draft, &self.text, false, self.occurrence.is_some());
         match &self.occurrence {
             Some(at) => at.select(spans).filter(|span| span.start >= cursor),
             None => spans.find(|span| span.start >= cursor),
@@ -110,10 +110,10 @@ fn word_char(character: Option<char>) -> bool {
 }
 
 /// An `@` opens a mention only at the start, after whitespace or after opening punctuation: not in `ops@acme.com` or `medium.com/@ada`.
-fn opens_mention(before: Option<char>) -> bool {
+fn opens_mention(before: Option<char>, inline_images_open: bool) -> bool {
     before.is_none_or(|character| {
         character.is_whitespace()
-            || character == crate::draft::OBJECT_MARK
+            || (inline_images_open && character == crate::draft::OBJECT_MARK)
             || "([{\"'<,:;".contains(character)
     })
 }
@@ -153,15 +153,22 @@ fn in_plain_run(draft: &Draft, span: &Range<usize>) -> bool {
 
 /// Every `@name` a mention may sit on: whole word on both sides, in plain text, not in a link, code or half-formatted.
 pub fn plain_mention_spans(draft: &Draft, name: &str, ignore_case: bool) -> Vec<Range<usize>> {
+    mention_spans(draft, name, ignore_case, true).collect()
+}
+
+fn mention_spans<'a>(
+    draft: &'a Draft,
+    name: &'a str,
+    ignore_case: bool,
+    inline_images_open: bool,
+) -> impl Iterator<Item = Range<usize>> + 'a {
     let text = draft.text();
-    text.match_indices('@')
-        .filter_map(|(start, _)| {
-            let end = start + 1 + spelled_len(&text[start + 1..], name, ignore_case)?;
-            let spans_ok = opens_mention(text[..start].chars().next_back())
-                && !word_char(text[end..].chars().next());
-            (spans_ok && in_plain_run(draft, &(start..end))).then_some(start..end)
-        })
-        .collect()
+    text.match_indices('@').filter_map(move |(start, _)| {
+        let end = start + 1 + spelled_len(&text[start + 1..], name, ignore_case)?;
+        let spans_ok = opens_mention(text[..start].chars().next_back(), inline_images_open)
+            && !word_char(text[end..].chars().next());
+        (spans_ok && in_plain_run(draft, &(start..end))).then_some(start..end)
+    })
 }
 
 struct TextChar {
@@ -201,7 +208,7 @@ fn decode_entity(rest: &str) -> Option<(char, usize)> {
 }
 
 /// The characters of the text nodes with their HTML offsets; `plain` is false inside a, code and pre.
-fn text_characters(html: &str, exclude_tables: bool) -> Vec<TextChar> {
+fn text_characters(html: &str, positioned: bool) -> Vec<TextChar> {
     let mut characters = Vec::new();
     let mut depth = 0usize;
     let mut offset = 0;
@@ -218,8 +225,7 @@ fn text_characters(html: &str, exclude_tables: bool) -> Vec<TextChar> {
                 .take_while(|character| character.is_ascii_alphanumeric())
                 .collect::<String>()
                 .to_ascii_lowercase();
-            if (matches!(name.as_str(), "a" | "code" | "pre")
-                || (exclude_tables && name == "table"))
+            if (matches!(name.as_str(), "a" | "code" | "pre") || (positioned && name == "table"))
                 && !tag.ends_with('/')
             {
                 depth = if closing {
@@ -234,7 +240,7 @@ fn text_characters(html: &str, exclude_tables: bool) -> Vec<TextChar> {
             // images must keep the same non-opening boundary as their glyphs.
             let emoji = tag.contains("schema.skype.com/Emoji")
                 || tag.contains("schema.skype.com/CustomEmoji");
-            if name == "img" && !closing {
+            if positioned && name == "img" && !closing {
                 characters.push(TextChar {
                     character: if emoji {
                         crate::draft::CUSTOM_EMOJI_MARK
@@ -301,7 +307,10 @@ fn spelled_at(characters: &[TextChar], at: usize, name: &[char]) -> bool {
             .zip(std::iter::once(&'@').chain(name))
             .all(|(found, expected)| found.character == *expected && found.plain)
         && span.windows(2).all(|pair| pair[0].end == pair[1].start)
-        && opens_mention(at.checked_sub(1).map(|before| characters[before].character))
+        && opens_mention(
+            at.checked_sub(1).map(|before| characters[before].character),
+            true,
+        )
         && !word_char(
             characters
                 .get(at + 1 + name.len())
@@ -312,11 +321,13 @@ fn spelled_at(characters: &[TextChar], at: usize, name: &[char]) -> bool {
 /// Match in order in plain text runs. Edit tokens identify their own occurrence;
 /// other inputs take the first match after the previous one.
 pub fn apply_mentions(html: &str, inputs: &[MentionInput]) -> (String, Vec<OutgoingMention>) {
-    // Tables occupy one placeholder in the editor. Cell text is not a token candidate.
     if inputs.is_empty() {
         return (html.to_owned(), Vec::new());
     }
-    let characters = text_characters(html, inputs.iter().any(|input| input.occurrence.is_some()));
+    // Positioned inputs follow editor boundaries. Older records depend on
+    // matching the original HTML stream, where images did not add a boundary.
+    let positioned = inputs.iter().any(|input| input.occurrence.is_some());
+    let characters = text_characters(html, positioned);
     let mut output = String::with_capacity(html.len());
     let mut outgoing = Vec::new();
     let mut cursor = 0;
@@ -538,6 +549,20 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn legacy_mentions_keep_their_match_when_restored_or_replayed() {
+        let input = MentionInput::user("u1", "Ada");
+        let draft = Draft::plain("word\u{fffc}@Ada then @Ada");
+        let start = draft.text().rfind("@Ada").unwrap();
+        assert_eq!(input.draft_range(&draft, 0), Some(start..start + 4));
+
+        let prefix = r#"word<img src="../hostedContents/1/$value">@Ada then "#;
+        let (html, placed) = apply_mentions(&format!("{prefix}@Ada"), &[input.clone()]);
+        assert_eq!(html, format!(r#"{prefix}<at id="0">Ada</at>"#));
+        assert_eq!(placed.len(), 1);
+        assert_eq!(placed[0].target, input.target);
     }
 
     #[test]
