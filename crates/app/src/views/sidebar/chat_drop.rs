@@ -146,7 +146,7 @@ impl SidebarView {
         }
     }
 
-    /// Drops only where the line was shown, so a drop never lands on a side nobody saw.
+    /// Drops on the shown side; a quick flick that showed no line keeps the drag direction.
     fn drop_chat(
         &mut self,
         chat_id: &str,
@@ -154,15 +154,19 @@ impl SidebarView {
         folder_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(spot) = self.chat_drop.take() else {
-            return;
-        };
+        let shown_edge = self
+            .chat_drop
+            .take()
+            .filter(|spot| spot.target_id == target_id)
+            .map(|spot| spot.edge);
         cx.notify();
-        if spot.target_id != target_id {
-            return;
-        }
         self.state.update(cx, |state, cx| {
-            state.drop_chat_on(chat_id, target_id, spot.edge, folder_id, cx)
+            let edge = shown_edge.unwrap_or_else(|| {
+                state
+                    .directory
+                    .edge_from_drag_direction(folder_id, chat_id, target_id)
+            });
+            state.drop_chat_on(chat_id, target_id, edge, folder_id, cx)
         });
     }
 }

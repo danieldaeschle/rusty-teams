@@ -521,6 +521,31 @@ impl Directory {
         })
     }
 
+    /// The side a drop lands on when no line was shown: below when dragged down, above when up.
+    pub fn edge_from_drag_direction(
+        &self,
+        folder_id: &str,
+        conversation_id: &str,
+        target_id: &str,
+    ) -> DropEdge {
+        let slot = |id: &str| self.slot_of(folder_id, id);
+        match (slot(conversation_id), slot(target_id)) {
+            (Some(dragged_slot), Some(target_slot)) if dragged_slot < target_slot => {
+                DropEdge::Below
+            }
+            _ => DropEdge::Above,
+        }
+    }
+
+    fn slot_of(&self, folder_id: &str, conversation_id: &str) -> Option<usize> {
+        self.folders
+            .iter()
+            .find(|folder| folder.id == folder_id)?
+            .conversation_ids
+            .iter()
+            .position(|id| id == conversation_id)
+    }
+
     pub fn move_targets(&self) -> Vec<(String, String)> {
         let favorites = self.favorites().map(|folder| {
             let name = folder.name.trim();
@@ -1147,6 +1172,18 @@ mod tests {
         assert_eq!(slot("x", "d", DropEdge::Below), Some(4));
         assert_eq!(slot("a", "missing", DropEdge::Above), None);
         assert_eq!(directory.drop_slot("work", "a", "b", DropEdge::Above), None);
+    }
+
+    #[test]
+    fn a_drop_without_a_line_lands_on_the_side_the_chat_came_from() {
+        let directory = Directory {
+            folders: vec![folder("fav", FolderKind::Favorites, &["a", "b", "c"])],
+            ..Default::default()
+        };
+        let edge = |chat, target| directory.edge_from_drag_direction("fav", chat, target);
+        assert_eq!(edge("a", "c"), DropEdge::Below);
+        assert_eq!(edge("c", "a"), DropEdge::Above);
+        assert_eq!(edge("x", "b"), DropEdge::Above);
     }
 
     #[test]
