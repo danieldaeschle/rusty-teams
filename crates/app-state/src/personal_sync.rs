@@ -1418,7 +1418,7 @@ fn store_personal_folders(store: &Store, folders: &Folders) -> bool {
         .map(|folder| (folder.id.as_str(), folder.expanded))
         .collect();
     let mut records = folder_records_from_folders(folders);
-    // Personal accounts have no server-side expand write-back yet, so keep local toggles.
+    // Match existing local toggles before comparing so unchanged folders skip the write.
     for record in &mut records {
         if let Some(&expanded) = expanded_by_id.get(record.id.as_str()) {
             record.expanded = expanded;
@@ -1427,8 +1427,7 @@ fn store_personal_folders(store: &Store, folders: &Folders) -> bool {
     if previous.as_ref() == Some(&records) {
         return false;
     }
-    let pinned_channels = store.pinned_channel_ids().unwrap_or_default();
-    if let Err(error) = store.replace_folders(&records, &pinned_channels) {
+    if let Err(error) = store.replace_folders_preserving_expanded(&records) {
         log::warn!("personal folders: store update failed: {error}");
         return false;
     }
