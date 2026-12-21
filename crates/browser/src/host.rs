@@ -153,7 +153,7 @@ pub(crate) fn file_len(path: &Path) -> Option<u64> {
         return None;
     }
     let output = command("stat")
-        .args(["-c", "%s", "--"])
+        .args(["-L", "-c", "%s", "--"])
         .arg(path)
         .output()
         .ok()?;

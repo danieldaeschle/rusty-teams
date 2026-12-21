@@ -209,23 +209,71 @@ fn snap_name_from_wrapper(path: &Path) -> Option<String> {
     text.lines().find_map(snap_name_from_wrapper_line)
 }
 
-/// A snap launcher path counts only as a command word on a non-comment line.
+/// A snap launcher path counts only as a command word (first word of a clause, or after
+/// `exec`), not as quoted message text such as `echo "# /snap/bin/firefox"`.
 fn snap_name_from_wrapper_line(line: &str) -> Option<String> {
     let line = strip_shell_comment(line);
     if line.is_empty() {
         return None;
     }
-    for (index, _) in line.match_indices("/snap/bin/") {
-        let before = &line[..index];
-        let starts_word = before.is_empty()
-            || before.ends_with(|c: char| {
-                c.is_whitespace() || matches!(c, '=' | '"' | '\'' | '(' | '`')
-            });
-        if starts_word {
-            return snap_name_token(&line[index + "/snap/bin/".len()..]);
+    let mut rest = line.trim_start();
+    let mut expect_command = true;
+    while let Some((word, after)) = next_shell_word(rest) {
+        rest = after.trim_start();
+        if matches!(word, ";" | "&&" | "||") {
+            expect_command = true;
+            continue;
         }
+        if !expect_command {
+            continue;
+        }
+        if word == "exec" {
+            continue;
+        }
+        if is_shell_assignment(word) {
+            continue;
+        }
+        let path = word.trim_matches(|c| matches!(c, '"' | '\''));
+        if let Some(name) = path.strip_prefix("/snap/bin/") {
+            return snap_name_token(name);
+        }
+        expect_command = false;
     }
     None
+}
+
+fn is_shell_assignment(word: &str) -> bool {
+    let bare = word.trim_matches(|c| matches!(c, '"' | '\''));
+    !bare.starts_with('/') && bare.contains('=')
+}
+
+fn next_shell_word(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_start();
+    if text.is_empty() {
+        return None;
+    }
+    if text.starts_with(';') {
+        return Some((&text[..1], &text[1..]));
+    }
+    if let Some(op) = ["&&", "||"].iter().find(|op| text.starts_with(*op)) {
+        return Some((&text[..op.len()], &text[op.len()..]));
+    }
+    match text.chars().next() {
+        Some(q) if q == '"' || q == '\'' => {
+            let rest = &text[q.len_utf8()..];
+            let end = rest.find(q)?;
+            let word = &text[..q.len_utf8() + end + q.len_utf8()];
+            Some((word, &text[word.len()..]))
+        }
+        _ => {
+            let end = text
+                .char_indices()
+                .find(|(_, c)| c.is_whitespace() || *c == ';')
+                .map(|(index, _)| index)
+                .unwrap_or(text.len());
+            Some((&text[..end], &text[end..]))
+        }
+    }
 }
 
 /// Drops an unquoted `#` comment; `#` inside quotes stays part of the command.
@@ -1273,6 +1321,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(snap_browser(&quoted_hash).as_deref(), Some("firefox"));
+
+        let echo_path = directory.path().join("firefox-echo-path");
+        std::fs::write(
+            &echo_path,
+            "#!/bin/sh\necho \"# /snap/bin/firefox\"\nexec /usr/lib/firefox/firefox \"$@\"\n",
+        )
+        .unwrap();
+        assert_eq!(snap_browser(&echo_path), None);
     }
 
     #[cfg(unix)]
