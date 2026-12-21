@@ -90,12 +90,21 @@ pub fn default_cache_directory() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(CACHE_DIR))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum SelectionAfterRefresh {
+    Unchanged,
+    NewlyAvailable,
+    Missing,
+}
+
 pub struct BackgroundLibrary {
     pub cache: BackgroundCache,
     pub images: Vec<DefaultBackground>,
     pub customs: Vec<PathBuf>,
-    pub refreshing: bool,
     pub selection_revision: u64,
+    refreshing: Option<u64>,
+    missing_notice_revision: Option<u64>,
+    retained_selection: Option<DefaultBackground>,
     downloading: HashSet<String>,
 }
 
@@ -107,8 +116,10 @@ impl BackgroundLibrary {
             cache,
             images,
             customs: Vec::new(),
-            refreshing: false,
             selection_revision: 0,
+            refreshing: None,
+            missing_notice_revision: None,
+            retained_selection: None,
             downloading: HashSet::new(),
         }
     }
@@ -122,12 +133,15 @@ impl BackgroundLibrary {
     }
 
     pub fn cached_image(&self, id: &str) -> Option<PathBuf> {
-        let image = self.images.iter().find(|image| image.id == id)?;
+        let image = self.find(id)?;
         Some(self.cache.image_path(image)).filter(|path| path.exists())
     }
 
     pub fn find(&self, id: &str) -> Option<&DefaultBackground> {
-        self.images.iter().find(|image| image.id == id)
+        self.images
+            .iter()
+            .chain(&self.retained_selection)
+            .find(|image| image.id == id)
     }
 
     /// Both previews and a call joining mid-download share the same cache file.
@@ -153,12 +167,61 @@ impl BackgroundLibrary {
     }
 
     pub fn needs_refresh(&self) -> bool {
-        !self.refreshing
+        self.refreshing.is_none()
             && (self.images.is_empty()
                 || self
                     .shown()
                     .iter()
                     .any(|image| self.thumbnail(image).is_none()))
+    }
+
+    fn missing_default(&self, pick: &BackgroundPick) -> bool {
+        matches!(pick, BackgroundPick::Default(id)
+            if self.find(id).is_none() && !self.downloading.contains(id))
+    }
+
+    pub fn selection_missing(&self) -> bool {
+        self.missing_notice_revision == Some(self.selection_revision)
+    }
+
+    pub fn begin_refresh(&mut self, pick: &BackgroundPick) -> bool {
+        if self.refreshing.is_some() || (!self.missing_default(pick) && !self.needs_refresh()) {
+            return false;
+        }
+        self.refreshing = Some(self.selection_revision);
+        true
+    }
+
+    pub fn finish_refresh(
+        &mut self,
+        pick: &BackgroundPick,
+        catalog: Option<Vec<DefaultBackground>>,
+    ) -> SelectionAfterRefresh {
+        let revision = self.refreshing.take();
+        let waiting = self.missing_default(pick);
+        if let Some(catalog) = catalog {
+            // Previews still need the selected image's cache path after a download finishes.
+            // Keep it out of the picker if the new catalog no longer lists it.
+            self.retained_selection = match pick {
+                BackgroundPick::Default(id) if !catalog.iter().any(|image| &image.id == id) => {
+                    self.find(id).cloned()
+                }
+                _ => None,
+            };
+            self.images = catalog;
+        }
+        if !waiting {
+            return SelectionAfterRefresh::Unchanged;
+        }
+        if !self.missing_default(pick) {
+            self.missing_notice_revision = None;
+            return SelectionAfterRefresh::NewlyAvailable;
+        }
+        if revision == Some(self.selection_revision) && revision != self.missing_notice_revision {
+            self.missing_notice_revision = revision;
+            return SelectionAfterRefresh::Missing;
+        }
+        SelectionAfterRefresh::Unchanged
     }
 
     pub fn choice_for(&self, pick: &BackgroundPick) -> Option<BackgroundChoice> {
@@ -326,6 +389,69 @@ mod tests {
             Some(BackgroundChoice::Blur)
         );
         assert!(library.needs_refresh());
+    }
+
+    #[test]
+    fn a_missing_saved_image_refreshes_even_with_all_thumbnails_and_can_recover() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut library = BackgroundLibrary::new(directory.path().to_owned());
+        let catalog = calling::background::parse_catalog(&serde_json::json!({
+            "videoBackgroundImages": [
+                {"id": "garden", "src": "garden.png"},
+                {"id": "office", "src": "office.png"}
+            ]
+        }));
+        library.images.push(catalog[0].clone());
+        let thumbnail = library.cache.thumbnail_path(&catalog[0]);
+        std::fs::create_dir_all(thumbnail.parent().unwrap()).unwrap();
+        std::fs::write(thumbnail, b"thumbnail").unwrap();
+        assert!(!library.needs_refresh());
+
+        let pick = BackgroundPick::from_meta("default:office");
+        assert!(library.begin_refresh(&pick));
+        assert!(!library.begin_refresh(&pick), "join the preview's refresh");
+        assert_eq!(
+            library.finish_refresh(&pick, Some(library.images.clone())),
+            SelectionAfterRefresh::Missing
+        );
+        assert!(library.begin_refresh(&pick));
+        assert_eq!(
+            library.finish_refresh(&pick, Some(catalog)),
+            SelectionAfterRefresh::NewlyAvailable
+        );
+        assert_eq!(library.begin_download(&pick).unwrap().id, "office");
+    }
+
+    #[test]
+    fn thumbnail_refresh_failure_does_not_report_a_downloading_or_cached_image() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut library = BackgroundLibrary::new(directory.path().to_owned());
+        library.images = calling::background::parse_catalog(&serde_json::json!({
+            "videoBackgroundImages": [{"id": "office", "src": "office.png"}]
+        }));
+        let pick = BackgroundPick::from_meta("default:office");
+        let image = library.begin_download(&pick).unwrap();
+        assert!(library.begin_refresh(&pick));
+        assert_eq!(
+            library.finish_refresh(&pick, None),
+            SelectionAfterRefresh::Unchanged
+        );
+
+        let path = library.cache.image_path(&image);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"cached").unwrap();
+        library.finish_download(&image.id);
+        assert!(library.choice_for(&pick).is_some());
+        assert!(library.begin_refresh(&pick));
+        assert_eq!(
+            library.finish_refresh(&pick, Some(vec![])),
+            SelectionAfterRefresh::Unchanged
+        );
+        assert!(library.shown().is_empty());
+        assert_eq!(
+            library.choice_for(&pick),
+            Some(BackgroundChoice::Image(path))
+        );
     }
 
     #[test]

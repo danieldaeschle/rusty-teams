@@ -159,6 +159,9 @@ pub struct Entry {
     pub read: bool,
     pub counts_for_bell: bool,
     pub source_label: Option<String>,
+    /// The app that posted the item (`sourceAppDisplayName`), without the thread topic fallback
+    /// of `source_label`.
+    pub source_app: Option<String>,
     pub link: Option<String>,
     pub reply_id: Option<String>,
     pub title: Option<String>,
@@ -180,7 +183,35 @@ impl Entry {
     pub fn is_personal_mention(&self) -> bool {
         self.kind == Kind::Mention && matches!(self.subtype.as_str(), "person" | "tag")
     }
+
+    /// A Calendar item: the start of its event and the subjects that may name it. Only items of
+    /// the Calendar app or an event subtype qualify; other meeting items that carry a time
+    /// (recaps, recordings, transcripts, a meeting that started) open their chat.
+    pub fn calendar_event(&self) -> Option<(DateTime<Utc>, Vec<String>)> {
+        let (start, _) = self.event_range?;
+        let calendar_app = self
+            .source_app
+            .as_deref()
+            .is_some_and(|label| label.trim().eq_ignore_ascii_case(CALENDAR_APP));
+        let event_subtype = CALENDAR_SUBTYPES
+            .iter()
+            .any(|subtype| self.subtype.eq_ignore_ascii_case(subtype));
+        if self.kind != Kind::App || !(calendar_app || event_subtype) {
+            return None;
+        }
+        let subjects = [Some(self.preview.clone()), self.title.clone()]
+            .into_iter()
+            .flatten()
+            .filter(|subject| !subject.trim().is_empty())
+            .collect();
+        Some((start, subjects))
+    }
 }
+
+/// The app name Teams gives Calendar items in Activity.
+const CALENDAR_APP: &str = "Calendar";
+/// Activity subtypes of calendar events (invites, changes, cancellations).
+const CALENDAR_SUBTYPES: &[&str] = &["eventCreated", "eventUpdated", "eventCancelled"];
 
 pub struct Section<'a> {
     pub bucket: Bucket,
@@ -256,6 +287,64 @@ mod tests {
     use chrono::TimeZone;
 
     use super::*;
+
+    fn timed(subtype: &str, source: Option<&str>) -> Entry {
+        Entry {
+            kind: Kind::App,
+            activity_type: "msGraph".into(),
+            subtype: subtype.into(),
+            preview: "Design review".into(),
+            source_app: source.map(str::to_owned),
+            event_range: Some((at(5, 14), at(5, 15))),
+            ..Entry::default()
+        }
+    }
+
+    #[test]
+    fn only_calendar_items_open_the_calendar() {
+        let calendar = timed("eventUpdated", Some("Calendar")).calendar_event();
+        assert_eq!(
+            calendar,
+            Some((at(5, 14), vec!["Design review".to_owned()]))
+        );
+        assert!(timed("eventCreated", None).calendar_event().is_some());
+        assert!(
+            timed("somethingNew", Some("calendar"))
+                .calendar_event()
+                .is_some()
+        );
+        // Other meeting items carry the meeting time too, but open their chat.
+        for subtype in [
+            "recapIsReadyV2",
+            "recapIsReadyForFollowedMeetingsV2",
+            "recordingReady",
+            "transcriptReady",
+            "meetingStarted",
+        ] {
+            assert_eq!(
+                timed(subtype, Some("Teams")).calendar_event(),
+                None,
+                "{subtype}"
+            );
+        }
+        let untimed = Entry {
+            event_range: None,
+            ..timed("eventUpdated", Some("Calendar"))
+        };
+        assert_eq!(untimed.calendar_event(), None);
+        // A meeting named "Calendar" is no Calendar app.
+        let topic = Entry {
+            source_app: None,
+            source_label: Some("Calendar".into()),
+            ..timed("recordingReady", None)
+        };
+        assert_eq!(topic.calendar_event(), None);
+        let mention = Entry {
+            kind: Kind::Mention,
+            ..timed("eventUpdated", Some("Calendar"))
+        };
+        assert_eq!(mention.calendar_event(), None);
+    }
 
     fn at(day: u32, hour: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 10, day, hour, 0, 0).unwrap()

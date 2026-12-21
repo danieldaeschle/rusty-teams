@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Pas encore disponible sur Teams Free personnel : réaction non envoyée"
   personal_delete_unavailable: "Pas encore disponible sur Teams Free personnel : message non supprimé"
   personal_reply_unavailable: "Pas encore disponible sur Teams Free personnel : seuls les messages de conversation simples peuvent être envoyés"
+  personal_library_download_unavailable: "Pas encore disponible sur Teams Free personnel : les téléchargements depuis la bibliothèque de fichiers ne sont pas pris en charge"
+  personal_link_download_unavailable: "Pas encore disponible sur Teams Free personnel : ce lien de fichier ne peut pas être téléchargé"
 settings:
   search:
     no_results: Aucun paramètre trouvé
@@ -121,6 +123,7 @@ settings:
     theme: THÈME
     appearance_and_sound: APPARENCE ET SON
     sound: SON
+    spellcheck: "CORRECTION ORTHOGRAPHIQUE"
     access: "ACCÈS"
     audio_devices: "PÉRIPHÉRIQUES AUDIO"
     camera: "CAMÉRA"
@@ -239,6 +242,7 @@ settings:
     ask_where_to_save_detail: "Affiche une boîte de dialogue d'enregistrement pour chaque fichier téléchargé. Désactivé, les fichiers vont dans votre dossier Téléchargements"
     sign_in_browser: Navigateur de la session Teams
     sign_in_browser_detail: "Teams s'exécute dans son propre profil de ce navigateur, masqué après la connexion. Automatique prend votre navigateur par défaut s'il est basé sur Chromium ou Firefox. Le modifier redémarre l'application."
+    sign_in_browser_port_note: "Ce navigateur garde ouvert un port de débogage local que d'autres programmes de cet ordinateur peuvent utiliser pour contrôler ta session Teams. Un navigateur basé sur Chromium évite cela."
     sign_in_browser_automatic: Automatique
     external_browser: Ouvrir les liens et la connexion Google avec
     external_browser_detail: Ne change pas le navigateur de la session Teams.
@@ -253,7 +257,22 @@ settings:
     behavior_auto: Traduire automatiquement tous les messages
     behavior_never: Ne jamais traduire
     never_translate: Ne jamais traduire les messages dans ces langues
+    spellcheck: "Correction orthographique"
+    spellcheck_detail: "Souligner les mots mal orthographiés dans la zone de rédaction"
+    spellcheck_languages: "Langues"
+    spellcheck_languages_detail: "Les dictionnaires manquants sur le système sont téléchargés depuis GitHub (wooorm/dictionaries)"
+    spellcheck_download_failed: "Impossible de télécharger : %{languages}"
+    spellcheck_downloading: "%{language} (téléchargement…)"
   notifications:
+    weekly_pause: "Pause hebdomadaire"
+    pause_detail: "Suspendre les notifications sur cet appareil aux heures locales choisies."
+    pause_days: "Jours de début de la pause"
+    pause_start: "Heure de début"
+    pause_end: "Heure de fin"
+    next_day: "Se termine le lendemain"
+    scheduled_now: "Pause programmée en cours"
+    end_manual: "Terminer la pause manuelle"
+    schedule_error: "Impossible d’enregistrer la pause hebdomadaire."
     flash_taskbar: Faire clignoter la barre des tâches à la réception de notifications
     flash_taskbar_detail: "Pour les nouveaux messages, jusqu'à ce que vous ouvriez la fenêtre"
     play_sounds: Lire des sons avec les notifications
@@ -282,12 +301,19 @@ settings:
   appearance:
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
+    color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"
     theme: Thème
     theme_detail: Le thème de Teams
+    theme_detail_locked_light: Ce jeu de couleurs est toujours clair. Le contraste élevé s’applique toujours
+    theme_detail_locked_dark: Ce jeu de couleurs est toujours sombre. Le contraste élevé s’applique toujours
     theme_follow_os: "Suivre le thème du système d'exploitation"
     theme_light: Clair
     theme_dark: Sombre
     theme_high_contrast: Contraste élevé
+    font: Police
+    font_detail: Police de Rusty Teams
+    font_teams: Police Teams
+    font_system: Police système
     language:
       title: Langue
       detail: Langue de Rusty Teams et de l'interface
@@ -326,7 +352,7 @@ settings:
   calls:
     ringtones: Sonneries
   about:
-    build: "Build"
+    build: "Version de compilation"
   account:
     alert_banner: "Afficher dans la bannière"
     alert_feed: "Afficher dans Activité"
@@ -412,8 +438,10 @@ settings:
 rail:
   activity: Activité
   chat: Conversation
+  chat_short: Tchat
   teams: Teams
   calendar: Calendrier
+  calendar_short: Agenda
   calls: Appels
   agents: Agents
   shortcut_activity: Ouvrir Activité
@@ -468,6 +496,7 @@ quit:
   always_ask: Toujours demander avant de quitter
   hang_up_and_quit: Raccrocher et quitter
 tray:
+  back_to_meeting: Revenir à la réunion
   open: Ouvrir
   quit: Quitter
   do_not_disturb: Ne pas déranger
@@ -483,6 +512,7 @@ notify:
   join: Rejoindre
   snooze: Reporter
   reply_placeholder: Répondre…
+  test_message: "Ceci est une notification de test."
   mention: Mentionner
   new_count: "%{count} nouveaux"
   hint_send: envoyer
@@ -565,6 +595,9 @@ calls:
     no_calls: "Pas encore d'appels"
     video_starts_once_connected: "La vidéo démarre une fois l'appel connecté"
     call_transferred: Appel transféré
+    call_transferred_to: "Appel transféré à %{name}"
+    hand_raised: "Votre main est levée"
+    pick_background_picture: "Sélectionnez une image JPG ou PNG"
     transfer_failed: "Le transfert n'a pas abouti"
     recording_join_failed: "Le service d'enregistrement n'a pas pu rejoindre l'appel"
     echo_test_failed: "Impossible de démarrer l'appel test"
@@ -616,6 +649,7 @@ calls:
     moving_main: "Retour à la réunion principale en cours…"
     moving_room: "Déplacement vers %{room} en cours…"
     service_unreachable: "Impossible de joindre le service d'appels Teams. Vérifiez votre connexion et réessayez."
+    sign_in_needed: "Microsoft vous demande de vous reconnecter avant de pouvoir utiliser les appels et les réunions."
     captions_no_chat: "Cet appel n'a pas de conversation pour les sous-titres et l'enregistrement"
     mic_default_fallback: "Le micro choisi n'a pas pu être capturé pendant le partage du son, le micro par défaut est utilisé"
     mic_unavailable_sharing: "Le micro n'a pas pu être capturé pendant le partage du son, les autres participants ne vous entendent pas"
@@ -660,6 +694,7 @@ calls:
     audio_off_meeting: "L'audio est désactivé pour cette réunion"
     no_camera: Aucune caméra trouvée
     sharing_when_connected: "Le partage commence une fois l'appel connecté"
+    no_share_sources: Aucun écran ni aucune fenêtre disponible pour le partage
     no_windows: Aucune fenêtre trouvée
     lobby_waiting: En attente dans la salle d'attente…
     include_computer_sound: "Inclure le son de l'ordinateur"
@@ -669,7 +704,7 @@ calls:
     noise_suppression: Suppression du bruit
     music_mode: Mode musique
     mic_level: Niveau du microphone
-    push_to_talk: "Micro activé : relâchez Ctrl+Espace pour couper le son"
+    push_to_talk: "Micro activé : relâchez %{keys} pour couper le son"
     hand_raised: Main levée
     hand_position: "Main %{position}"
     reconnecting: Reconnexion…
@@ -738,8 +773,12 @@ calls:
     err_no_email: "Aucune adresse e-mail trouvée pour %{name}."
     err_ics_delete: "Les abonnements ICS en lecture seule ne permettent pas de supprimer des événements"
     err_ics_rsvp: "Les abonnements ICS en lecture seule ne permettent pas de répondre aux invitations"
+    err_other_outlook_delete: "Impossible de supprimer des événements dans les calendriers Outlook en lecture seule"
+    err_other_outlook_rsvp: "Impossible de répondre aux invitations dans les calendriers Outlook en lecture seule"
     err_cancelled: "La requête a été annulée."
     partial_create: "Lien de réunion prêt, mais l'écriture dans le calendrier a échoué pour %{calendars} : %{url}"
+    caldav_save_only: "Réunion enregistrée, mais ce calendrier CalDAV ne peut pas envoyer d'invitations : %{url}"
+    invites_unsent: "Réunion enregistrée, mais les invitations n'ont pas été envoyées : %{url}"
     repeat_never: "Ne se répète pas"
     repeat_daily: "Tous les jours"
     repeat_weekdays: "Jours ouvrés"
@@ -820,6 +859,7 @@ calls:
     someone: "Quelqu'un"
     is_sharing: "%{name} partage du contenu"
     is_sharing_whiteboard: "%{name} partage un tableau blanc"
+    is_sharing_document: "%{name} partage un document"
     ringing: "Sonnerie"
     calling: "Appel…"
     left: "A quitté"
@@ -829,6 +869,7 @@ calls:
     call_ended: "Appel terminé"
     call_cancelled: "Appel annulé"
     call_failed: "Échec de l'appel : %{message}"
+    unexpected_stop: "L’appel s’est interrompu de manière inattendue"
     peer_declined: "%{name} a refusé l'appel"
     no_answer: "Pas de réponse"
     peer_unavailable: "%{name} n'est pas disponible"
@@ -927,7 +968,7 @@ calls:
     transfer_menu: "Transférer..."
     turn_on_incoming_video: "Activer la vidéo entrante"
     unpin: "Désépingler"
-    whiteboard: "Whiteboard"
+    whiteboard: "Tableau blanc"
   people:
     admit_all: "Tout admettre"
     allow_attendee_camera: "Autoriser la caméra pour les participants"
@@ -1031,6 +1072,9 @@ calendar:
     email_guests: Envoyer un e-mail aux invités
     canceled_prefix: "Annulé : "
     no_title: (Sans titre)
+    forward: Transférer
+    forward_occurrence: Transférer cette occurrence
+    forward_series: Transférer la série
   view:
     title: Calendrier
     today: "Aujourd'hui"
@@ -1093,6 +1137,12 @@ calendar:
     m12: Décembre
   dialog:
     request_cancelled: "La demande a été annulée."
+  forward:
+    title: Transférer la réunion
+    series_title: Transférer la série
+    note_placeholder: Ajouter une note (facultatif)
+    err_no_people: Ajoutez au moins une personne.
+    err_read_only: "Mode lecture seule : réunion non transférée"
 agents:
   start:
     new_session: Nouvelle session
@@ -1145,7 +1195,8 @@ agents:
     choose_model: "Choisissez un modèle"
     command: "Commande"
     command_empty: "La commande est vide"
-    command_hint: "Le prompt est envoyé sur l'entrée standard, sauf si la commande contient {prompt}."
+    command_hint: "L'invite est envoyée sur l'entrée standard, sauf si la commande contient {prompt}."
+    answer_without_tool_limit: "Avec « Answer this », cet agent peut utiliser tous vos outils et serveurs MCP sans demander. Un message d'une autre personne pourrait tenter de l'y pousser."
     distro_name: "Nom de la distribution"
     extra_args: "Arguments supplémentaires"
     extra_args_hint: "Ajoutés après la commande de l'agent."
@@ -1168,7 +1219,7 @@ agents:
     output_copilot: "Copilot JSON - étapes en direct"
     output_hint: "Le texte brut n'affiche que l'heure et la dernière ligne."
     output_text: "Texte brut - heure et dernière ligne"
-    prompt: "Prompt"
+    prompt: "Invite"
     resume: "Reprendre les exécutions interrompues"
     resume_detail: "Continuer à exécuter les agents après le redémarrage de l'application"
     runs_in: "Exécuté dans"
@@ -1222,6 +1273,7 @@ auth:
     checking: Vérification…
 shell:
   settings_and_more: Paramètres et plus
+  show_apps: Afficher les applications
   search_hint: Rechercher des conversations, des personnes et des canaux
   restart_to_update: Redémarrer pour mettre à jour
   restarting: Redémarrage…
@@ -1250,6 +1302,11 @@ status:
   clear_after: "Effacer le message d'état après"
   show_when_messaged: Afficher quand des personnes m'écrivent
   clear_message: Effacer le message
+downloads:
+  title: "Téléchargements"
+  empty: "Les fichiers des chats et des canaux que vous téléchargez apparaissent ici."
+  show_in_folder: "Afficher dans le dossier"
+  failed: "Échec de l’enregistrement : %{reason}"
 status_menu:
   guest_org: "%{name} (Invité)"
   org_sign_in: Un problème est survenu avec cette organisation. Changez de compte pour en savoir plus.
@@ -1269,7 +1326,7 @@ status_menu:
   office: Bureau
   remote: À distance
   clear_work_location: Effacer le lieu de travail
-  build: "Build %{build_id}"
+  build: "Compilation %{build_id}"
 sidebar:
   pinned: Épinglés
   quick_views: Affichages rapides
@@ -1313,7 +1370,7 @@ sidebar:
     clear_text: Effacer le texte du filtre
     show_box: Afficher la zone de texte du filtre
     close_box: Fermer la zone de texte du filtre
-    show_shortcut: "%{label} (Ctrl+Shift+F)"
+    show_shortcut: "%{label} (Ctrl+Maj+F)"
     unread: Non lus
   pill:
     unread: Non lus
@@ -1352,6 +1409,21 @@ shortcuts:
   search: "Rechercher une action ou des touches"
   empty: "Aucun raccourci correspondant"
   title: Raccourcis clavier
+  key:
+    shift: "Maj"
+    up: "Haut"
+    down: "Bas"
+    left: "Gauche"
+    right: "Droite"
+    enter: "Entrée"
+    space: "Espace"
+    page_up: "Page préc."
+    page_down: "Page suiv."
+    home: "Début"
+    end: "Fin"
+    plus: "Plus"
+    minus: "Moins"
+    escape: "Échap"
   group:
     general: Général
     navigation: Navigation
@@ -1398,6 +1470,10 @@ shortcuts:
     open_saved: "Ouvrir Enregistrés"
     open_the_lobby_list: "Ouvrir la liste de la salle d'attente"
     open_the_share_menu_or_stop_sharing: "Ouvrir le menu de partage ou arrêter le partage"
+    pan_shared_content_up: "Déplacer le contenu partagé vers le haut"
+    pan_shared_content_down: "Déplacer le contenu partagé vers le bas"
+    pan_shared_content_left: "Déplacer le contenu partagé vers la gauche"
+    pan_shared_content_right: "Déplacer le contenu partagé vers la droite"
     paragraph: "Paragraphe"
     paste_as_plain_text: "Coller en texte brut"
     pop_out_selected_chat: "Détacher la conversation sélectionnée"
@@ -1411,6 +1487,10 @@ shortcuts:
     reset_zoom_on_shared_content: "Réinitialiser le zoom du contenu partagé"
     schedule_send: "Planifier l'envoi"
     search_and_switch_chats: "Rechercher et changer de conversation"
+    scroll_messages_up_one_page: "Faire défiler les messages d'une page vers le haut"
+    scroll_messages_down_one_page: "Faire défiler les messages d'une page vers le bas"
+    scroll_messages_to_the_top: "Aller au début de la conversation"
+    scroll_messages_to_the_bottom: "Aller à la fin de la conversation"
     send_expanded_compose_box: "Envoyer (zone de rédaction développée)"
     set_presence_status_to_available: "Définir l'état de présence sur Disponible"
     set_presence_status_to_away: "Définir l'état de présence sur Absent"
@@ -1464,6 +1544,7 @@ regional:
     "no": Norvège
     pl: Pologne
     se: Suède
+    tw: Taïwan
     us: États-Unis
 text_viewer:
   too_large: "Ce fichier est trop volumineux pour être prévisualisé (plus de %{size})."
@@ -1554,6 +1635,16 @@ conversation:
   notes:
     text: "Cette conversation est juste pour vous... avec vous. Utilisez-la pour vos brouillons, envoyez-vous des fichiers ou découvrez un peu mieux les fonctionnalités de la conversation."
     title: "Voici votre espace"
+  drop:
+    one_file: "1 fichier"
+    files: "%{count} fichiers"
+    attach_to: "Déposez les fichiers pour les joindre à %{title}"
+    chat_detail: "%{files}. Les images sont insérées dans le message et les autres fichiers sont chargés dans votre OneDrive."
+    channel_detail: "%{files}. Les images sont insérées dans le message et les autres fichiers sont chargés dans les fichiers du canal."
+    upload_to: "Déposez les fichiers pour les charger dans %{title}"
+    library_detail: "%{files}. Les fichiers sont chargés dans le dossier ouvert."
+    new_chat: "Déposez les fichiers pour les joindre à la nouvelle conversation"
+    new_chat_detail: "%{files}. Les images sont insérées dans le message. Les fichiers pourront être ajoutés une fois la conversation créée."
   notice:
     add_person: "Ajoutez d'abord au moins une personne"
     create_failed: "Impossible de créer la conversation."
@@ -1568,8 +1659,11 @@ conversation:
     load_post_failed: "Impossible de charger la publication : %{error}"
     load_replies_failed: "Impossible de charger toutes les réponses : %{error}"
     message_not_found: "Message introuvable"
+    link_unreadable: "Ce lien n'ouvre pas un message Teams"
+    link_other_org: "Ce message est dans %{name}. Passez à %{name} et ouvrez à nouveau le lien"
     no_access: "Aucun accès à cette conversation"
     not_connected: "non connecté"
+    posted_without_banner: "Publication envoyée, mais Teams n'a pas pris en compte la bannière."
     not_connected_nothing_sent: "Pas encore connecté : rien n'a été envoyé"
     not_sent: "Non envoyé : %{error}"
     reaction_failed: "Échec de la réaction : %{error}"
@@ -1592,6 +1686,7 @@ conversation:
     search_transcript: "Rechercher dans la transcription"
   shared:
     folder_name: "Nom du dossier"
+    not_uploaded: "Impossible de charger %{name}"
   jump_to_newest: "Aller au plus récent"
   select_chat: "Sélectionnez une conversation ou un canal"
   loading_older: "Chargement des messages plus anciens"
@@ -1600,10 +1695,15 @@ conversation:
   no_posts: "Aucune publication dans ce canal pour le moment"
 proposal:
   send_and_allow: Envoyer et autoriser pendant
+  pill_unreact: "retirer %{emoji}"
+  pill_delete: "supprimer ce message"
+  pill_edit: "remplacer le texte par"
   duration_minutes: "%{minutes} min"
   duration_hours: "%{hours} h"
   duration_hours_minutes: "%{hours} h %{minutes} min"
   free_writing: "%{agent} écrit ici sans relecture jusqu'à %{time}"
+  free_writing_request: "%{agent} demande l'autorisation de continuer à écrire ici sans relecture pendant %{duration}"
+  free_writing_request_reason: "%{agent} demande l'autorisation de continuer à écrire ici sans relecture pendant %{duration} : %{reason}"
   just_now: à l'instant
   minutes_ago: "il y a %{count} min"
   hours_ago: "il y a %{count} h"
@@ -1612,6 +1712,8 @@ proposal:
   proposes_reply: "%{agent} propose une réponse"
   outdated: "La réponse de %{agent} n'est plus à jour : vous avez répondu à %{time}"
   could_not_send: "Impossible d'envoyer : %{reason}"
+  read_only: "mode lecture seule"
+  not_connected: "pas encore connecté"
   mentions: "Mentions : %{names}"
   edit: Modifier
   discard: Abandonner
@@ -1619,11 +1721,22 @@ proposal:
   request_changes_placeholder: "Que doit modifier %{agent} ?"
   send_feedback: "Envoyer à %{agent}"
   revision_waiting: "En attente d'une nouvelle version de %{agent} : %{feedback}"
+  revision_unheard: "%{agent} n’est pas connecté : %{feedback}"
+  write_myself: "Écrire moi-même"
 composer:
   emoji_gifs_stickers: "Emoji, GIF et autocollants"
   placeholder: Écrivez un message
   message_to: "Écrire à %{name}"
   reply_in_thread: Répondre dans le fil
+  spelling:
+    finding_suggestions: Recherche de suggestions…
+    no_suggestions: Aucune suggestion
+    add_to_dictionary: Ajouter au dictionnaire
+  menu:
+    cut: Couper
+    copy: Copier
+    paste: Coller
+    select_all: Tout sélectionner
   attach:
     attach_failed: "Impossible de joindre %{name}."
     button: "Joindre un fichier"
@@ -1693,10 +1806,10 @@ composer:
     italic: "Italique (Ctrl+I)"
     underline: "Souligné (Ctrl+U)"
     strike: "Barré (Ctrl+Alt+X)"
-    superscript: "Exposant (Ctrl+Shift+=)"
+    superscript: "Exposant (Ctrl+Maj+=)"
     subscript: "Indice (Ctrl+=)"
     size_normal: "Texte normal"
-    code: "Code (Ctrl+Shift+C)"
+    code: "Code (Ctrl+Maj+C)"
     link: "Lien (Ctrl+K)"
     bulleted: "Liste à puces"
     numbered: "Liste numérotée"
@@ -1710,7 +1823,7 @@ composer:
     clear: "Effacer toute la mise en forme"
     outdent: "Diminuer le retrait"
     indent: "Augmenter le retrait"
-    code_block: "Bloc de code (Ctrl+Shift+B)"
+    code_block: "Bloc de code (Ctrl+Maj+B)"
     rule: "Insérer une ligne horizontale"
     font_size: "Taille de police"
     more: "Plus d'options"
@@ -1721,7 +1834,10 @@ composer:
     style_heading_2: "Titre 2"
     style_heading_3: "Titre 3"
   mention:
+    add_someone: "Ajouter quelqu'un à la conversation"
     channel: "Canal"
+    everyone: "Avertir tous les membres de la conversation"
+    suggestions: "Suggestions"
     tag: "Balise"
     team: "Équipe"
   plus:
@@ -1763,6 +1879,7 @@ composer:
     switch_hint: "Choisissez un autre modèle sous Paramètres > Agents, Écrire avec."
     text_only: "%{name} ne réécrit que du texte. Retirez d'abord les images et les tableaux du message."
     with: "Réécrire avec %{name}"
+    writing: "%{name} est en train d'écrire…"
   schedule:
     bad_time: "Saisissez une heure du type 14:30."
     blocked_blank: "Rien à planifier pour le moment"
@@ -1808,6 +1925,8 @@ composer:
   upload:
     paste_failed: "Impossible de coller %{name}."
   table_edit:
+    select_row: "Sélectionner la ligne"
+    select_column: "Sélectionner la colonne"
     insert_row_above: "Insérer une ligne au-dessus"
     insert_row_below: "Insérer une ligne en dessous"
     insert_column_left: "Insérer une colonne à gauche"
@@ -1819,7 +1938,18 @@ composer:
 fun_picker:
   popular: Populaires
   recent: Récemment utilisés
+  custom: "Personnalisés"
   all_emojis: Tous les emojis
+  category:
+    smileys: Smileys et émotions
+    people: Personnes et corps
+    animals: Animaux et nature
+    food: Nourriture et boissons
+    travel: Voyages et lieux
+    activities: Activités
+    objects: Objets
+    symbols: Symboles
+    flags: Drapeaux
   search_emoji: Rechercher un emoji
   search_gifs: Rechercher des GIF
   results: Résultats
@@ -2234,6 +2364,7 @@ attachments:
   limit_one: "%{max} pièces jointes maximum par message. 1 fichier n'a pas été ajouté."
   loading_image: "Chargement de l'image"
   not_shared: "Votre organisation n'autorise pas le partage avec cette conversation. Les personnes concernées devront peut-être demander l'accès."
+  files_external: Impossible d'envoyer des fichiers dans les conversations avec des personnes extérieures à votre organisation.
   read_failed: "Impossible de lire %{name}."
   reading: "Lecture…"
   sent_as_file: "%{size}, envoyé en tant que fichier"
@@ -2280,6 +2411,7 @@ chat_menu:
   manage_notifications: "Gérer les notifications"
   mark_read: "Marquer comme lu"
   mark_unread: "Marquer comme non lu"
+  move_failed: "Nous n'avons pas pu changer la section."
   move_to_section: "Déplacer vers une section"
   mute: "Mettre en sourdine"
   notification_mode: "Mode de notification de la conversation"
@@ -2297,6 +2429,7 @@ emoji_popup:
   select: "sélectionner"
 forward:
   action: "Transférer"
+  sent_to: "Message transféré à %{title}"
   attachment: "Pièce jointe"
   message_placeholder: "Ajouter un message (facultatif)"
   not_connected: "Non connecté"
@@ -2365,6 +2498,7 @@ message_row:
   send_now: "Envoyer maintenant"
 new_chat:
   group_name_placeholder: "Nom du groupe (facultatif)"
+  invite_email: "Inviter %{email}"
   name: "Nom"
   new_group: "Nouvelle conversation de groupe avec vous et %{count} personnes"
   no_messages: "Aucun message pour l'instant. Dites bonjour."
@@ -2440,6 +2574,7 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
+  copy_links: "Copier les liens (%{count})"
   create_hint: "Entrée pour créer, Échap pour annuler"
   empty_library: "Aucun fichier pour le moment. Importez ou déposez des fichiers ici."
   empty_messages: "Aucun fichier ni lien n'a encore été partagé dans ce canal."
@@ -2458,6 +2593,7 @@ shared_tab:
   saved: "Enregistré"
   size: "Taille"
 switcher:
+  message_in_conversation: "dans %{conversation}"
   group_channels: "Canaux"
   group_chat_subtitle: "Conversation de groupe, %{count} participants"
   group_chats: "Conversations"
@@ -2500,6 +2636,12 @@ window_zoom:
 agent_run:
   queued: "En file d'attente"
   starting: "Démarrage"
+  api_retry_message: "L'API ne répond pas : nouvelle tentative (%{message})"
+  api_retry_minutes: "L'API ne répond pas : nouvelle tentative dans %{count} min"
+  api_retry_seconds: "L'API ne répond pas : nouvelle tentative dans %{count} s"
+  mcp_unavailable: "Le serveur MCP n’est pas démarré : l’agent ne peut pas répondre"
+  mcp_tools_unavailable: "Outils MCP indisponibles : %{error}"
+  mcp_off: "Le serveur MCP est désactivé : impossible de proposer une réponse"
   stopping: "Arrêt en cours"
   done: "Terminé"
   done_line: "Terminé - %{line}"
@@ -2544,6 +2686,9 @@ agent_api:
   could_not_create: "Impossible de créer %{subject} : %{reason}"
   proposes_reply: "%{agent} propose une réponse"
   proposes_reaction: "%{agent} propose une réaction"
+  proposes_edit: "%{agent} propose une modification"
+  proposes_delete: "%{agent} propose de supprimer un message"
+  proposes_unreact: "%{agent} propose de retirer une réaction"
   headline_in: "%{title} dans %{chat}"
   reaction_to: "%{glyph} à : %{excerpt}"
   not_in_contacts: "%{name} (ne figure pas dans vos contacts)"
@@ -2613,6 +2758,7 @@ errors:
   agent:
     no_pipes: "impossible de se connecter aux canaux du processus"
     no_result: "terminé sans résultat"
+    too_many_tool_calls: "Arrêt après un trop grand nombre d’appels d’outils"
     no_answer: "aucune réponse en 10 secondes"
     not_chat_api: "cet agent est une commande, pas une API de conversation"
     is_command: "cet agent est une commande"
@@ -2636,6 +2782,7 @@ errors:
     port_busy: "quelque chose écoute déjà sur le port %{port}"
     port_taken: "le port %{port} est utilisé par un autre programme ou un autre utilisateur"
     start_timeout: "Chrome n'a pas ouvert le port de débogage %{port} en %{seconds} s"
+    pipe_timeout: "Le navigateur n'a pas répondu sur son canal de débogage privé en %{seconds} s"
     stop_timeout: "Chrome sur le port %{port} ne s'est pas fermé en %{seconds} s"
     session_taken: "le navigateur sur le port %{port} détient une session WebDriver d'un autre processus"
     http: "http : %{error}"

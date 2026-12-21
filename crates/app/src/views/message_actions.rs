@@ -12,7 +12,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::reaction_picker::{DoneHandler, PickHandler, ReactionPicker};
+use super::reaction_picker::{DoneHandler, Offer, PickHandler, ReactionPicker};
 use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::{icon, symbol};
 use crate::emoticons::emoji_presentation;
@@ -23,6 +23,7 @@ use crate::rows::reaction_glyph;
 use crate::share_outlook::share_to_outlook_label;
 use crate::theme::{self, ElevatedSurface as _};
 
+pub const MESSAGE_TOOLBAR_TAG: &str = "message-toolbar";
 const BAR_BUTTON: f32 = 30.;
 const BAR_PADDING: f32 = 3.;
 const BAR_ICON: f32 = 16.;
@@ -70,6 +71,7 @@ pub struct MessageMenu {
     pub quick: Vec<String>,
     pub mine: HashSet<String>,
     pub done: DoneHandler,
+    pub offer: Offer,
 }
 
 fn element_id(prefix: &str, key: &str) -> ElementId {
@@ -119,6 +121,7 @@ pub struct ReactionAdder {
     pub done: DoneHandler,
     pub mine: HashSet<String>,
     pub pin: OpenChange,
+    pub offer: Offer,
 }
 
 impl MessageMenu {
@@ -130,6 +133,7 @@ impl MessageMenu {
             done: self.done.clone(),
             mine: self.mine.clone(),
             pin: self.pin.clone(),
+            offer: self.offer,
         }
     }
 }
@@ -147,6 +151,7 @@ fn picker_popover(
         done,
         mine,
         pin,
+        offer,
     } = adder;
     let picker_reset = picker.clone();
     Popover::new(element_id(prefix, &key))
@@ -160,8 +165,15 @@ fn picker_popover(
         })
         .content(move |_, _, cx| {
             let popover = cx.entity().downgrade();
-            picker.update(cx, |picker, _| {
-                picker.set_target(react.clone(), done.clone(), popover, mine.clone())
+            picker.update(cx, |picker, cx| {
+                picker.set_target(
+                    react.clone(),
+                    done.clone(),
+                    popover,
+                    mine.clone(),
+                    offer,
+                    cx,
+                )
             });
             picker.clone()
         })
@@ -247,6 +259,17 @@ impl MenuActions {
             delegate: menu.delegate.clone(),
             manage_agents: menu.manage_agents.clone(),
         }
+    }
+
+    pub fn for_context_menu(menu: &MessageMenu, selection: Option<&str>) -> Self {
+        let mut actions = Self::of(menu);
+        if let Some(selection) = selection {
+            let text = selection.to_owned();
+            actions.copy = Rc::new(move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            });
+        }
+        actions
     }
 
     /// The right-click menu adds Reply on top and the agent actions as a submenu; the toolbar has its own buttons for both.
@@ -512,6 +535,7 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
     }
     children.push(more_button(&menu, cx));
     let bar = h_flex()
+        .debug_selector(|| MESSAGE_TOOLBAR_TAG.into())
         .h(px(TOOLBAR_HEIGHT))
         .px(px(BAR_PADDING))
         .gap(px(1.))

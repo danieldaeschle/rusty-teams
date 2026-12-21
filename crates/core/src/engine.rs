@@ -32,6 +32,7 @@ pub(crate) const META_USER_ID: &str = "me_user_id";
 const META_TENANT_ID: &str = "me_tenant_id";
 const META_DISPLAY_NAME: &str = "me_display_name";
 const META_EMAIL: &str = "me_email";
+const META_UPN: &str = "me_upn";
 
 #[derive(Debug, Clone)]
 pub struct SyncConfig {
@@ -143,6 +144,7 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) receipts: ReceiptCache,
     pub(crate) channel_folders: Mutex<HashMap<String, DriveFolder>>,
     pub(crate) chat_apps: Mutex<HashMap<String, Vec<ChatApp>>>,
+    pub(crate) user_apps: OnceCell<Vec<ChatApp>>,
     pub(crate) link_previews: Mutex<HashMap<String, Option<LinkPreview>>>,
     pub(crate) links_backfilled: Mutex<HashSet<String>>,
     pub(crate) forwards_healed: Mutex<HashSet<String>>,
@@ -196,6 +198,7 @@ impl<R: Remote> SyncEngine<R> {
             receipts: ReceiptCache::default(),
             channel_folders: Mutex::new(HashMap::new()),
             chat_apps: Mutex::new(HashMap::new()),
+            user_apps: OnceCell::new(),
             link_previews: Mutex::new(HashMap::new()),
             links_backfilled: Mutex::new(HashSet::new()),
             forwards_healed: Mutex::new(HashSet::new()),
@@ -252,7 +255,7 @@ impl<R: Remote> SyncEngine<R> {
         let mut delta = fetched?;
         let cache_changed = self.attach_delta_links(conversation_id, &mut delta).await
             | self.backfill_links(conversation_id).await;
-        self.announce(conversation_id, !delta.is_empty() || cache_changed);
+        self.announce(conversation_id, cache_changed);
         Ok(delta)
     }
 
@@ -439,7 +442,10 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub(crate) async fn ensure_display_name(&self) -> Result<()> {
-        if self.store.meta(META_DISPLAY_NAME)?.is_none() || self.store.meta(META_EMAIL)?.is_none() {
+        if self.store.meta(META_DISPLAY_NAME)?.is_none()
+            || self.store.meta(META_EMAIL)?.is_none()
+            || self.store.meta(META_UPN)?.is_none()
+        {
             self.remember_me().await?;
         }
         Ok(())
@@ -453,6 +459,9 @@ impl<R: Remote> SyncEngine<R> {
         }
         let email = user.mail.as_deref().or(user.user_principal_name.as_deref());
         self.store.set_meta(META_EMAIL, email.unwrap_or_default())?;
+        // Microsoft sign-in matches the UPN (userPrincipalName), which can differ from SMTP mail.
+        let upn = user.user_principal_name.as_deref().or(user.mail.as_deref());
+        self.store.set_meta(META_UPN, upn.unwrap_or_default())?;
         Ok(user.id)
     }
 
@@ -471,12 +480,10 @@ impl<R: Remote> SyncEngine<R> {
         Ok(tenant.clone())
     }
 
-    pub async fn meeting_join_url(&self, chat_id: &str) -> Result<Option<String>> {
-        let chat = self.remote.chat(chat_id).await?;
-        Ok(chat
-            .online_meeting_info
-            .and_then(|info| info.join_web_url)
-            .filter(|url| !url.is_empty()))
+    pub async fn meeting_join(&self, chat_id: &str) -> Result<Option<crate::ChatMeeting>> {
+        Ok(crate::ChatMeeting::from_chat(
+            self.remote.chat(chat_id).await?,
+        ))
     }
 
     pub(crate) async fn resolve(&self, conversation_id: &str) -> Result<Conversation> {
@@ -592,12 +599,16 @@ impl<R: Remote> SyncEngine<R> {
             },
         };
         let mut collected = collected;
-        self.apply_chat_emotions(conversation_id, &mut collected)
-            .await;
         let covered = covered_fetched.filter(|_| has_next);
-        collected.extend(self.meeting_activities(conversation_id, covered).await);
+        let ((), activities) = tokio::join!(
+            self.apply_chat_emotions(conversation_id, &mut collected),
+            self.meeting_activities(conversation_id, covered),
+        );
+        collected.extend(activities);
         let delta = self.ingest_with(conversation_id, collected, false, true)?;
         self.store.set_sync_state(conversation_id, &state)?;
+        // The timeline can read the cached messages while link previews are still loading.
+        self.announce(conversation_id, !delta.is_empty());
         Ok(delta)
     }
 

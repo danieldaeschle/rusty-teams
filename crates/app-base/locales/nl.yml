@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Nederlands
 common:
+  copied: Gekopieerd
   cancel: Annuleren
   save: Opslaan
   close: Sluiten
@@ -209,6 +210,15 @@ settings:
     behavior_never: Nooit vertalen
     never_translate: Berichten in deze talen nooit vertalen
   notifications:
+    weekly_pause: "Wekelijkse pauze"
+    pause_detail: "Pauzeer meldingen op dit apparaat op de gekozen lokale tijden."
+    pause_days: "Dagen waarop de pauze begint"
+    pause_start: "Begintijd"
+    pause_end: "Eindtijd"
+    next_day: "Eindigt de volgende dag"
+    scheduled_now: "Geplande pauze actief"
+    end_manual: "Handmatige pauze beëindigen"
+    schedule_error: "Kan de wekelijkse pauze niet opslaan."
     flash_taskbar: Taakbalk laten knipperen bij meldingen
     flash_taskbar_detail: Bij nieuwe berichten, tot je het venster opent
     play_sounds: Geluiden afspelen bij meldingen
@@ -269,8 +279,10 @@ settings:
 rail:
   activity: Activiteit
   chat: Chat
+  chat_short: Chat
   teams: Teams
   calendar: Agenda
+  calendar_short: Agenda
   calls: Gesprekken
   agents: Agents
   shortcut_activity: Activiteit openen
@@ -321,6 +333,7 @@ quit:
   always_ask: Altijd vragen voordat je afsluit
   hang_up_and_quit: Ophangen en afsluiten
 tray:
+  back_to_meeting: Terug naar vergadering
   open: Openen
   quit: Afsluiten
   do_not_disturb: Niet storen
@@ -477,6 +490,7 @@ calls:
     audio_off_meeting: Audio staat uit voor deze vergadering
     no_camera: Geen camera gevonden
     sharing_when_connected: Delen begint zodra het gesprek is verbonden
+    no_share_sources: Geen schermen of vensters beschikbaar om te delen
     no_windows: Geen vensters gevonden
     lobby_waiting: Wachten in de lobby...
     include_computer_sound: Computergeluid opnemen
@@ -485,7 +499,7 @@ calls:
     camera_on_first: Zet eerst je camera aan
     noise_suppression: Ruisonderdrukking
     music_mode: Muziekmodus
-    push_to_talk: "Niet gedempt: laat Ctrl+Spatie los om te dempen"
+    push_to_talk: "Niet gedempt: laat %{keys} los om te dempen"
     hand_raised: Hand opgestoken
     hand_position: "Hand %{position}"
     reconnecting: Opnieuw verbinden...
@@ -703,6 +717,7 @@ auth:
     sign_in_page: "Aanmeldpagina: %{host}"
 shell:
   settings_and_more: Instellingen en meer
+  show_apps: Apps weergeven
 status_menu:
   guest_org: "%{name} (Gast)"
   view_account: Account bekijken
@@ -783,6 +798,8 @@ shortcuts:
   search: "Zoeken op actie of toetsen"
   empty: "Geen overeenkomende sneltoetsen"
   title: Sneltoetsen
+  key:
+    space: Spatie
   group:
     general: Algemeen
     navigation: Navigatie
@@ -818,4 +835,9 @@ regional:
     "no": Noorwegen
     pl: Polen
     se: Zweden
+    tw: Taiwan
     us: Verenigde Staten
+shared_tab:
+  copy_links: "Koppelingen kopiëren (%{count})"
+attachments:
+  files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.

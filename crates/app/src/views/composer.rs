@@ -31,10 +31,11 @@ mod format_menus;
 pub(crate) mod plus_menu;
 mod post;
 mod rewrite;
+pub use post::SUBJECT_PLACEHOLDER;
+#[cfg(test)]
 pub use post::{
     POST_ANNOUNCEMENT_TAG, POST_ANNOUNCEMENT_TOGGLE_TAG, POST_AUDIENCE_TAG, POST_CARD_DIVIDER_TAG,
     POST_CARD_FOOTER_TAG, POST_CARD_HEADER_TAG, POST_CARD_SEND_TAG, POST_CARD_SUBJECT_TAG,
-    SUBJECT_PLACEHOLDER,
 };
 mod rule;
 mod schedule;
@@ -50,6 +51,7 @@ mod tests;
 mod toolbar;
 mod upload;
 use history::step_kind;
+#[cfg(test)]
 pub use mentions::active_mention;
 use upload::{image_id, image_token};
 
@@ -63,6 +65,7 @@ use crate::app_state::{AppEvent, AppState};
 use crate::emoji;
 use crate::i18n::tr;
 pub use crate::outgoing::{EditPreview, Outgoing, ReplyPreview};
+#[cfg(test)]
 use crate::remote_image::RemoteImage;
 use crate::theme;
 use crate::typing::OutgoingTyping;
@@ -148,7 +151,24 @@ struct MentionPopup {
     range: Range<usize>,
     query: String,
     candidates: Vec<MentionCandidate>,
-    highlighted: usize,
+    /// Offers "Add someone to the chat" as the row below the candidates.
+    add_someone: bool,
+    /// `None` while nobody matches: Enter then sends the message, the arrow keys reach the row.
+    highlighted: Option<usize>,
+    scroll: ScrollHandle,
+}
+
+impl MentionPopup {
+    fn row_count(&self) -> usize {
+        self.candidates.len() + usize::from(self.add_someone)
+    }
+
+    /// The "Add someone" row is outside the list and always in view.
+    fn scroll_to_highlighted(&self) {
+        if let Some(row) = self.highlighted.filter(|row| *row < self.candidates.len()) {
+            self.scroll.scroll_to_item(row);
+        }
+    }
 }
 
 /// An automatic edit Backspace takes back while nothing changed since.
@@ -210,6 +230,7 @@ pub struct Composer {
     mention_inputs: HashMap<String, MentionInput>,
     mention_counter: usize,
     popup: Option<MentionPopup>,
+    composed_text: Option<SharedString>,
     lookup: Option<Task<()>>,
     emoji_popup: Option<EmojiPopup>,
     emoji_dismissed_at: Option<usize>,
@@ -239,6 +260,7 @@ pub struct Composer {
     mouse_selecting: bool,
     link_editor: Option<LinkEditor>,
     composer_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    extra_input_width: Rc<Cell<Pixels>>,
     tray: AttachmentTray,
     uploads: HashMap<u64, UploadHandle>,
     demo_failed: HashSet<u64>,
@@ -267,6 +289,7 @@ pub struct Composer {
     announcement: Option<post::AnnouncementDraft>,
     audience: Option<(String, usize)>,
     active_cell: Option<(String, teams_core::Cell)>,
+    table_selection: Option<(String, table::TableLine)>,
     cell_style: Option<(String, teams_core::Cell, TypingStyle)>,
     caret_before_table: usize,
     caret_text: String,
@@ -329,6 +352,7 @@ impl Composer {
         let observer = cx.observe_in(&input, window, |this, _, window, cx| {
             this.track_spelling_input(cx);
             this.redirect_caret_from_table(window, cx);
+            this.follow_composition(window, cx);
             cx.notify();
         });
         let image_observer = cx.observe(&app, |this, _, cx| {
@@ -367,6 +391,7 @@ impl Composer {
             mention_inputs: HashMap::new(),
             mention_counter: 0,
             popup: None,
+            composed_text: None,
             lookup: None,
             emoji_popup: None,
             emoji_dismissed_at: None,
@@ -398,6 +423,7 @@ impl Composer {
             mouse_selecting: false,
             link_editor: None,
             composer_bounds: Rc::new(Cell::new(None)),
+            extra_input_width: Rc::new(Cell::new(px(0.))),
             tray: AttachmentTray::default(),
             uploads: HashMap::new(),
             demo_failed: HashSet::new(),
@@ -424,6 +450,7 @@ impl Composer {
             announcement: None,
             audience: None,
             active_cell: None,
+            table_selection: None,
             cell_style: None,
             caret_before_table: 0,
             caret_text: String::new(),
@@ -452,6 +479,9 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         cx.notify();
+        if matches!(event, InputEvent::Focus | InputEvent::Change) {
+            self.table_selection = None;
+        }
         if matches!(event, InputEvent::Change) {
             self.on_change(window, cx);
             self.update_emoji(cx);
@@ -725,6 +755,7 @@ impl Composer {
             state.set_selected_range(end..end, cx);
         });
         self.previous_value = draft.text().to_owned();
+        self.composed_text = None;
         self.draft = draft;
         self.pending_shortcode = None;
         self.code_language_menu = None;
@@ -737,6 +768,7 @@ impl Composer {
         self.toolbar_dismissed = None;
         self.pending_anchors.clear();
         self.active_cell = None;
+        self.table_selection = None;
         self.cell_style = None;
         self.table_picker = None;
         self.format_popup = None;
@@ -814,12 +846,28 @@ impl Composer {
         }
     }
 
-    fn leave_quote(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// The arrow key that goes on in the text leaves a quote where it can go no further: the
+    /// left one in right-to-left text.
+    fn step_out_of_quote(&mut self, to_left: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.input.focus_handle(cx).is_focused(window)
+            || self.side_input_focused(window, cx)
+            || self.link_editor.is_some()
+            || self.cell_has_focus(window, cx)
+            || !self.input.read(cx).arrow_key_ends_the_text(to_left)
+        {
+            return;
+        }
+        if self.leave_quote(self.draft.text().len(), window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    fn leave_quote(&mut self, caret: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let selection = self.selection(cx);
         if !selection.is_empty() || self.input.read(cx).value().as_ref() != self.draft.text() {
             return false;
         }
-        match self.draft.leave_quote_at_end(selection.start) {
+        match self.draft.leave_quote_at_end(caret) {
             Some(cursor) => {
                 self.commit(Some(cursor), window, cx);
                 true
@@ -1023,7 +1071,28 @@ impl Composer {
             || self
                 .popup
                 .as_ref()
-                .is_some_and(|popup| !popup.candidates.is_empty())
+                .is_some_and(|popup| popup.row_count() > 0)
+    }
+
+    /// No row is picked yet, but the lookup for the typed name is still running.
+    fn mention_is_pending(&self) -> bool {
+        self.popup
+            .as_ref()
+            .is_some_and(|popup| popup.highlighted.is_none())
+            && self
+                .lookup
+                .as_ref()
+                .is_some_and(|lookup| !lookup.is_ready())
+    }
+
+    fn popup_takes_enter(&self) -> bool {
+        self.popup_is_open()
+            && (self.slash_popup.is_some()
+                || self.emoji_popup.is_some()
+                || self
+                    .popup
+                    .as_ref()
+                    .is_some_and(|popup| popup.highlighted.is_some()))
     }
 
     /// Page Up, Page Down, Home and End scroll the messages only from the message
@@ -1060,8 +1129,13 @@ impl Composer {
             popup.move_highlight(delta);
             cx.notify();
         } else if let Some(popup) = self.popup.as_mut() {
-            let last = popup.candidates.len().saturating_sub(1) as isize;
-            popup.highlighted = (popup.highlighted as isize + delta).clamp(0, last) as usize;
+            let last = popup.row_count().saturating_sub(1);
+            popup.highlighted = Some(
+                popup
+                    .highlighted
+                    .map_or(0, |row| row.saturating_add_signed(delta).min(last)),
+            );
+            popup.scroll_to_highlighted();
             cx.notify();
         }
     }
@@ -1170,6 +1244,14 @@ impl Composer {
         self.restore_draft_before_edit(window, cx);
     }
 
+    /// Leaves edit mode without putting the previous draft back. Used when a proposal or
+    /// revision is about to replace the composer contents.
+    pub fn abandon_edit(&mut self, cx: &mut Context<Self>) {
+        self.editing = None;
+        self.draft_before_edit = None;
+        cx.notify();
+    }
+
     fn restore_draft_before_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.draft_before_edit.take() {
             Some((outgoing, image_ids, loading)) => {
@@ -1212,8 +1294,15 @@ impl Composer {
             .iter()
             .filter_map(|span| {
                 let input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
-                if self.editing.is_some() {
-                    input.at_offset(&draft, span.range().start)
+                // Shortening a name can make it match an earlier literal @name.
+                let offset = span.range().start;
+                if self.editing.is_some()
+                    || draft
+                        .text()
+                        .get(..offset)
+                        .is_some_and(|prefix| prefix.contains(&format!("@{}", input.text)))
+                {
+                    input.at_offset(&draft, offset)
                 } else {
                     Some(input)
                 }
@@ -1334,6 +1423,10 @@ impl Composer {
         if self.scheduling.is_some() && self.scheduling_for == self.conversation_id {
             return;
         }
+        if self.files_refused(cx) && self.drop_refused_files(cx) {
+            cx.notify();
+            return;
+        }
         let was_editing = self.editing.is_some();
         let Some(outgoing) = self.outgoing(cx) else {
             return;
@@ -1375,7 +1468,8 @@ impl Composer {
             let token = InlineToken::new(token_id.clone(), text[range.clone()].to_owned());
             if let Ok(next) = content.clone().with_token(range.clone(), token) {
                 content = next;
-                self.mention_inputs.insert(token_id, mention.clone());
+                self.mention_inputs
+                    .insert(token_id, mention.clone().without_occurrence());
                 cursor = range.end;
             }
         }
@@ -1432,7 +1526,13 @@ impl Composer {
         pictures: Vec<(String, Vec<u8>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        if self.editing.is_some() {
+            self.abandon_edit(cx);
+        }
+        // Replace leftover pictures; file chips stay so a running upload is not dropped.
+        // Pending reads stay too: `add_pending` uses the same Reading state for files.
+        self.tray.discard_images_except(&[]);
         let draft = Draft::from_markdown(text);
         self.mention_inputs.clear();
         let content =
@@ -1441,9 +1541,11 @@ impl Composer {
         self.update_emoji(cx);
         self.update_mention(cx);
         self.update_link_preview(cx);
+        let mut all_pictures = true;
         for (name, bytes) in pictures {
             let ids = self.add_pending(std::slice::from_ref(&name), cx);
             let Some(&id) = ids.first() else {
+                all_pictures = false;
                 continue;
             };
             let loaded = LoadedFile {
@@ -1453,6 +1555,7 @@ impl Composer {
             self.finish_reading(id, Ok(loaded), window, cx);
         }
         cx.notify();
+        all_pictures
     }
 
     /// Markdown in `text` arrives formatted.
@@ -1492,6 +1595,27 @@ impl Composer {
         input.update(cx, |state, cx| {
             state.marked_text_range(window, cx).is_some()
         })
+    }
+
+    /// Marked IME text (Vietnamese Telex, Japanese, ...) changes the input without
+    /// `InputEvent::Change`, which only comes once the word is committed. The input also
+    /// notifies on every caret blink, so only new text counts.
+    fn follow_composition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let marked = self.input.update(cx, |state, cx| {
+            state
+                .marked_text_range(window, cx)
+                .is_some()
+                .then(|| state.value())
+        });
+        let changed = match (&self.composed_text, &marked) {
+            (None, None) => return,
+            (Some(before), None) => *before != self.input.read(cx).value(),
+            (before, Some(_)) => *before != marked,
+        };
+        self.composed_text = marked;
+        if changed {
+            self.update_mention(cx);
+        }
     }
 
     fn render_emoji_popup(

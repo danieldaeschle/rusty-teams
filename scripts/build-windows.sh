@@ -59,6 +59,7 @@ if [ -n "$binaryName" ] && [ -f "$crateDir/examples/$binaryName.rs" ]; then
 elif [ -n "$binaryName" ]; then
   binaryArguments=(--bin "$binaryName")
 fi
+export TEAMS_BUILD_COMMIT="$(git -C "$crateDir" rev-parse --short HEAD)"
 cargo xwin build --release --target "$targetName" "${binaryArguments[@]}" \
   --config "patch.crates-io.gpui-pre-windows.path=\"$patchedDir\""
 ls -la "$outputDir/"*.exe

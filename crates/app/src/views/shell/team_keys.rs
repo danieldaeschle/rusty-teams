@@ -94,13 +94,12 @@ impl AppShell {
     }
 
     fn select_unread(&mut self, step: Step, cx: &mut Context<Self>) {
-        let target = self.state.read(cx).adjacent_unread_chat_id(step);
-        if let Some(chat_id) = target {
+        let target = self.state.read(cx).adjacent_unread_chat_selection(step);
+        if let Some(selection) = target {
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.show_chats(cx));
-            self.state.update(cx, |state, cx| {
-                state.select(crate::app_state::Selection::Chat(chat_id), cx)
-            });
+            self.state
+                .update(cx, |state, cx| state.select(selection, cx));
         }
     }
 }

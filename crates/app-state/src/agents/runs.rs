@@ -208,15 +208,20 @@ pub fn format_elapsed(duration: Duration) -> String {
 
 fn api_retry_text(message: &str, retry_in: Option<Duration>) -> String {
     let Some(retry_in) = retry_in else {
-        return format!("API not responding - retrying ({message})");
+        return tr_with("agent_run.api_retry_message", &[("message", message)]);
     };
     let seconds = retry_in.as_secs();
-    let wait = if seconds >= 60 {
-        format!("{} min", seconds.div_ceil(60))
+    if seconds >= 60 {
+        tr_with(
+            "agent_run.api_retry_minutes",
+            &[("count", &seconds.div_ceil(60).to_string())],
+        )
     } else {
-        format!("{seconds} s")
-    };
-    format!("API not responding - retrying in {wait}")
+        tr_with(
+            "agent_run.api_retry_seconds",
+            &[("count", &seconds.to_string())],
+        )
+    }
 }
 
 fn first_line(text: &str) -> &str {
@@ -315,6 +320,7 @@ pub struct AgentRuns {
     progress_unsaved: bool,
     wakeups: Vec<PendingWakeup>,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
+    resuming_revisions: HashMap<u64, Vec<HeldRevision>>,
 }
 
 impl EventEmitter<AgentRunsEvent> for AgentRuns {}
@@ -379,6 +385,7 @@ impl AgentRuns {
             progress_unsaved: false,
             wakeups,
             held_revisions: HashMap::new(),
+            resuming_revisions: HashMap::new(),
         };
         mcp_bridge::set_app_sessions(agent_runs.app_sessions(), cx);
         agent_runs.ensure_ticking(cx);
@@ -444,13 +451,13 @@ impl AgentRuns {
             .iter()
             .find(|action| action.id == run.action_id)
             .cloned()
-            .ok_or("the action no longer exists")?;
+            .ok_or_else(|| tr("agent_run.action_gone"))?;
         let profile = self
             .settings
             .agents
             .iter()
             .find(|profile| profile.id == run.agent_id)
-            .ok_or("the agent no longer exists")?;
+            .ok_or_else(|| tr("agent_run.agent_gone"))?;
         let action = AgentAction {
             working_dir: run.working_dir.clone(),
             ..action
@@ -460,7 +467,7 @@ impl AgentRuns {
             &action,
             RESUME_PROMPT,
             &run.session_id,
-            mcp_bridge::endpoint(cx).as_ref(),
+            mcp_bridge::session_endpoint(&run.session_id, cx).as_ref(),
             mcp_config_directory().as_deref(),
         )
         .map_err(|error| describe_invocation(&error))?;
@@ -652,6 +659,9 @@ impl AgentRuns {
                 (session_id, prompt)
             }
         };
+        if options.session.is_none() {
+            action.working_dir = action.working_dir_for_session(&session_id);
+        }
         let inbox = options
             .session
             .as_ref()
@@ -688,7 +698,7 @@ impl AgentRuns {
         if mcp_bridge::endpoint(cx).is_none()
             && let Some(run) = self.run_mut(run_id)
         {
-            run.push_step("MCP server is off - no reply proposal possible".to_owned());
+            run.push_step(tr("agent_run.mcp_off"));
         }
         match inbox {
             Some(inbox) => self.deliver(run_id, inbox, profile.environment.clone(), prompt, cx),
@@ -878,7 +888,31 @@ impl AgentRuns {
         let Some(run) = self.get(run_id).cloned() else {
             return;
         };
-        let prompt = run.pending_prompt.clone().unwrap_or_default();
+        let prompt = if let Some(revisions) = self.resuming_revisions.get_mut(&run_id) {
+            revisions.retain(|revision| {
+                crate::agent_api::revision(&revision.conversation_id, cx).is_some_and(|waiting| {
+                    waiting.proposal_id == revision.proposal_id && !waiting.delivered
+                })
+            });
+            if revisions.is_empty() {
+                self.finish(
+                    run_id,
+                    Some(RunOutcome {
+                        status: RunStatus::Stopped,
+                        exit_code: None,
+                    }),
+                    cx,
+                );
+                return;
+            }
+            revisions
+                .iter()
+                .map(|revision| revision.prompt.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        } else {
+            run.pending_prompt.clone().unwrap_or_default()
+        };
         if let Some(profile) = self
             .settings
             .agents
@@ -888,15 +922,19 @@ impl AgentRuns {
             .filter(|profile| profile.is_chat())
         {
             self.mark_launching(run_id);
-            let endpoint = mcp_bridge::endpoint(cx);
+            let endpoint = mcp_bridge::session_endpoint(&run.session_id, cx);
             self.spawn_chat(run_id, profile, prompt, endpoint, cx);
+            self.forget_resumed_revision_outcomes(run_id, cx);
             self.persist(cx);
             return;
         }
         let planned = self.launch_plan(&run, &prompt, cx);
         self.mark_launching(run_id);
         match planned {
-            Ok((plan, format)) => self.spawn(run_id, plan, format, cx),
+            Ok((plan, format)) => {
+                self.spawn(run_id, plan, format, cx);
+                self.forget_resumed_revision_outcomes(run_id, cx);
+            }
             Err(message) => self.finish(
                 run_id,
                 Some(RunOutcome {
@@ -924,13 +962,13 @@ impl AgentRuns {
             .iter()
             .find(|action| action.id == run.action_id)
             .cloned()
-            .ok_or("the action no longer exists")?;
+            .ok_or_else(|| tr("agent_run.action_gone"))?;
         let profile = self
             .settings
             .agents
             .iter()
             .find(|profile| profile.id == run.agent_id)
-            .ok_or("the agent no longer exists")?;
+            .ok_or_else(|| tr("agent_run.agent_gone"))?;
         let action = AgentAction {
             working_dir: run.working_dir.clone(),
             ..action
@@ -941,7 +979,7 @@ impl AgentRuns {
             prompt,
             &run.session_id,
             run.sent_to.as_ref(),
-            mcp_bridge::endpoint(cx).as_ref(),
+            mcp_bridge::session_endpoint(&run.session_id, cx).as_ref(),
         )
         .map(|plan| (plan, profile.output))
         .map_err(|error| describe_invocation(&error))
@@ -957,6 +995,24 @@ impl AgentRuns {
         }
     }
 
+    /// The resumed prompt already carries the revision feedback. Drop the matching
+    /// unseen outcomes only after the process actually started, so a failed launch
+    /// can still deliver them on the next tool call.
+    fn forget_resumed_revision_outcomes(&self, run_id: u64, cx: &App) {
+        let Some(run) = self.get(run_id) else {
+            return;
+        };
+        let Some(revisions) = self.resuming_revisions.get(&run_id) else {
+            return;
+        };
+        let proposal_ids: Vec<&str> = revisions
+            .iter()
+            .map(|revision| revision.proposal_id.as_str())
+            .collect();
+        let writers = vec![format!("session:{}", run.session_id)];
+        crate::agent_api::forget_unseen_outcomes(&proposal_ids, &writers, cx);
+    }
+
     fn spawn_chat(
         &mut self,
         run_id: u64,
@@ -968,12 +1024,16 @@ impl AgentRuns {
         let (updates_sender, mut updates) = mpsc::unbounded_channel();
         let (stop_sender, stop_receiver) = oneshot::channel();
         self.stops.insert(run_id, stop_sender);
-        if let Some(run) = self.run_mut(run_id) {
+        let session_id = if let Some(run) = self.run_mut(run_id) {
             run.launch_session_id = Some(run.session_id.clone());
             run.launched = true;
-        }
+            run.session_id.clone()
+        } else {
+            agents::new_session_id()
+        };
         let outcome = runtime::spawn(super::chat_run::run_chat(
             profile,
+            session_id,
             prompt,
             endpoint,
             updates_sender,
@@ -1055,6 +1115,7 @@ impl AgentRuns {
             RunEvent::SessionId(session_id) if session_id != run.session_id => {
                 let previous = std::mem::replace(&mut run.session_id, session_id.clone());
                 self.move_lane(&previous, &session_id);
+                mcp_bridge::rename_session_tokens(&previous, &session_id, cx);
                 self.save_wakeups(cx);
                 self.persist(cx);
             }
@@ -1136,6 +1197,17 @@ impl AgentRuns {
         let stopped = run.state == RunState::Stopped;
         let failed_or_done = !stopped;
         let snapshot = run.clone();
+        if let Some(revisions) = self.resuming_revisions.remove(&run_id)
+            && snapshot.state == RunState::Done
+        {
+            for revision in revisions {
+                crate::agent_api::mark_revision_delivered(
+                    &revision.conversation_id,
+                    &revision.proposal_id,
+                    cx,
+                );
+            }
+        }
         self.prune_finished();
         self.persist(cx);
         if failed_or_done {
@@ -1143,6 +1215,17 @@ impl AgentRuns {
         }
         let session_id = snapshot.session_id.clone();
         let was_active = self.lanes.finished(&session_id, run_id);
+        if was_active
+            && self
+                .lanes
+                .get(&session_id)
+                .is_some_and(|lane| lane.active.is_empty())
+        {
+            mcp_bridge::revoke_session_token(&session_id, cx);
+            if let Some(launch_session_id) = &snapshot.launch_session_id {
+                mcp_bridge::revoke_session_token(launch_session_id, cx);
+            }
+        }
         if self.open_after_stop.remove(&run_id) {
             if self.lanes.has_kills_pending(&session_id) {
                 self.open_deferred.insert(run_id);
@@ -1337,9 +1420,11 @@ pub(super) mod tests {
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
 
     use super::super::fixtures::finished_run;
+    #[cfg(unix)]
+    use super::SessionTarget;
     use super::{
-        AgentRun, AgentRuns, RunState, SessionTarget, StartOptions, Utc, api_retry_text,
-        format_elapsed, needs_dialog, run_store,
+        AgentRun, AgentRuns, RunState, StartOptions, Utc, api_retry_text, format_elapsed,
+        needs_dialog, run_store,
     };
     use crate::app_state::{AppState, Mode};
 
@@ -2394,6 +2479,24 @@ pub(super) mod tests {
         assert_eq!(
             api_retry_text("x", Some(Duration::from_secs(120))),
             "API not responding - retrying in 2 min"
+        );
+    }
+
+    #[test]
+    fn api_retry_text_is_localized_in_french() {
+        let _guard = app_base::ui_locale::locale_test_lock();
+        app_base::ui_locale::apply_locale("fr");
+        assert_eq!(
+            api_retry_text("timeout", None),
+            "L'API ne répond pas : nouvelle tentative (timeout)"
+        );
+        assert_eq!(
+            api_retry_text("timeout", Some(Duration::from_secs(45))),
+            "L'API ne répond pas : nouvelle tentative dans 45 s"
+        );
+        assert_eq!(
+            api_retry_text("timeout", Some(Duration::from_secs(61))),
+            "L'API ne répond pas : nouvelle tentative dans 2 min"
         );
     }
 
