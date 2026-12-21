@@ -101,6 +101,24 @@ const BAD_BASE64: &str = "request body is no valid base64";
 /// Start of the reason when there was no connection at all, so nothing was sent.
 const NOT_CONNECTED: &str = "not connected";
 
+/// A failed exchange. `answered`: a server already took an earlier hop (a write that got a
+/// redirect), so a failed connect after it does not mean nothing was sent
+#[derive(Debug)]
+struct Failed {
+    error: reqwest::Error,
+    answered: bool,
+}
+
+impl From<reqwest::Error> for Failed {
+    // a error after the first answer, reading a body
+    fn from(error: reqwest::Error) -> Self {
+        Failed {
+            error,
+            answered: true,
+        }
+    }
+}
+
 /// True when the page may send this request again: the direct one never reached the server,
 /// or it is a GET that is safe to repeat. A write that timed out or lost its connection may
 /// have arrived, sending it again could post a message twice.
@@ -430,14 +448,14 @@ impl NativeHttp {
         };
         match exchanged {
             Ok(response) => response,
-            Err(error) => {
+            Err(Failed { error, answered }) => {
                 // only no connection says the direct route is down, a slow host or a
                 // big upload that times out does not
-                if error.is_connect() {
+                if error.is_connect() && !answered {
                     self.mark_down();
                 }
                 // the source chain says what failed (reset, timeout, tls), the top line only "error sending request"
-                let connected = !error.is_connect();
+                let connected = answered || !error.is_connect();
                 let error = error.without_url();
                 let mut reason = if connected {
                     error.to_string()
@@ -468,7 +486,7 @@ impl NativeHttp {
         &self,
         request: &Request,
         credential: Option<&(App, String)>,
-    ) -> reqwest::Result<ApiResponse> {
+    ) -> Result<ApiResponse, Failed> {
         let mut url = request.url.clone();
         let mut verb = request.method;
         let mut body = request.body.clone();
@@ -491,7 +509,11 @@ impl NativeHttp {
                         strip_body_headers,
                     },
                 )
-                .await?;
+                .await
+                .map_err(|error| Failed {
+                    error,
+                    answered: redirects > 0,
+                })?;
             let status = response.status().as_u16();
             if is_redirect(status)
                 && redirects < MAX_REDIRECTS
@@ -955,6 +977,35 @@ mod tests {
             "{second_request}"
         );
         assert!(second_request.contains(r#"{"content":"<p>hi</p>"}"#));
+    }
+
+    #[tokio::test]
+    async fn a_write_that_got_a_redirect_is_not_sent_again_when_the_next_hop_fails() {
+        use tokio::io::AsyncWriteExt;
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let nowhere = closed.local_addr().unwrap();
+        drop(closed);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/api/chatsvc/emea/v1/messages",
+            listener.local_addr().unwrap()
+        );
+        tokio::spawn(async move {
+            let (mut first, _) = listener.accept().await.unwrap();
+            let _ = read_request(&mut first).await;
+            let answer = format!(
+                "HTTP/1.1 303 See Other\r\nLocation: http://{nowhere}/result\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            first.write_all(answer.as_bytes()).await.unwrap();
+        });
+        let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
+        let request = Request::with_body(Method::Post, &url, json!({"content": "hi"}));
+        let answer = http
+            .execute(&request, Some(&(App::Teams, "token".to_owned())))
+            .await;
+        assert_eq!(answer.status, 0);
+        assert!(!page_may_retry(&request, &answer), "{:?}", answer.body);
+        assert!(!http.is_down(), "the first host did answer");
     }
 
     #[tokio::test]
