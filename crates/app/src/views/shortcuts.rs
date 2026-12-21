@@ -29,6 +29,13 @@ const ALTERNATE_KEYS: &[(&str, &str)] = &[
     ("Zoom out", "ctrl-shift--"),
 ];
 
+/// Linux folds Shift into the symbol (Alt+Shift+= arrives as Alt++), so these are bound there only.
+const LINUX_SHIFTED_KEYS: &[(&str, &str)] = &[
+    ("Zoom in on shared content", "alt-+"),
+    ("Zoom out on shared content", "alt-_"),
+    ("Reset zoom on shared content", "alt-)"),
+];
+
 actions!(
     teams,
     [
@@ -265,9 +272,13 @@ impl Shortcut {
             Scope::Composer => &[Some(COMPOSER_CONTEXT)],
         };
         let mut keys = vec![self.keys];
+        let linux_keys = LINUX_SHIFTED_KEYS
+            .iter()
+            .filter(|_| cfg!(target_os = "linux"));
         keys.extend(
             ALTERNATE_KEYS
                 .iter()
+                .chain(linux_keys)
                 .filter(|(label, _)| *label == self.label)
                 .map(|(_, alternate)| *alternate),
         );
@@ -531,6 +542,32 @@ mod tests {
                     .unwrap()
             ))
         );
+    }
+
+    /// Linux sends Alt+Shift+= as Alt++, with Shift folded into the symbol (US layout).
+    #[cfg(target_os = "linux")]
+    #[gpui_kit::test]
+    fn share_zoom_keys_resolve_as_linux_sends_them(cx: &mut TestAppContext) {
+        registered(cx);
+        let action_of = |label: &str| {
+            action_name(
+                SHORTCUTS
+                    .iter()
+                    .find(|shortcut| shortcut.label == label)
+                    .unwrap(),
+            )
+        };
+        for (keys, label) in [
+            ("alt-+", "Zoom in on shared content"),
+            ("alt-_", "Zoom out on shared content"),
+            ("alt-)", "Reset zoom on shared content"),
+        ] {
+            assert_eq!(
+                bound_action(cx, keys, &["AppShell"]),
+                Some(action_of(label)),
+                "{keys}"
+            );
+        }
     }
 
     /// On a Mac both `keys` and `mac_keys` are bound, so neither may clash.
