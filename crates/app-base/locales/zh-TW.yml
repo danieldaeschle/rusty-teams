@@ -1537,6 +1537,7 @@ regional:
     "no": 挪威
     pl: 波蘭
     se: 瑞典
+    tw: 台灣
     us: 美國
 text_viewer:
   too_large: "此檔案太大無法預覽（超過 %{size}）。"

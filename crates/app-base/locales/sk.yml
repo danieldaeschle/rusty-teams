@@ -1537,6 +1537,7 @@ regional:
     "no": Nórsko
     pl: Poľsko
     se: Švédsko
+    tw: Taiwan
     us: Spojené štáty
 text_viewer:
   too_large: "Tento súbor je príliš veľký na zobrazenie náhľadu (viac ako %{size})."
