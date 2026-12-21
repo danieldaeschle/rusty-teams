@@ -22,5 +22,6 @@ pub use dialog::{SettingsDialog, SettingsDialogEvent};
 #[cfg(test)]
 pub use nav::{item_selector, label, label_selector};
 #[cfg(test)]
+pub(crate) use rows::scroll_long_list;
 pub(crate) use rows::select_selector;
 pub(crate) use rows::switch;

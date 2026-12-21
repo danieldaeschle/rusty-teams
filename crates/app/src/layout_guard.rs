@@ -6344,6 +6344,141 @@ pub(crate) mod frames {
         );
     }
 
+    /// More devices than fit, as on a laptop whose camera driver lists every
+    /// capture node of its image processor.
+    const MANY_DEVICES: u16 = 30;
+
+    fn many_audio_devices(kind: &str) -> Vec<calling::AudioDevice> {
+        (0..MANY_DEVICES)
+            .map(|index| calling::AudioDevice {
+                index,
+                guid: format!("guard-{kind}-{index}"),
+                name: format!("Guard {kind} {index}"),
+            })
+            .collect()
+    }
+
+    /// Asserts that the open device menu ends inside the call window and that
+    /// scrolling it brings `last_row`, the bottom row of the device list, into
+    /// view.
+    fn assert_device_menu_scrolls_to(call_window: &mut VisualTestContext, last_row: &str) {
+        collect(call_window, Some(MENU));
+        let menu = call_window
+            .debug_bounds(MENU)
+            .expect("device menu rendered");
+        let viewport = call_window.update(|window, _| window.viewport_size());
+        assert!(
+            menu.bottom() <= viewport.height,
+            "device menu {menu:?} runs past the {viewport:?} call window"
+        );
+        call_window.simulate_event(ScrollWheelEvent {
+            position: menu.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), -viewport.height * 4.)),
+            ..Default::default()
+        });
+        collect(call_window, None);
+        let row = menu_item(call_window, last_row)
+            .unwrap_or_else(|| panic!("{last_row} missing from the device menu"))
+            .bounds();
+        assert!(
+            menu.top() <= row.top() && row.bottom() <= menu.bottom(),
+            "{last_row} at {row:?} stays outside the device menu {menu:?} after scrolling"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn camera_menu_with_many_cameras_scrolls_inside_the_call_window(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                if let Some(call) = state.call.as_mut() {
+                    call.model.apply(CallUpdate::Cameras(
+                        (0..MANY_DEVICES)
+                            .map(|index| calling::CameraDevice {
+                                key: index.to_string(),
+                                name: format!("Guard Camera {index}"),
+                            })
+                            .collect(),
+                    ));
+                }
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        click_control(&mut call_window, "call-camera-menu");
+        assert_device_menu_scrolls_to(&mut call_window, "Guard Camera 29");
+    }
+
+    /// With one camera the whole camera menu, down to its last row, shows
+    /// without scrolling in the default call window: the header menu height
+    /// cap does not cut off an ordinary menu.
+    #[gpui_kit::test]
+    fn camera_menu_with_one_camera_shows_every_row(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                if let Some(call) = state.call.as_mut() {
+                    call.model
+                        .apply(CallUpdate::Cameras(vec![calling::CameraDevice {
+                            key: "0".into(),
+                            name: "Guard Camera".into(),
+                        }]));
+                }
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        click_control(&mut call_window, "call-camera-menu");
+        collect(&mut call_window, Some(MENU));
+        let menu = call_window
+            .debug_bounds(MENU)
+            .expect("camera menu rendered");
+        let lowest = call_window
+            .update(|window, cx| {
+                window.render_frame(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .filter(|item| {
+                        matches!(item.role(), Some(Role::MenuItem | Role::MenuItemCheckBox))
+                    })
+                    .map(|item| item.bounds())
+                    .max_by(|a, b| a.bottom().partial_cmp(&b.bottom()).expect("finite"))
+            })
+            .expect("camera menu has rows");
+        assert!(
+            lowest.bottom() <= menu.bottom(),
+            "the last camera menu row {lowest:?} is cut off by the menu {menu:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn mic_menu_with_many_devices_scrolls_inside_the_call_window(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                if let Some(call) = state.call.as_mut() {
+                    call.model.apply(CallUpdate::Devices(calling::DeviceLists {
+                        inputs: many_audio_devices("Microphone"),
+                        outputs: many_audio_devices("Speaker"),
+                    }));
+                }
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        let mic = call_window
+            .debug_bounds(MIC_CONTROLS)
+            .expect("mic controls rendered");
+        call_window.simulate_click(
+            point(mic.right() - px(8.), mic.center().y),
+            Default::default(),
+        );
+        assert_device_menu_scrolls_to(&mut call_window, "Guard Speaker 29");
+    }
+
     /// A blocked noise switch gets no highlight under the pointer and reads
     /// off; once Music mode goes off in the open menu, the same row lights
     /// up again and reads on.

@@ -246,6 +246,16 @@ pub fn select(
     select_with_width(id, label, SELECT_WIDTH, disabled, choices)
 }
 
+/// A select list with more than `SCROLL_MENU_AFTER` rows stops at `MENU_MAX_HEIGHT` and
+/// scrolls; a shorter one shows every row.
+pub(crate) fn scroll_long_list(menu: PopupMenu, rows: usize) -> PopupMenu {
+    if rows > SCROLL_MENU_AFTER {
+        menu.max_h(px(MENU_MAX_HEIGHT)).scrollable(true)
+    } else {
+        menu
+    }
+}
+
 pub fn select_with_width(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -253,13 +263,9 @@ pub fn select_with_width(
     disabled: bool,
     choices: Vec<Choice>,
 ) -> impl IntoElement {
-    let scrollable = choices.len() > SCROLL_MENU_AFTER;
+    let rows = choices.len();
     menu_select(id, label, width, disabled, move |menu| {
-        let menu = if scrollable {
-            menu.max_h(px(MENU_MAX_HEIGHT)).scrollable(true)
-        } else {
-            menu
-        };
+        let menu = scroll_long_list(menu, rows);
         choices.iter().fold(menu, |menu, choice| {
             let choose = choice.choose.clone();
             menu.item(
