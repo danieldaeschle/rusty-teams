@@ -102,7 +102,7 @@ impl Render for ColdStartEmailPrompt {
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .max_w(px(FORM_WIDTH))
                     .child(tr("auth.email_prompt.hint")),

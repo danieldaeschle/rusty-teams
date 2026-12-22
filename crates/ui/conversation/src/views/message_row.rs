@@ -1,8 +1,9 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -93,8 +94,8 @@ const IMPORTANCE_LABEL_SIZE: f32 = 12.;
 const IMPORTANCE_LINE_HEIGHT: f32 = 16.;
 const COMPACT_IMPORTANCE_LINE_HEIGHT: f32 = 14.;
 pub(super) const BUBBLE_PADDING_X: f32 = 12.;
-/// Advance of the no-break space that reserves the time's room: 489/2000 em in Google Sans Flex Regular at `BODY_SIZE`.
-const TIME_ROOM_WIDTH: f32 = 3.3;
+/// Width of a no-break space at `BODY_SIZE` when the interface font has none: 489/2000 em, as in Google Sans Flex.
+const FALLBACK_SPACE_WIDTH: f32 = 3.3;
 const PULSE_PERIOD: Duration = Duration::from_millis(1600);
 const RECEIPT_FADE_PERIOD: Duration = Duration::from_millis(600);
 pub const JUMP_HIGHLIGHT_PERIOD: Duration = Duration::from_millis(2400);
@@ -284,7 +285,7 @@ fn separator_pill(label: &str, fill: Hsla, text_color: Hsla) -> Div {
                 .items_center()
                 .rounded(px(12.))
                 .bg(fill)
-                .text_size(px(11.))
+                .text_size(theme::text_caption())
                 .text_color(text_color)
                 .child(label.to_owned()),
         )
@@ -307,7 +308,7 @@ pub(super) fn deleted_tombstone(index: usize, undo_delete: SharedRowAction) -> D
         h_flex()
             .gap(px(8.))
             .items_baseline()
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .child(div().italic().text_color(theme::text_muted()).child(
                 if undo_delete.is_some() {
                     tr("conversation.deleted_tombstone")
@@ -486,7 +487,7 @@ fn bubble(
         && !trailing_content
         && jumbo.is_none()
         && row.blocks.last().is_some_and(Block::has_trailing_inline))
-    .then(|| meta_room(row, own, saved));
+    .then(|| meta_room(row, own, saved, cx));
     let meta_inline = has_text(row) && trailing_room.is_some();
     // The trailing room sits at the logical end of the text, which is the visual left of a right-to-left
     // line, so the time goes to the bottom left there instead of over the first letters.
@@ -790,18 +791,61 @@ pub fn render_skeleton_row(skeleton: &Skeleton, index: usize, compact: bool) -> 
         .into_any_element()
 }
 
-fn meta_room(row: &MessageRow, own: bool, saved: bool) -> usize {
-    let mut width = 12. + row.time.chars().count() as f32 * 6.;
+thread_local! {
+    /// Measured text widths by font family, size, slant and text. Rows measure on every render.
+    static TEXT_WIDTHS: RefCell<HashMap<(SharedString, u32, bool, String), f32>> =
+        RefCell::default();
+}
+const TEXT_WIDTHS_LIMIT: usize = 1024;
+
+/// Width of `text` in the interface font, summed from glyph advances. `None` when the font
+/// has no glyphs for it.
+fn text_width(text: &str, size: f32, italic: bool, cx: &App) -> Option<f32> {
+    let family = cx.theme().font_family.clone();
+    let key = (family.clone(), size.to_bits(), italic, text.to_owned());
+    if let Some(width) = TEXT_WIDTHS.with_borrow(|widths| widths.get(&key).copied()) {
+        return Some(width);
+    }
+    let text_system = cx.text_system();
+    let mut style = font(family);
+    if italic {
+        style = style.italic();
+    }
+    let font_id = text_system.resolve_font(&style);
+    let width: f32 = text
+        .chars()
+        .filter_map(|ch| text_system.advance(font_id, px(size), ch).ok())
+        .map(|advance| f32::from(advance.width))
+        .sum();
+    if width <= 0. {
+        return None;
+    }
+    TEXT_WIDTHS.with_borrow_mut(|widths| {
+        if widths.len() >= TEXT_WIDTHS_LIMIT {
+            widths.clear();
+        }
+        widths.insert(key, width);
+    });
+    Some(width)
+}
+
+/// How many no-break spaces reserve the room of the bubble meta (time, marks) after the text.
+fn meta_room(row: &MessageRow, own: bool, saved: bool, cx: &App) -> usize {
+    let meta_width = |text: &str| {
+        text_width(text, META_SIZE, true, cx).unwrap_or(text.chars().count() as f32 * 6.)
+    };
+    let mut width = 12. + meta_width(&row.time);
     if saved {
         width += SAVED_MARK_SIZE + 4.;
     }
     if row.edited {
-        width += 56.;
+        width += meta_width(&tr("message_row.edited")) + 4.;
     }
     if own {
         width += META_CHECK_SIZE + 4.;
     }
-    (width / TIME_ROOM_WIDTH).ceil() as usize
+    let space = text_width("\u{a0}", BODY_SIZE, false, cx).unwrap_or(FALLBACK_SPACE_WIDTH);
+    (width / space).ceil() as usize
 }
 
 pub(super) fn has_text(row: &MessageRow) -> bool {
@@ -837,7 +881,7 @@ pub(super) fn delivery_note(
     let note = |text: String| {
         h_flex()
             .gap(px(4.))
-            .text_size(px(11.))
+            .text_size(theme::text_caption())
             .text_color(theme::red_soft())
             .child(text)
     };
@@ -919,7 +963,7 @@ fn left_row(
                     div().id(ElementId::Name(format!("author-{index}").into())),
                     profile_user,
                 )
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text_soft())
                 .child(author.clone()),

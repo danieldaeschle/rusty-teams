@@ -115,6 +115,7 @@ settings:
     open_logs: Logs folder
     open_logs_detail: diagnostics.log and call dumps
   caption:
+    text: TEXT
     system: SYSTEM
     browser: BROWSER
     compose_box: COMPOSE BOX
@@ -302,6 +303,23 @@ settings:
   appearance:
     color_scheme: Color scheme
     color_scheme_detail: The colors to use for Rusty Teams
+    search: Search
+    ui_font: Interface font
+    ui_font_detail: Any font installed on this device
+    code_font: Code font
+    code_font_detail: Used for code blocks and inline code
+    default_font: Default
+    no_matching_fonts: No matching fonts
+    accent: Rusty Teams accent
+    accent_preset:
+      rust: Rust
+      amber: Amber
+      emerald: Emerald
+      cyan: Cyan
+      blue: Blue
+      violet: Violet
+      pink: Pink
+      red: Red
     color_scheme_detail_custom: "The colors to use for Rusty Teams. Add your own as .toml files in %{path}"
     theme: Theme
     theme_detail: The theme to use for Teams

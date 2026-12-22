@@ -115,6 +115,7 @@ settings:
     open_logs: 記錄資料夾
     open_logs_detail: diagnostics.log 與通話傾印檔
   caption:
+    text: "文字"
     system: 系統
     browser: 瀏覽器
     compose_box: 撰寫方塊
@@ -302,6 +303,23 @@ settings:
   appearance:
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
+    search: "搜尋"
+    ui_font: "介面字型"
+    ui_font_detail: "此裝置上安裝的任何字型"
+    code_font: "程式碼字型"
+    code_font_detail: "用於程式碼區塊和行內程式碼"
+    default_font: "預設"
+    no_matching_fonts: "沒有相符的字型"
+    accent: "Rusty Teams 強調色"
+    accent_preset:
+      rust: "鐵鏽"
+      amber: "琥珀"
+      emerald: "翡翠"
+      cyan: "青色"
+      blue: "藍色"
+      violet: "紫色"
+      pink: "粉紅色"
+      red: "紅色"
     color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"
     theme: 佈景主題
     theme_detail: Teams 使用的外觀主題

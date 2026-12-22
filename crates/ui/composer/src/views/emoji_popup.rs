@@ -121,7 +121,7 @@ pub fn custom_image(key: &str, directory: &Directory, size: f32) -> AnyElement {
             .into_any_element(),
         None => div()
             .truncate()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .child(format!(":{}:", emoji.name))
             .into_any_element(),
     }
@@ -141,7 +141,7 @@ fn row(
             &found.highlight,
             found.recent,
             div()
-                .text_size(px(20.))
+                .text_size(theme::text_title())
                 .line_height(px(ROW_HEIGHT))
                 .font_family(theme::EMOJI_FONT_FAMILY)
                 .child(emoticons::emoji_presentation(&emoticons::with_tone(
@@ -239,7 +239,7 @@ fn hint() -> Div {
         .px(px(8.))
         .gap(px(6.))
         .items_center()
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .text_color(theme::text_muted())
         .child(key("↑↓"))
         .child(tr("emoji_popup.select"))

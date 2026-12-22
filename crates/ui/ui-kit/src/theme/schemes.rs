@@ -2,6 +2,8 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{PoisonError, RwLock};
 
+use super::accent::AccentPreset;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Shade {
     #[default]
@@ -209,7 +211,7 @@ pub const RUSTY_TEAMS: ColorScheme = ColorScheme {
         text_strong: 0xe4e4e7,
         text_soft: 0xd4d4d8,
         text_muted: 0xa1a1a6,
-        text_faint: 0x8e8e93,
+        text_faint: 0x939398,
         accent: 0xce6a3b,
         accent_text: 0xe08a5c,
         accent_soft: 0xf5c4a5,
@@ -252,7 +254,7 @@ pub const RUSTY_TEAMS: ColorScheme = ColorScheme {
         text_strong: 0x27272a,
         text_soft: 0x3f3f46,
         text_muted: 0x5f5f66,
-        text_faint: 0x6e6e76,
+        text_faint: 0x686870,
         accent: 0xb4501f,
         accent_text: 0xa84a1d,
         accent_soft: 0x8f3d17,
@@ -445,17 +447,25 @@ pub fn default_scheme() -> &'static ColorScheme {
     SCHEMES[0]
 }
 
-/// Every scheme the user can pick: the built-in ones, then the custom ones.
+/// The schemes shown in the picker: the built-in ones, then the custom ones. The accent presets
+/// of Rusty Teams are picked from its swatches, see [`AccentPreset`].
 pub fn schemes() -> Vec<&'static ColorScheme> {
     let extra = EXTRA_SCHEMES.read().unwrap_or_else(PoisonError::into_inner);
     SCHEMES.into_iter().chain(extra.iter().copied()).collect()
+}
+
+fn builtin_by_id(id: &str) -> Option<&'static ColorScheme> {
+    SCHEMES
+        .into_iter()
+        .chain(AccentPreset::ALL.map(AccentPreset::scheme))
+        .find(|scheme| scheme.id == id)
 }
 
 /// Replaces the custom schemes. A built-in id is never shadowed.
 pub fn set_extra_schemes(extra: Vec<&'static ColorScheme>) {
     let extra: Vec<_> = extra
         .into_iter()
-        .filter(|scheme| SCHEMES.iter().all(|builtin| builtin.id != scheme.id))
+        .filter(|scheme| builtin_by_id(scheme.id).is_none())
         .collect();
     *EXTRA_SCHEMES
         .write()
@@ -463,7 +473,14 @@ pub fn set_extra_schemes(extra: Vec<&'static ColorScheme>) {
 }
 
 pub fn scheme_by_id(id: &str) -> Option<&'static ColorScheme> {
-    schemes().into_iter().find(|scheme| scheme.id == id)
+    builtin_by_id(id).or_else(|| {
+        EXTRA_SCHEMES
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .copied()
+            .find(|scheme| scheme.id == id)
+    })
 }
 
 pub fn active_scheme() -> &'static ColorScheme {
@@ -625,7 +642,11 @@ mod tests {
     #[test]
     fn text_stays_readable_on_every_surface_of_every_palette() {
         for (scheme, palette) in palettes() {
-            let grounds = [
+            // The Teams scheme keeps the colors Teams uses (GUARDRAILS), so it is held to the
+            // bar it had before; the others meet WCAG AA.
+            let aa = scheme.id != TEAMS.id || palette.shade == Shade::HighContrast;
+            let minimum = |teams: f64| if aa { 4.5 } else { teams };
+            let chrome = [
                 palette.background,
                 palette.surface,
                 palette.reply_surface,
@@ -633,17 +654,17 @@ mod tests {
                 palette.surface_raised,
                 palette.popup,
                 palette.bubble_other,
-                palette.bubble_own,
             ];
             let checks = [
-                ("foreground", palette.foreground, 4.5),
-                ("text_soft", palette.text_soft, 4.5),
-                ("text_muted", palette.text_muted, 3.),
-                ("text_faint", palette.text_faint, 2.5),
-                ("accent_text", palette.accent_text, 3.),
+                ("foreground", palette.foreground, minimum(4.5), true),
+                ("text_soft", palette.text_soft, minimum(4.5), true),
+                ("text_muted", palette.text_muted, minimum(3.), true),
+                ("accent_text", palette.accent_text, minimum(3.), true),
+                ("text_faint", palette.text_faint, minimum(2.5), false),
             ];
-            for (name, text, minimum) in checks {
-                for ground in grounds {
+            for (name, text, minimum, on_own_bubble) in checks {
+                let own = on_own_bubble.then_some(palette.bubble_own);
+                for ground in chrome.into_iter().chain(own) {
                     let ratio = contrast(text, ground);
                     assert!(
                         ratio >= minimum,
@@ -653,6 +674,13 @@ mod tests {
                     );
                 }
             }
+            let faint_on_own = contrast(palette.text_faint, palette.bubble_own);
+            assert!(
+                faint_on_own >= 2.5,
+                "{} {:?}: text_faint on the own bubble is {faint_on_own:.2}",
+                scheme.id,
+                palette.shade
+            );
             for ground in palette.avatar_palette {
                 let ratio = contrast(crate::theme::WHITE, ground);
                 assert!(
@@ -669,7 +697,7 @@ mod tests {
                 palette.shade
             );
             assert!(
-                contrast(palette.own_meta, palette.bubble_own) >= 3.,
+                contrast(palette.own_meta, palette.bubble_own) >= minimum(3.),
                 "{} {:?}: own_meta",
                 scheme.id,
                 palette.shade

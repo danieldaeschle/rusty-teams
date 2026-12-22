@@ -115,6 +115,7 @@ settings:
     open_logs: Günlükler klasörü
     open_logs_detail: diagnostics.log ve arama dökümleri
   caption:
+    text: "METİN"
     system: SİSTEM
     browser: TARAYICI
     compose_box: YAZMA KUTUSU
@@ -302,6 +303,23 @@ settings:
   appearance:
     color_scheme: Renk şeması
     color_scheme_detail: Rusty Teams için kullanılacak renkler
+    search: "Ara"
+    ui_font: "Arayüz yazı tipi"
+    ui_font_detail: "Bu cihazda yüklü herhangi bir yazı tipi"
+    code_font: "Kod yazı tipi"
+    code_font_detail: "Kod blokları ve satır içi kod için"
+    default_font: "Varsayılan"
+    no_matching_fonts: "Eşleşen yazı tipi yok"
+    accent: "Rusty Teams vurgu rengi"
+    accent_preset:
+      rust: "Pas"
+      amber: "Kehribar"
+      emerald: "Zümrüt"
+      cyan: "Camgöbeği"
+      blue: "Mavi"
+      violet: "Mor"
+      pink: "Pembe"
+      red: "Kırmızı"
     color_scheme_detail_custom: "Rusty Teams için kullanılacak renkler. Kendi şemalarınızı %{path} içine .toml dosyaları olarak ekleyin"
     theme: Tema
     theme_detail: Teams için kullanılacak tema

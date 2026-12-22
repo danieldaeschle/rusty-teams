@@ -115,6 +115,7 @@ settings:
     open_logs: Folder logów
     open_logs_detail: diagnostics.log i zrzuty połączeń
   caption:
+    text: "TEKST"
     system: SYSTEM
     browser: PRZEGLĄDARKA
     compose_box: POLE TWORZENIA WIADOMOŚCI
@@ -302,6 +303,23 @@ settings:
   appearance:
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
+    search: "Szukaj"
+    ui_font: "Czcionka interfejsu"
+    ui_font_detail: "Dowolna czcionka zainstalowana na tym urządzeniu"
+    code_font: "Czcionka kodu"
+    code_font_detail: "Do bloków kodu i kodu w tekście"
+    default_font: "Domyślna"
+    no_matching_fonts: "Brak pasujących czcionek"
+    accent: "Akcent Rusty Teams"
+    accent_preset:
+      rust: "Rdza"
+      amber: "Bursztyn"
+      emerald: "Szmaragd"
+      cyan: "Cyjan"
+      blue: "Niebieski"
+      violet: "Fiolet"
+      pink: "Róż"
+      red: "Czerwony"
     color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"
     theme: Motyw
     theme_detail: Motyw używany w Teams

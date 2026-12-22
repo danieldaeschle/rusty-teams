@@ -115,6 +115,7 @@ settings:
     open_logs: Dossier des journaux
     open_logs_detail: "diagnostics.log et vidages d'appel"
   caption:
+    text: "TEXTE"
     system: SYSTÈME
     browser: NAVIGATEUR
     compose_box: ZONE DE RÉDACTION
@@ -302,6 +303,23 @@ settings:
   appearance:
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
+    search: "Rechercher"
+    ui_font: "Police de l’interface"
+    ui_font_detail: "N’importe quelle police installée sur cet appareil"
+    code_font: "Police du code"
+    code_font_detail: "Pour les blocs de code et le code en ligne"
+    default_font: "Par défaut"
+    no_matching_fonts: "Aucune police correspondante"
+    accent: "Accent de Rusty Teams"
+    accent_preset:
+      rust: "Rouille"
+      amber: "Ambre"
+      emerald: "Émeraude"
+      cyan: "Cyan"
+      blue: "Bleu"
+      violet: "Violet"
+      pink: "Rose"
+      red: "Rouge"
     color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"
     theme: Thème
     theme_detail: Le thème de Teams

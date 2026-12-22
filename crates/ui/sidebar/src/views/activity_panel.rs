@@ -181,7 +181,7 @@ impl ActivityPanel {
             .items_center()
             .rounded_full()
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .when(selected, |pill| {
                 pill.bg(theme::accent()).text_color(theme::on_accent())
             })
@@ -260,7 +260,7 @@ impl ActivityPanel {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(16.))
+                            .text_size(theme::text_heading())
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme::text())
                             .child(tr("rail.activity")),
@@ -274,7 +274,7 @@ impl ActivityPanel {
                             .items_center()
                             .rounded(px(8.))
                             .cursor_pointer()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(theme::accent_text())
                             .hover(|button| button.bg(theme::surface_raised()))
                             .child(tr("sidebar.mark_all_read"))
@@ -492,7 +492,7 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
                             headline.line_clamp(2).text_ellipsis()
                         })
                         .when(!headline_wraps, |headline| headline.truncate())
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .line_height(px(HEADLINE_LINE_HEIGHT))
                         .font_weight(if unread {
                             FontWeight::SEMIBOLD
@@ -506,7 +506,7 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
                         })
                         .child(headline),
                 )
-                .child(detail.text_size(px(12.)).text_color(if unread {
+                .child(detail.text_size(theme::text_small()).text_color(if unread {
                     theme::text_soft()
                 } else {
                     theme::text_muted()
@@ -514,7 +514,7 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
                 .children(lines.into_iter().map(|line| {
                     div()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(line)
                 })),
@@ -525,7 +525,7 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
                 .items_end()
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .text_color(theme::text_muted())
                         .child(time),
                 )
@@ -890,7 +890,7 @@ fn group_header(label: impl Into<SharedString>) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
         .child(label.into())
@@ -949,23 +949,26 @@ fn recap_tile() -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(symbol("recap", RECAP_GLYPH_SIZE, theme::white()))
+        .child(symbol("recap", RECAP_GLYPH_SIZE, theme::on_accent()))
 }
 
 const HEADLINE_WRAP_CACHE_LIMIT: usize = 4096;
 
+/// Hash of the text, hash of the font family, width.
+type HeadlineKey = (u64, u64, u32);
+
 #[derive(Default)]
 struct HeadlineWrapCache {
-    entries: HashMap<(u64, u32), bool>,
-    order: VecDeque<(u64, u32)>,
+    entries: HashMap<HeadlineKey, bool>,
+    order: VecDeque<HeadlineKey>,
 }
 
 impl HeadlineWrapCache {
-    fn get(&self, key: &(u64, u32)) -> Option<bool> {
+    fn get(&self, key: &HeadlineKey) -> Option<bool> {
         self.entries.get(key).copied()
     }
 
-    fn insert(&mut self, key: (u64, u32), wraps: bool, limit: usize) {
+    fn insert(&mut self, key: HeadlineKey, wraps: bool, limit: usize) {
         if let Some(existing) = self.entries.get_mut(&key) {
             *existing = wraps;
             return;
@@ -985,13 +988,13 @@ fn headline_wraps(headline: &str, text_width: f32, window: &mut Window) -> bool 
     if text_width <= 0. {
         return false;
     }
+    let mut run = window.text_style().to_run(headline.len());
+    run.font.weight = FontWeight::SEMIBOLD;
     let hash = text_hash(headline);
-    let key = (hash, text_width.to_bits());
+    let key = (hash, text_hash(&run.font.family), text_width.to_bits());
     if let Some(cached) = HEADLINE_WRAPS.with(|cache| cache.borrow().get(&key)) {
         return cached;
     }
-    let mut run = window.text_style().to_run(headline.len());
-    run.font.weight = FontWeight::SEMIBOLD;
     let width = window
         .text_system()
         .shape_line_by_hash(hash, headline.len(), px(13.), &[run], None, || {
@@ -1197,7 +1200,7 @@ impl Render for ActivityPanel {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .child(self.filter.empty_label())
                     .into_any_element(),
@@ -1561,19 +1564,19 @@ mod tests {
     #[test]
     fn headline_wrap_cache_evicts_oldest_without_clearing_active_entries() {
         let mut cache = super::HeadlineWrapCache::default();
-        cache.insert((1, 100), true, 3);
-        cache.insert((2, 100), false, 3);
-        cache.insert((3, 100), true, 3);
+        cache.insert((1, 0, 100), true, 3);
+        cache.insert((2, 0, 100), false, 3);
+        cache.insert((3, 0, 100), true, 3);
         // Inserting a 4th entry evicts only the oldest (1), keeping (2) and (3).
-        cache.insert((4, 100), false, 3);
-        assert_eq!(cache.get(&(1, 100)), None);
-        assert_eq!(cache.get(&(2, 100)), Some(false));
-        assert_eq!(cache.get(&(3, 100)), Some(true));
-        assert_eq!(cache.get(&(4, 100)), Some(false));
+        cache.insert((4, 0, 100), false, 3);
+        assert_eq!(cache.get(&(1, 0, 100)), None);
+        assert_eq!(cache.get(&(2, 0, 100)), Some(false));
+        assert_eq!(cache.get(&(3, 0, 100)), Some(true));
+        assert_eq!(cache.get(&(4, 0, 100)), Some(false));
         // Updating an existing key does not evict anything.
-        cache.insert((2, 100), true, 3);
-        assert_eq!(cache.get(&(2, 100)), Some(true));
-        assert_eq!(cache.get(&(3, 100)), Some(true));
-        assert_eq!(cache.get(&(4, 100)), Some(false));
+        cache.insert((2, 0, 100), true, 3);
+        assert_eq!(cache.get(&(2, 0, 100)), Some(true));
+        assert_eq!(cache.get(&(3, 0, 100)), Some(true));
+        assert_eq!(cache.get(&(4, 0, 100)), Some(false));
     }
 }

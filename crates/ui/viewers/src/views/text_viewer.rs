@@ -334,7 +334,7 @@ fn show(
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(14.))
+                    .text_size(theme::text_body())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name.clone()),
             )
@@ -586,7 +586,7 @@ impl TextViewer {
             .items_center()
             .justify_center()
             .gap(px(12.))
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .text_color(theme::text_muted())
             .child(text)
             .children(buttons.then(|| {

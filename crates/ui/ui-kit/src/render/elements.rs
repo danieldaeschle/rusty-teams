@@ -125,7 +125,7 @@ fn render_block(
             .border_color(theme::accent())
             .rounded_r(px(4.))
             .bg(theme::quote_fill())
-            .text_size(px(12.5))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
             .child(render_block_list(
                 children, &id, own, depth, 6., None, cx, image,
@@ -243,7 +243,7 @@ fn render_code(language: Option<&str>, code: &str, id: String, own: bool, cx: &A
         .bg(theme::code_surface())
         .text_color(theme::text_strong())
         .font_family(code_font(cx))
-        .text_size(px(12.5))
+        .text_size(theme::text_small())
         .line_height(relative(1.5))
         .child(code_header(
             {
@@ -271,8 +271,8 @@ pub fn highlight_styles(
         .collect()
 }
 
-/// Code row text size and line height, the same as the chat's code blocks.
-const CODE_ROW_TEXT: f32 = 12.5;
+/// Code row text size and line height, the same as the chat's code blocks (`theme::text_small`).
+const CODE_ROW_TEXT: f32 = 12.;
 const CODE_ROW_LINE: f32 = 1.5;
 /// The height of one unwrapped code row.
 pub const CODE_ROW_HEIGHT: f32 = CODE_ROW_TEXT * CODE_ROW_LINE;
@@ -419,7 +419,7 @@ fn render_code_line(code: &str, id: String, own: bool, cx: &App) -> AnyElement {
                 .border_1()
                 .border_color(theme::code_frame())
                 .font_family(code_font(cx))
-                .text_size(px(12.5))
+                .text_size(theme::text_small())
                 .line_height(relative(1.5))
                 .text_color(code_text(own))
                 .child(SelectableRichText::new(
@@ -464,7 +464,7 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
         .justify_between()
         .items_center()
         .font_family(theme::font_family())
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .text_color(muted)
         .child(language.to_owned())
         .child(

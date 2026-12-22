@@ -115,6 +115,7 @@ settings:
     open_logs: Priečinok so záznamami
     open_logs_detail: diagnostics.log a výpisy hovorov
   caption:
+    text: "TEXT"
     system: SYSTÉM
     browser: PREHLIADAČ
     compose_box: POLE SPRÁVY
@@ -302,6 +303,23 @@ settings:
   appearance:
     color_scheme: Farebná schéma
     color_scheme_detail: Farby používané v aplikácii Rusty Teams
+    search: "Hľadať"
+    ui_font: "Písmo rozhrania"
+    ui_font_detail: "Akékoľvek písmo nainštalované v tomto zariadení"
+    code_font: "Písmo kódu"
+    code_font_detail: "Pre bloky kódu a vložený kód"
+    default_font: "Predvolené"
+    no_matching_fonts: "Žiadne zodpovedajúce písma"
+    accent: "Akcent Rusty Teams"
+    accent_preset:
+      rust: "Hrdzavá"
+      amber: "Jantárová"
+      emerald: "Smaragdová"
+      cyan: "Azúrová"
+      blue: "Modrá"
+      violet: "Fialová"
+      pink: "Ružová"
+      red: "Červená"
     color_scheme_detail_custom: "Farby používané v aplikácii Rusty Teams. Vlastné schémy pridáte ako súbory .toml v %{path}"
     theme: Téma
     theme_detail: Téma používaná v aplikácii Teams

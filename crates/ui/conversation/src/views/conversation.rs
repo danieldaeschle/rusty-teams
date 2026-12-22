@@ -82,6 +82,7 @@ use super::shortcuts::{
 use super::text_viewer::open_text_viewer;
 use super::toolbar_placement::{TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
+use crate::active_appearance::TextMetricsRevision;
 use crate::agents::{AgentRun, StartRequest};
 use crate::app_state::{AppEvent, AppState, Selection, selection_title};
 use crate::card_state::CardScope;
@@ -954,6 +955,15 @@ impl ConversationView {
                 }
             }),
         ];
+        subscriptions.push(cx.observe_global::<TextMetricsRevision>(|this, cx| {
+            this.scroller
+                .update(cx, |scroller, cx| scroller.remeasure(cx));
+            if let Some(stash) = &this.feed_stash {
+                stash
+                    .scroller
+                    .update(cx, |scroller, cx| scroller.remeasure(cx));
+            }
+        }));
         if let Some(runs) = crate::agents::runs_handle(cx) {
             subscriptions.push(cx.observe(&runs, |this, _, cx| this.sync_agent_chips(cx)));
         }
@@ -1915,7 +1925,7 @@ impl ConversationView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(theme::text_small())
                                     .text_color(theme::text_muted())
                                     .child(detail),
                             ),
@@ -1938,7 +1948,7 @@ impl ConversationView {
                 .py(px(4.))
                 .gap(px(8.))
                 .items_center()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::red_soft())
                 .child(message)
                 .child(
@@ -2083,7 +2093,7 @@ impl Render for ConversationView {
                             .py_2()
                             .gap(px(6.))
                             .justify_center()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(theme::text_muted())
                             .child(icon(IconName::Loader, 12., theme::text_muted()))
                             .child(tr("conversation.loading_older"))
@@ -2102,7 +2112,7 @@ impl Render for ConversationView {
                             .py_2()
                             .gap(px(6.))
                             .justify_center()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(theme::text_muted())
                             .child(icon(IconName::Loader, 12., theme::text_muted()))
                             .child(tr("conversation.loading_newer"))
@@ -2134,14 +2144,14 @@ impl Render for ConversationView {
                             })
                             .child(
                                 div()
-                                    .text_size(px(16.))
+                                    .text_size(theme::text_heading())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .child(start.title.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(theme::text_small())
                                     .text_color(theme::text_muted())
                                     .child(tr("conversation.beginning")),
                             )
@@ -2262,7 +2272,7 @@ impl Render for ConversationView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text_muted())
                 .child(tr("conversation.no_posts"))
                 .into_any_element()

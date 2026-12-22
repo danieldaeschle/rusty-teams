@@ -158,7 +158,7 @@ fn image_view(
             .child(icon(IconName::Image, 24., theme::text_muted()))
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(theme::text_caption())
                     .text_color(theme::text_muted())
                     .child(tr("attachments.loading_image")),
             )
@@ -250,7 +250,7 @@ fn save_button(
     match look.percent {
         Some(percent) => button.child(
             div()
-                .text_size(px(11.))
+                .text_size(theme::text_caption())
                 .text_color(theme::text_muted())
                 .child(downloads::percent_label(percent)),
         ),
@@ -354,14 +354,14 @@ fn file_view(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text())
                         .child(card.name.clone()),
                 )
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .text_color(theme::text_muted())
                         .child(file_subtitle(card)),
                 ),
