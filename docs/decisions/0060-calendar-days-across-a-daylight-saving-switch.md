@@ -22,7 +22,7 @@ The calendar grid's rows are the wall clock: a 10:00 meeting sits in the 10:00 r
 
 ## Consequences
 
-- New meeting never opens at a time that does not exist, which the form could not save. It ends no later than the picked block, except a block whose whole span the switch skips, which keeps its length from when the clock resumes.
+- New meeting never opens at a time that does not exist, which the form could not save, except on a date the switch skips whole (Samoa's 30 December 2011), which has no time at all. It ends no later than the picked block, except a block whose whole span the switch skips, which keeps its length from when the clock resumes.
 - A block picked across the skipped hour can open shorter than its rows show: 01:30 to 03:00 on that day is half an hour.
 - A meeting at a skipped local time made elsewhere comes from the server as an instant and is drawn where that instant falls; this note is about the grid's own times.
 - Other views that format meeting times with today's offset (the 7-day agenda, recaps, shared files) are not covered here.
