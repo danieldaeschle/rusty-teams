@@ -1423,6 +1423,7 @@ mod tests {
         model.apply(CallUpdate::Cameras(vec![CameraDevice {
             key: "0x8020000005ac8514".into(),
             name: "Camera".into(),
+            dshow_alias: None,
         }]));
         assert_eq!(model.camera_in_use(), DeviceChoice::SystemDefault);
         model.camera = DeviceChoice::Device("0x8020000005ac8514".into());
