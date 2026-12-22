@@ -569,6 +569,7 @@ install:
   open_release: 打开发布页面
   up_to_date: Rusty Teams 已是最新版本
   update_failed: "检查更新失败：%{detail}"
+  download_failed: "下载更新失败：%{detail}"
 calls:
   notice:
     not_connected: 尚未连接到 Teams

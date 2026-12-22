@@ -27,6 +27,7 @@ futures-channel = "0.3"
 futures-util = { workspace = true, features = ["io"] }
 gpui-kit.workspace = true
 log = "0.4"
+memmap2 = "0.9"
 mcp.workspace = true
 notify = "8"
 serde.workspace = true

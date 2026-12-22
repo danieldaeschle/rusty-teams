@@ -569,6 +569,7 @@ install:
   open_release: "릴리스 페이지 열기"
   up_to_date: "Rusty Teams가 최신 상태입니다"
   update_failed: "업데이트를 확인하지 못했습니다: %{detail}"
+  download_failed: "업데이트를 다운로드하지 못했습니다: %{detail}"
 calls:
   notice:
     not_connected: "아직 Teams에 연결되지 않았습니다"
