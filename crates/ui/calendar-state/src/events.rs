@@ -219,7 +219,12 @@ impl CalendarState {
         let occurrence_start = event.start;
         let launcher = self.launcher(cx);
         let Some(launcher) = launcher else {
-            self.remove_calendar_event(&snapshot, cx);
+            // Only the demo deletes with nothing to send, as it replies.
+            if self.mode.demo {
+                self.remove_calendar_event(&snapshot, cx);
+            } else {
+                self.raise_notice(app_base::ui_locale::tr("calls.notice.delete_failed"), cx);
+            }
             return;
         };
         let number = self.delete_started(snapshot, cx);
@@ -1415,6 +1420,22 @@ mod tests {
         assert!(app.read_with(cx, |state, _| state.notice.is_none()));
         let [_, _, sources] = shown_answers(&app, &calendar, cx);
         assert_eq!(sources[0], ("monday".to_owned(), Accepted));
+    }
+
+    #[gpui_kit::test]
+    fn a_delete_without_a_connection_says_it_failed(cx: &mut TestAppContext) {
+        for demo in [false, true] {
+            let (app, calendar) = reply_test_lists(cx);
+            calendar.update(cx, |state, cx| {
+                // Without a launcher: the demo, or signed in before the session is ready.
+                state.mode.demo = demo;
+                state.delete_calendar_event("tuesday", cx)
+            });
+            let notice = app.read_with(cx, |state, _| state.notice.is_some());
+            let [_, grid, _] = shown_answers(&app, &calendar, cx);
+            let kept = grid.iter().any(|(id, _)| id == "tuesday");
+            assert_eq!((notice, kept), (!demo, !demo), "demo {demo}");
+        }
     }
 
     #[gpui_kit::test]
