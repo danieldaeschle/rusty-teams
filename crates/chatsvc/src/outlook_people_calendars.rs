@@ -746,14 +746,20 @@ pub async fn select_only_person(session: &Session, id: &str) -> Result<()> {
     let replaced = WRITING.lock().await;
     let id = current_id(&replaced, id);
     let list = listed(&call(session, LIST, &list_payload()).await?)?;
-    write_selected(session, &replaced, &only(&list, id)).await
+    let changes = only(&list, id).ok_or_else(|| {
+        Error::UnexpectedAnswer("Outlook calendar list: the person is gone".to_owned())
+    })?;
+    write_selected(session, &replaced, &changes).await
 }
 
-fn only(list: &PeopleList, id: &str) -> Vec<(String, bool)> {
-    list.people
+/// `None` when the person is no longer on the list: nobody would stay ticked.
+fn only(list: &PeopleList, id: &str) -> Option<Vec<(String, bool)>> {
+    let changes: Vec<(String, bool)> = list
+        .people
         .iter()
         .map(|person| (person.id.clone(), person.id == id))
-        .collect()
+        .collect();
+    changes.iter().any(|(_, on)| *on).then_some(changes)
 }
 
 /// Every write also brings the ids of the list up to date.
@@ -799,16 +805,22 @@ pub async fn add_people_calendars(session: &Session, people: &[(String, String)]
     }
     // An answer without the new id: the list has it, or the person was not added.
     if !unnamed.is_empty() {
-        let list = listed(&call(session, LIST, &list_payload()).await?)?;
-        for email in unnamed {
-            match entry_of(&list, email) {
-                Some(id) => ticked.push((id, true)),
-                None => {
-                    failed = Some(Error::UnexpectedAnswer(
-                        "Outlook calendar list: a new entry is missing".to_owned(),
-                    ));
+        let answer = call(session, LIST, &list_payload()).await;
+        match answer.and_then(|body| listed(&body)) {
+            Ok(list) => {
+                for email in unnamed {
+                    match entry_of(&list, email) {
+                        Some(id) => ticked.push((id, true)),
+                        None => {
+                            failed = Some(Error::UnexpectedAnswer(
+                                "Outlook calendar list: a new entry is missing".to_owned(),
+                            ));
+                        }
+                    }
                 }
             }
+            // The people whose ids are known are still ticked.
+            Err(error) => failed = Some(error),
         }
     }
     write_selected(session, &replaced, &ticked).await?;
@@ -1015,7 +1027,8 @@ mod tests {
 
     #[test]
     fn show_this_only_unticks_everybody_else_and_no_own_calendar() {
-        let changes = only(&two_groups(), "mara");
+        assert_eq!(only(&two_groups(), "gone"), None);
+        let changes = only(&two_groups(), "mara").unwrap();
         let before = ["own", "priya", "lena"].map(str::to_owned).to_vec();
         assert_eq!(with_changes(before, &changes), ["own", "mara"]);
     }

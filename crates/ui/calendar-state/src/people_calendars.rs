@@ -11,12 +11,16 @@ use chatsvc::outlook_people_calendars::{
     move_person_calendar, read_people_calendars, remove_person_calendar, rename_people_group,
     select_only_person, select_people_calendars, step_people_group, step_person_calendar,
 };
-use chatsvc::{Calendar, CalendarEvent, CalendarSource, PersonSchedule, ScheduleItem, ShowAs};
+use chatsvc::{
+    Calendar, CalendarEvent, CalendarSource, PersonSchedule, ScheduleItem, ShowAs,
+    missing_permission,
+};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
-use gpui_kit::Context;
+use gpui_kit::{App, Context};
 use tokio::sync::oneshot;
 
 use crate::CalendarState;
+use crate::backend::ConnectionState;
 use crate::call::schedule::{Invitee, attendee_for};
 use crate::call::week_grid::local_midnight;
 
@@ -25,6 +29,8 @@ const LIST_REFRESH: Duration = Duration::from_secs(10 * 60);
 /// Graph's limit for one `getSchedule` request.
 const SCHEDULES_PER_REQUEST: usize = 20;
 const CACHE_KEY: &str = "people_calendars";
+/// `account_id` of a colleague's entries.
+const PERSON_ACCOUNT: &str = "person";
 
 /// The colours Teams offers for a calendar.
 pub const PERSON_COLORS: [u32; 15] = [
@@ -85,7 +91,12 @@ impl PeopleCalendars {
 
     /// True when the own calendars must show again: the newest choice failed.
     fn only_ended(&mut self, request: u64, failed: bool) -> bool {
-        request == self.only_request && std::mem::take(&mut self.hidden_by_only) && failed
+        if !failed {
+            // Saved, so a later choice that fails leaves them hidden.
+            self.hidden_by_only = false;
+            return false;
+        }
+        request == self.only_request && std::mem::take(&mut self.hidden_by_only)
     }
 
     pub fn selected(&self) -> impl Iterator<Item = &PersonCalendar> {
@@ -94,6 +105,16 @@ impl PeopleCalendars {
 
     pub fn week(&self, id: &str) -> Option<&PersonWeek> {
         self.weeks.get(id)
+    }
+
+    /// True for a colleague's entry whose calendar is no longer shared with the user.
+    pub fn withdrawn(&self, event: &CalendarEvent) -> bool {
+        event.account_id.as_deref() == Some(PERSON_ACCOUNT)
+            && event
+                .calendar_id
+                .as_deref()
+                .and_then(|id| self.week(id))
+                .is_some_and(|week| week.failed && week.events.is_empty())
     }
 
     /// One colour per person, in list order. "Automatic" takes the colours nobody picked, so
@@ -246,6 +267,15 @@ impl PeopleChange {
     }
 }
 
+/// The session outlives a lost connection. `Connecting` is the time before the first sync, when
+/// requests already work.
+fn takes_changes(connection: &ConnectionState) -> bool {
+    matches!(
+        connection,
+        ConnectionState::Online | ConnectionState::Connecting
+    )
+}
+
 /// A person's entries as read-only calendar events.
 fn person_events(person: &PersonCalendar, items: &[ScheduleItem]) -> Vec<CalendarEvent> {
     items
@@ -263,7 +293,7 @@ fn person_events(person: &PersonCalendar, items: &[ScheduleItem]) -> Vec<Calenda
             location: item.location.clone(),
             source: CalendarSource::OutlookOther,
             sources: vec![CalendarSource::OutlookOther],
-            account_id: Some("person".to_owned()),
+            account_id: Some(PERSON_ACCOUNT.to_owned()),
             calendar_id: Some(person.id.clone()),
             ..CalendarEvent::default()
         })
@@ -308,7 +338,8 @@ async fn fetch_weeks(
                     "calendar: people not loaded: {}",
                     error_summary(&error)
                 ));
-                None
+                // Refused, not failed: the earlier entries go, as for a single person.
+                missing_permission(&error).then(Vec::new)
             }
         };
         weeks.extend(chunk.iter().map(|person| {
@@ -429,19 +460,26 @@ impl CalendarState {
 
     /// Asked before a change shows, so the list never has one the account cannot get.
     fn can_change_people(&mut self, cx: &mut Context<Self>) -> bool {
-        let refused = if self.mode.demo {
-            None
-        } else if self.mode.read_only {
-            Some("calls.notice.read_only")
-        } else if self.engine(cx).is_none() {
-            Some("calls.notice.not_connected")
-        } else {
-            None
-        };
-        if let Some(key) = refused {
+        let refusal = self.people_refusal(cx);
+        if let Some(key) = refusal {
             self.raise_notice(app_base::ui_locale::tr(key), cx);
         }
-        refused.is_none()
+        refusal.is_none()
+    }
+
+    /// The text that says why the account cannot take a change now.
+    fn people_refusal(&self, cx: &App) -> Option<&'static str> {
+        if self.mode.demo {
+            return None;
+        }
+        if self.mode.read_only {
+            return Some("calls.notice.read_only");
+        }
+        let connected = self.app.upgrade().is_some_and(|app| {
+            let app = app.read(cx);
+            app.engine.is_some() && takes_changes(&app.connection)
+        });
+        (!connected).then_some("calls.notice.not_connected")
     }
 
     fn select_people(&mut self, on: impl Fn(&PersonCalendar) -> bool, cx: &mut Context<Self>) {
@@ -647,8 +685,10 @@ impl CalendarState {
             let _ = sender.send(Ok(()));
             return receiver;
         }
-        let Some(engine) = self.engine(cx).filter(|_| !self.mode.read_only) else {
-            let _ = sender.send(Err(app_base::ui_locale::tr("calls.notice.not_connected")));
+        let refusal = self.people_refusal(cx);
+        let Some(engine) = self.engine(cx).filter(|_| refusal.is_none()) else {
+            let key = refusal.unwrap_or("calls.notice.not_connected");
+            let _ = sender.send(Err(app_base::ui_locale::tr(key)));
             return receiver;
         };
         self.people_calendars.saving += 1;
@@ -864,6 +904,34 @@ mod tests {
     }
 
     #[test]
+    fn an_open_card_closes_only_when_the_calendar_is_withdrawn() {
+        let person = &demo_people()[1];
+        let monday = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
+        let offset = FixedOffset::east_opt(0).unwrap();
+        let events = person_events(person, &demo_items(&person.id, monday, offset));
+        let own = CalendarEvent::default();
+        let mut people = calendars();
+        let mut withdrawn = |events: Vec<CalendarEvent>, failed, event: &CalendarEvent| {
+            let week = PersonWeek { events, failed };
+            people.weeks.insert(person.id.clone(), week);
+            people.withdrawn(event)
+        };
+        assert!(withdrawn(Vec::new(), true, &events[0]));
+        assert!(!withdrawn(Vec::new(), true, &own));
+        // A request that failed keeps the entries, and an empty week is no refusal.
+        assert!(!withdrawn(events.clone(), true, &events[0]));
+        assert!(!withdrawn(Vec::new(), false, &events[0]));
+    }
+
+    #[test]
+    fn a_lost_connection_takes_no_changes() {
+        assert!(takes_changes(&ConnectionState::Online));
+        assert!(takes_changes(&ConnectionState::Connecting));
+        assert!(!takes_changes(&ConnectionState::LoginRequired));
+        assert!(!takes_changes(&ConnectionState::Failed("offline".into())));
+    }
+
+    #[test]
     fn the_list_survives_a_restart() {
         let store = store::Store::open_in_memory().unwrap();
         assert_eq!(cached_people(&store), PeopleList::default());
@@ -910,6 +978,11 @@ mod tests {
         let second = people.only_started(people.hidden_by_only);
         assert!(!people.only_ended(first, true));
         assert!(people.only_ended(second, true));
+        // Only the second failed: the first one is what the account has.
+        let first = people.only_started(true);
+        let second = people.only_started(people.hidden_by_only);
+        assert!(!people.only_ended(first, false));
+        assert!(!people.only_ended(second, true));
         // They were hidden before.
         let only = people.only_started(false);
         assert!(!people.only_ended(only, true));

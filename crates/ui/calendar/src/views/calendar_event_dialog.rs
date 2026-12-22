@@ -117,7 +117,12 @@ impl EventPeek {
         let expanded = calendar.read(cx).calendar_prefs.open_expanded;
         let watched = state.clone();
         // The grid holds the details, `AppState` the agenda and the people.
-        let calendar_observation = cx.observe(&calendar, |this, _, cx| {
+        let calendar_observation = cx.observe(&calendar, |this, calendar, cx| {
+            // The card has its own copy of what the person no longer shares.
+            if calendar.read(cx).people_calendars.withdrawn(&this.event) {
+                this.close(cx);
+                return;
+            }
             this.pull_event(cx);
             this.request_avatars(cx);
             cx.notify();
