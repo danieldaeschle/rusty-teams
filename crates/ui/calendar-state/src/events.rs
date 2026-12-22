@@ -59,11 +59,59 @@ impl CalendarState {
                 event.response = *response;
             }
         }
+        // A meeting a delete under way took out gets the change too, for when the delete fails.
+        for delete in &mut self.deletes_under_way {
+            for (selected, response) in week_changes {
+                if same_source_event(&delete.event, selected)
+                    && let Some(answer) = &mut delete.grid_answer
+                    && only_from.is_none_or(|from| *answer == from)
+                {
+                    *answer = *response;
+                }
+            }
+            for (selected, response) in agenda_changes {
+                if same_source_event(&delete.event, selected)
+                    && only_from.is_none_or(|from| delete.event.response == from)
+                {
+                    delete.event.response = *response;
+                }
+            }
+        }
         self.update_app(cx, |state, cx| {
             state.set_agenda_responses(agenda_changes, only_from, cx)
         });
         self.report_grid(cx);
         cx.notify();
+    }
+
+    /// Notes that a delete of `event` is under way, which took out the grid's copy that showed
+    /// `grid_answer`, and returns its number.
+    fn delete_started(&mut self, event: CalendarEvent, grid_answer: Option<ResponseType>) -> u64 {
+        self.deletes_started += 1;
+        let number = self.deletes_started;
+        self.deletes_under_way.push(DeleteUnderWay {
+            number,
+            event,
+            grid_answer,
+        });
+        number
+    }
+
+    /// Delete `number` is over: what it took out, as replies since left it.
+    fn delete_ended(&mut self, number: u64) -> Option<DeleteUnderWay> {
+        let at = self
+            .deletes_under_way
+            .iter()
+            .position(|delete| delete.number == number)?;
+        Some(self.deletes_under_way.remove(at))
+    }
+
+    /// Delete `number` failed: the meeting comes back with the answers replies since left it.
+    fn delete_failed(&mut self, number: u64, cx: &mut Context<Self>) {
+        if let Some(delete) = self.delete_ended(number) {
+            self.restore_calendar_event(delete.event, delete.grid_answer, cx);
+        }
+        self.raise_notice(app_base::ui_locale::tr("calls.notice.delete_failed"), cx);
     }
 
     fn remove_calendar_event(&mut self, selected: &CalendarEvent, cx: &mut Context<Self>) {
@@ -169,6 +217,7 @@ impl CalendarState {
         let Some(launcher) = launcher else {
             return;
         };
+        let number = self.delete_started(snapshot, grid_answer);
         let send_updates = self.rsvp_send_response;
         let store = self.store.clone();
         let teams_account = self.account.clone();
@@ -227,12 +276,12 @@ impl CalendarState {
             let ok = deleted.await.is_ok_and(|result| result.is_ok());
             this.update(cx, |state, cx| {
                 if ok {
+                    state.delete_ended(number);
                     // refresh_calendar nudges agenda poll + reloads the week grid.
                     state.refresh_calendar(cx);
                     return;
                 }
-                state.restore_calendar_event(snapshot, grid_answer, cx);
-                state.raise_notice(app_base::ui_locale::tr("calls.notice.delete_failed"), cx);
+                state.delete_failed(number, cx);
             })
             .ok();
         })
@@ -751,6 +800,16 @@ fn copy_key(event: &CalendarEvent) -> String {
         event.start.timestamp(),
         event.start.timestamp_subsec_nanos()
     )
+}
+
+/// A meeting a delete still under way took out.
+#[derive(Debug)]
+pub(crate) struct DeleteUnderWay {
+    number: u64,
+    /// The copy it deleted, as the agenda gets it back.
+    event: CalendarEvent,
+    /// The answer the grid's copy showed, if the grid held one.
+    grid_answer: Option<ResponseType>,
 }
 
 /// What a reply changed on screen, to put back if it fails.
@@ -1415,7 +1474,8 @@ mod tests {
             };
             let grid_answer = state.grid_answer(&declined);
             state.remove_calendar_event(&declined, cx);
-            state.restore_calendar_event(declined, grid_answer, cx);
+            let delete = state.delete_started(declined, grid_answer);
+            state.delete_failed(delete, cx);
             shown
         });
         (app, calendar, shown)
@@ -1466,7 +1526,8 @@ mod tests {
             let grid_answer = state.grid_answer(&accepted);
             assert_eq!(grid_answer, None);
             state.remove_calendar_event(&accepted, cx);
-            state.restore_calendar_event(accepted.clone(), grid_answer, cx);
+            let delete = state.delete_started(accepted.clone(), grid_answer);
+            state.delete_failed(delete, cx);
             assert_eq!(state.confirmed_answer(&accepted), Some(Declined));
             shown
         });
@@ -1479,6 +1540,55 @@ mod tests {
         let [agenda, grid, _] = shown_answers(&app, &calendar, cx);
         assert_eq!(single_in(agenda), Some(Declined));
         assert_eq!(single_in(grid), Some(Declined));
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_that_fails_during_a_delete_is_not_put_back(cx: &mut TestAppContext) {
+        use ResponseType::{Declined, NotResponded, Tentative};
+        let (app, calendar) = reply_test_lists(cx);
+        let shown = calendar.update(cx, |state, cx| {
+            state.show_reply(|event| event.object_id == "monday", Declined, cx)
+        });
+        // The agenda loads Monday tentative again; the grid still shows the reply.
+        let mut loaded = app.read_with(cx, |state, _| state.calendar_events.clone());
+        loaded[0].response = Tentative;
+        app.update(cx, |state, cx| state.apply_calendar(loaded.clone(), cx));
+        // Monday is deleted from the agenda; the reply fails, then the delete.
+        calendar.update(cx, |state, cx| {
+            let grid_answer = state.grid_answer(&loaded[0]);
+            assert_eq!(grid_answer, Some(Declined));
+            state.remove_calendar_event(&loaded[0], cx);
+            let delete = state.delete_started(loaded[0].clone(), grid_answer);
+            state.reply_failed(shown, cx);
+            state.delete_failed(delete, cx);
+        });
+        assert_eq!(
+            monday_answers(&app, &calendar, cx),
+            [Some(Tentative), Some(NotResponded), Some(NotResponded)]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_that_fails_during_a_delete_puts_back_both_lists(cx: &mut TestAppContext) {
+        use ResponseType::{Declined, NotResponded, Tentative};
+        let (app, calendar) = reply_test_lists(cx);
+        let monday = app.read_with(cx, |state, _| state.calendar_events[0].clone());
+        calendar.update(cx, |state, cx| {
+            let shown = state.show_reply(|event| event.object_id == "monday", Declined, cx);
+            let declined = CalendarEvent {
+                response: Declined,
+                ..monday.clone()
+            };
+            let grid_answer = state.grid_answer(&declined);
+            state.remove_calendar_event(&declined, cx);
+            let delete = state.delete_started(declined, grid_answer);
+            state.reply_failed(shown, cx);
+            state.delete_failed(delete, cx);
+        });
+        assert_eq!(
+            monday_answers(&app, &calendar, cx),
+            [Some(Tentative), Some(NotResponded), Some(NotResponded)]
+        );
     }
 
     #[gpui_kit::test]

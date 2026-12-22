@@ -54,6 +54,10 @@ pub struct CalendarState {
     replies_started: u64,
     /// The loaded copies (by `copy_key`) that replies still under way answered.
     pending_replies: HashMap<String, events::PendingCopy>,
+    /// Counts the deletes sent; each takes the next number.
+    deletes_started: u64,
+    /// Meetings that deletes still under way took out, to put back if they fail.
+    deletes_under_way: Vec<events::DeleteUnderWay>,
     pub calendar_week: CalendarWeek,
     pub calendar_prefs: CalendarPrefs,
     /// Month the mini month shows after the user moved it; `None` follows the grid.
@@ -109,6 +113,8 @@ impl CalendarState {
             rsvp_send_response: true,
             replies_started: 0,
             pending_replies: HashMap::new(),
+            deletes_started: 0,
+            deletes_under_way: Vec::new(),
             calendar_week: CalendarWeek::with_span(calendar_prefs.initial_span()),
             calendar_prefs,
             calendar_mini_month: None,
