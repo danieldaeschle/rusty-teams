@@ -44,7 +44,7 @@ Open a PR ready for review once it is done, not as a draft: a draft is not revie
 | Template | Summary, AI model, Tests and Review filled in, not just the hints |
 | Problem | No link to an issue (`#123`, `Closes #123`, `Part of #123` or the issue URL): a Problem section says what is wrong or missing, when a user hits it (steps or when/then) and what should happen instead |
 | Issue first | A `feat` PR links an issue labelled `status: accepted`. Any link counts, `Closes` is not needed |
-| Screenshot | A change to UI code (`crates/app/src/views/`, `views/` in `app-widgets`, `app-viewers` and `app-cards`, `settings/`, `agents/`, toasts and call cards in `notify/`, `*_view.rs`, `crates/app-ui-kit/src/`, `locales/`) shows the changed area with demo data, or ticks "No visible change" with a reason |
+| Screenshot | A change to UI code (`views/`, `settings/` and `agents/` in `app` and the feature crates, toasts and call cards in `notify/`, `crates/app-ui-kit/src/`, `locales/`) shows the changed area with demo data, or ticks "No visible change" with a reason |
 | Tests | What ran and what did not. A change under `crates/` or `vendor/` names the app version and the OS (`Tested: 0.6.1 on Linux`). A change to Windows-only code says whether it was built on Windows |
 | Review | At least two independent reviews, each finding fixed or answered |
 | Scope | No planning folders (`openspec/`, `.specify/`, `.kiro/`). A change to `vendor/` says why in the description |
@@ -91,6 +91,7 @@ App strings are `crates/app-base/locales/<code>.yml`. `en.yml` is the source. Co
 
 ## Code
 
+- Every feature has its own crate. The layers and their rules are in [AGENTS.md](AGENTS.md#crate-layers).
 - Small modules, full variable names (`request_id`, not `rid`).
 - Comments only where the code cannot show the reason: ordering, timing, a workaround for outside behaviour.
 - Every non-Graph endpoint sits behind its own named module.
