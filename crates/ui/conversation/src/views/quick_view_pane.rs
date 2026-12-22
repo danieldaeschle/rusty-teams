@@ -234,14 +234,18 @@ impl QuickViewPane {
                 let state = app.read(cx);
                 if state.quick_view != Some(QuickView::Saved) {
                     this.selected_saved = None;
-                    this.detail_conversation = None;
+                    if let Some(detail) = this.detail_conversation.take() {
+                        detail.update(cx, |view, cx| view.save_draft_now(cx));
+                    }
                 } else if let Some((conversation_id, message_id)) = &this.selected_saved {
                     let still_saved = state.saved.items().iter().any(|item| {
                         &item.conversation_id == conversation_id && &item.message_id == message_id
                     });
                     if !still_saved {
                         this.selected_saved = None;
-                        this.detail_conversation = None;
+                        if let Some(detail) = this.detail_conversation.take() {
+                            detail.update(cx, |view, cx| view.save_draft_now(cx));
+                        }
                     }
                 }
                 cx.notify();

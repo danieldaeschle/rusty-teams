@@ -339,6 +339,7 @@ pub struct ConversationView {
     feedback: Option<proposal::Feedback>,
     draft_created: Option<(Vec<String>, String)>,
     draft_error: Option<String>,
+    saved_jump: Option<(Selection, String, Option<String>)>,
     rows: Rc<RefCell<Vec<Row>>>,
     current: Option<Current>,
     pending: Vec<MessageRow>,
@@ -929,6 +930,12 @@ impl ConversationView {
         Self::build(app, Some(selection), None, window, cx)
     }
 
+    /// Flushes any pending composer draft immediately before this view is dropped.
+    pub(crate) fn save_draft_now(&mut self, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.save_draft_now(cx));
+    }
+
     fn build(
         app: Entity<AppState>,
         pinned: Option<Selection>,
@@ -1019,6 +1026,7 @@ impl ConversationView {
             feedback: None,
             draft_created: None,
             draft_error: None,
+            saved_jump: None,
             rows: Rc::new(RefCell::new(Vec::new())),
             current: None,
             pending: Vec::new(),

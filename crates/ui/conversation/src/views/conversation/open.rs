@@ -153,8 +153,10 @@ impl ConversationView {
     /// The part of `open` that needs the conversation's rows on screen.
     fn finish_open(&mut self, cx: &mut Context<Self>) {
         self.start_fetch(cx);
-        // A pinned or meeting panel must not consume navigation meant for the main window.
-        if !self.pinned && self.pinned_thread.is_none() {
+        if let Some((selection, message_id, root_id)) = self.saved_jump.take() {
+            self.jump_to_target(&selection, &message_id, root_id.as_deref(), cx);
+        } else if !self.pinned && self.pinned_thread.is_none() {
+            // A pinned or meeting panel must not consume navigation meant for the main window.
             self.apply_pending_jump(cx);
         }
     }
@@ -385,17 +387,24 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self
+        let root = (!root_id.is_empty()).then_some(root_id);
+        let switching = self
             .current
             .as_ref()
-            .is_none_or(|current| current.selection != selection)
-        {
-            self.open(selection.clone(), window, cx);
-        } else {
-            self.pane = ChannelPane::Posts;
-            self.channel_details_open = false;
+            .is_none_or(|current| current.selection != selection);
+        if switching || self.is_opening() {
+            self.saved_jump = Some((
+                selection.clone(),
+                message_id.to_owned(),
+                root.map(str::to_owned),
+            ));
+            if switching {
+                self.open(selection, window, cx);
+            }
+            return;
         }
-        let root = (!root_id.is_empty()).then_some(root_id);
+        self.pane = ChannelPane::Posts;
+        self.channel_details_open = false;
         self.jump_to_target(&selection, message_id, root, cx);
     }
 
