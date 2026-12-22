@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::i18n::tr;
 use chrono::NaiveDate;
-use teams_core::search_summary;
+use teams_core::search_message_preview;
 use teams_core::substrate_search::{SearchMessage, SearchPerson};
 
 use super::switcher::MessageResult;
@@ -78,12 +78,7 @@ pub fn server_message_results(
         .iter()
         .filter_map(|message| {
             let (conversation, selection) = conversations.get(&message.conversation_id)?.clone();
-            let highlighted = search_summary(
-                message
-                    .highlighted_summary
-                    .as_deref()
-                    .unwrap_or(&message.preview),
-            );
+            let highlighted = search_message_preview(message);
             Some(MessageResult {
                 jump: MessageJump {
                     selection,
@@ -344,6 +339,16 @@ mod tests {
         let image_only = server_result(Some("<p><img src=\"https://example.test/x.png\"></p>"), "");
         assert_eq!(image_only.snippet, "");
         assert!(image_only.matches.is_empty());
+    }
+
+    #[test]
+    fn server_summaries_fall_back_to_preview_when_summary_is_empty() {
+        let image_only = server_result(Some(r#"<img src="x">"#), "See docs");
+        assert_eq!(image_only.snippet, "See docs");
+        assert!(image_only.matches.is_empty());
+        let ellipsis_only = server_result(Some("<ddd/>"), "See docs");
+        assert_eq!(ellipsis_only.snippet, "See docs");
+        assert!(ellipsis_only.matches.is_empty());
     }
 
     #[test]

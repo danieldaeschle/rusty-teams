@@ -5,7 +5,7 @@ use app_base::format::Zone;
 use chatsvc::substrate_search::{MessageFilter, SearchMessage};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, SearchHit};
-use teams_core::search_summary;
+use teams_core::search_message_preview;
 
 use crate::app_state::Selection;
 
@@ -232,12 +232,7 @@ pub fn from_record(record: &MessageRecord, my_id: Option<&str>) -> FindHit {
 
 pub fn from_server(message: &SearchMessage) -> Option<FindHit> {
     let sent_at = message.sent_at?;
-    let highlighted = search_summary(
-        message
-            .highlighted_summary
-            .as_deref()
-            .unwrap_or(&message.preview),
-    );
+    let highlighted = search_message_preview(message);
     Some(FindHit {
         message_id: message.message_id.clone(),
         root_message_id: message.root_message_id.clone(),
@@ -533,6 +528,16 @@ mod tests {
         );
         assert_eq!(quoted.text, "");
         assert!(quoted.highlights.is_empty());
+    }
+
+    #[test]
+    fn server_hits_fall_back_to_preview_when_summary_is_empty() {
+        let image_only = server_hit(Some(r#"<img src="x">"#), "See docs");
+        assert_eq!(image_only.text, "See docs");
+        assert!(image_only.highlights.is_empty());
+        let ellipsis_only = server_hit(Some("<ddd/>"), "See docs");
+        assert_eq!(ellipsis_only.text, "See docs");
+        assert!(ellipsis_only.highlights.is_empty());
     }
 
     #[test]
