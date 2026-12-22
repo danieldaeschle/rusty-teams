@@ -8,6 +8,7 @@ use store::{
     AgentMeetingRecord, AgentProposalMention, AgentProposalRecord, AgentReactionRecord,
     AttachmentImage, Store,
 };
+use subtle::ConstantTimeEq;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore};
 
@@ -449,6 +450,7 @@ struct HubState {
     free_writing: HashMap<String, FreeWriting>,
     pending_meetings: Vec<MeetingProposal>,
     app_sessions: HashMap<String, Option<String>>,
+    session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
     outcomes: Outcomes,
 }
@@ -477,6 +479,51 @@ impl AgentHub {
 
     pub fn proposal_permits(&self) -> Arc<Semaphore> {
         self.proposal_permits.clone()
+    }
+
+    /// The credential a run the app starts presents instead of the global token; it proves its session.
+    pub fn session_token(&self, session_id: &str) -> String {
+        let mut state = self.lock();
+        if let Some(token) = state
+            .session_tokens
+            .iter()
+            .find_map(|(token, session)| (session == session_id).then(|| token.clone()))
+        {
+            return token;
+        }
+        let token = crate::settings::random_token();
+        state
+            .session_tokens
+            .insert(token.clone(), session_id.to_owned());
+        token
+    }
+
+    /// A CLI that names its session itself keeps its credential under the new id.
+    pub fn rename_session_tokens(&self, from: &str, to: &str) {
+        for session in self.lock().session_tokens.values_mut() {
+            if session == from {
+                *session = to.to_owned();
+            }
+        }
+    }
+
+    pub fn revoke_session_token(&self, session_id: &str) {
+        self.lock()
+            .session_tokens
+            .retain(|_, session| session != session_id);
+    }
+
+    pub fn clear_session_tokens(&self) {
+        self.lock().session_tokens.clear();
+    }
+
+    pub(crate) fn authenticate_session(&self, presented: &str) -> Option<String> {
+        self.lock()
+            .session_tokens
+            .iter()
+            .find_map(|(token, session)| {
+                bool::from(presented.as_bytes().ct_eq(token.as_bytes())).then(|| session.clone())
+            })
     }
 
     /// The identity a granted window is bound to: a session rusty-teams started, else this connection.
@@ -3293,6 +3340,24 @@ mod tests {
             .unwrap();
         assert_eq!(store.agent_proposal_image_count(&kept.id).unwrap(), 1);
         assert_eq!(store.agent_proposal_image_count("old").unwrap(), 0);
+    }
+
+    #[test]
+    fn a_renamed_session_keeps_every_credential_and_revokes_them_together() {
+        let (hub, _receiver, _store) = hub_with(open_policy());
+        let launched = hub.session_token("launched");
+        let joined = hub.session_token("named-by-cli");
+        hub.rename_session_tokens("launched", "named-by-cli");
+        assert!([&launched, &joined].contains(&&hub.session_token("named-by-cli")));
+        for token in [&launched, &joined] {
+            assert_eq!(
+                hub.authenticate_session(token).as_deref(),
+                Some("named-by-cli")
+            );
+        }
+        hub.revoke_session_token("named-by-cli");
+        assert_eq!(hub.authenticate_session(&launched), None);
+        assert_eq!(hub.authenticate_session(&joined), None);
     }
 
     #[test]

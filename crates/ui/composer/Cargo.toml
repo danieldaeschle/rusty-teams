@@ -1,0 +1,43 @@
+[package]
+name = "app-composer"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+test-support = []
+
+[lib]
+doctest = false
+
+[dev-dependencies]
+app-state = { workspace = true, features = ["test-support"] }
+app-widgets = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
+session.workspace = true
+tempfile.workspace = true
+
+[dependencies]
+app-agents-state.workspace = true
+app-base.workspace = true
+app-people.workspace = true
+app-state.workspace = true
+app-ui-kit.workspace = true
+app-widgets.workspace = true
+agents.workspace = true
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+chatsvc.workspace = true
+chrono.workspace = true
+gpui-kit.workspace = true
+graph.workspace = true
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+log = "0.4"
+mcp.workspace = true
+serde.workspace = true
+store.workspace = true
+teams-core.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true

@@ -468,6 +468,17 @@ pub(super) fn share_carrier_mid(remote: &RemoteOffer) -> Option<String> {
 }
 
 pub(super) fn remember_share_mids(plan: &mut OfferPlan, remote: &RemoteOffer) {
+    for line in &remote.lines {
+        if line.role == LineRole::ScreenShare
+            && line.browser_mids.len() > 1
+            && !plan.fold_groups.contains(&line.browser_mids)
+        {
+            if plan.fold_groups.is_empty() && plan.gallery_mids.len() > 1 {
+                plan.fold_groups.push(plan.gallery_mids.clone());
+            }
+            plan.fold_groups.push(line.browser_mids.clone());
+        }
+    }
     for mid in share_mids(remote) {
         if !plan.screen_share_mids.contains(&mid) {
             plan.screen_share_mids.push(mid);
@@ -510,6 +521,7 @@ pub(super) async fn answer_offer(
         peer,
         track,
         teams_offer,
+        None,
         video,
         sending_share_mid,
         None,
@@ -527,6 +539,7 @@ pub(super) async fn answer_offer_with(
     peer: &PeerConnection,
     track: Option<&RtcAudioTrack>,
     teams_offer: &str,
+    previous: Option<&OfferPlan>,
     video: AnswerVideo<'_>,
     sending_share_mid: Option<String>,
     share_track: Option<&RtcVideoTrack>,
@@ -536,7 +549,10 @@ pub(super) async fn answer_offer_with(
     mixer: bool,
     hold: bool,
 ) -> Result<AnsweredMedia> {
-    let remote = from_teams_offer(teams_offer)?;
+    let remote = match previous {
+        Some(plan) => crate::sdp::translate_offer(teams_offer, Some(plan))?,
+        None => from_teams_offer(teams_offer)?,
+    };
     let description = parse_sdp(&remote.browser_sdp, SdpType::Offer)?;
     peer.set_remote_description(description)
         .await
@@ -1126,6 +1142,7 @@ mod re_offer_tests {
                 &peer,
                 None,
                 re_offer,
+                Some(&first.remote.plan()),
                 AnswerVideo::Send(&camera),
                 None,
                 None,
@@ -1301,6 +1318,7 @@ mod re_offer_tests {
                         &peer,
                         microphone,
                         &offer,
+                        None,
                         AnswerVideo::Receive,
                         None,
                         None,
@@ -1484,6 +1502,20 @@ mod re_offer_tests {
     /// The caller's sharing line, on and then off (synthetic values).
     const REMOTE_SHARE: &str = "m=video 1234 RTP/SAVP 107 99\r\nc=IN IP4 192.0.2.1\r\na=mid:video_2\r\na=sendonly\r\na=label:applicationsharing-video\r\na=rtpmap:107 H264/90000\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=107\r\na=ssrc:99001 cname:remote-share\r\n";
 
+    #[tokio::test]
+    async fn a_ranged_screen_reoffer_keeps_the_negotiated_carrier_and_data_line() {
+        let mut call = IncomingDirectCall::answered().await;
+        let share = format!("{REMOTE_SHARE}a=x-multi-stream:2 1 1 1\r\n");
+        let offer = with_line(&with_line(OFFER, "data_2", DATA_LINE), "video_2", &share);
+        call.receive(&offer).await;
+        call.receive(&offer.replace("2 1 1 1", "2 5000 80 40"))
+            .await;
+        let sdp = call.peer.current_remote_description().unwrap().to_string();
+        assert!(sdp.contains("a=ssrc-group:FID 5000 5040"));
+        assert_eq!(call.plan.screen_share_mids, ["video_2"]);
+        call.peer.close();
+    }
+
     impl IncomingDirectCall {
         async fn receive(&mut self, offer: &str) {
             self.receive_with_hold(offer, false).await;
@@ -1494,6 +1526,7 @@ mod re_offer_tests {
                 &self.peer,
                 None,
                 offer,
+                Some(&self.plan),
                 AnswerVideo::Receive,
                 self.local_video
                     .share_live()
@@ -2118,6 +2151,7 @@ mod re_offer_tests {
             &peer,
             None,
             &with_second_video_line(OFFER),
+            None,
             AnswerVideo::Receive,
             None,
             None,
@@ -2345,6 +2379,7 @@ mod re_offer_tests {
             &call.peer,
             None,
             &re_offer,
+            Some(&call.plan),
             AnswerVideo::Receive,
             None,
             None,

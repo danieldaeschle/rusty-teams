@@ -105,7 +105,7 @@ impl Transport for ScriptedTab {
         Box::pin(async { Ok(()) })
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+    fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
         Box::pin(async { Ok(Diagnosis::default()) })
     }
 }

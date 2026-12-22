@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, RecentScope, Store};
 
+use crate::auth::Caller;
 use crate::hub::{
     AgentHub, FreeWritingAsk, MessageAction, NewProposal, NewReactionProposal, ProposalFile,
     ProposalImage, ProposalMention,
@@ -38,6 +39,8 @@ use crate::source::{
 
 const REVIEW_NEXT: &str = "The user reviews this now. Before you end your turn, call wait_for_event until the result for this proposal_id arrives; revision_requested carries feedback: write it again with that feedback. If you stop earlier, the result comes with your next call as your_outcomes.";
 const WAIT_FOR_EVENT: &str = "wait_for_event";
+const SCHEDULE_WAKEUP: &str = "schedule_wakeup";
+const SESSION_ID: &str = "session_id";
 const NOT_ALLOWED: &str =
     "conversation not found or not allowed (allow it in rusty-teams Settings > MCP)";
 const WRITE_DISABLED: &str = "writing is turned off (enable it in rusty-teams Settings > MCP)";
@@ -391,6 +394,35 @@ fn render(value: serde_json::Value) -> String {
 
 fn failure(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+fn authenticated_caller(context: &RequestContext<RoleServer>) -> Caller {
+    context
+        .extensions
+        .get::<axum::http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<Caller>())
+        .cloned()
+        .unwrap_or(Caller::Global)
+}
+
+/// A session_id in the arguments is only a claim: a run's own credential decides it, the global token gets none.
+fn with_proven_session(
+    mut request: CallToolRequestParams,
+    caller: Caller,
+) -> CallToolRequestParams {
+    let arguments = request.arguments.get_or_insert_with(Default::default);
+    match caller.session_id() {
+        Some(session_id) => {
+            arguments.insert(SESSION_ID.to_owned(), json!(session_id));
+        }
+        None if request.name == SCHEDULE_WAKEUP => {
+            arguments.insert(SESSION_ID.to_owned(), json!(""));
+        }
+        None => {
+            arguments.remove(SESSION_ID);
+        }
+    }
+    request
 }
 
 #[tool_router]
@@ -1133,7 +1165,7 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<ScheduleWakeupParams>,
     ) -> Result<String, String> {
-        ensure_short(&[("reason", &params.reason)])?;
+        ensure_short(&[("reason", &params.reason), ("prompt", &params.prompt)])?;
         let wakeup = self.hub.schedule_wakeup(
             &params.session_id,
             Duration::from_secs(params.delay_seconds),
@@ -1468,6 +1500,7 @@ impl TeamsTools {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let tool = request.name.clone();
+        let request = with_proven_session(request, authenticated_caller(&context));
         let mut response = self
             .tool_router
             .call(ToolCallContext::new(self, request, context))
