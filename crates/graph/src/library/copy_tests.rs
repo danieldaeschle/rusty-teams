@@ -37,7 +37,7 @@ impl Transport for CopyTab {
         panic!("copy fixture must not reload the app")
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+    fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, session::Result<Diagnosis>> {
         panic!("copy fixture must not diagnose a login")
     }
 }

@@ -545,6 +545,7 @@ dependencies = [
  "chrono",
  "gpui-kit",
  "graph",
+ "libc",
  "log",
  "mcp",
  "serde_json",

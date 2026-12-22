@@ -1019,7 +1019,9 @@ mod tests {
         let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
         let mut request = Request::with_body(Method::Post, &url, json!({"color": 10}));
         request.no_redirects = true;
-        let answer = http.exchange(&request, None).await.unwrap();
+        let mut answered = false;
+        let answer = http.exchange(&request, None, &mut answered).await.unwrap();
+        assert!(answered);
         assert_eq!(answer.status, 307);
         server.await.unwrap();
     }
@@ -1052,7 +1054,9 @@ mod tests {
             no_redirects: true,
             ..Request::get(&url)
         };
-        let answer = http.exchange(&request, None).await.unwrap();
+        let mut answered = false;
+        let answer = http.exchange(&request, None, &mut answered).await.unwrap();
+        assert!(answered);
         assert_eq!(answer.status, 303);
         server.await.unwrap();
     }
