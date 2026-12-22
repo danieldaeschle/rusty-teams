@@ -186,14 +186,22 @@ pub fn scale_for(width: u32, height: u32, max_fs: u32) -> f64 {
     scale
 }
 
-/// The largest even size within `max_fs` macroblocks, `None` when the frame already fits.
+/// The largest size within `max_fs` macroblocks, `None` when the frame already fits.
+/// Width is rounded down to a multiple of 8 when possible so I420 luma and chroma strides
+/// stay 4-byte aligned for GPU compute shaders and encoders.
 pub fn fit_max_fs(width: u32, height: u32, max_fs: u32) -> Option<(u32, u32)> {
     let scale = scale_for(width, height, max_fs);
     if scale <= 1.0 {
         return None;
     }
-    let even = |side: u32| ((f64::from(side) / scale) as u32 & !1).max(2);
-    Some((even(width), even(height)))
+    let scaled_width = (f64::from(width) / scale) as u32;
+    let fitted_width = if scaled_width >= 8 {
+        scaled_width & !7
+    } else {
+        (scaled_width & !1).max(2)
+    };
+    let fitted_height = ((f64::from(height) / scale) as u32 & !1).max(2);
+    Some((fitted_width, fitted_height))
 }
 
 /// The largest frame any requested layer may send, in macroblocks; 0 when a layer has no limit.
@@ -375,7 +383,7 @@ mod tests {
     #[test]
     fn a_frame_shrinks_to_the_requested_macroblocks_and_then_needs_no_scaling() {
         let (width, height) = fit_max_fs(1280, 720, 920).expect("shrinks");
-        assert_eq!((width % 2, height % 2), (0, 0));
+        assert_eq!((width % 8, height % 2), (0, 0));
         assert!(macroblocks(f64::from(width), f64::from(height)) <= 920);
         assert!(width >= 600 && height >= 340, "{width}x{height}");
         assert_eq!(scale_for(width, height, 920), 1.0);

@@ -9,9 +9,10 @@ use store::{MessageImportance, MessageRecord};
 use teams_core::roster_event::{RosterEvent, roster_event};
 use teams_core::{
     AdaptiveCard, AnnouncementBanner, CallEvent, CallPhase, Draft, FileCard, ForwardHeader,
-    ForwardInfo, ImageRef, JumboEmoji, LinkPreview, ReactionInfo, Span, adaptive_cards,
-    attachments, call_event, card_texts, files, forwarded_texts, forwards, images, is_forwarded,
-    jumbo_emoji, link_preview, linked_message_spans_with, meeting_link_in_html, message_spans,
+    ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, ReactionInfo, Span,
+    adaptive_cards_from_attachments, attachments, call_event, card_texts, files,
+    files_from_attachments, forwarded_texts, forwards, images, is_forwarded, jumbo_emoji,
+    link_preview_with_attachments, linked_message_spans_with, meeting_link_in_html, message_spans,
     quotes, reactions, readable_text, translated_spans,
 };
 
@@ -645,6 +646,15 @@ pub fn message_draft(record: &MessageRecord) -> Draft {
     Draft::from_spans(&own_spans).trimmed()
 }
 
+/// `message_draft` with its user and bot mentions, each tied to its own place in the text.
+pub fn message_draft_with_mentions(record: &MessageRecord) -> (Draft, Vec<MentionInput>) {
+    let own_spans: Vec<Span> = message_spans(record)
+        .into_iter()
+        .filter(|span| !matches!(span, Span::Quote { .. }))
+        .collect();
+    Draft::from_spans_with_mentions(&own_spans, &teams_core::mentions(record))
+}
+
 pub fn reply_excerpt(record: &MessageRecord) -> String {
     let own_spans: Vec<Span> = message_spans(record)
         .into_iter()
@@ -954,6 +964,8 @@ fn message_row_with(
     } else {
         strip_image_placeholders(blocks)
     };
+    let parsed_attachments = attachments(record);
+    let forwarded = is_forwarded(record);
     MessageRow {
         key: record.message_id.clone(),
         conversation_id: record.conversation_id.clone(),
@@ -965,7 +977,7 @@ fn message_row_with(
         time: clock_label(record.created_at, context.offset),
         day_header: Some(format::day_label(local.date_naive(), context.today)),
         blocks,
-        jumbo: (!record.deleted && !is_forwarded(record))
+        jumbo: (!record.deleted && !forwarded)
             .then(|| jumbo_emoji(&record.body_html))
             .flatten(),
         edited: record.edited_at.is_some() && !record.deleted,
@@ -974,17 +986,17 @@ fn message_row_with(
         images,
         local_images: Vec::new(),
         sent_previews: Vec::new(),
-        files: files(record),
-        link_preview: link_preview(record),
+        files: files_from_attachments(&parsed_attachments),
+        link_preview: link_preview_with_attachments(record, &parsed_attachments),
         meeting_link: (!record.deleted)
             .then(|| meeting_link_in_html(&record.body_html))
             .flatten(),
         adaptive_cards: match context.card_overrides.get(&record.message_id) {
             Some(replaced) if replaced.basis == record.attachments_json => replaced.cards.clone(),
-            _ => adaptive_cards(record),
+            _ => adaptive_cards_from_attachments(&parsed_attachments),
         },
         subject: record.subject.clone(),
-        banner: AnnouncementBanner::from_attachments(&attachments(record)),
+        banner: AnnouncementBanner::from_attachments(&parsed_attachments),
         importance: if record.deleted {
             MessageImportance::Normal
         } else {
@@ -996,7 +1008,7 @@ fn message_row_with(
         receipt: Receipt::Hidden,
         receipt_label: None,
         own,
-        forwarded: is_forwarded(record),
+        forwarded,
         translation: translation.line,
         call: None,
     }

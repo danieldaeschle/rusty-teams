@@ -52,7 +52,10 @@ impl Transport for Pages {
         Box::pin(async { Ok(()) })
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+    fn diagnose(
+        &self,
+        _apps: &'static [session::App],
+    ) -> BoxFuture<'_, session::Result<Diagnosis>> {
         Box::pin(async { Ok(Diagnosis::default()) })
     }
 }
