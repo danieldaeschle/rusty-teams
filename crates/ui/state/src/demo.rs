@@ -544,27 +544,44 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
             chat_id: chat.id.to_owned(),
         })
         .filter(|candidate| matches(candidate.display_name()));
-    let scope: Vec<MentionCandidate> = if conversation_id.starts_with("demo-channel") {
-        [
-            MentionCandidate::Channel {
-                channel_id: conversation_id.to_owned(),
-                name: "General".to_owned(),
-            },
-            MentionCandidate::Team {
-                team_id: "demo-team-1".to_owned(),
-                name: "Platform".to_owned(),
-            },
-            MentionCandidate::Tag {
-                tag_id: "demo-tag-design".to_owned(),
-                name: "Designers".to_owned(),
-                member_count: Some(3),
-            },
-        ]
-        .into_iter()
-        .filter(|candidate| matches(candidate.display_name()))
-        .collect()
-    } else {
-        Vec::new()
+    // As in Teams: `@` alone lists people only, and `@channel` and `@team` always match. The
+    // team is offered only in a standard channel.
+    let scope: Vec<MentionCandidate> = match demo_channel(conversation_id) {
+        Some((team_id, team_name, channel_name)) if !needle.is_empty() => {
+            let team = (channel_name != DEMO_PRIVATE_CHANNEL).then(|| {
+                (
+                    "team",
+                    MentionCandidate::Team {
+                        team_id: team_id.to_owned(),
+                        name: team_name.to_owned(),
+                    },
+                )
+            });
+            team.into_iter()
+                .chain([
+                    (
+                        "channel",
+                        MentionCandidate::Channel {
+                            channel_id: conversation_id.to_owned(),
+                            name: channel_name.to_owned(),
+                        },
+                    ),
+                    (
+                        "",
+                        MentionCandidate::Tag {
+                            tag_id: "demo-tag-design".to_owned(),
+                            name: "Designers".to_owned(),
+                            member_count: Some(3),
+                        },
+                    ),
+                ])
+                .filter(|(keyword, candidate)| {
+                    keyword.starts_with(&needle) || matches(candidate.display_name())
+                })
+                .map(|(_, candidate)| candidate)
+                .collect()
+        }
+        _ => Vec::new(),
     };
     let app = bot_app();
     // Only the bot's own chat has it as a member.
@@ -582,6 +599,17 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
         .chain(scope)
         .chain(everyone)
         .collect()
+}
+
+/// The team id, team name and channel name of a demo channel id (`demo-channel-{team}-{channel}`).
+fn demo_channel(conversation_id: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    let (team, channel) = conversation_id
+        .strip_prefix("demo-channel-")?
+        .split_once('-')?;
+    let (team_id, team_name, channels) =
+        DEMO_TEAMS.get(team.parse::<usize>().ok()?.checked_sub(1)?)?;
+    let channel_name = channels.get(channel.parse::<usize>().ok()?.checked_sub(1)?)?;
+    Some((team_id, team_name, channel_name))
 }
 
 pub fn send_in_chat(
@@ -3504,6 +3532,24 @@ mod tests {
         assert_eq!(chat[0].display_name(), "Mara Lindqvist");
         let channel = mention_candidates("demo-channel-1-1", "gen");
         assert!(matches!(channel[0], MentionCandidate::Channel { .. }));
+        assert!(
+            mention_candidates("demo-channel-1-1", "")
+                .iter()
+                .all(|candidate| matches!(candidate, MentionCandidate::Person(_)))
+        );
+        assert!(matches!(
+            &mention_candidates("demo-channel-1-1", "team")[..],
+            [MentionCandidate::Team { name, .. }] if name == "Platform"
+        ));
+        // Operations › Runbooks is private: the channel by its own name, no team.
+        assert!(matches!(
+            &mention_candidates("demo-channel-3-3", "team")[..],
+            []
+        ));
+        assert!(matches!(
+            &mention_candidates("demo-channel-3-3", "chan")[..],
+            [MentionCandidate::Channel { name, .. }] if name == "Runbooks"
+        ));
         let all = mention_candidates("demo-chat-release", "");
         assert_eq!(all.len(), 6);
         assert!(matches!(all[5], MentionCandidate::Everyone { .. }));
