@@ -348,12 +348,15 @@ impl CalendarState {
         self.reply_to_event(occurrence, master, reply, comment, cx);
     }
 
-    /// Whether the agenda or the grid still shows `event`, where the peek finds its events.
+    /// Whether the agenda or the grid still holds `event`, also as a copy a merged meeting
+    /// stands for.
     fn is_loaded(&self, event: &CalendarEvent, cx: &gpui_kit::App) -> bool {
-        let in_grid = self
-            .calendar_week
+        let week = &self.calendar_week;
+        let in_grid = week
             .events
             .iter()
+            .chain(&week.source_events)
+            .chain(&week.restored_events)
             .any(|other| same_source_event(other, event));
         in_grid
             || self.app.upgrade().is_some_and(|app| {
@@ -715,12 +718,13 @@ fn retry_uid(event: &CalendarEvent, master: Option<&str>) -> Option<String> {
 /// What tells loaded copies apart, as `same_source_event` does.
 fn copy_key(event: &CalendarEvent) -> String {
     format!(
-        "{:?}|{:?}|{:?}|{}|{}",
+        "{:?}|{:?}|{:?}|{}|{}.{}",
         event.source,
         event.account_id,
         event.calendar_id,
         event.object_id,
-        event.start.timestamp_millis()
+        event.start.timestamp(),
+        event.start.timestamp_subsec_nanos()
     )
 }
 
@@ -1271,6 +1275,45 @@ mod tests {
             grid,
             answers(&[("monday", Accepted), ("tuesday", NotResponded)])
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_series_reply_goes_out_for_a_copy_a_merged_meeting_stands_for(cx: &mut TestAppContext) {
+        use ResponseType::Accepted;
+        let (app, calendar) = reply_test_lists(cx);
+        // Monday is on screen as another copy: the opened one is only among the grid's sources.
+        app.update(cx, |state, _| {
+            state
+                .calendar_events
+                .retain(|event| event.object_id != "monday")
+        });
+        let opened = calendar.update(cx, |state, _| {
+            let week = &mut state.calendar_week;
+            week.events.retain(|event| event.object_id != "monday");
+            let monday = week
+                .source_events
+                .iter_mut()
+                .find(|event| event.object_id == "monday")
+                .unwrap();
+            monday.series_master_id = Some("master".into());
+            monday.clone()
+        });
+        calendar.update(cx, |state, cx| {
+            state.respond_to_series(&opened, Reply::Accept, "", cx)
+        });
+        assert!(app.read_with(cx, |state, _| state.notice.is_none()));
+        let [_, _, sources] = shown_answers(&app, &calendar, cx);
+        assert_eq!(sources[0], ("monday".to_owned(), Accepted));
+    }
+
+    #[test]
+    fn copies_a_microsecond_apart_are_told_apart() {
+        let copy = event("monday", "account-a");
+        let later = CalendarEvent {
+            start: copy.start + chrono::Duration::microseconds(1),
+            ..copy.clone()
+        };
+        assert_ne!(super::copy_key(&copy), super::copy_key(&later));
     }
 
     #[test]
