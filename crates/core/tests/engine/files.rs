@@ -125,7 +125,119 @@ async fn discarding_an_upload_deletes_the_drive_item() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
     engine.discard_attachment(&uploaded()).await.unwrap();
+    engine.retry_discarded_attachments().await.unwrap();
     assert_eq!(fake.calls(), ["delete_file item-1"]);
+}
+#[tokio::test]
+async fn a_failed_discard_is_retried_after_restart_until_it_succeeds() {
+    let directory = tempfile::tempdir().unwrap();
+    let fake = Arc::new(Fake::default());
+    let open = || {
+        let store = store::Store::open(&directory.path().join("cache.sqlite3")).unwrap();
+        teams_core::SyncEngine::new(Handle(fake.clone()), Arc::new(store))
+    };
+    *fake.delete_status.lock().unwrap() = Some(503);
+    let engine = open();
+    let file = uploaded();
+    engine.discard_attachment(&file).await.unwrap_err();
+    drop(engine);
+
+    let engine = open();
+    engine.retry_discarded_attachments().await.unwrap_err();
+    assert_eq!(
+        engine.store().pending_discards().unwrap(),
+        [store::DiscardedUpload {
+            drive_id: file.drive_id,
+            item_id: file.item_id,
+            etag: file.etag,
+        }]
+    );
+    *fake.delete_status.lock().unwrap() = None;
+    engine.retry_discarded_attachments().await.unwrap();
+    engine.retry_discarded_attachments().await.unwrap();
+    assert_eq!(fake.calls(), ["delete_file item-1"; 3]);
+}
+#[tokio::test]
+async fn repeated_discards_keep_one_retry_per_drive_item() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    *fake.delete_status.lock().unwrap() = Some(403);
+    for drive in ["first", "first", "second"] {
+        let file = UploadedFile {
+            drive_id: drive.into(),
+            ..uploaded()
+        };
+        engine.discard_attachment(&file).await.unwrap_err();
+    }
+
+    let mut drives: Vec<_> = engine
+        .store()
+        .pending_discards()
+        .unwrap()
+        .into_iter()
+        .map(|file| file.drive_id)
+        .collect();
+    drives.sort();
+    assert_eq!(drives, ["first", "second"]);
+    *fake.delete_status.lock().unwrap() = None;
+    engine.retry_discarded_attachments().await.unwrap();
+    assert!(engine.store().pending_discards().unwrap().is_empty());
+}
+#[tokio::test]
+async fn reattaching_a_discarded_upload_cancels_the_delete() {
+    let fake = Arc::new(Fake::default());
+    let engine = Arc::new(channel_engine(&fake).await);
+    let guest = engine_with(&fake, small_pages()).with_home_engine(engine.clone());
+    let file = UploadedFile {
+        home_drive: true,
+        ..uploaded()
+    };
+    *fake.delete_status.lock().unwrap() = Some(503);
+    guest.discard_attachment(&file).await.unwrap_err();
+    assert!(guest.store().pending_discards().unwrap().is_empty());
+    assert_eq!(engine.store().pending_discards().unwrap().len(), 1);
+    drop(guest);
+
+    *fake.delete_status.lock().unwrap() = None;
+    *fake.cloud_file.lock().unwrap() = Some(file.clone());
+    let picked = graph::CloudFile {
+        name: file.name,
+        web_url: file.web_url,
+        size: 10,
+        drive_id: None,
+        item_id: None,
+        last_opened: None,
+    };
+    engine.attach_cloud_file(CHANNEL, &picked).await.unwrap();
+    engine.retry_discarded_attachments().await.unwrap();
+    assert_eq!(fake.calls(), ["delete_file item-1"]);
+}
+#[tokio::test]
+async fn discard_retries_also_protect_a_version_without_an_attachment_guid() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    let file = UploadedFile {
+        etag: r#""abc,3""#.into(),
+        ..uploaded()
+    };
+    *fake.delete_status.lock().unwrap() = Some(503);
+    engine.discard_attachment(&file).await.unwrap_err();
+    *fake.delete_status.lock().unwrap() = None;
+    engine.retry_discarded_attachments().await.unwrap();
+    assert_eq!(fake.calls(), ["delete_file item-1"; 2]);
+}
+#[tokio::test]
+async fn discard_retries_stop_when_the_upload_is_gone_or_changed() {
+    for status in [404, 412] {
+        let fake = Arc::new(Fake::default());
+        let engine = engine_with(&fake, small_pages());
+        *fake.delete_status.lock().unwrap() = Some(503);
+        engine.discard_attachment(&uploaded()).await.unwrap_err();
+        *fake.delete_status.lock().unwrap() = Some(status);
+        engine.retry_discarded_attachments().await.unwrap();
+        engine.retry_discarded_attachments().await.unwrap();
+        assert_eq!(fake.calls(), ["delete_file item-1"; 2]);
+    }
 }
 #[tokio::test]
 async fn an_edit_keeps_the_images_and_files_of_the_original() {
@@ -419,7 +531,7 @@ async fn gif_and_sticker_images_load_without_graph_and_keep_their_cache_key() {
     assert!(engine.image(proxied).is_some());
 }
 #[tokio::test]
-async fn a_public_card_picture_loads_without_a_token_and_account_ones_are_refused() {
+async fn a_public_card_picture_uses_the_teams_proxy_and_account_ones_are_refused() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
     let image = |url: &str| teams_core::ImageRef {
@@ -432,7 +544,11 @@ async fn a_public_card_picture_loads_without_a_token_and_account_ones_are_refuse
     let public = "https://img.example/hero.png";
     let mut events = engine.subscribe();
     engine.fetch_public_image(&image(public)).await.unwrap();
-    assert_eq!(*fake.external_requests.lock().unwrap(), [public]);
+    assert!(fake.external_requests.lock().unwrap().is_empty());
+    assert_eq!(
+        *fake.hosted_requests.lock().unwrap(),
+        [chatsvc::card_image_proxy_url(public)]
+    );
     assert_eq!(
         events.try_recv().unwrap(),
         CoreEvent::ImagesChanged {
@@ -452,7 +568,7 @@ async fn a_public_card_picture_loads_without_a_token_and_account_ones_are_refuse
             "{refused}"
         );
     }
-    assert_eq!(fake.external_requests.lock().unwrap().len(), 1);
+    assert!(fake.external_requests.lock().unwrap().is_empty());
 }
 #[tokio::test]
 async fn a_failed_image_fetch_is_an_error_and_can_be_retried() {

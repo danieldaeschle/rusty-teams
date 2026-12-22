@@ -1,9 +1,15 @@
 import datetime
+import io
+import subprocess
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 
-from nightly import nightly_tag, next_version, stale_nightlies
+from nightly import main, nightly_tag, next_version, stale_nightlies
 
 NOW = datetime.datetime(2026, 11, 27, 3, 5, tzinfo=datetime.timezone.utc)
+TAG = "v0.7.0-nightly.202611270305"
+SHA = "1" * 40
 
 
 class VersionTests(unittest.TestCase):
@@ -25,6 +31,46 @@ class PruneTests(unittest.TestCase):
         tags = ["v0.6.1", "v0.7.0-rc.1", "v0.8.0-nightly.202611300300", *nightlies]
         stale = stale_nightlies(tags, keep=3)
         self.assertEqual(stale, nightlies[:8])
+
+
+class ExistingTagTests(unittest.TestCase):
+    def invoke(self, runs):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with patch("nightly.run", side_effect=["owner/repo", TAG, SHA, runs]) as run:
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                result = main()
+        self.assertEqual(run.call_count, 4)
+        self.assertEqual(
+            run.call_args.args[:5],
+            ("gh", "api", "-X", "GET", f"repos/owner/repo/actions/runs?branch={TAG}&head_sha={SHA}&per_page=100"),
+        )
+        return result, stdout.getvalue(), stderr.getvalue()
+
+    def test_existing_build_keeps_the_skip(self):
+        result, stdout, stderr = self.invoke(f".github/workflows/build.yml\t{TAG}\t{SHA}")
+        self.assertEqual(result, 0)
+        self.assertIn(f"found a build.yml run for {TAG}", stdout)
+        self.assertEqual(stderr, "")
+
+    def test_missing_build_reports_manual_recovery_without_dispatching(self):
+        result, stdout, stderr = self.invoke("")
+        self.assertEqual(result, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn(f"No build.yml run found for nightly tag {TAG}", stderr)
+        self.assertIn(f"gh workflow run build.yml --repo owner/repo --ref {TAG}", stderr)
+
+    def test_other_workflows_tags_or_commits_do_not_count(self):
+        runs = (
+            f".github/workflows/nightly.yml\t{TAG}\t{SHA}\n"
+            f".github/workflows/build.yml\t{TAG}1\t{SHA}\n"
+            f".github/workflows/build.yml\t{TAG}\t{'2' * 40}"
+        )
+        self.assertEqual(self.invoke(runs)[0], 1)
+
+    def test_lookup_failure_is_not_treated_as_a_missing_run(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.invoke(subprocess.CalledProcessError(1, "gh api"))
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ impl From<&NewEvent> for GoogleEventDraft {
             end: event.end,
             local: iana_time_zone::get_timezone()
                 .ok()
-                .map(|iana_zone| local_times(event, &chrono::Local, iana_zone)),
+                .and_then(|iana_zone| local_times(event, iana_zone)),
             attendees: event.attendees.clone(),
             details: event.details.clone(),
             join_url: None,
@@ -44,14 +44,23 @@ impl From<&NewEvent> for GoogleEventDraft {
     }
 }
 
-/// Google gets the computer's zone, so the wall-clock times come from that zone too:
-/// `local_start` is in the Outlook mailbox zone, which can differ.
-fn local_times(event: &NewEvent, zone: &impl chrono::TimeZone, iana_zone: String) -> LocalTimes {
-    LocalTimes {
-        start: event.start.with_timezone(zone).naive_local(),
-        end: event.end.with_timezone(zone).naive_local(),
+/// Times in the OS zone whose name Google gets (`chrono::Local` follows `TZ`); UTC if unknown.
+fn local_times(event: &NewEvent, iana_zone: String) -> Option<LocalTimes> {
+    // `/etc/localtime` can point into `zoneinfo/posix/` or `zoneinfo/right/`.
+    let iana_zone = ["posix/", "right/"]
+        .iter()
+        .find_map(|prefix| iana_zone.strip_prefix(prefix))
+        .map(str::to_owned)
+        .unwrap_or(iana_zone);
+    let Ok(zone) = iana_zone.parse::<chrono_tz::Tz>() else {
+        log::warn!("unknown time zone {iana_zone:?}, the Google event goes out in UTC");
+        return None;
+    };
+    Some(LocalTimes {
+        start: event.start.with_timezone(&zone).naive_local(),
+        end: event.end.with_timezone(&zone).naive_local(),
         iana_zone,
-    }
+    })
 }
 
 pub fn rrule_for_repeat(repeat: Repeat, start: chrono::NaiveDateTime) -> Option<String> {
@@ -254,10 +263,16 @@ mod tests {
             details: String::new(),
             show_as: ShowAs::Busy,
         };
-        let pacific = chrono::FixedOffset::west_opt(7 * 3600).unwrap();
-        let local = local_times(&event, &pacific, "America/Los_Angeles".into());
+        let local = local_times(&event, "America/Los_Angeles".into()).unwrap();
         assert_eq!(local.start.to_string(), "2026-10-14 11:00:00");
         assert_eq!(local.end.to_string(), "2026-10-14 11:30:00");
         assert_eq!(local.iana_zone, "America/Los_Angeles");
+        // The times always match the zone name, whatever `TZ` says.
+        let new_york = local_times(&event, "America/New_York".into()).unwrap();
+        assert_eq!(new_york.start.to_string(), "2026-10-14 14:00:00");
+        assert!(local_times(&event, "Not/AZone".into()).is_none());
+        let posix = local_times(&event, "posix/Europe/Berlin".into()).unwrap();
+        assert_eq!(posix.start.to_string(), "2026-10-14 20:00:00");
+        assert_eq!(posix.iana_zone, "Europe/Berlin");
     }
 }

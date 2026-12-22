@@ -8,6 +8,8 @@ pub(super) struct NextPeer {
     pub(super) remote_audio: Option<RtcAudioTrack>,
     pub(super) reply_tags: Vec<String>,
     pub(super) deadline: Option<Instant>,
+    pub(super) recovery: bool,
+    pub(super) recovery_answer: Option<String>,
     pub(super) connected: bool,
     pub(super) retargeted: bool,
 }
@@ -121,12 +123,15 @@ pub(super) async fn start_escalation(
     links: &CallbackLinks,
     media_leg_id: &str,
     acceptance_links: &BTreeMap<String, String>,
+    with_data_channel: bool,
 ) -> Result<NextPeer> {
     let url = acceptance_links
         .get("mediaRenegotiation")
         .ok_or_else(|| Error::Signaling("acceptance without a mediaRenegotiation link".into()))?;
-    let session = open_peer(factory, grant, &options.relay_host, false)?;
-    let media = create_offer(&session.peer, factory, track, Layout::Conference, None).await?;
+    let session = open_peer(factory, grant, &options.relay_host, with_data_channel)?;
+    let media = create_offer(&session.peer, factory, track, Layout::Conference, None)
+        .await
+        .inspect_err(|_| session.peer.close())?;
     let body = renegotiation_body(
         &remote.participant,
         links,
@@ -140,15 +145,20 @@ pub(super) async fn start_escalation(
     remote
         .signaling
         .post_json("POST mediaRenegotiation", url, body)
-        .await?;
+        .await
+        .inspect_err(|_| session.peer.close())?;
     Ok(NextPeer {
         session,
         offered: Some(media),
         answered: None,
-        leg_links: acceptance_links.clone(),
+        // Promotion overlays only links assigned to this peer. The live leg
+        // may receive newer controls while the replacement negotiates.
+        leg_links: BTreeMap::new(),
         remote_audio: None,
         reply_tags,
         deadline: Some(Instant::now() + NEXT_PEER_LIMIT),
+        recovery: false,
+        recovery_answer: None,
         connected: false,
         retargeted: false,
     })
@@ -177,10 +187,14 @@ pub(super) async fn escalate(
         links,
         media_leg_id,
         acceptance_links,
+        false,
     )
     .await
     {
-        Ok(pending) => {
+        Ok(mut pending) => {
+            // The mixer may assign callLeg only in its acceptance. Recovery
+            // calls start_escalation directly with the original leg's links.
+            pending.leg_links.clone_from(acceptance_links);
             timeline.record("escalation", "new peer connection, new offer sent");
             if let Some(media) = &pending.offered {
                 timeline.record_sdp("local offer", &media.signaled.sdp);
@@ -196,6 +210,22 @@ pub(super) async fn escalate(
     }
 }
 
+/// A pending peer can already be sending local video before it is promoted.
+/// Detach its own senders without disturbing the current (or other pending) peer.
+pub(super) fn close_pending_peer(peer: &PeerConnection) {
+    for transceiver in peer.transceivers() {
+        if transceiver.direction() != RtpTransceiverDirection::Stopped
+            && matches!(
+                transceiver.receiver().track(),
+                Some(MediaStreamTrack::Video(_))
+            )
+        {
+            LocalVideo::clear_line(&transceiver);
+        }
+    }
+    peer.close();
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn answer_on_new_peer(
     factory: &PeerConnectionFactory,
@@ -203,6 +233,7 @@ pub(super) async fn answer_on_new_peer(
     options: &CallOptions,
     track: &RtcAudioTrack,
     teams_offer: &str,
+    hold: bool,
     camera_on: bool,
     camera: Option<&RtcVideoTrack>,
     share: Option<&RtcVideoTrack>,
@@ -220,6 +251,7 @@ pub(super) async fn answer_on_new_peer(
         &session.peer,
         Some(track),
         teams_offer,
+        None,
         video,
         None,
         share,
@@ -227,10 +259,57 @@ pub(super) async fn answer_on_new_peer(
         None,
         true,
         true,
-        false,
+        hold,
     )
-    .await?;
+    .await
+    .inspect_err(|_| close_pending_peer(&session.peer))?;
     Ok((session, answered))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn first_replacement_answer_preserves_meeting_hold_only_on_the_wire() {
+    use libwebrtc::audio_source::native::NativeAudioSource;
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+
+    let factory = devices::shared_factory();
+    let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+    let microphone = factory.create_audio_track("microphone", source);
+    let options = CallOptions {
+        relay_host: "127.0.0.1".into(),
+        ..Default::default()
+    };
+    let grant = RelayGrant {
+        credentials: crate::relay::RelayCredentials {
+            realm: String::new(),
+            username: "test".into(),
+            password: "test".into(),
+        },
+        expires_in_seconds: 60,
+    };
+    for held in [true, false] {
+        let (session, answered) = answer_on_new_peer(
+            &factory,
+            &grant,
+            &options,
+            &microphone,
+            include_str!("../../tests/fixtures/teams_p2p_offer.sdp"),
+            held,
+            false,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let local = session
+            .peer
+            .current_local_description()
+            .unwrap()
+            .to_string();
+        session.peer.close();
+        assert_eq!(is_hold(&answered.answer_sdp).unwrap(), held);
+        assert!(!is_hold(&local).unwrap());
+    }
 }
 
 pub(super) fn video_lines_from_answer(
@@ -244,11 +323,13 @@ pub(super) fn video_lines_from_answer(
 }
 
 pub(super) async fn send_media_answer(
+    session: &mut PeerSession,
     remote: &RemoteCall,
     links: &CallbackLinks,
     reply_links: &BTreeMap<String, String>,
     answered: &AnsweredMedia,
     media_leg_id: &str,
+    sharing: bool,
 ) -> Result<(BTreeMap<String, String>, String)> {
     let url = reply_links
         .get("mediaAnswer")
@@ -258,11 +339,17 @@ pub(super) async fn send_media_answer(
         links,
         &answered.answer_sdp,
         media_leg_id,
+        sharing,
     );
+    let tag = body["mediaAnswer"]["links"]["mediaAcknowledgement"]
+        .as_str()
+        .and_then(callback_tag);
     let response = remote
         .signaling
         .post_json_body("POST mediaAnswer", url, body)
-        .await?;
+        .await;
+    session.note_answer(tag, &response);
+    let response = response?;
     Ok((nested_links(&response), object_keys(&response)))
 }
 
@@ -423,6 +510,7 @@ pub(super) async fn camera_devices(mode: VideoMode) -> Vec<CameraDevice> {
         VideoMode::Pattern => vec![CameraDevice {
             key: "pattern".into(),
             name: "Test pattern".into(),
+            dshow_alias: None,
         }],
         VideoMode::Off => Vec::new(),
         VideoMode::Platform => tokio::task::spawn_blocking(list_cameras)
@@ -667,10 +755,14 @@ pub(super) fn start_camera_line(
 
 pub(super) fn defer_to_new_peer(
     change: Change,
+    meeting_hold: Option<&mut super::setup::MeetingHold>,
     deferred: &mut Vec<Change>,
     local_video: &mut LocalVideo,
     control: &CallControl,
 ) {
+    if meeting_hold.is_some_and(|hold| hold.superseded(&change)) {
+        return;
+    }
     match change {
         Change::Camera(true) => {
             control.send(CallUpdate::Camera(true));
@@ -723,12 +815,12 @@ pub(super) fn drop_camera_preview(local_video: &mut LocalVideo, control: &CallCo
 /// the capture. The call loop waits that long at most.
 pub(super) const CAMERA_PICK_LIST_LIMIT: Duration = Duration::from_secs(1);
 
-/// The camera list from `list`, run off the call loop's thread. `None` if
+/// The camera inventory from `list`, run off the call loop's thread. `None` if
 /// it takes longer than `limit`, as with a driver that hangs, or fails.
-pub(super) async fn cameras_within(
-    list: impl FnOnce() -> Vec<CameraDevice> + Send + 'static,
+async fn camera_inventory_within(
+    list: impl FnOnce() -> crate::camera::CameraInventory + Send + 'static,
     limit: Duration,
-) -> Option<Vec<CameraDevice>> {
+) -> Option<crate::camera::CameraInventory> {
     timeout(limit, tokio::task::spawn_blocking(list))
         .await
         .ok()?
@@ -736,23 +828,39 @@ pub(super) async fn cameras_within(
 }
 
 /// Whether a pick of `choice` keeps the running camera. Without a camera
-/// list in time it does not: the capture restarts, which lists the cameras
+/// inventory in time it does not: the capture restarts, which lists the cameras
 /// on its own thread.
+pub(super) async fn camera_kept_for_inventory(
+    local_video: &LocalVideo,
+    choice: &DeviceChoice,
+    list: impl FnOnce() -> crate::camera::CameraInventory + Send + 'static,
+    limit: Duration,
+) -> bool {
+    let inventory = if local_video.camera_list_needed_for(choice) {
+        match camera_inventory_within(list, limit).await {
+            Some(inventory) => inventory,
+            None => return false,
+        }
+    } else {
+        crate::camera::CameraInventory::from_cameras(Vec::new())
+    };
+    local_video.keeps_camera_for_inventory(choice, inventory)
+}
+
+#[cfg(test)]
 pub(super) async fn camera_kept_for(
     local_video: &LocalVideo,
     choice: &DeviceChoice,
     list: impl FnOnce() -> Vec<CameraDevice> + Send + 'static,
     limit: Duration,
 ) -> bool {
-    let cameras = if local_video.camera_list_needed_for(choice) {
-        match cameras_within(list, limit).await {
-            Some(cameras) => cameras,
-            None => return false,
-        }
-    } else {
-        Vec::new()
-    };
-    local_video.keeps_camera_for(choice, cameras)
+    camera_kept_for_inventory(
+        local_video,
+        choice,
+        move || crate::camera::CameraInventory::from_cameras(list()),
+        limit,
+    )
+    .await
 }
 
 /// Switch a running camera or preview to `choice`. If that fails at once,
@@ -762,7 +870,14 @@ pub(super) async fn select_camera(
     choice: &DeviceChoice,
     control: &CallControl,
 ) {
-    if camera_kept_for(local_video, choice, list_cameras, CAMERA_PICK_LIST_LIMIT).await {
+    if camera_kept_for_inventory(
+        local_video,
+        choice,
+        crate::camera::list_camera_inventory,
+        CAMERA_PICK_LIST_LIMIT,
+    )
+    .await
+    {
         return;
     }
     let was_sending = local_video.camera_on();

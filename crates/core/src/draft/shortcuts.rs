@@ -11,6 +11,8 @@ use super::TYPED_LINK;
 
 use std::ops::Range;
 
+use crate::markdown::link_destination_end;
+
 pub(super) fn line_shortcut(before: &str) -> Option<(LineKind, u32)> {
     match before {
         "- " | "* " => Some((LineKind::Bullet(0), 1)),
@@ -93,16 +95,23 @@ pub(super) fn bare_url_at(rest: &str, previous: Option<char>) -> Option<usize> {
 
 /// Length of the URL a word starts with, without trailing punctuation.
 pub(super) fn bare_url_len(rest: &str) -> Option<usize> {
+    // The prefixes hold no whitespace: checking them first keeps a long word from being
+    // scanned at every character.
+    let prefix = autolink_prefix(rest)?;
     let word = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
-    let prefix = autolink_prefix(word)?;
     let mut end = word.len();
+    // Balance of `)` over `(` in `word[..end]`, kept as trailing characters are dropped.
+    let mut unbalanced = word.matches(')').count() as isize - word.matches('(').count() as isize;
     while let Some(last) = word[..end].chars().next_back() {
         let trailing = match last {
-            ')' => word[..end].matches(')').count() > word[..end].matches('(').count(),
+            ')' => unbalanced > 0,
             other => AUTOLINK_TRAILING.contains(other),
         };
         if !trailing {
             break;
+        }
+        if last == ')' {
+            unbalanced -= 1;
         }
         end -= last.len_utf8();
     }
@@ -113,14 +122,18 @@ pub(super) fn bare_url_len(rest: &str) -> Option<usize> {
 pub(super) fn typed_inline(before: &str) -> Option<(Range<usize>, Range<usize>, MarkKind)> {
     let end = before.len();
     if before.ends_with(')') {
-        let captures = TYPED_LINK.captures(before)?;
-        let whole = captures.get(0)?;
-        let label = captures.get(1)?;
-        return Some((
-            whole.start()..whole.start() + 1,
-            label.end()..end,
-            MarkKind::Link(link_url(&captures[2])?),
-        ));
+        return TYPED_LINK.captures_iter(before).find_map(|captures| {
+            let whole = captures.get(0)?;
+            let label = captures.get(1)?;
+            let destination = &before[whole.end()..];
+            let close = link_destination_end(destination.char_indices())?;
+            (close + 1 == destination.len()).then_some(())?;
+            Some((
+                whole.start()..whole.start() + 1,
+                label.end()..end,
+                MarkKind::Link(link_url(&destination[..close])?),
+            ))
+        });
     }
     for (marker, kind) in [("**", MarkKind::Bold), ("~~", MarkKind::Strike)] {
         if let Some(body) = before.strip_suffix(marker) {
