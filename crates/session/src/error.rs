@@ -66,7 +66,20 @@ impl Error {
     pub fn teams_asks_for_sign_in(&self) -> bool {
         matches!(self, Error::NoFreshToken { detail, .. } if detail.contains(TEAMS_ASKS_TO_SIGN_IN))
     }
+
+    /// Cold tab after launch: the document cannot run page script yet, so a write body did not start.
+    pub fn is_loading_document_denial(&self) -> bool {
+        match self {
+            Error::Cdp(text) | Error::WriteInterrupted(text) => {
+                text.contains(LOADING_DOCUMENT_DENIAL)
+            }
+            _ => false,
+        }
+    }
 }
+
+/// Chromium denies script access while the app tab still holds a loading document.
+pub(crate) const LOADING_DOCUMENT_DENIAL: &str = "Access is denied for this document";
 
 /// The reasons `fetch.js` gives when every refresh token in Teams web has expired.
 const TEAMS_ASKS_TO_SIGN_IN: &str = "Teams web asks to sign in again";
@@ -160,5 +173,15 @@ mod tests {
             unreachable!()
         };
         assert_eq!(message.chars().count(), 300);
+    }
+
+    #[test]
+    fn a_loading_document_denial_is_recognized_on_cdp_and_interrupted_writes() {
+        let denial = Error::Cdp(format!("page script failed: {LOADING_DOCUMENT_DENIAL}"));
+        assert!(denial.is_loading_document_denial());
+        let interrupted = Error::WriteInterrupted(denial.to_string());
+        assert!(interrupted.is_loading_document_denial());
+        assert!(!Error::Cdp("Runtime.evaluate timed out".into()).is_loading_document_denial());
+        assert!(!Error::WriteInterrupted("websocket closed".into()).is_loading_document_denial());
     }
 }
