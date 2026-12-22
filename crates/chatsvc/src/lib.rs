@@ -1,6 +1,7 @@
 pub mod activity_feed;
 pub mod activity_mentions;
 pub mod ams;
+mod authz;
 pub mod bot_profiles;
 pub mod caldav;
 pub mod calendar;
@@ -110,9 +111,9 @@ pub use language_settings::{
     parse_language_settings, target_patch,
 };
 pub use links::{
-    LinkImage, LinkInfo, MessageLinks, ams_full_size_url, hosted_content_image_url,
-    image_proxy_url, is_ams_image_url, is_ams_object_url, is_inline_image_preview,
-    is_link_image_url, org_emoji_arrival_url,
+    LinkImage, LinkInfo, MessageLinks, ams_full_size_url, card_image_proxy_url,
+    hosted_content_image_url, image_proxy_url, is_ams_image_url, is_ams_object_url,
+    is_inline_image_preview, is_link_image_url, org_emoji_arrival_url,
 };
 pub use mask::mask_conversation_id;
 pub use members::{
