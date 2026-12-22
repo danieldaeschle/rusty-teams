@@ -292,7 +292,8 @@ jobs:
           }
           if [[ -f dist/teams-linux-amd64/teams ]]; then
             chmod +x dist/teams-linux-amd64/teams
-            tar -czf "release/rusty-teams-$ver-linux-amd64.tar.gz" -C dist/teams-linux-amd64 teams
+            tar -czf "release/rusty-teams-$ver-linux-amd64.tar.gz" \
+              -C dist/teams-linux-amd64 teams -C "$PWD" LICENSE THIRD_PARTY_LICENSES
             # The bare binary is what the Linux self-update downloads (release_feed.rs).
             cp dist/teams-linux-amd64/teams "release/rusty-teams-$ver-linux-amd64"
           else
@@ -302,6 +303,11 @@ jobs:
           take dist/teams-windows-arm64/teams.exe "release/rusty-teams-$ver-windows-arm64.exe" "windows-arm64"
           take dist/teams-macos/teams-macos.zip "release/rusty-teams-$ver-macos-arm64.zip" "macos"
           shopt -s nullglob
+          # The Windows .exe and the bare Linux binary come alone: their notices are an asset.
+          bare=(release/*-windows-*.exe release/*-linux-amd64)
+          if (( ${#bare[@]} )); then
+            cp THIRD_PARTY_LICENSES "release/rusty-teams-$ver-THIRD_PARTY_LICENSES.txt"
+          fi
           packages=(dist/teams-linux-packages/*)
           if (( ${#packages[@]} )); then
             # deb, rpm, AppImage and its .zsync. The AppImage update information looks for that .zsync name.

@@ -87,6 +87,8 @@ version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repoRoot/Cargo.toml" | head -1)
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$output" "$app/Contents/MacOS/$binary"
+# Before signing: the signature seals Contents/Resources.
+cp "$repoRoot/LICENSE" "$repoRoot/THIRD_PARTY_LICENSES" "$app/Contents/Resources/"
 
 # Generate icon using sips and iconutil (native macOS tools)
 temporaryDirectory="$(mktemp -d)"

@@ -27,7 +27,7 @@ NOT_CODE = re.compile(
     r"|^\.github/workflows/(?!test\.yml$)[^/]+$"
     r"|^\.github/(pull_request_template\.md|FUNDING\.yml|dependabot\.yml|app-demo\.png)$"
     r"|^(AGENTS|CLAUDE|CONTRIBUTING|GUARDRAILS|ROADMAP|SECURITY)\.md$"
-    r"|^(LICENSE|cliff\.toml|flake\.nix|flake\.lock|\.gitignore)$"
+    r"|^(LICENSE|THIRD_PARTY_LICENSES|cliff\.toml|flake\.nix|flake\.lock|\.gitignore)$"
 )
 
 
