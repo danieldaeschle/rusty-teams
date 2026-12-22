@@ -20,7 +20,7 @@ const REPLY_ITEMTYPE: &str = "schema.skype.com/Reply";
 const LINK_UNFURL_APP_ID: &str = "4623DD0C-D55C-4C95-9290-AD31619B577A";
 const LINK_UNFURL_CARD_PREFIX: &str = "app-preview-card";
 pub(crate) const LOOP_CARD_TYPE: &str = "application/vnd.microsoft.card.fluidEmbedCard";
-pub(crate) const AUDIO_CARD_TYPE: &str = "application/vnd.microsoft.card.audio";
+pub const AUDIO_CARD_TYPE: &str = "application/vnd.microsoft.card.audio";
 const LOOP_CARD_NAME: &str = "Loop component";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -858,7 +858,7 @@ pub fn files_from_attachments(all: &[AttachmentInfo]) -> Vec<FileCard> {
             FileCard {
                 kind: FileKind::Other,
                 name,
-                content_type: Some("audio/mp4".to_owned()),
+                content_type: Some(AUDIO_CARD_TYPE.to_owned()),
                 size: None,
                 open_url: note.url,
             }
@@ -1935,7 +1935,7 @@ mod tests {
         let cards = files(&message);
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].name, "Voice message (0:06).m4a");
-        assert_eq!(cards[0].content_type.as_deref(), Some("audio/mp4"));
+        assert_eq!(cards[0].content_type.as_deref(), Some(AUDIO_CARD_TYPE));
     }
 
     #[test]

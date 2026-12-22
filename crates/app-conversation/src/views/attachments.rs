@@ -496,7 +496,7 @@ fn file_view(
     actions: Option<&FileActions>,
     directory: &Directory,
 ) -> AnyElement {
-    let is_voice = card.content_type.as_deref() == Some("audio/mp4");
+    let is_voice = card.content_type.as_deref() == Some(teams_core::AUDIO_CARD_TYPE);
     let state = actions
         .and_then(|actions| actions.states.get(index))
         .and_then(Option::as_ref);

@@ -336,7 +336,10 @@ impl Composer {
                         .cursor_pointer()
                         .hover(|button| button.bg(theme::row_hover()))
                         .child(icon(IconName::Close, 14., theme::text_muted()))
-                        .on_click(cx.listener(|this, _, _, cx| this.set_reply(None, cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.set_reply(None, cx);
+                            this.flush_pending_restore(window, cx);
+                        })),
                 ),
         )
     }

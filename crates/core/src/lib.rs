@@ -215,6 +215,7 @@ pub use spans::{
 };
 pub use store::{ConversationHit, HIGHLIGHT_END, HIGHLIGHT_START, SearchHit};
 pub use stored::{
+    AUDIO_CARD_TYPE,
     AttachmentInfo, AudioNote, EditPreserved, FileCard, FileKind, GroupMentionKind, ImageKind,
     ImageRef, MentionInfo, PROFILE_LINK_PREFIX, QuoteInfo, ReactionInfo, ReactionSummary,
     adaptive_cards, adaptive_cards_from_attachments, attachments, audio_notes, can_delete,

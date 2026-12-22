@@ -1473,8 +1473,8 @@ impl Composer {
         } else {
             self.draft_before_edit = None;
         }
-        self.flush_pending_restore(window, cx);
         cx.emit(ComposerEvent::Submit(Box::new(outgoing)));
+        self.flush_pending_restore(window, cx);
         cx.notify();
     }
 
