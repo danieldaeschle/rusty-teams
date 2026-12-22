@@ -261,11 +261,12 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Calls within the debounce window return at once, the first call does the single refresh.
     pub async fn refresh_receipts_debounced(&self, conversation_id: &str) -> Result<()> {
-        if !locked(&self.receipts.pending).insert(conversation_id.to_owned()) {
+        let Some(guard) = PendingReceiptGuard::claim(&self.receipts.pending, conversation_id)
+        else {
             return Ok(());
-        }
+        };
         tokio::time::sleep(self.receipts.debounce).await;
-        locked(&self.receipts.pending).remove(conversation_id);
+        drop(guard);
         self.refresh_receipts(conversation_id).await
     }
 
@@ -294,5 +295,27 @@ impl<R: Remote> SyncEngine<R> {
         for conversation_id in known {
             let _ = self.refresh_receipts(&conversation_id).await;
         }
+    }
+}
+
+struct PendingReceiptGuard<'a> {
+    pending: &'a Mutex<HashSet<String>>,
+    conversation_id: String,
+}
+
+impl<'a> PendingReceiptGuard<'a> {
+    fn claim(pending: &'a Mutex<HashSet<String>>, conversation_id: &str) -> Option<Self> {
+        locked(pending)
+            .insert(conversation_id.to_owned())
+            .then(|| PendingReceiptGuard {
+                pending,
+                conversation_id: conversation_id.to_owned(),
+            })
+    }
+}
+
+impl Drop for PendingReceiptGuard<'_> {
+    fn drop(&mut self) {
+        locked(self.pending).remove(&self.conversation_id);
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use rusqlite::{Row, params};
@@ -48,14 +48,17 @@ impl Store {
                         WHEN {older_listing}
                             THEN MAX(COALESCE(excluded.last_message_at, chats.last_message_at), COALESCE(chats.last_message_at, excluded.last_message_at))
                         ELSE excluded.last_message_at END,
-                    last_read_at = COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at),
+                    last_read_at = CASE WHEN ?18 AND NOT COALESCE({older_listing}, FALSE) THEN excluded.last_read_at
+                         ELSE COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
+                         END,
                     unread = CASE WHEN ?12 THEN chats.unread
                         WHEN {older_listing} THEN chats.unread AND (
                             chats.last_message_at IS NULL
                             OR COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at) IS NULL
                             OR chats.last_message_at > COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
                         )
-                        ELSE excluded.unread AND (
+                         WHEN ?18 THEN excluded.unread
+                         ELSE excluded.unread AND (
                         excluded.last_message_at IS NULL
                         OR COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at) IS NULL
                         OR excluded.last_message_at > COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
@@ -94,6 +97,7 @@ impl Store {
                     chat.without_last_message,
                     chat.picture_url,
                     chat.picture_known,
+                    chat.read_from_server,
                 ])?;
                 clear_members.execute([&chat.id])?;
                 for (position, member) in chat.members.iter().enumerate() {
@@ -113,6 +117,9 @@ impl Store {
         &self,
         chat_ids: &[String],
     ) -> Result<HashMap<String, Option<DateTime<Utc>>>> {
+        if chat_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(
             "SELECT id, last_message_at FROM chats WHERE id IN (SELECT value FROM json_each(?1))",
@@ -120,6 +127,17 @@ impl Store {
         let rows = statement.query_map([json_ids(chat_ids)], |row| {
             Ok((row.get::<_, String>(0)?, optional_from_millis(row.get(1)?)))
         })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn existing_chat_ids(&self, chat_ids: &[String]) -> Result<HashSet<String>> {
+        if chat_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let connection = self.read()?;
+        let mut statement = connection
+            .prepare_cached("SELECT id FROM chats WHERE id IN (SELECT value FROM json_each(?1))")?;
+        let rows = statement.query_map([json_ids(chat_ids)], |row| row.get::<_, String>(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -131,6 +149,9 @@ impl Store {
     }
 
     pub fn remove_chats(&self, chat_ids: &[String]) -> Result<usize> {
+        if chat_ids.is_empty() {
+            return Ok(0);
+        }
         let connection = self.lock()?;
         Ok(connection.execute(
             "DELETE FROM chats WHERE id IN (SELECT value FROM json_each(?1))",
@@ -232,7 +253,7 @@ impl Store {
              WHERE preview_at IS NULL AND last_message_preview IS NULL AND NOT last_message_deleted
                AND last_message_at IS NOT NULL
                AND id IN (SELECT id FROM chats
-                          ORDER BY last_message_at IS NULL, last_message_at DESC, id LIMIT ?1)
+                          ORDER BY last_message_at DESC, id LIMIT ?1)
              ORDER BY last_message_at DESC, id",
         )?;
         let chats = statement
@@ -289,7 +310,7 @@ impl Store {
     pub fn recent_chats(&self, limit: usize) -> Result<Vec<ChatRecord>> {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(
-            "SELECT {CHAT_COLUMNS} FROM chats ORDER BY last_message_at IS NULL, last_message_at DESC, id LIMIT ?1"
+            "SELECT {CHAT_COLUMNS} FROM chats ORDER BY last_message_at DESC, id LIMIT ?1"
         ))?;
         let mut chats = statement
             .query_map([limit as i64], chat_from_row)?
@@ -328,6 +349,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
         preview_at: optional_from_millis(row.get(12)?),
         picture_url: row.get(13)?,
         picture_known: false,
+        read_from_server: false,
         last_event_system: false,
         keeps_stored_preview: false,
         without_last_message: false,
@@ -335,18 +357,48 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
 }
 
 fn load_members(connection: &rusqlite::Connection, chats: &mut [ChatRecord]) -> Result<()> {
-    let mut statement = connection.prepare_cached(
-        "SELECT user_id, display_name FROM chat_members WHERE chat_id = ?1 ORDER BY position",
-    )?;
-    for chat in chats {
-        chat.members = statement
-            .query_map([&chat.id], |row| {
+    if chats.is_empty() {
+        return Ok(());
+    }
+    if chats.len() == 1 {
+        let mut statement = connection.prepare_cached(
+            "SELECT user_id, display_name FROM chat_members WHERE chat_id = ?1 ORDER BY position",
+        )?;
+        chats[0].members = statement
+            .query_map([&chats[0].id], |row| {
                 Ok(MemberRecord {
                     user_id: row.get(0)?,
                     display_name: row.get(1)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        return Ok(());
+    }
+    let ids: Vec<&str> = chats.iter().map(|chat| chat.id.as_str()).collect();
+    let ids_json = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_owned());
+    let mut statement = connection.prepare_cached(
+        "SELECT chat_id, user_id, display_name FROM chat_members
+         WHERE chat_id IN (SELECT value FROM json_each(?1))
+         ORDER BY chat_id, position",
+    )?;
+    let mut by_chat: HashMap<String, Vec<MemberRecord>> = HashMap::with_capacity(chats.len());
+    let rows = statement.query_map([ids_json], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            MemberRecord {
+                user_id: row.get(1)?,
+                display_name: row.get(2)?,
+            },
+        ))
+    })?;
+    for row in rows {
+        let (chat_id, member) = row?;
+        by_chat.entry(chat_id).or_default().push(member);
+    }
+    for chat in chats {
+        if let Some(members) = by_chat.remove(&chat.id) {
+            chat.members = members;
+        }
     }
     Ok(())
 }

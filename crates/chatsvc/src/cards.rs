@@ -54,6 +54,9 @@ impl SessionCardTransport {
 
 impl CardTransport for SessionCardTransport {
     async fn send(&self, request: Request, scope: Scope) -> Result<ApiResponse> {
+        let request = crate::endpoints::resolve(&self.session)
+            .await
+            .rewrite_request(request);
         let mut answers = self.session.batch(&[request], &scope).await?;
         Ok(answers.remove(0))
     }
@@ -110,6 +113,7 @@ pub enum TaskContent {
 pub struct ChatApp {
     pub app_id: String,
     pub name: String,
+    pub short_description: Option<String>,
     pub bot_ids: Vec<String>,
     pub small_image_url: Option<String>,
     pub accent_color: Option<String>,
@@ -121,6 +125,31 @@ impl ChatApp {
     /// Teams loads a task dialog page only over https and, when the manifest lists them, only from its valid domains.
     pub fn allows_task_url(&self, url: &str) -> bool {
         task_url_allowed(&self.valid_domains, url)
+    }
+
+    /// The manifest's SSO resource, only when it names this app: its own bot (`api://botid-<id>`) or
+    /// the host of the dialog page or one of its valid domains (`api://<host>/…`). Another app's
+    /// resource would hand that app's token to this app's page.
+    pub fn own_sso_resource(&self, task_url: &str) -> Option<String> {
+        let resource = self.web_application_resource.as_deref()?;
+        let rest = resource.strip_prefix("api://")?;
+        if let Some(bot) = rest.strip_prefix("botid-") {
+            let bot = bot.trim_end_matches('/');
+            return self.has_bot(bot).then(|| resource.to_owned());
+        }
+        let host = url::Url::parse(resource)
+            .ok()?
+            .host_str()?
+            .to_ascii_lowercase();
+        let page_host = url::Url::parse(task_url)
+            .ok()
+            .and_then(|page| page.host_str().map(str::to_ascii_lowercase));
+        let named = page_host.as_deref() == Some(host.as_str())
+            || self
+                .valid_domains
+                .iter()
+                .any(|domain| domain_allows(domain, &host));
+        named.then(|| resource.to_owned())
     }
 
     pub fn has_bot(&self, bot_id: &str) -> bool {
@@ -355,10 +384,9 @@ pub fn task_url_allowed(valid_domains: &[String], url: &str) -> bool {
     let Some(host) = parsed.host_str().filter(|_| parsed.scheme() == "https") else {
         return false;
     };
-    valid_domains.is_empty()
-        || valid_domains
-            .iter()
-            .any(|domain| domain_allows(domain, host))
+    valid_domains
+        .iter()
+        .any(|domain| domain_allows(domain, host))
 }
 
 fn domain_allows(domain: &str, host: &str) -> bool {
@@ -405,6 +433,7 @@ fn parse_app(definition: &Value) -> Option<ChatApp> {
     Some(ChatApp {
         app_id: text("id")?,
         name: text("name")?,
+        short_description: text("shortDescription"),
         bot_ids: definition
             .get("bots")
             .and_then(Value::as_array)
@@ -430,6 +459,37 @@ fn parse_app(definition: &Value) -> Option<ChatApp> {
 
 #[cfg(test)]
 mod tests {
+    use super::ChatApp;
+
+    #[test]
+    fn only_the_apps_own_sso_resource_is_offered() {
+        let app = |resource: &str| ChatApp {
+            short_description: None,
+            app_id: "a".into(),
+            name: "Bot".into(),
+            bot_ids: vec!["28:11111111-2222-3333-4444-555555555555".into()],
+            small_image_url: None,
+            accent_color: None,
+            web_application_resource: Some(resource.into()),
+            valid_domains: vec!["*.bot.example".into()],
+        };
+        let page = "https://tasks.bot.example/dialog";
+        for own in [
+            "api://tasks.bot.example/app-1",
+            "api://sso.bot.example/app-1",
+            "api://botid-11111111-2222-3333-4444-555555555555",
+        ] {
+            assert_eq!(app(own).own_sso_resource(page).as_deref(), Some(own));
+        }
+        for foreign in [
+            "api://other.example/app-2",
+            "api://botid-99999999-2222-3333-4444-555555555555",
+            "https://graph.microsoft.com",
+        ] {
+            assert_eq!(app(foreign).own_sso_resource(page), None, "{foreign}");
+        }
+    }
+
     use std::sync::Mutex;
 
     use session::IC3;
@@ -495,6 +555,7 @@ mod tests {
             {
                 "id": "app-1",
                 "name": "Wiki Bot",
+                "shortDescription": "Finds wiki pages",
                 "smallImageUrl": "https://cdn.example/small.png",
                 "largeImageUrl": "https://cdn.example/large.png",
                 "accentColor": "#0052CC",
@@ -600,6 +661,7 @@ mod tests {
         ChatApp {
             app_id: "a".into(),
             name: "A".into(),
+            short_description: None,
             bot_ids: Vec::new(),
             small_image_url: None,
             accent_color: None,
@@ -619,7 +681,7 @@ mod tests {
         assert!(!app.allows_task_url("javascript:alert(document.cookie)"));
         assert!(!app.allows_task_url("http://bot.example/task"));
         let open = app_with_domains(&[]);
-        assert!(open.allows_task_url("https://anything.example/"));
+        assert!(!open.allows_task_url("https://anything.example/"));
         assert!(!open.allows_task_url("javascript:alert(1)"));
         assert!(!open.allows_task_url("data:text/html,x"));
     }
@@ -723,6 +785,7 @@ mod tests {
         assert_eq!(apps.len(), 2);
         let wiki = &apps[0];
         assert_eq!(wiki.name, "Wiki Bot");
+        assert_eq!(wiki.short_description.as_deref(), Some("Finds wiki pages"));
         assert_eq!(
             wiki.small_image_url.as_deref(),
             Some("https://cdn.example/small.png")

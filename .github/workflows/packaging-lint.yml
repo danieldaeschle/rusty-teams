@@ -6,9 +6,9 @@ name: Packaging lint
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/packaging-lint.yml", "packaging/**"]
+    paths: [".github/workflows/packaging-lint.yml", "packaging/**", "site/install.sh"]
   pull_request:
-    paths: [".github/workflows/packaging-lint.yml", "packaging/**"]
+    paths: [".github/workflows/packaging-lint.yml", "packaging/**", "site/install.sh"]
   workflow_dispatch:
 
 permissions:
@@ -30,10 +30,10 @@ jobs:
       - name: Install validators
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y shellcheck desktop-file-utils appstream
+          sudo apt-get install --no-install-recommends -y shellcheck desktop-file-utils appstream libglib2.0-bin
 
       - name: shellcheck
-        run: shellcheck packaging/env.sh packaging/linux/*.sh packaging/linux/AppRun
+        run: shellcheck packaging/env.sh packaging/linux/*.sh packaging/linux/AppRun site/install.sh
 
       - name: Desktop entry and AppStream metadata
         run: |
@@ -45,6 +45,9 @@ jobs:
 
       - name: AppRun desktop integration
         run: bash packaging/linux/apprun-test.sh
+
+      - name: Installer desktop launcher
+        run: bash packaging/linux/install-launcher-test.sh
 
       - name: Verified AppImage inputs
         run: bash packaging/linux/verified-download-test.sh
