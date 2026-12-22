@@ -12,6 +12,7 @@ use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
 use crate::theme;
 
 const VOICE_FILENAME: &str = "voice_message.m4a";
+const VOICE_RECORDING_SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
 pub(super) struct VoiceRecording {
     child: Option<Child>,
@@ -95,7 +96,8 @@ fn voice_card_id() -> String {
 impl Composer {
     pub(super) fn render_voice_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let state = self.app.read(cx);
-        let can_record = self.editing.is_none()
+        let can_record = VOICE_RECORDING_SUPPORTED
+            && self.editing.is_none()
             && self.reply.is_none()
             && self.conversation_id.is_some()
             && !state.mode.read_only
@@ -359,6 +361,9 @@ impl Composer {
                 .detach();
             }
             Err(error) => {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::remove_dir(parent);
+                }
                 self.app.update(cx, |state, cx| {
                     state.raise_notice(
                         format!("Could not start voice recorder (ffmpeg): {error}"),

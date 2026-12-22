@@ -390,16 +390,19 @@ fn start_voice_playback(path: &std::path::Path, key: &str, offset_secs: f32, tot
     }
 }
 
-fn parse_voice_duration_secs(name: &str) -> f32 {
+fn parse_voice_duration_secs(name: &str) -> Option<f32> {
     // Matches "Voice message (M:SS).m4a"
     if let Some(start) = name.rfind('(')
         && let Some(end) = name[start + 1..].find(')')
         && let Some((m, s)) = name[start + 1..start + 1 + end].split_once(':')
         && let (Ok(mins), Ok(secs)) = (m.parse::<u32>(), s.parse::<u32>())
     {
-        return (mins * 60 + secs).max(1) as f32;
+        return mins
+            .checked_mul(60)
+            .and_then(|total| total.checked_add(secs))
+            .map(|total| total.max(1) as f32);
     }
-    1.0
+    None
 }
 
 fn format_voice_time(secs: f32) -> String {
@@ -445,7 +448,8 @@ fn file_view(
         .then(|| voice_playback_progress(&card.open_url))
         .flatten();
     let is_playing = voice_progress.is_some();
-    let total_secs = parse_voice_duration_secs(&card.name);
+    let known_duration = parse_voice_duration_secs(&card.name);
+    let total_secs = known_duration.unwrap_or(0.0);
     let badge: AnyElement = if is_voice {
         let play_key = card.open_url.clone();
         let play_path = saved_path.clone();
@@ -474,8 +478,8 @@ fn file_view(
                 if voice_playback_progress(&play_key).is_some() {
                     stop_voice_playback();
                     window.refresh();
-                } else if let Some(path) = &play_path {
-                    start_voice_playback(path, &play_key, 0.0, total_secs);
+                } else if let Some(path) = play_path.as_ref().filter(|path| path.exists()) {
+                    start_voice_playback(path, &play_key, 0.0, total_secs.max(1.0));
                     spawn_voice_ticker(play_key.clone(), window, cx);
                     window.refresh();
                 } else if let Some(activate) = &activate {
@@ -488,7 +492,11 @@ fn file_view(
     };
     let content_col: AnyElement = if is_voice {
         let (elapsed, total) = voice_progress.unwrap_or((0.0, total_secs));
-        let frac = (elapsed / total.max(1.0)).clamp(0.0, 1.0);
+        let frac = if known_duration.is_some() {
+            (elapsed / total.max(1.0)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let time_text = if is_playing {
             format!(
                 "{} / {}",
