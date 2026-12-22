@@ -774,6 +774,18 @@ calls:
     repeat: تكرار
     details: التفاصيل
     details_placeholder: أضف تفاصيل
+    location: "الموقع"
+    location_placeholder: "أضف غرفة أو موقعًا"
+    rooms: "الغرف"
+    rooms_suggested: "اقتراحات"
+    rooms_browse: "تصفح كل الغرف"
+    rooms_loading: "جارٍ تحميل الغرف…"
+    rooms_failed: "تعذر تحميل الغرف. لا يزال بإمكانك كتابة موقع."
+    rooms_none: "لم يتم العثور على غرف. لا يزال بإمكانك كتابة موقع."
+    room_available: "متاحة"
+    room_unavailable: "غير متاحة"
+    rooms_series_hint: "التوفر خاص بالاجتماع الأول. قد ترفض الغرفة سلسلة ليس لها تاريخ انتهاء."
+    rooms_not_booked: "تم إنشاء الاجتماع، لكن قد لا تكون غرفه محجوزة: يمكن لـ Outlook فقط حجزها. %{url}"
     teams_link_added: تم إضافة رابط اجتماع Teams
     show_as: إظهار كـ
     show_as_free: متاح
