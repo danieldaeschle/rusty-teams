@@ -80,6 +80,7 @@ impl ConversationView {
             pending_reply_jump: None,
             loaded_count: 0,
             has_older: false,
+            missing_thread: false,
             more_cached: false,
             loading_older: false,
             older_failures: 0,
@@ -904,6 +905,7 @@ impl ConversationView {
             }),
             syncing_messages,
             can_load_older: self.app.read(cx).engine.is_some(),
+            missing_thread: current.missing_thread,
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
         })
@@ -1140,6 +1142,7 @@ impl ConversationView {
             .flat_map(Row::messages)
             .filter(|message| {
                 !message.key.starts_with(PENDING_KEY_PREFIX)
+                    && !message.key.starts_with(SCHEDULED_KEY_PREFIX)
                     && !self
                         .pending
                         .iter()
@@ -1205,11 +1208,15 @@ impl ConversationView {
         })
         .detach();
     }
-    pub(super) fn sync_of(&mut self, generation: u64) -> Option<&mut SyncProgress> {
+    fn current_for_sync(&mut self, generation: u64) -> Option<&mut Current> {
         if generation != self.sync_generation {
             return None;
         }
-        self.current.as_mut().map(|current| &mut current.sync)
+        self.current.as_mut()
+    }
+    pub(super) fn sync_of(&mut self, generation: u64) -> Option<&mut SyncProgress> {
+        self.current_for_sync(generation)
+            .map(|current| &mut current.sync)
     }
     pub(super) fn schedule_progress(&mut self, generation: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -1254,17 +1261,22 @@ impl ConversationView {
         result: Result<teams_core::Result<()>, tokio::sync::oneshot::error::RecvError>,
         cx: &mut Context<Self>,
     ) {
-        let Some(sync) = self.sync_of(generation) else {
+        let Some(current) = self.current_for_sync(generation) else {
             return;
         };
-        sync.messages = false;
-        let (newest_cached, started_at) = (sync.newest_cached, sync.started_at);
+        current.sync.messages = false;
         match result {
             Ok(Ok(_)) => {
+                current.missing_thread = false;
+                current.quiet_retries = 0;
+                let (newest_cached, started_at) =
+                    (current.sync.newest_cached, current.sync.started_at);
                 self.mark_fetched_new(newest_cached, started_at, cx);
-                if let Some(current) = self.current.as_mut() {
-                    current.quiet_retries = 0;
-                }
+            }
+            Ok(Err(error)) if current.sync.empty_cache && current.missing_one_on_one(&error) => {
+                current.quiet_retries = 0;
+                current.sync.receipts = false;
+                self.settle_missing_thread();
             }
             Ok(Err(error)) if Self::denies_access(&error) => self.fail_access(generation),
             Ok(Err(error)) => self.fail_sync(generation, short_error(&error), cx),
@@ -1273,6 +1285,24 @@ impl ConversationView {
         self.rebuild(false, cx);
         self.settle_progress(generation, cx);
     }
+
+    fn settle_missing_thread(&mut self) {
+        if let Some(current) = self.current.as_mut() {
+            current.missing_thread = true;
+            current.older_empty_rounds = 0;
+            current.older_failures = 0;
+            current.older_retry_at = None;
+        }
+        self.clear_older_notice();
+    }
+
+    fn clear_older_notice(&mut self) {
+        if self.older_failed_notice.is_some() && self.notice == self.older_failed_notice {
+            self.notice = None;
+        }
+        self.older_failed_notice = None;
+    }
+
     pub(super) fn fail_sync(&mut self, generation: u64, error: String, cx: &mut Context<Self>) {
         let quiet_retry = self.current.as_mut().and_then(|current| {
             let delay = QUIET_RETRY_DELAYS.get(current.quiet_retries).copied()?;
@@ -1647,12 +1677,9 @@ impl ConversationView {
         current.loading_older = false;
         match result {
             Ok(Ok(records)) => {
+                current.missing_thread = false;
                 current.older_failures = 0;
                 current.older_retry_at = None;
-                if self.older_failed_notice.is_some() && self.notice == self.older_failed_notice {
-                    self.notice = None;
-                }
-                self.older_failed_notice = None;
                 if records.is_empty() {
                     current.older_empty_rounds += 1;
                     let rounds = current.older_empty_rounds;
@@ -1677,7 +1704,11 @@ impl ConversationView {
                     };
                     self.anchor_older(cx);
                 }
+                self.clear_older_notice();
             }
+            Ok(Err(error)) if current.missing_one_on_one(&error) => self.settle_missing_thread(),
+            // The initial fetch may have settled the empty chat while this page was in flight.
+            _ if current.missing_thread && current.loaded_count == 0 => {}
             Ok(Err(error)) => self.fail_older(short_error(&error), cx),
             Err(error) => self.fail_older(short_error(&error), cx),
         }

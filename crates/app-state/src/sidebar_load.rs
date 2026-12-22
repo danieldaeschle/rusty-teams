@@ -169,6 +169,56 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn rekey_redirects_selection_without_closing_the_quick_view(cx: &mut TestAppContext) {
+        use crate::app_state::QuickView;
+        use crate::call::{ActiveCall, CallModel, end_screen::CallEndScreen};
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.upsert_chats(&[chat("new")]).unwrap();
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            state.selection = Some(Selection::Chat("old".into()));
+            state.open_quick_view(QuickView::Saved, cx);
+            state.mode.demo = true;
+            state.join_meeting_by_id("234567890123", "abc", cx).unwrap();
+            state.prejoin.as_mut().unwrap().join.conversation_id = Some("old".into());
+            let call = |id| {
+                let (handle, _) = calling::call_channel();
+                ActiveCall::new(
+                    id,
+                    CallModel::test(),
+                    handle.commands,
+                    Some("old".into()),
+                    handle.video,
+                )
+            };
+            state.call = Some(call(1));
+            state.held_call = Some(call(2));
+            state.call_end =
+                CallEndScreen::for_call(state.call.as_ref().unwrap(), &calling::EndReason::Dropped);
+            state.apply(
+                BackendEvent::Core(CoreEvent::ChatRekeyed {
+                    old_id: "old".into(),
+                    new_id: "new".into(),
+                    kept_target_draft: false,
+                }),
+                cx,
+            );
+            assert_eq!(state.selection, Some(Selection::Chat("new".into())));
+            assert_eq!(state.quick_view, Some(QuickView::Saved));
+            for id in [
+                &state.call.as_ref().unwrap().conversation_id,
+                &state.held_call.as_ref().unwrap().conversation_id,
+                &state.call_end.as_ref().unwrap().conversation_id,
+                &state.prejoin.as_ref().unwrap().join.conversation_id,
+            ] {
+                assert_eq!(id.as_deref(), Some("new"));
+            }
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_selected_chat_gone_after_sync_moves_the_selection_on(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());

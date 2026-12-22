@@ -82,6 +82,11 @@ pub enum AppEvent {
     Sidebar,
     Activity,
     Selection,
+    ChatRekeyed {
+        old_id: String,
+        new_id: String,
+        kept_target_draft: bool,
+    },
     Messages(String),
     Images(Vec<String>),
     CustomEmoji,
@@ -2181,6 +2186,53 @@ impl AppState {
         self.refresh_partner_absence(&conversation_id, cx);
     }
 
+    fn rekey_chat(
+        &mut self,
+        old_id: &str,
+        new_id: String,
+        kept_target_draft: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.refresh_local_previews(cx);
+        let mut call_rekeyed = false;
+        for id in [
+            self.call
+                .as_mut()
+                .and_then(|call| call.conversation_id.as_mut()),
+            self.held_call
+                .as_mut()
+                .and_then(|call| call.conversation_id.as_mut()),
+            self.call_end
+                .as_mut()
+                .and_then(|end| end.conversation_id.as_mut()),
+            self.prejoin
+                .as_mut()
+                .and_then(|prejoin| prejoin.join.conversation_id.as_mut()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if id == old_id {
+                id.clone_from(&new_id);
+                call_rekeyed = true;
+            }
+        }
+        if let Some(Selection::Chat(selected)) = &mut self.selection
+            && selected == old_id
+        {
+            selected.clone_from(&new_id);
+        }
+        cx.emit(AppEvent::ChatRekeyed {
+            old_id: old_id.to_owned(),
+            new_id,
+            kept_target_draft,
+        });
+        if call_rekeyed {
+            cx.emit(AppEvent::Call);
+        }
+        self.reload_sidebar(cx);
+    }
+
     fn apply_typing(&mut self, event: TypingEvent, cx: &mut Context<Self>) {
         let is_me = self
             .directory
@@ -2420,6 +2472,13 @@ impl AppState {
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::Core(CoreEvent::SidebarChanged) => self.reload_sidebar_after_sync(cx),
+            BackendEvent::Core(CoreEvent::ChatRekeyed {
+                old_id,
+                new_id,
+                kept_target_draft,
+            }) => {
+                self.rekey_chat(&old_id, new_id, kept_target_draft, cx);
+            }
             BackendEvent::Core(CoreEvent::ActivityChanged) => cx.emit(AppEvent::Activity),
             BackendEvent::Core(
                 CoreEvent::MessagesChanged { conversation_id }
@@ -2975,6 +3034,46 @@ fn personal_image_extension(content_type: &str, bytes: &[u8]) -> &'static str {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_engine(store: Arc<Store>) -> Arc<Engine> {
+    struct NoBrowser;
+
+    impl session::Transport for NoBrowser {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+    }
+
+    let session = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(session::Session::with_transport(
+            Arc::new(NoBrowser),
+            session::SessionConfig::default(),
+        ))
+        .unwrap();
+    Arc::new(Engine::new(graph::Graph::new(session), store))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -3121,52 +3220,10 @@ mod tests {
         })
     }
 
-    struct NoBrowser;
-
-    impl session::Transport for NoBrowser {
-        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn open(
-            &self,
-            _: session::App,
-            _: bool,
-        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
-            Box::pin(async { Ok(None) })
-        }
-
-        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn diagnose(
-            &self,
-            _apps: &'static [session::App],
-        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
-            Box::pin(async { Ok(session::Diagnosis::default()) })
-        }
-    }
-
-    fn offline_engine(store: Arc<Store>) -> Arc<super::Engine> {
-        let session = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(session::Session::with_transport(
-                Arc::new(NoBrowser),
-                session::SessionConfig::default(),
-            ))
-            .unwrap();
-        Arc::new(teams_core::SyncEngine::new(
-            graph::Graph::new(session),
-            store,
-        ))
-    }
-
     #[test]
     fn custom_emoji_request_resumes_when_the_engine_arrives() {
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let engine = offline_engine(store.clone());
+        let engine = super::test_engine(store.clone());
         let mut state = AppState::new(store, Mode::default());
         let now = Instant::now();
         assert!(!state.custom_emoji_loading());
@@ -3181,7 +3238,7 @@ mod tests {
     #[test]
     fn custom_emoji_personal_session_never_waits_for_a_graph_engine() {
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let engine = offline_engine(store.clone());
+        let engine = super::test_engine(store.clone());
         let mut state = AppState::new(store, Mode::default());
         state.personal_session = Some(engine.remote().session().clone());
         assert!(state.custom_emoji_engine(Instant::now()).is_none());
@@ -3192,7 +3249,7 @@ mod tests {
     fn custom_emoji_failed_refresh_keeps_the_catalog_and_backs_off() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let mut state = AppState::new(store.clone(), Mode::default());
-        state.engine = Some(offline_engine(store));
+        state.engine = Some(super::test_engine(store));
         let now = Instant::now();
         let minute = std::time::Duration::from_secs(60);
         state.finish_custom_emoji(Some(vec!["party;0-demo".into()]), now);
@@ -3225,7 +3282,7 @@ mod tests {
     fn personal_presence_completion_clears_pending_when_details_change(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let session = offline_engine(store.clone()).remote().session().clone();
+        let session = super::test_engine(store.clone()).remote().session().clone();
         let app = cx.new(|_| AppState::new(store, Mode::default()));
         app.update(cx, |state, cx| {
             state.personal_session = Some(session);
@@ -3265,7 +3322,7 @@ mod tests {
     fn sidebar_reload_that_picks_up_presence_repaints_the_chat(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let engine = offline_engine(store.clone());
+        let engine = super::test_engine(store.clone());
         engine.apply_presence(&[chatsvc::PresenceUpdate {
             user_id: "alice".into(),
             availability: "Available".into(),
@@ -3364,7 +3421,7 @@ mod tests {
         let mut unread = chat("c1", "First", true);
         unread.last_message_at = Some(Utc::now());
         store.upsert_chats(&[unread]).unwrap();
-        let engine = offline_engine(store.clone());
+        let engine = super::test_engine(store.clone());
         let app = cx.update(|cx| {
             cx.new(|_| {
                 let mut state = AppState::new(store.clone(), Mode::default());
