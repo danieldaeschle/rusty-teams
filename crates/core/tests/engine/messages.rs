@@ -1108,6 +1108,144 @@ async fn directory_accounts_without_an_email_address_are_not_offered() {
     );
 }
 #[tokio::test]
+async fn channel_mentions_use_team_cards_and_the_exact_thread_when_graph_needs_login() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    let mut fake = Fake::default();
+    fake.missing_mention_scopes = true;
+    let fake = Arc::new(fake);
+    let engine = channel_engine(&fake).await;
+    let mut private = engine.store().channel(CHANNEL).unwrap().unwrap();
+    private.id = "private".into();
+    private.name = "Studio".into();
+    private.membership_type = Some("private".into());
+    engine.store().upsert_channels(&[private]).unwrap();
+
+    let bare = engine.mention_candidates("private", "@", 8).await.unwrap();
+    assert_eq!(
+        bare[0].to_mention(),
+        MentionInput::user("quiet", "Ada Artist")
+    );
+    assert!(
+        !bare
+            .iter()
+            .any(|c| matches!(c, MentionCandidate::Person(p) if p.user_id == ME))
+    );
+    let tags = engine
+        .mention_candidates("private", "@artists", 8)
+        .await
+        .unwrap();
+    let MentionCandidate::Tag {
+        tag_id,
+        member_count: Some(3),
+        ..
+    } = &tags[0]
+    else {
+        panic!("expected a tag");
+    };
+    assert_eq!(STANDARD.decode(tag_id).unwrap(), b"tenant-1##team-1##short");
+    let people = engine
+        .mention_candidates("private", "ada", 8)
+        .await
+        .unwrap();
+    assert_eq!(
+        people[0].to_mention(),
+        MentionInput::user("quiet", "Ada Artist")
+    );
+    let calls = fake.calls();
+    assert!(calls.contains(&format!("cards {CHANNEL}")));
+    let rosters: Vec<_> = calls
+        .iter()
+        .filter_map(|c| c.strip_prefix("full roster "))
+        .collect();
+    assert!(!rosters.is_empty());
+    assert!(rosters.iter().all(|id| *id == "private"));
+    assert!(!calls.iter().any(|call| call.starts_with("search ")));
+}
+
+#[tokio::test]
+async fn channel_mentions_use_the_parent_roster_only_for_standard_channels() {
+    let mut fake = Fake::default();
+    fake.missing_mention_scopes = true;
+    let fake = Arc::new(fake);
+    let engine = channel_engine(&fake).await;
+    for kind in ["standard", "shared", "private", "unknown"] {
+        let mut channel = engine.store().channel(CHANNEL).unwrap().unwrap();
+        channel.id = kind.into();
+        channel.membership_type = (kind != "unknown").then(|| kind.to_owned());
+        engine.store().upsert_channels(&[channel]).unwrap();
+        let found = engine.mention_candidates(kind, "artist", 8).await.unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|entry| entry.to_mention() == MentionInput::user("quiet", "Ada Artist"))
+        );
+    }
+    let calls = fake.calls();
+    let rosters: Vec<_> = calls
+        .iter()
+        .filter_map(|call| call.strip_prefix("full roster "))
+        .collect();
+    assert_eq!(rosters, [CHANNEL, "shared", "private", "unknown"]);
+}
+
+#[tokio::test]
+async fn channel_mentions_restore_known_names_only_for_confirmed_member_ids() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"user-ada","displayName":null})).unwrap(),
+        serde_json::from_value(json!({"userId":"quiet","displayName":"Other Member"})).unwrap(),
+    ]);
+    let found = engine.mention_candidates(CHANNEL, "ada", 8).await.unwrap();
+    assert!(matches!(found.as_slice(), [MentionCandidate::Person(p)] if p.user_id == "user-ada"));
+    assert!(!fake.calls().iter().any(|call| call.starts_with("search ")));
+}
+
+#[tokio::test]
+async fn channel_mentions_find_tags_and_quiet_members_without_searching_the_directory() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"quiet","displayName":"Design Studio"})).unwrap(),
+        serde_json::from_value(json!({"userId":ME,"displayName":"Design Lead"})).unwrap(),
+    ]);
+    *fake.directory_users.lock().unwrap() = vec![
+        serde_json::from_value(
+            json!({"id":"outside","displayName":"Design External","mail":"outside@example.test"}),
+        )
+        .unwrap(),
+    ];
+    let (prefix, full) = tokio::join!(
+        engine.mention_candidates(CHANNEL, "@des", 1),
+        engine.mention_candidates(CHANNEL, "@designers", 10),
+    );
+    let tag = MentionInput::tag("tag-design", "Designers");
+    assert_eq!(prefix.unwrap()[0].to_mention(), tag);
+    assert_eq!(full.unwrap()[0].to_mention(), tag);
+    let results = engine
+        .mention_candidates(CHANNEL, "design", 10)
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(
+        results[1].to_mention(),
+        MentionInput::user("quiet", "Design Studio")
+    );
+    assert!(
+        engine
+            .mention_candidates(CHANNEL, "ada", 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let calls = fake.calls();
+    assert!(!calls.iter().any(|call| call.starts_with("search ")));
+}
+
+#[tokio::test]
 async fn channel_candidates_offer_recent_senders_the_channel_and_its_team() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
@@ -1139,6 +1277,7 @@ async fn channel_candidates_offer_recent_senders_the_channel_and_its_team() {
     assert_eq!(tag_loads, 1);
     let squad = engine.mention_candidates(CHANNEL, "squ", 10).await.unwrap();
     assert_eq!(squad[0].to_mention(), MentionInput::team("team-1", "Squad"));
+    assert!(!fake.calls().iter().any(|call| call.starts_with("search ")));
 }
 #[tokio::test]
 async fn schedule_message_resolves_the_inner_thread_id() {

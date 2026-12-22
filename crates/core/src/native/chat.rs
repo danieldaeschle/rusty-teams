@@ -49,10 +49,11 @@ pub fn one_on_one_ids(chat_id: &str) -> Option<[String; 2]> {
 }
 
 pub fn thread_members(thread: &Value) -> Vec<NativeMember> {
-    thread["members"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    roster_members(thread["members"].as_array().map_or(&[], Vec::as_slice))
+}
+
+pub fn roster_members(rows: &[Value]) -> Vec<NativeMember> {
+    rows.iter()
         .filter_map(|member| {
             let user_id = member["id"].as_str()?.strip_prefix(ORGID_PREFIX)?;
             Some(NativeMember {
