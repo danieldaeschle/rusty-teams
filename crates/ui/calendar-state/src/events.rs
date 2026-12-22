@@ -35,7 +35,8 @@ impl CalendarState {
     }
 
     /// Sets answers on the loaded copies: `week_changes` on the grid's lists, `agenda_changes` on
-    /// the agenda. With `only_from`, only on the copies that still show that answer.
+    /// the agenda. With `only_from`, only on the copies that still show that answer. Nothing is
+    /// saved: an answer under way stays out of the week cache until the server confirms it.
     fn set_event_responses(
         &mut self,
         week_changes: &[(CalendarEvent, ResponseType)],
@@ -58,7 +59,6 @@ impl CalendarState {
                 event.response = *response;
             }
         }
-        self.save_calendar_cache();
         self.update_app(cx, |state, cx| {
             state.set_agenda_responses(agenda_changes, only_from, cx)
         });
@@ -512,6 +512,8 @@ impl CalendarState {
             !pending.replies.is_empty()
         });
         self.set_event_responses(&grid_changes, &agenda_changes, Some(shown.answer), cx);
+        // The shown answer was never saved; what it put back is the saved one.
+        self.save_calendar_cache();
         self.raise_notice(app_base::ui_locale::tr("calls.notice.response_failed"), cx);
     }
 
