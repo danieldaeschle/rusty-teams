@@ -524,6 +524,51 @@ fn sync_state_round_trip() {
 }
 
 #[test]
+fn sync_state_updates_merge_concurrent_fields() {
+    let store = Store::open_in_memory().unwrap();
+    store.set_sync_state("c", &SyncState::default()).unwrap();
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let start = &start;
+        let store = &store;
+        scope.spawn(move || {
+            start.wait();
+            for _ in 0..50 {
+                store
+                    .update_sync_state("c", |state| {
+                        state.newest_seen =
+                            Some(state.newest_seen.unwrap_or(at(0)) + chrono::Duration::minutes(1));
+                    })
+                    .unwrap();
+            }
+        });
+        scope.spawn(move || {
+            start.wait();
+            for _ in 0..50 {
+                store
+                    .update_sync_state("c", |state| {
+                        state.oldest_loaded = Some(
+                            state.oldest_loaded.unwrap_or(at(0)) - chrono::Duration::minutes(1),
+                        );
+                        state.older_cursor = Some("next-page".into());
+                    })
+                    .unwrap();
+            }
+        });
+    });
+    let state = store.sync_state("c").unwrap().unwrap();
+    assert_eq!(
+        state.newest_seen,
+        Some(at(0) + chrono::Duration::minutes(50))
+    );
+    assert_eq!(
+        state.oldest_loaded,
+        Some(at(0) - chrono::Duration::minutes(50))
+    );
+    assert_eq!(state.older_cursor.as_deref(), Some("next-page"));
+}
+
+#[test]
 fn sidebar_groups_channels_under_teams() {
     let store = Store::open_in_memory().unwrap();
     store
