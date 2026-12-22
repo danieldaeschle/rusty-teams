@@ -8,7 +8,7 @@ use tokio::time::{MissedTickBehavior, interval, sleep};
 
 use super::RealtimeConfig;
 use super::callback::{CallbackReply, TrouterCallback, decode_callback, reply_expression};
-use super::event::{RealtimeEvent, StatusEvent, StatusKind, decode_payload};
+use super::event::{RealtimeEvent, StatusEvent, StatusKind, decode_payload_for};
 use super::host::ic3_scope;
 
 pub(super) const DEFAULT_GLOBAL_NAME: &str = "__chatsvcTrouter";
@@ -353,7 +353,8 @@ impl Runner {
             let _ = self.callbacks.output.send(callback);
             return;
         }
-        let Ok(event) = decode_payload(payload) else {
+        let personal = self.config.app == session::App::Personal;
+        let Ok(event) = decode_payload_for(payload, personal) else {
             return;
         };
         if let RealtimeEvent::Status(status) = &event

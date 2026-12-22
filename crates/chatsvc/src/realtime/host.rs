@@ -36,7 +36,7 @@ pub fn is_personal_trouter_host(host: &str) -> bool {
     matches_trouter_domains(host, &PERSONAL_TROUTER_DOMAINS)
 }
 
-fn is_trouter_host_for(host: &str, personal: bool) -> bool {
+pub(super) fn is_trouter_host_for(host: &str, personal: bool) -> bool {
     if personal {
         is_personal_trouter_host(host)
     } else {
