@@ -101,7 +101,13 @@ pub fn render_sync_progress_banner(progress: &SyncProgress, left: f32) -> impl I
         .bg(theme::accent().opacity(0.12))
         .text_size(px(BANNER_TEXT_SIZE))
         .text_color(theme::text())
-        .child(icon(IconName::Loader, BANNER_ICON_SIZE, theme::accent()))
+        .child(
+            icon(IconName::Loader, BANNER_ICON_SIZE, theme::accent()).with_animation(
+                "sync-progress-spinner",
+                Animation::new(std::time::Duration::from_millis(900)).repeat(),
+                |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
+            ),
+        )
         .child(div().min_w_0().truncate().child(label))
         .child(
             div()

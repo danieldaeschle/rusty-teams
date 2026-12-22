@@ -2087,7 +2087,13 @@ impl Render for ConversationView {
                             .justify_center()
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
-                            .child(icon(IconName::Loader, 12., theme::text_muted()))
+                            .child(icon(IconName::Loader, 12., theme::text_muted()).with_animation(
+                                "loading-older-spinner",
+                                Animation::new(Duration::from_millis(900)).repeat(),
+                                |icon, delta| {
+                                    icon.transform(Transformation::rotate(percentage(delta)))
+                                },
+                            ))
                             .child(tr("conversation.loading_older"))
                             .into_any_element()
                     }
@@ -2106,7 +2112,13 @@ impl Render for ConversationView {
                             .justify_center()
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
-                            .child(icon(IconName::Loader, 12., theme::text_muted()))
+                            .child(icon(IconName::Loader, 12., theme::text_muted()).with_animation(
+                                "loading-newer-spinner",
+                                Animation::new(Duration::from_millis(900)).repeat(),
+                                |icon, delta| {
+                                    icon.transform(Transformation::rotate(percentage(delta)))
+                                },
+                            ))
                             .child(tr("conversation.loading_newer"))
                             .into_any_element()
                     }
