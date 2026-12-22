@@ -1,5 +1,6 @@
 use std::sync::LazyLock;
 
+use graph::Chat;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use scraper::{Html, Selector};
@@ -21,6 +22,8 @@ const CONTEXT_KEY: &str = "context";
 
 static URL_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"https://[^\s<>"'\])]+"#).expect("url pattern"));
+static ANCHOR_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("a[href]").expect("anchor selector"));
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadMeeting {
@@ -36,6 +39,33 @@ pub struct MeetingCode {
     pub code: String,
     pub passcode: Option<String>,
     pub url: String,
+}
+
+/// How a meeting chat can be joined. Both fields may be set: `url` takes precedence, `target` is the fallback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMeeting {
+    pub url: Option<String>,
+    pub target: Option<ThreadMeeting>,
+}
+
+impl ChatMeeting {
+    /// A meeting chat joins from its link, or from its organizer and tenant when the chat has no link.
+    pub fn from_chat(chat: Chat) -> Option<Self> {
+        let info = chat.online_meeting_info;
+        let url = info
+            .as_ref()
+            .and_then(|info| info.join_web_url.clone())
+            .filter(|url| !url.is_empty());
+        let target = info.and_then(|info| {
+            Some(ThreadMeeting {
+                thread_id: chat.id,
+                message_id: None,
+                tenant_id: info.tenant_id.filter(|id| !id.is_empty())?,
+                organizer_id: info.organizer_id.filter(|id| !id.is_empty())?,
+            })
+        });
+        (url.is_some() || target.is_some()).then_some(Self { url, target })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,10 +151,19 @@ pub fn find_meeting_link(text: &str) -> Option<(String, MeetingLink)> {
 }
 
 pub fn meeting_link_in_html(html: &str) -> Option<String> {
-    let anchors = Selector::parse("a[href]").ok()?;
+    // The dot of the host can be written as a character reference.
+    if !html.contains("&#")
+        && !html.contains("&period;")
+        && !html
+            .as_bytes()
+            .windows(6)
+            .any(|window| window.eq_ignore_ascii_case(b"teams."))
+    {
+        return None;
+    }
     let fragment = Html::parse_fragment(html);
     let linked = fragment
-        .select(&anchors)
+        .select(&ANCHOR_SELECTOR)
         .filter_map(|anchor| anchor.value().attr("href"))
         .find(|href| parse_meeting_link(href).is_some());
     match linked {
@@ -170,6 +209,59 @@ mod tests {
 
     const THREAD: &str = "19:meeting_ZDk5@thread.v2";
     const JOIN_LINK: &str = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_ZDk5%40thread.v2/0?context=%7b%22Tid%22%3a%22tenant-1%22%2c%22Oid%22%3a%22organizer-1%22%7d";
+
+    fn meeting_chat(info: Option<Value>) -> Chat {
+        serde_json::from_value(json!({
+            "id": THREAD,
+            "chatType": "meeting",
+            "onlineMeetingInfo": info,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_chat_with_a_link_keeps_the_link_and_the_target() {
+        let chat = meeting_chat(Some(json!({
+            "joinWebUrl": JOIN_LINK, "tenantId": "tenant-1", "organizerId": "organizer-1"
+        })));
+        let meeting = ChatMeeting::from_chat(chat).unwrap();
+        assert_eq!(meeting.url.as_deref(), Some(JOIN_LINK));
+        assert_eq!(meeting.target.unwrap().tenant_id, "tenant-1");
+    }
+
+    #[test]
+    fn a_chat_without_a_link_joins_from_organizer_and_tenant() {
+        let chat = meeting_chat(Some(
+            json!({"tenantId": "tenant-1", "organizerId": "organizer-1"}),
+        ));
+        let meeting = ChatMeeting::from_chat(chat).unwrap();
+        assert_eq!(meeting.url, None);
+        let target = meeting.target.unwrap();
+        assert_eq!(target.thread_id, THREAD);
+        assert_eq!(target.organizer_id, "organizer-1");
+    }
+
+    #[test]
+    fn an_empty_link_counts_as_no_link() {
+        let chat = meeting_chat(Some(json!({
+            "joinWebUrl": "", "tenantId": "tenant-1", "organizerId": "organizer-1"
+        })));
+        assert_eq!(ChatMeeting::from_chat(chat).unwrap().url, None);
+    }
+
+    #[test]
+    fn incomplete_metadata_without_a_link_is_not_joinable() {
+        for info in [
+            None,
+            Some(json!({})),
+            Some(json!({"tenantId": "tenant-1"})),
+            Some(json!({"organizerId": "organizer-1"})),
+            Some(json!({"tenantId": "", "organizerId": "organizer-1"})),
+            Some(json!({"tenantId": "tenant-1", "organizerId": ""})),
+        ] {
+            assert_eq!(ChatMeeting::from_chat(meeting_chat(info)), None);
+        }
+    }
 
     fn thread(link: Option<MeetingLink>) -> ThreadMeeting {
         match link {
@@ -266,6 +358,10 @@ mod tests {
         assert_eq!(meeting_link_in_html(&anchor).as_deref(), Some(JOIN_LINK));
         let plain = format!("<p>Join {JOIN_LINK}</p>");
         assert_eq!(meeting_link_in_html(&plain).as_deref(), Some(JOIN_LINK));
+        for dot in ["&#46;", "&#x2e;", "&period;"] {
+            let encoded = anchor.replace("teams.", &format!("teams{dot}"));
+            assert_eq!(meeting_link_in_html(&encoded).as_deref(), Some(JOIN_LINK));
+        }
         assert_eq!(
             meeting_link_in_html("<p>see <a href=\"https://example.com\">x</a></p>"),
             None

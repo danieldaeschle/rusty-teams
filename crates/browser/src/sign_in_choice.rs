@@ -226,7 +226,9 @@ fn bundle_id(executable: &Path) -> Option<String> {
 /// `microsoft-edge-stable`. Brave's desktop file is `brave-browser.desktop` while the
 /// executable on some distributions is `brave`. Vivaldi's desktop file is `vivaldi-stable.desktop`
 /// while `vivaldi` and `vivaldi-stable` are the same program, listed as `vivaldi`. Fedora's
-/// `firefox` RPM ships the Flathub id, `org.mozilla.firefox.desktop`.
+/// `firefox` RPM ships the Flathub id, `org.mozilla.firefox.desktop`. Helium's desktop file is
+/// `helium.desktop` while the Arch package `helium-browser-bin` installs the executable as
+/// `helium-browser`.
 fn desktop_entry_match<'a>(
     entry: &str,
     installed: &'a [InstalledBrowser],
@@ -238,6 +240,7 @@ fn desktop_entry_match<'a>(
         "brave-origin" => &["brave-origin", "brave-origin-stable"],
         "vivaldi-stable" => &["vivaldi", "vivaldi-stable"],
         "org.mozilla.firefox" => &["org.mozilla.firefox", "firefox"],
+        "helium" => &["helium", "helium-browser"],
         other => return installed.iter().find(|browser| browser.name == other),
     };
     names
@@ -350,6 +353,18 @@ mod tests {
                 .map(|browser| browser.name.as_str()),
             Some("vivaldi")
         );
+
+        let helium = installed_in(
+            Platform::Linux,
+            None,
+            &[],
+            &std::env::join_paths([root]).unwrap(),
+            &|path| path == root.join("helium-browser"),
+        );
+        let found = desktop_entry_match("helium.desktop\n", &helium)
+            .expect("Arch's helium-browser must be found and match helium.desktop");
+        assert_eq!(found.path, root.join("helium-browser"));
+        assert_eq!(found.engine, Engine::Chromium);
 
         let channels = installed_in(
             Platform::Linux,

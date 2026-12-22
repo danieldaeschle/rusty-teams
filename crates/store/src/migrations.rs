@@ -162,7 +162,23 @@ const MIGRATIONS: &[Migration] = &[
         after: None,
     },
     Migration {
-        script: include_str!("migrations/0039_folder_sort_type.sql"),
+        script: include_str!("migrations/0039_external_people_per_org.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0040_agent_message_actions.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0041_agent_proposal_writers.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0042_discarded_uploads.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0043_folder_sort_type.sql"),
         after: None,
     },
 ];
@@ -187,6 +203,11 @@ pub fn migrate(connection: &mut Connection) -> Result<()> {
         }
         transaction.pragma_update(None, "user_version", index as i64 + 1)?;
         transaction.commit()?;
+    }
+    // These optional indexes do not change the stored schema or data format. Keep the
+    // existing schema version so earlier binaries can still open the database.
+    if let Err(error) = connection.execute_batch(include_str!("query_indexes.sql")) {
+        log::warn!("query indexes not created: {error}");
     }
     Ok(())
 }
