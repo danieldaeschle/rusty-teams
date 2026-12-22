@@ -85,7 +85,8 @@ impl<R: Remote> SyncEngine<R> {
             self.refresh_activity_feed(),
             self.remote.chats_page(self.config.chat_page_size)
         );
-        self.drop_chats_hidden_by_chatsvc(states.as_deref())?;
+        let first_listed = first_page.as_ref().map_or(&[][..], |page| &page.items[..]);
+        self.drop_chats_hidden_by_chatsvc(states.as_deref(), first_listed)?;
         let mut page = first_page?;
         loop {
             self.resolve_bot_partners(&page.items, &my_user_id).await;
@@ -152,7 +153,12 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
-    fn drop_chats_hidden_by_chatsvc(&self, states: Option<&[ConversationState]>) -> Result<()> {
+    /// `listed`: the chats of the listing's first page, fetched alongside `states`.
+    fn drop_chats_hidden_by_chatsvc(
+        &self,
+        states: Option<&[ConversationState]>,
+        listed: &[graph::Chat],
+    ) -> Result<()> {
         let states = states.unwrap_or_default();
         let reported: Vec<&str> = states
             .iter()
@@ -177,11 +183,16 @@ impl<R: Remote> SyncEngine<R> {
                     .collect()
             });
         // A listed departure or rename counts as the listing counts it (`history_cleared`): the
-        // chat keeps its older time, but was active at the departure.
+        // chat keeps its older time, but was active at the departure. A chat the first page lists
+        // after its hide time is left to the listing, which keeps it and its stored row.
         let departures = self
             .store
             .chat_listed_departures(&timed_ids)
             .unwrap_or_default();
+        let listed_times: HashMap<&str, DateTime<Utc>> = listed
+            .iter()
+            .filter_map(|chat| Some((chat.id.as_str(), chat.last_message_time()?)))
+            .collect();
         let hidden_by_time: Vec<&str> = states
             .iter()
             .filter(|state| {
@@ -190,8 +201,10 @@ impl<R: Remote> SyncEngine<R> {
                 };
                 cached_times.get(&state.id).is_some_and(|last_message_at| {
                     let departure = departures.get(&state.id).copied().flatten();
+                    let listed = listed_times.get(state.id.as_str()).copied();
                     (*last_message_at)
                         .max(departure)
+                        .max(listed)
                         .is_none_or(|last| last.timestamp_millis() <= hidden_at_ms)
                 })
             })

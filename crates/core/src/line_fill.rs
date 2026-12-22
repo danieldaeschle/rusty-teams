@@ -427,11 +427,14 @@ impl<R: Remote> SyncEngine<R> {
         let Some(chat) = self.store.chat(chat_id)? else {
             return Ok(false);
         };
+        // In whole milliseconds, as the store keeps the chat's time: a message read with a finer
+        // time is still the one that set it.
         let line = records
             .iter()
             .filter(|record| {
-                chat.last_message_at
-                    .is_none_or(|last_message_at| record.created_at <= last_message_at)
+                chat.last_message_at.is_none_or(|last_message_at| {
+                    record.created_at.timestamp_millis() <= last_message_at.timestamp_millis()
+                })
             })
             .filter(|record| moves_the_chat(record) && !keeps_previous_line(record))
             .max_by_key(|record| record.created_at);

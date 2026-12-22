@@ -1539,6 +1539,44 @@ async fn a_chat_hidden_before_its_listed_departure_keeps_its_row() {
     assert_eq!(record.last_message_at, Some(base() + Duration::minutes(5)));
 }
 
+#[tokio::test]
+async fn a_chat_hidden_before_a_departure_listed_with_the_hide_keeps_its_row() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    // The departure and a hide at minute 30, after the stored message, arrive in one refresh.
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    let hidden_at = base() + Duration::minutes(30);
+    *fake.timed_hides.lock().unwrap() = vec![(CHAT.to_owned(), hidden_at.timestamp_millis())];
+    engine.refresh_sidebar().await.unwrap();
+    let record = engine.store().chat(CHAT).unwrap().unwrap();
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(5)));
+}
+
+#[tokio::test]
+async fn a_departure_check_writes_the_line_of_a_message_with_a_finer_time() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut missed = message(6, 40, "<p>before she left</p>");
+    // Read with a time finer than the millisecond the store keeps.
+    missed.created_date_time = Some(base() + Duration::minutes(40) + Duration::microseconds(500));
+    let mut messages = numbered(5);
+    messages.extend([missed, departure(7, 50)]);
+    fake.set_chat_messages(messages);
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    engine
+        .fill_unknown_lines(std::time::Duration::ZERO, || true)
+        .await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before she left")
+    );
+}
+
 fn read_gate() -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
     (
         Arc::new(tokio::sync::Notify::new()),
