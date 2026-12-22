@@ -20,3 +20,9 @@ pub fn set_release_tag(tag: &'static str) {
 pub fn release_tag() -> Option<&'static str> {
     RELEASE_TAG.get().copied()
 }
+
+/// The release this build counts as: its tag in CI builds (a nightly included), the
+/// workspace version (kept equal to the latest release) in a local build.
+pub fn running_release() -> &'static str {
+    release_tag().unwrap_or(concat!("v", env!("CARGO_PKG_VERSION")))
+}
