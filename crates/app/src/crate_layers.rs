@@ -6,20 +6,38 @@ use std::path::Path;
 
 /// Below the features; every feature crate may use these.
 const SHARED: &[&str] = &[
+    "app-agents-state",
     "app-base",
     "app-call-model",
+    "app-demo",
+    "app-desktop",
     "app-state",
     "app-ui-kit",
     "app-widgets",
 ];
 
-/// Each feature crate and the other feature crates it may use.
+/// `app-base` is what every app crate builds on, so it knows nothing of Teams or of agents.
+const NOT_IN_BASE: &[&str] = &[
+    "agents",
+    "browser",
+    "calling",
+    "chatsvc",
+    "graph",
+    "mcp",
+    "session",
+    "teams-core",
+    "webview",
+];
+
+/// Each feature crate and the other feature crates it may use. The state crate of a feature is only
+/// for the crates that show it: what everybody uses rebuilds everybody.
 const FEATURES: &[(&str, &[&str])] = &[
     ("app-viewers", &[]),
     ("app-cards", &["app-viewers"]),
     ("app-people", &[]),
     ("app-agents", &[]),
-    ("app-calendar", &["app-people"]),
+    ("app-calendar", &["app-calendar-state", "app-people"]),
+    ("app-calendar-state", &[]),
     ("app-composer", &["app-people"]),
     (
         "app-conversation",
@@ -37,23 +55,45 @@ const FEATURES: &[(&str, &[&str])] = &[
     ),
     ("app-notify", &[]),
     ("app-sidebar", &["app-agents", "app-people"]),
-    ("app-settings", &["app-agents", "app-notify", "app-people"]),
+    (
+        "app-settings",
+        &[
+            "app-agents",
+            "app-calendar-state",
+            "app-notify",
+            "app-people",
+        ],
+    ),
 ];
 
-fn crates_folder() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+fn ui_folder() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui")
+}
+
+/// `app-call` lives in `crates/ui/call`.
+fn crate_folder(name: &str) -> std::path::PathBuf {
+    match name.strip_prefix("app-") {
+        Some(folder) => ui_folder().join(folder),
+        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(name),
+    }
 }
 
 /// The `app-*` crates a manifest names, in any dependency table.
 fn app_dependencies(name: &str) -> BTreeSet<String> {
-    let manifest = crates_folder().join(name).join("Cargo.toml");
+    let mut found = dependencies(name);
+    found.retain(|dependency| dependency.starts_with("app-"));
+    found
+}
+
+fn dependencies(name: &str) -> BTreeSet<String> {
+    let manifest = crate_folder(name).join("Cargo.toml");
     let text = fs::read_to_string(&manifest).expect("read manifest");
     let mut in_dependencies = false;
     let mut found = BTreeSet::new();
     for line in text.lines() {
         if line.starts_with('[') {
             in_dependencies = line.ends_with("dependencies]");
-        } else if in_dependencies && line.starts_with("app-") {
+        } else if in_dependencies && line.starts_with(|first: char| first.is_ascii_lowercase()) {
             let end = line.find(['.', ' ', '=']).unwrap_or(line.len());
             found.insert(line[..end].to_owned());
         }
@@ -88,6 +128,50 @@ fn feature_crates_use_only_the_listed_feature_crates() {
 }
 
 #[test]
+fn the_base_knows_no_service() {
+    let found: Vec<String> = dependencies("app-base")
+        .into_iter()
+        .filter(|dependency| {
+            NOT_IN_BASE.contains(&dependency.as_str()) || dependency.starts_with("app-")
+        })
+        .collect();
+    assert!(found.is_empty(), "app-base must not depend on {found:?}");
+}
+
+/// A glob hides what a crate needs from the ones below it.
+#[test]
+fn no_crate_root_imports_a_whole_crate() {
+    let mut globs = Vec::new();
+    let folders = fs::read_dir(ui_folder())
+        .expect("read ui directory")
+        .map(|entry| entry.expect("directory entry").path())
+        .chain([crate_folder("app")]);
+    for folder in folders {
+        for file in ["src/lib.rs", "src/main.rs", "src/views/mod.rs"] {
+            let path = folder.join(file);
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            for line in text.lines() {
+                let import = line
+                    .trim_start_matches("pub ")
+                    .trim_start_matches("pub(crate) ");
+                if (import.starts_with("use state::*") || import.starts_with("use app_"))
+                    && import.ends_with("::*;")
+                {
+                    globs.push(format!("{}: {line}", path.display()));
+                }
+            }
+        }
+    }
+    assert!(
+        globs.is_empty(),
+        "name the modules instead:\n{}",
+        globs.join("\n")
+    );
+}
+
+#[test]
 fn every_app_crate_has_a_layer() {
     let known: BTreeSet<&str> = SHARED
         .iter()
@@ -95,12 +179,12 @@ fn every_app_crate_has_a_layer() {
         .chain(FEATURES.iter().map(|(name, _)| *name))
         .chain(["app"])
         .collect();
-    let unknown: Vec<String> = fs::read_dir(crates_folder())
+    let unknown: Vec<String> = fs::read_dir(ui_folder())
         .expect("read crates directory")
         .map(|entry| entry.expect("directory entry"))
         .filter(|entry| entry.path().join("Cargo.toml").is_file())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("app") && !known.contains(name.as_str()))
+        .map(|entry| format!("app-{}", entry.file_name().to_string_lossy()))
+        .filter(|name| !known.contains(name.as_str()))
         .collect();
     assert!(
         unknown.is_empty(),

@@ -15,6 +15,197 @@ use super::common::*;
 use super::receipts::read_event;
 
 #[tokio::test]
+async fn missing_one_on_one_retries_and_caches_only_under_the_provisioned_id() {
+    let old = format!("19:user-ada_{ME}@unq.gbl.spaces");
+    let new = format!("19:{ME}_user-ada@unq.gbl.spaces");
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    assert_eq!(engine.create_one_on_one("user-ada").await.unwrap(), old);
+    let probes =
+        [&old, &new].map(|id| format!("GET {}", chatsvc::conversations::thread_url("emea", id)));
+    assert_eq!(fake.calls(), probes);
+
+    *fake.created_one_on_one_id.lock().unwrap() = Some(new.clone());
+    *fake.next_post_error.lock().unwrap() = Some(missing_thread());
+    let mut events = engine.subscribe();
+    let sent = engine
+        .send_message_with_rekey(&old, "hello", None, &[], &MessageExtras::default())
+        .await
+        .unwrap();
+
+    assert_eq!(sent.record.conversation_id, new);
+    assert!(engine.store().chat(&old).unwrap().is_none());
+    assert_eq!(engine.open_conversation(&new).unwrap().len(), 1);
+    assert_eq!(
+        &fake.calls()[2..],
+        [
+            format!("chatsvc post {old}"),
+            probes[0].clone(),
+            probes[1].clone(),
+            format!("POST {}", chatsvc::members::threads_url("emea")),
+            format!("chatsvc post {new}"),
+        ]
+    );
+    assert_eq!(fake.chatsvc_posts.lock().unwrap()[0].0, new);
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::ChatRekeyed {
+            old_id: old,
+            new_id: new,
+            kept_target_draft: false,
+        }
+    );
+}
+
+#[tokio::test]
+async fn first_image_upload_only_targets_the_provisioned_one_on_one() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    let old = engine.create_one_on_one("user-ada").await.unwrap();
+    let new = format!("19:{ME}_user-ada@unq.gbl.spaces");
+    *fake.created_one_on_one_id.lock().unwrap() = Some(new.clone());
+    let extras = MessageExtras {
+        images: vec![HostedImage {
+            content_type: "image/png".into(),
+            bytes: Arc::new(vec![9]),
+        }],
+        ..MessageExtras::default()
+    };
+    let sent = engine
+        .send_message_with_extras(&old, "look", None, &[], &extras)
+        .await
+        .unwrap();
+    assert_eq!(sent.conversation_id, new);
+    let calls = fake.calls();
+    let upload = format!("ams upload {new} image.png 1");
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("ams upload"))
+            .collect::<Vec<_>>(),
+        [&upload]
+    );
+    assert!(calls.ends_with(&[
+        format!("POST {}", chatsvc::members::threads_url("emea")),
+        upload.clone(),
+        format!("chatsvc post {new}"),
+    ]));
+
+    // The cached send confirms the thread even before a history sync.
+    engine
+        .send_message_with_extras(&new, "again", None, &[], &extras)
+        .await
+        .unwrap();
+    assert_eq!(
+        &fake.calls()[calls.len()..],
+        [upload, format!("chatsvc post {new}")]
+    );
+}
+
+#[tokio::test]
+async fn unknown_one_on_one_sends_and_caches_under_the_canonical_id() {
+    let old = format!("19:{ME}_user-ada@unq.gbl.spaces");
+    let new = format!("19:user-ada_{ME}@unq.gbl.spaces");
+    let fake = Arc::new(Fake::default());
+    *fake.created_one_on_one_id.lock().unwrap() = Some(new.clone());
+    let engine = engine_with(&fake, small_pages());
+    let mut events = engine.subscribe();
+    let sent = engine.send_message(&old, "hello", None).await.unwrap();
+    assert_eq!(sent.conversation_id, new);
+    assert!(fake.calls().ends_with(&[
+        format!("POST {}", chatsvc::members::threads_url("emea")),
+        format!("chatsvc post {new}"),
+    ]));
+    assert_eq!(fake.chatsvc_posts.lock().unwrap()[0].0, new);
+    assert_eq!(engine.open_conversation(&new).unwrap().len(), 1);
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::ChatRekeyed {
+            old_id: old,
+            new_id: new,
+            kept_target_draft: false,
+        }
+    );
+}
+
+#[tokio::test]
+async fn outbox_retry_uses_the_rekeyed_id_even_after_a_failed_send() {
+    let old = format!("19:user-ada_{ME}@unq.gbl.spaces");
+    let new = format!("19:{ME}_user-ada@unq.gbl.spaces");
+    let fake = Arc::new(Fake::default());
+    *fake.created_one_on_one_id.lock().unwrap() = Some(new.clone());
+    let engine = engine_with(&fake, small_pages());
+    engine
+        .store()
+        .put_outbox(&store::OutboxRecord {
+            id: "queued".into(),
+            conversation_id: old.clone(),
+            target: store::OutboxTarget::Flat,
+            thread_root_id: None,
+            payload: "{}".into(),
+            images: Vec::new(),
+            state: store::OutboxState::Sending,
+            last_error: None,
+            created_at: base(),
+        })
+        .unwrap();
+
+    let error = engine.fetch_newer(&old).await.unwrap_err();
+    let chat = engine.recover_one_on_one(&old, error).await.unwrap();
+    assert_eq!(chat.conversation_id, new);
+    engine.fetch_newer(&new).await.unwrap();
+    *fake.next_post_error.lock().unwrap() = Some(Error::Unsupported("refused"));
+    assert!(matches!(
+        engine.send_message(&new, "hello", None).await,
+        Err(Error::Unsupported("refused"))
+    ));
+    let retry_id = engine
+        .store()
+        .outbox_conversation("queued")
+        .unwrap()
+        .unwrap();
+    assert_eq!(retry_id, new);
+    engine.send_message(&retry_id, "hello", None).await.unwrap();
+    assert_eq!(fake.chatsvc_posts.lock().unwrap()[0].0, new);
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|call| call.starts_with("POST "))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn an_invalid_message_does_not_provision_an_unknown_one_on_one() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    let id = format!("19:user-ada_{ME}@unq.gbl.spaces");
+    let result = engine
+        .send_message_with_mentions(&id, "@Squad", None, &[MentionInput::team("t", "Squad")])
+        .await;
+    assert!(matches!(result, Err(Error::Unsupported(_))));
+    assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn recovery_never_provisions_a_group_self_chat_or_unrelated_pair() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    for id in [
+        CHAT,
+        &format!("19:{ME}_{ME}@unq.gbl.spaces"),
+        "19:ann_bob@unq.gbl.spaces",
+    ] {
+        assert!(matches!(
+            engine.recover_one_on_one(id, Error::UnknownConversation(id.into())).await,
+            Err(Error::UnknownConversation(unknown)) if unknown == id
+        ));
+    }
+    assert!(!fake.calls().iter().any(|call| call.starts_with("POST ")));
+}
+
+#[tokio::test]
 async fn messages_are_published_while_link_previews_are_pending() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
@@ -1392,6 +1583,32 @@ async fn channel_candidates_offer_recent_senders_the_channel_and_its_team() {
     assert_eq!(squad[0].to_mention(), MentionInput::team("team-1", "Squad"));
     assert!(!fake.calls().iter().any(|call| call.starts_with("search ")));
 }
+#[tokio::test]
+async fn schedule_message_recovers_unknown_and_missing_one_on_ones() {
+    let old = format!("19:user-ada_{ME}@unq.gbl.spaces");
+    let new = format!("19:{ME}_user-ada@unq.gbl.spaces");
+    let send_at = base() + Duration::days(1);
+    for opened in [false, true] {
+        let fake = Arc::new(Fake::default());
+        let engine = engine_with(&fake, small_pages());
+        *fake.created_one_on_one_id.lock().unwrap() = Some(new.clone());
+        if opened {
+            assert_eq!(engine.create_one_on_one("user-ada").await.unwrap(), old);
+            *fake.next_schedule_error.lock().unwrap() = Some(missing_thread());
+        }
+        let draft = engine
+            .schedule_message(&old, None, "later", send_at)
+            .await
+            .unwrap();
+        assert_eq!(draft.inner_thread_id, new);
+        let created = fake.scheduled.lock().unwrap();
+        let ids: Vec<_> = created.iter().map(|call| &call.0).collect();
+        assert_eq!(ids, if opened { vec![&old, &new] } else { vec![&new] });
+        assert_eq!(draft.send_at, send_at);
+        assert_eq!(draft.html, "later");
+    }
+}
+
 #[tokio::test]
 async fn schedule_message_resolves_the_inner_thread_id() {
     let fake = Arc::new(Fake::default());
