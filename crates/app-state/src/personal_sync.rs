@@ -268,6 +268,18 @@ pub async fn supervise_personal(
             ) {
                 SyncPersonalCheck::Continue => {
                     logged_sync_unverified = false;
+                    if meta_text(&store, PERSONAL_CACHE_USER_LIVE).is_none() {
+                        remember_personal_cache_account(
+                            &store,
+                            &session,
+                            expected_personal_account.as_deref(),
+                        )
+                        .await;
+                        if meta_text(&store, PERSONAL_CACHE_USER_LIVE).is_some() {
+                            // Resume queued sends and receipts once the live user is verified.
+                            let _ = events.send(BackendEvent::PersonalSession(session.clone()));
+                        }
+                    }
                 }
                 SyncPersonalCheck::Skip => {
                     if !logged_sync_unverified {
@@ -1373,7 +1385,12 @@ async fn verify_older_history_owner(store: &Store, session: &Session) -> teams_c
             }
         }
     } else {
-        nonempty(store.meta(PERSONAL_CACHE_USER_LIVE)?)
+        match nonempty(store.meta(PERSONAL_CACHE_USER_LIVE)?) {
+            Some(user) => Some(user),
+            None => probe_personal_user_id(session).await.inspect(|user| {
+                let _ = store.set_meta(PERSONAL_CACHE_USER_LIVE, user);
+            }),
+        }
     };
     if let (Some(expected), Some(live)) = (expected_user.as_deref(), live_user.as_deref()) {
         if expected != live {
