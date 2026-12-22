@@ -273,8 +273,8 @@ impl MenuActions {
         actions
     }
 
-    /// The right-click menu adds the agent actions as a submenu; the toolbar has its own button for them. Reply is on top
-    /// unless the toolbar shows it, which it does on messages the user cannot edit.
+    /// The right-click menu adds the agent actions as a submenu; the toolbar has its own button for them. Reply is on top,
+    /// except in the toolbar's menu when the bar itself shows Reply.
     pub fn fill(
         &self,
         popup: PopupMenu,
@@ -292,17 +292,15 @@ impl MenuActions {
                     .on_click(move |_, window, cx| reply(window, cx)),
             );
         }
-        if right_click {
-            if !self.delegate.is_empty() {
-                let (entries, manage_agents) = (self.delegate.clone(), self.manage_agents.clone());
-                popup = popup.submenu_with_icon(
-                    Some(IconName::Bot.into()),
-                    tr("message_menu.agents"),
-                    window,
-                    cx,
-                    move |submenu, _, _| delegate_entries(submenu, &entries, manage_agents.clone()),
-                );
-            }
+        if right_click && !self.delegate.is_empty() {
+            let (entries, manage_agents) = (self.delegate.clone(), self.manage_agents.clone());
+            popup = popup.submenu_with_icon(
+                Some(IconName::Bot.into()),
+                tr("message_menu.agents"),
+                window,
+                cx,
+                move |submenu, _, _| delegate_entries(submenu, &entries, manage_agents.clone()),
+            );
         }
         popup = self.fill_rest(popup, window, cx);
         popup

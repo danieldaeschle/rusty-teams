@@ -7076,6 +7076,14 @@ pub(crate) mod frames {
             compact_toolbar,
             timeline
         );
+        assert!(
+            compact_toolbar.left() >= compact[0].left() - px(TOLERANCE)
+                && (f32::from(compact_toolbar.size.width) - f32::from(comfy_toolbar.size.width))
+                    .abs()
+                    <= TOLERANCE,
+            "compact toolbar keeps its width and leaves the avatar free: toolbar {compact_toolbar:?} bubble {:?}",
+            compact[0]
+        );
         let found: Vec<String> = violations(&tags, window, &GUARDED)
             .into_iter()
             .map(|(key, message)| format!("compact:{key}: {message}"))
