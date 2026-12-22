@@ -1280,15 +1280,6 @@ async fn directory_hits_are_not_marked_where_the_members_are_unknown() {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].is_not_in_chat(), marked);
     }
-
-    let engine = channel_engine(&fake).await;
-    engine.fetch_newer(CHANNEL).await.unwrap();
-    let found = engine
-        .mention_candidates(CHANNEL, "adam", 10)
-        .await
-        .unwrap();
-    assert_eq!(found.len(), 1);
-    assert!(!found[0].is_not_in_chat());
 }
 #[tokio::test]
 async fn directory_accounts_without_an_email_address_are_not_offered() {

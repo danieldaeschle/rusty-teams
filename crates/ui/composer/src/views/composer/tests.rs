@@ -2664,7 +2664,8 @@ two https://c.d"
             input.update(cx, |state, cx| state.set_value("", window, cx))
         });
         open_in(&mut typist, "demo-chat-release", "@");
-        assert_eq!(popup(&mut typist), (6, true, Some(0)));
+        // Four members and Everyone; the fifth person of the demo is not in this chat.
+        assert_eq!(popup(&mut typist), (5, true, Some(0)));
         typist.act(|_, cx| {
             composer.update(cx, |composer, cx| {
                 composer.app.update(cx, |state, _| state.mode.demo = false)
