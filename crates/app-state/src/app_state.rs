@@ -1558,12 +1558,17 @@ impl AppState {
     }
 
     fn sync_presence(&mut self) -> Vec<String> {
+        let user_ids = self.directory.requested_presence_ids();
+        self.sync_presence_for(&user_ids)
+    }
+
+    fn sync_presence_for(&mut self, user_ids: &[String]) -> Vec<String> {
         let Some(engine) = self.engine.clone() else {
             return Vec::new();
         };
-        self.directory
-            .requested_presence_ids()
-            .into_iter()
+        user_ids
+            .iter()
+            .cloned()
             .filter(|user_id| {
                 let Some(kind) = data::presence_kind(&engine, user_id) else {
                     return false;
@@ -1763,11 +1768,12 @@ impl AppState {
             self.directory.mark_presence_requested(&wanted, now);
             drop(data::watch_presence(&engine, wanted.clone()));
             let done = data::refresh_presence(&engine, wanted.clone());
+            let requested = wanted.clone();
             self.on_done(done, cx, move |state, cx| {
-                let changed = state.sync_presence();
+                let changed = state.sync_presence_for(&requested);
                 state.announce_followed_changes(cx);
                 state.directory.save_presence(&state.store, &changed);
-                let loading_cleared = state.directory.settle_presence(&wanted);
+                let loading_cleared = state.directory.settle_presence(&requested);
                 if loading_cleared || !changed.is_empty() {
                     cx.emit(AppEvent::Directory);
                     cx.notify();
@@ -1840,7 +1846,12 @@ impl AppState {
     /// Refreshes presence for contacts already shown in the app (including while minimized
     /// or closed to tray, when GPUI stops rendering frames that would trigger `request_presence`).
     pub fn refresh_requested_presence(&mut self, cx: &mut Context<Self>) {
-        if self.engine.is_none() && self.personal_session.is_none() {
+        if self.engine.is_none()
+            && !self
+                .personal_session
+                .as_ref()
+                .is_some_and(|session| !session.is_revoked())
+        {
             return;
         }
         let mut seen = HashSet::new();
