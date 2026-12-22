@@ -5,7 +5,7 @@ use gpui_kit::*;
 use teams_core::{Draft, FontSize, LineKind, Mark, MarkKind, SizeStep};
 
 use crate::render::blocks::{Script, StyleFlags};
-use crate::render::elements::{highlight_fill, readable_on, token_style};
+use crate::render::elements::{emoji_glyph_ranges, highlight_fill, readable_on, token_style};
 use crate::render::syntax;
 use crate::theme;
 
@@ -190,8 +190,30 @@ pub fn marks_style(
     (text, ranges)
 }
 
+/// Every emoji of `text` in the app's color emoji font, one decoration per run of neighbouring
+/// emoji. Left to the system fallback, an installed font such as DejaVu Sans can win and draw it
+/// without color. Put them before the code font: emoji in code keep their color, as when sent.
+pub fn emoji_fonts(text: &str) -> Vec<TextDecoration> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for range in emoji_glyph_ranges(text) {
+        match runs.last_mut() {
+            Some(run) if run.end == range.start => run.end = range.end,
+            _ => runs.push(range),
+        }
+    }
+    runs.into_iter()
+        .map(|range| {
+            TextDecoration::new(range, HighlightStyle::default())
+                .with_font_family(theme::EMOJI_FONT_FAMILY)
+        })
+        .collect()
+}
+
 pub fn draft_style(draft: &Draft, mono: SharedString) -> DraftStyle {
-    let (mut text, mut ranges) = marks_style(draft.marks(), mono.clone());
+    // The first font for a byte wins: emoji in inline code and code blocks keep their color.
+    let mut text = emoji_fonts(draft.text());
+    let (marks, mut ranges) = marks_style(draft.marks(), mono.clone());
+    text.extend(marks);
     let mut markers = Vec::new();
     let indents = draft
         .line_ranges()
@@ -298,7 +320,8 @@ mod tests {
     use gpui_kit::component::input::RangeDecorationStyle;
     use teams_core::{Draft, DraftLine, LineKind};
 
-    use super::{block_range, draft_style};
+    use super::{DraftStyle, block_range, draft_style, emoji_fonts};
+    use crate::theme::EMOJI_FONT_FAMILY;
 
     fn line(kind: LineKind, content: &str) -> DraftLine {
         DraftLine {
@@ -307,6 +330,62 @@ mod tests {
             content: content.into(),
             marks: Vec::new(),
         }
+    }
+
+    /// Each decoration with a font, as the text it covers and the font.
+    fn fonts<'a>(text: &'a str, style: &'a DraftStyle) -> Vec<(&'a str, &'a str)> {
+        style
+            .text
+            .iter()
+            .filter_map(|decoration| {
+                let family = decoration.font_family.as_deref()?;
+                Some((&text[decoration.range.clone()], family))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn emoji_take_the_emoji_font_before_code_and_symbols_keep_the_text_font() {
+        let draft = Draft::from_markdown("**Hi 😀** 👍🏽 🇧🇷 1️⃣ ✔ \u{263A} `x 😅 2️⃣` 😀😅");
+        let style = draft_style(&draft, "Mono".into());
+        assert_eq!(
+            fonts(draft.text(), &style),
+            [
+                ("😀", EMOJI_FONT_FAMILY),
+                ("👍🏽", EMOJI_FONT_FAMILY),
+                ("🇧🇷", EMOJI_FONT_FAMILY),
+                ("1️⃣", EMOJI_FONT_FAMILY),
+                ("😅", EMOJI_FONT_FAMILY),
+                ("2️⃣", EMOJI_FONT_FAMILY),
+                ("😀😅", EMOJI_FONT_FAMILY),
+                ("x 😅 2️⃣", "Mono"),
+            ]
+        );
+    }
+
+    #[test]
+    fn emoji_in_a_code_block_take_the_emoji_font_before_the_code_font() {
+        let draft = Draft::from_markdown("```\nfn 😀\n```");
+        let style = draft_style(&draft, "Mono".into());
+        let fonts = fonts(draft.text(), &style);
+        assert_eq!(fonts[0], ("😀", EMOJI_FONT_FAMILY));
+        assert!(fonts[1..].iter().all(|(_, family)| *family == "Mono"));
+    }
+
+    #[test]
+    fn emoji_inside_words_take_the_emoji_font_without_their_neighbours() {
+        let emoji = |text: &'static str| -> Vec<&'static str> {
+            emoji_fonts(text)
+                .into_iter()
+                .map(|decoration| &text[decoration.range])
+                .collect()
+        };
+        assert_eq!(emoji("he❤\u{FE0F}rt"), ["❤\u{FE0F}"]);
+        assert_eq!(emoji("x😀😅y"), ["😀😅"]);
+        assert_eq!(emoji("k1\u{FE0F}\u{20E3}p"), ["1\u{FE0F}\u{20E3}"]);
+        assert_eq!(emoji("fam👨‍👩‍👧ily"), ["👨‍👩‍👧"]);
+        // A custom emoji between two emoji keeps them apart.
+        assert_eq!(emoji("a😀\u{FFF7}😅b"), ["😀", "😅"]);
     }
 
     #[test]
