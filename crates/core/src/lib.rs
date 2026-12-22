@@ -23,6 +23,7 @@ mod chat_send;
 mod chat_settings_sync;
 mod cloud_files;
 mod code_languages;
+mod confirmed_reads;
 mod copilot;
 mod default_reactions;
 mod download;

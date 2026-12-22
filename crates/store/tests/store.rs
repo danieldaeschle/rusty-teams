@@ -1708,6 +1708,84 @@ fn sync_does_not_resurrect_a_locally_read_chat() {
 }
 
 #[test]
+fn a_server_read_mark_replaces_the_local_one() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("chat-1", "Planning", Some(at(5)))])
+        .unwrap();
+    // Read locally, but the server never got the read mark.
+    store.mark_chat_read("chat-1", at(10)).unwrap();
+
+    let mut listed = chat("chat-1", "Planning", Some(at(5)));
+    listed.last_read_at = Some(at(2));
+    listed.unread = true;
+    listed.read_from_server = true;
+    store.upsert_chats(&[listed]).unwrap();
+
+    let synced = store.chat("chat-1").unwrap().unwrap();
+    assert!(synced.unread);
+    assert_eq!(synced.last_read_at, Some(at(2)));
+}
+
+#[test]
+fn an_older_server_listing_does_not_replace_a_newer_read_mark() {
+    let store = Store::open_in_memory().unwrap();
+    let mut current = chat("chat-1", "Planning", Some(at(10)));
+    current.preview_at = Some(at(10));
+    current.last_read_at = Some(at(10));
+    current.read_from_server = true;
+    store.upsert_chats(&[current.clone()]).unwrap();
+
+    let mut older = current;
+    older.last_message_at = Some(at(5));
+    older.preview_at = Some(at(5));
+    older.last_read_at = Some(at(2));
+    older.unread = true;
+    store.upsert_chats(&[older]).unwrap();
+
+    let kept = store.chat("chat-1").unwrap().unwrap();
+    assert!(!kept.unread);
+    assert_eq!(kept.last_read_at, Some(at(10)));
+}
+
+#[test]
+fn a_listing_without_a_read_mark_makes_a_locally_read_chat_unread() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("chat-1", "Planning", Some(at(5)))])
+        .unwrap();
+    store.mark_chat_read("chat-1", at(10)).unwrap();
+
+    let mut listed = chat("chat-1", "Planning", Some(at(5)));
+    listed.last_read_at = None;
+    listed.read_from_server = true;
+    store.upsert_chats(&[listed]).unwrap();
+
+    let never_read = store.chat("chat-1").unwrap().unwrap();
+    assert!(never_read.unread);
+    assert_eq!(never_read.last_read_at, None);
+}
+
+#[test]
+fn a_local_record_keeps_the_later_read_time() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("chat-1", "Planning", Some(at(5)))])
+        .unwrap();
+    store.mark_chat_read("chat-1", at(10)).unwrap();
+
+    let mut renamed = store.chat("chat-1").unwrap().unwrap();
+    renamed.title = "Renamed".into();
+    renamed.last_read_at = Some(at(1));
+    renamed.unread = true;
+    store.upsert_chats(&[renamed]).unwrap();
+
+    let kept = store.chat("chat-1").unwrap().unwrap();
+    assert!(!kept.unread);
+    assert_eq!(kept.last_read_at, Some(at(10)));
+}
+
+#[test]
 fn mark_chat_unread_sets_the_flag_and_horizon() {
     let store = Store::open_in_memory().unwrap();
     store

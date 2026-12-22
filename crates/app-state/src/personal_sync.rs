@@ -603,6 +603,7 @@ fn map_csa_chats(
                 .collect();
             let graph = graph_chat_from_aggregator(chat, members)?;
             let mut record = chat_record(&graph, my_user_id);
+            record.read_from_server = false;
             keep_local_read(stored.get(store, &record.id).as_ref(), &mut record);
             Some(record)
         })
@@ -918,6 +919,7 @@ fn chat_record_from_conversation(
         .collect();
     let graph = graph_chat(&normalized, graph_members)?;
     let mut record = chat_record(&graph, my_user_id);
+    record.read_from_server = false;
     if thread_properties.is_none() && record.picture_url.is_none() {
         if let Some(existing) = stored {
             record.picture_url = existing.picture_url.clone();

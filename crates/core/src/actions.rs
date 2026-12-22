@@ -591,6 +591,11 @@ impl<R: Remote> SyncEngine<R> {
                 .set_read_bookmark(conversation_id, &read_horizon::cleared_bookmark(now))
                 .await?;
         }
+        self.confirmed_reads.lock().unwrap().confirm(
+            conversation_id,
+            last_message_at,
+            std::time::Instant::now(),
+        );
         self.store
             .mark_chat_read(conversation_id, last_message_at)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
@@ -653,6 +658,7 @@ impl<R: Remote> SyncEngine<R> {
             Utc::now(),
         );
         self.remote.set_read_bookmark(chat_id, &bookmark).await?;
+        self.confirmed_reads.lock().unwrap().forget(chat_id);
         self.store.mark_chat_unread(chat_id, last_read_at)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
