@@ -67,6 +67,9 @@ pub trait Remote {
     async fn chats_at(&self, next_link: &str) -> Result<ChatsPage>;
     async fn chat(&self, chat_id: &str) -> Result<Chat>;
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>>;
+    async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
+        Err(Error::Unsupported("channel roster"))
+    }
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
     /// The newest page of a chat, or with `older_link` the page behind a `next_link` of it.
@@ -193,7 +196,10 @@ pub trait Remote {
     ) -> Result<()>;
     async fn soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
     async fn undo_soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
+    /// Open an existing chat or a local draft without creating a server thread.
     async fn create_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat>;
+    /// Provision a missing thread only when sending or resending a message.
+    async fn ensure_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat>;
     async fn create_group(
         &self,
         my_user_id: &str,
@@ -204,6 +210,10 @@ pub trait Remote {
 
     async fn team_tags(&self, _team_id: &str) -> Result<Vec<Tag>> {
         Err(Error::Unsupported("team tags"))
+    }
+
+    async fn team_tag_cards(&self, _thread: &str) -> Result<Vec<chatsvc::pins::TagCard>> {
+        Err(Error::Unsupported("team tag cards"))
     }
 
     async fn channel_description(&self, _team_id: &str, _channel_id: &str) -> Result<String> {
@@ -720,6 +730,12 @@ impl Remote for Graph {
         NativeChats::new(self.session()).members(chat_id).await
     }
 
+    async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
+        NativeChats::new(self.session())
+            .channel_members(channel_id)
+            .await
+    }
+
     async fn joined_teams(&self) -> Result<Vec<Team>> {
         Ok(Graph::joined_teams(self).await?)
     }
@@ -1068,23 +1084,18 @@ impl Remote for Graph {
         }
     }
 
-    /// Teams names a 1:1 chat after its two members; the chat service creates it with the first message.
     async fn create_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat> {
-        let mut pair = [my_user_id.to_owned(), user_id.to_owned()];
-        pair.sort();
-        let sorted_id = format!("19:{}_{}@unq.gbl.spaces", pair[0], pair[1]);
-        let reversed_id = format!("19:{}_{}@unq.gbl.spaces", pair[1], pair[0]);
-        let listing = chatsvc::ChatListing::new(self.session());
-        let chat_id = if listing.conversation(&sorted_id).await.is_err()
-            && listing.conversation(&reversed_id).await.is_ok()
-        {
-            reversed_id
-        } else {
-            sorted_id
-        };
-        NativeChats::new(self.session())
-            .created_chat(&chat_id, "oneOnOne", None, &pair)
-            .await
+        let chat_id = ThreadMembers::new(self.session())
+            .one_to_one_id(my_user_id, user_id)
+            .await?;
+        one_on_one_chat(self, &chat_id, my_user_id, user_id).await
+    }
+
+    async fn ensure_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat> {
+        let chat_id = ThreadMembers::new(self.session())
+            .ensure_one_to_one(my_user_id, user_id)
+            .await?;
+        one_on_one_chat(self, &chat_id, my_user_id, user_id).await
     }
 
     async fn create_group(
@@ -1163,6 +1174,10 @@ impl Remote for Graph {
 
     async fn team_tags(&self, team_id: &str) -> Result<Vec<Tag>> {
         Ok(Graph::team_tags(self, team_id).await?)
+    }
+
+    async fn team_tag_cards(&self, thread: &str) -> Result<Vec<chatsvc::pins::TagCard>> {
+        Ok(Pins::new(self.session()).tag_cards(thread).await?)
     }
 
     async fn channel_description(&self, team_id: &str, channel_id: &str) -> Result<String> {
@@ -1783,6 +1798,19 @@ impl Remote for Graph {
             .cancel(draft_id)
             .await?)
     }
+}
+
+async fn one_on_one_chat(
+    graph: &Graph,
+    chat_id: &str,
+    my_user_id: &str,
+    user_id: &str,
+) -> Result<Chat> {
+    let mut pair = [my_user_id.to_owned(), user_id.to_owned()];
+    pair.sort();
+    NativeChats::new(graph.session())
+        .created_chat(chat_id, "oneOnOne", None, &pair)
+        .await
 }
 
 fn chatsvc_conversation(target: &MessageTarget) -> Option<ConversationRef> {
