@@ -138,7 +138,8 @@ impl AppShell {
         }
     }
 
-    /// A dialog, the image viewer or the switcher is open: Back and Forward wait until it closes.
+    /// A dialog, the image viewer, the switcher or the cloud file picker is open: Back and Forward
+    /// wait until it closes, so files picked there still go to the chat it was opened in.
     fn overlay_open(&self, cx: &App) -> bool {
         self.state.read(cx).task_dialog.is_some()
             || self.switcher.is_some()
@@ -151,6 +152,7 @@ impl AppShell {
             || self.settings_dialog.is_some()
             || self.profile_card.is_some()
             || self.email_prompt.is_some()
+            || self.shows_cloud_picker(cx)
     }
 
     /// Saved, drafts, mentions, a new chat or Manage team is open on top of the place.
