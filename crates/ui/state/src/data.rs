@@ -19,6 +19,8 @@ const MEETING_KIND_MARKER: &str = "meeting";
 const MUTED_KIND_MARKER: &str = "muted";
 const PRESENCE_MAX_AGE: Duration = Duration::from_secs(60);
 const PUSHED_PRESENCE_MAX_AGE: Duration = Duration::from_secs(5 * 60);
+/// How long a failed read waits for the next one. Shorter than the refresh timer's period.
+const PRESENCE_RETRY_AGE: Duration = Duration::from_secs(30);
 const MEMBER_FACE_LIMIT: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +148,7 @@ pub struct Directory {
     pub last_active: HashMap<String, String>,
     pub presence_cached: HashMap<String, PresenceKind>,
     pub presence_requested: HashMap<String, Instant>,
+    /// Contacts whose last read failed; what is shown for them is not fresh, whatever its time.
     pub presence_retry: HashSet<String>,
     pub presence_pending: HashSet<String>,
     pub images: HashMap<String, ImageEntry>,
@@ -489,6 +492,7 @@ impl Directory {
     }
 
     pub fn set_presence(&mut self, user_id: &str, kind: PresenceKind) -> bool {
+        self.presence_retry.remove(user_id);
         self.presence
             .insert(user_id.to_owned(), (kind, Instant::now()))
             .is_none_or(|(previous, _)| previous != kind)
@@ -512,10 +516,15 @@ impl Directory {
         } else {
             PRESENCE_MAX_AGE
         };
+        if self.presence_retry.contains(user_id) {
+            return self
+                .presence_requested
+                .get(user_id)
+                .is_none_or(|at| now.duration_since(*at) >= PRESENCE_RETRY_AGE);
+        }
         let fresh = |at: &Instant| now.duration_since(*at) < max_age;
         let known_fresh = self.presence.get(user_id).is_some_and(|(_, at)| fresh(at));
-        let asked_fresh = !self.presence_retry.contains(user_id)
-            && self.presence_requested.get(user_id).is_some_and(fresh);
+        let asked_fresh = self.presence_requested.get(user_id).is_some_and(fresh);
         !known_fresh && !asked_fresh
     }
 
@@ -549,9 +558,10 @@ impl Directory {
         }
     }
 
-    pub fn clear_presence_requested(&mut self, user_ids: &[String]) {
+    /// The read asked for at `asked` failed. A contact asked for again since is that read's.
+    pub fn presence_read_failed(&mut self, user_ids: &[String], asked: Instant) {
         for user_id in user_ids {
-            if self.presence_requested.contains_key(user_id) {
+            if self.presence_requested.get(user_id) == Some(&asked) {
                 self.presence_retry.insert(user_id.clone());
             }
         }
@@ -1592,6 +1602,23 @@ mod tests {
             vec!["u"]
         );
         assert_eq!(directory.presence_of("u").kind(), PresenceKind::Unknown);
+    }
+
+    #[test]
+    fn a_failed_presence_read_is_tried_again_after_a_pause() {
+        let mut directory = Directory::default();
+        let ids = ["u".to_owned()];
+        let start = Instant::now();
+        directory.mark_presence_requested(&ids, start);
+        directory.set_presence_keeping_time("u", PresenceKind::Away);
+        directory.presence_read_failed(&ids, start);
+        assert!(!directory.needs_presence("u", start + Duration::from_secs(1), true));
+        let next = start + Duration::from_secs(45);
+        assert!(directory.needs_presence("u", next, true));
+
+        directory.mark_presence_requested(&ids, next);
+        directory.presence_read_failed(&ids, start);
+        assert!(!directory.presence_retry.contains("u"));
     }
 
     #[test]

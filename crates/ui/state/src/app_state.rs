@@ -1589,7 +1589,15 @@ impl AppState {
                     .directory
                     .set_activity(user_id, data::presence_activity(&engine, user_id));
                 let previous = self.directory.presence_of(user_id);
-                let changed = if stamp_fresh {
+                // After a failed read, only a different value shows that the engine heard of them.
+                let unheard = self.directory.presence_retry.contains(user_id)
+                    && self
+                        .directory
+                        .presence
+                        .get(user_id)
+                        .map(|(known, _)| *known)
+                        == Some(kind);
+                let changed = if stamp_fresh && !unheard {
                     self.directory.set_presence(user_id, kind)
                 } else {
                     self.directory.set_presence_keeping_time(user_id, kind)
@@ -1790,7 +1798,7 @@ impl AppState {
                 let _ = this.update(cx, |state, cx| {
                     let changed = state.sync_presence_for(&requested, !failed);
                     if failed {
-                        state.directory.clear_presence_requested(&requested);
+                        state.directory.presence_read_failed(&requested, now);
                     }
                     state.announce_followed_changes(cx);
                     state.directory.save_presence(&state.store, &changed);
@@ -1889,9 +1897,9 @@ impl AppState {
                 ids.push(person.user_id.clone());
             }
         }
-        let stale = self
-            .directory
-            .stale_presence(ids, Instant::now(), self.live == LiveState::Live);
+        let stale =
+            self.directory
+                .stale_presence(ids, Instant::now(), self.live == LiveState::Live);
         if stale.is_empty() {
             return;
         }
@@ -3474,6 +3482,38 @@ mod tests {
                 .presence_requested
                 .insert("alice".into(), expired);
             assert!(state.needs_presence_request("alice"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn news_about_one_contact_leaves_another_to_its_retry(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = super::test_engine(store.clone());
+        let hear = |availability: &str| {
+            engine.apply_presence(&[chatsvc::PresenceUpdate {
+                user_id: "alice".into(),
+                availability: availability.into(),
+                activity: None,
+            }]);
+        };
+        hear("Available");
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, _| {
+            state.engine = Some(engine.clone());
+            let ids = ["alice".to_owned()];
+            let asked = Instant::now();
+            state.directory.mark_presence_requested(&ids, asked);
+            state.sync_presence_for(&ids, false);
+            state.directory.presence_read_failed(&ids, asked);
+            let next = asked + std::time::Duration::from_secs(45);
+
+            state.sync_presence();
+            assert!(state.directory.needs_presence("alice", next, false));
+
+            hear("Busy");
+            state.sync_presence();
+            assert!(!state.directory.needs_presence("alice", next, false));
         });
     }
 
