@@ -87,6 +87,7 @@ settings:
     preview_truncated: Vengono mostrati i primi 256 KB
     preview_binary: Questo file non è testo semplice e non può essere visualizzato in anteprima qui.
     preview_error: Impossibile leggere questo file.
+    open_folder_failed: Impossibile aprire questa cartella.
     version: Versione
     platform: Piattaforma
     locale: Lingua e fuso orario
@@ -1315,6 +1316,7 @@ downloads:
 status_menu:
   guest_org: "%{name} (Ospite)"
   org_sign_in: Si è verificato un problema con questa organizzazione. Passa a questo account per saperne di più.
+  org_live_blocked: Nessuna notifica da questa organizzazione. La rete della tua organizzazione le blocca. Passa a questa organizzazione per vedere i nuovi messaggi.
   view_account: Visualizza account
   sign_out: Disconnetti
   switch_account: Cambia account

@@ -380,9 +380,7 @@ fn update_rows(cx: &App) -> Vec<AnyElement> {
     use crate::i18n::tr_args;
     use crate::views::settings_rows::{control_row, text_button};
 
-    let version = app_base::version::release_tag()
-        .unwrap_or(concat!("v", env!("CARGO_PKG_VERSION")))
-        .to_owned();
+    let version = app_base::version::running_release().to_owned();
     let mut version_args = HashMap::new();
     version_args.insert("version".to_owned(), version);
     let detail_key = if app_base::version::release_tag().is_some() {

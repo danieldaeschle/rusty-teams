@@ -603,6 +603,7 @@ mod tests {
             .unwrap();
             (app, view)
         });
+        cx.run_until_parked();
         let jump = |id: &str| MessageJump {
             selection: Selection::Channel(channel.into()),
             message_id: id.into(),

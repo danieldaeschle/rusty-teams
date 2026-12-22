@@ -24,12 +24,17 @@ struct Expiry {
 
 impl Expiry {
     /// The state to show for an expired session at `now`, and a line for the log.
-    fn expired(&mut self, now: Instant) -> (ConnectionState, Option<String>) {
+    fn expired(&mut self, now: Instant, reason: &str) -> (ConnectionState, Option<String>) {
         let mut line = None;
         let since = *self.since.get_or_insert_with(|| {
             line = Some(format!(
-                "session: Teams web asks to sign in again; waiting up to {} min for Teams to renew the session",
-                WAIT.as_secs() / 60
+                "session: Teams web asks to sign in again; waiting up to {} min for Teams to renew the session{}",
+                WAIT.as_secs() / 60,
+                if reason.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({reason})")
+                }
             ));
             now
         });
@@ -72,10 +77,16 @@ pub struct RenewalWait {
 impl RenewalWait {
     /// `Connecting` while Teams may still renew the session, then `LoginRequired`.
     pub fn expired(&self) -> ConnectionState {
+        self.expired_by("")
+    }
+
+    /// Like [`Self::expired`]; `reason` goes in the log line when the wait starts, so it shows
+    /// which request found no token.
+    pub fn expired_by(&self, reason: &str) -> ConnectionState {
         let Ok(mut expiry) = self.expiry.lock() else {
             return ConnectionState::LoginRequired;
         };
-        let (state, line) = expiry.expired(Instant::now());
+        let (state, line) = expiry.expired(Instant::now(), reason);
         if let Some(line) = line {
             crate::diagnostics::record(line);
         }
@@ -91,7 +102,7 @@ impl RenewalWait {
         if expiry.since.is_none() {
             return ConnectionState::LoginRequired;
         }
-        let (state, line) = expiry.expired(Instant::now());
+        let (state, line) = expiry.expired(Instant::now(), "");
         drop(expiry);
         if let Some(line) = line {
             crate::diagnostics::record(line);
@@ -129,16 +140,16 @@ mod tests {
     fn an_expired_session_asks_to_sign_in_only_after_the_wait() {
         let start = Instant::now();
         let mut expiry = Expiry::default();
-        let (state, line) = expiry.expired(start);
+        let (state, line) = expiry.expired(start, "");
         assert_eq!(state, ConnectionState::Connecting);
         assert!(line.is_some_and(|line| line.contains("waiting up to 2 min")));
-        let (state, line) = expiry.expired(start + WAIT - Duration::from_secs(1));
+        let (state, line) = expiry.expired(start + WAIT - Duration::from_secs(1), "");
         assert_eq!(state, ConnectionState::Connecting);
         assert_eq!(line, None);
-        let (state, line) = expiry.expired(start + WAIT);
+        let (state, line) = expiry.expired(start + WAIT, "");
         assert_eq!(state, ConnectionState::LoginRequired);
         assert!(line.is_some_and(|line| line.contains("asking to sign in")));
-        let (state, line) = expiry.expired(start + WAIT * 2);
+        let (state, line) = expiry.expired(start + WAIT * 2, "");
         assert_eq!(state, ConnectionState::LoginRequired);
         assert_eq!(line, None);
     }
@@ -148,7 +159,7 @@ mod tests {
         let start = Instant::now();
         let mut expiry = Expiry::default();
         assert_eq!(expiry.renewed(start), None);
-        expiry.expired(start);
+        expiry.expired(start, "");
         assert_eq!(
             expiry
                 .renewed(start + Duration::from_secs(13 * 60 + 30))
@@ -156,8 +167,8 @@ mod tests {
             Some("session: renewed 13m 30s after it expired, without a sign-in")
         );
         assert_eq!(expiry.renewed(start + WAIT), None);
-        expiry.expired(start);
-        expiry.expired(start + WAIT);
+        expiry.expired(start, "");
+        expiry.expired(start + WAIT, "");
         assert!(
             expiry
                 .renewed(start + WAIT + Duration::from_secs(5))
@@ -169,11 +180,11 @@ mod tests {
     fn a_new_expiry_waits_again() {
         let start = Instant::now();
         let mut expiry = Expiry::default();
-        expiry.expired(start);
-        expiry.expired(start + WAIT);
+        expiry.expired(start, "");
+        expiry.expired(start + WAIT, "");
         expiry.renewed(start + WAIT);
         let later = start + WAIT * 3;
-        assert_eq!(expiry.expired(later).0, ConnectionState::Connecting);
+        assert_eq!(expiry.expired(later, "").0, ConnectionState::Connecting);
     }
 
     #[test]
@@ -184,5 +195,18 @@ mod tests {
         assert_eq!(renewal.refused(), ConnectionState::Connecting);
         renewal.abort();
         assert_eq!(renewal.refused(), ConnectionState::LoginRequired);
+    }
+
+    #[test]
+    fn the_first_line_names_the_request_that_found_no_token() {
+        let start = Instant::now();
+        let mut expiry = Expiry::default();
+        let (_, line) = expiry.expired(start, "no fresh token for https://x/Scope");
+        assert!(
+            line.unwrap()
+                .ends_with("(no fresh token for https://x/Scope)")
+        );
+        let (_, line) = expiry.expired(start + Duration::from_secs(1), "other");
+        assert!(line.is_none());
     }
 }

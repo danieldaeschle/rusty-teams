@@ -1,8 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use app_base::downloads::reveal_in_file_manager;
 use app_base::support::{
-    self, BundleFileEntry, SupportBundleEntry, ensure_dir, format_bytes, list_bundle_files,
+    self, BundleFileEntry, SupportBundleEntry, format_bytes, list_bundle_files,
     list_support_bundles,
 };
 use app_ui_kit::render::{layout_blocks, render_blocks, strip_image_placeholders};
@@ -107,11 +106,6 @@ impl HelpView {
         cx.notify();
     }
 
-    fn reveal_path(path: &Path) {
-        let _ = ensure_dir(path);
-        reveal_in_file_manager(path);
-    }
-
     fn open_preview(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let name = path
             .file_name()
@@ -177,13 +171,14 @@ impl HelpView {
     fn path_row(
         &self,
         title: impl Into<SharedString>,
-        path: String,
+        folder: Option<PathBuf>,
         copy_id: &'static str,
         open_id: &'static str,
         cx: &App,
     ) -> Div {
         let title = title.into();
-        let open_path = PathBuf::from(path.clone());
+        let app = self.app.clone();
+        let path = folder.as_ref().map(|folder| folder.display().to_string());
         v_flex()
             .w_full()
             .px(px(ROW_INSET))
@@ -205,10 +200,15 @@ impl HelpView {
                             .text_color(theme::text())
                             .child(title),
                     )
-                    .child(Self::copy_path_button(copy_id, path.clone()))
+                    .children(
+                        path.clone()
+                            .map(|path| Self::copy_path_button(copy_id, path)),
+                    )
                     .child(
-                        text_button(open_id, tr("common.open")).on_click(move |_, _, _| {
-                            Self::reveal_path(&open_path);
+                        text_button(open_id, tr("common.open")).on_click(move |_, _, cx| {
+                            app.update(cx, |state, cx| {
+                                state.open_local_folder(folder.clone(), cx);
+                            });
                         }),
                     ),
             )
@@ -221,7 +221,7 @@ impl HelpView {
                     .line_height(px(18.))
                     .text_color(theme::text_muted())
                     .whitespace_normal()
-                    .child(path),
+                    .child(path.unwrap_or_else(|| tr("common.unknown"))),
             )
     }
 
@@ -418,10 +418,9 @@ impl HelpView {
         let info = self.app.read(cx).client_info();
         let summary = info.markdown();
         let copy_summary = summary.clone();
-        let logs_path = info.logs_root.clone();
-        let bundles_path = info.support_bundles_root.clone();
         let create_app = self.app.clone();
         let issue_app = self.app.clone();
+        let logs_app = self.app.clone();
         v_flex()
             .w_full()
             .gap(px(4.))
@@ -489,14 +488,14 @@ impl HelpView {
             .child(caption(tr("settings.help.caption_paths")))
             .child(self.path_row(
                 tr("settings.help.logs_path"),
-                logs_path,
+                support::local_data_dir(),
                 "settings-help-copy-logs",
                 "settings-help-open-logs-root",
                 cx,
             ))
             .child(self.path_row(
                 tr("settings.help.bundles_path"),
-                bundles_path,
+                support::support_bundles_dir(),
                 "settings-help-copy-bundles",
                 "settings-help-open-bundles-root",
                 cx,
@@ -556,8 +555,8 @@ impl HelpView {
             .child(control_row(
                 tr("settings.help.open_logs"),
                 tr("settings.help.open_logs_detail"),
-                text_button("settings-help-logs", tr("common.open")).on_click(move |_, _, _| {
-                    AppState::reveal_logs_folder();
+                text_button("settings-help-logs", tr("common.open")).on_click(move |_, _, cx| {
+                    logs_app.update(cx, |state, cx| state.open_logs_folder(cx));
                 }),
             ))
     }

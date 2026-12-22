@@ -13,13 +13,15 @@ const SHARED: &[&str] = &[
     "app-widgets",
 ];
 
-/// Each feature crate and the other feature crates it may use.
+/// Each feature crate and the other feature crates it may use. The state crate of a feature is only
+/// for the crates that show it: what everybody uses rebuilds everybody.
 const FEATURES: &[(&str, &[&str])] = &[
     ("app-viewers", &[]),
     ("app-cards", &["app-viewers"]),
     ("app-people", &[]),
     ("app-agents", &[]),
-    ("app-calendar", &["app-people"]),
+    ("app-calendar", &["app-calendar-state", "app-people"]),
+    ("app-calendar-state", &[]),
     ("app-composer", &["app-people"]),
     (
         "app-conversation",
@@ -37,7 +39,15 @@ const FEATURES: &[(&str, &[&str])] = &[
     ),
     ("app-notify", &[]),
     ("app-sidebar", &["app-agents", "app-people"]),
-    ("app-settings", &["app-agents", "app-notify", "app-people"]),
+    (
+        "app-settings",
+        &[
+            "app-agents",
+            "app-calendar-state",
+            "app-notify",
+            "app-people",
+        ],
+    ),
 ];
 
 fn crates_folder() -> std::path::PathBuf {

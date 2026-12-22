@@ -85,6 +85,7 @@ settings:
     preview_truncated: 最初の 256 KB を表示しています
     preview_binary: このファイルはプレーン テキストではないため、ここではプレビューできません。
     preview_error: このファイルを読み込めませんでした。
+    open_folder_failed: このフォルダーを開けませんでした。
     version: バージョン
     platform: プラットフォーム
     locale: 言語とタイム ゾーン
@@ -1265,6 +1266,7 @@ status:
 status_menu:
   guest_org: "%{name} (ゲスト)"
   org_sign_in: この組織で問題が発生しました。詳細を確認するには切り替えてください。
+  org_live_blocked: この組織からの通知は届きません。所属組織のネットワークがブロックしています。新しいメッセージを確認するには切り替えてください。
   view_account: アカウントを表示
   sign_out: "サインアウト"
   switch_account: アカウントを切り替える

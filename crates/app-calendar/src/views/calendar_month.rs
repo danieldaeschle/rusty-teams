@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use super::calendar_event_dialog::open_calendar_event;
 use super::calendar_view::event_menu;
-use crate::app_state::AppState;
+use crate::CalendarState;
 use crate::call::week_grid::{
     AllDayBar, WeekDay, all_day_bars, all_day_lanes, bar_start_time, is_effective_all_day,
     month_shown,
@@ -48,7 +48,7 @@ fn more_label(hidden: usize) -> String {
 }
 
 fn event_chip(
-    state: &Entity<AppState>,
+    state: &Entity<CalendarState>,
     id: SharedString,
     event: &CalendarEvent,
     color: Hsla,
@@ -105,7 +105,7 @@ fn event_chip(
 
 #[allow(clippy::too_many_arguments)]
 fn day_cell(
-    state: &Entity<AppState>,
+    state: &Entity<CalendarState>,
     day: &WeekDay,
     events: &[CalendarEvent],
     colors: &[Hsla],
@@ -203,7 +203,7 @@ fn day_cell(
 /// An all-day event, or a timed one of a day or longer, as one bar over the days it covers in
 /// this week, as Outlook draws it.
 fn week_bar(
-    state: &Entity<AppState>,
+    state: &Entity<CalendarState>,
     week: &[WeekDay],
     bar: &AllDayBar,
     events: &[CalendarEvent],
@@ -253,7 +253,7 @@ fn vertical_line() -> Div {
 
 #[allow(clippy::too_many_arguments)]
 pub fn month_grid(
-    state: &Entity<AppState>,
+    state: &Entity<CalendarState>,
     start: NaiveDate,
     days: &[WeekDay],
     events: &[CalendarEvent],

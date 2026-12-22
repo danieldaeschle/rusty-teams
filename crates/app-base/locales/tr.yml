@@ -87,6 +87,7 @@ settings:
     preview_truncated: İlk 256 KB gösteriliyor
     preview_binary: Bu dosya düz metin değil, burada önizlenemez.
     preview_error: Bu dosya okunamadı.
+    open_folder_failed: Bu klasör açılamadı.
     version: Sürüm
     platform: Platform
     locale: Dil ve saat dilimi
@@ -1315,6 +1316,7 @@ downloads:
 status_menu:
   guest_org: "%{name} (Konuk)"
   org_sign_in: "Bu kuruluşla ilgili bir sorun oluştu. Ayrıntılar için bu kuruluşa geçin."
+  org_live_blocked: Bu kuruluştan bildirim yok. Kuruluşunuzun ağı bunları engelliyor. Yeni iletileri görmek için geçiş yapın.
   view_account: Hesabı görüntüle
   sign_out: Oturumu kapat
   switch_account: Hesap değiştir

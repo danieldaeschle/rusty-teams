@@ -59,6 +59,7 @@ settings:
     preview_truncated: De eerste 256 KB worden getoond
     preview_binary: Dit bestand is geen platte tekst en kan hier niet worden bekeken.
     preview_error: Dit bestand kon niet worden gelezen.
+    open_folder_failed: Deze map kon niet worden geopend.
     version: Versie
     platform: Platform
     locale: Taal en tijdzone
@@ -725,6 +726,7 @@ shell:
   show_apps: Apps weergeven
 status_menu:
   guest_org: "%{name} (Gast)"
+  org_live_blocked: Geen meldingen van deze organisatie. Het netwerk van je organisatie blokkeert ze. Schakel over om nieuwe berichten te zien.
   view_account: Account bekijken
   sign_out: "Afmelden"
   switch_account: "Van account wisselen"

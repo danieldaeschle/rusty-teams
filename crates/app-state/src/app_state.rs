@@ -78,10 +78,34 @@ pub struct MessageJump {
     pub root_message_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalendarRequest {
+    /// The session is there: run a load that waited for it and read the mailbox settings.
+    Session,
+    /// The connection came back.
+    CameOnline,
+    /// The agenda was polled, whether or not it changed.
+    AgendaPolled,
+    /// Something changed the calendar on the server.
+    Refresh,
+    /// The first day of the week may have moved.
+    WeekStart,
+    Open,
+    Close,
+    /// Another dialog opens over the calendar.
+    DropPeekTarget,
+}
+
+#[derive(Debug, Clone)]
 pub enum AppEvent {
     Sidebar,
     Activity,
     Selection,
+    ChatRekeyed {
+        old_id: String,
+        new_id: String,
+        kept_target_draft: bool,
+    },
     Messages(String),
     Images(Vec<String>),
     CustomEmoji,
@@ -108,7 +132,8 @@ pub enum AppEvent {
         video: bool,
     },
     StatusMessage,
-    CalendarEventPeek,
+    /// For the calendar of this org, which lives above this crate.
+    Calendar(CalendarRequest),
     Settings(crate::settings_section::SettingsSection),
     Profile,
     Call,
@@ -221,6 +246,8 @@ pub struct AppState {
     pub org_unread: HashMap<String, HashSet<String>>,
     /// Tenant ids of the other orgs that refuse to renew their session until the user signs in.
     pub org_sign_in: HashSet<String>,
+    /// Other orgs whose live updates the proxy in front of the browser blocks.
+    pub org_live_blocked: HashSet<String>,
     /// Tenant ids of guest orgs that removed the account; a later org list leaves them out.
     pub gone_orgs: HashSet<String>,
     /// Whether the window shows this state's org. The others stay loaded behind it.
@@ -273,12 +300,14 @@ pub struct AppState {
     pub(crate) download_requests:
         HashMap<crate::downloads::DownloadKey, crate::download_actions::DownloadRequest>,
     pub call_history: Vec<teams_core::CallLogEntry>,
+    /// The agenda of the next days: the backend loop fills it for calls, reminders and the recap.
     pub calendar_events: Vec<chatsvc::CalendarEvent>,
-    pub calendar_event_peek_request: Option<chatsvc::CalendarEvent>,
-    /// Authorize URL while Google OAuth waits on the loopback redirect.
-    pub google_connect_pending: Option<String>,
-    /// Bumped on cancel so a late loopback result is discarded.
-    pub google_connect_generation: u64,
+    /// What the calendar grid shows, for reminders of events the agenda lacks.
+    pub grid_events: crate::call::calendar::GridEvents,
+    /// The calendar of this org: a `CalendarState` of the crate above, which looks it up here.
+    pub calendar: Option<gpui_kit::AnyEntity>,
+    /// The mailbox language, one source of the date format.
+    pub(crate) mailbox_locale: Option<String>,
     pub calendar_nudge: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     pub calls_list: crate::call::CallsList,
     pub speed_dial: Vec<crate::call::SpeedDialEntry>,
@@ -343,26 +372,9 @@ pub struct AppState {
     pub(crate) camera_starting: std::cell::Cell<Option<u64>>,
     pub prejoin_count: u64,
     pub join_options: crate::call::JoinOptions,
-    pub rsvp_send_response: bool,
     pub meeting_toasts: crate::call::MeetingToasts,
     pub demo_meetings: Vec<chatsvc::CalendarEvent>,
-    pub calendar_week: crate::call::week::CalendarWeek,
-    pub calendar_prefs: crate::call::calendar_prefs::CalendarPrefs,
     pub regional_prefs: crate::regional::RegionalPrefs,
-    /// Month the mini month shows after the user moved it; `None` follows the grid.
-    pub calendar_mini_month: Option<chrono::NaiveDate>,
-    /// Calendar list groups expanded with Show all (this session only).
-    pub calendar_expanded_groups: Vec<String>,
-    /// Mailbox time zone name, written back unchanged with the work hours.
-    pub mailbox_time_zone: Option<String>,
-    /// Outlook's "Shorten duration for all events", applied to meetings made from the grid.
-    pub shorten_events: chatsvc::outlook_cloud_settings::ShortenEvents,
-    /// Outlook category name to color preset, from the mailbox's master categories.
-    pub category_presets: HashMap<String, u8>,
-    /// A mailbox setting (work hours, shorten events, categories) failed to load; read them again once online.
-    pub(crate) mailbox_settings_failed: bool,
-    /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
-    pub calendar_scroll_to_now: u64,
     pub call_backgrounds: crate::call::BackgroundLibrary,
     pub(crate) preview_backgrounds_pending: bool,
     pub transfer_picker: Option<AnyView>,
@@ -491,7 +503,8 @@ impl AppState {
         let actions_on_right_click =
             crate::chat_settings_actions::stored_actions_on_right_click(&store);
         let channel_post_order = crate::chat_settings_actions::stored_channel_post_order(&store);
-        let calendar_prefs = crate::call::calendar_prefs::load_calendar_prefs(&store);
+        let mailbox_locale =
+            crate::call::calendar_prefs::load_calendar_prefs(&store).mailbox_locale;
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
         let mut state = AppState {
             account: Account::default(),
@@ -545,6 +558,7 @@ impl AppState {
             orgs: app_base::orgs::Orgs::default(),
             org_unread: HashMap::new(),
             org_sign_in: HashSet::new(),
+            org_live_blocked: HashSet::new(),
             gone_orgs: HashSet::new(),
             shown: true,
             org_opener: None,
@@ -587,9 +601,9 @@ impl AppState {
             download_requests: HashMap::new(),
             call_history: Vec::new(),
             calendar_events: Vec::new(),
-            calendar_event_peek_request: None,
-            google_connect_pending: None,
-            google_connect_generation: 0,
+            grid_events: Default::default(),
+            calendar: None,
+            mailbox_locale,
             calendar_nudge: None,
             calls_list: crate::call::CallsList::default(),
             speed_dial,
@@ -649,25 +663,9 @@ impl AppState {
             camera_starting: Default::default(),
             prejoin_count: 0,
             join_options: crate::call::JoinOptions::default(),
-            rsvp_send_response: true,
             meeting_toasts: crate::call::MeetingToasts::default(),
             demo_meetings: Vec::new(),
-            calendar_week: crate::call::week::CalendarWeek::with_span(
-                calendar_prefs.initial_span(),
-            ),
-            calendar_prefs,
             regional_prefs,
-            calendar_mini_month: None,
-            calendar_expanded_groups: Vec::new(),
-            mailbox_time_zone: None,
-            shorten_events: Default::default(),
-            category_presets: if mode.demo {
-                crate::call::week::demo_category_presets()
-            } else {
-                HashMap::new()
-            },
-            mailbox_settings_failed: false,
-            calendar_scroll_to_now: 0,
             call_backgrounds: if mode.demo {
                 crate::call::demo_library()
             } else {
@@ -2141,6 +2139,7 @@ impl AppState {
     pub fn start_new_chat(&mut self, cx: &mut Context<Self>) {
         self.quick_view = None;
         self.new_chat = true;
+        self.pending_jump = None;
         cx.emit(AppEvent::Selection);
         cx.notify();
     }
@@ -2166,6 +2165,9 @@ impl AppState {
             }
             return;
         }
+        // A jump whose conversation was left before its rows landed must not run on a later visit.
+        self.pending_jump
+            .take_if(|jump| jump.selection != selection);
         let conversation_id = selection.conversation_id().to_owned();
         self.selection = Some(selection);
         self.keep_unread = None;
@@ -2175,6 +2177,53 @@ impl AppState {
         self.refresh_live_meeting(&conversation_id, cx);
         self.refresh_language_stamps(&conversation_id, cx);
         self.refresh_partner_absence(&conversation_id, cx);
+    }
+
+    fn rekey_chat(
+        &mut self,
+        old_id: &str,
+        new_id: String,
+        kept_target_draft: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.refresh_local_previews(cx);
+        let mut call_rekeyed = false;
+        for id in [
+            self.call
+                .as_mut()
+                .and_then(|call| call.conversation_id.as_mut()),
+            self.held_call
+                .as_mut()
+                .and_then(|call| call.conversation_id.as_mut()),
+            self.call_end
+                .as_mut()
+                .and_then(|end| end.conversation_id.as_mut()),
+            self.prejoin
+                .as_mut()
+                .and_then(|prejoin| prejoin.join.conversation_id.as_mut()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if id == old_id {
+                id.clone_from(&new_id);
+                call_rekeyed = true;
+            }
+        }
+        if let Some(Selection::Chat(selected)) = &mut self.selection
+            && selected == old_id
+        {
+            selected.clone_from(&new_id);
+        }
+        cx.emit(AppEvent::ChatRekeyed {
+            old_id: old_id.to_owned(),
+            new_id,
+            kept_target_draft,
+        });
+        if call_rekeyed {
+            cx.emit(AppEvent::Call);
+        }
+        self.reload_sidebar(cx);
     }
 
     fn apply_typing(&mut self, event: TypingEvent, cx: &mut Context<Self>) {
@@ -2306,6 +2355,7 @@ impl AppState {
         match event {
             BackendEvent::Connection(connection) => {
                 if matches!(connection, ConnectionState::LoginRequired) {
+                    chatsvc::forget_skype_tokens();
                     // A stored Teams Free session would keep sending through a tab that no
                     // longer matches the expected account. Clones in the outbox and the
                     // realtime receiver share this revoke.
@@ -2333,11 +2383,7 @@ impl AppState {
                 if self.connection == ConnectionState::Online {
                     // The account that signed in works: the next refusal may retry SSO off again.
                     app_base::account_context::clear_os_sso_refused(&self.account);
-                    if std::mem::take(&mut self.mailbox_settings_failed) {
-                        self.load_work_hours(cx);
-                        self.load_shorten_events(cx);
-                        self.load_categories(cx);
-                    }
+                    cx.emit(AppEvent::Calendar(CalendarRequest::CameOnline));
                 }
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
@@ -2384,7 +2430,7 @@ impl AppState {
             }
             BackendEvent::Calendar(events) => {
                 self.apply_calendar(events, cx);
-                self.refresh_visible_calendar(cx);
+                cx.emit(AppEvent::Calendar(CalendarRequest::AgendaPolled));
             }
             BackendEvent::CalendarNudge(nudge) => self.calendar_nudge = Some(nudge),
             BackendEvent::Ring(event) => self.on_engine_event(event, cx),
@@ -2398,10 +2444,7 @@ impl AppState {
                 if self.custom_emoji_deferred {
                     self.load_custom_emoji(cx);
                 }
-                self.run_pending_calendar_load(cx);
-                self.load_work_hours(cx);
-                self.load_shorten_events(cx);
-                self.load_categories(cx);
+                cx.emit(AppEvent::Calendar(CalendarRequest::Session));
                 self.resend_outbox(cx);
                 self.refresh_scheduled(cx);
                 self.refresh_translation_settings(cx);
@@ -2416,6 +2459,13 @@ impl AppState {
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::Core(CoreEvent::SidebarChanged) => self.reload_sidebar_after_sync(cx),
+            BackendEvent::Core(CoreEvent::ChatRekeyed {
+                old_id,
+                new_id,
+                kept_target_draft,
+            }) => {
+                self.rekey_chat(&old_id, new_id, kept_target_draft, cx);
+            }
             BackendEvent::Core(CoreEvent::ActivityChanged) => cx.emit(AppEvent::Activity),
             BackendEvent::Core(
                 CoreEvent::MessagesChanged { conversation_id }
@@ -2503,6 +2553,18 @@ impl AppState {
                 } else {
                     self.org_sign_in.remove(&org_id)
                 };
+                if changed {
+                    cx.emit(AppEvent::Status);
+                    cx.notify();
+                }
+            }
+            BackendEvent::OrgLiveBlocked { org_id, blocked } => {
+                let changed = if blocked {
+                    self.org_live_blocked.insert(org_id)
+                } else {
+                    self.org_live_blocked.remove(&org_id)
+                };
+                // Status shares it with the loaded guest orgs, like the sign-in marks
                 if changed {
                     cx.emit(AppEvent::Status);
                     cx.notify();
@@ -2971,6 +3033,46 @@ fn personal_image_extension(content_type: &str, bytes: &[u8]) -> &'static str {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_engine(store: Arc<Store>) -> Arc<Engine> {
+    struct NoBrowser;
+
+    impl session::Transport for NoBrowser {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+    }
+
+    let session = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(session::Session::with_transport(
+            Arc::new(NoBrowser),
+            session::SessionConfig::default(),
+        ))
+        .unwrap();
+    Arc::new(Engine::new(graph::Graph::new(session), store))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -3117,52 +3219,10 @@ mod tests {
         })
     }
 
-    struct NoBrowser;
-
-    impl session::Transport for NoBrowser {
-        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn open(
-            &self,
-            _: session::App,
-            _: bool,
-        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
-            Box::pin(async { Ok(None) })
-        }
-
-        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn diagnose(
-            &self,
-            _apps: &'static [session::App],
-        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
-            Box::pin(async { Ok(session::Diagnosis::default()) })
-        }
-    }
-
-    fn offline_engine(store: Arc<Store>) -> Arc<super::Engine> {
-        let session = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(session::Session::with_transport(
-                Arc::new(NoBrowser),
-                session::SessionConfig::default(),
-            ))
-            .unwrap();
-        Arc::new(teams_core::SyncEngine::new(
-            graph::Graph::new(session),
-            store,
-        ))
-    }
-
     #[test]
     fn custom_emoji_request_resumes_when_the_engine_arrives() {
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let engine = offline_engine(store.clone());
+        let engine = super::test_engine(store.clone());
         let mut state = AppState::new(store, Mode::default());
         let now = Instant::now();
         assert!(!state.custom_emoji_loading());
@@ -3177,7 +3237,7 @@ mod tests {
     #[test]
     fn custom_emoji_personal_session_never_waits_for_a_graph_engine() {
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let engine = offline_engine(store.clone());
+        let engine = super::test_engine(store.clone());
         let mut state = AppState::new(store, Mode::default());
         state.personal_session = Some(engine.remote().session().clone());
         assert!(state.custom_emoji_engine(Instant::now()).is_none());
@@ -3188,7 +3248,7 @@ mod tests {
     fn custom_emoji_failed_refresh_keeps_the_catalog_and_backs_off() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let mut state = AppState::new(store.clone(), Mode::default());
-        state.engine = Some(offline_engine(store));
+        state.engine = Some(super::test_engine(store));
         let now = Instant::now();
         let minute = std::time::Duration::from_secs(60);
         state.finish_custom_emoji(Some(vec!["party;0-demo".into()]), now);
@@ -3221,7 +3281,7 @@ mod tests {
     fn personal_presence_completion_clears_pending_when_details_change(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let session = offline_engine(store.clone()).remote().session().clone();
+        let session = super::test_engine(store.clone()).remote().session().clone();
         let app = cx.new(|_| AppState::new(store, Mode::default()));
         app.update(cx, |state, cx| {
             state.personal_session = Some(session);
@@ -3261,7 +3321,7 @@ mod tests {
     fn sidebar_reload_that_picks_up_presence_repaints_the_chat(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let engine = offline_engine(store.clone());
+        let engine = super::test_engine(store.clone());
         engine.apply_presence(&[chatsvc::PresenceUpdate {
             user_id: "alice".into(),
             availability: "Available".into(),
@@ -3360,7 +3420,7 @@ mod tests {
         let mut unread = chat("c1", "First", true);
         unread.last_message_at = Some(Utc::now());
         store.upsert_chats(&[unread]).unwrap();
-        let engine = offline_engine(store.clone());
+        let engine = super::test_engine(store.clone());
         let app = cx.update(|cx| {
             cx.new(|_| {
                 let mut state = AppState::new(store.clone(), Mode::default());

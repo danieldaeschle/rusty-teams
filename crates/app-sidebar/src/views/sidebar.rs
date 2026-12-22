@@ -472,6 +472,9 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.subscribe(&state, |this, state, event: &AppEvent, cx| {
+            if let AppEvent::ChatRekeyed { old_id, new_id, .. } = event {
+                this.last_views.rekey_chat(old_id, new_id);
+            }
             if matches!(event, AppEvent::Sidebar | AppEvent::Directory)
                 && !state.read(cx).combined_chat_view()
             {
@@ -652,7 +655,7 @@ impl SidebarView {
         self.tab = tab;
         if changed {
             if tab != SidebarTab::Calendar {
-                self.state.update(cx, |state, _| state.close_calendar());
+                self.state.update(cx, |state, cx| state.close_calendar(cx));
             }
             self.restore_last_view(tab, cx);
             cx.emit(SidebarEvent::TabChanged);

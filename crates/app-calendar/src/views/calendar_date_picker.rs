@@ -10,7 +10,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::calendar_mini_month::mini_month_grid;
-use crate::app_state::AppState;
+use crate::CalendarState;
 use crate::call::week_grid::first_of_month;
 use crate::theme;
 
@@ -19,7 +19,7 @@ const CELL_SIZE: f32 = 32.;
 const PICKER_PADDING: f32 = 12.;
 
 pub struct DatePicker {
-    app: Entity<AppState>,
+    calendar_state: Entity<CalendarState>,
     month: NaiveDate,
     shown: Vec<NaiveDate>,
     first_day: Weekday,
@@ -28,14 +28,14 @@ pub struct DatePicker {
 
 impl DatePicker {
     fn new(
-        app: Entity<AppState>,
+        calendar_state: Entity<CalendarState>,
         shown: Vec<NaiveDate>,
         first_day: Weekday,
         month: NaiveDate,
         popover: WeakEntity<PopoverState>,
     ) -> Self {
         DatePicker {
-            app,
+            calendar_state,
             month: first_of_month(month),
             shown,
             first_day,
@@ -54,7 +54,7 @@ impl DatePicker {
     }
 
     fn pick(&mut self, date: NaiveDate, window: &mut Window, cx: &mut Context<Self>) {
-        self.app
+        self.calendar_state
             .update(cx, |state, cx| state.show_calendar_date(date, cx));
         self.popover
             .update(cx, |popover, cx| popover.dismiss(window, cx))
@@ -125,13 +125,13 @@ impl Render for DatePicker {
 }
 
 pub fn date_picker_button(
-    app: &Entity<AppState>,
+    calendar_state: &Entity<CalendarState>,
     title: String,
     shown: Vec<NaiveDate>,
     first_day: Weekday,
     month: NaiveDate,
 ) -> AnyElement {
-    let app = app.clone();
+    let calendar_state = calendar_state.clone();
     let picker: Rc<RefCell<Option<Entity<DatePicker>>>> = Rc::default();
     let reset = picker.clone();
     Popover::new("calendar-date-picker")
@@ -154,9 +154,9 @@ pub fn date_picker_button(
                 return existing;
             }
             let popover = cx.entity().downgrade();
-            let app = app.clone();
-            let created =
-                cx.new(|_| DatePicker::new(app, shown.clone(), first_day, month, popover));
+            let calendar_state = calendar_state.clone();
+            let created = cx
+                .new(|_| DatePicker::new(calendar_state, shown.clone(), first_day, month, popover));
             *picker.borrow_mut() = Some(created.clone());
             created
         })

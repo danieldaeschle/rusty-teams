@@ -22,6 +22,7 @@ use crate::theme;
 use crate::views::settings_rows::{
     Choice, caption, control_row, select, stacked_field, text_button, toggle_row,
 };
+use app_calendar_state::CalendarState;
 
 type Accessor = fn(&mut Settings) -> &mut bool;
 type SoundAccessor = fn(&mut Settings) -> &mut AlertSound;
@@ -76,7 +77,12 @@ const HIDE_IN_CALLS: Toggle = Toggle {
     field: |settings| &mut settings.mute_in_calls,
 };
 
-pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &App) -> Div {
+pub fn render(
+    center: &Entity<NotificationCenter>,
+    app: &Entity<AppState>,
+    calendar: &Entity<CalendarState>,
+    cx: &App,
+) -> Div {
     let account = app.read(cx).account_chat_settings().notifications;
     let mut current = center.read(cx).settings().clone();
     let corner = current.corner;
@@ -244,10 +250,10 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             div(),
         ))
         .children(followed_rows(app, cx))
-        .child(weekly_pause(app, cx))
+        .child(weekly_pause(app, calendar, cx))
 }
 
-fn weekly_pause(app: &Entity<AppState>, cx: &App) -> Div {
+fn weekly_pause(app: &Entity<AppState>, calendar: &Entity<CalendarState>, cx: &App) -> Div {
     let pause = app.read(cx).weekly_pause;
     let toggle = app.clone();
     let rows = v_flex().w_full().child(
@@ -274,7 +280,7 @@ fn weekly_pause(app: &Entity<AppState>, cx: &App) -> Div {
         return rows;
     }
 
-    let days = app.read(cx).calendar_layout().weekdays();
+    let days = calendar.read(cx).calendar_layout().weekdays();
     let chips = h_flex().gap(px(4.)).flex_wrap().children(days.map(|day| {
         let on = pause.includes(day);
         let app = app.clone();

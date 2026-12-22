@@ -60,6 +60,15 @@ pub struct StatusEvent {
     pub detail: String,
 }
 
+/// Start of the detail when Microsoft wants a new sign-in, reconnecting does not help then.
+pub(crate) const TOKEN_REFUSED: &str = "token_refused";
+
+impl StatusEvent {
+    pub fn needs_sign_in(&self) -> bool {
+        self.kind == StatusKind::Disconnected && self.detail.starts_with(TOKEN_REFUSED)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresenceUpdate {
     pub user_id: String,
@@ -269,6 +278,19 @@ fn bounded(value: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_refused_token_needs_a_sign_in() {
+        let status = |kind, detail: &str| StatusEvent {
+            kind,
+            detail: detail.into(),
+        };
+        let disconnected = StatusKind::Disconnected;
+        assert!(status(disconnected, "token_refused: no fresh token").needs_sign_in());
+        assert!(!status(disconnected, "token_failed: no fresh token").needs_sign_in());
+        assert!(!status(disconnected, "closed_by_server").needs_sign_in());
+        assert!(!status(StatusKind::Connected, "token_refused").needs_sign_in());
+    }
 
     #[test]
     fn decodes_message_event() {

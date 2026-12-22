@@ -229,6 +229,7 @@ Google Calendar refresh tokens use the OS keyring, keyed by account id; access t
 | `app-composer` | Message composer, toolbars, attachments |
 | `app-call` | Call and meeting windows, pre-join, calls page |
 | `app-calendar` | Calendar views, event dialog, meeting proposals |
+| `app-calendar-state` | Calendar grid, preferences, accounts, changes to events |
 | `app-sidebar` | Rail, chat and channel list, activity panel, status menu |
 | `app-notify` | Notification center, toasts and call cards |
 | `app-settings` | Settings dialog |

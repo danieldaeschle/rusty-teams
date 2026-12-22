@@ -23,6 +23,7 @@ use crate::views::scroll_edge::with_top_edge;
 use crate::views::settings_rows::ROW_INSET;
 use crate::views::widgets::icon;
 use crate::window_corners::WindowCorners as _;
+use app_calendar_state::CalendarState;
 
 pub const BODY_SCROLL_DIVIDER: &str = "settings/main/body/divider-scroll";
 const BACKDROP_OPACITY: f32 = 0.55;
@@ -65,6 +66,7 @@ pub fn available(section: SettingsSection, agents_available: bool) -> SettingsSe
 
 pub struct SettingsDialog {
     app: Entity<AppState>,
+    calendar: Entity<CalendarState>,
     center: Entity<NotificationCenter>,
     section: SettingsSection,
     devices: Option<Entity<DevicesView>>,
@@ -77,7 +79,7 @@ pub struct SettingsDialog {
     body_scroll: ScrollHandle,
     focus_handle: FocusHandle,
     search: Entity<InputState>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl EventEmitter<SettingsDialogEvent> for SettingsDialog {}
@@ -92,7 +94,9 @@ impl SettingsDialog {
     ) -> Self {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("settings.search_placeholder")));
+        let calendar = app_calendar_state::calendar(&app, cx);
         let subscriptions = [
+            cx.observe(&calendar, |_, _, cx| cx.notify()),
             cx.observe(&center, |_, _, cx| cx.notify()),
             cx.observe(&app, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -109,6 +113,7 @@ impl SettingsDialog {
         window.focus(&focus_handle, cx);
         let mut dialog = SettingsDialog {
             app,
+            calendar,
             center,
             section,
             devices: None,
@@ -168,12 +173,12 @@ impl SettingsDialog {
                 self.google_client = Some(cx.new(|cx| GoogleClientForm::new(app, window, cx)));
             }
             if self.caldav.is_none() {
-                let app = self.app.clone();
-                self.caldav = Some(cx.new(|cx| CalDavForm::new(app, window, cx)));
+                let calendar = self.calendar.clone();
+                self.caldav = Some(cx.new(|cx| CalDavForm::new(calendar, window, cx)));
             }
             if self.ics.is_none() {
-                let app = self.app.clone();
-                self.ics = Some(cx.new(|cx| IcsForm::new(app, window, cx)));
+                let calendar = self.calendar.clone();
+                self.ics = Some(cx.new(|cx| IcsForm::new(calendar, window, cx)));
             }
         }
         cx.notify();
@@ -222,14 +227,17 @@ impl SettingsDialog {
                 general::render(&self.center, &self.app, cx).into_any_element()
             }
             SettingsSection::Notifications => {
-                notifications::render(&self.center, &self.app, cx).into_any_element()
+                notifications::render(&self.center, &self.app, &self.calendar, cx)
+                    .into_any_element()
             }
             SettingsSection::Appearance => appearance::render(&self.app, cx).into_any_element(),
             SettingsSection::Chats => chats::render(&self.app, cx).into_any_element(),
             SettingsSection::Calls => calls::render(&self.center, cx).into_any_element(),
-            SettingsSection::Calendar => calendar::render_view(&self.app, cx).into_any_element(),
+            SettingsSection::Calendar => {
+                calendar::render_view(&self.calendar, cx).into_any_element()
+            }
             SettingsSection::CalendarAccounts => calendar::render_accounts(
-                &self.app,
+                &self.calendar,
                 self.google_client.as_ref(),
                 self.caldav.as_ref(),
                 self.ics.as_ref(),

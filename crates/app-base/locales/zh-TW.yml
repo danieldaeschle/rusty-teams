@@ -87,6 +87,7 @@ settings:
     preview_truncated: 僅顯示前 256 KB
     preview_binary: 這不是純文字檔案，無法在此預覽。
     preview_error: 無法讀取這個檔案。
+    open_folder_failed: 無法開啟這個資料夾。
     version: 版本
     platform: 平台
     locale: 語言與時區
@@ -1315,6 +1316,7 @@ downloads:
 status_menu:
   guest_org: "%{name}（來賓）"
   org_sign_in: 這個組織發生問題，請切換過去以深入了解。
+  org_live_blocked: 沒有來自此組織的通知。您組織的網路封鎖了這些通知。切換以查看新訊息。
   view_account: 檢視帳戶
   sign_out: "登出"
   switch_account: 切換帳戶

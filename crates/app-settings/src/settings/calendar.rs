@@ -10,30 +10,30 @@ use chrono::{NaiveTime, Weekday};
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 
-use crate::app_state::AppState;
 use crate::call::calendar_prefs::{CalendarPrefs, DefaultView, TimeScale, WeekendWorkWeek};
 use crate::i18n::tr;
 use crate::theme;
 use crate::views::settings_rows::{
     Choice, caption, control_row, select, select_with_width, text_button, toggle_row,
 };
+use app_calendar_state::CalendarState;
 
-pub fn render_view(app: &Entity<AppState>, cx: &App) -> Div {
-    let prefs = app.read(cx).calendar_prefs.clone();
+pub fn render_view(calendar_state: &Entity<CalendarState>, cx: &App) -> Div {
+    let prefs = calendar_state.read(cx).calendar_prefs.clone();
     v_flex()
         .w_full()
         .child(caption(tr("settings.calendar.section_view")))
         .children(view_rows(
-            app,
+            calendar_state,
             &prefs,
-            app.read(cx).calendar_layout().first_day,
+            calendar_state.read(cx).calendar_layout().first_day,
         ))
-        .child(open_expanded_row(app, prefs.open_expanded))
+        .child(open_expanded_row(calendar_state, prefs.open_expanded))
 }
 
 /// Not in Teams, whose card always comes first: for people who always want the full details.
-fn open_expanded_row(app: &Entity<AppState>, on: bool) -> impl IntoElement {
-    let app = app.clone();
+fn open_expanded_row(calendar_state: &Entity<CalendarState>, on: bool) -> impl IntoElement {
+    let calendar_state = calendar_state.clone();
     toggle_row(
         "settings-calendar-open-expanded",
         tr("settings.calendar.open_expanded"),
@@ -42,51 +42,51 @@ fn open_expanded_row(app: &Entity<AppState>, on: bool) -> impl IntoElement {
         on,
     )
     .on_click(move |_, _, cx| {
-        app.update(cx, |state, cx| {
+        calendar_state.update(cx, |state, cx| {
             state.update_calendar_behaviour(|prefs| prefs.open_expanded = !prefs.open_expanded, cx)
         })
     })
 }
 
 pub fn render_accounts(
-    app: &Entity<AppState>,
+    calendar_state: &Entity<CalendarState>,
     google_client: Option<&Entity<super::google_client_form::GoogleClientForm>>,
     caldav: Option<&Entity<super::caldav_form::CalDavForm>>,
     ics: Option<&Entity<super::caldav_form::IcsForm>>,
     cx: &App,
 ) -> Div {
-    let accounts = app.read(cx).calendar_accounts();
-    let pending = app.read(cx).google_connect_pending().is_some();
+    let accounts = calendar_state.read(cx).calendar_accounts();
+    let pending = calendar_state.read(cx).google_connect_pending().is_some();
     let mut body = v_flex()
         .w_full()
         .child(caption(tr("settings.calendar.section_google")));
     if let Some(form) = google_client {
         body = body.child(form.clone());
     }
-    body = body.child(connect_row(app, accounts.has_google(), pending));
+    body = body.child(connect_row(calendar_state, accounts.has_google(), pending));
     for account in &accounts.google_accounts {
-        body = body.child(account_block(app, account, &accounts));
+        body = body.child(account_block(calendar_state, account, &accounts));
     }
     body = body.child(caption(tr("settings.calendar.section_caldav")));
     for account in &accounts.caldav_accounts {
-        body = body.child(caldav_account_block(app, account, &accounts));
+        body = body.child(caldav_account_block(calendar_state, account, &accounts));
     }
     if let Some(form) = caldav {
         body = body.child(form.clone());
     }
     body = body.child(caption(tr("settings.calendar.section_ics")));
     for subscription in &accounts.ics_subscriptions {
-        body = body.child(ics_block(app, subscription));
+        body = body.child(ics_block(calendar_state, subscription));
     }
     if let Some(form) = ics {
         body = body.child(form.clone());
     }
     body = body
         .child(caption(tr("settings.calendar.section_home")))
-        .child(home_choices(app, &accounts))
+        .child(home_choices(calendar_state, &accounts))
         .child(caption(tr("settings.calendar.section_write")));
     if accounts.home.provider != CalendarProvider::Outlook {
-        let write_app = app.clone();
+        let write_app = calendar_state.clone();
         let target = CalendarRef::outlook();
         let selected = accounts
             .write_targets
@@ -116,8 +116,8 @@ pub fn render_accounts(
     body
 }
 
-fn connect_row(app: &Entity<AppState>, connected: bool, pending: bool) -> Div {
-    let app = app.clone();
+fn connect_row(calendar_state: &Entity<CalendarState>, connected: bool, pending: bool) -> Div {
+    let calendar_state = calendar_state.clone();
     if connected {
         control_row(
             tr("settings.calendar.google_title"),
@@ -125,9 +125,9 @@ fn connect_row(app: &Entity<AppState>, connected: bool, pending: bool) -> Div {
             div(),
         )
     } else if pending {
-        let reopen = app.clone();
-        let copy = app.clone();
-        let cancel = app.clone();
+        let reopen = calendar_state.clone();
+        let copy = calendar_state.clone();
+        let cancel = calendar_state.clone();
         control_row(
             tr("settings.calendar.google_title"),
             tr("settings.calendar.finish_in_browser"),
@@ -162,7 +162,7 @@ fn connect_row(app: &Entity<AppState>, connected: bool, pending: bool) -> Div {
                 ),
         )
     } else {
-        let connect = app.clone();
+        let connect = calendar_state.clone();
         control_row(
             tr("settings.calendar.google_title"),
             tr("settings.calendar.connect_hint"),
@@ -178,11 +178,11 @@ fn connect_row(app: &Entity<AppState>, connected: bool, pending: bool) -> Div {
 }
 
 fn account_block(
-    app: &Entity<AppState>,
+    calendar_state: &Entity<CalendarState>,
     account: &store::GoogleAccount,
     accounts: &store::CalendarAccounts,
 ) -> Div {
-    let disconnect_app = app.clone();
+    let disconnect_app = calendar_state.clone();
     let account_id = account.id.clone();
     let mut block = v_flex().w_full().child(control_row(
         account.email.clone(),
@@ -198,7 +198,7 @@ fn account_block(
         }),
     ));
     for calendar in &account.calendars {
-        let toggle_app = app.clone();
+        let toggle_app = calendar_state.clone();
         let account_id = account.id.clone();
         let calendar_id = calendar.id.clone();
         let write_ref = CalendarRef::google(&account.id, &calendar.id);
@@ -226,7 +226,7 @@ fn account_block(
             }),
         );
         if !is_home {
-            let write_app = app.clone();
+            let write_app = calendar_state.clone();
             let target = write_ref;
             block = block.child(
                 toggle_row(
@@ -254,11 +254,11 @@ fn tr_args_write(summary: &str) -> String {
 }
 
 fn caldav_account_block(
-    app: &Entity<AppState>,
+    calendar_state: &Entity<CalendarState>,
     account: &store::CalDavAccount,
     accounts: &store::CalendarAccounts,
 ) -> Div {
-    let disconnect_app = app.clone();
+    let disconnect_app = calendar_state.clone();
     let account_id = account.id.clone();
     let mut block = v_flex().w_full().child(control_row(
         format!("{} · {}", account.display_name, account.url),
@@ -274,7 +274,7 @@ fn caldav_account_block(
         }),
     ));
     for calendar in &account.calendars {
-        let toggle_app = app.clone();
+        let toggle_app = calendar_state.clone();
         let account_id = account.id.clone();
         let calendar_id = calendar.id.clone();
         let write_ref = CalendarRef::caldav(&account.id, &calendar.id);
@@ -303,7 +303,7 @@ fn caldav_account_block(
             }),
         );
         if calendar.writable && !is_home {
-            let write_app = app.clone();
+            let write_app = calendar_state.clone();
             let target = write_ref;
             block = block.child(
                 toggle_row(
@@ -324,9 +324,9 @@ fn caldav_account_block(
     block
 }
 
-fn ics_block(app: &Entity<AppState>, subscription: &store::IcsSubscription) -> Div {
-    let disconnect = app.clone();
-    let toggle = app.clone();
+fn ics_block(calendar_state: &Entity<CalendarState>, subscription: &store::IcsSubscription) -> Div {
+    let disconnect = calendar_state.clone();
+    let toggle = calendar_state.clone();
     let id = subscription.id.clone();
     let id_toggle = subscription.id.clone();
     v_flex()
@@ -358,9 +358,9 @@ fn ics_block(app: &Entity<AppState>, subscription: &store::IcsSubscription) -> D
         )
 }
 
-fn home_choices(app: &Entity<AppState>, accounts: &store::CalendarAccounts) -> Div {
+fn home_choices(calendar_state: &Entity<CalendarState>, accounts: &store::CalendarAccounts) -> Div {
     let mut choices = v_flex().w_full();
-    let outlook_app = app.clone();
+    let outlook_app = calendar_state.clone();
     let outlook_home = accounts.home.provider == CalendarProvider::Outlook;
     choices = choices.child(
         toggle_row(
@@ -378,7 +378,7 @@ fn home_choices(app: &Entity<AppState>, accounts: &store::CalendarAccounts) -> D
     );
     for account in &accounts.google_accounts {
         for calendar in &account.calendars {
-            let home_app = app.clone();
+            let home_app = calendar_state.clone();
             let target = CalendarRef::google(&account.id, &calendar.id);
             let selected = accounts.home.key() == target.key();
             choices = choices.child(
@@ -404,7 +404,7 @@ fn home_choices(app: &Entity<AppState>, accounts: &store::CalendarAccounts) -> D
             if !calendar.writable {
                 continue;
             }
-            let home_app = app.clone();
+            let home_app = calendar_state.clone();
             let target = CalendarRef::caldav(&account.id, &calendar.id);
             let selected = accounts.home.key() == target.key();
             choices = choices.child(
@@ -428,7 +428,11 @@ const CHIP_SIZE: f32 = 32.;
 const TIME_SELECT_WIDTH: f32 = 104.;
 
 /// Default view, work days and hours, time scale, weekend Work week.
-fn view_rows(app: &Entity<AppState>, prefs: &CalendarPrefs, first_day: Weekday) -> Vec<Div> {
+fn view_rows(
+    calendar_state: &Entity<CalendarState>,
+    prefs: &CalendarPrefs,
+    first_day: Weekday,
+) -> Vec<Div> {
     vec![
         control_row(
             tr("settings.calendar.default_view"),
@@ -441,7 +445,7 @@ fn view_rows(app: &Entity<AppState>, prefs: &CalendarPrefs, first_day: Weekday) 
                     .into_iter()
                     .map(|view| {
                         prefs_choice(
-                            app,
+                            calendar_state,
                             default_view_label(view),
                             prefs.default_view == view,
                             move |prefs| prefs.default_view = view,
@@ -453,15 +457,15 @@ fn view_rows(app: &Entity<AppState>, prefs: &CalendarPrefs, first_day: Weekday) 
         control_row(
             tr("settings.calendar.work_days"),
             tr("settings.calendar.mailbox_detail"),
-            work_day_chips(app, prefs, first_day),
+            work_day_chips(calendar_state, prefs, first_day),
         ),
         control_row(
             tr("settings.calendar.work_hours"),
             tr("settings.calendar.mailbox_detail"),
             h_flex()
                 .gap(px(8.))
-                .child(work_time_select(app, prefs, true))
-                .child(work_time_select(app, prefs, false)),
+                .child(work_time_select(calendar_state, prefs, true))
+                .child(work_time_select(calendar_state, prefs, false)),
         ),
         control_row(
             tr("settings.calendar.time_scale"),
@@ -474,7 +478,7 @@ fn view_rows(app: &Entity<AppState>, prefs: &CalendarPrefs, first_day: Weekday) 
                     .into_iter()
                     .map(|scale| {
                         prefs_choice(
-                            app,
+                            calendar_state,
                             time_scale_label(scale),
                             prefs.time_scale == scale,
                             move |prefs| prefs.time_scale = scale,
@@ -494,7 +498,7 @@ fn view_rows(app: &Entity<AppState>, prefs: &CalendarPrefs, first_day: Weekday) 
                     .into_iter()
                     .map(|rule| {
                         prefs_choice(
-                            app,
+                            calendar_state,
                             weekend_label(rule),
                             prefs.weekend_work_week == rule,
                             move |prefs| prefs.weekend_work_week = rule,
@@ -507,16 +511,16 @@ fn view_rows(app: &Entity<AppState>, prefs: &CalendarPrefs, first_day: Weekday) 
 }
 
 fn prefs_choice(
-    app: &Entity<AppState>,
+    calendar_state: &Entity<CalendarState>,
     label: String,
     checked: bool,
     change: impl Fn(&mut CalendarPrefs) + 'static,
 ) -> Choice {
-    let app = app.clone();
+    let calendar_state = calendar_state.clone();
     let change = std::rc::Rc::new(change);
     Choice::new(label, checked, move |cx| {
         let change = change.clone();
-        app.update(cx, |state, cx| {
+        calendar_state.update(cx, |state, cx| {
             state.update_calendar_prefs(|prefs| change(prefs), cx)
         });
     })
@@ -541,14 +545,18 @@ fn weekend_label(rule: WeekendWorkWeek) -> String {
 }
 
 /// Seven day chips from the first day of week; the last work day cannot be turned off.
-fn work_day_chips(app: &Entity<AppState>, prefs: &CalendarPrefs, first_day: Weekday) -> Div {
+fn work_day_chips(
+    calendar_state: &Entity<CalendarState>,
+    prefs: &CalendarPrefs,
+    first_day: Weekday,
+) -> Div {
     let layout = prefs.layout(first_day);
     h_flex()
         .gap(px(4.))
         .children(layout.weekdays().into_iter().map(|day| {
             let on = prefs.work_hours.is_work_day(day);
             let last = on && prefs.work_hours.days.len() == 1;
-            let app = app.clone();
+            let calendar_state = calendar_state.clone();
             let hours = prefs.work_hours.clone();
             div()
                 .id(SharedString::from(format!(
@@ -579,7 +587,7 @@ fn work_day_chips(app: &Entity<AppState>, prefs: &CalendarPrefs, first_day: Week
                             hours.days.push(day);
                             hours.days.sort_by_key(Weekday::num_days_from_monday);
                         }
-                        app.update(cx, |state, cx| state.set_work_hours(hours, cx));
+                        calendar_state.update(cx, |state, cx| state.set_work_hours(hours, cx));
                     })
                 })
                 .child(weekday_name(day, WeekdayWidth::Short))
@@ -588,7 +596,7 @@ fn work_day_chips(app: &Entity<AppState>, prefs: &CalendarPrefs, first_day: Week
 
 /// Start or end of work in 30-minute steps; end choices stay after the start.
 fn work_time_select(
-    app: &Entity<AppState>,
+    calendar_state: &Entity<CalendarState>,
     prefs: &CalendarPrefs,
     start: bool,
 ) -> impl IntoElement {
@@ -604,7 +612,7 @@ fn work_time_select(
             }
         })
         .map(|time| {
-            let app = app.clone();
+            let calendar_state = calendar_state.clone();
             let mut wanted = hours.clone();
             if start {
                 wanted.start = time;
@@ -613,7 +621,7 @@ fn work_time_select(
             }
             Choice::new(clock_label(&time), time == current, move |cx| {
                 let wanted = wanted.clone();
-                app.update(cx, |state, cx| state.set_work_hours(wanted, cx));
+                calendar_state.update(cx, |state, cx| state.set_work_hours(wanted, cx));
             })
         })
         .collect();

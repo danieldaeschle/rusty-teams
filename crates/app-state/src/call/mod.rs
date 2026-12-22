@@ -1,6 +1,5 @@
 pub mod actions;
 pub mod calendar;
-pub mod calendar_settings;
 pub mod consult;
 pub mod end_actions;
 pub mod features;
@@ -24,7 +23,6 @@ pub mod speed_dial;
 pub mod system_mic;
 pub mod target;
 pub mod view_actions;
-pub mod week;
 
 pub use app_call_model::{
     agenda, background, bubbles, calendar_list, calendar_now, calendar_prefs, caption_style, demo,

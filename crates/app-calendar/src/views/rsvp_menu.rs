@@ -3,10 +3,10 @@ use chatsvc::{Reply, ResponseType};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
-use crate::app_state::AppState;
+use crate::CalendarState;
 
 fn rsvp_menu_item(
-    state: &Entity<AppState>,
+    state: &Entity<CalendarState>,
     event_key: &str,
     label: String,
     reply: Reply,
@@ -25,7 +25,7 @@ fn rsvp_menu_item(
 
 pub(crate) fn rsvp_menu(
     menu: PopupMenu,
-    state: &Entity<AppState>,
+    state: &Entity<CalendarState>,
     key: &str,
     response: ResponseType,
     send_response: bool,

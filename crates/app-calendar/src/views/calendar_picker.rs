@@ -13,6 +13,7 @@ use gpui_kit::*;
 use store::{CalDavAccount, CalendarAccounts, GoogleAccount, IcsSubscription, OutlookCalendarInfo};
 
 use super::calendar_mini_month::mini_month_grid;
+use crate::CalendarState;
 use crate::app_state::AppState;
 use crate::call::calendar_list::{GroupCheck, group_check, listed_calendars, offers_show_all};
 use crate::call::calendar_prefs::{OUTLOOK_GROUP, OUTLOOK_GROUPS};
@@ -29,8 +30,8 @@ const ROW_HEIGHT: f32 = 28.;
 const MINI_CELL: f32 = 30.;
 const CHECK_SIZE: f32 = 14.;
 
-pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
-    let state = app.read(cx);
+pub fn render(app: &Entity<AppState>, calendar_state: &Entity<CalendarState>, cx: &App) -> Div {
+    let state = calendar_state.read(cx);
     let accounts = state.calendar_accounts();
     let prefs = &state.calendar_prefs;
     let mut column = v_flex()
@@ -52,15 +53,15 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 .pb(px(8.))
                 .child(tr("calendar.view.title")),
         )
-        .child(mini_month(app, state))
+        .child(mini_month(calendar_state, state))
         .child(add_calendar_row(app))
         .child(outlook_group(
-            app,
+            calendar_state,
             &accounts,
             prefs.group_collapsed(OUTLOOK_GROUP),
         ))
         .children(outlook_groups(
-            app,
+            calendar_state,
             &accounts,
             prefs.group_collapsed(OUTLOOK_GROUPS),
             state
@@ -70,7 +71,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         ));
     for account in &accounts.google_accounts {
         column = column.child(google_group(
-            app,
+            calendar_state,
             &accounts,
             account,
             prefs.group_collapsed(&account.id),
@@ -79,22 +80,26 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     }
     for account in &accounts.caldav_accounts {
         column = column.child(caldav_group(
-            app,
+            calendar_state,
             &accounts,
             account,
             prefs.group_collapsed(&account.id),
         ));
     }
     for subscription in &accounts.ics_subscriptions {
-        column = column.child(ics_row(app, subscription));
+        column = column.child(ics_row(calendar_state, subscription));
     }
     column
 }
 
 /// Mini month with its own month arrows; a click shows the span around that day.
-fn mini_month(app: &Entity<AppState>, state: &AppState) -> Div {
+fn mini_month(calendar_state: &Entity<CalendarState>, state: &CalendarState) -> Div {
     let month = state.calendar_mini_month_shown();
-    let (back, forward, pick) = (app.clone(), app.clone(), app.clone());
+    let (back, forward, pick) = (
+        calendar_state.clone(),
+        calendar_state.clone(),
+        calendar_state.clone(),
+    );
     v_flex()
         .debug_selector(|| MINI_MONTH_TAG.into())
         .pb(px(8.))
@@ -176,7 +181,11 @@ fn add_calendar_row(app: &Entity<AppState>) -> Stateful<Div> {
         })
 }
 
-fn outlook_group(app: &Entity<AppState>, accounts: &CalendarAccounts, collapsed: bool) -> Div {
+fn outlook_group(
+    calendar_state: &Entity<CalendarState>,
+    accounts: &CalendarAccounts,
+    collapsed: bool,
+) -> Div {
     let on = accounts.outlook_selected;
     let others: Vec<&OutlookCalendarInfo> = accounts
         .outlook_calendars
@@ -187,8 +196,8 @@ fn outlook_group(app: &Entity<AppState>, accounts: &CalendarAccounts, collapsed:
         .chain(others.iter().map(|calendar| calendar.selected))
         .collect();
     let check = group_check(&selected);
-    let (toggle_group, toggle_row) = (app.clone(), app.clone());
-    let collapse = app.clone();
+    let (toggle_group, toggle_row) = (calendar_state.clone(), calendar_state.clone());
+    let collapse = calendar_state.clone();
     let mut body = group(
         format!("calendar-group-{OUTLOOK_GROUP}"),
         tr("calendar.view.my_calendars"),
@@ -216,7 +225,7 @@ fn outlook_group(app: &Entity<AppState>, accounts: &CalendarAccounts, collapsed:
         move |cx| toggle_row.update(cx, |state, cx| state.toggle_outlook_calendar_selected(cx)),
     ));
     for calendar in others {
-        body = body.child(outlook_row(app, accounts, calendar));
+        body = body.child(outlook_row(calendar_state, accounts, calendar));
     }
     body
 }
@@ -224,7 +233,7 @@ fn outlook_group(app: &Entity<AppState>, accounts: &CalendarAccounts, collapsed:
 /// Microsoft 365 group calendars, listed under "Groups" as in Outlook. A user is in a group
 /// for every team, so a long list shows the ones turned on until "Show all".
 fn outlook_groups(
-    app: &Entity<AppState>,
+    calendar_state: &Entity<CalendarState>,
     accounts: &CalendarAccounts,
     collapsed: bool,
     expanded: bool,
@@ -239,7 +248,11 @@ fn outlook_groups(
     }
     let selected: Vec<bool> = groups.iter().map(|calendar| calendar.selected).collect();
     let check = group_check(&selected);
-    let (toggle_group, collapse, expand) = (app.clone(), app.clone(), app.clone());
+    let (toggle_group, collapse, expand) = (
+        calendar_state.clone(),
+        calendar_state.clone(),
+        calendar_state.clone(),
+    );
     let mut body = group(
         format!("calendar-group-{OUTLOOK_GROUPS}"),
         tr("calendar.view.outlook_groups"),
@@ -260,7 +273,7 @@ fn outlook_groups(
         return Some(body);
     }
     for index in listed_calendars(&selected, &[], expanded) {
-        body = body.child(outlook_row(app, accounts, groups[index]));
+        body = body.child(outlook_row(calendar_state, accounts, groups[index]));
     }
     if offers_show_all(groups.len()) {
         body = body.child(show_all_row(OUTLOOK_GROUPS, expanded, expand));
@@ -269,11 +282,11 @@ fn outlook_groups(
 }
 
 fn outlook_row(
-    app: &Entity<AppState>,
+    calendar_state: &Entity<CalendarState>,
     accounts: &CalendarAccounts,
     calendar: &OutlookCalendarInfo,
 ) -> Stateful<Div> {
-    let toggle = app.clone();
+    let toggle = calendar_state.clone();
     let (calendar_id, group) = (calendar.id.clone(), calendar.group);
     let color = outlook_calendar_index(accounts, &calendar.id, calendar.group)
         .map_or_else(theme::accent, theme::calendar_color);
@@ -305,7 +318,11 @@ fn outlook_row(
 }
 
 /// "Show all" / "Show fewer" under a long group.
-fn show_all_row(group_id: &str, expanded: bool, app: Entity<AppState>) -> Stateful<Div> {
+fn show_all_row(
+    group_id: &str,
+    expanded: bool,
+    calendar_state: Entity<CalendarState>,
+) -> Stateful<Div> {
     let expand_id = group_id.to_owned();
     div()
         .id(SharedString::from(format!("calendar-show-all-{group_id}")))
@@ -323,14 +340,14 @@ fn show_all_row(group_id: &str, expanded: bool, app: Entity<AppState>) -> Statef
             tr("calendar.view.show_all")
         })
         .on_click(move |_, _, cx| {
-            app.update(cx, |state, cx| {
+            calendar_state.update(cx, |state, cx| {
                 state.toggle_calendar_group_expanded(&expand_id, cx)
             })
         })
 }
 
 fn google_group(
-    app: &Entity<AppState>,
+    calendar_state: &Entity<CalendarState>,
     accounts: &CalendarAccounts,
     account: &GoogleAccount,
     collapsed: bool,
@@ -347,7 +364,11 @@ fn google_group(
         .map(|calendar| calendar.primary)
         .collect();
     let check = group_check(&selected);
-    let (toggle_group, collapse, expand) = (app.clone(), app.clone(), app.clone());
+    let (toggle_group, collapse, expand) = (
+        calendar_state.clone(),
+        calendar_state.clone(),
+        calendar_state.clone(),
+    );
     let (group_id, collapse_id) = (account.id.clone(), account.id.clone());
     let mut body = group(
         format!("calendar-group-{}", account.id),
@@ -370,7 +391,7 @@ fn google_group(
     }
     for index in listed_calendars(&selected, &primary, expanded) {
         let calendar = &account.calendars[index];
-        let toggle = app.clone();
+        let toggle = calendar_state.clone();
         let (account_id, calendar_id) = (account.id.clone(), calendar.id.clone());
         let color = google_calendar_index(accounts, &account.id, &calendar.id)
             .map_or_else(theme::accent, theme::calendar_color);
@@ -393,7 +414,7 @@ fn google_group(
 }
 
 fn caldav_group(
-    app: &Entity<AppState>,
+    calendar_state: &Entity<CalendarState>,
     accounts: &CalendarAccounts,
     account: &CalDavAccount,
     collapsed: bool,
@@ -404,7 +425,7 @@ fn caldav_group(
         .map(|calendar| calendar.selected)
         .collect();
     let check = group_check(&selected);
-    let (collapse, group_id) = (app.clone(), account.id.clone());
+    let (collapse, group_id) = (calendar_state.clone(), account.id.clone());
     let mut body = group(
         format!("calendar-group-caldav-{}", account.id),
         format!("CalDAV · {}", account.display_name),
@@ -421,7 +442,7 @@ fn caldav_group(
         return body;
     }
     for calendar in &account.calendars {
-        let toggle = app.clone();
+        let toggle = calendar_state.clone();
         let (account_id, calendar_id) = (account.id.clone(), calendar.id.clone());
         let color_index = accounts
             .google_accounts
@@ -450,8 +471,11 @@ fn caldav_group(
     body
 }
 
-fn ics_row(app: &Entity<AppState>, subscription: &IcsSubscription) -> Stateful<Div> {
-    let toggle = app.clone();
+fn ics_row(
+    calendar_state: &Entity<CalendarState>,
+    subscription: &IcsSubscription,
+) -> Stateful<Div> {
+    let toggle = calendar_state.clone();
     let id = subscription.id.clone();
     calendar_row(
         format!("calendar-picker-ics-{}", subscription.id),

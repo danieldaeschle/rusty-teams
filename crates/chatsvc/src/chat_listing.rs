@@ -95,11 +95,7 @@ impl<T: MessageTransport> ChatListing<T> {
     }
 
     pub async fn conversation(&self, conversation_id: &str) -> Result<Value> {
-        let url = format!(
-            "{}/{}?{VIEW}",
-            self.conversations_url(),
-            encode(conversation_id)
-        );
+        let url = crate::conversations::thread_url(&self.region, conversation_id);
         self.get(&url).await
     }
 

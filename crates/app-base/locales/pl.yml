@@ -87,6 +87,7 @@ settings:
     preview_truncated: Pokazano pierwsze 256 KB
     preview_binary: Ten plik nie jest zwykłym tekstem i nie można go tu wyświetlić.
     preview_error: Nie udało się odczytać tego pliku.
+    open_folder_failed: Nie udało się otworzyć tego folderu.
     version: Wersja
     platform: Platforma
     locale: Język i strefa czasowa
@@ -1315,6 +1316,7 @@ downloads:
 status_menu:
   guest_org: "%{name} (gość)"
   org_sign_in: Wystąpił problem z tą organizacją. Przełącz się, aby dowiedzieć się więcej.
+  org_live_blocked: Brak powiadomień z tej organizacji. Sieć Twojej organizacji je blokuje. Przełącz się, aby zobaczyć nowe wiadomości.
   view_account: Wyświetl konto
   sign_out: "Wyloguj się"
   switch_account: Przełącz konto
