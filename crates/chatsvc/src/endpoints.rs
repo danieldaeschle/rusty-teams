@@ -364,7 +364,7 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
 async fn discover(session: &Session) -> Option<DiscoveredFields> {
     let scope = Scope::new("https://api.spaces.skype.com", "authorization.readwrite");
     let answer = session
-        .run_with_token(App::Teams, &scope, DISCOVER_BODY, &json!({}), false)
+        .run_with_token(App::Teams, &scope, DISCOVER_BODY, &json!({}), false, false)
         .await
         .ok()?;
     let origin = answer

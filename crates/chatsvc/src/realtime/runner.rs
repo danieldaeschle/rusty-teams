@@ -224,7 +224,12 @@ impl Runner {
         });
         let outcome = if self.config.app == App::Personal {
             self.session
-                .run_page_script(App::Personal, &self.script.personal_ensure_body(), &args)
+                .run_page_script(
+                    App::Personal,
+                    &self.script.personal_ensure_body(),
+                    &args,
+                    true,
+                )
                 .await
         } else {
             self.session
@@ -234,6 +239,7 @@ impl Runner {
                     &self.script.ensure_body(),
                     &args,
                     self.force_refresh,
+                    true,
                 )
                 .await
         };

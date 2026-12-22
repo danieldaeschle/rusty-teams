@@ -941,6 +941,7 @@ impl Signaling {
                 captions::COMMAND_SCRIPT,
                 &arguments,
                 false,
+                true,
             )
             .await?;
         let status = answer["status"].as_u64().unwrap_or_default();
