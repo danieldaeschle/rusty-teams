@@ -1077,24 +1077,25 @@ const VARIATION_SELECTOR: char = '\u{fe0f}';
 /// a fallback face such as an installed Segoe UI Emoji (COLR) would draw without color.
 pub fn emoji_glyph_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     use unicode_segmentation::UnicodeSegmentation as _;
-    let mut ranges = keycap_ranges(text);
-    if !text.is_ascii() {
-        let glyphs: Vec<_> = text
-            .grapheme_indices(true)
-            // A lone digit, # or * is text: the keycaps that start with one are found above.
-            .filter(|(_, grapheme)| !grapheme.starts_with(|first: char| first.is_ascii()))
-            .filter(|(_, grapheme)| {
-                is_flag(grapheme)
-                    || (grapheme
-                        .chars()
-                        .next()
-                        .is_some_and(|first| emoji_starts().contains(&first))
-                        && app_base::emoticons::shows_as_emoji(grapheme))
-            })
-            .map(|(start, grapheme)| start..start + grapheme.len())
-            .collect();
-        ranges.extend(glyphs);
+    if text.is_ascii() {
+        return Vec::new();
     }
+    let mut ranges = keycap_ranges(text);
+    let glyphs: Vec<_> = text
+        .grapheme_indices(true)
+        // A lone digit, # or * is text: the keycaps that start with one are found above.
+        .filter(|(_, grapheme)| !grapheme.starts_with(|first: char| first.is_ascii()))
+        .filter(|(_, grapheme)| {
+            is_flag(grapheme)
+                || (grapheme
+                    .chars()
+                    .next()
+                    .is_some_and(|first| emoji_starts().contains(&first))
+                    && app_base::emoticons::shows_as_emoji(grapheme))
+        })
+        .map(|(start, grapheme)| start..start + grapheme.len())
+        .collect();
+    ranges.extend(glyphs);
     ranges.sort_by_key(|range| range.start);
     ranges
 }

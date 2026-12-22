@@ -60,6 +60,7 @@ impl RenderEnv {
         let show_own = self.show_own_sender(cx);
         let (senders, missing_images, public_missing) = {
             let app = self.app.read(cx);
+            let directory = &app.directory;
             let senders: Vec<String> = ((!message.own || show_own) && !message.series.has_prev)
                 .then(|| message.avatar_id())
                 .flatten()
@@ -71,7 +72,7 @@ impl RenderEnv {
                         .flat_map(|chip| chip.reactors.iter())
                         .filter_map(|reactor| reactor.user_id.clone()),
                 )
-                .filter(|sender| app.directory.avatar(sender).is_none())
+                .filter(|sender| directory.needs_avatar(sender))
                 .collect();
             let missing_images: Vec<ImageRef> = message
                 .images
@@ -106,37 +107,28 @@ impl RenderEnv {
                         .flatten()
                         .map(inline_emoji_image),
                 )
-                .filter(|image| {
-                    app.directory.image(&image.url).is_none()
-                        && !app.directory.images_requested.contains(&image.url)
-                        && !app.directory.image_in_cooldown(&image.url)
-                })
+                .filter(|image| directory.needs_image(&image.url))
                 .collect();
             let public_missing = app.loads_public_images()
-                && public_card_images(&message.adaptive_cards).any(|image| {
-                    app.directory.image(&image.url).is_none()
-                        && !app.directory.images_requested.contains(&image.url)
-                        && !app.directory.image_in_cooldown(&image.url)
-                });
+                && public_card_images(&message.adaptive_cards)
+                    .any(|image| directory.needs_image(&image.url));
             (senders, missing_images, public_missing)
         };
-        if !senders.is_empty() {
+        if !senders.is_empty() || !missing_images.is_empty() || public_missing {
             let app = self.app.clone();
+            let cards = public_missing.then(|| message.adaptive_cards.clone());
             cx.defer(move |cx| {
-                app.update(cx, |state, cx| state.request_avatars(senders, cx));
-            });
-        }
-        if !missing_images.is_empty() {
-            let app = self.app.clone();
-            cx.defer(move |cx| {
-                app.update(cx, |state, cx| state.request_images(missing_images, cx));
-            });
-        }
-        if public_missing {
-            let app = self.app.clone();
-            let cards = message.adaptive_cards.clone();
-            cx.defer(move |cx| {
-                app.update(cx, |state, cx| state.request_public_card_images(&cards, cx));
+                app.update(cx, |state, cx| {
+                    if !senders.is_empty() {
+                        state.request_avatars(senders, cx);
+                    }
+                    if !missing_images.is_empty() {
+                        state.request_images(missing_images, cx);
+                    }
+                    if let Some(cards) = cards {
+                        state.request_public_card_images(&cards, cx);
+                    }
+                });
             });
         }
     }
