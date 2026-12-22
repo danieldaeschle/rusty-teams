@@ -68,6 +68,7 @@ settings:
     preview_truncated: Mostrando os primeiros 256 KB
     preview_binary: Este arquivo não é texto simples e não pode ser visualizado aqui.
     preview_error: Não foi possível ler este arquivo.
+    open_folder_failed: Não foi possível abrir esta pasta.
     version: Versão
     platform: Plataforma
     locale: Idioma e fuso horário

@@ -87,6 +87,7 @@ settings:
     preview_truncated: Showing the first 256 KB
     preview_binary: This file is not plain text and cannot be previewed here.
     preview_error: Could not read this file.
+    open_folder_failed: Could not open this folder.
     version: Version
     platform: Platform
     locale: Language and timezone
