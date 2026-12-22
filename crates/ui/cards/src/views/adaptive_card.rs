@@ -702,7 +702,7 @@ pub(super) fn selectable(
         .cursor_pointer()
         .map(|wrapper| {
             if fit {
-                wrapper.self_start().flex_none()
+                fitted(wrapper)
             } else {
                 wrapper.w_full()
             }
@@ -720,6 +720,12 @@ pub(super) fn selectable(
                 .group_hover(group, |tint| tint.bg(white().opacity(SELECT_TINT))),
         )
         .into_any_element()
+}
+
+/// A select action's wrapper that takes its content's size, kept to the width of its column:
+/// without the cap a picture asking for the full width card's width spills out of a narrower column.
+fn fitted<E: Styled>(wrapper: E) -> E {
+    wrapper.self_start().flex_none().max_w(relative(1.))
 }
 
 fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
@@ -1243,7 +1249,7 @@ mod picture_layout_tests {
         RenderImage, Size, Styled as _, TestAppContext, VisualTestContext, Window, div, img, px,
     };
 
-    use super::{IMAGE_MAX_AUTO_HEIGHT, PictureFit, image_frame};
+    use super::{IMAGE_MAX_AUTO_HEIGHT, PictureFit, fitted, image_frame};
 
     const PICTURE: &str = "card-picture";
     const FRAME: &str = "card-picture-frame";
@@ -1341,6 +1347,40 @@ mod picture_layout_tests {
         let picture = visual.debug_bounds(PICTURE).expect("picture").size;
         assert_eq!(pixels(frame), (456., 456.));
         assert_eq!(pixels(picture), (456., 456.));
+    }
+
+    /// A stretched picture with a select action, in its fitting wrapper, in a column narrower
+    /// than the full width card.
+    struct SelectableColumn {
+        width: f32,
+    }
+
+    impl Render for SelectableColumn {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let frame = image::Frame::new(image::RgbaImage::new(1392, 32));
+            let source: ImageSource = Arc::new(RenderImage::new(vec![frame])).into();
+            let picture = img(source).debug_selector(|| PICTURE.into());
+            let fit = PictureFit::new(696., None, Some((1392, 32)));
+            div().w(px(self.width)).flex().flex_col().child(
+                fitted(div()).child(
+                    image_frame(fit.width(), None, fit.unknown_size(), false)
+                        .debug_selector(|| FRAME.into())
+                        .child(fit.apply(picture)),
+                ),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_selectable_stretched_picture_keeps_to_its_column(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| SelectableColumn { width: 456. });
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        let frame = visual.debug_bounds(FRAME).expect("frame").size;
+        let (width, height) = pixels(frame);
+        assert_eq!(width, 456.);
+        // Layout rounds the height to the half pixel.
+        assert!((height - 456. / 1392. * 32.).abs() < 0.5, "height {height}");
     }
 
     #[gpui_kit::test]
