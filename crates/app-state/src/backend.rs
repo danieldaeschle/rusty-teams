@@ -1538,6 +1538,7 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
             &mut fetched_accounts,
             start,
             end,
+            &mut Vec::new(),
         )
         .await
         {
@@ -2059,7 +2060,10 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
             Box::pin(async { Ok(session::Diagnosis::default()) })
         }
 
@@ -2114,7 +2118,10 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
             Box::pin(async { Ok(session::Diagnosis::default()) })
         }
 

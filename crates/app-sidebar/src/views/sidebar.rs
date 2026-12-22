@@ -2170,54 +2170,57 @@ impl SidebarView {
         filter: &ChannelFilter,
         cx: &mut Context<Self>,
     ) -> bool {
-        let (sidebar, pinned_ids, selected, team_photos) = {
+        let filtering = filter.is_active();
+        let (teams, pinned_ids, selected, team_photos) = {
             let state = self.state.read(cx);
-            let team_photos: HashMap<String, AvatarState> = state
-                .sidebar
-                .teams
+            let teams = if filtering {
+                filter.apply(&state.sidebar.teams)
+            } else {
+                state.sidebar.teams.clone()
+            };
+            let team_photos: HashMap<String, AvatarState> = teams
                 .iter()
                 .filter_map(|entry| {
                     let photo = state.directory.avatar(&team_avatar_key(&entry.team.id))?;
                     Some((entry.team.id.clone(), photo.clone()))
                 })
                 .collect();
+            let pinned_ids = if combined || filtering {
+                Vec::new()
+            } else {
+                state.directory.pinned_channels.clone()
+            };
             (
-                state.sidebar.clone(),
-                state.directory.pinned_channels.clone(),
+                teams,
+                pinned_ids,
                 state.selection.clone().filter(|_| !state.new_chat),
                 team_photos,
             )
         };
-        let filtering = filter.is_active();
-        let mut sidebar = sidebar;
-        if filtering {
-            sidebar.teams = filter.apply(&sidebar.teams);
-        }
-        if combined && filtering && sidebar.teams.is_empty() {
+        if combined && filtering && teams.is_empty() {
             return false;
         }
-        let pinned_ids = if combined || filtering {
-            Vec::new()
-        } else {
-            pinned_ids
-        };
-        let team_keys = sidebar
-            .teams
+        let team_keys: Vec<String> = teams
             .iter()
+            .filter(|entry| !team_photos.contains_key(&entry.team.id))
             .map(|entry| team_avatar_key(&entry.team.id))
             .collect();
-        let pinned: Vec<(&SidebarTeam, &ChannelRecord)> = pinned_ids
-            .iter()
-            .filter_map(|id| {
-                sidebar.teams.iter().find_map(|entry| {
-                    entry
-                        .channels
-                        .iter()
-                        .find(|channel| &channel.id == id)
-                        .map(|channel| (entry, channel))
-                })
-            })
-            .collect();
+        let pinned: Vec<(&SidebarTeam, &ChannelRecord)> = if pinned_ids.is_empty() {
+            Vec::new()
+        } else {
+            let mut channels_by_id: HashMap<&str, (&SidebarTeam, &ChannelRecord)> = HashMap::new();
+            for entry in &teams {
+                for channel in &entry.channels {
+                    channels_by_id
+                        .entry(channel.id.as_str())
+                        .or_insert((entry, channel));
+                }
+            }
+            pinned_ids
+                .iter()
+                .filter_map(|id| channels_by_id.get(id.as_str()).copied())
+                .collect()
+        };
         if !pinned.is_empty() {
             band.place(
                 SECTION_GAP + SECTION_HEIGHT,
@@ -2244,17 +2247,14 @@ impl SidebarView {
             SECTION_GAP + SECTION_HEIGHT,
             self.plain_header(
                 tr("settings.notifications.teams_channels"),
-                sidebar
-                    .teams
+                teams
                     .iter()
                     .flat_map(|team| &team.channels)
                     .any(|channel| self.state.read(cx).running_meeting(&channel.id).is_some()),
             ),
         );
-        let hidden_teams: Vec<&SidebarTeam> =
-            sidebar.teams.iter().filter(|entry| entry.hidden).collect();
-        for entry in sidebar
-            .teams
+        let hidden_teams: Vec<&SidebarTeam> = teams.iter().filter(|entry| entry.hidden).collect();
+        for entry in teams
             .iter()
             .filter(|entry| !entry.hidden || team_hoisted(entry))
         {
