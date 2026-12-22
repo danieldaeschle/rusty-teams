@@ -1376,6 +1376,33 @@ async fn a_departure_check_reads_on_past_an_edited_older_message() {
     );
 }
 #[tokio::test]
+async fn a_departure_check_takes_the_newest_copy_of_a_message_read_twice() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // The message from minute 40 is edited at 46 between the two reads: the first page has the
+    // edit, the second the copy from before it. Neither is cached.
+    let mut edited = message(6, 40, "<p>edited</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(46));
+    let page = |items, next_link: Option<&str>, oldest_minute| RemotePage {
+        items,
+        next_link: next_link.map(str::to_owned),
+        older_unfollowed: false,
+        oldest_at: Some(base() + Duration::minutes(oldest_minute)),
+    };
+    fake.chat_pages.lock().unwrap().extend([
+        page(vec![departure(8, 50), edited], Some("older"), 46),
+        page(vec![message(6, 40, "<p>original</p>")], Some("oldest"), 40),
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(record.last_message_preview.as_deref(), Some("edited"));
+}
+#[tokio::test]
 async fn a_departure_check_reads_on_to_the_line_it_writes() {
     let fake = Arc::new(Fake::default());
     fake.set_chat_messages(numbered(5));
