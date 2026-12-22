@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "غير متاح على Teams Free الشخصي بعد: لم يتم إرسال التفاعل"
   personal_delete_unavailable: "غير متاح على Teams Free الشخصي بعد: لم يتم حذف الرسالة"
   personal_reply_unavailable: "غير متاح على Teams Free الشخصي بعد: يمكن إرسال رسائل المحادثة العادية فقط"
+  personal_library_download_unavailable: "غير متاح على Teams Free الشخصي بعد: تنزيل ملفات المكتبة غير مدعوم"
+  personal_link_download_unavailable: "غير متاح على Teams Free الشخصي بعد: لا يمكن تنزيل رابط هذا الملف"
 settings:
   search:
     no_results: لم يتم العثور على أي إعدادات
@@ -85,6 +87,7 @@ settings:
     preview_truncated: عرض أول 256 كيلوبايت
     preview_binary: هذا الملف ليس نصاً عادياً ولا يمكن معاينته هنا.
     preview_error: تعذّر قراءة هذا الملف.
+    open_folder_failed: تعذّر فتح هذا المجلد.
     version: الإصدار
     platform: المنصة
     locale: اللغة والمنطقة الزمنية
@@ -331,6 +334,11 @@ settings:
       detail: "أسابيع التقويم والأشهر ومحددات التاريخ تبدأ في هذا اليوم"
       auto: "تلقائي (%{day})"
   chats:
+    customize_view: "تخصيص العرض"
+    viewing_chats_channels: "عرض الدردشات والقنوات"
+    viewing_chats_channels_detail: "اختر كيف تظهر الدردشات والفرق والقنوات في الشريط الجانبي."
+    combined: "مدمج"
+    separate: "منفصل"
     channel_newest_first: "أحدث النشاط أولاً"
     channel_oldest_first: "الأقدم أولاً"
     channel_posts: "منشورات القناة"
@@ -437,7 +445,7 @@ rail:
   activity: النشاط
   chat: المحادثات
   chat_short: محادثات
-  teams: Teams
+  teams: الفرق
   calendar: التقويم
   calendar_short: تقويم
   calls: المكالمات
@@ -702,7 +710,7 @@ calls:
     noise_suppression: كبت الضوضاء
     music_mode: وضع الموسيقى
     mic_level: مستوى الميكروفون
-    push_to_talk: غير مكتوم - أفلت Ctrl+Space للكتم
+    push_to_talk: غير مكتوم - أفلت %{keys} للكتم
     hand_raised: اليد مرفوعة
     hand_position: "اليد رقم %{position}"
     reconnecting: إعادة الاتصال...
@@ -781,6 +789,8 @@ calls:
     err_other_outlook_rsvp: "لا يمكن لتقويمات Outlook للقراءة فقط تأكيد الحضور"
     err_cancelled: "تم إلغاء الطلب."
     partial_create: "رابط الاجتماع جاهز، لكن فشل كتابة التقويم لـ %{calendars}: %{url}"
+    caldav_save_only: "تم حفظ الاجتماع، لكن تقويم CalDAV هذا لا يستطيع إرسال الدعوات: %{url}"
+    invites_unsent: "تم حفظ الاجتماع، لكن لم يتم إرسال الدعوات: %{url}"
     repeat_never: "لا يتكرر"
     repeat_daily: "يومي"
     repeat_weekdays: "أيام الأسبوع"
@@ -855,6 +865,7 @@ calls:
     someone: "شخص ما"
     is_sharing: "%{name} يشارك"
     is_sharing_whiteboard: "%{name} يشارك لوحة بيضاء"
+    is_sharing_document: "%{name} يشارك مستندًا"
     ringing: "رنين"
     calling: "جارٍ الاتصال..."
     left: "غادر"
@@ -1007,7 +1018,7 @@ calls:
     stop_detail: "يتم حفظ الملف في OneDrive الخاص بالمنظم ويصل الرابط في محادثة الاجتماع."
   stage:
     bring_back: "إعادة"
-    full_window_hint: "انقر نقرتين مزدوجتين أو اضغط Esc للخروج من ملء النافذة"
+    full_window_hint: "انقر نقرًا مزدوجًا أو اضغط Esc للخروج من ملء النافذة"
     pop_out: "إخراج"
     popped: "المحتوى المشترك مفتوح في نافذته الخاصة"
     reset_zoom: "إعادة تعيين التكبير"
@@ -1191,6 +1202,7 @@ agents:
     command: "أمر"
     command_empty: "الأمر فارغ"
     command_hint: "يتم إرسال الأمر إلى stdin ما لم يحتوي الأمر على {prompt}."
+    answer_without_tool_limit: "مع \"أجب على هذا\" يمكن لهذا الوكيل استخدام كل أدواتك وخوادم MCP دون أن يسأل. قد تحاول رسالة من شخص آخر دفعه إلى ذلك."
     distro_name: "اسم التوزيع"
     extra_args: "حجج إضافية"
     extra_args_hint: "تُضاف بعد أمر الوكيل."
@@ -1304,6 +1316,7 @@ downloads:
 status_menu:
   guest_org: "%{name} (ضيف)"
   org_sign_in: حدثت مشكلة مع هذه المنظمة. بدّل لمعرفة المزيد.
+  org_live_blocked: لا إشعارات من هذه المنظمة. شبكة منظمتك تحجبها. بدّل لرؤية الرسائل الجديدة.
   view_account: عرض الحساب
   sign_out: "تسجيل الخروج"
   switch_account: تبديل الحساب
@@ -1324,7 +1337,7 @@ status_menu:
 sidebar:
   pinned: مثبّتة
   quick_views: عروض سريعة
-  teams: Teams
+  teams: الفرق
   proposal_from: "اقتراح من %{agent}"
   show_message_previews: إظهار معاينات الرسائل
   mark_all_read: تحديد الكل كمقروء
@@ -1407,6 +1420,8 @@ shortcuts:
     shift: "Shift"
     up: "أعلى"
     down: "أسفل"
+    left: "يسار"
+    right: "يمين"
     enter: "Enter"
     space: "مسافة"
     page_up: "Page Up"
@@ -1462,6 +1477,10 @@ shortcuts:
     open_saved: "فتح المحفوظات"
     open_the_lobby_list: "فتح قائمة ساحة الانتظار"
     open_the_share_menu_or_stop_sharing: "فتح قائمة المشاركة أو إيقاف المشاركة"
+    pan_shared_content_up: "تحريك المحتوى المشارك لأعلى"
+    pan_shared_content_down: "تحريك المحتوى المشارك لأسفل"
+    pan_shared_content_left: "تحريك المحتوى المشارك لليسار"
+    pan_shared_content_right: "تحريك المحتوى المشارك لليمين"
     paragraph: "فقرة"
     paste_as_plain_text: "لصق كنص عادي"
     pop_out_selected_chat: "فصل الدردشة المحددة"
@@ -1532,6 +1551,7 @@ regional:
     "no": النرويج
     pl: بولندا
     se: السويد
+    tw: تايوان
     us: الولايات المتحدة
 text_viewer:
   too_large: "هذا الملف كبير جدًا للمعاينة (أكثر من %{size})."
@@ -1682,6 +1702,9 @@ conversation:
   no_posts: "لا توجد منشورات في هذه القناة بعد"
 proposal:
   send_and_allow: "إرسال والسماح لمدة"
+  pill_unreact: "إزالة %{emoji}"
+  pill_delete: "حذف هذه الرسالة"
+  pill_edit: "تغيير النص إلى"
   duration_minutes: "%{minutes} دقيقة"
   duration_hours: "%{hours} ساعة"
   duration_hours_minutes: "%{hours} ساعة %{minutes} دقيقة"
@@ -1705,6 +1728,8 @@ proposal:
   request_changes_placeholder: "ما الذي يجب أن يغيّره %{agent}؟"
   send_feedback: "إرسال إلى %{agent}"
   revision_waiting: "بانتظار أن يعيد %{agent} كتابته: %{feedback}"
+  revision_unheard: "%{agent} غير متصل: %{feedback}"
+  write_myself: "سأكتبه بنفسي"
 composer:
   emoji_gifs_stickers: "الرموز التعبيرية، GIFs، والملصقات"
   placeholder: اكتب رسالة
@@ -1911,6 +1936,8 @@ composer:
     insert_row_below: "إدراج صف في الأسفل"
     insert_column_left: "إدراج عمود على اليسار"
     insert_column_right: "إدراج عمود على اليمين"
+    select_row: "تحديد صف"
+    select_column: "تحديد عمود"
     delete_row: "حذف صف"
     delete_column: "حذف عمود"
     delete_table: "حذف جدول"
@@ -2353,6 +2380,9 @@ attachments:
   upload_failed: "فشل الرفع."
   uploading: "جارٍ الرفع %{percent} %"
 card:
+  image_unavailable: "الصورة غير متاحة"
+  unknown_app: "تطبيق غير معروف"
+  via_app: "عبر %{app}"
   collapse: "طي"
   copy_code: "نسخ الكود"
   expand_lines: "توسيع (%{hidden} أسطر إضافية)"
@@ -2478,6 +2508,7 @@ message_row:
   send_now: "إرسال الآن"
 new_chat:
   group_name_placeholder: "اسم المجموعة (اختياري)"
+  invite_email: "دعوة %{email}"
   name: "الاسم"
   new_group: "محادثة مجموعة جديدة معك ومع %{count} أشخاص"
   no_messages: "لا توجد رسائل بعد. قل مرحبًا."
@@ -2665,6 +2696,9 @@ agent_api:
   could_not_create: "تعذر إنشاء %{subject}: %{reason}"
   proposes_reply: "%{agent} يقترح ردًا"
   proposes_reaction: "%{agent} يقترح رد فعل"
+  proposes_edit: "%{agent} يقترح تعديلًا"
+  proposes_delete: "%{agent} يقترح حذف رسالة"
+  proposes_unreact: "%{agent} يقترح إزالة رد فعل"
   headline_in: "%{title} في %{chat}"
   reaction_to: "%{glyph} إلى: %{excerpt}"
   not_in_contacts: "%{name} (غير موجود في جهات اتصالك)"
