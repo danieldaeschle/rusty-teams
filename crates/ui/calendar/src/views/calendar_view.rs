@@ -1132,10 +1132,14 @@ fn shortened_form<Tz: chrono::TimeZone + Copy>(
         ..picked
     }
     .form_times(zone);
-    if shortened.end > shortened.start {
+    let full = picked.form_times(zone);
+    // Times a daylight saving switch skips move to when the clock resumes, which can leave the
+    // shortened block longer than the picked one: the picked times then.
+    let within = shortened.start >= full.start && shortened.end <= full.end;
+    if shortened.end > shortened.start && within {
         shortened
     } else {
-        picked.form_times(zone)
+        full
     }
 }
 
@@ -1529,5 +1533,26 @@ mod tests {
         };
         let ended = shortened_form(block(1380, 1440), early, chrono::Utc);
         assert_eq!((ended.start, ended.end), (time(23, 0), time(23, 50)));
+    }
+
+    #[test]
+    fn shortening_never_lengthens_a_block_across_the_skipped_hour() {
+        // Rome goes from 02:00 to 03:00 on 28 March 2027.
+        let date = chrono::NaiveDate::from_ymd_opt(2027, 3, 28).unwrap();
+        let time = |hour, minute| chrono::NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
+        let early = ShortenEvents {
+            scope: ShortenScope::EndEarly,
+            short_minutes: 5,
+            long_minutes: 15,
+        };
+        // 02:00-03:15 ends at 03:00 when shortened, where the skipped start lands too: the
+        // block would get its length back from there, to 04:00.
+        let picked = SlotSelection {
+            date,
+            start_minute: 120,
+            end_minute: 195,
+        };
+        let form = shortened_form(picked, early, chrono_tz::Europe::Rome);
+        assert_eq!((form.start, form.end), (time(3, 0), time(3, 15)));
     }
 }

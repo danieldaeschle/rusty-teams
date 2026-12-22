@@ -408,6 +408,7 @@ dependencies = [
  "app-widgets",
  "chatsvc",
  "chrono",
+ "chrono-tz",
  "gpui-kit",
  "image",
  "mcp",
