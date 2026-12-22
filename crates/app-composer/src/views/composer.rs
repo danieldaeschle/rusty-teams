@@ -231,7 +231,7 @@ pub struct Composer {
     editing: Option<EditPreview>,
     voice_recording: Option<voice::VoiceRecording>,
     voice_sending: bool,
-    pending_restore: Option<Outgoing>,
+    pending_restores: HashMap<Option<String>, std::collections::VecDeque<Outgoing>>,
     mention_inputs: HashMap<String, MentionInput>,
     mention_counter: usize,
     popup: Option<MentionPopup>,
@@ -384,7 +384,7 @@ impl Composer {
             editing: None,
             voice_recording: None,
             voice_sending: false,
-            pending_restore: None,
+            pending_restores: HashMap::new(),
             mention_inputs: HashMap::new(),
             mention_counter: 0,
             popup: None,
@@ -576,6 +576,9 @@ impl Composer {
             return;
         }
         self.convert_emoji(typed, cursor, window, cx);
+        if self.editing.is_none() && self.is_draft_blank(cx) {
+            self.flush_pending_restore(window, cx);
+        }
     }
 
     fn convert_link(&mut self, cursor: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1198,7 +1201,6 @@ impl Composer {
             self.close_attach_menu(window, cx);
             self.cancel_uploads();
             self.voice_recording = None;
-            self.pending_restore = None;
             let dropped = if carry {
                 self.tray.keep_images_only()
             } else {
@@ -1221,6 +1223,7 @@ impl Composer {
             self.reset_importance();
             if !carry {
                 self.load_stored_draft(window, cx);
+                self.flush_pending_restore(window, cx);
             }
             cx.notify();
         }
@@ -1243,6 +1246,10 @@ impl Composer {
     }
 
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
+        if self.voice_recording.is_some() {
+            self.restore(&draft, window, cx);
+            return;
+        }
         if self.editing.is_none() {
             self.save_draft_now(cx);
             let image_ids = self.live_image_ids(cx);
@@ -1259,6 +1266,7 @@ impl Composer {
     pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = None;
         self.restore_draft_before_edit(window, cx);
+        self.flush_pending_restore(window, cx);
     }
 
     /// Leaves edit mode without putting the previous draft back. Used when a proposal or
@@ -1460,11 +1468,13 @@ impl Composer {
         self.link.reset();
         self.close_popup();
         self.reset_importance();
-        self.flush_pending_restore(window, cx);
         self.close_announcement(window, cx);
         if was_editing {
             self.restore_draft_before_edit(window, cx);
+        } else {
+            self.draft_before_edit = None;
         }
+        self.flush_pending_restore(window, cx);
         cx.emit(ComposerEvent::Submit(Box::new(outgoing)));
         cx.notify();
     }
@@ -1500,7 +1510,10 @@ impl Composer {
     pub fn restore(&mut self, outgoing: &Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_recording.is_some() {
             // Preserve the failed edit/message until recording ends so neither text nor audio is lost.
-            self.pending_restore = Some(outgoing.clone());
+            self.pending_restores
+                .entry(self.conversation_id.clone())
+                .or_default()
+                .push_back(outgoing.clone());
             return;
         }
         let image_ids = if outgoing.edit.is_none() {
@@ -1549,15 +1562,34 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.voice_recording.is_some() {
+        if self.voice_recording.is_some() || self.editing.is_some() {
             return;
         }
         // Do not overwrite newer text or attachments typed while recording.
         if !self.draft.text().trim().is_empty() || self.tray.has_chips() {
             return;
         }
-        if let Some(pending) = self.pending_restore.take() {
-            self.restore(&pending, window, cx);
+        let key = self.conversation_id.clone();
+        let Some(pending) = self
+            .pending_restores
+            .get_mut(&key)
+            .and_then(|queue| queue.pop_front())
+        else {
+            return;
+        };
+        if self
+            .pending_restores
+            .get(&key)
+            .is_some_and(std::collections::VecDeque::is_empty)
+        {
+            self.pending_restores.remove(&key);
+        }
+        if pending.edit.is_some() {
+            self.draft_before_edit = None;
+        }
+        self.restore(&pending, window, cx);
+        if pending.edit.as_ref().is_some_and(|edit| edit.post) {
+            self.begin_post_edit(pending.subject.as_deref(), window, cx);
         }
     }
 
