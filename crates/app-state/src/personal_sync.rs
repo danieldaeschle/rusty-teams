@@ -570,8 +570,11 @@ async fn sync_once(
             .filter(|chat| read.contains(&chat.id))
             .map(|chat| (chat.id.clone(), last_message_of(chat))),
     );
-    // Names only arrive with messages, so a pass that fetched nothing has nothing to retitle.
-    if fetched > 0 && enrich_titles_from_messages(store, &my_user_id) {
+    // Names and previews come from stored messages. Run preview backfill on every pass where
+    // messages were fetched or when a chat still has a blank preview / deleted latest message.
+    let titles_changed = fetched > 0 && enrich_titles_from_messages(store, &my_user_id);
+    let previews_changed = backfill_missing_previews(store);
+    if titles_changed || previews_changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
     Ok(())
@@ -1306,6 +1309,52 @@ async fn fetch_changed_messages(
         read.insert(chat_id);
     }
     read
+}
+
+/// Backfills `last_message_preview` / `last_message_deleted` from the newest stored message
+/// for personal chats whose list row arrived with no preview (such as voice notes or deleted
+/// messages). Returns `true` when any chat row changed.
+fn backfill_missing_previews(store: &Store) -> bool {
+    let Ok(chats) = store.chats() else {
+        return false;
+    };
+    let mut updated = Vec::new();
+    for mut chat in chats {
+        if chat.last_message_deleted
+            || chat
+                .last_message_preview
+                .as_deref()
+                .is_some_and(|text| !text.trim().is_empty())
+        {
+            continue;
+        }
+        let Ok(messages) = store.messages(&chat.id, None, 1) else {
+            continue;
+        };
+        let Some(latest) = messages.first() else {
+            continue;
+        };
+        if latest.deleted {
+            chat.last_message_deleted = true;
+            chat.last_message_preview = None;
+            updated.push(chat);
+            continue;
+        }
+        let preview = if latest
+            .attachments_json
+            .contains("application/vnd.microsoft.card.audio")
+        {
+            Some(teams_core::AUDIO_PREVIEW.to_owned())
+        } else {
+            teams_core::preview_text(&latest.body_html)
+                .filter(|text| !text.trim().is_empty())
+        };
+        if preview.is_some() {
+            chat.last_message_preview = preview;
+            updated.push(chat);
+        }
+    }
+    !updated.is_empty() && store.upsert_chats(&updated).is_ok()
 }
 
 /// Keeps the delta token returned by CSA so the next pass asks only for changes.
