@@ -340,9 +340,28 @@ impl CalendarState {
         comment: &str,
         cx: &mut Context<Self>,
     ) {
+        // The peek can still hold an occurrence a refresh has removed: the reply then fails, as
+        // one for an event no longer loaded does.
+        let loaded = self.is_loaded(occurrence, cx);
         let master = occurrence.series_master_id.clone();
-        let occurrence = master.is_some().then(|| occurrence.clone());
+        let occurrence = (master.is_some() && loaded).then(|| occurrence.clone());
         self.reply_to_event(occurrence, master, reply, comment, cx);
+    }
+
+    /// Whether the agenda or the grid still shows `event`, where the peek finds its events.
+    fn is_loaded(&self, event: &CalendarEvent, cx: &gpui_kit::App) -> bool {
+        let in_grid = self
+            .calendar_week
+            .events
+            .iter()
+            .any(|other| same_source_event(other, event));
+        in_grid
+            || self.app.upgrade().is_some_and(|app| {
+                app.read(cx)
+                    .calendar_events
+                    .iter()
+                    .any(|other| same_source_event(other, event))
+            })
     }
 
     /// Shows `answer` on every loaded copy that `answered` picks, and returns what puts them back.
@@ -381,8 +400,12 @@ impl CalendarState {
         self.set_event_responses(&changes, &changes, None, cx);
         let (week_back, agenda_back) = earlier_answers(&in_agenda, &in_grid);
         self.replies_started += 1;
+        let number = self.replies_started;
+        for (copy, _) in in_agenda.iter().chain(&in_grid) {
+            self.replied_last.insert(copy_key(copy), number);
+        }
         ReplyShown {
-            number: self.replies_started,
+            number,
             answer,
             week_back,
             agenda_back,
@@ -390,16 +413,34 @@ impl CalendarState {
     }
 
     /// A reply failed: the grid's lists and the agenda each go back to their own earlier answers,
-    /// on the copies that still show this reply's. A reply started since may show the same answer,
-    /// which no copy tells apart from this one's: then the calendar loads again instead, and the
-    /// server's answers settle it.
+    /// on the copies that still show this reply's. A copy a later reply answered since is that
+    /// reply's to settle, as it may show the same answer, which no copy tells apart from this
+    /// one's: the calendar then also loads again, and the server's answers settle it.
     fn reply_failed(&mut self, shown: ReplyShown, cx: &mut Context<Self>) {
-        if shown.number == self.replies_started {
-            self.set_event_responses(&shown.week_back, &shown.agenda_back, Some(shown.answer), cx);
-        } else {
+        let (week_back, week_overtaken) = self.not_overtaken(shown.week_back, shown.number);
+        let (agenda_back, agenda_overtaken) = self.not_overtaken(shown.agenda_back, shown.number);
+        self.set_event_responses(&week_back, &agenda_back, Some(shown.answer), cx);
+        self.reply_done(shown.number);
+        if week_overtaken || agenda_overtaken {
             self.refresh_calendar(cx);
         }
         self.raise_notice(app_base::ui_locale::tr("calls.notice.response_failed"), cx);
+    }
+
+    /// The answers whose copies reply `number` answered last, and whether a later one took any.
+    fn not_overtaken(&self, answers: Answers, number: u64) -> (Answers, bool) {
+        let all = answers.len();
+        let kept: Answers = answers
+            .into_iter()
+            .filter(|(copy, _)| self.replied_last.get(&copy_key(copy)) == Some(&number))
+            .collect();
+        let overtaken = kept.len() < all;
+        (kept, overtaken)
+    }
+
+    /// Reply `number` is over: the copies it answered last wait on no reply.
+    fn reply_done(&mut self, number: u64) {
+        self.replied_last.retain(|_, last| *last != number);
     }
 
     /// Sends `reply` for `event`, or for its series when `master` names it. No event says the
@@ -421,9 +462,7 @@ impl CalendarState {
             return;
         };
         let event_id = master.clone().unwrap_or_else(|| event.object_id.clone());
-        // The 404 retry looks the iCalUId up among masters and single events, never
-        // occurrences, so for a series it finds the master or nothing.
-        let ical_uid = event.ical_uid.clone();
+        let ical_uid = retry_uid(&event, master.as_deref());
         let source = event.source;
         let account_id = event.account_id.clone();
         let calendar_id = event.calendar_id.clone();
@@ -442,6 +481,8 @@ impl CalendarState {
         let shown = self.show_reply(answered, response_for(reply), cx);
         let launcher = self.launcher(cx);
         let Some(launcher) = launcher else {
+            // Demo: the answer stays, with nothing to send.
+            self.reply_done(shown.number);
             return;
         };
         let send_response = self.rsvp_send_response;
@@ -511,6 +552,7 @@ impl CalendarState {
             let sent = answered.await.is_ok_and(|result| result.is_ok());
             this.update(cx, |state, cx| {
                 if sent {
+                    state.reply_done(shown.number);
                     state.refresh_calendar(cx);
                     return;
                 }
@@ -523,6 +565,25 @@ impl CalendarState {
 }
 
 type Answers = Vec<(CalendarEvent, ResponseType)>;
+
+/// The iCalUId a reply looks its event up by when its id is not found. Graph gives each
+/// occurrence its own iCalUId and the lookup lists only masters and single events, so for a
+/// series it could find another event, never the master: a series reply has none.
+fn retry_uid(event: &CalendarEvent, master: Option<&str>) -> Option<String> {
+    event.ical_uid.clone().filter(|_| master.is_none())
+}
+
+/// What tells loaded copies apart, as `same_source_event` does.
+fn copy_key(event: &CalendarEvent) -> String {
+    format!(
+        "{:?}|{:?}|{:?}|{}|{}",
+        event.source,
+        event.account_id,
+        event.calendar_id,
+        event.object_id,
+        event.start.timestamp_millis()
+    )
+}
 
 /// What a reply changed on screen, to put back if it fails.
 struct ReplyShown {
@@ -563,6 +624,8 @@ mod tests {
     use crate::CalendarState;
     use crate::app_state::{AppState, Mode};
     use crate::test_support::calendar_with;
+
+    use super::retry_uid;
 
     fn event(id: &str, account: &str) -> CalendarEvent {
         let start = Utc.with_ymd_and_hms(2026, 11, 16, 10, 0, 0).unwrap();
@@ -734,8 +797,17 @@ mod tests {
             0
         );
 
-        // A recurring occurrence that names no master says the reply failed.
+        // An occurrence a refresh removed, which the peek can still show, says the reply failed
+        // and answers none of the series.
         let before = responses(cx);
+        calendar.update(cx, |state, cx| {
+            state.respond_to_series(&occurrence("gone", Some("master")), Reply::Accept, "", cx)
+        });
+        assert!(notice(cx));
+        assert_eq!(responses(cx), before);
+        app.update(cx, |state, _| state.notice = None);
+
+        // A recurring occurrence that names no master says the reply failed.
         let lost = CalendarEvent {
             series: true,
             ..occurrence("monday", None)
@@ -845,6 +917,35 @@ mod tests {
         assert_eq!(agenda[0], ("monday".to_owned(), Accepted));
         assert_eq!(grid[0], ("monday".to_owned(), Accepted));
         assert!(app.read_with(cx, |state, _| state.notice.is_some()));
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_reply_puts_back_what_a_later_reply_left_alone(cx: &mut TestAppContext) {
+        use ResponseType::{Declined, NotResponded, Tentative};
+        let (app, calendar) = reply_test_lists(cx);
+        calendar.update(cx, |state, cx| {
+            let first = state.show_reply(|event| event.object_id == "monday", Declined, cx);
+            // Another event's reply, still under way.
+            let _second = state.show_reply(|event| event.object_id == "tuesday", Declined, cx);
+            state.reply_failed(first, cx);
+        });
+        let [agenda, grid, _] = shown_answers(&app, &calendar, cx);
+        assert_eq!(agenda[0], ("monday".to_owned(), Tentative));
+        assert_eq!(
+            grid,
+            answers(&[("monday", NotResponded), ("tuesday", Declined)])
+        );
+        assert!(app.read_with(cx, |state, _| state.notice.is_some()));
+    }
+
+    #[test]
+    fn a_series_reply_never_looks_its_event_up_by_the_occurrence() {
+        let event = CalendarEvent {
+            ical_uid: Some("occurrence-uid".into()),
+            ..event("monday", "account-a")
+        };
+        assert_eq!(retry_uid(&event, None).as_deref(), Some("occurrence-uid"));
+        assert_eq!(retry_uid(&event, Some("master")), None);
     }
 
     #[gpui_kit::test]
