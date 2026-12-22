@@ -71,6 +71,10 @@ pub struct Request {
     pub body: Option<Value>,
     pub binary: bool,
     pub anonymous: bool,
+    /// Reject redirects for writes addressed to an exact service endpoint.
+    pub no_redirects: bool,
+    /// A path-based write must revalidate its target before any retry.
+    pub no_retries: bool,
     pub body_base64: Option<String>,
     pub body_tokens: Vec<BodyToken>,
     pub signalr: Option<SignalrExchange>,
@@ -108,6 +112,8 @@ impl Request {
             body: None,
             binary: false,
             anonymous: false,
+            no_redirects: false,
+            no_retries: false,
             body_base64: None,
             body_tokens: Vec::new(),
             signalr: None,
@@ -199,6 +205,8 @@ impl Request {
             body: Some(body),
             binary: false,
             anonymous: false,
+            no_redirects: false,
+            no_retries: false,
             body_base64: None,
             body_tokens: Vec::new(),
             signalr: None,
@@ -230,6 +238,8 @@ pub(crate) struct WireRequest<'a> {
     pub body_base64: Option<&'a str>,
     pub binary: bool,
     pub anonymous: bool,
+    #[serde(rename = "noRedirects")]
+    pub no_redirects: bool,
     #[serde(rename = "bodyTokens")]
     pub body_tokens: &'a [BodyToken],
     pub signalr: Option<&'a SignalrExchange>,
@@ -258,6 +268,7 @@ impl<'a> From<&'a Request> for WireRequest<'a> {
             body_base64: request.body_base64.as_deref(),
             binary: request.binary,
             anonymous: request.anonymous,
+            no_redirects: request.no_redirects,
             body_tokens: &request.body_tokens,
             signalr: request.signalr.as_ref(),
             augloop: request.augloop.as_ref(),
@@ -345,6 +356,20 @@ mod tests {
             .push(("content-type".into(), "text/plain".into()));
         let wire = WireRequest::from(&request);
         assert_eq!(wire.headers.len(), 1);
+    }
+
+    #[test]
+    fn exact_endpoint_redirect_policy_reaches_the_page_transport() {
+        let mut request = Request::with_body(Method::Post, "u", json!({}));
+        assert_eq!(
+            serde_json::to_value(WireRequest::from(&request)).unwrap()["noRedirects"],
+            false
+        );
+        request.no_redirects = true;
+        assert_eq!(
+            serde_json::to_value(WireRequest::from(&request)).unwrap()["noRedirects"],
+            true
+        );
     }
 
     #[test]

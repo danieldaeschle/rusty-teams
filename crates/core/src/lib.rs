@@ -172,11 +172,13 @@ pub use forwarded::{
     ForwardInfo, ForwardState, forwarded_texts, forwards, is_forwarded,
 };
 pub use graph::{
-    CloudFile, DriveEntry, DriveFolder, FileReference, HostedImage, KeptAttachment, MentionTarget,
-    MessageExtras, QuickSite, Recipient, SharedFile, UploadedFile,
+    CloudFile, DriveEntry, DriveFolder, FileReference, FolderColorFailure, HostedImage,
+    KeptAttachment, MentionTarget, MessageExtras, QuickSite, Recipient, SharedFile, UploadedFile,
+    folder_color_name,
 };
 pub use images::{StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
+pub use library::folder_color_readback_status;
 pub use links::{
     LinkPreview, first_public_link, is_public_link, link_preview, link_preview_with_attachments,
     public_links,

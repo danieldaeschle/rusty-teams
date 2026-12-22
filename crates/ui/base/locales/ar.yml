@@ -307,6 +307,8 @@ settings:
     color_scheme: مخطط الألوان
     color_scheme_detail: الألوان المستخدمة لـ Rusty Teams
     color_scheme_detail_custom: "الألوان المستخدمة لـ Rusty Teams. أضف ألوانك الخاصة كملفات .toml في %{path}"
+    sharepoint_folder_colors: "استخدام ألوان مجلدات SharePoint"
+    sharepoint_folder_colors_detail: "إظهار الألوان المحددة في SharePoint عند توفرها، وإلا فاستخدام لون السمة"
     theme: السمة
     theme_detail: السمة المستخدمة لـ Teams
     theme_detail_locked_light: هذا المخطط فاتح دائماً. التباين العالي لا يزال ينطبق
@@ -2603,6 +2605,29 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
+  color_changing: "جارٍ تغيير لون المجلد…"
+  color_upload_busy: "لم يبدأ الرفع. انتظر حتى ينتهي تغيير لون المجلد، ثم حاول مرة أخرى."
+  folder_color: "لون المجلد"
+  color_failed: "تعذر تغيير لون المجلد."
+  color_denied: "لم يسمح SharePoint بتغيير اللون."
+  color_unconfirmed: "تعذر تأكيد تغيير اللون. حدّث المجلد قبل المحاولة مرة أخرى."
+  color_verification_denied: "تعذر تأكيد تغيير اللون لأن Microsoft 365 رفض التحقق. حدّث المجلد قبل المحاولة مرة أخرى."
+  color_yellow: "أصفر"
+  color_red: "أحمر"
+  color_orange: "برتقالي"
+  color_green: "أخضر"
+  color_teal: "أزرق مخضر"
+  color_blue: "أزرق"
+  color_purple: "أرجواني"
+  color_pink: "وردي"
+  color_gray: "رمادي"
+  color_light_red: "أحمر فاتح"
+  color_light_orange: "برتقالي فاتح"
+  color_light_green: "أخضر فاتح"
+  color_light_teal: "أزرق مخضر فاتح"
+  color_light_blue: "أزرق فاتح"
+  color_light_purple: "أرجواني فاتح"
+  color_light_pink: "وردي فاتح"
   copy_links: "نسخ الروابط (%{count})"
   create_hint: "Enter للإنشاء، Esc للإلغاء"
   empty_library: "لا توجد ملفات بعد. ارفع أو اسحب الملفات هنا."

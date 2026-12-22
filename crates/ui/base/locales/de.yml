@@ -307,6 +307,8 @@ settings:
     color_scheme: Farbschema
     color_scheme_detail: Die Farben für Rusty Teams
     color_scheme_detail_custom: "Die Farben für Rusty Teams. Eigene Schemas als .toml-Dateien in %{path} ablegen"
+    sharepoint_folder_colors: "SharePoint-Ordnerfarben verwenden"
+    sharepoint_folder_colors_detail: "Die in SharePoint festgelegten Farben anzeigen, sofern verfügbar, sonst die Designfarbe verwenden"
     theme: Design
     theme_detail: Das Design für Teams
     theme_detail_locked_light: Dieses Farbschema ist immer hell. Hoher Kontrast gilt weiterhin
@@ -2603,6 +2605,29 @@ share_bar:
   keep_visible: "Leiste sichtbar halten"
   unpin: "Leiste lösen"
 shared_tab:
+  color_changing: "Ordnerfarbe wird geändert…"
+  color_upload_busy: "Upload nicht gestartet. Warte, bis die Ordnerfarbe geändert wurde, und versuche es erneut."
+  folder_color: "Ordnerfarbe"
+  color_failed: "Ordnerfarbe konnte nicht geändert werden."
+  color_denied: "SharePoint hat die Farbänderung nicht autorisiert."
+  color_unconfirmed: "Die Farbänderung konnte nicht bestätigt werden. Aktualisiere den Ordner vor einem erneuten Versuch."
+  color_verification_denied: "Die Farbänderung konnte nicht bestätigt werden, da Microsoft 365 die Überprüfung verweigert hat. Aktualisiere den Ordner vor einem erneuten Versuch."
+  color_yellow: "Gelb"
+  color_red: "Rot"
+  color_orange: "Orange"
+  color_green: "Grün"
+  color_teal: "Türkis"
+  color_blue: "Blau"
+  color_purple: "Violett"
+  color_pink: "Rosa"
+  color_gray: "Grau"
+  color_light_red: "Hellrot"
+  color_light_orange: "Hellorange"
+  color_light_green: "Hellgrün"
+  color_light_teal: "Helltürkis"
+  color_light_blue: "Hellblau"
+  color_light_purple: "Hellviolett"
+  color_light_pink: "Hellrosa"
   copy_links: "Links kopieren (%{count})"
   create_hint: "Eingabetaste zum Erstellen, Esc zum Abbrechen"
   empty_library: "Noch keine Dateien. Laden Sie Dateien hoch oder legen Sie sie hier ab."

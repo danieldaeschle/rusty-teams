@@ -243,6 +243,8 @@ settings:
   appearance:
     color_scheme: Esquema de colores
     color_scheme_detail: Los colores de Rusty Teams
+    sharepoint_folder_colors: "Usar los colores de carpeta de SharePoint"
+    sharepoint_folder_colors_detail: "Mostrar los colores establecidos en SharePoint cuando estén disponibles; si no, usar el color del tema"
     theme: Tema
     theme_detail: El tema de Teams
     theme_follow_os: Seguir el tema del sistema operativo
@@ -857,6 +859,29 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  color_changing: "Cambiando el color de la carpeta…"
+  color_upload_busy: "No se inició la carga. Espera a que termine el cambio de color de la carpeta y vuelve a intentarlo."
+  folder_color: "Color de carpeta"
+  color_failed: "No se pudo cambiar el color de la carpeta."
+  color_denied: "SharePoint no autorizó el cambio de color."
+  color_unconfirmed: "No se pudo confirmar el cambio de color. Actualiza la carpeta antes de volver a intentarlo."
+  color_verification_denied: "No se pudo confirmar el cambio de color porque Microsoft 365 denegó la verificación. Actualiza la carpeta antes de volver a intentarlo."
+  color_yellow: "Amarillo"
+  color_red: "Rojo"
+  color_orange: "Naranja"
+  color_green: "Verde"
+  color_teal: "Turquesa"
+  color_blue: "Azul"
+  color_purple: "Morado"
+  color_pink: "Rosa"
+  color_gray: "Gris"
+  color_light_red: "Rojo claro"
+  color_light_orange: "Naranja claro"
+  color_light_green: "Verde claro"
+  color_light_teal: "Turquesa claro"
+  color_light_blue: "Azul claro"
+  color_light_purple: "Morado claro"
+  color_light_pink: "Rosa claro"
   copy_links: "Copiar vínculos (%{count})"
 attachments:
   files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.

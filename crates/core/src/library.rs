@@ -1,4 +1,4 @@
-use graph::{DriveEntry, DriveFolder, UploadDestination, UploadedFile};
+use graph::{DriveEntry, DriveFolder, FolderColorFailure, UploadDestination, UploadedFile};
 
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
@@ -42,6 +42,16 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
+    pub async fn library_children_for_color_verification(
+        &self,
+        folder: &DriveFolder,
+        target: &DriveEntry,
+    ) -> Result<(Vec<DriveEntry>, Option<u8>)> {
+        self.remote
+            .list_children_for_color_verification(folder, target)
+            .await
+    }
+
     pub async fn library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         self.remote.list_children(folder).await
     }
@@ -52,6 +62,18 @@ impl<R: Remote> SyncEngine<R> {
         name: &str,
     ) -> Result<DriveEntry> {
         self.remote.create_folder(parent, name).await
+    }
+
+    pub async fn set_library_folder_color(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        color: u8,
+        phase: impl Fn(&'static str, Option<u16>) + Send + Sync,
+    ) -> std::result::Result<(), FolderColorFailure> {
+        self.remote
+            .set_library_folder_color(parent, entry, color, &phase)
+            .await
     }
 
     pub async fn upload_to_library(
@@ -69,5 +91,13 @@ impl<R: Remote> SyncEngine<R> {
                 &progress,
             )
             .await
+    }
+}
+
+/// Return only numeric HTTP status for color readback diagnostics.
+pub fn folder_color_readback_status(error: &Error) -> Option<u16> {
+    match error {
+        Error::Graph(graph::Error::Session(session::Error::Api { status, .. })) => Some(*status),
+        _ => None,
     }
 }

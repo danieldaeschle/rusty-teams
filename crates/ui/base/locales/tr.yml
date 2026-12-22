@@ -307,6 +307,8 @@ settings:
     color_scheme: Renk şeması
     color_scheme_detail: Rusty Teams için kullanılacak renkler
     color_scheme_detail_custom: "Rusty Teams için kullanılacak renkler. Kendi şemalarınızı %{path} içine .toml dosyaları olarak ekleyin"
+    sharepoint_folder_colors: "SharePoint klasör renklerini kullan"
+    sharepoint_folder_colors_detail: "Varsa SharePoint'te ayarlanan renkleri göster, yoksa tema rengini kullan"
     theme: Tema
     theme_detail: Teams için kullanılacak tema
     theme_detail_locked_light: Bu renk şeması her zaman açıktır. Yüksek karşıtlık yine geçerlidir
@@ -2603,6 +2605,29 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  color_changing: "Klasör rengi değiştiriliyor…"
+  color_upload_busy: "Yükleme başlatılmadı. Klasör rengi değişikliğinin tamamlanmasını bekleyip yeniden deneyin."
+  folder_color: "Klasör rengi"
+  color_failed: "Klasör rengi değiştirilemedi."
+  color_denied: "SharePoint renk değişikliğine izin vermedi."
+  color_unconfirmed: "Renk değişikliği doğrulanamadı. Yeniden denemeden önce klasörü yenileyin."
+  color_verification_denied: "Microsoft 365 doğrulamayı reddettiği için renk değişikliği doğrulanamadı. Yeniden denemeden önce klasörü yenileyin."
+  color_yellow: "Sarı"
+  color_red: "Kırmızı"
+  color_orange: "Turuncu"
+  color_green: "Yeşil"
+  color_teal: "Turkuaz"
+  color_blue: "Mavi"
+  color_purple: "Mor"
+  color_pink: "Pembe"
+  color_gray: "Gri"
+  color_light_red: "Açık kırmızı"
+  color_light_orange: "Açık turuncu"
+  color_light_green: "Açık yeşil"
+  color_light_teal: "Açık turkuaz"
+  color_light_blue: "Açık mavi"
+  color_light_purple: "Açık mor"
+  color_light_pink: "Açık pembe"
   copy_links: "Bağlantıları kopyala (%{count})"
   create_hint: Oluşturmak için Enter, iptal için Esc
   empty_library: Henüz dosya yok. Dosyaları buraya yükleyin veya bırakın.

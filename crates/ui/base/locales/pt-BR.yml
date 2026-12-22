@@ -256,6 +256,8 @@ settings:
   appearance:
     color_scheme: Esquema de cores
     color_scheme_detail: As cores a serem usadas no Rusty Teams
+    sharepoint_folder_colors: "Usar as cores de pasta do SharePoint"
+    sharepoint_folder_colors_detail: "Mostrar as cores definidas no SharePoint quando disponíveis; caso contrário, usar a cor do tema"
     theme: Tema
     theme_detail: O tema a ser usado no Teams
     theme_follow_os: Seguir o tema do sistema operacional
@@ -886,6 +888,29 @@ text_viewer:
   cant_preview: Não é possível visualizar este arquivo.
   failed: "Não foi possível carregar o arquivo: %{detail}"
 shared_tab:
+  color_changing: "Alterando a cor da pasta…"
+  color_upload_busy: "Carregamento não iniciado. Aguarde a alteração da cor da pasta terminar e tente novamente."
+  folder_color: "Cor da pasta"
+  color_failed: "Não foi possível alterar a cor da pasta."
+  color_denied: "O SharePoint não autorizou a alteração de cor."
+  color_unconfirmed: "Não foi possível confirmar a alteração de cor. Atualize a pasta antes de tentar novamente."
+  color_verification_denied: "Não foi possível confirmar a alteração de cor porque o Microsoft 365 negou a verificação. Atualize a pasta antes de tentar novamente."
+  color_yellow: "Amarelo"
+  color_red: "Vermelho"
+  color_orange: "Laranja"
+  color_green: "Verde"
+  color_teal: "Turquesa"
+  color_blue: "Azul"
+  color_purple: "Roxo"
+  color_pink: "Rosa"
+  color_gray: "Cinza"
+  color_light_red: "Vermelho-claro"
+  color_light_orange: "Laranja-claro"
+  color_light_green: "Verde-claro"
+  color_light_teal: "Turquesa-claro"
+  color_light_blue: "Azul-claro"
+  color_light_purple: "Roxo-claro"
+  color_light_pink: "Rosa-claro"
   copy_links: "Copiar links (%{count})"
 attachments:
   files_external: Não é possível enviar arquivos em chats com pessoas de fora da sua organização.

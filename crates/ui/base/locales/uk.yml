@@ -307,6 +307,8 @@ settings:
     color_scheme: Колірна схема
     color_scheme_detail: Кольори для Rusty Teams
     color_scheme_detail_custom: "Кольори для Rusty Teams. Власні схеми додайте як файли .toml у %{path}"
+    sharepoint_folder_colors: "Використовувати кольори папок SharePoint"
+    sharepoint_folder_colors_detail: "Відображати кольори, задані в SharePoint, якщо вони доступні, інакше використовувати колір теми"
     theme: Тема
     theme_detail: Тема для Teams
     theme_detail_locked_light: Ця колірна схема завжди світла. Висока контрастність і далі діє
@@ -2603,6 +2605,29 @@ share_bar:
   keep_visible: "Завжди показувати панель"
   unpin: "Відкріпити панель"
 shared_tab:
+  color_changing: "Змінення кольору папки…"
+  color_upload_busy: "Передавання не розпочато. Дочекайтеся завершення зміни кольору папки та спробуйте ще раз."
+  folder_color: "Колір папки"
+  color_failed: "Не вдалося змінити колір папки."
+  color_denied: "SharePoint не дозволив змінити колір."
+  color_unconfirmed: "Не вдалося підтвердити зміну кольору. Оновіть папку перед повторною спробою."
+  color_verification_denied: "Не вдалося підтвердити зміну кольору, оскільки Microsoft 365 відхилив перевірку. Оновіть папку перед повторною спробою."
+  color_yellow: "Жовтий"
+  color_red: "Червоний"
+  color_orange: "Помаранчевий"
+  color_green: "Зелений"
+  color_teal: "Бірюзовий"
+  color_blue: "Синій"
+  color_purple: "Фіолетовий"
+  color_pink: "Рожевий"
+  color_gray: "Сірий"
+  color_light_red: "Світло-червоний"
+  color_light_orange: "Світло-помаранчевий"
+  color_light_green: "Світло-зелений"
+  color_light_teal: "Світло-бірюзовий"
+  color_light_blue: "Світло-синій"
+  color_light_purple: "Світло-фіолетовий"
+  color_light_pink: "Світло-рожевий"
   copy_links: "Копіювати посилання (%{count})"
   create_hint: "Enter — створити, Esc — скасувати"
   empty_library: "Файлів ще немає. Вивантажте або перетягніть файли сюди."

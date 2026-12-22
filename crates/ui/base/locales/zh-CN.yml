@@ -307,6 +307,8 @@ settings:
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的颜色
     color_scheme_detail_custom: "Rusty Teams 使用的颜色。也可在 %{path} 中添加自己的 .toml 文件"
+    sharepoint_folder_colors: "使用 SharePoint 文件夹颜色"
+    sharepoint_folder_colors_detail: "如果 SharePoint 中设置了颜色，则显示该颜色，否则使用主题颜色"
     theme: 主题
     theme_detail: Teams 使用的主题
     theme_detail_locked_light: 此配色方案始终为浅色。高对比度仍然有效
@@ -2603,6 +2605,29 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  color_changing: "正在更改文件夹颜色…"
+  color_upload_busy: "上传未开始。请等待文件夹颜色更改完成后重试。"
+  folder_color: "文件夹颜色"
+  color_failed: "无法更改文件夹颜色。"
+  color_denied: "SharePoint 未授权更改颜色。"
+  color_unconfirmed: "无法确认颜色更改。请刷新文件夹后重试。"
+  color_verification_denied: "Microsoft 365 拒绝验证，无法确认颜色更改。请刷新文件夹后重试。"
+  color_yellow: "黄色"
+  color_red: "红色"
+  color_orange: "橙色"
+  color_green: "绿色"
+  color_teal: "青绿色"
+  color_blue: "蓝色"
+  color_purple: "紫色"
+  color_pink: "粉色"
+  color_gray: "灰色"
+  color_light_red: "浅红色"
+  color_light_orange: "浅橙色"
+  color_light_green: "浅绿色"
+  color_light_teal: "浅青绿色"
+  color_light_blue: "浅蓝色"
+  color_light_purple: "浅紫色"
+  color_light_pink: "浅粉色"
   copy_links: "复制链接（%{count}）"
   create_hint: "按 Enter 创建，按 Esc 取消"
   empty_library: "暂无文件。可上传文件或将文件拖到这里。"

@@ -243,6 +243,8 @@ settings:
   appearance:
     color_scheme: Kleurenschema
     color_scheme_detail: De kleuren voor Rusty Teams
+    sharepoint_folder_colors: "SharePoint-mapkleuren gebruiken"
+    sharepoint_folder_colors_detail: "Toon indien beschikbaar de kleuren die in SharePoint zijn ingesteld, anders de themakleur"
     theme: Thema
     theme_detail: Het thema voor Teams
     theme_follow_os: Thema van het besturingssysteem volgen
@@ -858,6 +860,29 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
+  color_changing: "Mapkleur wijzigen…"
+  color_upload_busy: "Upload niet gestart. Wacht tot de mapkleur is gewijzigd en probeer het opnieuw."
+  folder_color: "Mapkleur"
+  color_failed: "De mapkleur kon niet worden gewijzigd."
+  color_denied: "SharePoint heeft de kleurwijziging niet toegestaan."
+  color_unconfirmed: "De kleurwijziging kon niet worden bevestigd. Vernieuw de map voordat je het opnieuw probeert."
+  color_verification_denied: "De kleurwijziging kon niet worden bevestigd omdat Microsoft 365 de verificatie heeft geweigerd. Vernieuw de map voordat je het opnieuw probeert."
+  color_yellow: "Geel"
+  color_red: "Rood"
+  color_orange: "Oranje"
+  color_green: "Groen"
+  color_teal: "Turquoise"
+  color_blue: "Blauw"
+  color_purple: "Paars"
+  color_pink: "Roze"
+  color_gray: "Grijs"
+  color_light_red: "Lichtrood"
+  color_light_orange: "Lichtoranje"
+  color_light_green: "Lichtgroen"
+  color_light_teal: "Lichtturquoise"
+  color_light_blue: "Lichtblauw"
+  color_light_purple: "Lichtpaars"
+  color_light_pink: "Lichtroze"
   copy_links: "Koppelingen kopiëren (%{count})"
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.

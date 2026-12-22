@@ -307,6 +307,8 @@ settings:
     color_scheme: Farebná schéma
     color_scheme_detail: Farby používané v aplikácii Rusty Teams
     color_scheme_detail_custom: "Farby používané v aplikácii Rusty Teams. Vlastné schémy pridáte ako súbory .toml v %{path}"
+    sharepoint_folder_colors: "Používať farby priečinkov SharePointu"
+    sharepoint_folder_colors_detail: "Zobrazovať farby nastavené v SharePointe, ak sú dostupné, inak použiť farbu motívu"
     theme: Téma
     theme_detail: Téma používaná v aplikácii Teams
     theme_detail_locked_light: Táto farebná schéma je vždy svetlá. Vysoký kontrast stále platí
@@ -2603,6 +2605,29 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
+  color_changing: "Mení sa farba priečinka…"
+  color_upload_busy: "Nahrávanie sa nespustilo. Počkajte na dokončenie zmeny farby priečinka a skúste to znova."
+  folder_color: "Farba priečinka"
+  color_failed: "Farbu priečinka sa nepodarilo zmeniť."
+  color_denied: "SharePoint nepovolil zmenu farby."
+  color_unconfirmed: "Zmenu farby sa nepodarilo potvrdiť. Pred ďalším pokusom obnovte priečinok."
+  color_verification_denied: "Zmenu farby sa nepodarilo potvrdiť, pretože Microsoft 365 zamietol overenie. Pred ďalším pokusom obnovte priečinok."
+  color_yellow: "Žltá"
+  color_red: "Červená"
+  color_orange: "Oranžová"
+  color_green: "Zelená"
+  color_teal: "Tyrkysová"
+  color_blue: "Modrá"
+  color_purple: "Fialová"
+  color_pink: "Ružová"
+  color_gray: "Sivá"
+  color_light_red: "Svetločervená"
+  color_light_orange: "Svetlooranžová"
+  color_light_green: "Svetlozelená"
+  color_light_teal: "Svetlotyrkysová"
+  color_light_blue: "Svetlomodrá"
+  color_light_purple: "Svetlofialová"
+  color_light_pink: "Svetloružová"
   copy_links: "Kopírovať odkazy (%{count})"
   create_hint: "Enter na vytvorenie, Esc na zrušenie"
   empty_library: "Zatiaľ žiadne súbory. Nahrajte alebo sem presuňte súbory."

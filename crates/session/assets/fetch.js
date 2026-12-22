@@ -253,6 +253,7 @@
       }
       const response = await fetch(request.url, {
         method: request.method,
+        redirect: request.noRedirects ? 'error' : 'follow',
         headers: request.anonymous ? request.headers : {Authorization: 'Bearer ' + token, ...request.headers},
         body: request.bodyBase64 ? Uint8Array.from(atob(request.bodyBase64), (character) => character.charCodeAt(0)) : requestBody,
       });

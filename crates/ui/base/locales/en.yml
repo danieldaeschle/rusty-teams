@@ -307,6 +307,8 @@ settings:
     color_scheme: Color scheme
     color_scheme_detail: The colors to use for Rusty Teams
     color_scheme_detail_custom: "The colors to use for Rusty Teams. Add your own as .toml files in %{path}"
+    sharepoint_folder_colors: "Use SharePoint folder colors"
+    sharepoint_folder_colors_detail: "Show the colors set in SharePoint when available, otherwise use the theme color"
     theme: Theme
     theme_detail: The theme to use for Teams
     theme_detail_locked_light: This color scheme is always light. High contrast still applies
@@ -2603,6 +2605,29 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
+  color_changing: "Changing folder color…"
+  color_upload_busy: "Upload not started. Wait for the folder color change to finish, then try again."
+  folder_color: "Folder color"
+  color_failed: "Could not change the folder color."
+  color_denied: "SharePoint did not authorize the color change."
+  color_unconfirmed: "The color change could not be confirmed. Refresh the folder before trying again."
+  color_verification_denied: "The color change could not be confirmed because Microsoft 365 denied verification. Refresh the folder before trying again."
+  color_yellow: "Yellow"
+  color_red: "Red"
+  color_orange: "Orange"
+  color_green: "Green"
+  color_teal: "Teal"
+  color_blue: "Blue"
+  color_purple: "Purple"
+  color_pink: "Pink"
+  color_gray: "Gray"
+  color_light_red: "Light red"
+  color_light_orange: "Light orange"
+  color_light_green: "Light green"
+  color_light_teal: "Light teal"
+  color_light_blue: "Light blue"
+  color_light_purple: "Light purple"
+  color_light_pink: "Light pink"
   copy_links: "Copy links (%{count})"
   create_hint: "Enter to create, Esc to cancel"
   empty_library: "No files yet. Upload or drop files here."

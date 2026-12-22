@@ -287,6 +287,8 @@ settings:
   appearance:
     color_scheme: 配色
     color_scheme_detail: Rusty Teams で使う色
+    sharepoint_folder_colors: "SharePoint のフォルダーの色を使用する"
+    sharepoint_folder_colors_detail: "SharePoint で設定された色を使用できる場合は表示し、それ以外はテーマの色を使用します"
     theme: テーマ
     theme_detail: Teams で使うテーマ
     theme_follow_os: オペレーティング システムのテーマに従う
@@ -2472,6 +2474,29 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  color_changing: "フォルダーの色を変更中…"
+  color_upload_busy: "アップロードは開始されませんでした。フォルダーの色の変更が完了してから、もう一度お試しください。"
+  folder_color: "フォルダーの色"
+  color_failed: "フォルダーの色を変更できませんでした。"
+  color_denied: "SharePoint は色の変更を許可しませんでした。"
+  color_unconfirmed: "色の変更を確認できませんでした。再試行する前にフォルダーを更新してください。"
+  color_verification_denied: "Microsoft 365 によって確認が拒否されたため、色の変更を確認できませんでした。再試行する前にフォルダーを更新してください。"
+  color_yellow: "黄"
+  color_red: "赤"
+  color_orange: "オレンジ"
+  color_green: "緑"
+  color_teal: "青緑"
+  color_blue: "青"
+  color_purple: "紫"
+  color_pink: "ピンク"
+  color_gray: "灰色"
+  color_light_red: "薄い赤"
+  color_light_orange: "薄いオレンジ"
+  color_light_green: "薄い緑"
+  color_light_teal: "薄い青緑"
+  color_light_blue: "水色"
+  color_light_purple: "薄い紫"
+  color_light_pink: "薄いピンク"
   create_hint: "Enter で作成、Esc でキャンセル"
   empty_library: "まだファイルはありません。ここにファイルをアップロードするかドロップしてください。"
   empty_messages: "このチャネルではまだファイルやリンクが共有されていません。"
