@@ -14,7 +14,7 @@ use crate::error::Result;
 use crate::latest::Latest;
 use crate::mask::Mask;
 use crate::matte::{Matte, Planes, refine};
-use crate::motion::{LumaGrid, estimate, warp};
+use crate::motion::{LumaGrid, estimate, propagate, warp};
 use crate::segmentation::LadderSegmenter;
 use crate::standout::Cutout;
 
@@ -28,6 +28,7 @@ const ESTABLISHED: f32 = 0.4;
 const PERSON: f32 = 0.5;
 const STILL_LUMA: f32 = 3.;
 const FLIP: f32 = 0.25;
+const MODEL_CROSSFADE: Duration = Duration::from_millis(300);
 const SLOW_INFERENCE: Duration = Duration::from_millis(22);
 const VERY_SLOW_INFERENCE: Duration = Duration::from_millis(45);
 
@@ -391,6 +392,7 @@ type Frame = I420Buffer;
 #[derive(Default)]
 struct Outbox {
     mask: Mask,
+    crossfade_from: Option<(Mask, f32)>,
     reference: LumaGrid,
     source_frame: u64,
     version: u64,
@@ -525,12 +527,95 @@ fn smooth_into(
     }
 }
 
+struct ModelCrossfade {
+    outgoing: Mask,
+    started_at: Duration,
+    same_mode: bool,
+}
+
+enum CrossfadeOutput {
+    Blended(Mask),
+    Separate(Mask, f32),
+}
+
+impl ModelCrossfade {
+    fn start(
+        previous: &Mask,
+        target_width: usize,
+        target_height: usize,
+        target_matte: bool,
+        started_at: Duration,
+    ) -> Option<Self> {
+        if previous.is_empty() {
+            return None;
+        }
+        let same_mode = previous.matte == target_matte;
+        let outgoing = if same_mode {
+            let values = if (previous.width, previous.height) == (target_width, target_height) {
+                previous.values.clone()
+            } else {
+                previous.resampled(target_width, target_height)
+            };
+            Mask {
+                width: target_width,
+                height: target_height,
+                values,
+                matte: target_matte,
+            }
+        } else {
+            // Keep the outgoing mask's own size and `matte` semantics so the
+            // compositor refines each path separately before blending alpha.
+            previous.clone()
+        };
+        Some(ModelCrossfade {
+            outgoing,
+            started_at,
+            same_mode,
+        })
+    }
+
+    fn step(
+        &mut self,
+        incoming: &Mask,
+        reference_before: &LumaGrid,
+        reference_now: &LumaGrid,
+        timestamp: Duration,
+    ) -> (CrossfadeOutput, bool) {
+        self.outgoing = propagate(&self.outgoing, reference_before, reference_now);
+        let elapsed = timestamp.saturating_sub(self.started_at);
+        let weight = (elapsed.as_secs_f32() / MODEL_CROSSFADE.as_secs_f32()).clamp(0., 1.);
+        let finished = elapsed >= MODEL_CROSSFADE;
+        if self.same_mode {
+            let values = self
+                .outgoing
+                .values
+                .iter()
+                .zip(&incoming.values)
+                .map(|(&old, &new)| old * (1. - weight) + new * weight)
+                .collect();
+            let blended = Mask {
+                width: incoming.width,
+                height: incoming.height,
+                values,
+                matte: incoming.matte,
+            };
+            (CrossfadeOutput::Blended(blended), finished)
+        } else {
+            (
+                CrossfadeOutput::Separate(self.outgoing.clone(), weight),
+                finished,
+            )
+        }
+    }
+}
+
 fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
     let mut smoothed = Mask::default();
     let mut smoothed_reference = LumaGrid::default();
     let mut previous_fresh = Mask::default();
     let mut history = CellHistory::default();
     let mut last_timestamp: Option<Duration> = None;
+    let mut crossfade: Option<ModelCrossfade> = None;
     let mut history_start = 0;
     while let Some((source_frame, resume_at, timestamp, frame)) = shared.inbox.take() {
         let reference = LumaGrid::of(&frame);
@@ -543,6 +628,7 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
             previous_fresh = Mask::default();
             history = CellHistory::default();
             last_timestamp = None;
+            crossfade = None;
         }
         let Ok(mut fresh) = result else {
             // Publish the loss of the mask just like a new result. Keep trying,
@@ -570,6 +656,15 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
             timestamp.saturating_sub(previous)
         });
         fresh.clean_shape();
+        let model_switched = !smoothed.is_empty()
+            && (smoothed.width, smoothed.height, smoothed.matte)
+                != (fresh.width, fresh.height, fresh.matte);
+        if model_switched {
+            // Start the fade clock at this first incoming mask's timestamp so
+            // time spent loading the fallback runner never cuts into the fade.
+            crossfade =
+                ModelCrossfade::start(&smoothed, fresh.width, fresh.height, fresh.matte, timestamp);
+        }
         if let Some(flow) = estimate(&smoothed_reference, &reference, &smoothed) {
             smoothed = warp(&smoothed, &flow);
             history.established = warp(&history.established, &flow);
@@ -584,10 +679,26 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
             &mut history,
         );
         last_timestamp = Some(timestamp);
+        let (published_mask, crossfade_from) = if let Some(active_crossfade) = crossfade.as_mut() {
+            let (output, finished) =
+                active_crossfade.step(&smoothed, &smoothed_reference, &reference, timestamp);
+            if finished {
+                crossfade = None;
+            }
+            match output {
+                CrossfadeOutput::Blended(blended) => (blended, None),
+                CrossfadeOutput::Separate(outgoing, weight) => {
+                    (smoothed.clone(), Some((outgoing, weight)))
+                }
+            }
+        } else {
+            (smoothed.clone(), None)
+        };
         previous_fresh = fresh;
         smoothed_reference.clone_from(&reference);
         let mut outbox = shared.outbox.lock().expect("outbox lock");
-        outbox.mask.clone_from(&smoothed);
+        outbox.mask = published_mask;
+        outbox.crossfade_from = crossfade_from;
         outbox.reference = reference;
         outbox.source_frame = source_frame;
         outbox.version += 1;
@@ -599,6 +710,7 @@ pub struct MaskSource {
     shared: Arc<WorkerShared>,
     worker: Option<JoinHandle<()>>,
     mask: Mask,
+    crossfade_from: Option<(Mask, f32)>,
     reference: LumaGrid,
     source_frame: u64,
     seen_version: u64,
@@ -610,15 +722,19 @@ pub struct MaskSource {
 impl MaskSource {
     /// The models load on the worker; the mask stays empty until the first result.
     pub fn new() -> Result<Self> {
-        Ok(Self::spawn(|| LadderSegmenter::new().ok()))
+        Ok(Self::spawn(|shared| {
+            let mut ladder = LadderSegmenter::new().ok()?;
+            ladder.await_choice(|| shared.inbox.is_closed());
+            Some(ladder)
+        }))
     }
 
     pub fn with_inference(inference: impl MaskInference) -> Self {
-        Self::spawn(move || Some(inference))
+        Self::spawn(move |_| Some(inference))
     }
 
     fn spawn<Inference: MaskInference>(
-        create: impl FnOnce() -> Option<Inference> + Send + 'static,
+        create: impl FnOnce(&WorkerShared) -> Option<Inference> + Send + 'static,
     ) -> Self {
         let shared = Arc::new(WorkerShared {
             inbox: Latest::default(),
@@ -631,7 +747,7 @@ impl MaskSource {
         let worker_shared = shared.clone();
         let worker = std::thread::Builder::new()
             .name("segmentation".to_owned())
-            .spawn(move || match create() {
+            .spawn(move || match create(&worker_shared) {
                 Some(mut inference) => run_worker(&worker_shared, &mut inference),
                 None => worker_shared.failed.store(true, Ordering::Relaxed),
             })
@@ -640,6 +756,7 @@ impl MaskSource {
             shared,
             worker: Some(worker),
             mask: Mask::default(),
+            crossfade_from: None,
             reference: LumaGrid::default(),
             source_frame: 0,
             seen_version: 0,
@@ -657,6 +774,13 @@ impl MaskSource {
 
     pub fn mask(&self) -> &Mask {
         &self.mask
+    }
+
+    /// Outgoing mask and blend weight (`0..=1`) during a cross-mode model switch.
+    pub fn outgoing(&self) -> Option<(&Mask, f32)> {
+        self.crossfade_from
+            .as_ref()
+            .map(|(mask, weight)| (mask, *weight))
     }
 
     pub fn failed(&self) -> bool {
@@ -688,6 +812,7 @@ impl MaskSource {
     pub(crate) fn pause(&mut self) {
         self.resume_at = self.frames;
         self.mask = Mask::default();
+        self.crossfade_from = None;
         self.reference = LumaGrid::default();
     }
 
@@ -706,6 +831,7 @@ impl MaskSource {
         }
         self.seen_version = outbox.version;
         self.mask.clone_from(&outbox.mask);
+        self.crossfade_from.clone_from(&outbox.crossfade_from);
         self.reference.clone_from(&outbox.reference);
         self.source_frame = outbox.source_frame;
         true
@@ -1264,7 +1390,12 @@ mod tests {
             WIDTH as u32,
             HEIGHT as u32
         )));
-        assert_eq!(source.mask().values.len(), MASK_WIDTH * MASK_HEIGHT);
+        assert!(!source.mask().is_empty());
+        assert_eq!(
+            source.mask().values.len(),
+            source.mask().width * source.mask().height
+        );
+        assert!(!source.model().is_empty());
         source.shared.stride.store(3, Ordering::Relaxed);
         source.frames = 1;
         assert!(!source.due());
@@ -1355,5 +1486,83 @@ mod tests {
             !processed.contains(&20) || !processed.contains(&30),
             "stale frames pile up: {processed:?}"
         );
+    }
+
+    #[test]
+    fn model_crossfade_blends_smoothly_over_300ms_instead_of_jumping() {
+        let outgoing = Mask::filled(320, 192, 1.).into_matte();
+        let incoming = Mask::filled(256, 144, 0.);
+        let reference = grid(120.);
+        let started_at = Duration::from_millis(500);
+        let mut crossfade = ModelCrossfade::start(
+            &outgoing,
+            incoming.width,
+            incoming.height,
+            incoming.matte,
+            started_at,
+        )
+        .expect("non-empty mask starts crossfade");
+        let (first, finished_first) = crossfade.step(&incoming, &reference, &reference, started_at);
+        assert!(!finished_first);
+        match first {
+            CrossfadeOutput::Separate(mask, weight) => {
+                assert!(mask.matte);
+                assert_eq!((mask.width, mask.height), (320, 192));
+                assert_eq!(weight, 0.);
+            }
+            CrossfadeOutput::Blended(_) => panic!("expected separate path when matte differs"),
+        }
+
+        let (mid, finished_mid) = crossfade.step(
+            &incoming,
+            &reference,
+            &reference,
+            started_at + Duration::from_millis(150),
+        );
+        assert!(!finished_mid);
+        match mid {
+            CrossfadeOutput::Separate(mask, weight) => {
+                assert!(mask.matte);
+                assert!((weight - 0.5).abs() < 1e-4);
+            }
+            CrossfadeOutput::Blended(_) => panic!("expected separate path when matte differs"),
+        }
+
+        let (end, finished_end) = crossfade.step(
+            &incoming,
+            &reference,
+            &reference,
+            started_at + Duration::from_millis(300),
+        );
+        assert!(finished_end);
+        match end {
+            CrossfadeOutput::Separate(_, weight) => assert_eq!(weight, 1.),
+            CrossfadeOutput::Blended(_) => panic!("expected separate path when matte differs"),
+        }
+
+        // Same-mode switches blend directly in mask space.
+        let outgoing_same = Mask::filled(320, 192, 1.);
+        let mut same = ModelCrossfade::start(
+            &outgoing_same,
+            incoming.width,
+            incoming.height,
+            incoming.matte,
+            started_at,
+        )
+        .expect("non-empty mask starts crossfade");
+        let (same_mid, same_finished) = same.step(
+            &incoming,
+            &reference,
+            &reference,
+            started_at + Duration::from_millis(150),
+        );
+        assert!(!same_finished);
+        match same_mid {
+            CrossfadeOutput::Blended(mask) => {
+                assert_eq!((mask.width, mask.height, mask.matte), (256, 144, false));
+                assert!((mask.values[0] - 0.5).abs() < 1e-4);
+            }
+            CrossfadeOutput::Separate(_, _) => panic!("expected blended path for same matte mode"),
+        }
     }
 }
