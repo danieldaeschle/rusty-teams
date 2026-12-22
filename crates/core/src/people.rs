@@ -201,7 +201,7 @@ impl<R: Remote> SyncEngine<R> {
     async fn load_team_tags(&self, team_id: &str) -> Result<Vec<Tag>> {
         match self.remote.team_tags(team_id).await {
             Err(error) if missing_graph_scope(&error) => {
-                let Some(thread) = self.store.team_thread_id(team_id)? else {
+                let Some(thread) = self.store.verified_team_thread_id(team_id)? else {
                     return Err(error);
                 };
                 let cards = self.remote.team_tag_cards(&thread).await?;
@@ -227,7 +227,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// Channel mentions are scoped to that channel's roster and team tags. Only chats
-    /// supplement their local members with organization directory matches.
+    /// admit people from the directory without first confirming membership.
     pub async fn mention_candidates(
         &self,
         conversation_id: &str,
@@ -307,7 +307,7 @@ impl<R: Remote> SyncEngine<R> {
                         .is_some_and(|kind| kind.eq_ignore_ascii_case("standard"))
                 });
                 let parent = if standard {
-                    self.store.team_thread_id(team)?
+                    self.store.verified_team_thread_id(team)?
                 } else {
                     None
                 };
@@ -351,12 +351,22 @@ impl<R: Remote> SyncEngine<R> {
             self.channel_roster_candidates(team, channel)
         );
         let tags = tags.unwrap_or_default();
-        let recent: Vec<_> = self
-            .local_people(channel)?
-            .into_iter()
-            .filter(|person| !is_bot_id(&person.user_id))
-            .map(MentionCandidate::Person)
-            .collect();
+        let mut bots = Vec::new();
+        let mut bot_ids = HashSet::new();
+        let mut recent = Vec::new();
+        for person in self.local_people(channel)? {
+            if !is_bot_id(&person.user_id) {
+                recent.push(MentionCandidate::Person(person));
+            } else if bot_ids.insert(person.user_id.clone()) {
+                bots.push(MentionCandidate::Bot {
+                    bot_id: bot_guid(&person.user_id).to_owned(),
+                    app_id: String::new(),
+                    name: person.display_name,
+                    description: None,
+                    icon_url: None,
+                });
+            }
+        }
         // Recent authors give us ordering, not membership. Only use them as a fallback offline.
         let order: HashMap<_, _> = recent
             .iter()
@@ -381,6 +391,7 @@ impl<R: Remote> SyncEngine<R> {
         let mut seen = HashSet::from([me]);
         let mut matches: Vec<_> = people
             .iter()
+            .chain(&bots)
             .chain(&scope)
             .filter_map(|candidate| {
                 let tier = match_tier(candidate, query)?;
@@ -405,6 +416,20 @@ impl<R: Remote> SyncEngine<R> {
                 Some(((priority, tier, position), candidate))
             })
             .collect();
+        // Graph can match a mail nickname or UPN absent from the roster.
+        // Use directory hits only as a filter on confirmed channel members.
+        if matches.is_empty()
+            && limit > 0
+            && query.chars().count() >= DIRECTORY_MIN_QUERY_CHARS
+            && let Ok(confirmed) = &roster
+            && !confirmed.is_empty()
+            && let Ok(users) = self.search_people(query).await
+        {
+            let ids: HashSet<_> = users.iter().map(|user| user.id.as_str()).collect();
+            return Ok(confirmed.iter().filter(|candidate| {
+                matches!(candidate, MentionCandidate::Person(p) if ids.contains(p.user_id.as_str()) && seen.insert(&p.user_id))
+            }).take(limit).cloned().collect());
+        }
         matches.sort_by_key(|(score, _)| *score);
         Ok(matches
             .into_iter()

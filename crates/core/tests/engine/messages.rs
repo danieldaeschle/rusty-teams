@@ -1107,6 +1107,46 @@ async fn directory_accounts_without_an_email_address_are_not_offered() {
             .any(|candidate| candidate.display_name() == "Adam Directory (Admin)")
     );
 }
+fn confirm_team_thread(engine: &SyncEngine<Handle>) {
+    engine
+        .store()
+        .replace_team_layout(&[store::TeamLayoutRecord {
+            team_id: "team-1".into(),
+            hidden: false,
+            rights: Default::default(),
+            channels: vec![store::ChannelLayoutRecord {
+                channel_id: CHANNEL.into(),
+                general: true,
+                hidden: false,
+                tabs: vec![],
+                notifications: Default::default(),
+                substrate_group_id: None,
+            }],
+        }])
+        .unwrap();
+}
+
+#[tokio::test]
+async fn channel_mentions_never_infer_the_parent_from_a_channel_name() {
+    let mut fake = Fake::default();
+    fake.missing_mention_scopes = true;
+    let fake = Arc::new(fake);
+    let engine = channel_engine(&fake).await;
+    let mut channel = engine.store().channel(CHANNEL).unwrap().unwrap();
+    channel.id = "standard".into();
+    channel.name = "Studio".into();
+    channel.membership_type = Some("standard".into());
+    engine.store().upsert_channels(&[channel]).unwrap();
+    engine.mention_candidates("standard", "", 8).await.unwrap();
+    let calls = fake.calls();
+    assert!(calls.iter().any(|call| call == "full roster standard"));
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call == &format!("full roster {CHANNEL}") || call.starts_with("cards "))
+    );
+}
+
 #[tokio::test]
 async fn channel_mentions_use_team_cards_and_the_exact_thread_when_graph_needs_login() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -1115,6 +1155,7 @@ async fn channel_mentions_use_team_cards_and_the_exact_thread_when_graph_needs_l
     fake.missing_mention_scopes = true;
     let fake = Arc::new(fake);
     let engine = channel_engine(&fake).await;
+    confirm_team_thread(&engine);
     let mut private = engine.store().channel(CHANNEL).unwrap().unwrap();
     private.id = "private".into();
     private.name = "Studio".into();
@@ -1169,6 +1210,7 @@ async fn channel_mentions_use_the_parent_roster_only_for_standard_channels() {
     fake.missing_mention_scopes = true;
     let fake = Arc::new(fake);
     let engine = channel_engine(&fake).await;
+    confirm_team_thread(&engine);
     for kind in ["standard", "shared", "private", "unknown"] {
         let mut channel = engine.store().channel(CHANNEL).unwrap().unwrap();
         channel.id = kind.into();
@@ -1227,7 +1269,49 @@ async fn channel_mentions_restore_known_names_only_for_confirmed_member_ids() {
 }
 
 #[tokio::test]
-async fn channel_mentions_find_tags_and_quiet_members_without_searching_the_directory() {
+async fn channel_mentions_match_aliases_only_for_confirmed_members() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(
+            json!({"userId":"quiet","displayName":"Ada Artist","email":"ada@example.test"}),
+        )
+        .unwrap(),
+    ]);
+    *fake.directory_users.lock().unwrap() = vec![
+        serde_json::from_value(json!({"id":"outside","displayName":"Other","userPrincipalName":"paint@example.test"})).unwrap(),
+        serde_json::from_value(json!({"id":"quiet","displayName":"Directory Name","userPrincipalName":"painter@example.test"})).unwrap(),
+    ];
+    let results = engine
+        .mention_candidates(CHANNEL, "paint", 8)
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results[0].to_mention(),
+        MentionInput::user("quiet", "Ada Artist")
+    );
+}
+
+#[tokio::test]
+async fn channel_mentions_offer_recent_bots_only_once_as_bots() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let mut row = engine.open_conversation(CHANNEL).unwrap().remove(0);
+    row.sender_id = Some("28:bot-2".into());
+    row.sender_name = Some("Helper".into());
+    let mut other = row.clone();
+    other.message_id = "other-bot-message".into();
+    engine.store().upsert_messages(&[row, other]).unwrap();
+    let found = engine.mention_candidates(CHANNEL, "help", 8).await.unwrap();
+    assert!(
+        matches!(found.as_slice(), [MentionCandidate::Bot { bot_id, app_id, .. }] if bot_id == "bot-2" && app_id.is_empty())
+    );
+}
+
+#[tokio::test]
+async fn channel_mentions_find_tags_and_quiet_members_before_searching_aliases() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
     engine.fetch_newer(CHANNEL).await.unwrap();
@@ -1265,7 +1349,13 @@ async fn channel_mentions_find_tags_and_quiet_members_without_searching_the_dire
             .is_empty()
     );
     let calls = fake.calls();
-    assert!(!calls.iter().any(|call| call.starts_with("search ")));
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("search "))
+            .collect::<Vec<_>>(),
+        ["search ada"]
+    );
 }
 
 #[tokio::test]
