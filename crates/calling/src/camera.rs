@@ -259,6 +259,55 @@ impl CameraCaptureStats {
     }
 }
 
+/// How often an open camera list looks for a camera plugged in or out.
+pub const CAMERA_WATCH_PERIOD: Duration = Duration::from_secs(2);
+
+/// After a camera is plugged in or out, the list is read again after each of
+/// these waits. A USB camera shows up before udev has finished setting it up,
+/// so a slow setup gets a second read.
+pub const CAMERA_SETTLE: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+
+/// Notices a camera plugged in or out, like the web client's `devicechange`.
+/// Linux watches the `/dev/video*` nodes. Other platforms have no cheap signal
+/// here yet, so [`CameraHotplug::new`] gives `None` there.
+#[derive(Debug)]
+pub struct CameraHotplug {
+    seen: Vec<String>,
+}
+
+impl CameraHotplug {
+    pub fn new() -> Option<Self> {
+        camera_nodes().map(|seen| Self { seen })
+    }
+
+    /// True when the cameras changed since the last look.
+    pub fn poll(&mut self) -> bool {
+        camera_nodes().is_some_and(|nodes| self.observe(nodes))
+    }
+
+    fn observe(&mut self, nodes: Vec<String>) -> bool {
+        let changed = nodes != self.seen;
+        self.seen = nodes;
+        changed
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn camera_nodes() -> Option<Vec<String>> {
+    let mut nodes: Vec<String> = std::fs::read_dir("/dev")
+        .ok()?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.starts_with("video"))
+        .collect();
+    nodes.sort();
+    Some(nodes)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn camera_nodes() -> Option<Vec<String>> {
+    None
+}
+
 /// Camera list together with whether each backend enumerated without error,
 /// so callers can tell confirmed absence apart from discovery failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2199,6 +2248,18 @@ pub fn camera_entries(cameras: &[CameraDevice]) -> Vec<DeviceEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_camera_plugged_in_or_out_is_noticed_once() {
+        let nodes = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        let mut hotplug = CameraHotplug {
+            seen: nodes(&["video0", "video1"]),
+        };
+        assert!(!hotplug.observe(nodes(&["video0", "video1"])));
+        assert!(hotplug.observe(nodes(&["video0", "video1", "video2", "video3"])));
+        assert!(!hotplug.observe(nodes(&["video0", "video1", "video2", "video3"])));
+        assert!(hotplug.observe(nodes(&["video0", "video1"])));
+    }
 
     #[test]
     fn the_default_camera_comes_first_and_unnamed_ones_are_hidden() {

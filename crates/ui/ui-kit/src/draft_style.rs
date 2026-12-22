@@ -215,7 +215,8 @@ pub fn draft_style(draft: &Draft, mono: SharedString) -> DraftStyle {
                 RangeDecoration::new(block_range(draft, index..quote_end))
                     .with_style(RangeDecorationStyle::Bar)
                     .with_color(theme::border_strong())
-                    .with_radius(px(QUOTE_BAR_WIDTH)),
+                    .with_radius(px(QUOTE_BAR_WIDTH))
+                    .with_gap(px(QUOTE_INDENT)),
             );
         }
         let run_end = index

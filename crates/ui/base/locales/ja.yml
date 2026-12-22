@@ -70,6 +70,10 @@ settings:
     music_mode_detail: "エコー キャンセルは維持し、それ以外はオフにします"
     report: "通話ごとにテスト レポートを保存する"
     report_detail: "仮名化され、このコンピューターにのみ保存されます"
+    no_second_ringer: "なし"
+    second_ringer: "セカンダリ着信音デバイス"
+    second_ringer_detail: "着信時にこのデバイスでも着信音を鳴らします"
+    second_ringer_missing: "%{device}（未接続）"
     soft_focus_high: "高"
     soft_focus_low: "低"
     soft_focus_medium: "中"
@@ -541,6 +545,7 @@ install:
   open_release: リリースを開く
   up_to_date: Rusty Teams は最新です
   update_failed: "更新を確認できませんでした: %{detail}"
+  download_failed: "更新をダウンロードできませんでした: %{detail}"
 calls:
   notice:
     not_connected: まだ Teams に接続していません
@@ -737,6 +742,18 @@ calls:
     repeat: 繰り返し
     details: 詳細
     details_placeholder: 詳細を追加
+    location: "場所"
+    location_placeholder: "会議室または場所を追加"
+    rooms: "会議室"
+    rooms_suggested: "候補"
+    rooms_browse: "すべての会議室を参照"
+    rooms_loading: "会議室を読み込んでいます…"
+    rooms_failed: "会議室を読み込めませんでした。場所は入力できます。"
+    rooms_none: "会議室が見つかりません。場所は入力できます。"
+    room_available: "空き"
+    room_unavailable: "空きなし"
+    rooms_series_hint: "空き状況は最初の会議のものです。終了日のない定期的な会議は、会議室に辞退されることがあります。"
+    rooms_not_booked: "会議を作成しましたが、Outlook の予定表には保存されていないため、会議室は予約されていない可能性があります。%{url}"
     teams_link_added: Teams 会議のリンクが追加されます
     show_as: 予定の公開方法
     show_as_free: 空き時間
@@ -1384,6 +1401,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "チャット リストをチャットのみでフィルター"
     filter_chat_list_by_meeting_chats_only: "チャット リストを会議チャットのみでフィルター"
     filter_chat_list_by_muted_chats_only: "チャット リストをミュートしたチャットのみでフィルター"
+    mark_all_as_read: すべて既読にする
+    collapse_all_sections: すべてのセクションを折りたたむ
     filter_chat_list_by_unread_chats_only: "チャット リストを未読のチャットのみでフィルター"
     find_in_chat: "チャット内を検索"
     full_screen: "全画面表示"

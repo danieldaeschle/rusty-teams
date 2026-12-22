@@ -33,7 +33,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// The direction of a line. One without letters goes on like the line above it, or else
     /// the one below. The name in a mention says nothing about the text around it.
-    fn reads_from_right_at(&self, offset: usize) -> bool {
+    pub(super) fn reads_from_right_at(&self, offset: usize) -> bool {
         if self.masked {
             return false;
         }
@@ -41,19 +41,25 @@ impl<M: InputModeKind> InputBaseState<M> {
         (0..=row)
             .rev()
             .chain(row + 1..self.text.lines_len())
-            .find_map(|row| {
-                let mut offset = self.text.line_start_offset(row);
-                let typed = self.text.slice_line(row).chars().filter(|character| {
-                    let start = offset;
-                    offset += character.len_utf8();
-                    let is_inside = |token: &InlineTokenSpan| {
-                        !token.token().is_displayed_as_text() && token.range().contains(&start)
-                    };
-                    !self.token_spans().iter().any(is_inside)
-                });
-                gpui::reads_from_right(typed)
-            })
+            .find_map(|row| self.row_reads_from_right(row))
             .unwrap_or(false)
+    }
+
+    /// The direction of a line by its own letters, `None` without any.
+    pub(super) fn row_reads_from_right(&self, row: usize) -> Option<bool> {
+        if self.masked {
+            return None;
+        }
+        let mut offset = self.text.line_start_offset(row);
+        let typed = self.text.slice_line(row).chars().filter(|character| {
+            let start = offset;
+            offset += character.len_utf8();
+            let is_inside = |token: &InlineTokenSpan| {
+                !token.token().is_displayed_as_text() && token.range().contains(&start)
+            };
+            !self.token_spans().iter().any(is_inside)
+        });
+        gpui::reads_from_right(typed)
     }
 
     /// Whether a step to `side` leads on through the lines of the text.

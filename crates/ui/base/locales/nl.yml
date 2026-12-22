@@ -390,6 +390,7 @@ install:
   open_release: Versie openen
   up_to_date: Rusty Teams is bijgewerkt
   update_failed: "Controleren op updates is mislukt: %{detail}"
+  download_failed: "Downloaden van de update is mislukt: %{detail}"
 calls:
   notice:
     not_connected: Nog niet verbonden met Teams
@@ -558,6 +559,18 @@ calls:
     repeat: Herhalen
     details: Details
     details_placeholder: Details toevoegen
+    location: "Locatie"
+    location_placeholder: "Een ruimte of locatie toevoegen"
+    rooms: "Ruimten"
+    rooms_suggested: "Suggesties"
+    rooms_browse: "Door alle ruimten bladeren"
+    rooms_loading: "Ruimten laden…"
+    rooms_failed: "Ruimten konden niet worden geladen. Je kunt nog steeds een locatie typen."
+    rooms_none: "Geen ruimten gevonden. Je kunt nog steeds een locatie typen."
+    room_available: "Beschikbaar"
+    room_unavailable: "Niet beschikbaar"
+    rooms_series_hint: "De beschikbaarheid geldt voor de eerste vergadering. Een ruimte kan een reeks zonder einddatum weigeren."
+    rooms_not_booked: "Vergadering gemaakt, maar in geen enkele Outlook-agenda opgeslagen. De ruimten zijn daarom mogelijk niet gereserveerd. %{url}"
     teams_link_added: De koppeling naar de Teams-vergadering is toegevoegd
 calendar:
   peek:
