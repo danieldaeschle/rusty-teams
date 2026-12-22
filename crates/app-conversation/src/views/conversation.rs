@@ -3175,6 +3175,7 @@ mod tests {
             .unwrap()
             .1
         });
+        cx.run_until_parked();
         // Enable paging only during the assertions, not during open or deferred rendering.
         view.update(cx, |view, cx| {
             app.update(cx, |state, _| {
