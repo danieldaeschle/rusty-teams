@@ -9,7 +9,7 @@ pub(crate) mod transport;
 
 use session::Session;
 
-pub use folders::{Folder, FolderKind, Folders};
+pub use folders::{Folder, FolderKind, Folders, parse_folders};
 pub use pinbar::PinnedMessage;
 pub use posts::{PINNED_POSTS_PAGE_SIZE, PinnedPostsPage, parse_pinned_posts};
 pub use state::{PinnedChannels, PinnedChats};
