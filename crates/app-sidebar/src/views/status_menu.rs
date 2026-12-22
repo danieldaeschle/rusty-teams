@@ -154,7 +154,7 @@ fn version_tooltip() -> String {
     format!(
         "{} {}\n{}",
         app_base::app_name(),
-        crate::format::short_version(build_id, env!("CARGO_PKG_VERSION")),
+        crate::format::short_version(build_id, app_base::version::running_release()),
         tr_with("status_menu.build", &[("build_id", build_id)]),
     )
 }

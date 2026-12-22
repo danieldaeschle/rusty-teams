@@ -534,9 +534,10 @@ pub fn file_size_label(bytes: u64) -> String {
     }
 }
 
-pub fn short_version(build_id: &str, package_version: &str) -> String {
+/// `release` is the tag the build counts as, `v0.11.0` or `v0.12.0-nightly.202612210911`.
+pub fn short_version(build_id: &str, release: &str) -> String {
     let commit = build_id.split('-').next().unwrap_or(build_id);
-    format!("v{package_version} ({commit})")
+    format!("{release} ({commit})")
 }
 
 pub fn list_time_label(time: DateTime<Utc>, today: NaiveDate, offset: impl Into<Zone>) -> String {
@@ -1018,10 +1019,17 @@ mod tests {
     #[test]
     fn short_version_keeps_the_commit_only() {
         assert_eq!(
-            short_version("687e2dc-20261007T124355Z", "0.1.0"),
+            short_version("687e2dc-20261007T124355Z", "v0.1.0"),
             "v0.1.0 (687e2dc)"
         );
-        assert_eq!(short_version("dev", "0.1.0"), "v0.1.0 (dev)");
+        assert_eq!(short_version("dev", "v0.1.0"), "v0.1.0 (dev)");
+        assert_eq!(
+            short_version(
+                "ed62562-20261221T071411Z",
+                "v0.12.0-nightly.202612210911"
+            ),
+            "v0.12.0-nightly.202612210911 (ed62562)"
+        );
     }
 
     #[test]
