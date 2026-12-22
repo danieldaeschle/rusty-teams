@@ -1946,6 +1946,13 @@ composer:
   voice_sending: "전송 중…"
   voice_sending_tooltip: "음성 메시지 전송 중…"
   voice_sent: "음성 메시지를 보냈습니다"
+  voice_read_failed: "음성 녹음을 읽을 수 없습니다: %{detail}"
+  voice_empty: "음성 녹음이 비어 있습니다"
+  voice_upload_failed: "음성 업로드 실패(녹음 유지 위치: %{path}): %{detail}"
+  voice_send_failed: "음성 전송 실패(녹음 유지 위치: %{path}): %{detail}"
+  voice_temp_failed: "녹음용 비공개 임시 폴더를 준비할 수 없습니다: %{detail}"
+  voice_stopped_early: "음성 녹음기가 일찍 종료되었습니다(%{detail})"
+  voice_start_failed: "음성 녹음기(ffmpeg)를 시작할 수 없습니다: %{detail}"
 fun_picker:
   popular: "인기 항목"
   recent: "최근 사용"

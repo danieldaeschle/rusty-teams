@@ -1946,6 +1946,13 @@ composer:
   voice_sending: "正在傳送…"
   voice_sending_tooltip: "正在傳送語音訊息…"
   voice_sent: "已傳送語音訊息"
+  voice_read_failed: "無法讀取語音錄音：%{detail}"
+  voice_empty: "語音錄音為空"
+  voice_upload_failed: "語音上傳失敗（錄音保留在 %{path}）：%{detail}"
+  voice_send_failed: "語音傳送失敗（錄音保留在 %{path}）：%{detail}"
+  voice_temp_failed: "無法為錄音準備私有暫存目錄：%{detail}"
+  voice_stopped_early: "語音錄製器提前停止（%{detail}）"
+  voice_start_failed: "無法啟動語音錄製器（ffmpeg）：%{detail}"
 fun_picker:
   popular: 熱門
   recent: 最近使用

@@ -1946,6 +1946,13 @@ composer:
   voice_sending: "Odosiela sa…"
   voice_sending_tooltip: "Odosiela sa hlasová správa…"
   voice_sent: "Hlasová správa odoslaná"
+  voice_read_failed: "Nepodarilo sa prečítať hlasovú nahrávku: %{detail}"
+  voice_empty: "Hlasová nahrávka je prázdna"
+  voice_upload_failed: "Nahranie hlasovej správy zlyhalo (nahrávka uložená v %{path}): %{detail}"
+  voice_send_failed: "Odoslanie hlasovej správy zlyhalo (nahrávka uložená v %{path}): %{detail}"
+  voice_temp_failed: "Nepodarilo sa pripraviť súkromný dočasný priečinok pre nahrávku: %{detail}"
+  voice_stopped_early: "Hlasový záznamník sa predčasne zastavil (%{detail})"
+  voice_start_failed: "Nepodarilo sa spustiť hlasový záznamník (ffmpeg): %{detail}"
 fun_picker:
   popular: Obľúbené
   recent: Nedávno použité

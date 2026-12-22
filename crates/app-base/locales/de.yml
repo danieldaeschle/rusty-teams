@@ -1946,6 +1946,13 @@ composer:
   voice_sending: "Wird gesendet…"
   voice_sending_tooltip: "Sprachnachricht wird gesendet…"
   voice_sent: "Sprachnachricht gesendet"
+  voice_read_failed: "Sprachaufnahme konnte nicht gelesen werden: %{detail}"
+  voice_empty: "Sprachaufnahme ist leer"
+  voice_upload_failed: "Hochladen der Sprachnachricht fehlgeschlagen (Aufnahme gespeichert unter %{path}): %{detail}"
+  voice_send_failed: "Senden der Sprachnachricht fehlgeschlagen (Aufnahme gespeichert unter %{path}): %{detail}"
+  voice_temp_failed: "Privates temporäres Verzeichnis für die Aufnahme konnte nicht erstellt werden: %{detail}"
+  voice_stopped_early: "Sprachrekorder wurde vorzeitig beendet (%{detail})"
+  voice_start_failed: "Sprachrekorder (ffmpeg) konnte nicht gestartet werden: %{detail}"
 fun_picker:
   popular: Beliebt
   recent: Zuletzt verwendet

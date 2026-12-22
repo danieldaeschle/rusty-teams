@@ -1946,6 +1946,13 @@ composer:
   voice_sending: "Envoi…"
   voice_sending_tooltip: "Envoi du message vocal…"
   voice_sent: "Message vocal envoyé"
+  voice_read_failed: "Impossible de lire l’enregistrement vocal : %{detail}"
+  voice_empty: "L’enregistrement vocal est vide"
+  voice_upload_failed: "Échec de l’envoi du fichier audio (enregistrement conservé à %{path}) : %{detail}"
+  voice_send_failed: "Échec de l’envoi du message vocal (enregistrement conservé à %{path}) : %{detail}"
+  voice_temp_failed: "Impossible de préparer le dossier temporaire privé pour l’enregistrement : %{detail}"
+  voice_stopped_early: "L’enregistreur vocal s’est arrêté prématurément (%{detail})"
+  voice_start_failed: "Impossible de démarrer l’enregistreur vocal (ffmpeg) : %{detail}"
 fun_picker:
   popular: Populaires
   recent: Récemment utilisés

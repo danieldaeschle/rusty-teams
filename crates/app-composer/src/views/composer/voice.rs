@@ -190,13 +190,23 @@ impl Composer {
                     .then(|| state.personal_session.clone())
                     .flatten()
             };
-            let display_name = app
-                .read(cx)
-                .store
-                .meta("me_display_name")
-                .ok()
-                .flatten()
-                .unwrap_or_default();
+            let store = app.read(cx).store.clone();
+            let (display_name, sender_id) = {
+                let state = app.read(cx);
+                (
+                    state
+                        .store
+                        .meta("me_display_name")
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default(),
+                    state.store.meta("me_user_id").ok().flatten(),
+                )
+            };
+            let err_read = crate::i18n::tr("composer.voice_read_failed");
+            let err_empty = crate::i18n::tr("composer.voice_empty");
+            let err_upload = crate::i18n::tr("composer.voice_upload_failed");
+            let err_send = crate::i18n::tr("composer.voice_send_failed");
             cx.notify();
             let Some(session) = session else {
                 if let Some(mut child) = child {
@@ -219,10 +229,13 @@ impl Composer {
                     }
                     let bytes = tokio::fs::read(&path)
                         .await
-                        .map_err(|error| format!("Could not read voice recording: {error}"))?;
+                        .map_err(|error| err_read.replace("%{detail}", &error.to_string()))?;
                     if bytes.is_empty() {
                         let _ = tokio::fs::remove_file(&path).await;
-                        return Err("Voice recording is empty".to_owned());
+                        if let Some(parent) = path.parent() {
+                            let _ = tokio::fs::remove_dir(parent).await;
+                        }
+                        return Err(err_empty);
                     }
                     let uploaded = chatsvc::personal::upload_audio(
                         &session,
@@ -232,10 +245,9 @@ impl Composer {
                     )
                     .await
                     .map_err(|error| {
-                        format!(
-                            "Voice upload failed (recording kept at {}): {error}",
-                            path.display()
-                        )
+                        err_upload
+                            .replace("%{path}", &path.display().to_string())
+                            .replace("%{detail}", &error.to_string())
                     })?;
                     let card_id = voice_card_id();
                     let html = chatsvc::personal::voice_note_html(&card_id);
@@ -245,7 +257,7 @@ impl Composer {
                         duration_seconds,
                     );
                     let messages = chatsvc::personal::messages(&session);
-                    chatsvc::personal::post_html_message_with_properties(
+                    let message_id = chatsvc::personal::post_html_message_with_properties(
                         &messages,
                         &conversation_id,
                         &html,
@@ -254,16 +266,40 @@ impl Composer {
                     )
                     .await
                     .map_err(|error| {
-                        format!(
-                            "Voice send failed (recording kept at {}): {error}",
-                            path.display()
-                        )
+                        err_send
+                            .replace("%{path}", &path.display().to_string())
+                            .replace("%{detail}", &error.to_string())
                     })?;
+                    let attachments_json = properties
+                        .get("cards")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("[]")
+                        .to_owned();
+                    let record = store::MessageRecord {
+                        conversation_id: conversation_id.clone(),
+                        message_id,
+                        reply_to_id: None,
+                        sender_id,
+                        sender_name: (!display_name.is_empty()).then_some(display_name),
+                        created_at: chrono::Utc::now(),
+                        edited_at: None,
+                        deleted: false,
+                        body_html: html,
+                        attachments_json,
+                        reactions_json: "[]".to_owned(),
+                        mentions_json: "[]".to_owned(),
+                        sender_application_id: None,
+                        links_json: "[]".to_owned(),
+                        subject: None,
+                        call_event_json: None,
+                        importance: store::MessageImportance::Normal,
+                    };
+                    let _ = store.upsert_messages(&[record]);
                     let _ = tokio::fs::remove_file(&path).await;
                     if let Some(parent) = path.parent() {
                         let _ = tokio::fs::remove_dir(parent).await;
                     }
-                    Ok::<(), String>(())
+                    Ok::<String, String>(conversation_id)
                 })
                 .await;
                 let _ = this.update(cx, |composer, cx| {
@@ -271,8 +307,14 @@ impl Composer {
                     cx.notify();
                 });
                 match result {
-                    Ok(Ok(())) => {
+                    Ok(Ok(conversation_id)) => {
                         let _ = app.update(cx, |state, cx| {
+                            state.apply(
+                                crate::backend::BackendEvent::Core(
+                                    teams_core::CoreEvent::MessagesChanged { conversation_id },
+                                ),
+                                cx,
+                            );
                             state.raise_notice(
                                 crate::i18n::tr("composer.voice_sent"),
                                 None,
@@ -303,7 +345,10 @@ impl Composer {
             Err(error) => {
                 self.app.update(cx, |state, cx| {
                     state.raise_notice(
-                        format!("Could not prepare private temp directory for recording: {error}"),
+                        crate::i18n::tr_with(
+                            "composer.voice_temp_failed",
+                            &[("detail", &error.to_string())],
+                        ),
                         None,
                         cx,
                     );
@@ -349,7 +394,10 @@ impl Composer {
                                     composer.voice_recording = None;
                                     composer.app.update(cx, |state, cx| {
                                         state.raise_notice(
-                                            format!("Voice recorder stopped early ({exit})"),
+                                            crate::i18n::tr_with(
+                                                "composer.voice_stopped_early",
+                                                &[("detail", &exit.to_string())],
+                                            ),
                                             None,
                                             cx,
                                         );
@@ -375,7 +423,10 @@ impl Composer {
                 }
                 self.app.update(cx, |state, cx| {
                     state.raise_notice(
-                        format!("Could not start voice recorder (ffmpeg): {error}"),
+                        crate::i18n::tr_with(
+                            "composer.voice_start_failed",
+                            &[("detail", &error.to_string())],
+                        ),
                         None,
                         cx,
                     );
