@@ -223,6 +223,11 @@ impl BlurSettings {
         }
     }
 
+    /// Whether anything needs to know where the person is.
+    pub fn wants_mask(&self) -> bool {
+        self.standout() || self.background() != BackgroundMode::Off || self.effects().needs_mask()
+    }
+
     pub fn standout(&self) -> bool {
         self.standout.load(Ordering::Relaxed)
     }
