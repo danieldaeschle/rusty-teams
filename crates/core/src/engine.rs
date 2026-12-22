@@ -143,6 +143,9 @@ pub struct SyncEngine<R: Remote = Graph> {
     preview_changed: AtomicBool,
     pub(crate) receipts: ReceiptCache,
     pub(crate) channel_folders: Mutex<HashMap<String, DriveFolder>>,
+    pub(crate) home_engine: Option<Arc<Self>>,
+    /// Reattaching an upload from the cloud picker must not race a queued delete.
+    pub(crate) discard_lock: tokio::sync::Mutex<()>,
     pub(crate) chat_apps: Mutex<HashMap<String, Vec<ChatApp>>>,
     pub(crate) user_apps: OnceCell<Vec<ChatApp>>,
     pub(crate) link_previews: Mutex<HashMap<String, Option<LinkPreview>>>,
@@ -197,6 +200,8 @@ impl<R: Remote> SyncEngine<R> {
             preview_changed: AtomicBool::new(false),
             receipts: ReceiptCache::default(),
             channel_folders: Mutex::new(HashMap::new()),
+            home_engine: None,
+            discard_lock: tokio::sync::Mutex::new(()),
             chat_apps: Mutex::new(HashMap::new()),
             user_apps: OnceCell::new(),
             link_previews: Mutex::new(HashMap::new()),
@@ -212,6 +217,12 @@ impl<R: Remote> SyncEngine<R> {
             older_links_dropped: Mutex::default(),
             line_fill_running: AtomicBool::new(false),
         }
+    }
+
+    /// Guest chats upload to the home OneDrive. Its engine owns cleanup even after the guest closes.
+    pub fn with_home_engine(mut self, home: Arc<Self>) -> Self {
+        self.home_engine = Some(home);
+        self
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<CoreEvent> {

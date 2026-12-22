@@ -292,7 +292,7 @@ pub trait Remote {
         Err(Error::Unsupported("cloud files"))
     }
 
-    async fn delete_file(&self, _file: &UploadedFile) -> Result<()> {
+    async fn delete_file(&self, _file: &store::DiscardedUpload) -> Result<()> {
         Err(Error::Unsupported("deleting a file"))
     }
 
@@ -1247,8 +1247,10 @@ impl Remote for Graph {
         Ok(Graph::cloud_file_reference(self, file).await?)
     }
 
-    async fn delete_file(&self, file: &UploadedFile) -> Result<()> {
-        Ok(Graph::delete_uploaded(self, file).await?)
+    async fn delete_file(&self, file: &store::DiscardedUpload) -> Result<()> {
+        Ok(self
+            .delete_uploaded(&file.drive_id, &file.item_id, &file.etag)
+            .await?)
     }
 
     async fn resolve_share(&self, open_url: &str) -> Result<SharedFile> {

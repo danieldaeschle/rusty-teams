@@ -6,6 +6,7 @@ mod avatars;
 mod calendar_accounts;
 mod calendar_cache;
 mod chats;
+mod discarded_uploads;
 mod drafts;
 mod error;
 mod external_people;
@@ -38,6 +39,7 @@ pub use calendar_accounts::{
     save_calendar_accounts, set_outlook_calendar_access,
 };
 pub use calendar_cache::CachedCalendarEvent;
+pub use discarded_uploads::DiscardedUpload;
 pub use error::{Error, Result};
 pub use image_files::ImageFileCache;
 pub use keyring_lock::{keyring_lock, try_keyring_lock};
