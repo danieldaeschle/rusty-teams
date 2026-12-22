@@ -33,7 +33,10 @@ impl Composer {
         ) {
             return;
         }
-        let selection = self.selection(cx);
+        let selection = self.mention_format_range(self.selection(cx), cx);
+        if matches!(kind, MarkKind::Code) && self.mention_touches(&selection, cx) {
+            return;
+        }
         if selection.is_empty() {
             let cursor = selection.start;
             let mut pending = self
@@ -69,7 +72,7 @@ impl Composer {
         ) {
             return;
         }
-        let selection = self.selection(cx);
+        let selection = self.mention_format_range(self.selection(cx), cx);
         if selection.is_empty() {
             let cursor = selection.start;
             let mut pending = self
@@ -352,6 +355,9 @@ impl Composer {
     }
     pub(super) fn open_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let range = self.selection(cx);
+        if self.mention_touches(&range, cx) {
+            return;
+        }
         let prefill = self
             .draft
             .link_in(range.clone())

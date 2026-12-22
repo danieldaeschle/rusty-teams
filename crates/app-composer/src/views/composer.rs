@@ -10,7 +10,7 @@ use gpui_kit::component::{
     button::ButtonVariants as _,
     input::{
         InlineToken, InputContent, InputEvent, InputState, RangeDecorationCollection,
-        TextDecorationCollection, TextareaMode, TextareaState,
+        TextDecoration, TextDecorationCollection, TextareaMode, TextareaState,
     },
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -721,7 +721,24 @@ impl Composer {
     /// Ctrl+Z / Ctrl+Y move through the composer's own history; the input's is never used.
 
     fn refresh_style(&mut self, cx: &mut Context<Self>) {
-        let style = draft_style(&self.draft, cx.theme().mono_font_family.clone());
+        let mut style = draft_style(&self.draft, cx.theme().mono_font_family.clone());
+        style.text.extend(
+            self.input
+                .read(cx)
+                .tokens()
+                .iter()
+                .filter(|span| span.token().is_displayed_as_text())
+                .map(|span| {
+                    TextDecoration::new(
+                        span.range(),
+                        HighlightStyle {
+                            color: Some(theme::mention_text()),
+                            font_weight: Some(FontWeight::SEMIBOLD),
+                            ..Default::default()
+                        },
+                    )
+                }),
+        );
         let (text, ranges) = &self.decorations;
         text.set(style.text, cx);
         ranges.set(style.ranges, cx);
@@ -1279,25 +1296,6 @@ impl Composer {
     fn compose(&self, cx: &App) -> Outgoing {
         let state = self.input.read(cx);
         let mut draft = self.current_draft(cx);
-        let mentions: Vec<MentionInput> = state
-            .tokens()
-            .iter()
-            .filter_map(|span| {
-                let input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
-                // Shortening a name can make it match an earlier literal @name.
-                let offset = span.range().start;
-                if self.editing.is_some()
-                    || draft
-                        .text()
-                        .get(..offset)
-                        .is_some_and(|prefix| prefix.contains(&format!("@{}", input.text)))
-                {
-                    input.at_offset(&draft, offset)
-                } else {
-                    Some(input)
-                }
-            })
-            .collect();
         let image_spans: Vec<(Range<usize>, u64)> = state
             .tokens()
             .iter()
@@ -1308,14 +1306,24 @@ impl Composer {
             .filter(|(_, id)| self.tray.image(*id).is_some())
             .map(|(_, id)| *id)
             .collect();
-        for (range, _) in image_spans
+        let removed_images: Vec<Edit> = image_spans
             .iter()
-            .rev()
             .filter(|(_, id)| self.tray.image(*id).is_none())
-        {
+            .map(|(range, _)| (range.clone(), String::new()))
+            .collect();
+        for (range, _) in removed_images.iter().rev() {
             draft.replace(range.clone(), "");
         }
         draft.take_edits();
+        let mentions: Vec<MentionInput> = state
+            .tokens()
+            .iter()
+            .filter_map(|span| {
+                let mut input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
+                input.text = span.token().text().strip_prefix('@')?.to_owned();
+                input.at_offset(&draft, map_offset(&removed_images, span.range().start))
+            })
+            .collect();
         let mut draft = draft.trimmed();
         let attachments_apply = self.editing.is_none();
         if self.undone_value.as_deref() != Some(state.value().as_ref())
@@ -1455,7 +1463,10 @@ impl Composer {
             };
             self.mention_counter += 1;
             let token_id = format!("mention-{}", self.mention_counter);
-            let token = InlineToken::new(token_id.clone(), text[range.clone()].to_owned());
+            let mut token = InlineToken::new(token_id.clone(), text[range.clone()].to_owned());
+            if matches!(mention.target, teams_core::MentionTarget::User { .. }) {
+                token = token.display_as_text();
+            }
             if let Ok(next) = content.clone().with_token(range.clone(), token) {
                 content = next;
                 self.mention_inputs

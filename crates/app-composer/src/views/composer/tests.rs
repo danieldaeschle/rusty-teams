@@ -480,6 +480,234 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_shortened_mention_keeps_its_position_after_a_draft_round_trip(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = app_widgets::views::proposal_parts::sample_entry(
+            "@Aditya and @Aditya Kumar",
+            &[("u1", "Aditya Kumar")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("end");
+        typist.press("backspace");
+        let mut stored = typist.outgoing();
+        let json = serde_json::to_string(&stored.mentions).unwrap();
+        stored.mentions = serde_json::from_str(&json).unwrap();
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&stored, window, cx))
+        });
+        typist.press("end");
+        typist.type_text(" (@Aditya)");
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, "@Aditya and <at id=\"0\">Aditya</at> (@Aditya)");
+        assert_eq!(mentions[0].target, stored.mentions[0].target);
+    }
+
+    #[gpui_kit::test]
+    fn a_selected_middle_word_can_be_removed_from_a_person_mention(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = app_widgets::views::proposal_parts::sample_entry(
+            "@Aditya Sameera Kumar Swami",
+            &[("u1", "Aditya Sameera Kumar Swami")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("home");
+        for _ in "@Aditya ".chars() {
+            typist.press("right");
+        }
+        for _ in "Sameera".chars() {
+            typist.press("shift-right");
+        }
+        typist.press("delete");
+        assert_eq!(typist.value(), "@Aditya Kumar Swami");
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, "<at id=\"0\">Aditya Kumar Swami</at>");
+        assert_eq!(
+            mentions[0].target,
+            teams_core::MentionInput::user("u1", "Aditya").target
+        );
+
+        typist.press("delete");
+        assert_eq!(typist.value(), "@Aditya Swami");
+        typist.press("home");
+        typist.press("delete");
+        assert_eq!(typist.value(), "@Swami");
+        assert_eq!(typist.outgoing().mentions[0].target, mentions[0].target);
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "@Aditya Swami");
+        assert_eq!(typist.outgoing().mentions[0].target, mentions[0].target);
+    }
+
+    #[gpui_kit::test]
+    fn shortening_a_person_mention_keeps_its_recipient(cx: &mut TestAppContext) {
+        use app_widgets::views::proposal_parts::sample_entry;
+
+        let mut typist = typist(cx);
+        let entry = sample_entry("@Ada Marie Example", &[("u1", "Ada Marie Example")], &[]);
+        load(&mut typist, &entry);
+        typist.press("end");
+        typist.press("backspace");
+        assert_eq!(typist.value(), "@Ada Marie");
+        typist.press("backspace");
+        assert_eq!(typist.value(), "@Ada");
+
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, "<at id=\"0\">Ada</at>");
+        assert_eq!(
+            mentions[0].target,
+            teams_core::MentionInput::user("u1", "Ada").target
+        );
+
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "@Ada Marie");
+        assert_eq!(typist.outgoing().mentions[0].target, mentions[0].target);
+        typist.press("home");
+        typist.press("delete");
+        assert_eq!(typist.value(), "@Marie");
+        typist.press("delete");
+        assert_eq!(typist.value(), "");
+    }
+
+    #[gpui_kit::test]
+    fn an_image_does_not_turn_an_earlier_literal_into_the_selected_mention(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        let entry = app_widgets::views::proposal_parts::sample_entry(
+            "word@Ada Example and @Ada Example",
+            &[("u1", "Ada Example")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("home");
+        for _ in 0..4 {
+            typist.press("right");
+        }
+        paste_image(&mut typist, 2);
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"word<img src="../hostedContents/1/$value">@Ada Example and <at id="0">Ada Example</at>"#
+        );
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(
+            mentions[0].target,
+            teams_core::MentionInput::user("u1", "Ada Example").target
+        );
+    }
+
+    #[gpui_kit::test]
+    fn multiple_missing_images_do_not_drop_the_mention(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = app_widgets::views::proposal_parts::sample_entry(
+            "@Ada Example",
+            &[("u1", "Ada Example")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("home");
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.insert_image_token(1, window, cx);
+                composer.insert_image_token(2, window, cx);
+            });
+        });
+        assert_eq!(typist.value(), "\u{fffc}\u{fffc}@Ada Example");
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, r#"<at id="0">Ada Example</at>"#);
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(
+            mentions[0].target,
+            teams_core::MentionInput::user("u1", "Ada Example").target
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_pasted_image_before_a_mention_keeps_both_recipients(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = app_widgets::views::proposal_parts::sample_entry(
+            "@Ada Example and @Bo Example",
+            &[("u1", "Ada Example"), ("u2", "Bo Example")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("end");
+        typist.press("backspace");
+        typist.press("home");
+        paste_image(&mut typist, 2);
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"<img src="../hostedContents/1/$value"><at id="0">Ada Example</at> and <at id="1">Bo</at>"#
+        );
+        assert_eq!(mentions.len(), 2);
+        assert_eq!(
+            mentions[0].target,
+            teams_core::MentionInput::user("u1", "Ada Example").target
+        );
+        assert_eq!(
+            mentions[1].target,
+            teams_core::MentionInput::user("u2", "Bo").target
+        );
+    }
+
+    #[gpui_kit::test]
+    fn partial_formatting_applies_to_the_whole_shortened_mention(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = app_widgets::views::proposal_parts::sample_entry(
+            "@Ada Marie Example",
+            &[("u1", "Ada Marie Example")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("end");
+        typist.press("backspace");
+        typist.press("home");
+        typist.press("right");
+        typist.press("shift-right");
+        typist.press("secondary-b");
+        let stored = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&stored.html(), &stored.mentions);
+        assert_eq!(html, r#"<b><at id="0">Ada Marie</at></b>"#);
+        assert_eq!(mentions.len(), 1);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&stored, window, cx))
+        });
+        assert_eq!(typist.outgoing().mentions[0].target, mentions[0].target);
+    }
+
+    #[gpui_kit::test]
+    fn typing_inside_a_person_mention_can_be_undone_without_losing_the_token(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        let entry = app_widgets::views::proposal_parts::sample_entry("@Ada", &[("u1", "Ada")], &[]);
+        load(&mut typist, &entry);
+        typist.press("home");
+        typist.press("right");
+        typist.press("right");
+        typist.type_text("x");
+        assert_eq!(typist.value(), "@Axda");
+        assert!(typist.outgoing().mentions.is_empty());
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "@Ada");
+        assert_eq!(
+            typist.outgoing().mentions[0].target,
+            teams_core::MentionInput::user("u1", "Ada").target
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_mention_picked_right_after_an_image_is_sent_and_restored(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();
@@ -519,6 +747,16 @@ mod keys {
             html,
             "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara Lindqvist</at>"
         );
+        typist.press("end");
+        typist.press("backspace");
+        assert_eq!(typist.value(), "hello\u{FFFC} @Mara");
+        let shortened = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&shortened.html(), &shortened.mentions);
+        assert_eq!(
+            html,
+            "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara</at>"
+        );
+        assert_eq!(mentions[0].target, restored.mentions[0].target);
     }
 
     #[gpui_kit::test]
@@ -1156,7 +1394,11 @@ mod keys {
                 )
             });
         });
-        typist.press("home right backspace");
+        typist.press("home");
+        for _ in "@Mara Lindqvist".chars() {
+            typist.press("right");
+        }
+        typist.press("backspace");
         assert_eq!(typist.value(), "@Mara Lindqvist");
         assert_eq!(typist.outgoing().mentions[0].text, "Mara");
         typist.press("secondary-z");
@@ -1192,10 +1434,50 @@ mod keys {
         ] {
             typist.press(key);
             assert_eq!(typist.value(), format!("Hi @{name}"));
+            let mentions = typist.outgoing().mentions;
+            assert_eq!(mentions.len(), 1);
+            assert_eq!(mentions[0].text, name);
             assert_eq!(
-                typist.outgoing().mentions,
-                [teams_core::MentionInput::user("u1", name)]
+                mentions[0].target,
+                teams_core::MentionInput::user("u1", name).target
             );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn deleting_a_selection_past_a_mentions_edge_keeps_the_remaining_name(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        for (selection, value, name) in [
+            (8..16, "Hi @Ada ", "Ada"),
+            (8..20, "Hi @Ada you", "Ada"),
+            (0..8, "@Example and you", "Example"),
+            (0..4, "@Ada Example and you", "Ada Example"),
+        ] {
+            let text = if value == "Hi @Ada " {
+                "Hi @Ada Example "
+            } else {
+                "Hi @Ada Example and you"
+            };
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.load_proposal(
+                        text,
+                        &[teams_core::MentionInput::user("u1", "Ada Example")],
+                        Vec::new(),
+                        window,
+                        cx,
+                    );
+                    composer.input.update(cx, |state, cx| {
+                        state.set_selected_range(selection.clone(), cx);
+                    });
+                })
+            });
+            typist.press("delete");
+            assert_eq!(typist.value(), value, "{selection:?}");
+            let mentions = typist.outgoing().mentions;
+            assert_eq!(mentions.len(), 1, "{selection:?}");
+            assert_eq!(mentions[0].text, name);
         }
     }
 
@@ -1253,9 +1535,11 @@ mod keys {
         assert_eq!(tokens.len(), 2);
         let outgoing = typist.outgoing();
         assert_eq!(outgoing.images.len(), 1);
+        assert_eq!(outgoing.mentions.len(), 1);
+        assert_eq!(outgoing.mentions[0].text, "Ada Example");
         assert_eq!(
-            outgoing.mentions,
-            [teams_core::MentionInput::user("u1", "Ada Example")]
+            outgoing.mentions[0].target,
+            teams_core::MentionInput::user("u1", "Ada Example").target
         );
         assert_eq!(outgoing.reply, Some(reply));
         assert!(outgoing.html().starts_with("Thanks @Ada Example"));
