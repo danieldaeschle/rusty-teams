@@ -432,13 +432,13 @@ fn stage(
     bytes: &[u8],
     signature: Option<&str>,
     prerelease: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let _guard = lock_staging();
     if (prerelease || is_prerelease_tag(tag.trim()))
         && read_nightly_preference_unlocked(paths) == Some(false)
     {
         // Do not clobber a previously staged stable update with an opted-out pre-release.
-        return Ok(());
+        return Ok(false);
     }
     let directory = paths
         .update_exe
@@ -464,7 +464,8 @@ fn stage(
     if prerelease {
         fs::write(prerelease_marker(paths), "").map_err(|error| error.to_string())?;
     }
-    fs::write(&paths.version_file, tag).map_err(|error| error.to_string())
+    fs::write(&paths.version_file, tag).map_err(|error| error.to_string())?;
+    Ok(true)
 }
 
 /// A newer release this platform can install.
@@ -580,13 +581,14 @@ pub fn download_update(
             return Ok(());
         }
         let (bytes, signature) = download_verified(&client, &update, Some(&progress)).await?;
-        stage(
+        let _ = stage(
             &paths,
             &update.tag,
             &bytes,
             signature.as_deref(),
             update.prerelease,
-        )
+        )?;
+        Ok(())
     })
 }
 
@@ -607,14 +609,14 @@ pub fn fetch_update(
             return Ok(None);
         }
         let (bytes, signature) = download_verified(&client, &update, None).await?;
-        stage(
+        let staged = stage(
             &paths,
             &update.tag,
             &bytes,
             signature.as_deref(),
             update.prerelease,
         )?;
-        Ok(Some(update.tag))
+        Ok(staged.then_some(update.tag))
     })
 }
 
@@ -996,10 +998,10 @@ mod tests {
     fn stage_skips_prerelease_when_shared_preference_opted_out() {
         let directory = tempfile::tempdir().unwrap();
         let paths = UpdatePaths::beside(&directory.path().join("teams"));
-        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, None, false).unwrap();
+        assert!(stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, None, false).unwrap());
         write_nightly_preference(&paths, false);
 
-        stage(&paths, "v0.3.0-nightly.1", b"nightly-bytes", None, true).unwrap();
+        assert!(!stage(&paths, "v0.3.0-nightly.1", b"nightly-bytes", None, true).unwrap());
         assert_eq!(
             fs::read_to_string(&paths.version_file).unwrap().trim(),
             "v0.2.0",
