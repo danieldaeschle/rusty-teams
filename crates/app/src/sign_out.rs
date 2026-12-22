@@ -32,7 +32,7 @@ const MARKER_FILE: &str = "sign-out-pending";
 const LEFTOVER_FILE: &str = "sign-out-pending-profiles";
 /// Account files and folders in the data folder, besides the cache databases. Both contexts are
 /// covered: a personal sign-in keeps its images and its `account-context.json` too.
-const ACCOUNT_ENTRIES: [&str; 10] = [
+const ACCOUNT_ENTRIES: [&str; 11] = [
     app_base::orgs::ORGS_FILE,
     state::account_context::CONTEXT_FILE,
     "account-context.json.tmp",
@@ -43,6 +43,8 @@ const ACCOUNT_ENTRIES: [&str; 10] = [
     "banners",
     crate::views::image_viewer::PICTURE_FOLDER,
     crate::views::image_viewer::PERSONAL_PICTURE_FOLDER,
+    // An email typed before must not sign in after both contexts are gone.
+    WORK_SIGN_OUT_FILE,
 ];
 /// The entries of [`ACCOUNT_ENTRIES`] that go with the work account alone. `images` is the
 /// picture cache of both contexts: what the personal one had in it loads again.
@@ -234,14 +236,12 @@ fn leave_request(
     next_email: Option<&str>,
 ) -> std::io::Result<(PathBuf, Option<Vec<u8>>)> {
     std::fs::create_dir_all(folder)?;
-    let work_file = folder.join(WORK_SIGN_OUT_FILE);
     if let Some(email) = next_email {
+        let work_file = folder.join(WORK_SIGN_OUT_FILE);
         let earlier = std::fs::read(&work_file).ok();
         WorkSignOut::new(email).save(&work_file)?;
         return Ok((work_file, earlier));
     }
-    // This removes both contexts and then asks: an email typed before must not sign in.
-    WorkSignOut::leave_for_prompt(&work_file, TeamsContext::Work)?;
     let marker = folder.join(MARKER_FILE);
     std::fs::write(&marker, b"")?;
     Ok((marker, None))
@@ -425,9 +425,7 @@ fn finish_account_change_with(
             app_base::diagnostics::record(format!("account change: request stays: {error}"));
         }
     };
-    let context = context_path
-        .is_file()
-        .then(|| AccountContext::load(context_path).context);
+    let context = AccountContext::load_saved(context_path).map(|saved| saved.context);
     if context == Some(TeamsContext::Work) {
         app_base::diagnostics::record("account change: skipped, a later sign-in owns the files");
         drop_request();
@@ -442,7 +440,12 @@ fn finish_account_change_with(
             return Some("sign_out.given_up");
         }
     };
-    let attempts = pending.attempts.saturating_add(1);
+    if pending.attempts >= MAX_ATTEMPTS {
+        // Given up before, only the file could not go.
+        drop_request();
+        return None;
+    }
+    let attempts = pending.attempts + 1;
     app_base::diagnostics::record(format!("account change: finishing, attempt {attempts}"));
     let mut failed = remove();
     if failed.is_empty() && context.is_none() && !pending.email.is_empty() {
@@ -467,7 +470,7 @@ fn finish_account_change_with(
         String::new()
     };
     let retry = WorkSignOut { email, attempts };
-    if attempts < MAX_ATTEMPTS && retry.save(request).is_ok() {
+    if retry.save(request).is_ok() && attempts < MAX_ATTEMPTS {
         app_base::diagnostics::record(format!(
             "account change: tries again on the next start: {failed}"
         ));
@@ -1056,6 +1059,7 @@ mod tests {
             "banners",
             "opened-pictures",
             "opened-pictures-personal",
+            "sign-out-pending-work",
         ] {
             assert!(is_account_entry(name), "{name}");
         }
@@ -1074,7 +1078,6 @@ mod tests {
             "cache.sqlite3.bak",
             "sign-out-pending",
             "sign-out-pending-profiles",
-            "sign-out-pending-work",
             "cache.opened-pictures",
         ] {
             assert!(!is_account_entry(name), "{name}");
@@ -1328,6 +1331,23 @@ mod tests {
     }
 
     #[test]
+    fn a_request_that_was_given_up_removes_nothing_any_more() {
+        let change = Change::new(3);
+        assert_eq!(change.start(&[]), (None, false));
+        assert_eq!(change.signs_in_with(), None);
+        assert!(!change.request().exists());
+    }
+
+    #[test]
+    fn a_later_sign_in_counts_even_when_its_save_was_interrupted() {
+        let change = Change::new(1);
+        change.save_context(TeamsContext::Work, "");
+        let backup = change.context_path().with_extension("json.bak");
+        std::fs::rename(change.context_path(), backup).unwrap();
+        assert_eq!(change.start(&[]), (None, false));
+    }
+
+    #[test]
     fn a_context_that_cannot_be_saved_counts_as_a_failed_start() {
         let change = Change::new(1);
         std::fs::create_dir(change.context_path()).unwrap();
@@ -1409,7 +1429,8 @@ mod tests {
         let (work, _) = super::leave_request(folder.path(), Some("bob@contoso.example")).unwrap();
         assert!(work.is_file() && !folder.path().join("sign-out-pending").exists());
         let (both, _) = super::leave_request(folder.path(), None).unwrap();
-        assert!(both.is_file() && !work.exists());
+        assert!(both.is_file());
+        assert!(account_paths(folder.path()).contains(&work));
     }
 
     #[test]

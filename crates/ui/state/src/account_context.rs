@@ -144,6 +144,12 @@ impl AccountContext {
         account.data_local_dir().map(|root| root.join(CONTEXT_FILE))
     }
 
+    /// `None` when no choice is saved, also not in the files of an interrupted save.
+    pub fn load_saved(path: &Path) -> Option<AccountContext> {
+        recover_interrupted_save(path);
+        path.is_file().then(|| AccountContext::load(path))
+    }
+
     pub fn load(path: &Path) -> AccountContext {
         recover_interrupted_save(path);
         if let Some(context) = read_context(path) {

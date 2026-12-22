@@ -2763,6 +2763,13 @@ impl AppState {
         if self.relaunching {
             return;
         }
+        // What an unfinished removal left is still the old account's, so without an answer about
+        // the typed email the app asks too.
+        let unfinished = WorkSignOut::path(&self.account).is_some_and(|path| path.exists());
+        let realm = match realm {
+            session::RealmKind::Unknown if unfinished => session::RealmKind::Work,
+            realm => realm,
+        };
         // The kept work profile would sign its own account in again, whatever was typed (#782), so
         // that account is signed out first, and only after a yes. A `--database` cache does not
         // say who is signed in there.
@@ -3811,6 +3818,29 @@ mod tests {
             })
         });
         assert!(!account.data_local_dir().unwrap().exists());
+    }
+
+    #[gpui_kit::test]
+    fn an_unfinished_removal_is_asked_about_when_the_lookup_fails(cx: &mut TestAppContext) {
+        use crate::work_sign_out::WorkSignOut;
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let name = format!("cold-start-unfinished-{}", std::process::id());
+        let account = store::account::Account::named(&name).unwrap();
+        let request = WorkSignOut::path(&account).unwrap();
+        WorkSignOut::new("").save(&request).unwrap();
+        let asked = cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.account = account.clone();
+                state.own_email = "ada@contoso.example".to_owned();
+                let unknown = session::RealmKind::Unknown;
+                state.finish_cold_start_email("bob@contoso.example", unknown, cx);
+                state.cold_start_account_change.is_some() && !state.relaunching
+            })
+        });
+        std::fs::remove_dir_all(account.data_local_dir().unwrap()).unwrap();
+        assert!(asked);
     }
 
     #[gpui_kit::test]
