@@ -316,6 +316,7 @@ pub(super) fn items_view(
                 && item
                     .target_width
                     .is_none_or(|target| target.matches(context.width_class))
+                && has_shown_content(&item.element, context)
         })
         .collect();
     let mut column = v_flex().w_full();
@@ -583,6 +584,23 @@ fn facts_view(facts: &[CardFact], id: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// A column set with no column shown takes no room: no tint, padding or spacing.
+fn has_shown_content(element: &CardElement, context: &CardContext) -> bool {
+    match element {
+        CardElement::Columns { columns, .. } => {
+            columns.iter().any(|column| column_shown(column, context))
+        }
+        _ => true,
+    }
+}
+
+fn column_shown(column: &CardColumn, context: &CardContext) -> bool {
+    context.visible(column.id.as_ref(), column.visible)
+        && column
+            .target_width
+            .is_none_or(|target| target.matches(context.width_class))
+}
+
 fn columns_view(
     columns: &[CardColumn],
     layout: &ContainerLayout,
@@ -612,11 +630,7 @@ fn columns_view(
             columns
                 .iter()
                 .enumerate()
-                .filter(|(_, column)| {
-                    column
-                        .target_width
-                        .is_none_or(|target| target.matches(context.width_class))
-                })
+                .filter(|(_, column)| column_shown(column, context))
                 .map(|(index, column)| {
                     let content = container_view(
                         &column.items,

@@ -2866,6 +2866,53 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn deleting_back_to_bare_at_drops_channel_team_and_tag_candidates(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("demo-channel-1-1".into());
+                composer.app.update(cx, |state, _| state.mode.demo = false);
+            })
+        });
+        typist.type_text("@t");
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.apply_candidates(
+                    "t",
+                    vec![
+                        teams_core::MentionCandidate::Channel {
+                            channel_id: "c1".into(),
+                            name: "General".into(),
+                        },
+                        teams_core::MentionCandidate::Team {
+                            team_id: "t1".into(),
+                            name: "Platform".into(),
+                        },
+                        teams_core::MentionCandidate::Tag {
+                            tag_id: "tag1".into(),
+                            name: "Triage".into(),
+                            member_count: Some(2),
+                        },
+                    ],
+                    false,
+                    cx,
+                )
+            })
+        });
+        typist.press("backspace");
+        let remaining = typist.cx.update(|cx| {
+            composer
+                .read(cx)
+                .popup
+                .as_ref()
+                .map(|popup| popup.candidates.clone())
+                .unwrap_or_default()
+        });
+        assert!(remaining.is_empty());
+    }
+
+    #[gpui_kit::test]
     fn a_closed_mention_picker_stays_closed_while_an_ime_composes(cx: &mut TestAppContext) {
         use gpui_kit::EntityInputHandler as _;
 

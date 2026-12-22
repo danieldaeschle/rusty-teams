@@ -255,6 +255,9 @@ pub struct CardIcon {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardColumn {
+    /// A column with an id can be shown or hidden by `Action.ToggleVisibility`.
+    pub id: Option<String>,
+    pub visible: bool,
     pub width: ColumnWidth,
     pub layout: ContainerLayout,
     pub target_width: Option<TargetWidth>,
@@ -676,6 +679,13 @@ fn collect_visibility(
         if let Some(id) = &item.id {
             visibility.insert(id.clone(), item.visible);
         }
+        if let CardElement::Columns { columns, .. } = &item.element {
+            for column in columns {
+                if let Some(id) = &column.id {
+                    visibility.insert(id.clone(), column.visible);
+                }
+            }
+        }
         for nested in item.element.nested_items() {
             collect_visibility(nested, &[], visibility);
         }
@@ -763,8 +773,17 @@ fn collect_lines(items: &[CardItem], lines: &mut Vec<String>) {
             CardElement::ProgressRing(ring) => lines.extend(ring.label.clone()),
             _ => {}
         }
-        for nested in item.element.nested_items() {
-            collect_lines(nested, lines);
+        match &item.element {
+            CardElement::Columns { columns, .. } => {
+                for column in columns.iter().filter(|column| column.visible) {
+                    collect_lines(&column.items, lines);
+                }
+            }
+            element => {
+                for nested in element.nested_items() {
+                    collect_lines(nested, lines);
+                }
+            }
         }
     }
 }
@@ -1076,10 +1095,17 @@ fn parse_column_set(value: &Value) -> Option<CardElement> {
         .get("columns")?
         .as_array()?
         .iter()
-        .filter(|column| is_visible(column))
         .filter_map(|column| {
+            // A hidden column is kept only when it has an id, so a toggle can show it.
+            let id = string_field(column, "id").map(str::to_owned);
+            let visible = is_visible(column);
+            if !visible && id.is_none() {
+                return None;
+            }
             let items = parse_items(column.get("items"));
             (!items.is_empty()).then(|| CardColumn {
+                id,
+                visible,
                 width: parse_column_width(column.get("width")),
                 layout: ContainerLayout::parse(column),
                 target_width: parse_target_width(column),
