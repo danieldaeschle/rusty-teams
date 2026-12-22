@@ -121,6 +121,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
         SettingsSection::Devices => vec![
             tr("calls.prejoin.speaker"),
             tr("calls.prejoin.microphone"),
+            tr("settings.devices.second_ringer"),
             tr("settings.devices.auto_gain"),
             tr("settings.devices.noise_suppression"),
             tr("calls.chrome.music_mode"),

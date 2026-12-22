@@ -594,6 +594,7 @@ dependencies = [
  "raw-window-handle",
  "resvg 0.46.0",
  "rodio",
+ "serde",
  "socket2",
  "store",
  "tempfile",
