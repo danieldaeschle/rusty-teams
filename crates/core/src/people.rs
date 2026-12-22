@@ -86,9 +86,18 @@ pub enum MentionCandidate {
 
 impl MentionCandidate {
     /// Whether the name or address holds what was typed after the `@`, or it starts the channel's
-    /// or team's keyword.
+    /// or team's keyword. `@` alone matches no channel, team or tag, as the lookup lists none:
+    /// the open list drops them while the lookup runs.
     pub fn matches(&self, query: &str) -> bool {
         let query = normalized(query);
+        if query.is_empty() {
+            return !matches!(
+                self,
+                MentionCandidate::Channel { .. }
+                    | MentionCandidate::Team { .. }
+                    | MentionCandidate::Tag { .. }
+            );
+        }
         keyword_matches(self, &query)
             || match_tier(self, &query).is_some_and(|tier| tier < DIRECTORY_MATCH_TIER)
     }
@@ -844,6 +853,31 @@ mod tests {
         assert!(team.matches("tea") && team.matches("squ"));
         assert!(!channel.matches("team") && !team.matches("chan"));
         assert!(!person("user-1", "Bob", None).matches("team"));
+    }
+
+    #[test]
+    fn a_bare_at_keeps_people_and_everyone_in_the_open_list() {
+        let tag = MentionCandidate::Tag {
+            tag_id: "tag-1".to_owned(),
+            name: "Designers".to_owned(),
+            member_count: Some(3),
+        };
+        let channel = MentionCandidate::Channel {
+            channel_id: "19:c@thread.tacv2".to_owned(),
+            name: "General".to_owned(),
+        };
+        let team = MentionCandidate::Team {
+            team_id: "team-1".to_owned(),
+            name: "Squad".to_owned(),
+        };
+        let everyone = MentionCandidate::Everyone {
+            chat_id: "19:chat@thread.v2".to_owned(),
+        };
+        // Back to `@` from `@team`: the rows the lookup no longer lists leave at once.
+        for query in ["", "@"] {
+            assert!(!channel.matches(query) && !team.matches(query) && !tag.matches(query));
+            assert!(person("user-1", "Bob", None).matches(query) && everyone.matches(query));
+        }
     }
 
     #[test]
