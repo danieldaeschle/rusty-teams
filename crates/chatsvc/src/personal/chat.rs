@@ -117,53 +117,49 @@ pub async fn fetch_updates<T: MessageTransport>(
     Ok(answer.body)
 }
 
-const MESSAGES_PAGE_SIZE: usize = 200;
-const MAX_MESSAGE_PAGES: usize = 10;
+const MESSAGES_PAGE_SIZE: usize = 50;
 
+/// One page of personal chatsvc messages plus the `_metadata.backwardLink` cursor for the next
+/// older page (kept on `teams.live.com`).
+#[derive(Debug, Clone, Default)]
+pub struct MessagesPage {
+    pub messages: Vec<Value>,
+    pub next_url: Option<String>,
+}
+
+/// Fetches a single page of messages for `conversation_id`. Pass `None` for the newest page or
+/// a previous page's `next_url` to load older messages on demand.
+pub async fn fetch_messages_page<T: MessageTransport>(
+    transport: &T,
+    conversation_id: &str,
+    url: Option<&str>,
+) -> ChatResult<MessagesPage> {
+    let target = match url {
+        Some(cursor) => messages_backward_url(conversation_id, cursor)
+            .unwrap_or_else(|| cursor.to_owned()),
+        None => messages_page_url(conversation_id, MESSAGES_PAGE_SIZE),
+    };
+    let answer = transport.send(Request::get(&target)).await?;
+    ensure_success(&answer)?;
+    let messages = native_messages_from_list(&answer.body);
+    let next_url = answer
+        .body
+        .pointer("/_metadata/backwardLink")
+        .and_then(Value::as_str)
+        .and_then(|link| messages_backward_url(conversation_id, link))
+        .filter(|link| link != &target && !messages.is_empty());
+    Ok(MessagesPage { messages, next_url })
+}
+
+/// Fetches the newest page of messages for fast background sync. Older pages are loaded on demand
+/// via [`fetch_messages_page`] when scrolling up in a chat.
 pub async fn fetch_messages<T: MessageTransport>(
     transport: &T,
     conversation_id: &str,
 ) -> ChatResult<Vec<Value>> {
-    let mut all = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut next_url = Some(messages_page_url(conversation_id, MESSAGES_PAGE_SIZE));
-    for _ in 0..MAX_MESSAGE_PAGES {
-        let Some(url) = next_url.take() else {
-            break;
-        };
-        let answer = transport.send(Request::get(&url)).await?;
-        ensure_success(&answer)?;
-        let page = native_messages_from_list(&answer.body);
-        if page.is_empty() {
-            break;
-        }
-        let mut added = 0usize;
-        for msg in page {
-            let id = msg
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            if let Some(id) = id {
-                if seen.insert(id) {
-                    all.push(msg);
-                    added += 1;
-                }
-            } else {
-                all.push(msg);
-                added += 1;
-            }
-        }
-        if added == 0 {
-            break;
-        }
-        next_url = answer
-            .body
-            .pointer("/_metadata/backwardLink")
-            .and_then(Value::as_str)
-            .and_then(|link| messages_backward_url(conversation_id, link))
-            .filter(|link| link != &url);
-    }
-    Ok(all)
+    Ok(fetch_messages_page(transport, conversation_id, None)
+        .await?
+        .messages)
 }
 
 /// One page of personal chatsvc conversations, with `_metadata.backwardLink` kept on `teams.live.com`.

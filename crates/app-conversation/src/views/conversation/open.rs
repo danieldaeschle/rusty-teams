@@ -819,7 +819,8 @@ impl ConversationView {
                 )
             }),
             syncing_messages: current.sync.messages,
-            can_load_older: self.app.read(cx).engine.is_some(),
+            can_load_older: self.app.read(cx).engine.is_some()
+                || self.app.read(cx).personal_session.is_some(),
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
         })
@@ -1485,7 +1486,14 @@ impl ConversationView {
         if self.is_detached() {
             return self.request_window_page(WindowDirection::Backward, cx);
         }
-        let engine = self.app.read(cx).engine.clone();
+        let (engine, personal_session, store) = {
+            let state = self.app.read(cx);
+            (
+                state.engine.clone(),
+                state.personal_session.clone(),
+                state.store.clone(),
+            )
+        };
         let Some(current) = self.current.as_mut() else {
             return;
         };
@@ -1504,13 +1512,20 @@ impl ConversationView {
         {
             return;
         }
-        let Some(engine) = engine else {
+        if engine.is_none() && personal_session.is_none() {
             return;
-        };
+        }
         current.loading_older = true;
         let conversation_id = current.selection.conversation_id().to_owned();
         let task_id = conversation_id.clone();
-        let receiver = runtime::spawn(async move { engine.load_older(&task_id).await });
+        let receiver = if let Some(engine) = engine {
+            runtime::spawn(async move { engine.load_older(&task_id).await })
+        } else {
+            let session = personal_session.unwrap();
+            runtime::spawn(async move {
+                crate::personal_sync::load_older_personal(session, store, task_id).await
+            })
+        };
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
             this.update(cx, |this, cx| {
