@@ -142,6 +142,7 @@ pub struct Directory {
     pub presence: HashMap<String, (PresenceKind, Instant)>,
     pub activity: HashMap<String, Activity>,
     pub off_work: HashSet<String>,
+    pub hide_offline_badge: HashSet<String>,
     pub last_active: HashMap<String, String>,
     pub presence_cached: HashMap<String, PresenceKind>,
     pub presence_requested: HashMap<String, Instant>,
@@ -368,6 +369,19 @@ impl Directory {
         }
     }
 
+    pub fn badge_presence_of(&self, user_id: &str) -> Presence {
+        let presence = self.presence_of(user_id);
+        self.mask_offline_badge(user_id, presence)
+    }
+
+    pub fn mask_offline_badge(&self, user_id: &str, presence: Presence) -> Presence {
+        if presence.kind() == PresenceKind::Offline && self.hide_offline_badge.contains(user_id) {
+            Presence::Live(PresenceKind::Unknown)
+        } else {
+            presence
+        }
+    }
+
     pub fn set_activity(&mut self, user_id: &str, activity: Option<Activity>) -> bool {
         match activity {
             Some(activity) => self.activity.insert(user_id.to_owned(), activity) != Some(activity),
@@ -396,6 +410,14 @@ impl Directory {
             None => self.last_active.remove(user_id).is_some(),
         };
         off_changed || last_changed
+    }
+
+    pub fn set_hide_offline_badge(&mut self, user_id: &str, hide: bool) -> bool {
+        if hide {
+            self.hide_offline_badge.insert(user_id.to_owned())
+        } else {
+            self.hide_offline_badge.remove(user_id)
+        }
     }
 
     pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
@@ -1585,6 +1607,33 @@ mod tests {
         assert_eq!(
             restarted.presence_of("missing"),
             Presence::Live(PresenceKind::Unknown)
+        );
+    }
+
+    #[test]
+    fn offline_badge_is_hidden_only_when_marked() {
+        let mut directory = Directory::default();
+        directory.set_presence("no-device", PresenceKind::Offline);
+        directory.set_hide_offline_badge("no-device", true);
+        directory.set_presence("with-device", PresenceKind::Offline);
+        directory.set_presence("online", PresenceKind::Available);
+        directory.set_hide_offline_badge("online", true);
+
+        assert_eq!(
+            directory.presence_of("no-device"),
+            Presence::Live(PresenceKind::Offline)
+        );
+        assert_eq!(
+            directory.badge_presence_of("no-device"),
+            Presence::Live(PresenceKind::Unknown)
+        );
+        assert_eq!(
+            directory.badge_presence_of("with-device"),
+            Presence::Live(PresenceKind::Offline)
+        );
+        assert_eq!(
+            directory.badge_presence_of("online"),
+            Presence::Live(PresenceKind::Available)
         );
     }
 

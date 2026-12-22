@@ -242,7 +242,7 @@ fn message_block(
         (Some(bot), _) if bot.icon_url.is_some() => bot_avatar(bot, size),
         (None, Some(sender_id)) if role == Role::Root => with_presence(
             person_avatar(directory, Some(sender_id), &row.author, size),
-            directory.presence_of(sender_id),
+            directory.badge_presence_of(sender_id),
             size,
             theme::row_hover(),
         )

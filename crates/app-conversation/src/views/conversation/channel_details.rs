@@ -473,9 +473,9 @@ impl ConversationView {
         let (avatar, status) = match user_id.as_deref() {
             Some(id) => {
                 let presence = directory.presence_of(id);
+                let badge = directory.mask_offline_badge(id, presence);
                 (
-                    with_presence(avatar, presence, ITEM_AVATAR, theme::surface())
-                        .into_any_element(),
+                    with_presence(avatar, badge, ITEM_AVATAR, theme::surface()).into_any_element(),
                     directory.status_label(id, presence).to_owned(),
                 )
             }

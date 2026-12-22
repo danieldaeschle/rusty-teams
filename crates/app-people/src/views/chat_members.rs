@@ -165,7 +165,7 @@ fn member_row(
     let avatar = match user_id {
         Some(id) => with_presence(
             avatar,
-            directory.presence_of(id),
+            directory.badge_presence_of(id),
             AVATAR_SIZE,
             theme::popup(),
         )
