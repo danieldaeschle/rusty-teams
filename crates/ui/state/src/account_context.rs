@@ -38,6 +38,14 @@ fn work_profile_markers(profile_root: &Path, account: Option<&str>) -> Vec<PathB
     ]
 }
 
+/// `--account personal` has the profile names of the default account's personal context (ADR 0030),
+/// so its work profile is not this account's alone to remove.
+pub fn work_profile_is_shared(account: Option<&str>) -> bool {
+    cfg!(not(windows))
+        && account.is_some()
+        && store::account::scoped_for(WORK_CHROME_PROFILE, account) == PERSONAL_CHROME_PROFILE
+}
+
 fn has_work_profile(profile_root: &Path, account: Option<&str>) -> bool {
     work_profile_markers(profile_root, account)
         .iter()
@@ -538,6 +546,16 @@ mod tests {
             detected.map(|account| account.context),
             Some(TeamsContext::Work)
         );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn only_the_account_named_personal_shares_its_work_profile() {
+        let personal = store::account::scoped_for(WORK_FIREFOX_PROFILE, Some("personal"));
+        assert_eq!(personal, PERSONAL_FIREFOX_PROFILE);
+        assert!(work_profile_is_shared(Some("personal")));
+        assert!(!work_profile_is_shared(Some("work")));
+        assert!(!work_profile_is_shared(None));
     }
 
     #[cfg(not(windows))]

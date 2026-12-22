@@ -196,7 +196,7 @@ fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
         .data_local_dir()
         .ok_or_else(|| std::io::Error::other("no data folder"));
     let request = folder.and_then(|folder| leave_request(&folder, next_email));
-    let result = request.and_then(|marker| {
+    let result = request.and_then(|(marker, earlier)| {
         let spawned = std::env::current_exe().and_then(|exe| {
             std::process::Command::new(exe)
                 .args(arguments)
@@ -210,7 +210,7 @@ fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
         // start would remove the account unasked: take the marker back.
         spawned
             .map(|_| ())
-            .map_err(|error| match std::fs::remove_file(&marker) {
+            .map_err(|error| match take_back(&marker, earlier) {
                 Ok(()) => error,
                 Err(kept) => {
                     std::io::Error::other(format!("{error}; {}: {kept}", marker.display()))
@@ -227,19 +227,31 @@ fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
     }
 }
 
-/// Leaves what the next start has to do in the data folder and returns the file that says so.
-fn leave_request(folder: &Path, next_email: Option<&str>) -> std::io::Result<PathBuf> {
+/// Leaves what the next start has to do in the data folder. Returns the file that says so and the
+/// request of an earlier, unfinished account change that it replaced.
+fn leave_request(
+    folder: &Path,
+    next_email: Option<&str>,
+) -> std::io::Result<(PathBuf, Option<Vec<u8>>)> {
     std::fs::create_dir_all(folder)?;
     let work_file = folder.join(WORK_SIGN_OUT_FILE);
     if let Some(email) = next_email {
+        let earlier = std::fs::read(&work_file).ok();
         WorkSignOut::new(email).save(&work_file)?;
-        return Ok(work_file);
+        return Ok((work_file, earlier));
     }
+    // This removes both contexts and then asks: an email typed before must not sign in.
+    WorkSignOut::leave_for_prompt(&work_file, TeamsContext::Work)?;
     let marker = folder.join(MARKER_FILE);
     std::fs::write(&marker, b"")?;
-    // This removes both contexts and then asks: an email typed before must not sign in.
-    let _ = std::fs::remove_file(&work_file);
-    Ok(marker)
+    Ok((marker, None))
+}
+
+fn take_back(marker: &Path, earlier: Option<Vec<u8>>) -> std::io::Result<()> {
+    match earlier {
+        Some(earlier) => std::fs::write(marker, earlier),
+        None => std::fs::remove_file(marker),
+    }
 }
 
 fn marker_path(account: &Account) -> Option<PathBuf> {
@@ -1394,10 +1406,24 @@ mod tests {
     #[test]
     fn signing_out_of_everything_forgets_the_email_typed_before() {
         let folder = tempfile::tempdir().unwrap();
-        let work = super::leave_request(folder.path(), Some("bob@contoso.example")).unwrap();
+        let (work, _) = super::leave_request(folder.path(), Some("bob@contoso.example")).unwrap();
         assert!(work.is_file() && !folder.path().join("sign-out-pending").exists());
-        let both = super::leave_request(folder.path(), None).unwrap();
+        let (both, _) = super::leave_request(folder.path(), None).unwrap();
         assert!(both.is_file() && !work.exists());
+    }
+
+    #[test]
+    fn a_failed_restart_keeps_the_request_of_an_earlier_change() {
+        let change = Change::new(1);
+        let before = std::fs::read(change.request()).unwrap();
+        let ask = || super::leave_request(change.folder.path(), Some("eve@contoso.example"));
+        let (request, earlier) = ask().unwrap();
+        super::take_back(&request, earlier).unwrap();
+        assert_eq!(std::fs::read(&request).unwrap(), before);
+        std::fs::remove_file(&request).unwrap();
+        let (request, earlier) = ask().unwrap();
+        super::take_back(&request, earlier).unwrap();
+        assert!(!request.exists());
     }
 
     #[test]

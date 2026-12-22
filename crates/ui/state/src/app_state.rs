@@ -2767,6 +2767,7 @@ impl AppState {
         // that account is signed out first, and only after a yes. A `--database` cache does not
         // say who is signed in there.
         if self.database.is_none()
+            && !crate::account_context::work_profile_is_shared(self.account.name())
             && let Some(signed_in) = other_work_account(
                 &self.own_email,
                 &self.store.meta("me_upn").ok().flatten().unwrap_or_default(),
