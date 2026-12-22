@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use chatsvc::settings::{
@@ -542,6 +543,8 @@ fn layout_record(
 }
 
 const META_TEAM_LAYOUT_AT: &str = "team_layout_refreshed_at";
+/// How long a forced team layout refresh waits for a hide or notification change it overlapped.
+const LAYOUT_WRITE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 const KIND_FAVORITES: &str = "Favorites";
 const KIND_USER_CREATED: &str = "UserCreated";
 const KIND_RECENT: &str = "RecentChats";
@@ -750,17 +753,22 @@ impl<R: Remote> SyncEngine<R> {
     pub async fn set_folder_expanded(&self, folder_id: &str, expanded: bool) -> Result<()> {
         let _write = self.folder_writes.begin();
         let toggle = {
+            // One step, so two quick clicks store their numbers in the order they took them.
             let mut toggles = self
                 .folder_toggles
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            let next = toggles.values().max().copied().unwrap_or(0) + 1;
-            toggles.insert(folder_id.to_owned(), next);
-            next
+            let toggle = self.touch_folder_toggle(folder_id);
+            toggles.insert(folder_id.to_owned(), toggle);
+            toggle
         };
-        self.folder_source()?
+        let sent = self
+            .folder_source()?
             .set_folder_expanded(folder_id, expanded)
-            .await?;
+            .await;
+        // A write that began before this point may answer with the section's earlier state.
+        self.touch_folder_toggle(folder_id);
+        sent?;
         let _guard = self.folder_write_lock.lock().await;
         // Another write (a move, a pin) may have stored a folder list from before this one; only
         // a later expand or collapse of this section decides over it.
@@ -795,8 +803,13 @@ impl<R: Remote> SyncEngine<R> {
         if !force && fresh {
             return Ok(());
         }
-        // A forced refresh (after a new channel) reads again when its answer was dropped.
-        for _ in 0..if force { 3 } else { 1 } {
+        // A forced refresh (after a new channel) reads again when its answer was dropped, once
+        // the write that overlapped it ended, but waits only so long: creating a channel waits for
+        // this refresh.
+        for attempt in 0..if force { 3 } else { 1 } {
+            if attempt > 0 {
+                let _ = tokio::time::timeout(LAYOUT_WRITE_WAIT, self.layout_writes.idle()).await;
+            }
             if self.store_team_layout(source).await? {
                 return Ok(());
             }
@@ -840,28 +853,66 @@ impl<R: Remote> SyncEngine<R> {
         index: Option<usize>,
     ) -> Result<()> {
         let _write = self.folder_writes.begin();
+        let toggles = self.folder_toggle_seq.load(Ordering::SeqCst);
         let folders = self
             .folder_source()?
             .move_to_folder(conversation_id, target_folder_id, index)
             .await?;
         let _guard = self.folder_write_lock.lock().await;
-        self.store_folders(&folders, &self.store.pinned_channel_ids()?)
+        self.store_folder_answer(folders, toggles)
     }
 
     pub async fn remove_from_folder(&self, conversation_id: &str, folder_id: &str) -> Result<()> {
         let _write = self.folder_writes.begin();
+        let toggles = self.folder_toggle_seq.load(Ordering::SeqCst);
         let folders = self
             .folder_source()?
             .remove_from_folder(conversation_id, folder_id)
             .await?;
         let _guard = self.folder_write_lock.lock().await;
-        self.store_folders(&folders, &self.store.pinned_channel_ids()?)
+        self.store_folder_answer(folders, toggles)
     }
 
     pub async fn change_folders(&self, change: FolderChange) -> Result<()> {
         let _write = self.folder_writes.begin();
+        let toggles = self.folder_toggle_seq.load(Ordering::SeqCst);
         let folders = self.folder_source()?.change_folders(change).await?;
         let _guard = self.folder_write_lock.lock().await;
+        self.store_folder_answer(folders, toggles)
+    }
+
+    /// Marks an expand or collapse of `folder_id` starting or finishing; returns its number.
+    fn touch_folder_toggle(&self, folder_id: &str) -> u64 {
+        let seq = self.folder_toggle_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        self.folder_toggles_touched
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(folder_id.to_owned(), seq);
+        seq
+    }
+
+    /// Stores the folder list a write answered with. A section expanded or collapsed while the
+    /// write was on its way keeps its stored state: the answer can be older than that change.
+    fn store_folder_answer(&self, mut folders: Vec<ChatFolder>, toggles: u64) -> Result<()> {
+        let touched: Vec<String> = self
+            .folder_toggles_touched
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(_, seq)| **seq > toggles)
+            .map(|(id, _)| id.clone())
+            .collect();
+        if !touched.is_empty() {
+            let stored = self.store.folders()?;
+            for folder in folders
+                .iter_mut()
+                .filter(|folder| touched.contains(&folder.id))
+            {
+                if let Some(record) = stored.iter().find(|record| record.id == folder.id) {
+                    folder.expanded = record.expanded;
+                }
+            }
+        }
         self.store_folders(&folders, &self.store.pinned_channel_ids()?)
     }
 

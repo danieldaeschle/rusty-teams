@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chatsvc::{ChatApp, ConversationState, TrouterEndpoint};
@@ -137,6 +137,9 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) folder_write_lock: tokio::sync::Mutex<()>,
     /// The newest expand or collapse of each section, so an older one never stores over it.
     pub(crate) folder_toggles: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    /// Per section, when its last expand or collapse started or finished, on `folder_toggle_seq`.
+    pub(crate) folder_toggles_touched: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    pub(crate) folder_toggle_seq: AtomicU64,
     pub(crate) presences: Mutex<HashMap<String, Presence>>,
     pub(crate) watched_presence: Mutex<HashSet<String>>,
     pub(crate) presence_endpoint: Mutex<Option<TrouterEndpoint>>,
@@ -207,6 +210,8 @@ impl<R: Remote> SyncEngine<R> {
             settings_writes: UserWrites::default(),
             folder_write_lock: tokio::sync::Mutex::new(()),
             folder_toggles: std::sync::Mutex::default(),
+            folder_toggles_touched: std::sync::Mutex::default(),
+            folder_toggle_seq: AtomicU64::new(0),
             chat_list_settings_lock: tokio::sync::Mutex::new(()),
             presences: Mutex::new(HashMap::new()),
             watched_presence: Mutex::new(HashSet::new()),

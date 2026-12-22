@@ -28,6 +28,8 @@ pub(crate) struct FakeFolders {
     pub(crate) slow_hide: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     /// The same for a section collapse or expand.
     pub(crate) slow_expand: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    /// The same for a move, which answers with the sections of its snapshot.
+    pub(crate) slow_move: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     /// The same for a settings read, which answers with the skin tone of its snapshot.
     pub(crate) slow_settings: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     pub(crate) skin_tone: Mutex<Option<u8>>,
@@ -59,6 +61,7 @@ impl FakeFolders {
             slow_layout: Mutex::new(None),
             slow_hide: Mutex::new(None),
             slow_expand: Mutex::new(None),
+            slow_move: Mutex::new(None),
             slow_settings: Mutex::new(None),
             skin_tone: Mutex::new(None),
             read_skin_tone: Mutex::new(None),
@@ -176,20 +179,27 @@ impl FolderSource for FakeFolders {
                 .lock()
                 .unwrap()
                 .push(format!("move {conversation_id} {target_folder_id}"));
-            let mut state = self.state.lock().unwrap();
-            for folder in state
-                .iter_mut()
-                .filter(|folder| folder.kind == FolderKind::UserCreated)
-            {
-                folder.conversation_ids.retain(|id| id != conversation_id);
+            let answer = {
+                let mut state = self.state.lock().unwrap();
+                for folder in state
+                    .iter_mut()
+                    .filter(|folder| folder.kind == FolderKind::UserCreated)
+                {
+                    folder.conversation_ids.retain(|id| id != conversation_id);
+                }
+                state
+                    .iter_mut()
+                    .find(|folder| folder.id == target_folder_id)
+                    .unwrap()
+                    .conversation_ids
+                    .push(conversation_id.to_owned());
+                state.clone()
+            };
+            let release = self.slow_move.lock().unwrap().take();
+            if let Some(release) = release {
+                let _ = release.await;
             }
-            state
-                .iter_mut()
-                .find(|folder| folder.id == target_folder_id)
-                .unwrap()
-                .conversation_ids
-                .push(conversation_id.to_owned());
-            Ok(state.clone())
+            Ok(answer)
         })
     }
 
@@ -647,7 +657,7 @@ async fn a_section_collapse_is_stored_again_once_teams_has_it() {
             .any(|event| event == CoreEvent::FoldersChanged)
     );
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
     let fake = Arc::new(Fake::default());
     *fake.teams.lock().unwrap() = vec![
@@ -697,6 +707,55 @@ async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
     hidden.unwrap();
 
     engine.refresh_folders().await.unwrap();
+    assert_eq!(engine.store().channel_tabs(CHANNEL).unwrap().len(), 1);
+}
+#[tokio::test(start_paused = true)]
+async fn a_new_channel_layout_waits_for_a_hide_that_overlapped_its_read() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() = vec![
+        serde_json::from_value(serde_json::json!({"id": "alpha", "displayName": "Alpha"})).unwrap(),
+    ];
+    let mut source = FakeFolders::new();
+    Arc::get_mut(&mut source).unwrap().layout = vec![TeamLayoutRecord {
+        rights: Default::default(),
+        team_id: "alpha".into(),
+        hidden: false,
+        channels: vec![ChannelLayoutRecord {
+            substrate_group_id: None,
+            channel_id: CHANNEL.into(),
+            general: false,
+            hidden: false,
+            tabs: vec![ChannelTabRecord {
+                tab_id: "tab-1".into(),
+                name: "Wiki".into(),
+                definition_id: "com.microsoft.teamspace.tab.wiki".into(),
+                open_url: None,
+            }],
+            notifications: Default::default(),
+        }],
+    }];
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    store_alpha_team(&engine);
+    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    // A layout read a moment ago.
+    engine
+        .store()
+        .set_meta_time("team_layout_refreshed_at", chrono::Utc::now())
+        .unwrap();
+
+    // A hide that ends a second after the first read of the new channel's layout.
+    let (release, held) = tokio::sync::oneshot::channel();
+    *source.slow_hide.lock().unwrap() = Some(held);
+    let hide = engine.set_channel_shown(SECRET, false);
+    let create = engine.create_channel("alpha", "Planning", "", ChannelPrivacy::Standard);
+    let end_hide = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        release.send(()).unwrap();
+    };
+    let (hidden, created, ()) = tokio::join!(hide, create, end_hide);
+    hidden.unwrap();
+    created.unwrap();
+
     assert_eq!(engine.store().channel_tabs(CHANNEL).unwrap().len(), 1);
 }
 #[tokio::test]
@@ -750,6 +809,33 @@ async fn a_chat_moved_during_a_collapse_keeps_the_section_collapsed() {
     let work = folders.iter().find(|folder| folder.id == "work").unwrap();
     assert!(!work.expanded);
     assert_eq!(work.conversation_ids, ids(&["c", "a"]));
+}
+#[tokio::test]
+async fn a_section_collapsed_while_a_move_waits_stays_collapsed() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_folders().await.unwrap();
+
+    let (release, held) = tokio::sync::oneshot::channel();
+    *source.slow_move.lock().unwrap() = Some(held);
+    // Teams answers the move with the sections as they were before the collapse, and that
+    // answer arrives after the collapse finished.
+    let mv = engine.move_to_folder("a", "work", None);
+    let collapse = async {
+        engine.store().set_folder_expanded("work", false).unwrap();
+        engine.set_folder_expanded("work", false).await.unwrap();
+        release.send(()).unwrap();
+    };
+    let (moved, ()) = tokio::join!(mv, collapse);
+    moved.unwrap();
+
+    let folders = engine.chat_folders().unwrap();
+    let work = folders.iter().find(|folder| folder.id == "work").unwrap();
+    assert!(!work.expanded);
+    assert_eq!(work.conversation_ids, ids(&["c", "a"]));
+    let fav = folders.iter().find(|folder| folder.id == "fav").unwrap();
+    assert!(fav.expanded);
 }
 #[tokio::test]
 async fn a_skin_tone_set_during_a_slow_settings_read_stays_set() {

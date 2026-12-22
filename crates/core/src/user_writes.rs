@@ -8,6 +8,8 @@ pub(crate) struct UserWrites {
     /// Bumped when a write starts and when it ends.
     changes: AtomicU64,
     in_flight: AtomicU64,
+    /// Woken when the last running write ends.
+    idle: tokio::sync::Notify,
 }
 
 impl UserWrites {
@@ -19,6 +21,20 @@ impl UserWrites {
     /// No write started, ended or is still running since `mark`.
     pub(crate) fn none_since(&self, mark: u64) -> bool {
         self.in_flight.load(Ordering::SeqCst) == 0 && self.changes.load(Ordering::SeqCst) == mark
+    }
+
+    /// Returns once no write is running.
+    pub(crate) async fn idle(&self) {
+        loop {
+            let notified = self.idle.notified();
+            tokio::pin!(notified);
+            // Registered before the check, so a write ending in between still wakes it.
+            notified.as_mut().enable();
+            if self.in_flight.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            notified.await;
+        }
     }
 
     /// A write that lasts until the returned value is dropped, failed or not.
@@ -36,7 +52,9 @@ pub(crate) struct UserWrite<'a> {
 impl Drop for UserWrite<'_> {
     fn drop(&mut self) {
         self.writes.changes.fetch_add(1, Ordering::SeqCst);
-        self.writes.in_flight.fetch_sub(1, Ordering::SeqCst);
+        if self.writes.in_flight.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.writes.idle.notify_waiters();
+        }
     }
 }
 
