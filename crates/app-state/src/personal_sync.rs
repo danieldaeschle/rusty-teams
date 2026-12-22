@@ -573,7 +573,7 @@ async fn sync_once(
     // Names and previews come from stored messages. Run preview backfill on every pass where
     // messages were fetched or when a chat still has a blank preview / deleted latest message.
     let titles_changed = fetched > 0 && enrich_titles_from_messages(store, &my_user_id);
-    let previews_changed = backfill_missing_previews(store);
+    let previews_changed = backfill_missing_previews(store, &to_read);
     if titles_changed || previews_changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
@@ -1314,12 +1314,12 @@ async fn fetch_changed_messages(
 /// Backfills `last_message_preview` / `last_message_deleted` from the newest stored message
 /// for personal chats whose list row arrived with no preview (such as voice notes or deleted
 /// messages). Returns `true` when any chat row changed.
-fn backfill_missing_previews(store: &Store) -> bool {
+fn backfill_missing_previews(store: &Store, pending: &HashSet<String>) -> bool {
     let Ok(chats) = store.recent_chats(TRACKED_CHATS) else {
         return false;
     };
     let mut updated = Vec::new();
-    for mut chat in chats {
+    for mut chat in chats.into_iter().filter(|chat| !pending.contains(&chat.id)) {
         let Ok(messages) = store.messages(&chat.id, None, 1) else {
             continue;
         };
@@ -1348,6 +1348,13 @@ fn backfill_missing_previews(store: &Store) -> bool {
         {
             continue;
         }
+        if chat.last_message_deleted
+            && chat
+                .last_message_at
+                .is_some_and(|chat_at| latest.created_at <= chat_at)
+        {
+            continue;
+        }
         chat.last_message_deleted = false;
         let preview = teams_core::preview_text(&latest.body_html)
             .filter(|text| !text.trim().is_empty())
@@ -1369,6 +1376,8 @@ fn backfill_missing_previews(store: &Store) -> bool {
             });
         if let Some(preview) = preview {
             chat.last_message_preview = Some(preview);
+            chat.last_message_sender_id = latest.sender_id.clone();
+            chat.last_message_sender_name = latest.sender_name.clone();
             chat.preview_at = Some(latest.created_at);
             updated.push(chat);
         }
