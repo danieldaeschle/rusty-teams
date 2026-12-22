@@ -2768,6 +2768,13 @@ fn a_listed_departure_is_checked_once_for_an_earlier_message() {
         store.chats_with_unchecked_departure(10).unwrap(),
         [("group".to_owned(), at(11))]
     );
+    // The chat keeps its time; read, hidden or cleared, it goes up to the departure.
+    assert_eq!(
+        store.chat("group").unwrap().unwrap().last_message_at,
+        Some(at(10))
+    );
+    assert_eq!(store.newest_listed_at("group").unwrap(), Some(at(11)));
+    assert_eq!(store.newest_listed_at("missing").unwrap(), None);
 
     store.set_departure_checked("group", at(11)).unwrap();
     assert!(store.chats_with_unchecked_departure(10).unwrap().is_empty());
@@ -2809,6 +2816,7 @@ fn a_listed_departure_is_checked_once_for_an_earlier_message() {
         .upsert_chats(&[chat("group", "Crew", Some(at(13)))])
         .unwrap();
     assert_eq!(store.chat_listed_departures(&ids).unwrap()["group"], None);
+    assert_eq!(store.newest_listed_at("group").unwrap(), Some(at(13)));
     assert!(store.chats_with_unchecked_departure(10).unwrap().is_empty());
 }
 

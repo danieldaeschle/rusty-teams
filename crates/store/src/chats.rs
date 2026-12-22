@@ -137,6 +137,20 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// A chat's newest listed event: its time, or a departure or rename listed after it, which
+    /// keeps the chat at its time. Read, hidden or cleared up to here, the same listing does not
+    /// count the chat unread or bring it back.
+    pub fn newest_listed_at(&self, chat_id: &str) -> Result<Option<DateTime<Utc>>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT last_message_at, listed_departure_at FROM chats WHERE id = ?1",
+        )?;
+        let mut rows = statement.query_map([chat_id], |row| {
+            Ok(optional_from_millis(row.get(0)?).max(optional_from_millis(row.get(1)?)))
+        })?;
+        Ok(rows.next().transpose()?.flatten())
+    }
+
     /// Per chat, the listed departure or rename it keeps its stored time for, or none.
     pub fn chat_listed_departures(
         &self,
@@ -324,17 +338,6 @@ impl Store {
     /// unread stay. `read_until` is the newest message the read saw. The line is stored only when
     /// that read reaches the chat's last message, the line is not newer than it, and no newer line
     /// is stored. Returns whether the row changed.
-    /// Moves a chat's time forward to `at`, never back. Returns whether the row changed.
-    pub fn raise_chat_time(&self, chat_id: &str, at: DateTime<Utc>) -> Result<bool> {
-        let connection = self.lock()?;
-        let changed = connection.execute(
-            "UPDATE chats SET last_message_at = ?2
-             WHERE id = ?1 AND (last_message_at IS NULL OR last_message_at < ?2)",
-            params![chat_id, to_millis(at)],
-        )?;
-        Ok(changed > 0)
-    }
-
     pub fn fill_chat_line(
         &self,
         chat_id: &str,
