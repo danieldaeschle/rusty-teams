@@ -839,6 +839,15 @@ fn cache_key(event: &CalendarEvent) -> String {
     )
 }
 
+/// A provider event occurrence before cross-calendar merging.
+pub(super) fn same_source_event(left: &CalendarEvent, right: &CalendarEvent) -> bool {
+    left.source == right.source
+        && left.account_id == right.account_id
+        && left.calendar_id == right.calendar_id
+        && left.object_id == right.object_id
+        && left.start == right.start
+}
+
 /// A source that failed keeps its previous events on screen instead of blanking the week.
 /// When the round already returned some events for that source (partial calendar failure),
 /// previous events are left out so successful calendars are not duplicated. For Google the
@@ -867,15 +876,7 @@ fn failed_source_events(
                     }
             })
         })
-        .filter(|old| {
-            !events.iter().any(|fresh| {
-                fresh.source == old.source
-                    && fresh.account_id == old.account_id
-                    && fresh.calendar_id == old.calendar_id
-                    && fresh.object_id == old.object_id
-                    && fresh.start == old.start
-            })
-        })
+        .filter(|old| !events.iter().any(|fresh| same_source_event(fresh, old)))
         .cloned()
         .collect()
 }
@@ -986,13 +987,10 @@ fn home_calendar(home: &store::CalendarRef) -> Option<chatsvc::HomeCalendar<'_>>
 
 fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent]) {
     for event in events {
-        let Some(old) = previous.iter().find(|candidate| {
-            candidate.object_id == event.object_id
-                && candidate.source == event.source
-                && candidate.account_id == event.account_id
-                && candidate.calendar_id == event.calendar_id
-                && candidate.start == event.start
-        }) else {
+        let Some(old) = previous
+            .iter()
+            .find(|candidate| same_source_event(candidate, event))
+        else {
             continue;
         };
         if event.body_preview.is_none() {

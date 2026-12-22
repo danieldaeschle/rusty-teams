@@ -4,6 +4,7 @@ use gpui_kit::Context;
 use tokio::sync::oneshot;
 
 use super::agenda::demo_join_url;
+use super::week::same_source_event;
 use crate::app_state::AppState;
 use crate::runtime;
 
@@ -255,11 +256,18 @@ impl AppState {
             .calendar_events
             .iter_mut()
             .chain(self.calendar_week.events.iter_mut())
-            .chain(self.calendar_week.source_events.iter_mut())
-            .chain(self.calendar_week.restored_events.iter_mut())
             .filter(|event| event.object_id == event_id)
         {
             event.response = response;
+            for snapshot in self
+                .calendar_week
+                .source_events
+                .iter_mut()
+                .chain(self.calendar_week.restored_events.iter_mut())
+                .filter(|snapshot| same_source_event(snapshot, event))
+            {
+                snapshot.response = response;
+            }
         }
         self.meeting_toasts.recheck();
         self.calls_list.invalidate();
@@ -286,12 +294,14 @@ impl AppState {
                 removed = Some(event);
             }
         }
-        self.calendar_week
-            .source_events
-            .retain(|event| event.object_id != event_id);
-        self.calendar_week
-            .restored_events
-            .retain(|event| event.object_id != event_id);
+        if let Some(removed) = &removed {
+            self.calendar_week
+                .source_events
+                .retain(|event| !same_source_event(event, removed));
+            self.calendar_week
+                .restored_events
+                .retain(|event| !same_source_event(event, removed));
+        }
         self.meeting_toasts.recheck();
         self.calls_list.invalidate();
         self.save_calendar_cache();
@@ -310,7 +320,8 @@ impl AppState {
                 .calendar_week
                 .source_events
                 .iter()
-                .any(|existing| existing.object_id == event.object_id)
+                .chain(self.calendar_week.restored_events.iter())
+                .any(|existing| same_source_event(existing, &event))
             {
                 self.calendar_week.source_events.push(event.clone());
             }
