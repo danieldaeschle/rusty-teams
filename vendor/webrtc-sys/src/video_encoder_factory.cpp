@@ -778,4 +778,21 @@ std::unique_ptr<webrtc::VideoEncoder> VideoEncoderFactory::Create(
   return encoder;
 }
 
+bool IsVaapiPrimaryH264Encoder() {
+#if defined(__linux__) && defined(USE_VAAPI_VIDEO_CODEC)
+  const PreferredHwEncoderConfig preferred = GetPreferredHwEncoderConfig();
+#if defined(USE_NVIDIA_VIDEO_CODEC)
+  if (preferred.encoder != PreferredHwEncoder::kVaapi &&
+      webrtc::NvidiaVideoEncoderFactory::IsSupported()) {
+    return false;
+  }
+#else
+  (void)preferred;
+#endif
+  return webrtc::VAAPIVideoEncoderFactory::IsSupported();
+#else
+  return false;
+#endif
+}
+
 }  // namespace livekit_ffi

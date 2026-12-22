@@ -107,6 +107,194 @@ pub fn flatpak_profile_folders(home_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Snap names of Firefox-family browsers. A confined snap sees non-hidden files under `$HOME`
+/// and nothing of `~/.local/share`, so the session profile lives in the snap's own `common`
+/// folder, which is not hidden.
+const SNAP_FIREFOX_NAMES: [&str; 5] = ["firefox", "zen", "zen-browser", "librewolf", "floorp"];
+const SNAP_WRAPPER_LIMIT: u64 = 4096;
+
+/// NOTE: the snap `home` interface hides dotted folders. Firefox then cannot create the
+/// profile lock and reports that it is already running (#514).
+fn snap_data_dir(home_dir: &Path, snap_name: &str) -> PathBuf {
+    home_dir.join("snap").join(snap_name).join("common")
+}
+
+/// The folders a snap Firefox-family browser keeps the app's profiles in. Known names are
+/// always listed. Any other `~/snap/<name>/common` that exists is listed too, so a session
+/// written under a detected snap name is still removed at sign-out.
+pub fn snap_profile_folders(home_dir: &Path) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = SNAP_FIREFOX_NAMES
+        .iter()
+        .map(|name| snap_data_dir(home_dir, name))
+        .collect();
+    let Ok(entries) = std::fs::read_dir(home_dir.join("snap")) else {
+        return folders;
+    };
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if snap_name_token(&name).as_deref() != Some(name.as_str()) {
+            continue;
+        }
+        if SNAP_FIREFOX_NAMES.contains(&name.as_str()) {
+            continue;
+        }
+        let common = snap_data_dir(home_dir, &name);
+        if common.is_dir() {
+            folders.push(common);
+        }
+    }
+    folders
+}
+
+/// The snap name of a Firefox-family browser: `/snap/bin/<name>`, a path under `/snap/<name>/`,
+/// or a small wrapper that starts `/snap/bin/<name>` (Ubuntu's `/usr/bin/firefox`).
+/// Each symlink hop is checked before the final target, so an intermediate `/snap/bin/firefox`
+/// is not lost when the launcher binary itself is not a wrapper.
+pub(crate) fn snap_browser(path: &Path) -> Option<String> {
+    let mut current = path.to_path_buf();
+    for _ in 0..16 {
+        if let Some(name) =
+            snap_name_from_path(&current).or_else(|| snap_name_from_wrapper(&current))
+        {
+            return Some(name);
+        }
+        let Some(target) = crate::host::read_link(&current) else {
+            break;
+        };
+        current = if target.is_absolute() {
+            target
+        } else {
+            current
+                .parent()
+                .unwrap_or_else(|| Path::new("/"))
+                .join(target)
+        };
+    }
+    if let Some(name) = snap_name_from_path(&current).or_else(|| snap_name_from_wrapper(&current)) {
+        return Some(name);
+    }
+    // A tree of regular directories under /opt can still resolve into /snap/<name>/...
+    let canonical = crate::host::canonicalize(path)?;
+    (canonical != path)
+        .then(|| snap_name_from_path(&canonical))
+        .flatten()
+}
+
+fn snap_name_from_path(path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    if let Some(rest) = text.strip_prefix("/snap/bin/") {
+        return snap_name_token(rest);
+    }
+    let rest = text.strip_prefix("/snap/")?;
+    let name = rest.split('/').next()?;
+    (name != "bin").then(|| snap_name_token(name)).flatten()
+}
+
+fn snap_name_token(text: &str) -> Option<String> {
+    let name: String = text
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+fn snap_name_from_wrapper(path: &Path) -> Option<String> {
+    let len = crate::host::file_len(path)?;
+    if len > SNAP_WRAPPER_LIMIT {
+        return None;
+    }
+    let text = crate::host::read_to_string(path)?;
+    text.lines().find_map(snap_name_from_wrapper_line)
+}
+
+/// A snap launcher path counts only as a command word (first word of a clause, or after
+/// `exec`), not as quoted message text such as `echo "# /snap/bin/firefox"`.
+fn snap_name_from_wrapper_line(line: &str) -> Option<String> {
+    let line = strip_shell_comment(line);
+    if line.is_empty() {
+        return None;
+    }
+    let mut rest = line.trim_start();
+    let mut expect_command = true;
+    while let Some((word, after)) = next_shell_word(rest) {
+        rest = after.trim_start();
+        if matches!(word, ";" | "&&" | "||") {
+            expect_command = true;
+            continue;
+        }
+        if !expect_command {
+            continue;
+        }
+        if matches!(word, "exec" | "then" | "else" | "do" | "if" | "elif") {
+            continue;
+        }
+        if is_shell_assignment(word) {
+            continue;
+        }
+        let path = word.trim_matches(|c| matches!(c, '"' | '\''));
+        if let Some(name) = path.strip_prefix("/snap/bin/") {
+            return snap_name_token(name);
+        }
+        expect_command = false;
+    }
+    None
+}
+
+fn is_shell_assignment(word: &str) -> bool {
+    let bare = word.trim_matches(|c| matches!(c, '"' | '\''));
+    !bare.starts_with('/') && bare.contains('=')
+}
+
+fn next_shell_word(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_start();
+    if text.is_empty() {
+        return None;
+    }
+    if text.starts_with(';') {
+        return Some((&text[..1], &text[1..]));
+    }
+    if let Some(op) = ["&&", "||"].iter().find(|op| text.starts_with(*op)) {
+        return Some((&text[..op.len()], &text[op.len()..]));
+    }
+    match text.chars().next() {
+        Some(q) if q == '"' || q == '\'' => {
+            let rest = &text[q.len_utf8()..];
+            let end = rest.find(q)?;
+            let word = &text[..q.len_utf8() + end + q.len_utf8()];
+            Some((word, &text[word.len()..]))
+        }
+        _ => {
+            let end = text
+                .char_indices()
+                .find(|(_, c)| c.is_whitespace() || *c == ';')
+                .map(|(index, _)| index)
+                .unwrap_or(text.len());
+            Some((&text[..end], &text[end..]))
+        }
+    }
+}
+
+/// Drops an unquoted `#` comment; `#` inside quotes stays part of the command.
+fn strip_shell_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut chars = line.char_indices();
+    while let Some((index, ch)) = chars.next() {
+        match ch {
+            '\\' if in_double => {
+                let _ = chars.next();
+            }
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '#' if !in_single && !in_double => return line[..index].trim(),
+            _ => {}
+        }
+    }
+    line.trim()
+}
+
 /// The protocol family of the sign-in browser: Chromium speaks CDP, Firefox WebDriver BiDi.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
@@ -267,7 +455,8 @@ impl Config {
     /// Firefox-based one on Linux and macOS. A Firefox browser gets its own profile, and a
     /// Flatpak browser keeps its profiles in its own data folder. When the app runs in a Flatpak
     /// too, its sandbox cannot see that folder: the profile stays in the app's data folder and
-    /// the browser is given that one folder when it starts.
+    /// the browser is given that one folder when it starts. A snap Firefox keeps its profile
+    /// under `~/snap/<name>/common`, which the snap can write.
     pub(crate) fn select_browser(
         mut self,
         chosen: Option<PathBuf>,
@@ -297,8 +486,34 @@ impl Config {
         }
         if self.engine == Engine::Firefox {
             self = self.with_profile_name(FIREFOX_PROFILE_NAME);
+            if let Ok(executable) = find_browser(&self.search, path_variable, exists) {
+                self = self.with_snap_profile(&executable, home_dir);
+            }
         }
         self
+    }
+
+    /// Puts a snap Firefox profile where the snap can write it. Mode files stay in the app's
+    /// data folder, as they do for a Flatpak browser.
+    fn with_snap_profile(self, executable: &Path, home_dir: Option<&Path>) -> Config {
+        let Some(home) = home_dir else {
+            return self;
+        };
+        if self.engine != Engine::Firefox {
+            return self;
+        }
+        let Some(snap) = snap_browser(executable) else {
+            return self;
+        };
+        let name = self
+            .profile
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(FIREFOX_PROFILE_NAME)
+            .to_owned();
+        let mut config = self;
+        config.profile_parent = path_text(&snap_data_dir(home, &snap));
+        config.with_profile_name(&name)
     }
 
     pub fn resolve(
@@ -993,6 +1208,189 @@ mod tests {
             );
         assert!(matches!(config.search, BrowserSearch::Named(_)));
         assert_eq!(config.profile, "/data/rusty-teams-chrome");
+    }
+
+    #[test]
+    fn a_snap_firefox_keeps_its_profile_in_the_snap_common_folder() {
+        let firefox = select_on_linux("/snap/bin/firefox");
+        assert_eq!(firefox.engine, Engine::Firefox);
+        assert_eq!(
+            Path::new(&firefox.profile),
+            Path::new("/home/joe/snap/firefox/common/rusty-teams-firefox")
+        );
+        assert_eq!(
+            firefox.mode_file,
+            PathBuf::from("/home/joe/.local/share/rusty-teams-firefox.mode")
+        );
+        let second_account = firefox.with_profile_name("rusty-teams-firefox-2");
+        assert_eq!(
+            Path::new(&second_account.profile),
+            Path::new("/home/joe/snap/firefox/common/rusty-teams-firefox-2")
+        );
+        let under_snap = select_on_linux("/snap/firefox/current/usr/lib/firefox/firefox");
+        assert_eq!(
+            Path::new(&under_snap.profile),
+            Path::new("/home/joe/snap/firefox/common/rusty-teams-firefox")
+        );
+        let other = select_on_linux("/snap/bin/firefox-test");
+        assert_eq!(other.engine, Engine::Firefox);
+        assert_eq!(
+            Path::new(&other.profile),
+            Path::new("/home/joe/snap/firefox-test/common/rusty-teams-firefox")
+        );
+    }
+
+    #[test]
+    fn an_existing_snap_common_folder_is_listed_for_sign_out() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join("snap/firefox-test/common")).unwrap();
+        std::fs::create_dir_all(home.path().join("snap/not a snap/common")).unwrap();
+        let folders = snap_profile_folders(home.path());
+        for name in SNAP_FIREFOX_NAMES {
+            assert!(
+                folders.contains(&home.path().join("snap").join(name).join("common")),
+                "{name}"
+            );
+        }
+        assert!(folders.contains(&home.path().join("snap/firefox-test/common")));
+        assert!(!folders.contains(&home.path().join("snap/not a snap/common")));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn automatic_snap_firefox_uses_the_snap_common_folder() {
+        let to_local = |path: &str| path.to_owned();
+        let inputs = ConfigInputs {
+            windows_variables: HashMap::new(),
+            linux_data_dir: Some(PathBuf::from("/home/joe/.local/share")),
+            home_dir: Some(PathBuf::from("/home/joe")),
+            to_local: &to_local,
+        };
+        let path = std::env::join_paths(["/snap/bin"]).unwrap();
+        let config = Config::resolve(Platform::Linux, 9222, &inputs)
+            .unwrap()
+            .select_browser(
+                None,
+                Some(Path::new("/home/joe")),
+                false,
+                &path,
+                &|candidate| candidate == Path::new("/snap/bin/firefox"),
+            );
+        assert_eq!(config.engine, Engine::Firefox);
+        assert_eq!(
+            Path::new(&config.profile),
+            Path::new("/home/joe/snap/firefox/common/rusty-teams-firefox")
+        );
+    }
+
+    #[test]
+    fn a_snap_wrapper_script_counts_as_snap_firefox() {
+        let directory = tempfile::tempdir().unwrap();
+        let wrapper = directory.path().join("firefox");
+        std::fs::write(&wrapper, "#!/bin/sh\nexec /snap/bin/firefox \"$@\"\n").unwrap();
+        let firefox = select_on_linux(wrapper.to_str().unwrap());
+        assert_eq!(firefox.engine, Engine::Firefox);
+        assert_eq!(
+            Path::new(&firefox.profile),
+            Path::new("/home/joe/snap/firefox/common/rusty-teams-firefox")
+        );
+        let distro = directory.path().join("firefox-distro");
+        std::fs::write(&distro, "#!/bin/sh\nexec /usr/lib/firefox/firefox \"$@\"\n").unwrap();
+        let distro = select_on_linux(distro.to_str().unwrap());
+        assert_eq!(
+            Path::new(&distro.profile),
+            Path::new("/home/joe/.local/share/rusty-teams-firefox")
+        );
+
+        let commented = directory.path().join("firefox-commented");
+        std::fs::write(
+            &commented,
+            "#!/bin/sh\n# exec /snap/bin/firefox \"$@\"\nexec /usr/lib/firefox/firefox \"$@\"\n",
+        )
+        .unwrap();
+        assert_eq!(snap_browser(&commented), None);
+        let commented = select_on_linux(commented.to_str().unwrap());
+        assert_eq!(
+            Path::new(&commented.profile),
+            Path::new("/home/joe/.local/share/rusty-teams-firefox")
+        );
+
+        let quoted_hash = directory.path().join("firefox-quoted-hash");
+        std::fs::write(
+            &quoted_hash,
+            "#!/bin/sh\nLABEL=\"#\"; exec /snap/bin/firefox \"$@\"\n",
+        )
+        .unwrap();
+        assert_eq!(snap_browser(&quoted_hash).as_deref(), Some("firefox"));
+
+        let echo_path = directory.path().join("firefox-echo-path");
+        std::fs::write(
+            &echo_path,
+            "#!/bin/sh\necho \"# /snap/bin/firefox\"\nexec /usr/lib/firefox/firefox \"$@\"\n",
+        )
+        .unwrap();
+        assert_eq!(snap_browser(&echo_path), None);
+
+        let then_path = directory.path().join("firefox-then");
+        std::fs::write(
+            &then_path,
+            "#!/bin/sh\nif true; then exec /snap/bin/firefox \"$@\"; fi\n",
+        )
+        .unwrap();
+        assert_eq!(snap_browser(&then_path).as_deref(), Some("firefox"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_hop_through_snap_bin_counts_as_snap_firefox() {
+        let directory = tempfile::tempdir().unwrap();
+        let hop = directory.path().join("firefox-hop");
+        let selected = directory.path().join("firefox");
+        std::os::unix::fs::symlink("/snap/bin/firefox", &hop).unwrap();
+        std::os::unix::fs::symlink(&hop, &selected).unwrap();
+        assert_eq!(snap_browser(&selected).as_deref(), Some("firefox"));
+        let firefox = select_on_linux(selected.to_str().unwrap());
+        assert_eq!(
+            Path::new(&firefox.profile),
+            Path::new("/home/joe/snap/firefox/common/rusty-teams-firefox")
+        );
+    }
+
+    #[test]
+    fn a_distro_firefox_keeps_its_profile_in_the_app_data_folder() {
+        let firefox = select_on_linux("/usr/lib/firefox/firefox");
+        assert_eq!(firefox.engine, Engine::Firefox);
+        assert_eq!(
+            Path::new(&firefox.profile),
+            Path::new("/home/joe/.local/share/rusty-teams-firefox")
+        );
+        assert_eq!(snap_browser(Path::new("/usr/lib/firefox/firefox")), None);
+        assert_eq!(
+            snap_browser(Path::new("/snap/bin/firefox")).as_deref(),
+            Some("firefox")
+        );
+    }
+
+    #[test]
+    fn a_snap_firefox_is_not_moved_without_a_home_folder() {
+        let to_local = |path: &str| path.to_owned();
+        let inputs = ConfigInputs {
+            windows_variables: HashMap::new(),
+            linux_data_dir: Some(PathBuf::from("/data")),
+            home_dir: None,
+            to_local: &to_local,
+        };
+        let config = Config::resolve(Platform::Linux, 9222, &inputs)
+            .unwrap()
+            .select_browser(
+                Some(PathBuf::from("/snap/bin/firefox")),
+                None,
+                false,
+                &OsString::new(),
+                &|_| true,
+            );
+        assert_eq!(config.engine, Engine::Firefox);
+        assert_eq!(config.profile, "/data/rusty-teams-firefox");
     }
 
     #[test]

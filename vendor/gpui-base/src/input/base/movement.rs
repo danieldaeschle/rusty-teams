@@ -3,9 +3,9 @@ use gpui::{Context, Pixels, Point, Window};
 use sum_tree::Bias;
 
 use crate::input::{
-    InputBaseState, MoveDown, MoveEnd, MoveHome, MoveLeft, MovePageDown, MovePageUp, MoveRight,
-    MoveToEnd, MoveToNextWord, MoveToPreviousWord, MoveToStart, MoveUp, RopeExt as _,
-    cursor::CursorSelection,
+    InlineTokenSpan, InputBaseState, MoveDown, MoveEnd, MoveHome, MoveLeft, MovePageDown,
+    MovePageUp, MoveRight, MoveToEnd, MoveToNextWord, MoveToPreviousWord, MoveToStart, MoveUp,
+    RopeExt as _, cursor::CursorSelection, display_map::LineLayout,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -14,7 +14,180 @@ pub(crate) enum MoveDirection {
     Down,
 }
 
+/// A side of the caret as it is drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Side {
+    Left,
+    Right,
+}
+
 impl<M: InputModeKind> InputBaseState<M> {
+    /// Whether the caret is at the last place that the left or right arrow key reaches in the
+    /// direction of reading.
+    pub fn arrow_key_ends_the_text(&self, to_left: bool) -> bool {
+        let side = if to_left { Side::Left } else { Side::Right };
+        let sel = self.active_selection();
+        self.is_forward(sel.cursor_offset(), side)
+            && self.character_beside(sel, side) == sel.cursor_offset()
+    }
+
+    /// The direction of a line. One without letters goes on like the line above it, or else
+    /// the one below. The name in a mention says nothing about the text around it.
+    fn reads_from_right_at(&self, offset: usize) -> bool {
+        if self.masked {
+            return false;
+        }
+        let row = self.text.offset_to_point(offset).row;
+        (0..=row)
+            .rev()
+            .chain(row + 1..self.text.lines_len())
+            .find_map(|row| {
+                let mut offset = self.text.line_start_offset(row);
+                let typed = self.text.slice_line(row).chars().filter(|character| {
+                    let start = offset;
+                    offset += character.len_utf8();
+                    let is_inside = |token: &InlineTokenSpan| {
+                        !token.token().is_displayed_as_text() && token.range().contains(&start)
+                    };
+                    !self.token_spans().iter().any(is_inside)
+                });
+                gpui::reads_from_right(typed)
+            })
+            .unwrap_or(false)
+    }
+
+    /// Whether a step to `side` leads on through the lines of the text.
+    fn is_forward(&self, offset: usize, side: Side) -> bool {
+        self.reads_from_right_at(offset) == (side == Side::Left)
+    }
+
+    /// The laid out line at the offset, when its text does not simply run from left to right.
+    /// An empty input lays out its placeholder, whose places are not in the text.
+    fn reordered_line_at(&self, offset: usize) -> Option<&LineLayout> {
+        let row = self.text.offset_to_point(offset).row;
+        let layout = self.last_layout.as_ref()?;
+        if layout.document_revision != self.document_revision {
+            return None;
+        }
+        let line = layout.line(row)?;
+        let shows_text = line.len() == self.text.slice_line(row).len();
+        (shows_text && (line.is_reordered() || self.reads_from_right_at(offset))).then_some(line)
+    }
+
+    pub(super) fn character_beside(&self, sel: &CursorSelection, side: Side) -> usize {
+        self.offset_beside(sel.cursor_offset(), self.line_end_affinity_for(sel), side)
+    }
+
+    fn offset_beside(&self, offset: usize, line_end_affinity: bool, side: Side) -> usize {
+        let caret = self.text.offset_to_point(offset);
+        let line_start = offset - caret.column;
+        let forward = self.is_forward(offset, side);
+        let step = |offset| {
+            if forward {
+                self.next_boundary(offset)
+            } else {
+                self.previous_boundary(offset)
+            }
+        };
+        let to_right = side == Side::Right;
+        let next = if let Some(line) = self.reordered_line_at(offset) {
+            let reads_from_right = self.reads_from_right_at(offset);
+            let beside =
+                line.caret_beside(caret.column, line_end_affinity, to_right, reads_from_right);
+            if let Some(column) = beside {
+                let next = line_start + column;
+                // The end of a wrapped row is drawn again at the start of the next one, and
+                // there is no place between the two characters of a Windows line end.
+                let is_same_place = next == offset && line_end_affinity;
+                if is_same_place || self.cursor_boundary(next, Bias::Left) != next {
+                    return self.offset_beside(next, false, side);
+                }
+                return next;
+            }
+            let line_edge = if forward {
+                line_start + line.len()
+            } else {
+                line_start
+            };
+            let next = step(line_edge);
+            if next == line_edge {
+                return offset;
+            }
+            next
+        } else {
+            step(offset)
+        };
+
+        // Into a line of the same direction the caret goes on from the edge it comes to. One
+        // of the other direction starts or ends on the far side.
+        let next_caret = self.text.offset_to_point(next);
+        if next_caret.row == caret.row || self.is_forward(next, side) != forward {
+            return next;
+        }
+        self.reordered_line_at(next)
+            .and_then(|line| {
+                let row = if forward {
+                    0
+                } else {
+                    line.wrapped_lines.len().checked_sub(1)?
+                };
+                line.caret_at_edge(row, !to_right)
+            })
+            .map_or(next, |column| next - next_caret.column + column)
+    }
+
+    pub(super) fn word_beside(&self, sel: &CursorSelection, side: Side) -> usize {
+        let start = sel.cursor_offset();
+        if self.reordered_line_at(start).is_none() {
+            return if self.is_forward(start, side) {
+                self.next_end_of_word_at(start)
+            } else {
+                self.previous_start_of_word_at(start)
+            };
+        }
+        // The far end of a word in the direction the caret takes through it.
+        let row = self.text.offset_to_point(start).row;
+        let mut offset = start;
+        let mut line_end_affinity = self.line_end_affinity_for(sel);
+        loop {
+            let next = self.offset_beside(offset, line_end_affinity, side);
+            let is_word_edge = if next > offset {
+                self.next_end_of_word_at(offset) == next
+            } else {
+                self.previous_start_of_word_at(offset) == next
+            };
+            if next == offset || is_word_edge || self.text.offset_to_point(next).row != row {
+                return next;
+            }
+            offset = next;
+            line_end_affinity = false;
+        }
+    }
+
+    /// The end of a selection on the given side, as it is drawn.
+    fn selection_edge(&self, sel: &CursorSelection, side: Side) -> usize {
+        let drawn = |offset, line_end_affinity| {
+            let line = self.reordered_line_at(offset)?;
+            let layout = self.last_layout.as_ref()?;
+            let caret = self.text.offset_to_point(offset);
+            let position = line.position_for_index(caret.column, layout, line_end_affinity)?;
+            Some((caret.row, position))
+        };
+        let end_is_right = match (drawn(sel.start, false), drawn(sel.end, true)) {
+            (Some((start_row, start)), Some((end_row, end)))
+                if start_row == end_row && start.y == end.y =>
+            {
+                start.x <= end.x
+            }
+            _ => self.is_forward(sel.end, Side::Right),
+        };
+        if end_is_right == (side == Side::Right) {
+            sel.end
+        } else {
+            sel.start
+        }
+    }
+
     /// Compute the column anchor for the given `offset`. Wrap/fold-aware.
     pub(super) fn preferred_column_for(&self, offset: usize) -> Option<(Pixels, usize)> {
         self.preferred_column_for_with_affinity(offset, false)
@@ -291,37 +464,22 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     pub(super) fn left(&mut self, _: &MoveLeft, window: &mut Window, cx: &mut Context<Self>) {
-        // With a lone cursor at the very start there is nowhere to move.
+        self.move_sideways(Side::Left, window, cx);
+    }
+
+    pub(super) fn right(&mut self, _: &MoveRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_sideways(Side::Right, window, cx);
+    }
+
+    fn move_sideways(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
+        // With a lone cursor at the edge of the text there is nowhere to move.
         // Propagate the keystroke so an ancestor (e.g. a navigable command
         // palette) can act on it. This is harmless when nothing is bound there.
         // With multiple cursors the others can still move, so only the
         // single-cursor case propagates.
-        if self.selections.is_single() && self.active_selection().is_empty() && self.cursor() == 0 {
-            cx.propagate();
-            return;
-        }
-
-        self.move_all_cursors(
-            |s, sel| {
-                let offset = if sel.is_empty() {
-                    s.previous_boundary(sel.cursor_offset())
-                } else {
-                    sel.start
-                };
-                (offset, s.preferred_column_for(offset), false)
-            },
-            None,
-            window,
-            cx,
-        );
-    }
-
-    pub(super) fn right(&mut self, _: &MoveRight, window: &mut Window, cx: &mut Context<Self>) {
-        // Mirror `left`: a lone cursor at the end of the text has nowhere to
-        // move, so let the keystroke bubble to an ancestor.
         if self.selections.is_single()
             && self.active_selection().is_empty()
-            && self.cursor() == self.text.len()
+            && self.character_beside(self.active_selection(), side) == self.cursor()
         {
             cx.propagate();
             return;
@@ -330,9 +488,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.move_all_cursors(
             |s, sel| {
                 let offset = if sel.is_empty() {
-                    s.next_boundary(sel.cursor_offset())
+                    s.character_beside(sel, side)
                 } else {
-                    sel.end
+                    s.selection_edge(sel, side)
                 };
                 (offset, s.preferred_column_for(offset), false)
             },
@@ -435,7 +593,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     ) {
         self.move_all_cursors(
             |s, sel| {
-                let offset = s.previous_start_of_word_at(sel.cursor_offset());
+                let offset = s.word_beside(sel, Side::Left);
                 (offset, s.preferred_column_for(offset), false)
             },
             None,
@@ -452,7 +610,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     ) {
         self.move_all_cursors(
             |s, sel| {
-                let offset = s.next_end_of_word_at(sel.cursor_offset());
+                let offset = s.word_beside(sel, Side::Right);
                 (offset, s.preferred_column_for(offset), false)
             },
             None,

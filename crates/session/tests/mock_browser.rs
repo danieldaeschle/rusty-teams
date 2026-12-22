@@ -310,7 +310,7 @@ async fn run_page_script_skips_the_token_acquire_gate() {
     .await
     .unwrap();
     let outcome = session
-        .run_page_script(App::Personal, "return args;", &json!({"ok": true}))
+        .run_page_script(App::Personal, "return args;", &json!({"ok": true}), false)
         .await
         .unwrap();
     assert_eq!(outcome["body"]["ok"], true);

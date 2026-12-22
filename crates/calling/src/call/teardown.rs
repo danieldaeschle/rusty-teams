@@ -21,6 +21,7 @@ pub(super) struct Live {
     pub(super) skip_leave: bool,
     pub(super) cancel_leave: bool,
     pub(super) video_tasks: Vec<JoinHandle<()>>,
+    pub(super) record_tasks: Vec<JoinHandle<()>>,
     pub(super) video_counters: Arc<VideoCounters>,
 }
 
@@ -143,6 +144,9 @@ pub(super) async fn tear_down(
         peer.close();
     }
     for task in live.video_tasks.drain(..) {
+        task.abort();
+    }
+    for task in live.record_tasks.drain(..) {
         task.abort();
     }
     if let Some(route_id) = &live.route_id {

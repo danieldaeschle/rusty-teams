@@ -109,14 +109,17 @@ impl LineLayout {
 
     /// The x position of the character at the given index
     pub fn x_for_index(&self, index: usize) -> Pixels {
-        for run in &self.runs {
-            for glyph in &run.glyphs {
-                if glyph.index >= index {
-                    return glyph.position.x;
-                }
+        let mut glyphs = self.runs.iter().flat_map(|run| &run.glyphs).peekable();
+        let Some(mut glyph) = glyphs.find(|glyph| glyph.index >= index) else {
+            return self.width;
+        };
+        if self.is_shaped_from_the_right() {
+            // The marks of a letter come before it and sit inside it.
+            while let Some(next) = glyphs.next_if(|next| next.index == glyph.index) {
+                glyph = next;
             }
         }
-        self.width
+        glyph.position.x
     }
 
     /// The corresponding Font at the given index
@@ -199,16 +202,23 @@ impl LineLayout {
         wrap_width: Pixels,
         max_lines: Option<usize>,
     ) -> SmallVec<[WrapBoundary; 1]> {
-        let glyphs = self.runs.iter().enumerate().flat_map(move |(run_ix, run)| {
-            run.glyphs.iter().enumerate().map(move |(glyph_ix, glyph)| {
-                let character = text[glyph.index..].chars().next().unwrap();
-                (
-                    WrapBoundary { run_ix, glyph_ix },
-                    character,
-                    glyph.position.x,
-                )
+        let mut previous_index = None;
+        let glyphs = self
+            .runs
+            .iter()
+            .enumerate()
+            .flat_map(move |(run_ix, run)| {
+                run.glyphs
+                    .iter()
+                    .enumerate()
+                    .map(move |(glyph_ix, glyph)| (WrapBoundary { run_ix, glyph_ix }, glyph))
             })
-        });
+            // A mark shares the index of its letter and sits inside it: not a place to wrap.
+            .filter(move |(_, glyph)| previous_index.replace(glyph.index) != Some(glyph.index))
+            .map(move |(boundary, glyph)| {
+                let character = text[glyph.index..].chars().next().unwrap();
+                (boundary, character, glyph.position.x)
+            });
         let line_start = WrapBoundary {
             run_ix: 0,
             glyph_ix: 0,
@@ -224,20 +234,17 @@ impl LineLayout {
             && !self.is_shaped_from_the_right()
     }
 
-    fn edge_glyph_positions(&self) -> Option<(Pixels, Pixels)> {
+    fn edge_glyphs(&self) -> Option<(&ShapedGlyph, &ShapedGlyph)> {
         let first = self.runs.iter().find_map(|run| run.glyphs.first())?;
         let last = self.runs.iter().rev().find_map(|run| run.glyphs.last())?;
-        Some((first.position.x, last.position.x))
+        Some((first, last))
     }
 
     pub(super) fn is_shaped_from_the_right(&self) -> bool {
-        self.edge_glyph_positions()
-            .is_some_and(|(first, last)| last < first)
-    }
-
-    pub(super) fn left_edge(&self) -> Pixels {
-        self.edge_glyph_positions()
-            .map_or(Pixels::ZERO, |(first, last)| first.min(last))
+        // A lone letter has no direction: its mark can sit on either side of its origin.
+        self.edge_glyphs().is_some_and(|(first, last)| {
+            first.index != last.index && last.position.x < first.position.x
+        })
     }
 }
 

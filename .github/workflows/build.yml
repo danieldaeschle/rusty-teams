@@ -234,6 +234,8 @@ jobs:
     # The job stays red afterwards when an expected asset is missing.
     if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    # Only v* tags may deploy here; RELEASE_SIGNING_KEY lives in this environment.
+    environment: release
     permissions:
       contents: write
       id-token: write
@@ -338,6 +340,7 @@ jobs:
         if: steps.package.outputs.publish == 'true' && vars.RELEASE_PUBLIC_KEY != ''
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           test -n "$RELEASE_SIGNING_KEY"
@@ -354,6 +357,14 @@ jobs:
             openssl pkeyutl -sign -inkey "$key" -rawin -in "$binary" | base64 -w0 > "$binary.sig"
             base64 -d "$binary.sig" > "$signature"
             openssl pkeyutl -verify -pubin -inkey "$public" -rawin -in "$binary" -sigfile "$signature"
+            # Binds the tag to the bytes: the updater refuses an older signed build offered as newer.
+            # Same line as release_signature::tag_message.
+            message="$(mktemp)"
+            printf 'rusty-teams update %s sha256:%s\n' "$TAG" "$(sha256sum "$binary" | cut -d' ' -f1)" > "$message"
+            openssl pkeyutl -sign -inkey "$key" -rawin -in "$message" | base64 -w0 > "$binary.tag.sig"
+            base64 -d "$binary.tag.sig" > "$signature"
+            openssl pkeyutl -verify -pubin -inkey "$public" -rawin -in "$message" -sigfile "$signature"
+            rm -f "$message"
           done
 
       - name: Checksums
