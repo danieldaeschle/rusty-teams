@@ -3745,6 +3745,7 @@ mod tests {
             })
             .unwrap()
         });
+        cx.run_until_parked();
         let render_pages = |cx: &mut TestAppContext| {
             for _ in 0..6 {
                 cx.update_window(handle, |_, window, cx| window.render_frame(cx))
