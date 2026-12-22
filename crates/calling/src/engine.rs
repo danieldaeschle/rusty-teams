@@ -997,6 +997,7 @@ mod tests {
                 display_name: "Test User".into(),
             },
             gate: Arc::new(tokio::sync::Mutex::new(())),
+            conversation_service_url: chatsvc::endpoints::DEFAULT_CONVERSATION_SERVICE.to_owned(),
             endpoint: CallbackEndpoint::new(endpoint_at("test")),
             liveness: Liveness::default(),
             routes: Mutex::default(),
