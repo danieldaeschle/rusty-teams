@@ -273,7 +273,7 @@ impl ToastView {
                 let presence = model
                     .sender_id
                     .as_deref()
-                    .map(|user_id| directory.presence_of(user_id))
+                    .map(|user_id| directory.badge_presence_of(user_id))
                     .unwrap_or(crate::data::Presence::Live(
                         crate::data::PresenceKind::Unknown,
                     ));

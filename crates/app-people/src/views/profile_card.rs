@@ -288,7 +288,7 @@ impl ProfileCard {
         let directory = &self.app.read(cx).directory;
         let photo = with_presence(
             person_avatar(directory, Some(&self.user_id), &name, PHOTO_SIZE),
-            presence,
+            directory.mask_offline_badge(&self.user_id, presence),
             PHOTO_SIZE,
             theme::surface_raised(),
         );

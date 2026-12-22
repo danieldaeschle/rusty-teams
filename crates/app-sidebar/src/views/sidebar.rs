@@ -1261,7 +1261,7 @@ impl SidebarView {
         let presence = item
             .presence_user
             .as_deref()
-            .map(|user_id| directory.presence_of(user_id));
+            .map(|user_id| directory.badge_presence_of(user_id));
         let avatar_size = if compact { 20. } else { AVATAR_SIZE };
         let avatar = spec_avatar(directory, &item.avatar, avatar_size, ring);
         let avatar = match presence {
