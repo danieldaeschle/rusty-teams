@@ -1292,10 +1292,11 @@ fn emoji_glyphs(inline: &Inline) -> Vec<std::ops::Range<usize>> {
     emoji_glyph_ranges(&inline.text)
         .into_iter()
         .filter(|range| {
-            !inline
-                .segments
-                .iter()
-                .any(|segment| segment.emoji.is_some() && segment.range == *range)
+            !inline.segments.iter().any(|segment| {
+                segment.emoji.is_some()
+                    && segment.range.start < range.end
+                    && range.start < segment.range.end
+            })
         })
         .collect()
 }
@@ -1761,6 +1762,22 @@ mod tests {
                 (EMOJI_PLACEHOLDER, "Emoji".into()),
             ]
         );
+    }
+
+    #[test]
+    fn an_emoji_that_overlaps_a_teams_picture_gets_no_second_font_run() {
+        let mut inline = with_code("Hi ", "a");
+        let start = inline.text.len();
+        inline.text.push('\u{1F44B}');
+        inline.segments.push(Segment {
+            range: start..inline.text.len(),
+            style: StyleFlags::default(),
+            link: None,
+            emoji: Some("https://example.invalid/e.png".into()),
+        });
+        // The skin tone joins the picture's emoji to one grapheme that is longer than the picture.
+        inline.text.push('\u{1F3FD}');
+        assert!(emoji_glyphs(&inline).is_empty());
     }
 
     #[test]

@@ -1351,7 +1351,11 @@ impl Composer {
             subject: self.post_subject_text(cx),
             mentions,
             reply: self.reply.clone(),
-            edit: self.editing.clone(),
+            // Without the subject field, as in a thread, the edit must leave the post's title alone.
+            edit: self.editing.clone().map(|edit| EditPreview {
+                post: edit.post && self.post_layout(),
+                ..edit
+            }),
             link_preview: self.link.shown().filter(|_| attachments_apply).cloned(),
             images: if attachments_apply {
                 self.tray.images_in(&image_ids)

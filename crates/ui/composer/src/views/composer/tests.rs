@@ -3621,6 +3621,60 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn an_edit_moves_between_thread_and_feed_without_losing_the_title(cx: &mut TestAppContext) {
+        use gpui_kit::component::input::InputState;
+
+        use super::super::{EditPreview, Outgoing};
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            let subject = cx.new(|cx| InputState::new(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-channel", window, cx);
+                let draft = Outgoing {
+                    banner: None,
+                    draft: teams_core::Draft::plain("old body"),
+                    subject: None,
+                    mentions: Vec::new(),
+                    link_preview: None,
+                    reply: None,
+                    edit: Some(EditPreview {
+                        message_id: "m1".into(),
+                        excerpt: "old body".into(),
+                        scheduled: None,
+                        post: false,
+                    }),
+                    images: Vec::new(),
+                    files: Vec::new(),
+                    importance: Default::default(),
+                };
+                composer.begin_edit(draft, window, cx);
+                composer.edit_as_post(Some("Release plan"), window, cx);
+                assert!(!composer.is_editing_post(), "a thread has no subject field");
+
+                composer.set_post_layout(Some(subject.clone()), cx);
+                composer.set_post_subject("Draft subject", window, cx);
+                composer.edit_as_post(Some("Release plan"), window, cx);
+                let outgoing = composer.outgoing(cx).unwrap();
+                assert_eq!(outgoing.subject.as_deref(), Some("Release plan"));
+                assert!(outgoing.edit.unwrap().post);
+
+                composer.set_post_layout(None, cx);
+                let outgoing = composer.outgoing(cx).unwrap();
+                assert!(!outgoing.edit.unwrap().post, "the title stays as it is");
+
+                composer.set_post_layout(Some(subject), cx);
+                composer.cancel_edit(window, cx);
+                assert_eq!(
+                    composer.post_subject_text(cx).as_deref(),
+                    Some("Draft subject")
+                );
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn draft_images_follow_only_into_the_chat_that_was_chosen(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         let directory = tempfile::tempdir().unwrap();

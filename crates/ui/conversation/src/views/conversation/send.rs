@@ -742,8 +742,15 @@ impl ConversationView {
     ) {
         if self.composer.read(cx).is_editing_message(message_id) {
             self.show_main_composer(cx);
-            self.composer
-                .update(cx, |composer, cx| composer.focus(window, cx));
+            let post = self
+                .own_record(message_id, cx)
+                .filter(|record| self.in_feed() && record.reply_to_id.is_none());
+            self.composer.update(cx, |composer, cx| {
+                if let Some(post) = post {
+                    composer.edit_as_post(post.subject.as_deref(), window, cx);
+                }
+                composer.focus(window, cx)
+            });
             return;
         }
         let Some(record) = self.own_record(message_id, cx) else {
