@@ -1320,12 +1320,7 @@ fn backfill_missing_previews(store: &Store) -> bool {
     };
     let mut updated = Vec::new();
     for mut chat in chats {
-        if chat.last_message_deleted
-            || chat
-                .last_message_preview
-                .as_deref()
-                .is_some_and(|text| !text.trim().is_empty())
-        {
+        if chat.last_message_deleted {
             continue;
         }
         let Ok(messages) = store.messages(&chat.id, None, 1) else {
@@ -1344,6 +1339,13 @@ fn backfill_missing_previews(store: &Store) -> bool {
             chat.last_message_preview = None;
             chat.preview_at = Some(latest.created_at);
             updated.push(chat);
+            continue;
+        }
+        if chat
+            .last_message_preview
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty())
+        {
             continue;
         }
         let preview = teams_core::preview_text(&latest.body_html)

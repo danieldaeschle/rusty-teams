@@ -155,7 +155,7 @@ impl ConversationView {
                         let badge = if is_self_chat {
                             None
                         } else {
-                            user_id.and_then(|id| directory.badge_presence_of(id))
+                            user_id.map(|id| directory.badge_presence_of(id))
                         };
                         let avatar = match badge {
                             Some(kind) => with_presence(avatar, kind, 36., theme::surface())
