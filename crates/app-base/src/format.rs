@@ -1024,10 +1024,7 @@ mod tests {
         );
         assert_eq!(short_version("dev", "v0.1.0"), "v0.1.0 (dev)");
         assert_eq!(
-            short_version(
-                "ed62562-20261221T071411Z",
-                "v0.12.0-nightly.202612210911"
-            ),
+            short_version("ed62562-20261221T071411Z", "v0.12.0-nightly.202612210911"),
             "v0.12.0-nightly.202612210911 (ed62562)"
         );
     }
