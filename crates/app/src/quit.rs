@@ -18,11 +18,10 @@ use gpui_kit::*;
 use store::Store;
 
 use crate::app_state::{AppHandle, AppState};
+use crate::quit_confirm::{load_confirm, save_confirm};
 use crate::theme;
 use crate::views::title_bar::app_icon_image;
 
-/// Local setting (Teams has no such setting): ask before quitting during a call.
-const CONFIRM_KEY: &str = "confirm_quit_in_call";
 const DIALOG_WIDTH: f32 = 420.;
 const ICON_SIZE: f32 = 56.;
 /// How long "Hang up and quit" waits for the call to end and its report to get the
@@ -87,16 +86,6 @@ fn step(phase: Phase, in_call: bool, confirm: bool) -> Step {
         Phase::HangingUp => Step::Wait,
         Phase::Idle if in_call && confirm => Step::Ask,
         Phase::Idle => Step::QuitNow,
-    }
-}
-
-pub(crate) fn load_confirm(store: &Store) -> bool {
-    store.meta(CONFIRM_KEY).ok().flatten().as_deref() != Some("0")
-}
-
-pub(crate) fn save_confirm(store: &Store, confirm: bool) {
-    if let Err(error) = store.set_meta(CONFIRM_KEY, if confirm { "1" } else { "0" }) {
-        log::warn!("saving {CONFIRM_KEY} failed: {error}");
     }
 }
 

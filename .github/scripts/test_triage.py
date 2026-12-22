@@ -5,12 +5,12 @@ import triage
 from triage import COMMENT_MARKER, LABEL_NEEDS_INFO, apply, issue_kind
 
 KNOWN = {
-    "bug", "enhancement", "documentation", LABEL_NEEDS_INFO, "status: accepted", "status: backlog",
+    "bug", "enhancement", "documentation", LABEL_NEEDS_INFO, "status: accepted", "priority: P3",
     "area: chat", "area: calls", "area: calendar", "area: search", "area: sharing", "area: sign-in",
     "platform: linux", "platform: windows", "platform: macos",
     "distro: ubuntu", "distro: fedora", "distro: debian", "distro: arch", "distro: opensuse", "distro: cachyos",
     "desktop: gnome", "desktop: kde", "desktop: xfce", "desktop: cosmic", "wm: wayland", "wm: x11",
-    "version: 0.8.0", "version: 0.9.0", "version: 0.9.0-nightly",
+    "version: 0.8", "version: 0.9",
 }  # fmt: skip
 
 
@@ -44,7 +44,7 @@ class IssueTests(unittest.TestCase):
         self.assertEqual(decision.missing, [])
         self.assertEqual(
             labels_of(decision),
-            {"area: chat", "platform: linux", "distro: ubuntu", "desktop: gnome", "wm: wayland", "version: 0.9.0"},
+            {"area: chat", "platform: linux", "distro: ubuntu", "desktop: gnome", "wm: wayland", "version: 0.9"},
         )
         self.assertNotIn("bug", labels_of(decision))
         self.assertNotIn("enhancement", labels_of(decision))
@@ -57,6 +57,19 @@ class IssueTests(unittest.TestCase):
         self.assertTrue(decision.comment.startswith(COMMENT_MARKER))
         self.assertIn("App version", decision.comment)
         self.assertNotIn("Windows 11", decision.comment.split("Please add:", 1)[1].split("Distribution")[0])
+
+    def test_a_maintainer_bug_needs_no_info(self):
+        decision = decide("Bug: the window never opens", ONLY_LINUX, [], False, maintainer=True)
+        self.assertEqual(decision.missing, [])
+        self.assertNotIn(LABEL_NEEDS_INFO, decision.add)
+        self.assertIn("platform: linux", decision.add)
+
+    def test_a_maintainer_edit_drops_the_old_request(self):
+        decision = decide(
+            "Bug: the window never opens", ONLY_LINUX, [LABEL_NEEDS_INFO], False,
+            opened=False, asked=True, maintainer=True,
+        )
+        self.assertIn(LABEL_NEEDS_INFO, decision.remove)
 
     def test_gnome_does_not_imply_wayland(self):
         body = "## App version\n\n0.9.0\n\n## Operating system\n\nUbuntu 26.04, GNOME\n"
@@ -101,7 +114,7 @@ class IssueTests(unittest.TestCase):
     def test_nightly_version(self):
         body = "## App version\n\nv0.9.0-nightly.20261213\n\n## Operating system\n\nWindows 11\n"
         decision = decide("Bug: calendar does not open", body, [], False)
-        self.assertIn("version: 0.9.0-nightly", decision.add)
+        self.assertIn("version: 0.9", decision.add)
         self.assertEqual(decision.missing, [])
 
     def test_bug_feature_without_a_failure_is_a_feature(self):
@@ -132,7 +145,7 @@ class IssueTests(unittest.TestCase):
         body = "### Operating system\n\nLinux\n\n### Client data\n\n- Version: 0.9.0\n- OS: Fedora 43\n- Desktop: gnome\n- Session: x11\n"
         decision = decide("Bug: calls drop", body, [], False)
         self.assertEqual(decision.missing, [])
-        self.assertLessEqual({"desktop: gnome", "wm: x11", "version: 0.9.0"}, labels_of(decision))
+        self.assertLessEqual({"desktop: gnome", "wm: x11", "version: 0.9"}, labels_of(decision))
 
     def test_os_version_outside_the_form_field(self):
         for system, text in (
@@ -184,6 +197,9 @@ class IssueTests(unittest.TestCase):
             "macOS " * 10000,
             "#" * 60000,
             "1.1.1" * 12000,
+            "```\n" * 15000,
+            "`crates/" * 8000,
+            "https://github.com/a/b/blob/" * 2000,
         ):
             with self.subTest(body[:12]):
                 start = time.monotonic()
@@ -191,9 +207,17 @@ class IssueTests(unittest.TestCase):
                 self.assertLess(time.monotonic() - start, 2)
 
     def test_replaces_an_old_version_label(self):
-        decision = decide("Bug: calls drop", LINUX_BUG, ["version: 0.8.0"], False)
-        self.assertIn("version: 0.9.0", decision.add)
-        self.assertEqual(decision.remove, ["version: 0.8.0"])
+        decision = decide("Bug: calls drop", LINUX_BUG, ["version: 0.8"], False)
+        self.assertIn("version: 0.9", decision.add)
+        self.assertEqual(decision.remove, ["version: 0.8"])
+
+    def test_patch_releases_share_the_minor_label(self):
+        decision = decide("Bug: calls drop", LINUX_BUG.replace("0.9.0", "0.9.3"), ["version: 0.9"], False, opened=False)
+        self.assertEqual((decision.add, decision.remove), ([], []))
+
+    def test_replaces_an_old_patch_label(self):
+        decision = decide("Bug: calls drop", LINUX_BUG, ["version: 0.9.0"], False, opened=False)
+        self.assertEqual((decision.add, decision.remove), (["version: 0.9"], ["version: 0.9.0"]))
 
     def test_complete_report_clears_needs_info_and_keeps_accepted(self):
         labels = ["status: needs info", "status: accepted"]
@@ -268,14 +292,14 @@ class IssueKindTests(unittest.TestCase):
 
 class EditTests(unittest.TestCase):
     def test_edit_does_not_restore_type_area_or_platform(self):
-        labels = ["bug", "enhancement", "status: backlog", "version: 0.9.0"]
+        labels = ["bug", "enhancement", "priority: P3", "version: 0.9"]
         decision = decide("Bug: chat message fails to send", LINUX_BUG, labels, False, opened=False)
         self.assertEqual((decision.issue_type, decision.add, decision.remove), (None, [], []))
 
     def test_edit_updates_the_version(self):
-        decision = decide("Bug: calls drop", LINUX_BUG, ["version: 0.8.0"], False, opened=False, current_type="Bug")
-        self.assertEqual(decision.add, ["version: 0.9.0"])
-        self.assertEqual(decision.remove, ["version: 0.8.0"])
+        decision = decide("Bug: calls drop", LINUX_BUG, ["version: 0.8"], False, opened=False, current_type="Bug")
+        self.assertEqual(decision.add, ["version: 0.9"])
+        self.assertEqual(decision.remove, ["version: 0.8"])
 
     def test_edit_keeps_a_needs_info_label_a_maintainer_set(self):
         decision = decide("Bug: calls drop", LINUX_BUG, [LABEL_NEEDS_INFO], False, opened=False, current_type="Bug")
@@ -300,10 +324,78 @@ class EditTests(unittest.TestCase):
         self.assertEqual(decision.remove, [LABEL_NEEDS_INFO])
 
 
+class EditedTextTests(unittest.TestCase):
+    TITLE = "Bug: calls drop"
+
+    def edit(self, before, after, labels, title=TITLE, old_title=TITLE):
+        decision = decide(title, after, labels, False, opened=False, current_type="Bug", previous=(old_title, before))
+        return decision.add, decision.remove
+
+    def test_added_details_add_their_labels(self):
+        self.assertEqual(
+            self.edit(ONLY_LINUX, LINUX_BUG, ["area: calls", "platform: linux"]),
+            (["distro: ubuntu", "desktop: gnome", "wm: wayland", "version: 0.9"], []),
+        )
+
+    def test_a_corrected_system_replaces_the_old_labels(self):
+        labels = ["version: 0.9", "platform: linux", "distro: ubuntu", "desktop: gnome", "wm: wayland"]
+        fedora = LINUX_BUG.replace("Ubuntu 26.04", "Fedora 43")
+        self.assertEqual(self.edit(LINUX_BUG, fedora, labels), (["distro: fedora"], ["distro: ubuntu"]))
+        windows = LINUX_BUG.replace("Ubuntu 26.04, GNOME, Wayland", "Windows 11")
+        self.assertEqual(self.edit(LINUX_BUG, windows, labels), (["platform: windows"], labels[1:]))
+
+    def test_a_new_title_moves_the_area(self):
+        title = "Bug: search is empty"
+        self.assertEqual(self.edit("", "", ["area: calls"], title=title), (["area: search"], ["area: calls"]))
+
+    def test_a_text_that_says_less_keeps_the_labels(self):
+        labels = ["area: calls", "platform: linux", "distro: ubuntu", "desktop: gnome", "wm: wayland", "version: 0.9"]
+        self.assertEqual(self.edit(LINUX_BUG, "", labels, title="Bug: it stops"), ([], []))
+
+    def test_an_unrelated_edit_keeps_a_maintainers_correction(self):
+        labels = ["area: chat", "platform: windows", "version: 0.9"]
+        self.assertEqual(self.edit(LINUX_BUG, LINUX_BUG + "\nMore steps.\n", labels), ([], []))
+
+    def test_text_before_an_edit(self):
+        issue = {"title": "new", "body": None}
+        self.assertEqual(triage.text_before_edit({"issue": issue, "changes": {"title": {"from": "old"}}}), ("old", ""))
+        self.assertEqual(triage.text_before_edit({"issue": issue, "changes": {"body": {"from": "x"}}}), ("new", "x"))
+        self.assertIsNone(triage.text_before_edit({"issue": issue, "changes": {}}))
+
+
+class FoundInCodeTests(unittest.TestCase):
+    CODE = "The list is cut in `crates/core/src/people.rs`.\n\n" + ONLY_LINUX
+
+    def test_a_code_finding_needs_no_setup(self):
+        decision = decide("Bug: the picker cuts the list", self.CODE, [], False)
+        self.assertEqual(decision.missing, [])
+        self.assertIn("platform: linux", decision.add)
+
+    def test_line_ranges_and_links_count(self):
+        for reference in (
+            "`crates/core/src/people.rs:10`",
+            "`crates/core/src/people.rs:10-20`",
+            "`crates/core/src/people.rs#L10-L20`",
+            "[here](https://github.com/danieldaeschle/rusty-teams/blob/main/crates/core/src/people.rs#L10)",
+        ):
+            with self.subTest(reference):
+                self.assertTrue(triage.found_in_code(f"See {reference}."))
+
+    def test_an_edit_ends_the_old_request(self):
+        labels = [LABEL_NEEDS_INFO]
+        decision = decide("Bug: the picker cuts the list", self.CODE, labels, False, opened=False, asked=True)
+        self.assertEqual((decision.missing, decision.remove), ([], [LABEL_NEEDS_INFO]))
+
+    def test_a_pasted_backtrace_still_needs_the_setup(self):
+        for trace in ("panicked at crates/app/src/main.rs:12", "```\nat `crates/app/src/main.rs:12`\n```"):
+            with self.subTest(trace):
+                self.assertIn("desktop", decide("Bug: a crash", f"{trace}\n\n{ONLY_LINUX}", [], False).missing)
+
+
 class KnownLabelTests(unittest.TestCase):
     def test_unknown_version_still_drops_the_old_label(self):
-        decision = decide("Bug: calls drop", LINUX_BUG.replace("0.9.0", "0.10.2"), ["version: 0.9.0"], False, opened=False)
-        self.assertEqual((decision.add, decision.remove), ([], ["version: 0.9.0"]))
+        decision = decide("Bug: calls drop", LINUX_BUG.replace("0.9.0", "0.10.2"), ["version: 0.9"], False, opened=False)
+        self.assertEqual((decision.add, decision.remove), ([], ["version: 0.9"]))
 
     def test_unknown_version_adds_no_label_and_is_not_missing(self):
         body = LINUX_BUG.replace("0.9.0", "0.10.2-nightly.20261215")
@@ -320,10 +412,10 @@ class KnownLabelTests(unittest.TestCase):
 
 
 class PullRequestTests(unittest.TestCase):
-    def test_fix_gets_bug_and_area(self):
-        decision = decide("fix(chat): a sent image no longer blinks", LINUX_BUG, [], True, ["crates/app/src/views/conversation.rs"])
+    def test_fix_gets_area(self):
+        decision = decide("fix(chat): a sent image no longer blinks", LINUX_BUG, [], True, ["crates/ui/conversation/src/views/conversation.rs"])
         self.assertIsNone(decision.issue_type)
-        self.assertEqual(labels_of(decision), {"bug", "area: chat"})
+        self.assertEqual(labels_of(decision), {"area: chat"})
         self.assertEqual(decision.missing, [])
         self.assertNotIn(LABEL_NEEDS_INFO, decision.add)
 
@@ -331,25 +423,23 @@ class PullRequestTests(unittest.TestCase):
         decision = decide("perf(sidebar): skip a layout pass", "", [], True)
         self.assertEqual(decision.add, ["area: chat"])
 
-    def test_breaking_change_keeps_its_kind(self):
-        self.assertEqual(decide("feat!: new settings file", "", [], True).add, ["enhancement"])
-
-    def test_docs_gets_documentation(self):
-        decision = decide("docs: describe the review gate", "", [], True)
-        self.assertEqual(decision.add, ["documentation"])
+    def test_pull_request_gets_no_kind_label(self):
+        self.assertEqual(decide("feat!: new settings file", "", [], True).add, [])
+        self.assertEqual(decide("fix: sent image no longer blinks", "", [], True).add, [])
+        self.assertEqual(decide("docs: describe the review gate", "", [], True).add, [])
 
     def test_x11_in_the_title(self):
         decision = decide("fix(calls): black screen on X11", "", [], True)
         self.assertEqual(
             labels_of(decision),
-            {"bug", "area: calls", "platform: linux", "wm: x11"},
+            {"area: calls", "platform: linux", "wm: x11"},
         )
 
     def test_arch_in_the_title(self):
         decision = decide("fix(sign-in): Arch login loop", "", [], True)
         self.assertIn("distro: arch", decision.add)
         self.assertIn("platform: linux", decision.add)
-        self.assertNotIn("version: 0.9.0", decision.add)
+        self.assertNotIn("version: 0.9", decision.add)
 
     def test_paths_name_one_platform(self):
         decision = decide("fix(calls): mute stays on", "", [], True, ["crates/calling/src/linux/audio.rs"])

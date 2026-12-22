@@ -76,7 +76,10 @@ impl Transport for ScriptedTab {
                             continue;
                         }
                     };
-                    let Some(command) = command else { break };
+                    let Some(mut command) = command else { break };
+                    if !command.begin_dispatch() {
+                        continue;
+                    }
                     if command.method != "Runtime.evaluate" {
                         command.respond(Ok(json!({})));
                         continue;
@@ -102,7 +105,7 @@ impl Transport for ScriptedTab {
         Box::pin(async { Ok(()) })
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+    fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
         Box::pin(async { Ok(Diagnosis::default()) })
     }
 }

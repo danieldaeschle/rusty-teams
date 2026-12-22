@@ -35,6 +35,7 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
         images: Vec::new(),
         agent: Some("claude".to_owned()),
         session_id: None,
+        writer: None,
         created_at: at(minute),
         state: "pending".to_owned(),
         resolved_at: None,
@@ -44,6 +45,12 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
 #[test]
 fn search_in_filters_before_the_limit_applies() {
     let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&["c1", "c2"].map(|id| store::ChatRecord {
+            id: id.to_owned(),
+            ..Default::default()
+        }))
+        .unwrap();
     store
         .upsert_messages(&[
             message("c1", "m1", 1, "<p>budget one</p>"),
@@ -160,9 +167,13 @@ fn reaction(id: &str, message_id: &str, minute: u32) -> AgentReactionRecord {
         emoji: "\u{1F44D}".to_owned(),
         agent: None,
         session_id: None,
+        writer: None,
         created_at: at(minute),
         state: "pending".to_owned(),
         resolved_at: None,
+        action: "react".to_owned(),
+        text: None,
+        mentions: Vec::new(),
     }
 }
 
@@ -279,4 +290,21 @@ fn conversation_people_only_scans_the_newest_messages() {
         store.conversation_people("c1", 1).unwrap(),
         [("new".to_owned(), "new".to_owned())]
     );
+}
+
+#[test]
+fn an_edit_proposal_keeps_its_text_and_mentions() {
+    let store = Store::open_in_memory().unwrap();
+    let edit = AgentReactionRecord {
+        emoji: String::new(),
+        action: "edit".to_owned(),
+        text: Some("Fixed: @Mara the build is green".to_owned()),
+        mentions: vec![AgentProposalMention {
+            user_id: "8:orgid:mara".to_owned(),
+            name: "Mara".to_owned(),
+        }],
+        ..reaction("e1", "m1", 1)
+    };
+    store.insert_agent_reaction(&edit).unwrap();
+    assert_eq!(store.pending_agent_reactions().unwrap(), [edit]);
 }
