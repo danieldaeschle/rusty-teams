@@ -1472,6 +1472,9 @@ fn with_own_port(
         // port to share out, and none to probe. A port a developer asked for stays theirs.
         return config;
     }
+    if let Some(port) = browser::firefox_port(&config) {
+        return config.with_port(port);
+    }
     let launcher = browser::SystemLauncher::new(config.clone());
     let fallbacks = account.fallback_ports(browser::DEFAULT_PORT);
     let port = browser::own_port_with_fallbacks(&launcher, candidates, &fallbacks)
