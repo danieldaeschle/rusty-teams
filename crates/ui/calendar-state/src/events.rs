@@ -246,6 +246,7 @@ impl CalendarState {
                     }
                     chatsvc::CalendarSource::Google => {
                         let mut accounts = store::load_calendar_accounts(&store);
+                        let before = accounts.clone();
                         let account =
                             account_id.ok_or_else(|| "Google account missing".to_owned())?;
                         let calendar = calendar_id.unwrap_or_else(|| "primary".to_owned());
@@ -259,11 +260,12 @@ impl CalendarState {
                             send_updates,
                         )
                         .await;
-                        let _ = store::save_calendar_accounts(&store, &accounts);
+                        save_written_account(&store, &before, &accounts, &account);
                         result.map_err(|error| crate::google_calendar_sync::localize_error(&error))
                     }
                     chatsvc::CalendarSource::CalDav => {
                         let mut accounts = store::load_calendar_accounts(&store);
+                        let before = accounts.clone();
                         let account =
                             account_id.ok_or_else(|| "CalDAV account missing".to_owned())?;
                         let result = crate::caldav_sync::delete_caldav_event(
@@ -274,7 +276,7 @@ impl CalendarState {
                             occurrence_start,
                         )
                         .await;
-                        let _ = store::save_calendar_accounts(&store, &accounts);
+                        save_written_account(&store, &before, &accounts, &account);
                         result
                     }
                     chatsvc::CalendarSource::Ics => {
@@ -791,6 +793,7 @@ impl CalendarState {
                     }
                     chatsvc::CalendarSource::Google => {
                         let mut accounts = store::load_calendar_accounts(&store);
+                        let before = accounts.clone();
                         let account =
                             account_id.ok_or_else(|| "Google account missing".to_owned())?;
                         let calendar = calendar_id.unwrap_or_else(|| "primary".to_owned());
@@ -805,11 +808,12 @@ impl CalendarState {
                             send_response,
                         )
                         .await;
-                        let _ = store::save_calendar_accounts(&store, &accounts);
+                        save_written_account(&store, &before, &accounts, &account);
                         result.map_err(|error| crate::google_calendar_sync::localize_error(&error))
                     }
                     chatsvc::CalendarSource::CalDav => {
                         let mut accounts = store::load_calendar_accounts(&store);
+                        let before = accounts.clone();
                         let account =
                             account_id.ok_or_else(|| "CalDAV account missing".to_owned())?;
                         let href = chatsvc::href_from_object_id(&event_id).to_owned();
@@ -821,7 +825,7 @@ impl CalendarState {
                         )
                         .await
                         .map(|_| ());
-                        let _ = store::save_calendar_accounts(&store, &accounts);
+                        save_written_account(&store, &before, &accounts, &account);
                         result
                     }
                     chatsvc::CalendarSource::Ics => {
@@ -854,6 +858,64 @@ type Answers = Vec<(CalendarEvent, ResponseType)>;
 /// The iCalUId a reply looks its event up by when its id is not found. Graph gives each
 /// occurrence its own iCalUId and the lookup lists only masters and single events, so for a
 /// series it could find another event, never the master: a series reply has none.
+/// Saves what a provider write changed on account `id` (a refreshed token) into the accounts as
+/// they are now. The list read before the write would put back accounts, feeds and settings that
+/// changed while it was under way, and older tokens over newer ones.
+fn save_written_account(
+    store: &store::Store,
+    before: &store::CalendarAccounts,
+    written: &store::CalendarAccounts,
+    id: &str,
+) {
+    let now = store::load_calendar_accounts(store);
+    if let Some(accounts) = written_accounts(now, before, written, id) {
+        let _ = store::save_calendar_accounts(store, &accounts);
+    }
+}
+
+/// The accounts as they are `now` with account `id` as the write left it, if the write changed it
+/// and nothing else changed it meanwhile; `None` leaves them as they are.
+fn written_accounts(
+    mut now: store::CalendarAccounts,
+    before: &store::CalendarAccounts,
+    written: &store::CalendarAccounts,
+    id: &str,
+) -> Option<store::CalendarAccounts> {
+    fn swap<T: PartialEq + Clone>(
+        now: &mut [T],
+        before: &[T],
+        written: &[T],
+        is_it: impl Fn(&T) -> bool,
+    ) -> bool {
+        let found = (
+            now.iter_mut().find(|account| is_it(account)),
+            before.iter().find(|account| is_it(account)),
+            written.iter().find(|account| is_it(account)),
+        );
+        let (Some(now), Some(before), Some(written)) = found else {
+            return false;
+        };
+        if now != before || written == before {
+            return false;
+        }
+        *now = written.clone();
+        true
+    }
+    let google = swap(
+        &mut now.google_accounts,
+        &before.google_accounts,
+        &written.google_accounts,
+        |account| account.id == id,
+    );
+    let caldav = swap(
+        &mut now.caldav_accounts,
+        &before.caldav_accounts,
+        &written.caldav_accounts,
+        |account| account.id == id,
+    );
+    (google || caldav).then_some(now)
+}
+
 fn retry_uid(event: &CalendarEvent, master: Option<&str>) -> Option<String> {
     event.ical_uid.clone().filter(|_| master.is_none())
 }
@@ -1879,6 +1941,58 @@ mod tests {
         let [agenda, grid, _] = shown_answers(&app, &calendar, cx);
         assert_eq!(agenda[1], ("single".to_owned(), Declined));
         assert_eq!(grid[2], ("single".to_owned(), Accepted));
+    }
+
+    #[test]
+    fn a_write_saves_only_its_own_account_as_it_found_it() {
+        use store::{CalendarAccounts, GoogleAccount, GoogleTokenSet, IcsSubscription};
+        let google = |id: &str, access: &str| GoogleAccount {
+            id: id.into(),
+            email: format!("{id}@example.com"),
+            calendars: Vec::new(),
+            tokens: GoogleTokenSet {
+                access_token: access.into(),
+                refresh_token: format!("{id}-refresh"),
+                expires_at: 0,
+            },
+        };
+        let before = CalendarAccounts {
+            google_accounts: vec![google("a", "old")],
+            ics_subscriptions: vec![IcsSubscription {
+                id: "feed".into(),
+                url: "https://example.com/feed.ics".into(),
+                summary: "Feed".into(),
+                selected: true,
+            }],
+            ..CalendarAccounts::default()
+        };
+        // The write refreshed account a's token.
+        let mut written = before.clone();
+        written.google_accounts[0].tokens.access_token = "refreshed".into();
+        // Meanwhile the user removed the feed and connected account b.
+        let mut now = before.clone();
+        now.ics_subscriptions.clear();
+        now.google_accounts.push(google("b", "b-token"));
+        let saved = super::written_accounts(now.clone(), &before, &written, "a").unwrap();
+        assert_eq!(saved.google_accounts[0].tokens.access_token, "refreshed");
+        assert_eq!(saved.google_accounts[1].id, "b");
+        assert!(saved.ics_subscriptions.is_empty());
+        // Account a was authorized again meanwhile: its newer tokens stay.
+        let mut reauthorized = before.clone();
+        reauthorized.google_accounts[0].tokens.refresh_token = "newer".into();
+        assert_eq!(
+            super::written_accounts(reauthorized, &before, &written, "a"),
+            None
+        );
+        // Account a was removed meanwhile: it is not put back.
+        let mut removed = before.clone();
+        removed.google_accounts.clear();
+        assert_eq!(
+            super::written_accounts(removed, &before, &written, "a"),
+            None
+        );
+        // A write that changed nothing saves nothing.
+        assert_eq!(super::written_accounts(now, &before, &before, "a"), None);
     }
 
     #[test]
