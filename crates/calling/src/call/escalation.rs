@@ -539,6 +539,33 @@ pub(super) fn refresh_cameras(
     });
 }
 
+/// Lists the cameras again when one is plugged in or out during the call.
+/// Teardown aborts the task with the other video tasks.
+pub(super) fn watch_cameras(
+    updates: mpsc::UnboundedSender<CallUpdate>,
+    mode: VideoMode,
+    timeline: Timeline,
+) -> Option<JoinHandle<()>> {
+    if mode != VideoMode::Platform {
+        return None;
+    }
+    let mut hotplug = CameraHotplug::new()?;
+    Some(tokio::spawn(async move {
+        while !updates.is_closed() {
+            tokio::time::sleep(CAMERA_WATCH_PERIOD).await;
+            if !hotplug.poll() {
+                continue;
+            }
+            timeline.record("camera list", "a camera was plugged in or out");
+            for wait in CAMERA_SETTLE {
+                tokio::time::sleep(wait).await;
+                hotplug.poll();
+                refresh_cameras(updates.clone(), mode, timeline.clone());
+            }
+        }
+    }))
+}
+
 pub(super) const SHARE_THUMBNAIL_WINDOWS: usize = 12;
 
 pub(super) const SHARE_THUMBNAIL_WIDTH: u32 = 320;
