@@ -813,14 +813,22 @@ impl AppShell {
         if updater::updates_disabled() {
             return;
         }
-        if !crate::linux_update::nightly(cx) {
+        let include_prereleases = crate::linux_update::nightly(cx);
+        let running_tag = app_base::version::release_tag();
+        if !include_prereleases {
             crate::linux_update::clear_staged_prerelease();
         }
         let Some(paths) = updater::current_paths() else {
             return;
         };
         if self.update == UpdateStatus::UpToDate {
-            if !updater::check(&paths) || crate::linux_update::discard_unallowed_staged(cx) {
+            if !updater::check(&paths)
+                || crate::linux_update::discard_unallowed_staged(cx)
+                || running_tag.is_some_and(|tag| {
+                    app_base::release_feed::staged_update(&paths, tag, include_prereleases)
+                        .is_none()
+                })
+            {
                 return;
             }
             self.update = UpdateStatus::Ready;
@@ -838,7 +846,11 @@ impl AppShell {
         if !demo_ready
             && (!paths.update_exe.exists()
                 || !paths.version_file.exists()
-                || crate::linux_update::discard_unallowed_staged(cx))
+                || crate::linux_update::discard_unallowed_staged(cx)
+                || running_tag.is_some_and(|tag| {
+                    app_base::release_feed::staged_update(&paths, tag, include_prereleases)
+                        .is_none()
+                }))
         {
             self.update = UpdateStatus::UpToDate;
             cx.notify();
@@ -891,17 +903,22 @@ impl AppShell {
         };
         let demo_ready =
             self.state.read(cx).mode.demo && std::env::var_os(DEMO_UPDATE_VARIABLE).is_some();
+        let include_prereleases = crate::linux_update::nightly(cx);
+        let running_tag = app_base::version::release_tag();
         if !demo_ready
             && (updater::updates_disabled()
                 || !paths.update_exe.exists()
                 || !paths.version_file.exists()
-                || crate::linux_update::discard_unallowed_staged(cx))
+                || crate::linux_update::discard_unallowed_staged(cx)
+                || running_tag.is_some_and(|tag| {
+                    app_base::release_feed::staged_update(&paths, tag, include_prereleases)
+                        .is_none()
+                }))
         {
             self.update = UpdateStatus::UpToDate;
             cx.notify();
             return;
         }
-        let include_prereleases = crate::linux_update::nightly(cx);
         self.update = UpdateStatus::Installing;
         cx.notify();
         let open_link = self
@@ -917,6 +934,7 @@ impl AppShell {
                     } else {
                         app_base::release_feed::install_allowed_staged(
                             &paths,
+                            running_tag,
                             include_prereleases,
                             open_link.as_deref(),
                         )

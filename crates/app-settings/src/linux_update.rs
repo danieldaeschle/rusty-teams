@@ -98,8 +98,15 @@ fn nightly_from_store(stored: Option<&str>, running_prerelease: bool) -> bool {
 }
 
 /// Whether release checks also include nightly and pre-release builds.
-/// Defaults to `true` on a nightly/pre-release build and `false` on a stable build.
+/// Uses the shared channel preference beside the staging directory so multiple
+/// accounts sharing one executable stay in sync; falls back to the account store
+/// and finally to the running build (`true` on nightly, `false` on stable).
 pub fn nightly(cx: &App) -> bool {
+    if let Some(shared) =
+        updater::current_paths().and_then(|paths| release_feed::read_nightly_preference(&paths))
+    {
+        return shared;
+    }
     let default = running_prerelease();
     with_store(cx, |store| {
         let stored = store.meta(NIGHTLY_META_KEY).ok().flatten();
@@ -168,6 +175,9 @@ pub fn discard_unallowed_staged(cx: &App) -> bool {
 }
 
 pub fn set_nightly(enabled: bool, cx: &mut App) {
+    if let Some(paths) = updater::current_paths() {
+        release_feed::write_nightly_preference(&paths, enabled);
+    }
     with_store(cx, |store| {
         let _ = store.set_meta(NIGHTLY_META_KEY, if enabled { "1" } else { "0" });
     });
@@ -514,7 +524,12 @@ fn restart(cx: &mut App) {
     let open_link = cx
         .try_global::<AppHandle>()
         .and_then(|handle| handle.0.read(cx).pending_link_to_keep().map(str::to_owned));
-    match release_feed::install_allowed_staged(&paths, include_prereleases, open_link.as_deref()) {
+    match release_feed::install_allowed_staged(
+        &paths,
+        app_base::version::release_tag(),
+        include_prereleases,
+        open_link.as_deref(),
+    ) {
         Ok(true) => cx.quit(),
         Ok(false) => {
             set_stage(Stage::Idle, cx);

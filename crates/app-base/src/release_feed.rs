@@ -283,6 +283,7 @@ async fn download_verified(
 }
 
 const PRERELEASE_MARKER: &str = "prerelease";
+const NIGHTLY_CHANNEL_FILE: &str = "nightly-channel";
 static STAGING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn lock_staging() -> std::sync::MutexGuard<'static, ()> {
@@ -293,6 +294,32 @@ fn lock_staging() -> std::sync::MutexGuard<'static, ()> {
 
 fn prerelease_marker(paths: &UpdatePaths) -> std::path::PathBuf {
     paths.version_file.with_file_name(PRERELEASE_MARKER)
+}
+
+fn nightly_channel_file(paths: &UpdatePaths) -> std::path::PathBuf {
+    paths.version_file.with_file_name(NIGHTLY_CHANNEL_FILE)
+}
+
+/// Shared nightly-channel preference stored beside the staging folder so all
+/// accounts running the same executable agree on which updates to keep.
+pub fn read_nightly_preference(paths: &UpdatePaths) -> Option<bool> {
+    let _guard = lock_staging();
+    let contents = fs::read_to_string(nightly_channel_file(paths)).ok()?;
+    match contents.trim() {
+        "1" | "true" => Some(true),
+        "0" | "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// Persists the shared nightly-channel preference beside the staging folder.
+pub fn write_nightly_preference(paths: &UpdatePaths, enabled: bool) {
+    let _guard = lock_staging();
+    let path = nightly_channel_file(paths);
+    if let Some(directory) = path.parent() {
+        let _ = fs::create_dir_all(directory);
+    }
+    let _ = fs::write(path, if enabled { "1" } else { "0" });
 }
 
 fn staged_is_prerelease_unlocked(paths: &UpdatePaths) -> bool {
@@ -331,12 +358,15 @@ pub fn discard_unallowed_staged(paths: &UpdatePaths, include_prereleases: bool) 
     true
 }
 
-/// Validates channel policy and installs the staged update while holding `STAGING_LOCK`,
-/// preventing a pre-release staged concurrently from slipping past an opt-out check.
-/// Returns `Ok(false)` when updates are disabled, the staged artifact is missing, or a
-/// staged pre-release was discarded because `include_prereleases` is `false`.
+/// Validates channel policy and version ordering, then installs the staged update
+/// while holding `STAGING_LOCK`, preventing a pre-release staged concurrently from
+/// slipping past an opt-out check and refusing downgrades when `running_tag` is set.
+/// Returns `Ok(false)` when updates are disabled, the staged artifact is missing,
+/// a staged pre-release was discarded because `include_prereleases` is `false`, or
+/// the staged tag is not newer than `running_tag`.
 pub fn install_allowed_staged(
     paths: &UpdatePaths,
+    running_tag: Option<&str>,
     include_prereleases: bool,
     open_link: Option<&str>,
 ) -> Result<bool, String> {
@@ -350,6 +380,13 @@ pub fn install_allowed_staged(
     }
     if !paths.update_exe.exists() || !paths.version_file.exists() {
         return Ok(false);
+    }
+    if let Some(running) = running_tag {
+        let staged_tag = fs::read_to_string(&paths.version_file).unwrap_or_default();
+        if !is_newer(staged_tag.trim(), running) {
+            remove_staged_unlocked(paths);
+            return Ok(false);
+        }
     }
     crate::updater::install_and_relaunch(paths, open_link)?;
     Ok(true)
@@ -881,14 +918,41 @@ mod tests {
         let paths = UpdatePaths::beside(&directory.path().join("teams"));
 
         stage(&paths, "v0.3.0-nightly.1", EXECUTABLE_MAGIC, None, false).unwrap();
-        assert!(!install_allowed_staged(&paths, false, None).unwrap());
+        assert!(!install_allowed_staged(&paths, None, false, None).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
 
         stage(&paths, "v0.3.0", EXECUTABLE_MAGIC, None, true).unwrap();
-        assert!(!install_allowed_staged(&paths, false, None).unwrap());
+        assert!(!install_allowed_staged(&paths, None, false, None).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
         assert!(!prerelease_marker(&paths).exists());
+    }
+
+    #[test]
+    fn nightly_preference_round_trips_in_staging_dir() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = UpdatePaths::beside(&directory.path().join("teams"));
+        assert_eq!(read_nightly_preference(&paths), None);
+        write_nightly_preference(&paths, true);
+        assert_eq!(read_nightly_preference(&paths), Some(true));
+        write_nightly_preference(&paths, false);
+        assert_eq!(read_nightly_preference(&paths), Some(false));
+    }
+
+    #[test]
+    fn install_allowed_staged_rejects_and_discards_older_or_same_version() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = UpdatePaths::beside(&directory.path().join("teams"));
+
+        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, None, false).unwrap();
+        assert!(!install_allowed_staged(&paths, Some("v0.3.0"), true, None).unwrap());
+        assert!(!paths.update_exe.exists());
+        assert!(!paths.version_file.exists());
+
+        stage(&paths, "v0.3.0", EXECUTABLE_MAGIC, None, false).unwrap();
+        assert!(!install_allowed_staged(&paths, Some("v0.3.0"), true, None).unwrap());
+        assert!(!paths.update_exe.exists());
+        assert!(!paths.version_file.exists());
     }
 }

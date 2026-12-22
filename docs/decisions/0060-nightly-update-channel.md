@@ -4,7 +4,7 @@ date: 2026-12-21
 superseded-by:
 ---
 
-# ADR 0058: Nightly update channel follows the running build and never downgrades
+# ADR 0060: Nightly update channel follows the running build and never downgrades
 
 ## Context
 
@@ -17,6 +17,7 @@ Options:
 ## Decision
 
 - Until the user explicitly stores `updates.nightly`, the default follows the running build: a nightly build defaults to nightlies enabled, and a stable build defaults to nightlies disabled.
+- The effective nightly choice is also stored in a `nightly-channel` file beside the shared staging folder so multiple accounts running the same executable agree on which updates to keep.
 - Opting out of nightlies never downgrades the installed binary. The user stays on their current nightly version until a newer stable release is published.
 - Opting out immediately discards any offered or staged pre-release (identified either by GitHub's `prerelease` flag or by a pre-release tag suffix) and closes the tracked update dialog if it belongs to that discarded update.
 - When IT disables updates (`updater::updates_disabled()`), the shell poll leaves existing staged files untouched rather than deleting them.
