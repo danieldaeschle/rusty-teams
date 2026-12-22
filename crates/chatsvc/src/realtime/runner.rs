@@ -177,8 +177,16 @@ static PENDING_CLEANUPS: std::sync::LazyLock<
     std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
 > = std::sync::LazyLock::new(Default::default);
 
-/// Awaits any page-runner cleanup tasks spawned by dropping an `Attached` guard (for example,
-/// when a startup attempt was aborted before `ensure` completed).
+/// Registers a cleanup task (from `Attached::drop` or a dropped page-runner `Realtime`) so
+/// `wait_pending_cleanup()` can await it before a replacement attaches to the same page global.
+pub(super) fn track_pending_cleanup(handle: tokio::task::JoinHandle<()>) {
+    let mut guard = PENDING_CLEANUPS.lock().expect("pending cleanups lock");
+    guard.retain(|existing| !existing.is_finished());
+    guard.push(handle);
+}
+
+/// Awaits any page-runner cleanup tasks registered by dropping an `Attached` guard or an
+/// unstopped page-runner `Realtime`.
 pub async fn wait_pending_cleanup() {
     let pending: Vec<_> = {
         let mut guard = PENDING_CLEANUPS.lock().expect("pending cleanups lock");
@@ -209,9 +217,7 @@ impl Drop for Attached {
             )
             .await;
         });
-        let mut guard = PENDING_CLEANUPS.lock().expect("pending cleanups lock");
-        guard.retain(|existing| !existing.is_finished());
-        guard.push(cleanup);
+        track_pending_cleanup(cleanup);
     }
 }
 

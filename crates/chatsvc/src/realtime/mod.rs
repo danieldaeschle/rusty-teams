@@ -95,7 +95,7 @@ pub struct Realtime {
     activity: watch::Sender<bool>,
     resend: Arc<Notify>,
     stop: Option<oneshot::Sender<oneshot::Sender<()>>>,
-    task: JoinHandle<()>,
+    task: Option<JoinHandle<()>>,
     liveness: Liveness,
     native: bool,
 }
@@ -194,7 +194,7 @@ impl Realtime {
             activity,
             resend,
             stop: Some(stop),
-            task,
+            task: Some(task),
             liveness,
             native,
         })
@@ -246,12 +246,25 @@ impl Realtime {
             let (done, _finished) = oneshot::channel();
             let _ = stop.send(done);
         }
-        if self.native {
-            // The native runner owns its endpoint and can finish teardown after stop returns.
-            let _ = tokio::time::timeout(limit, &mut self.task).await;
-        } else {
-            // Do not release a page attachment while it can still mutate the shared binding.
-            let _ = self.task.await;
+        if let Some(mut task) = self.task.take() {
+            if self.native {
+                // The native runner owns its endpoint and can finish teardown after stop returns.
+                let _ = tokio::time::timeout(limit, &mut task).await;
+            } else {
+                // Do not release a page attachment while it can still mutate the shared binding.
+                let _ = task.await;
+            }
+        }
+    }
+}
+
+impl Drop for Realtime {
+    fn drop(&mut self) {
+        if !self.native
+            && let Some(task) = self.task.take()
+        {
+            drop(self.stop.take());
+            runner::track_pending_cleanup(task);
         }
     }
 }
@@ -298,7 +311,7 @@ mod tests {
             activity,
             resend,
             stop: Some(stop),
-            task,
+            task: Some(task),
             liveness: Liveness::default(),
             native: true,
         };

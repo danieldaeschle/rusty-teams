@@ -77,6 +77,9 @@ struct Starts {
     cancelled: AtomicBool,
     /// Handle to the currently running `start_with_retry` attempt.
     attempt: Mutex<Option<tokio::task::AbortHandle>>,
+    /// Signals `true` once the currently running attempt future has finished unwinding
+    /// (including after abort), so `shutdown` drains cleanup only after drops register.
+    attempt_done: Mutex<Option<watch::Receiver<bool>>>,
 }
 
 impl Starts {
@@ -119,18 +122,20 @@ impl CallLauncher {
     /// Returns a handle that completes once both any predecessor teardown and this launcher's
     /// engine cleanup have finished.
     pub fn shutdown(&self) -> Option<tokio::task::JoinHandle<()>> {
-        let previous = {
+        let (previous, attempt_done) = {
             let mut attempt = self.starts.attempt.lock().expect("attempt lock");
             self.starts.cancelled.store(true, Ordering::SeqCst);
             if let Some(attempt) = attempt.take() {
                 attempt.abort();
             }
+            let attempt_done = self.starts.attempt_done.lock().expect("attempt_done lock").take();
             let previous = self.engine.borrow().clone();
             self.engine.send_replace(None);
-            previous
+            (previous, attempt_done)
         };
         self.starts.wake.notify_waiters();
-        if let Some(task) = self.task.lock().expect("launcher task lock").take() {
+        let task = self.task.lock().expect("launcher task lock").take();
+        if let Some(task) = task.as_ref() {
             task.abort();
         }
         let mut predecessor_done = self.predecessor_done.clone();
@@ -138,6 +143,12 @@ impl CallLauncher {
         Some(crate::runtime::handle().spawn(async move {
             if predecessor_pending {
                 let _ = predecessor_done.wait_for(|done| *done).await;
+            }
+            if let Some(task) = task {
+                let _ = task.await;
+            }
+            if let Some(mut attempt_done) = attempt_done {
+                let _ = attempt_done.wait_for(|done| *done).await;
             }
             if let Some(engine) = previous {
                 engine.stop().await;
@@ -705,10 +716,27 @@ where
             return None;
         }
         starts.begin();
-        let handle = tokio::spawn(start());
-        *starts.attempt.lock().expect("attempt lock") = Some(handle.abort_handle());
+        let (done_tx, done_rx) = watch::channel(false);
+        let fut = start();
+        let handle = tokio::spawn(async move {
+            struct DoneGuard(watch::Sender<bool>);
+            impl Drop for DoneGuard {
+                fn drop(&mut self) {
+                    let _ = self.0.send(true);
+                }
+            }
+            let _guard = DoneGuard(done_tx);
+            fut.await
+        });
+        {
+            *starts.attempt.lock().expect("attempt lock") = Some(handle.abort_handle());
+            *starts.attempt_done.lock().expect("attempt_done lock") = Some(done_rx);
+        }
         let outcome = handle.await;
-        *starts.attempt.lock().expect("attempt lock") = None;
+        {
+            *starts.attempt.lock().expect("attempt lock") = None;
+            *starts.attempt_done.lock().expect("attempt_done lock") = None;
+        }
         let (failure, refusal) = match outcome {
             Ok(Ok(started)) => return Some(started),
             Ok(Err(error)) => (error.to_string(), refused(&error)),
