@@ -115,6 +115,7 @@ settings:
     open_logs: مجلد السجلات
     open_logs_detail: "diagnostics.log وملفات تفريغ المكالمات"
   caption:
+    text: "النص"
     system: النظام
     browser: المتصفح
     compose_box: "مربع الكتابة"
@@ -302,6 +303,23 @@ settings:
   appearance:
     color_scheme: مخطط الألوان
     color_scheme_detail: الألوان المستخدمة لـ Rusty Teams
+    search: "بحث"
+    ui_font: "خط الواجهة"
+    ui_font_detail: "أي خط مثبت على هذا الجهاز"
+    code_font: "خط التعليمات البرمجية"
+    code_font_detail: "يُستخدم لكتل التعليمات البرمجية وللتعليمات البرمجية داخل السطر"
+    default_font: "افتراضي"
+    no_matching_fonts: "لا توجد خطوط مطابقة"
+    accent: "لون التمييز في Rusty Teams"
+    accent_preset:
+      rust: "صدئي"
+      amber: "كهرماني"
+      emerald: "زمردي"
+      cyan: "سماوي"
+      blue: "أزرق"
+      violet: "بنفسجي"
+      pink: "وردي"
+      red: "أحمر"
     color_scheme_detail_custom: "الألوان المستخدمة لـ Rusty Teams. أضف ألوانك الخاصة كملفات .toml في %{path}"
     theme: السمة
     theme_detail: السمة المستخدمة لـ Teams
