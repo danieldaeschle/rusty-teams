@@ -1812,6 +1812,26 @@ impl AppState {
         }
     }
 
+    /// Refreshes presence for contacts already shown in the app (including while minimized,
+    /// when GPUI stops rendering frames that would otherwise trigger `request_presence`).
+    pub fn refresh_requested_presence(&mut self, cx: &mut Context<Self>) {
+        if self.engine.is_none() && self.personal_session.is_none() {
+            return;
+        }
+        let mut ids = self.directory.requested_presence_ids();
+        for person in &self.followed_presence {
+            if !ids.contains(&person.user_id) {
+                ids.push(person.user_id.clone());
+            }
+        }
+        if ids.is_empty() {
+            return;
+        }
+        for batch in ids.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
+            self.request_presence(batch.to_vec(), cx);
+        }
+    }
+
     pub fn move_chat(
         &mut self,
         conversation_id: &str,
