@@ -829,6 +829,68 @@ async fn editing_a_chat_message_keeps_existing_files_and_adds_new_ones() {
 }
 
 #[tokio::test]
+async fn editing_chat_delivery_options_saves_important_and_restores_standard() {
+    use store::MessageImportance;
+
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(vec![message(1, 1, "original")]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    for importance in [MessageImportance::High, MessageImportance::Normal] {
+        engine
+            .edit_post_with_extras(
+                CHAT,
+                "m0001",
+                "original",
+                &[],
+                None,
+                MessageExtras {
+                    importance: Some(importance.graph_value()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            fake.extras_sent.lock().unwrap().last().unwrap().importance,
+            Some(importance.graph_value())
+        );
+        let messages = engine
+            .store()
+            .messages_by_id(CHAT, &["m0001".into()])
+            .unwrap();
+        assert_eq!(messages["m0001"].importance, importance);
+    }
+}
+
+#[tokio::test]
+async fn editing_chat_delivery_options_syncs_an_explicit_standard_reset() {
+    use store::MessageImportance;
+
+    let fake = Arc::new(Fake::default());
+    let mut important = message(1, 1, "unchanged body");
+    important.importance = Some("high".into());
+    fake.set_chat_messages(vec![important.clone()]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    important.importance = None;
+    fake.set_chat_messages(vec![important.clone()]);
+    engine.fetch_newer(CHAT).await.unwrap();
+    let found = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap();
+    assert_eq!(found["m0001"].importance, MessageImportance::High);
+
+    important.importance = Some("".into());
+    fake.set_chat_messages(vec![important]);
+    let delta = engine.fetch_newer(CHAT).await.unwrap();
+    assert_eq!(delta.updated[0].importance, MessageImportance::Normal);
+}
+
+#[tokio::test]
 async fn editing_a_post_keeps_or_replaces_its_subject() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;

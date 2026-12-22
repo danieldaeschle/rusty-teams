@@ -199,10 +199,10 @@ pub fn message_record(conversation_id: &str, message: &Message) -> Option<Messag
             .as_ref()
             .map(CallEvent::to_json)
             .or_else(|| roster_event.as_ref().map(RosterEvent::to_json)),
-        importance: message
-            .importance
-            .as_deref()
-            .map_or(MessageImportance::Normal, MessageImportance::from_graph),
+        importance: message.importance.as_deref().map_or(
+            MessageImportance::Unspecified,
+            MessageImportance::from_graph,
+        ),
     })
 }
 
@@ -497,7 +497,8 @@ mod tests {
         assert_eq!(importance(json!("high")), MessageImportance::High);
         assert_eq!(importance(json!("urgent")), MessageImportance::Urgent);
         assert_eq!(importance(json!("normal")), MessageImportance::Normal);
-        assert_eq!(importance(json!(null)), MessageImportance::Normal);
+        assert_eq!(importance(json!("")), MessageImportance::Normal);
+        assert_eq!(importance(json!(null)), MessageImportance::Unspecified);
     }
 
     #[test]

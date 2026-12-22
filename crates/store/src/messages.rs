@@ -708,7 +708,7 @@ fn upsert_messages_in_tx<'a>(
                     message.links_json,
                     message.subject,
                     message.call_event_json,
-                    message.importance.stored(),
+                    message.importance.database_value(),
                 ],
                 message_from_row,
             )

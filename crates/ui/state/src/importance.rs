@@ -10,7 +10,7 @@ pub fn urgent_label() -> String {
 
 pub fn importance_label(importance: MessageImportance) -> Option<String> {
     match importance {
-        MessageImportance::Normal => None,
+        MessageImportance::Unspecified | MessageImportance::Normal => None,
         MessageImportance::High => Some(important_label()),
         MessageImportance::Urgent => Some(urgent_label()),
     }

@@ -1407,6 +1407,7 @@ mod keys {
                     excerpt: edit.text(),
                     scheduled: None,
                     post: false,
+                    ..Default::default()
                 });
                 composer.begin_edit(edit, window, cx);
                 composer.cancel_edit(window, cx);
@@ -1692,6 +1693,7 @@ mod keys {
                     excerpt: "edited message".into(),
                     scheduled: None,
                     post: false,
+                    ..Default::default()
                 });
                 composer.begin_edit(draft, window, cx);
                 composer.set_text("edited message", window, cx);
@@ -3814,6 +3816,7 @@ two https://c.d"
                     excerpt: draft.text(),
                     scheduled: None,
                     post: false,
+                    ..Default::default()
                 });
                 composer.begin_edit(draft, window, cx);
             });
@@ -3828,6 +3831,34 @@ two https://c.d"
             r#"@Mara Lindqvist asked <at id="0">Mara Lindqvist</at>"#
         );
         assert_eq!(placed.len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn editing_chat_delivery_options_allows_saving_an_attachment_only_message(
+        cx: &mut TestAppContext,
+    ) {
+        use super::super::EditPreview;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let mut outgoing = composer.compose(cx);
+                outgoing.edit = Some(EditPreview {
+                    message_id: "attachment-only".into(),
+                    has_preserved_attachments: true,
+                    ..Default::default()
+                });
+                composer.begin_edit(outgoing, window, cx);
+                assert!(composer.outgoing(cx).is_none());
+
+                composer.editing.as_mut().unwrap().importance_change =
+                    Some(store::MessageImportance::High);
+                let outgoing = composer.outgoing(cx).expect("delivery-only edit can save");
+                assert!(outgoing.draft.is_blank());
+                assert!(outgoing.files.is_empty());
+            });
+        });
     }
 
     #[gpui_kit::test]
@@ -3865,6 +3896,7 @@ two https://c.d"
                         excerpt: "old".into(),
                         scheduled: None,
                         post: false,
+                        ..Default::default()
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
@@ -3948,6 +3980,7 @@ two https://c.d"
                         excerpt: "old body".into(),
                         scheduled: None,
                         post: true,
+                        ..Default::default()
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
@@ -4398,6 +4431,7 @@ two https://c.d"
                         excerpt: "keep this".into(),
                         scheduled: None,
                         post: false,
+                        ..Default::default()
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
@@ -4762,6 +4796,7 @@ two https://c.d"
                 excerpt: "original message".into(),
                 scheduled: None,
                 post: false,
+                ..Default::default()
             }),
             images: Vec::new(),
             files: Vec::new(),

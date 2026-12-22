@@ -42,13 +42,15 @@ pub struct ReplyPreview {
     pub excerpt: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EditPreview {
     pub message_id: String,
     pub excerpt: String,
     pub scheduled: Option<DateTime<Utc>>,
     /// The edit shows the subject field of a channel post and saves its value.
     pub post: bool,
+    pub has_preserved_attachments: bool,
+    pub importance_change: Option<MessageImportance>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

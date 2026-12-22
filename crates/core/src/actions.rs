@@ -613,6 +613,16 @@ impl<R: Remote> SyncEngine<R> {
         conversation_id: &str,
         message_id: &str,
     ) -> Result<Option<MessageRecord>> {
+        self.refresh_message_with_importance(conversation_id, message_id, None)
+            .await
+    }
+
+    async fn refresh_message_with_importance(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        confirmed_importance: Option<store::MessageImportance>,
+    ) -> Result<Option<MessageRecord>> {
         let fetched = match self.resolve(conversation_id).await? {
             Conversation::Chat => self.remote.chat_message(conversation_id, message_id).await,
             Conversation::Channel { team_id } => {
@@ -627,10 +637,14 @@ impl<R: Remote> SyncEngine<R> {
                 return Err(error);
             }
         };
-        let Some(record) = message_record(conversation_id, &message) else {
+        let Some(mut record) = message_record(conversation_id, &message) else {
             return Ok(None);
         };
-        let mut record = record;
+        if record.importance == store::MessageImportance::Unspecified
+            && let Some(importance) = confirmed_importance
+        {
+            record.importance = importance;
+        }
         self.apply_chat_emotions(conversation_id, std::slice::from_mut(&mut record))
             .await;
         let delta = self.ingest(conversation_id, vec![record.clone()])?;
@@ -1065,7 +1079,7 @@ impl<R: Remote> SyncEngine<R> {
                 MessageExtras::default(),
             )
             .await?;
-        self.refresh_edited_post(conversation_id, message_id, clear_subject)
+        self.refresh_edited_post(conversation_id, message_id, clear_subject, None)
             .await
     }
 
@@ -1089,7 +1103,7 @@ impl<R: Remote> SyncEngine<R> {
         .await
     }
 
-    /// Saves the edit with added attachments. Existing attachment references are preserved.
+    /// Saves the edit with added attachments or a delivery option change. Existing attachments stay.
     pub async fn edit_post_with_extras(
         &self,
         conversation_id: &str,
@@ -1099,11 +1113,12 @@ impl<R: Remote> SyncEngine<R> {
         subject: Option<&str>,
         extras: MessageExtras,
     ) -> Result<()> {
+        let importance = extras.importance.map(store::MessageImportance::from_graph);
         let clear_subject = self
             .write_edited_post(conversation_id, message_id, html, mentions, subject, extras)
             .await?;
         let _ = self
-            .refresh_edited_post(conversation_id, message_id, clear_subject)
+            .refresh_edited_post(conversation_id, message_id, clear_subject, importance)
             .await;
         Ok(())
     }
@@ -1162,12 +1177,14 @@ impl<R: Remote> SyncEngine<R> {
         conversation_id: &str,
         message_id: &str,
         clear_subject: bool,
+        confirmed_importance: Option<store::MessageImportance>,
     ) -> Result<()> {
         if clear_subject {
             self.store
                 .clear_message_subject(conversation_id, message_id)?;
         }
-        self.refresh_message(conversation_id, message_id).await?;
+        self.refresh_message_with_importance(conversation_id, message_id, confirmed_importance)
+            .await?;
         Ok(())
     }
 

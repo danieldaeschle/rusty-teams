@@ -762,11 +762,16 @@ impl ConversationView {
             Some(Selection::Chat(_))
         );
         let post = !in_chat && self.in_feed() && record.reply_to_id.is_none();
+        let attachments = teams_core::edit_preserved(&record);
         let edit = EditPreview {
             message_id: record.message_id.clone(),
             excerpt: reply_excerpt(&record),
             scheduled: None,
             post,
+            has_preserved_attachments: !attachments.images_html.is_empty()
+                || !attachments.files.is_empty()
+                || !attachments.kept.is_empty(),
+            ..Default::default()
         };
         let (draft, mut mentions) = if in_chat {
             message_draft_with_mentions(&record)
@@ -804,7 +809,7 @@ impl ConversationView {
             images: Vec::new(),
             files: Vec::new(),
             link_preview: None,
-            importance: Default::default(),
+            importance: record.importance,
         };
         self.show_main_composer(cx);
         self.composer
@@ -838,6 +843,7 @@ impl ConversationView {
                 excerpt: reply_excerpt(&record),
                 scheduled: None,
                 post,
+                ..Default::default()
             }),
             images: Vec::new(),
             files: Vec::new(),
@@ -903,9 +909,19 @@ impl ConversationView {
             .map(teams_core::edit_preserved)
             .unwrap_or_default();
         let text_html = outgoing.html();
-        let extras = outgoing.extras();
+        let mut extras = outgoing.extras();
+        let importance = (proposal_id.is_none() && (mode.demo || engine.is_some()))
+            .then_some(edit.importance_change)
+            .flatten()
+            .filter(|importance| {
+                original
+                    .as_ref()
+                    .is_none_or(|old| old.importance != *importance)
+            });
+        extras.importance = importance.map(store::MessageImportance::graph_value);
         let mut optimistic = None;
-        if (mode.demo || (proposal_id.is_none() && !outgoing.has_attachments()))
+        if (mode.demo
+            || (proposal_id.is_none() && !outgoing.has_attachments() && importance.is_none()))
             && let Some(mut record) = original.clone()
         {
             preserved.files.extend(extras.files.iter().cloned());
@@ -945,6 +961,9 @@ impl ConversationView {
             }
             record.edited_at = Some(Utc::now());
             record.subject = edited_subject(record.subject, subject.as_deref());
+            if let Some(importance) = importance {
+                record.importance = importance;
+            }
             if store.upsert_messages(std::slice::from_ref(&record)).is_ok() {
                 if record.subject.is_none() {
                     let _ = store.clear_message_subject(&conversation_id, &record.message_id);

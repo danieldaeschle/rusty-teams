@@ -1071,6 +1071,14 @@ impl Remote for Graph {
                 if let Some(subject) = subject {
                     properties.insert("subject".into(), subject.into());
                 }
+                if let Some(importance) = extras.importance {
+                    let value = if importance == "normal" {
+                        ""
+                    } else {
+                        importance
+                    };
+                    properties.insert("importance".into(), value.into());
+                }
                 if let Some(qtd_msgs) = qtd_msgs {
                     properties.insert("qtdMsgs".into(), qtd_msgs.into());
                 }

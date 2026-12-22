@@ -18,7 +18,7 @@ const MEETING_KIND: &str = "meeting";
 impl DeliveryOption {
     pub fn header_text(&self) -> String {
         app_base::ui_locale::tr(match self.importance {
-            MessageImportance::Normal => "state.delivery.standard",
+            MessageImportance::Unspecified | MessageImportance::Normal => "state.delivery.standard",
             MessageImportance::High => "state.delivery.important",
             MessageImportance::Urgent => "state.delivery.urgent",
         })
@@ -26,7 +26,9 @@ impl DeliveryOption {
 
     pub fn content_text(&self) -> String {
         app_base::ui_locale::tr(match self.importance {
-            MessageImportance::Normal => "state.delivery.standard_content",
+            MessageImportance::Unspecified | MessageImportance::Normal => {
+                "state.delivery.standard_content"
+            }
             MessageImportance::High => "state.delivery.important_content",
             MessageImportance::Urgent => "state.delivery.urgent_content",
         })

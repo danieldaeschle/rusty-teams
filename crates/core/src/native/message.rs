@@ -44,7 +44,7 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
         "lastEditedDateTime": millis(&properties["edittime"]).map(|time| time.to_rfc3339()),
         "deletedDateTime": millis(&properties["deletetime"]).map(|time| time.to_rfc3339()),
         "from": sender,
-        "importance": text(properties, &["importance"]),
+        "importance": properties.get("importance").and_then(Value::as_str),
         "subject": text(properties, &["subject"]),
         "reactions": reactions(native),
     });

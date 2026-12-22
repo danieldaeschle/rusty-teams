@@ -7000,6 +7000,50 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn editing_chat_delivery_options_from_the_hover_toolbar(cx: &mut TestAppContext) {
+        use store::MessageImportance;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        let chat_id = "demo-chat-priya";
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Chat(chat_id.into()), cx);
+            });
+        });
+        let click = |visual: &mut VisualTestContext, tag: &'static str| {
+            collect(visual, Some(tag));
+            let element = visual.debug_bounds(tag).unwrap();
+            visual.simulate_click(element.center(), Default::default());
+        };
+
+        for (option, importance) in [
+            ("important-delivery-option", MessageImportance::High),
+            ("standard-delivery-option", MessageImportance::Normal),
+        ] {
+            collect(&mut visual, Some(TIMELINE_TAG));
+            let own = BUBBLE_TAGS
+                .iter()
+                .filter_map(|tag| visual.debug_bounds(tag))
+                .min_by(|a, b| f32::from(a.top()).total_cmp(&f32::from(b.top())))
+                .expect("own demo message");
+            visual.simulate_mouse_move(own.center(), None, Default::default());
+            click(&mut visual, TOOLBAR_EDIT_TAG);
+            click(&mut visual, COMPOSER_PLUS_TAG);
+            click(&mut visual, PlusAction::DeliveryOptions.tag());
+            collect(&mut visual, Some(DELIVERY_MENU_TAG));
+            assert!(visual.debug_bounds("urgent-delivery-option").is_none());
+            click(&mut visual, option);
+            click(&mut visual, COMPOSER_SEND_TAG);
+
+            let saved =
+                visual.update(|_, cx| state.read(cx).message_record(chat_id, "p1").unwrap());
+            assert_eq!(saved.importance, importance);
+        }
+    }
+
+    #[gpui_kit::test]
     fn compact_density_aligns_own_and_other_messages_left(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);

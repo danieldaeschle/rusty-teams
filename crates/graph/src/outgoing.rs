@@ -93,7 +93,7 @@ pub struct MessageExtras {
     pub images: Vec<HostedImage>,
     pub files: Vec<FileReference>,
     pub kept: Vec<KeptAttachment>,
-    /// Graph `importance`: `"high"` or `"urgent"`, absent for a standard message.
+    /// Graph `importance`: `"high"` or `"urgent"` when marked, `"normal"` to clear it in an edit.
     pub importance: Option<&'static str>,
     /// The link preview, kept on the cached copy before its own PUT reaches the server.
     pub links_json: Option<String>,

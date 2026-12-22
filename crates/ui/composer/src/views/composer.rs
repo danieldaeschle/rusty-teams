@@ -1272,6 +1272,7 @@ impl Composer {
         self.close_attach_menu(window, cx);
         self.cloud_picker = None;
         self.plus_menu = false;
+        self.delivery_menu = false;
         self.attachment_scope += 1;
         if self.editing.is_none() {
             self.save_draft_now(cx);
@@ -1296,6 +1297,7 @@ impl Composer {
         self.close_attach_menu(window, cx);
         self.cloud_picker = None;
         self.plus_menu = false;
+        self.reset_importance();
         self.finish_edit_attachments(false, cx);
         self.editing = None;
         self.restore_draft_before_edit(window, cx);
@@ -1310,7 +1312,13 @@ impl Composer {
         self.plus_menu = false;
         self.finish_edit_attachments(false, cx);
         self.editing = None;
-        self.draft_before_edit = None;
+        self.delivery_menu = false;
+        self.importance = self
+            .draft_before_edit
+            .take()
+            .map_or(store::MessageImportance::Normal, |(draft, _, _)| {
+                draft.importance
+            });
         cx.notify();
     }
 
@@ -1433,7 +1441,12 @@ impl Composer {
 
     fn can_send(&self, cx: &App) -> bool {
         let has_text = !self.is_draft_blank(cx);
-        (has_text || self.has_attachments(cx)) && !self.tray.blocks_send()
+        let attachment_delivery_change = self
+            .editing
+            .as_ref()
+            .is_some_and(|edit| edit.has_preserved_attachments && edit.importance_change.is_some());
+        (has_text || self.has_attachments(cx) || attachment_delivery_change)
+            && !self.tray.blocks_send()
     }
 
     fn has_attachments(&self, cx: &App) -> bool {
@@ -1582,6 +1595,7 @@ impl Composer {
         self.load_draft(outgoing.draft.clone(), content, window, cx);
         self.reply = outgoing.reply.clone();
         self.editing = outgoing.edit.clone();
+        self.importance = outgoing.importance;
         self.link.restore(outgoing.link_preview.clone());
         if outgoing.edit.is_none() {
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);

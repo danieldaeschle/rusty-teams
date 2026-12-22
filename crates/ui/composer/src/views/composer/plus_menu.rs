@@ -67,7 +67,7 @@ impl Composer {
             return None;
         }
         let open = self.plus_menu;
-        let marked = self.editing.is_none() && self.importance.is_marked();
+        let marked = self.sendable_importance(cx).is_marked();
         Some(
             div()
                 .id("composer-plus")
@@ -107,9 +107,17 @@ impl Composer {
         if !self.plus_menu {
             return None;
         }
+        let can_change_edit_delivery = self.can_change_edit_delivery(cx);
         let rows = PlusAction::ALL
             .into_iter()
-            .filter(|action| self.editing.is_none() || *action == PlusAction::ScheduleMeeting)
+            .filter(|action| {
+                self.editing.is_none()
+                    || match action {
+                        PlusAction::DeliveryOptions => can_change_edit_delivery,
+                        PlusAction::ScheduleMeeting => true,
+                        PlusAction::ScheduleMessage => false,
+                    }
+            })
             .map(|action| self.render_plus_item(action, cx))
             .collect::<Vec<_>>();
         Some(

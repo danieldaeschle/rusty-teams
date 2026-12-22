@@ -151,7 +151,7 @@ fn message(conversation_id: &str, message_id: &str, minute: u32) -> MessageRecor
 }
 
 #[test]
-fn importance_round_trips_and_survives_an_upsert_without_one() {
+fn importance_survives_an_omitted_value_and_clears_on_explicit_standard() {
     let store = Store::open_in_memory().unwrap();
     let urgent = MessageRecord {
         importance: MessageImportance::Urgent,
@@ -163,9 +163,17 @@ fn importance_round_trips_and_survives_an_upsert_without_one() {
     let found = store.messages_by_id("c1", &["m1".to_owned()]).unwrap();
     assert_eq!(found["m1"].importance, MessageImportance::Urgent);
 
-    store.upsert_messages(&[message("c1", "m1", 1)]).unwrap();
+    let omitted = MessageRecord {
+        importance: MessageImportance::Unspecified,
+        ..message("c1", "m1", 1)
+    };
+    store.upsert_messages(&[omitted]).unwrap();
     let found = store.messages_by_id("c1", &["m1".to_owned()]).unwrap();
     assert_eq!(found["m1"].importance, MessageImportance::Urgent);
+
+    store.upsert_messages(&[message("c1", "m1", 1)]).unwrap();
+    let found = store.messages_by_id("c1", &["m1".to_owned()]).unwrap();
+    assert_eq!(found["m1"].importance, MessageImportance::Normal);
 }
 
 #[test]
