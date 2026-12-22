@@ -685,13 +685,20 @@ impl LocalVideo {
             requested.applied_for = None;
         }
         if let Some(lines) = self.lines.take() {
-            let _ = lines.camera.sender().set_track(None);
-            let _ = Self::set_active(&lines.camera.sender(), false);
+            Self::clear_line(&lines.camera);
             if let Some(share) = lines.share {
-                let _ = share.sender().set_track(None);
-                let _ = Self::set_active(&share.sender(), false);
+                Self::clear_line(&share);
             }
         }
+    }
+
+    pub(crate) fn clear_line(transceiver: &RtpTransceiver) {
+        if transceiver.direction() == RtpTransceiverDirection::Stopped {
+            return;
+        }
+        let sender = transceiver.sender();
+        let _ = sender.set_track(None);
+        let _ = Self::set_active(&sender, false);
     }
 
     pub fn camera_mid(&self) -> Option<String> {
@@ -1336,7 +1343,9 @@ impl LocalVideo {
         self.camera.capture = None;
         self.hub.reset_camera_key();
         self.blur.set_cutout(None);
-        if let Some(lines) = &self.lines {
+        if let Some(lines) = &self.lines
+            && lines.camera.direction() != RtpTransceiverDirection::Stopped
+        {
             let _ = Self::set_active(&lines.camera.sender(), false);
         }
     }
@@ -1479,6 +1488,13 @@ impl LocalVideo {
     pub fn stop_all(&mut self) {
         self.stop_camera();
         self.stop_share();
+    }
+}
+
+impl Drop for LocalVideo {
+    fn drop(&mut self) {
+        self.stop_all();
+        self.clear_lines();
     }
 }
 
@@ -2255,6 +2271,68 @@ mod tests {
         assert_share_sender(&share_portal, &share_track_id, 10.0);
 
         video.stop_share();
+        peer.close();
+    }
+
+    #[tokio::test]
+    async fn dropping_local_video_stops_captures_and_clears_lines() {
+        let factory = crate::devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let camera = peer
+            .add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec!["camera".into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("camera");
+        let share = peer
+            .add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec!["screen".into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("share");
+        let (updates, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video
+            .set_lines(VideoLines {
+                camera: camera.clone(),
+                share: Some(share.clone()),
+            })
+            .expect("lines");
+        video
+            .start_camera(&DeviceChoice::SystemDefault)
+            .expect("start camera");
+        video
+            .start_share(&ShareSource {
+                id: 0,
+                kind: ShareKind::Screen,
+                title: String::new(),
+            })
+            .expect("start share");
+        assert!(camera.sender().track().is_some());
+        assert!(share.sender().track().is_some());
+        assert!(camera.sender().parameters().encodings[0].active);
+        assert!(share.sender().parameters().encodings[0].active);
+
+        drop(video);
+
+        // Do not call sender.track() after set_track(None): the FFI wrapper crashes on nullptr.
+        assert!(!camera.sender().parameters().encodings[0].active);
+        assert!(!share.sender().parameters().encodings[0].active);
         peer.close();
     }
 

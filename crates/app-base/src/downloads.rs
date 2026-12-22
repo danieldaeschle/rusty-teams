@@ -784,8 +784,24 @@ impl PartFile {
     /// still at `target` before renaming over it. There is still a narrow window between that check
     /// and the unconditional rename: another writer replacing `target` in that window would be
     /// overwritten. Closing it would need an atomic conditional-replace primitive.
-    pub fn finish(mut self) -> std::io::Result<PathBuf> {
+    pub fn finish(self) -> std::io::Result<PathBuf> {
+        self.finish_from(None)
+    }
+
+    pub fn finish_from(self, source_url: Option<&str>) -> std::io::Result<PathBuf> {
+        self.finish_with_mark(|path| mark_internet(path, source_url))
+    }
+
+    fn finish_with_mark(
+        mut self,
+        mark: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> std::io::Result<PathBuf> {
         self.file.flush()?;
+        if let Err(error) = mark(self.file.path()) {
+            crate::diagnostics::record(&format!(
+                "download: could not mark internet origin: {error}"
+            ));
+        }
         #[cfg(windows)]
         let extended_target = {
             let directory = target_directory(&self.target).canonicalize()?;
@@ -838,6 +854,56 @@ impl PartFile {
     }
 }
 
+pub fn mark_download(path: &Path, source_url: Option<&str>) {
+    if let Err(error) = mark_internet(path, source_url) {
+        crate::diagnostics::record(format!("download: could not mark internet origin: {error}"));
+    }
+}
+
+// Mark before publication; metadata follows the rename. Filesystems without security
+// metadata support still allow saving, with the marking failure recorded in diagnostics.
+fn mark_internet(path: &Path, source_url: Option<&str>) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let mut ads = path.as_os_str().to_owned();
+        ads.push(":Zone.Identifier");
+        let mut zone = String::from("[ZoneTransfer]\r\nZoneId=3\r\n");
+        if let Some(url) = source_url {
+            zone.push_str("HostUrl=");
+            zone.extend(
+                url.split(['?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| !c.is_control()),
+            );
+            zone.push_str("\r\n");
+        }
+        std::fs::write(Path::new(&ads), zone)?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+        let value = format!("0081;{:x};Rusty Teams;", chrono::Utc::now().timestamp());
+        let result = unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                c"com.apple.quarantine".as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        if result != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    let _ = (path, source_url);
+    Ok(())
+}
+
 pub fn write_demo_file(
     target: &Path,
     replacement: Option<Replacement>,
@@ -850,6 +916,63 @@ pub fn write_demo_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsupported_internet_metadata_does_not_discard_a_download() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("download.txt");
+        let mut part = PartFile::create_at(&target, None).unwrap();
+        part.write(b"download").unwrap();
+        let path = part
+            .finish_with_mark(|_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "metadata unsupported",
+                ))
+            })
+            .unwrap();
+        assert_eq!(path, target);
+        assert_eq!(std::fs::read(path).unwrap(), b"download");
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn finished_download_retains_its_internet_mark() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut part = PartFile::create_at(&directory.path().join("download.txt"), None).unwrap();
+        part.write(b"download").unwrap();
+        let path = part
+            .finish_from(Some("https://files.example/download?secret=token#fragment"))
+            .unwrap();
+        #[cfg(windows)]
+        {
+            let mut ads = path.as_os_str().to_owned();
+            ads.push(":Zone.Identifier");
+            let zone = std::fs::read_to_string(Path::new(&ads)).unwrap();
+            assert!(zone.contains("ZoneId=3\r\n"));
+            assert!(zone.contains("HostUrl=https://files.example/download\r\n"));
+            assert!(!zone.contains("secret"));
+            assert!(!zone.contains("fragment"));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::ffi::OsStrExt as _;
+            let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            let mut value = [0u8; 256];
+            let size = unsafe {
+                libc::getxattr(
+                    path.as_ptr(),
+                    c"com.apple.quarantine".as_ptr(),
+                    value.as_mut_ptr().cast(),
+                    value.len(),
+                    0,
+                    0,
+                )
+            };
+            assert!(size > 0);
+            assert!(value[..size as usize].starts_with(b"0081;"));
+        }
+    }
 
     #[test]
     fn numbering_goes_before_the_extension_in_brackets() {

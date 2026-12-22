@@ -80,6 +80,10 @@ pub(crate) struct Fake {
     pub(crate) chats: Mutex<Vec<Chat>>,
     pub(crate) fetchable_chats: Mutex<Vec<Chat>>,
     pub(crate) single_chat_calls: Mutex<usize>,
+    /// Lookup status to answer for a chat id before the fetchable list, such as a generic 403.
+    pub(crate) chat_failures: Mutex<HashMap<String, u16>>,
+    /// When set, an older chat-list page waits until this is notified.
+    pub(crate) pause_older_pages: Mutex<Option<Arc<tokio::sync::Notify>>>,
     pub(crate) chat_messages: Mutex<Vec<Message>>,
     pub(crate) lagging_message: Mutex<Option<(usize, Message)>>,
     pub(crate) channel_pages: Mutex<Vec<Vec<Message>>>,
@@ -90,6 +94,9 @@ pub(crate) struct Fake {
     pub(crate) failing_cards: Mutex<bool>,
     pub(crate) chat_calls: Mutex<usize>,
     pub(crate) chat_messages_fail: Mutex<bool>,
+    /// The chat service knows no thread for the chat: its newest page answers HTTP 404
+    /// `LocationLookupFailed`.
+    pub(crate) chat_thread_missing: Mutex<bool>,
     /// An older-page link the service answers once with HTTP 404, as for an expired link.
     pub(crate) expired_chat_link: Mutex<Option<String>>,
     /// Every older-page link is refused: with this HTTP status, or with 0 as a link the client
@@ -109,6 +116,8 @@ pub(crate) struct Fake {
     /// Reading the replies of this root fails with this status.
     pub(crate) failing_replies: Mutex<Option<(String, u16)>>,
     pub(crate) delta_fails: Mutex<bool>,
+    /// When set, `channel_delta_at` fails with this HTTP status (e.g., 503/429/410/0).
+    pub(crate) delta_error_status: Mutex<Option<u16>>,
     pub(crate) channel_delta_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// While set, a delta read from a link links on to this page and never completes.
     pub(crate) delta_next: Mutex<Option<String>>,
@@ -133,7 +142,13 @@ pub(crate) struct Fake {
     pub(crate) app_calls: Mutex<usize>,
     pub(crate) user_apps: Mutex<Vec<chatsvc::ChatApp>>,
     pub(crate) user_app_calls: Mutex<usize>,
+    pub(crate) user_apps_fail: Mutex<bool>,
+    pub(crate) user_apps_delay: Mutex<std::time::Duration>,
     pub(crate) bot_profiles: Mutex<Vec<chatsvc::BotProfile>>,
+    pub(crate) apps_fail: Mutex<bool>,
+    pub(crate) apps_delay: Mutex<std::time::Duration>,
+    /// Only this chat answers with `apps_delay`; `None` delays every chat.
+    pub(crate) apps_slow_chat: Mutex<Option<String>>,
     pub(crate) invokes: Mutex<Vec<chatsvc::InvokeRequest>>,
     pub(crate) invoke_answer: Mutex<Option<chatsvc::InvokeResponse>>,
     pub(crate) muted_states: Mutex<Vec<(String, bool)>>,
@@ -142,6 +157,7 @@ pub(crate) struct Fake {
     pub(crate) notes_placeholder: Mutex<bool>,
     pub(crate) chats_fail: Mutex<bool>,
     pub(crate) muted_fails: Mutex<bool>,
+    pub(crate) read_horizon_fails: Mutex<bool>,
     pub(crate) link_pages: Mutex<Vec<chatsvc::MessageLinks>>,
     pub(crate) link_page_calls: Mutex<Vec<String>>,
     pub(crate) link_page_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
@@ -157,10 +173,23 @@ pub(crate) struct Fake {
     pub(crate) window_requests: Mutex<Vec<(String, chatsvc::WindowDirection)>>,
     pub(crate) search_identities: Mutex<Vec<substrate_search::SearchIdentity>>,
     pub(crate) omit_member_email: Mutex<bool>,
+    pub(crate) delete_status: Mutex<Option<u16>>,
+    pub(crate) cloud_file: Mutex<Option<UploadedFile>>,
     pub(crate) activity_feed: Mutex<chatsvc::ActivitySnapshot>,
+    pub(crate) activity_feed_calls: Mutex<usize>,
     pub(crate) app_channel_horizon_ms: Mutex<i64>,
     pub(crate) chat_pictures: Mutex<Vec<SentPicture>>,
     pub(crate) allow_paste_internet_image: Mutex<Option<bool>>,
+    /// Optional `(entered, release)` gates to pause specific async remote calls deterministically.
+    pub(crate) pause_newest_chat_fetch:
+        Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    pub(crate) pause_channel_delta:
+        Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    pub(crate) pause_user_photos:
+        Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    pub(crate) pause_activity_feed:
+        Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    pub(crate) pause_chats_at: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 impl Fake {
     pub(crate) fn set_chat_messages(&self, messages: Vec<Message>) {
@@ -244,6 +273,15 @@ impl Remote for Handle {
     }
 
     async fn chats_at(&self, next_link: &str) -> Result<ChatsPage> {
+        let gate = self.pause_older_pages.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+        let gate = self.pause_chats_at.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
         if *self.chats_fail.lock().unwrap() {
             return Err(Error::Unsupported("forced failure"));
         }
@@ -255,6 +293,13 @@ impl Remote for Handle {
 
     async fn chat(&self, chat_id: &str) -> Result<Chat> {
         *self.single_chat_calls.lock().unwrap() += 1;
+        if let Some(status) = self.chat_failures.lock().unwrap().get(chat_id).copied() {
+            return Err(Error::Graph(graph::Error::Session(session::Error::api(
+                status,
+                chat_id,
+                json!({}),
+            ))));
+        }
         if self
             .team_threads
             .lock()
@@ -341,6 +386,13 @@ impl Remote for Handle {
         older_link: Option<&str>,
         top: usize,
     ) -> Result<RemotePage> {
+        if older_link.is_none() {
+            let gate = self.pause_newest_chat_fetch.lock().unwrap().take();
+            if let Some((entered, release)) = gate {
+                entered.notify_one();
+                release.notified().await;
+            }
+        }
         self.chat_links
             .lock()
             .unwrap()
@@ -361,6 +413,13 @@ impl Remote for Handle {
         drop(lagging);
         if *self.chat_messages_fail.lock().unwrap() {
             return Err(Error::Unsupported("forced failure"));
+        }
+        if older_link.is_none() && *self.chat_thread_missing.lock().unwrap() {
+            return Err(Error::Graph(graph::Error::Session(session::Error::api(
+                404,
+                "https://chatsvc.invalid/messages",
+                json!({"errorCode": 404, "message": "{\"subCode\":\"LocationLookupFailed\"}"}),
+            ))));
         }
         if older_link.is_some()
             && let Some(status) = *self.refused_chat_links.lock().unwrap()
@@ -556,7 +615,19 @@ impl Remote for Handle {
     }
 
     async fn channel_delta_at(&self, link: &str) -> Result<DeltaPage> {
+        let gate = self.pause_channel_delta.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
         self.record(format!("channel_delta_at {link}"));
+        if let Some(status) = *self.delta_error_status.lock().unwrap() {
+            return Err(Error::Graph(graph::Error::Session(session::Error::api(
+                status,
+                link,
+                json!({}),
+            ))));
+        }
         if *self.delta_fails.lock().unwrap() {
             return unsupported();
         }
@@ -777,6 +848,9 @@ impl Remote for Handle {
     }
 
     async fn set_read_horizon(&self, conversation_id: &str, horizon: &str) -> Result<()> {
+        if *self.read_horizon_fails.lock().unwrap() {
+            return Err(Error::Unsupported("forced failure"));
+        }
         self.record(format!("read horizon {conversation_id} {horizon}"));
         Ok(())
     }
@@ -844,8 +918,20 @@ impl Remote for Handle {
         Ok(())
     }
 
-    async fn delete_file(&self, file: &UploadedFile) -> Result<()> {
+    async fn cloud_file_reference(&self, _file: &graph::CloudFile) -> Result<UploadedFile> {
+        Ok(self.cloud_file.lock().unwrap().clone().unwrap())
+    }
+
+    async fn delete_file(&self, file: &store::DiscardedUpload) -> Result<()> {
         self.record(format!("delete_file {}", file.item_id));
+        if let Some(status) = *self.delete_status.lock().unwrap() {
+            return Err(graph::Error::Session(session::Error::api(
+                status,
+                "https://graph.microsoft.com/v1.0/drives/drive/items/item",
+                json!({}),
+            ))
+            .into());
+        }
         Ok(())
     }
 
@@ -1012,6 +1098,11 @@ impl Remote for Handle {
     }
 
     async fn user_photos(&self, user_ids: &[String]) -> Result<Vec<Result<Option<Photo>>>> {
+        let gate = self.pause_user_photos.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
         self.photo_requests.lock().unwrap().push(user_ids.to_vec());
         let photos = self.photos.lock().unwrap();
         Ok(user_ids
@@ -1122,6 +1213,12 @@ impl Remote for Handle {
     }
 
     async fn activity_feed(&self) -> Result<chatsvc::ActivitySnapshot> {
+        let gate = self.pause_activity_feed.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
+        *self.activity_feed_calls.lock().unwrap() += 1;
         Ok(self.activity_feed.lock().unwrap().clone())
     }
 
@@ -1148,13 +1245,31 @@ impl Remote for Handle {
         self.app_consumption_horizon().await
     }
 
-    async fn chat_apps(&self, _chat_id: &str) -> Result<Vec<chatsvc::ChatApp>> {
+    async fn chat_apps(&self, chat_id: &str) -> Result<Vec<chatsvc::ChatApp>> {
         *self.app_calls.lock().unwrap() += 1;
+        let slow = self
+            .apps_slow_chat
+            .lock()
+            .unwrap()
+            .as_deref()
+            .is_none_or(|slow| slow == chat_id);
+        if slow {
+            let delay = *self.apps_delay.lock().unwrap();
+            tokio::time::sleep(delay).await;
+        }
+        if *self.apps_fail.lock().unwrap() {
+            return Err(teams_core::Error::Unsupported("chat apps"));
+        }
         Ok(self.apps.lock().unwrap().clone())
     }
 
     async fn user_apps(&self) -> Result<Vec<chatsvc::ChatApp>> {
         *self.user_app_calls.lock().unwrap() += 1;
+        let delay = *self.user_apps_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        if *self.user_apps_fail.lock().unwrap() {
+            return Err(teams_core::Error::Unsupported("user apps"));
+        }
         Ok(self.user_apps.lock().unwrap().clone())
     }
 

@@ -53,6 +53,8 @@ pub struct HostConfig {
     pub log: fn(&str),
     /// Work or personal surface(s) this host opens and parks (ADR 0031).
     pub apps: &'static [App],
+    /// Runs the tasks that pass page commands to the webview thread.
+    pub runtime: tokio::runtime::Handle,
 }
 
 struct View {
@@ -98,6 +100,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
     let (window_sender, window_receiver) = mpsc::channel::<isize>();
     let failure_state = state_sender.clone();
     let os_sso = config.os_sso;
+    let runtime = config.runtime.clone();
     let spawned = std::thread::Builder::new()
         .name("webview2".into())
         .spawn(move || run(config, requests, state_sender, window_sender));
@@ -113,7 +116,13 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
             }
         }
     });
-    Arc::new(WebViewTransport::new(requests_sender, waker, state, os_sso))
+    Arc::new(WebViewTransport::new(
+        requests_sender,
+        waker,
+        state,
+        os_sso,
+        runtime,
+    ))
 }
 
 fn run(

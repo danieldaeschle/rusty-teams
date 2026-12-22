@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -57,15 +58,13 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        team_rows.sort_by(|left, right| {
-            match (left.position, right.position) {
-                (Some(left), Some(right)) => left.cmp(&right),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            }
-            .then_with(|| compare_names(&left.team.name, &right.team.name))
-            .then_with(|| left.team.id.cmp(&right.team.id))
+        team_rows.sort_by_cached_key(|row| {
+            (
+                row.position.is_none(),
+                row.position.unwrap_or(i64::MAX),
+                sort_key(&row.team.name),
+                row.team.id.clone(),
+            )
         });
         let mut channel_rows: Vec<ChannelRow> = connection
             .prepare_cached(
@@ -87,12 +86,12 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        channel_rows.sort_by(|left, right| {
-            right
-                .general
-                .cmp(&left.general)
-                .then_with(|| compare_names(&left.channel.name, &right.channel.name))
-                .then_with(|| left.channel.id.cmp(&right.channel.id))
+        channel_rows.sort_by_cached_key(|row| {
+            (
+                !row.general,
+                sort_key(&row.channel.name),
+                row.channel.id.clone(),
+            )
         });
         let mut mentions: HashMap<String, ChannelMentions> = connection
             .prepare_cached("SELECT channel_id, personal, channel, team FROM channel_mentions")?
@@ -119,11 +118,14 @@ impl Store {
                 mentions: HashMap::new(),
             })
             .collect();
+        let team_index: HashMap<String, usize> = teams
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.team.id.clone(), index))
+            .collect();
         for row in channel_rows {
-            if let Some(team) = teams
-                .iter_mut()
-                .find(|team| team.team.id == row.channel.team_id)
-            {
+            if let Some(&index) = team_index.get(&row.channel.team_id) {
+                let team = &mut teams[index];
                 if row.hidden {
                     team.hidden_channel_ids.push(row.channel.id.clone());
                 }
@@ -330,6 +332,7 @@ impl Store {
     }
 }
 
+#[cfg(test)]
 fn compare_names(left: &str, right: &str) -> Ordering {
     sort_key(left).cmp(&sort_key(right))
 }
@@ -376,33 +379,47 @@ const LETTER_FOLDS: &[(&str, &str)] = &[
     ("ії", "и"),
 ];
 
-fn primary_weights(character: char) -> Vec<(u8, u32)> {
+fn push_primary_weights(character: char, out: &mut Vec<(u8, u32)>) {
     if character.is_whitespace() {
-        return vec![(0, 0)];
+        out.push((0, 0));
+        return;
     }
     if let Some(position) = PUNCTUATION_ORDER.find(character) {
-        return vec![(1, position as u32)];
+        out.push((1, position as u32));
+        return;
     }
     if character.is_ascii_digit() || character.is_alphabetic() {
         let class = if character.is_numeric() { 2 } else { 3 };
-        if let Some((_, base)) = LETTER_FOLDS
-            .iter()
-            .find(|(variants, _)| variants.contains(character))
+        if !character.is_ascii()
+            && let Some((_, base)) = LETTER_FOLDS
+                .iter()
+                .find(|(variants, _)| variants.contains(character))
         {
-            return base.chars().map(|letter| (class, letter as u32)).collect();
+            for letter in base.chars() {
+                out.push((class, letter as u32));
+            }
+            return;
         }
-        return vec![(class, character as u32)];
+        out.push((class, character as u32));
+        return;
     }
-    vec![(1, PUNCTUATION_ORDER.len() as u32 + character as u32)]
+    out.push((1, PUNCTUATION_ORDER.len() as u32 + character as u32));
 }
 
 fn sort_key(name: &str) -> (Vec<(u8, u32)>, String) {
-    let lowered: String = name
-        .trim_start()
-        .chars()
-        .flat_map(char::to_lowercase)
-        .collect();
-    let primary = lowered.chars().flat_map(primary_weights).collect();
+    let trimmed = name.trim_start();
+    let mut lowered = String::with_capacity(trimmed.len());
+    for character in trimmed.chars() {
+        if character.is_ascii() {
+            lowered.push(character.to_ascii_lowercase());
+        } else {
+            lowered.extend(character.to_lowercase());
+        }
+    }
+    let mut primary = Vec::with_capacity(lowered.len());
+    for character in lowered.chars() {
+        push_primary_weights(character, &mut primary);
+    }
     (primary, lowered)
 }
 

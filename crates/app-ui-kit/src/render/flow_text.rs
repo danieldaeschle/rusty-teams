@@ -422,13 +422,13 @@ fn layout_key(
     pixel_bits(typography.line_height).hash(&mut hasher);
     pixel_bits(typography.rem_size).hash(&mut hasher);
     typography.style.font_weight.0.to_bits().hash(&mut hasher);
-    format!("{:?}", typography.style.font_family).hash(&mut hasher);
+    typography.style.font_family.hash(&mut hasher);
     for segment in segments {
         segment.range.hash(&mut hasher);
         segment.scale.to_bits().hash(&mut hasher);
         segment.raise.to_bits().hash(&mut hasher);
         segment.family.hash(&mut hasher);
-        format!("{:?}", segment.highlight).hash(&mut hasher);
+        segment.highlight.hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -741,8 +741,14 @@ impl Element for FlowText {
             );
             let origin = bounds.origin + fragment.origin;
             let glyphs = Bounds::new(origin, fragment.size);
-            let (element, _) = self.lay_out_fragment(fragment, glyphs, &typography, window, cx);
-            let (_, layout) = self.lay_out_fragment(fragment, band, &typography, window, cx);
+            let (element, glyphs_layout) =
+                self.lay_out_fragment(fragment, glyphs, &typography, window, cx);
+            let layout = if glyphs == band {
+                glyphs_layout
+            } else {
+                self.lay_out_fragment(fragment, band, &typography, window, cx)
+                    .1
+            };
             fragments.push(PaintedFragment {
                 element,
                 layout,
@@ -1438,5 +1444,36 @@ mod tests {
     fn a_mention_profile_link_has_no_tooltip(cx: &mut TestAppContext) {
         let mut hover = Hover::open(cx, "@Ada Lovelace", &[(0..13, "teams-profile:8:orgid:x")]);
         assert_eq!(hover.first_tooltip_x(0), None);
+    }
+
+    #[test]
+    fn layout_key_distinguishes_font_and_highlight_changes() {
+        let base_typography = super::Typography {
+            style: gpui_kit::TextStyle::default(),
+            font_size: px(14.),
+            line_height: px(20.),
+            rem_size: px(16.),
+        };
+        let mut other_font = base_typography.clone();
+        other_font.style.font_family = "Monospace".into();
+
+        let plain = [segment(0..4, 1., 0.)];
+        let bold = [FlowSegment {
+            highlight: HighlightStyle {
+                font_weight: Some(gpui_kit::FontWeight::BOLD),
+                ..Default::default()
+            },
+            ..segment(0..4, 1., 0.)
+        }];
+
+        let k_plain = super::layout_key("test", &plain, &base_typography, Some(px(200.)));
+        let k_bold = super::layout_key("test", &bold, &base_typography, Some(px(200.)));
+        let k_font = super::layout_key("test", &plain, &other_font, Some(px(200.)));
+        assert_ne!(k_plain, k_bold);
+        assert_ne!(k_plain, k_font);
+        assert_eq!(
+            k_plain,
+            super::layout_key("test", &plain, &base_typography, Some(px(200.)))
+        );
     }
 }

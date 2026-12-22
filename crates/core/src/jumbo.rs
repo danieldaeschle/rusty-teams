@@ -36,6 +36,15 @@ impl Scan {
 /// The Teams emoji-only rule: 1 to 3 emoticons and nothing else, or 1 to 3 unicode emoji
 /// without whitespace between them. Such a message shows big and without a bubble.
 pub fn jumbo_emoji(html: &str) -> Option<Vec<JumboEmoji>> {
+    if html.is_ascii()
+        && !html.contains('&')
+        && !html
+            .as_bytes()
+            .windows(5)
+            .any(|window| window.eq_ignore_ascii_case(b"emoji"))
+    {
+        return None;
+    }
     let fragment = Html::parse_fragment(html);
     let mut scan = Scan::default();
     walk(fragment.root_element(), &mut scan, 0);
