@@ -180,6 +180,7 @@ pub struct AppState {
     custom_emoji_next_request: Option<Instant>,
     custom_emoji_task: Option<Task<()>>,
     custom_emoji_deferred: bool,
+    presence_refresh_task: Option<Task<()>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
     /// File cache for inline images downloaded on the personal path (no Graph SyncEngine).
@@ -517,6 +518,7 @@ impl AppState {
             custom_emoji_next_request: None,
             custom_emoji_task: None,
             custom_emoji_deferred: false,
+            presence_refresh_task: None,
             personal_session: None,
             personal_image_cache: None,
             personal_realtime_started: false,
@@ -1812,22 +1814,59 @@ impl AppState {
         }
     }
 
-    /// Refreshes presence for contacts already shown in the app (including while minimized,
-    /// when GPUI stops rendering frames that would otherwise trigger `request_presence`).
+    /// Starts the single 45s background presence timer owned by this `AppState` so polling
+    /// continues while minimized or closed to the tray without accumulating timers on reopen.
+    pub fn ensure_presence_refresh_timer(&mut self, cx: &mut Context<Self>) {
+        if self.mode.demo || self.presence_refresh_task.is_some() {
+            return;
+        }
+        self.presence_refresh_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(45))
+                    .await;
+                let keep_going = this.update(cx, |state, cx| {
+                    if !state.mode.demo {
+                        state.refresh_requested_presence(cx);
+                    }
+                });
+                if keep_going.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Refreshes presence for contacts already shown in the app (including while minimized
+    /// or closed to tray, when GPUI stops rendering frames that would trigger `request_presence`).
     pub fn refresh_requested_presence(&mut self, cx: &mut Context<Self>) {
         if self.engine.is_none() && self.personal_session.is_none() {
             return;
         }
-        let mut ids = self.directory.requested_presence_ids();
+        let mut seen = HashSet::new();
+        let mut ids = Vec::new();
+        for id in self.directory.requested_presence_ids() {
+            if seen.insert(id.clone()) {
+                ids.push(id);
+            }
+        }
         for person in &self.followed_presence {
-            if !ids.contains(&person.user_id) {
+            if seen.insert(person.user_id.clone()) {
                 ids.push(person.user_id.clone());
             }
         }
-        if ids.is_empty() {
+        let stale = self
+            .directory
+            .stale_presence(ids, Instant::now(), self.live == LiveState::Live);
+        if stale.is_empty() {
             return;
         }
-        for batch in ids.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
+        let batch_size = if self.personal_session.is_some() {
+            chatsvc::presence::MAX_PRESENCE_IDS / 3
+        } else {
+            chatsvc::presence::MAX_PRESENCE_IDS
+        };
+        for batch in stale.chunks(batch_size) {
             self.request_presence(batch.to_vec(), cx);
         }
     }

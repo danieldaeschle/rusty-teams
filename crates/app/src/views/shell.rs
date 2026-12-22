@@ -334,7 +334,6 @@ pub struct AppShell {
     _escape_observation: Subscription,
     _activation_observation: Subscription,
     _appearance_observation: Subscription,
-    _presence_refresh_task: Task<()>,
 }
 
 fn covers_conversation(tab: SidebarTab) -> bool {
@@ -646,24 +645,9 @@ impl AppShell {
                     .update(cx, |state, cx| state.release_push_to_talk(cx));
             }
         });
-        // GPUI stops rendering frames while minimized, so render-driven `request_presence`
-        // pauses. Refresh stale already-requested contacts on a background timer instead.
-        let presence_state = state.downgrade();
-        let presence_refresh_task = cx.spawn(async move |_, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(45))
-                    .await;
-                let keep_going = presence_state.update(cx, |state, cx| {
-                    if !state.mode.demo {
-                        state.refresh_requested_presence(cx);
-                    }
-                });
-                if keep_going.is_err() {
-                    break;
-                }
-            }
-        });
+        // Start one background presence timer owned by AppState so polling continues while
+        // minimized or closed to the tray on Linux/macOS without accumulating timers on reopen.
+        state.update(cx, |state, cx| state.ensure_presence_refresh_timer(cx));
         let shell_for_close = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             shell_for_close
@@ -724,7 +708,6 @@ impl AppShell {
             _escape_observation: escape_observation,
             _activation_observation: activation_observation,
             _appearance_observation: appearance_observation,
-            _presence_refresh_task: presence_refresh_task,
         };
         shell.starting_hidden = !reopened
             && shell
