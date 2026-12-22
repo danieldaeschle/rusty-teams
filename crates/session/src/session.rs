@@ -809,13 +809,10 @@ impl Session {
             return Ok(false);
         }
         let script = crate::forget_sign_in_script(crate::AfterForget::Teams);
-        let answer = self.evaluate_in(App::Teams, &script).await?;
+        let answer = self
+            .evaluate_in_allowing(App::Teams, &script, Duration::ZERO, true)
+            .await?;
         Ok(answer == Some(Value::Bool(true)))
-    }
-
-    pub(crate) async fn evaluate_in(&self, app: App, expression: &str) -> Result<Option<Value>> {
-        self.evaluate_in_allowing(app, expression, Duration::ZERO)
-            .await
     }
 
     pub(crate) async fn evaluate_in_allowing(
