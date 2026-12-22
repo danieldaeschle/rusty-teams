@@ -318,6 +318,39 @@ fn element_visibility_covers_items_actions_and_nested_cards() {
     assert!(!visibility["nested"]);
 }
 
+#[test]
+fn toggled_columns_keep_their_id_and_stay_out_of_the_text() {
+    let card = parse(json!({"body": [
+        {"type": "ColumnSet", "columns": [
+            {"type": "Column", "items": [{"type": "TextBlock", "text": "shown"}]},
+            {"type": "Column", "id": "notes", "isVisible": false, "items": [
+                {"type": "TextBlock", "id": "inner", "text": "secret"}
+            ]},
+            {"type": "Column", "isVisible": false, "items": [{"type": "TextBlock", "text": "gone"}]},
+            {"type": "Column", "id": "side", "items": [{"type": "TextBlock", "text": "side"}]}
+        ]},
+        {"type": "ActionSet", "actions": [
+            {"type": "Action.ToggleVisibility", "title": "Notes", "targetElements": ["notes", "side"]}
+        ]}
+    ]}));
+    let CardElement::Columns { columns, .. } = &card.items[0].element else {
+        panic!("first item is a column set");
+    };
+    let ids: Vec<_> = columns
+        .iter()
+        .map(|column| (column.id.as_deref(), column.visible))
+        .collect();
+    assert_eq!(
+        ids,
+        [(None, true), (Some("notes"), false), (Some("side"), true)]
+    );
+    let visibility = card.element_visibility();
+    assert!(!visibility["notes"]);
+    assert!(visibility["side"]);
+    assert!(visibility["inner"]);
+    assert_eq!(card.plain_text().as_deref(), Some("shown\nside"));
+}
+
 fn parse(card: serde_json::Value) -> AdaptiveCard {
     AdaptiveCard::parse(&card.to_string()).unwrap()
 }
