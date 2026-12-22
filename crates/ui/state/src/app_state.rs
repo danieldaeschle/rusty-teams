@@ -2883,12 +2883,9 @@ impl AppState {
             return;
         }
         app_base::diagnostics::record("connection: switching account, back to the email prompt");
-        // A request that could not be deleted is void only as long as a work context is saved: the
-        // next start would remove this account unasked.
-        if self.mode.context == crate::account_context::TeamsContext::Work
-            && let Some(request) = WorkSignOut::path(&self.account)
-            && let Err(error) = std::fs::remove_file(request)
-            && error.kind() != std::io::ErrorKind::NotFound
+        // The saved context goes, and with it what keeps an older request from acting.
+        if let Some(request) = WorkSignOut::path(&self.account)
+            && let Err(error) = WorkSignOut::leave_for_prompt(&request, self.mode.context)
         {
             self.relaunch_failed(cx, "switch account", &error.to_string());
             return;
