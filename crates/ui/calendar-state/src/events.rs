@@ -413,10 +413,15 @@ impl CalendarState {
         let number = self.replies_started;
         // The first reply under way on a copy says what it goes back to; one after a load that
         // replaced the copy, too.
+        // Replies before this one that are still under way came before the answer it found.
+        let back = |earlier: ResponseType| Back {
+            answer: earlier,
+            settled: number - 1,
+        };
         for (copy, earlier) in &grid_back {
             let pending = self.pending_copy(copy, number, answer);
             if pending.grid_back.is_none() {
-                pending.grid_back = Some(*earlier);
+                pending.grid_back = Some(back(*earlier));
             }
         }
         for (copy, earlier) in &agenda_back {
@@ -425,7 +430,7 @@ impl CalendarState {
                 .agenda_back
                 .is_none_or(|(_, loads)| loads != agenda_loads)
             {
-                pending.agenda_back = Some((*earlier, agenda_loads));
+                pending.agenda_back = Some((back(*earlier), agenda_loads));
             }
         }
         ReplyShown { number, answer }
@@ -483,8 +488,15 @@ impl CalendarState {
             if at < pending.replies.len() {
                 return true;
             }
-            let now =
-                |back: ResponseType| pending.replies.last().map_or(back, |(_, answer)| *answer);
+            // The newest reply still under way that came after the answer to go back to.
+            let now = |back: Back| {
+                pending
+                    .replies
+                    .iter()
+                    .rev()
+                    .find(|(number, _)| *number > back.settled)
+                    .map_or(back.answer, |(_, answer)| *answer)
+            };
             if let Some(back) = pending.grid_back {
                 grid_changes.push((pending.event.clone(), now(back)));
             }
@@ -496,8 +508,36 @@ impl CalendarState {
             }
             !pending.replies.is_empty()
         });
+        self.put_back_unloaded(&grid_changes, shown.answer);
         self.set_event_responses(&grid_changes, &agenda_changes, Some(shown.answer), cx);
         self.raise_notice(app_base::ui_locale::tr("calls.notice.response_failed"), cx);
+    }
+
+    /// The week a reply was shown in may no longer be loaded, but its cache still holds the
+    /// answer: the cached copies that still show `from` go back too.
+    fn put_back_unloaded(&self, changes: &Answers, from: ResponseType) {
+        if self.mode.demo {
+            return;
+        }
+        let week = &self.calendar_week;
+        let unloaded: Answers = changes
+            .iter()
+            .filter(|(event, _)| {
+                !week
+                    .events
+                    .iter()
+                    .chain(&week.source_events)
+                    .chain(&week.restored_events)
+                    .any(|loaded| same_source_event(loaded, event))
+            })
+            .cloned()
+            .collect();
+        if unloaded.is_empty() {
+            return;
+        }
+        for (event, answer) in &unloaded {
+            crate::week::put_back_cached_answer(&self.store, event, from, *answer);
+        }
     }
 
     /// Reply `number` went through: its answer is what a later one that fails goes back to.
@@ -511,8 +551,21 @@ impl CalendarState {
                 return true;
             };
             pending.replies.remove(at);
-            pending.grid_back = pending.grid_back.map(|_| answer);
-            pending.agenda_back = pending.agenda_back.map(|(_, loads)| (answer, loads));
+            // Its answer is the one to go back to, unless a later reply or load came after it.
+            let settle = |back: Back| {
+                if number > back.settled {
+                    Back {
+                        answer,
+                        settled: number,
+                    }
+                } else {
+                    back
+                }
+            };
+            pending.grid_back = pending.grid_back.map(settle);
+            pending.agenda_back = pending
+                .agenda_back
+                .map(|(back, loads)| (settle(back), loads));
             !pending.replies.is_empty()
         });
     }
@@ -688,9 +741,18 @@ pub(crate) struct PendingCopy {
     /// What the grid's lists go back to when those replies fail: their answer from before the
     /// first, or the last one that went through. `None` when the grid holds no copy, or a load
     /// replaced its copies.
-    grid_back: Option<ResponseType>,
+    grid_back: Option<Back>,
     /// The same for the agenda, with the agenda load (`calendar_loads`) its copies came from.
-    agenda_back: Option<(ResponseType, u64)>,
+    agenda_back: Option<(Back, u64)>,
+}
+
+/// An answer to go back to.
+#[derive(Debug, Clone, Copy)]
+struct Back {
+    answer: ResponseType,
+    /// The replies up to this number came before it: one of them still under way is not shown
+    /// again when a later one fails.
+    settled: u64,
 }
 
 /// What a failed reply puts back: the grid's lists from the grid's earlier copies, the agenda from
@@ -1100,6 +1162,86 @@ mod tests {
         let [agenda, grid, _] = shown_answers(&app, &calendar, cx);
         assert_eq!(agenda[0], ("monday".to_owned(), Tentative));
         assert_eq!(grid[0], ("monday".to_owned(), NotResponded));
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_reply_never_shows_a_reply_that_an_answer_came_after(cx: &mut TestAppContext) {
+        use ResponseType::{Accepted, Declined, Tentative};
+        let is_monday = |event: &CalendarEvent| event.object_id == "monday";
+        let monday = |app: &Entity<AppState>, calendar: &Entity<CalendarState>, cx: &mut _| {
+            let [agenda, grid, _] = shown_answers(app, calendar, cx);
+            (agenda[0].1, grid[0].1)
+        };
+        // A later reply went through while the first is still under way.
+        let (app, calendar) = reply_test_lists(cx);
+        calendar.update(cx, |state, cx| {
+            let _first = state.show_reply(is_monday, Accepted, cx);
+            let second = state.show_reply(is_monday, Declined, cx);
+            state.reply_went_through(second.number, second.answer);
+            let third = state.show_reply(is_monday, Tentative, cx);
+            state.reply_failed(third, cx);
+        });
+        assert_eq!(monday(&app, &calendar, cx), (Declined, Declined));
+
+        // A load brought the server's Declined while the first is still under way.
+        let (app, calendar) = reply_test_lists(cx);
+        calendar.update(cx, |state, cx| {
+            state.show_reply(is_monday, Accepted, cx);
+        });
+        let mut agenda = app.read_with(cx, |state, _| state.calendar_events.clone());
+        agenda[0].response = Declined;
+        app.update(cx, |state, cx| state.apply_calendar(agenda, cx));
+        calendar.update(cx, |state, cx| {
+            let week = &mut state.calendar_week;
+            for event in week.events.iter_mut().chain(week.source_events.iter_mut()) {
+                if event.object_id == "monday" {
+                    event.response = Declined;
+                }
+            }
+            let loaded = week.source_events.clone();
+            state.forget_grid_answers(&loaded);
+            let third = state.show_reply(is_monday, Tentative, cx);
+            state.reply_failed(third, cx);
+        });
+        assert_eq!(monday(&app, &calendar, cx), (Declined, Declined));
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_reply_puts_back_the_cache_of_a_week_no_longer_loaded(cx: &mut TestAppContext) {
+        use ResponseType::{Accepted, NotResponded};
+        let (_app, calendar) = reply_test_lists(cx);
+        let (shown, monday, store) = calendar.update(cx, |state, cx| {
+            let shown = state.show_reply(|event| event.object_id == "monday", Accepted, cx);
+            let monday = state.calendar_week.events[0].clone();
+            (shown, monday, state.store.clone())
+        });
+        // The week was saved with the answer, then the user moved to another week.
+        let row = store::CachedCalendarEvent {
+            key: crate::week::cache_key(&monday),
+            start: monday.start,
+            end: monday.end,
+            payload: serde_json::to_string(&monday).unwrap(),
+        };
+        let keep = (
+            monday.start - chrono::Duration::days(400),
+            monday.end + chrono::Duration::days(400),
+        );
+        store
+            .replace_calendar_events(monday.start, monday.end, &[row], keep)
+            .unwrap();
+        calendar.update(cx, |state, cx| {
+            let week = &mut state.calendar_week;
+            week.events.clear();
+            week.source_events.clear();
+            week.restored_events.clear();
+            state.reply_failed(shown, cx);
+        });
+        let payload = store
+            .cached_calendar_event(&crate::week::cache_key(&monday))
+            .unwrap()
+            .unwrap();
+        let cached: CalendarEvent = serde_json::from_str(&payload).unwrap();
+        assert_eq!(cached.response, NotResponded);
     }
 
     #[gpui_kit::test]

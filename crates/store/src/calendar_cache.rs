@@ -67,6 +67,28 @@ impl Store {
         Ok(())
     }
 
+    /// The cached payload of one event, by its key.
+    pub fn cached_calendar_event(&self, key: &str) -> Result<Option<String>> {
+        let connection = self.read()?;
+        let mut statement = connection
+            .prepare_cached("SELECT payload FROM calendar_events WHERE event_key = ?1")?;
+        let mut rows = statement.query(params![key])?;
+        Ok(match rows.next()? {
+            Some(row) => Some(row.get(0)?),
+            None => None,
+        })
+    }
+
+    /// Rewrites the payload of a cached event; one no longer cached stays out.
+    pub fn update_cached_calendar_event(&self, key: &str, payload: &str) -> Result<()> {
+        let connection = self.lock()?;
+        connection.execute(
+            "UPDATE calendar_events SET payload = ?2 WHERE event_key = ?1",
+            params![key, payload],
+        )?;
+        Ok(())
+    }
+
     pub fn clear_calendar_events(&self) -> Result<()> {
         let connection = self.lock()?;
         connection.execute("DELETE FROM calendar_events", [])?;
@@ -115,6 +137,27 @@ mod tests {
                 .cached_calendar_events(to, next_week)
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn one_cached_event_reads_and_rewrites_by_its_key() {
+        let store = Store::open_in_memory().unwrap();
+        let from = Utc.with_ymd_and_hms(2026, 12, 7, 0, 0, 0).unwrap();
+        let to = from + Duration::days(7);
+        let keep = (from - Duration::days(90), to + Duration::days(365));
+        let saved = [event("a", 8, "first"), event("b", 9, "second")];
+        store
+            .replace_calendar_events(from, to, &saved, keep)
+            .unwrap();
+        assert_eq!(
+            store.cached_calendar_event("a").unwrap().as_deref(),
+            Some("first")
+        );
+        store.update_cached_calendar_event("a", "changed").unwrap();
+        assert_eq!(
+            store.cached_calendar_events(from, to).unwrap(),
+            vec!["changed".to_owned(), "second".to_owned()]
         );
     }
 
@@ -182,6 +225,12 @@ mod tests {
             .replace_calendar_events(from, to, &[event("a", 8, "kept")], wide)
             .unwrap();
         store.clear_calendar_events().unwrap();
+        assert_eq!(store.cached_calendar_event("anything").unwrap(), None);
+        // A row no longer cached stays out.
+        store
+            .update_cached_calendar_event("anything", "{}")
+            .unwrap();
+        assert_eq!(store.cached_calendar_event("anything").unwrap(), None);
         assert!(store.cached_calendar_events(from, to).unwrap().is_empty());
     }
 }

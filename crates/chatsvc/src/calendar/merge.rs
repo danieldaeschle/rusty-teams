@@ -126,8 +126,10 @@ fn take_identity(existing: &mut CalendarEvent, incoming: &CalendarEvent) {
     existing.source = incoming.source;
     existing.account_id = incoming.account_id.clone();
     existing.calendar_id = incoming.calendar_id.clone();
-    // A series master id names an event of the source that issued it.
+    // A series master id names an event of the source that issued it; the iCal UID says which
+    // copies of that calendar are this event and may lend it one.
     existing.series_master_id = incoming.series_master_id.clone();
+    existing.ical_uid = incoming.ical_uid.clone();
     existing.response = incoming.response;
     existing.show_as = incoming.show_as;
 }
@@ -254,6 +256,21 @@ mod tests {
         copy.series_master_id = Some("master".into());
         let merged = merge_calendar_events(vec![kept, copy], None);
         assert_eq!(merged[0].series_master_id.as_deref(), Some("master"));
+    }
+
+    #[test]
+    fn the_preferred_copy_brings_its_own_ical_uid() {
+        let join = Some("https://teams.microsoft.com/l/meetup-join/x");
+        let google = event("g1", CalendarSource::Google, Some("google-uid"), join);
+        let outlook = event("o1", CalendarSource::Outlook, Some("outlook-uid"), join);
+        // An Outlook entry with the Google copy's UID is another event: it lends no master.
+        let mut other = event("o2", CalendarSource::Outlook, Some("google-uid"), join);
+        other.series_master_id = Some("other-master".into());
+        let merged = merge_calendar_events(vec![google, outlook, other], None);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].object_id, "o1");
+        assert_eq!(merged[0].ical_uid.as_deref(), Some("outlook-uid"));
+        assert_eq!(merged[0].series_master_id, None);
     }
 
     #[test]

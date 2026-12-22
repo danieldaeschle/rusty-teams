@@ -726,6 +726,10 @@ struct CachedSourceEvent {
     // Legacy calendar rows are still readable as fresh, without a migration.
     #[serde(default)]
     restored: bool,
+    /// The row's series master id is its own source's. Rows saved before may carry one that a
+    /// merge lent from another event, which a series reply or forward would answer: read without.
+    #[serde(default)]
+    own_master: bool,
 }
 
 fn cached_source_events(
@@ -742,10 +746,13 @@ fn cached_source_events(
     };
     let mut fresh = Vec::new();
     let mut restored = Vec::new();
-    for row in payloads
+    for mut row in payloads
         .iter()
         .filter_map(|payload| serde_json::from_str::<CachedSourceEvent>(payload).ok())
     {
+        if !row.own_master {
+            row.event.series_master_id = None;
+        }
         if row.restored {
             restored.push(row.event);
         } else {
@@ -815,6 +822,7 @@ fn save_cached_events(
                 payload: serde_json::to_string(&CachedSourceEvent {
                     event: event.clone(),
                     restored,
+                    own_master: true,
                 })
                 .ok()?,
             })
@@ -830,7 +838,36 @@ fn save_cached_events(
     }
 }
 
-fn cache_key(event: &CalendarEvent) -> String {
+/// Puts `answer` on the cached copy of `event` that still shows `from`: a failed reply's copy in
+/// a week no longer loaded.
+pub(crate) fn put_back_cached_answer(
+    store: &store::Store,
+    event: &CalendarEvent,
+    from: ResponseType,
+    answer: ResponseType,
+) {
+    let key = cache_key(event);
+    let row = match store.cached_calendar_event(&key) {
+        Ok(Some(payload)) => serde_json::from_str::<CachedSourceEvent>(&payload).ok(),
+        Ok(None) => None,
+        Err(error) => {
+            log::warn!("calendar cache not read: {error}");
+            None
+        }
+    };
+    let Some(mut row) = row.filter(|row| row.event.response == from) else {
+        return;
+    };
+    row.event.response = answer;
+    let Ok(payload) = serde_json::to_string(&row) else {
+        return;
+    };
+    if let Err(error) = store.update_cached_calendar_event(&key, &payload) {
+        log::warn!("calendar cache not saved: {error}");
+    }
+}
+
+pub(crate) fn cache_key(event: &CalendarEvent) -> String {
     format!(
         "{}:{}:{}:{}@{}",
         event.source.label(),
@@ -1886,6 +1923,71 @@ mod tests {
         assert_eq!(visible[0].object_id, "b");
         let visible = super::merge_fresh_and_restored(&[], &restored, Some(home));
         assert_eq!(visible, [a]);
+    }
+
+    #[test]
+    fn a_row_cached_before_keeps_no_series_master() {
+        let store = Store::open_in_memory().unwrap();
+        let from = Utc.with_ymd_and_hms(2026, 11, 16, 0, 0, 0).unwrap();
+        let to = from + chrono::Duration::days(7);
+        let saved = CalendarEvent {
+            series_master_id: Some("master".into()),
+            ..event("saved", CalendarSource::Outlook, 9)
+        };
+        save_cached_events(&store, from, to, std::slice::from_ref(&saved), &[]);
+        assert_eq!(cached_events(&store, from, to), vec![saved.clone()]);
+        // Saved before rows said their master is their own: a merge may have lent it.
+        let legacy = CalendarEvent {
+            object_id: "legacy".into(),
+            ..saved
+        };
+        let row = store::CachedCalendarEvent {
+            key: super::cache_key(&legacy),
+            start: legacy.start,
+            end: legacy.end,
+            payload: serde_json::to_string(&legacy).unwrap(),
+        };
+        let keep = (
+            from - chrono::Duration::days(400),
+            to + chrono::Duration::days(400),
+        );
+        store
+            .replace_calendar_events(from, to, &[row], keep)
+            .unwrap();
+        let read = cached_events(&store, from, to);
+        assert_eq!(read[0].object_id, "legacy");
+        assert_eq!(read[0].series_master_id, None);
+    }
+
+    #[test]
+    fn a_cached_answer_goes_back_only_from_the_failed_one() {
+        let store = Store::open_in_memory().unwrap();
+        let from = Utc.with_ymd_and_hms(2026, 11, 16, 0, 0, 0).unwrap();
+        let to = from + chrono::Duration::days(7);
+        let accepted = CalendarEvent {
+            response: chatsvc::ResponseType::Accepted,
+            series_master_id: Some("master".into()),
+            ..event("saved", CalendarSource::Outlook, 9)
+        };
+        save_cached_events(&store, from, to, std::slice::from_ref(&accepted), &[]);
+        let declined = chatsvc::ResponseType::Declined;
+        super::put_back_cached_answer(
+            &store,
+            &accepted,
+            declined,
+            chatsvc::ResponseType::Tentative,
+        );
+        assert_eq!(cached_events(&store, from, to), vec![accepted.clone()]);
+        let accepted_now = chatsvc::ResponseType::Accepted;
+        super::put_back_cached_answer(
+            &store,
+            &accepted,
+            accepted_now,
+            chatsvc::ResponseType::Tentative,
+        );
+        let read = cached_events(&store, from, to);
+        assert_eq!(read[0].response, chatsvc::ResponseType::Tentative);
+        assert_eq!(read[0].series_master_id.as_deref(), Some("master"));
     }
 
     #[test]
