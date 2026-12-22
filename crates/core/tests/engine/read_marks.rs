@@ -76,6 +76,89 @@ async fn a_newer_message_after_a_confirmed_read_is_unread() {
 }
 
 #[tokio::test]
+async fn a_new_message_from_someone_else_is_unread_before_the_next_listing() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    assert!(!stored_unread(&engine));
+
+    let older = message(1, 4, "<p>already read</p>");
+    let mut own = message(2, 6, "<p>mine</p>");
+    own.from = serde_json::from_value(serde_json::json!({"user": {"id": ME}})).unwrap();
+    fake.set_chat_messages(vec![older.clone(), own.clone()]);
+    engine.fetch_newer(CHAT).await.unwrap();
+    assert!(!stored_unread(&engine));
+
+    fake.set_chat_messages(vec![older, own, message(3, 8, "<p>new</p>")]);
+    engine.fetch_newer(CHAT).await.unwrap();
+    assert!(stored_unread(&engine));
+}
+
+#[tokio::test]
+async fn an_older_message_read_again_after_my_reply_does_not_mark_the_chat_unread() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 10, 2, ME, false)];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    assert!(!stored_unread(&engine));
+
+    fake.set_chat_messages(vec![message(1, 4, "<p>edited</p>")]);
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    assert!(!stored_unread(&engine));
+}
+
+#[tokio::test]
+async fn a_new_bot_message_is_unread_before_the_next_listing() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+
+    let mut bot = message(1, 8, "<p>build done</p>");
+    bot.from = serde_json::from_value(
+        serde_json::json!({"application": {"id": "bot", "displayName": "Build Bot"}}),
+    )
+    .unwrap();
+    fake.set_chat_messages(vec![bot]);
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    assert!(stored_unread(&engine));
+}
+
+#[tokio::test]
+async fn a_message_up_to_the_read_mark_does_not_mark_the_chat_unread() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+
+    fake.set_chat_messages(vec![message(1, 5, "<p>already read</p>")]);
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    assert!(!stored_unread(&engine));
+}
+
+#[tokio::test]
+async fn an_added_member_does_not_mark_the_chat_unread() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+
+    let added = serde_json::from_value(serde_json::json!({
+        "id": "added", "messageType": "systemEventMessage",
+        "createdDateTime": (base() + Duration::minutes(8)).to_rfc3339(),
+        "body": {"contentType": "html", "content": "<systemEventMessage/>"},
+        "eventDetail": {
+            "@odata.type": "#microsoft.graph.membersAddedEventMessageDetail",
+            "initiator": {"user": {"id": "user-ada", "displayName": "Ada Example"}},
+            "members": [{"id": "user-bob", "displayName": "Bob Example"}],
+        },
+    }))
+    .unwrap();
+    fake.set_chat_messages(vec![added]);
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    let chat = engine.store().chat(CHAT).unwrap().unwrap();
+    assert_eq!(chat.last_message_at, Some(base() + Duration::minutes(8)));
+    assert!(!chat.unread);
+}
+
+#[tokio::test]
 async fn marking_unread_drops_the_confirmed_read() {
     let fake = Arc::new(Fake::default());
     let engine = unread_chat_engine(&fake).await;
