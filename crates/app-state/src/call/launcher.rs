@@ -103,9 +103,18 @@ pub struct CallLauncher {
     starts: Arc<Starts>,
     default_camera: Mutex<DeviceChoice>,
     default_mic: Mutex<MicSettings>,
+    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl CallLauncher {
+    /// Stops the startup/event loop and drops the launcher's handle to any running engine.
+    pub fn shutdown(&self) {
+        if let Some(task) = self.task.lock().expect("launcher task lock").take() {
+            task.abort();
+        }
+        self.engine.send_replace(None);
+    }
+
     /// `on_consumer_refusal` runs when Microsoft refuses the account as a personal one: the
     /// engine never starts, and it may be the only part of the app that sees the refusal.
     pub fn start(
@@ -119,11 +128,12 @@ impl CallLauncher {
             starts: Arc::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
+            task: Mutex::new(None),
         });
         let running = launcher.clone();
         // Kept across retries: a fresh session would forget the token cooldown and reload the tabs each try.
         let sessions = Arc::new(OnceCell::new());
-        crate::runtime::handle().spawn(async move {
+        let handle = crate::runtime::handle().spawn(async move {
             let Some((engine, mut events)) = start_with_retry(
                 || start_engine(transport.clone(), sessions.clone(), ringable),
                 &running.starts,
@@ -152,6 +162,7 @@ impl CallLauncher {
                 on_event(event);
             }
         });
+        *launcher.task.lock().expect("launcher task lock") = Some(handle);
         launcher
     }
 
@@ -168,10 +179,11 @@ impl CallLauncher {
             starts: Arc::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
+            task: Mutex::new(None),
         });
         let running = launcher.clone();
         let sessions = Arc::new(OnceCell::new());
-        crate::runtime::handle().spawn(async move {
+        let handle = crate::runtime::handle().spawn(async move {
             let Some((engine, mut events)) = start_with_retry(
                 || {
                     start_personal_engine(
@@ -200,6 +212,7 @@ impl CallLauncher {
                 on_event(event);
             }
         });
+        *launcher.task.lock().expect("launcher task lock") = Some(handle);
         launcher
     }
 
@@ -217,10 +230,11 @@ impl CallLauncher {
             starts: Arc::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
+            task: Mutex::new(None),
         });
         let running = launcher.clone();
         let poll_session = session.with_independent_page_queue();
-        crate::runtime::handle().spawn(async move {
+        let handle = crate::runtime::handle().spawn(async move {
             let Some((engine, mut events)) = start_with_retry(
                 || {
                     start_personal_engine_with_sessions(
@@ -249,6 +263,7 @@ impl CallLauncher {
                 on_event(event);
             }
         });
+        *launcher.task.lock().expect("launcher task lock") = Some(handle);
         launcher
     }
 

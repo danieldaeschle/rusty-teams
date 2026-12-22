@@ -34,7 +34,7 @@ pub fn plan_for_chat(chat: &ChatRecord, me: Option<&Person>) -> Option<CallPlan>
                     && !id.contains(':')
                     && uuid::Uuid::try_parse(&id).is_err())
             {
-                format!("8:live:{id}")
+                chatsvc::personal::mri_for_user_id(&id)
             } else {
                 format!("{ORGID_PREFIX}{id}")
             };

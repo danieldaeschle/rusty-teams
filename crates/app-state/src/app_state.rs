@@ -1660,7 +1660,7 @@ impl AppState {
             return;
         }
         let identity = calling::signaling::SelfIdentity {
-            object_id: me.user_id.clone(),
+            object_id: chatsvc::personal::mri_for_user_id(&me.user_id),
             display_name: me.display_name.clone(),
         };
         let (ring_tx, mut ring_rx) =
@@ -2363,7 +2363,9 @@ impl AppState {
                     // realtime receiver share this revoke.
                     if let Some(session) = self.personal_session.take() {
                         session.revoke();
-                        self.call_launcher = None;
+                        if let Some(launcher) = self.call_launcher.take() {
+                            launcher.shutdown();
+                        }
                         self.rings = Rings::default();
                     }
                     self.personal_realtime_started = false;
@@ -2683,7 +2685,9 @@ impl AppState {
                 }
                 self.resend_pending_receipts(&session);
                 self.start_personal_realtime(session.clone(), cx);
-                self.call_launcher = None;
+                if let Some(launcher) = self.call_launcher.take() {
+                    launcher.shutdown();
+                }
                 self.rings = Rings::default();
                 self.ensure_personal_call_launcher(cx);
                 self.resend_outbox(cx);
