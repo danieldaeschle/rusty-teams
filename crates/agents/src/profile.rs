@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 const CLAUDE_COMMAND: &str =
     "claude -p --output-format stream-json --verbose --session-id {session_id}";
 const COPILOT_COMMAND: &str = "copilot -p {prompt} --output-format json --session-id {session_id}";
+pub(crate) const CODEX_COMMAND: &str = "codex exec --skip-git-repo-check {prompt}";
 pub(crate) const LEGACY_CLAUDE_WSL_OPEN_SESSION: &str =
     "wt.exe wsl.exe --cd {cwd} -e claude --resume {session_id}";
 pub(crate) const LEGACY_COPILOT_WSL_OPEN_SESSION: &str =
@@ -57,8 +58,18 @@ pub struct AgentProfile {
     pub command: String,
     pub output: OutputFormat,
     pub open_session_command: String,
+    /// File flag for Claude/Copilot, or `-c` for Codex's TOML server override.
     pub mcp_config_flag: String,
     pub backend: AgentBackend,
+}
+
+/// Windows Terminal exists only on Windows; elsewhere a preset has no open session command.
+fn windows_terminal(command: &str) -> String {
+    if cfg!(windows) {
+        command.to_string()
+    } else {
+        String::new()
+    }
 }
 
 impl AgentProfile {
@@ -119,7 +130,7 @@ impl AgentProfile {
             environment: Environment::Host,
             command: CLAUDE_COMMAND.to_string(),
             output: OutputFormat::ClaudeStreamJson,
-            open_session_command: "wt.exe -d {cwd} claude --resume {session_id}".to_string(),
+            open_session_command: windows_terminal("wt.exe -d {cwd} claude --resume {session_id}"),
             mcp_config_flag: "--mcp-config".to_string(),
             backend: AgentBackend::Command,
         }
@@ -132,7 +143,7 @@ impl AgentProfile {
             environment: Environment::Host,
             command: COPILOT_COMMAND.to_string(),
             output: OutputFormat::CopilotJsonl,
-            open_session_command: "wt.exe -d {cwd} copilot --resume {session_id}".to_string(),
+            open_session_command: windows_terminal("wt.exe -d {cwd} copilot --resume {session_id}"),
             mcp_config_flag: "--additional-mcp-config".to_string(),
             backend: AgentBackend::Command,
         }
@@ -143,8 +154,9 @@ impl AgentProfile {
             id: "codex".to_string(),
             name: "Codex CLI".to_string(),
             environment: Environment::Host,
-            command: "codex exec --skip-git-repo-check {prompt}".to_string(),
+            command: CODEX_COMMAND.to_string(),
             output: OutputFormat::Text,
+            mcp_config_flag: "-c".to_string(),
             ..Self::default()
         }
     }

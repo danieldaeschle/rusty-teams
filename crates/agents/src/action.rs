@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::profile::{AgentProfile, OutputFormat};
 
 pub const UNTRUSTED_OPEN: &str = "<teams_content>";
+#[cfg(test)]
 pub const UNTRUSTED_CLOSE: &str = "</teams_content>";
 const ANSWER_TEMPLATE: &str = concat!(
     "I was asked something in a Teams chat. ",
@@ -35,6 +36,39 @@ const LEGACY_WORKING_DIR: &str = "~";
 const LEGACY_ANSWER_TEMPLATE: &str = "{sender} asked me in the Teams chat \"{chat}\":\n\n{message}\n\nEarlier messages in this chat:\n{thread}\n\nResearch what is needed. The `teams` MCP server can show images of messages (`get_image`) and list the newest messages of other chats (`recent_messages`). `write_message` also takes up to 4 images; to mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id/mentions), and `add_reaction` adds an emoji reaction to a message. Then write my reply with the `write_message` tool of the `teams` MCP server: conversation_id \"{conversation_id}\", reply_to_message_id \"{message_id}\", session_id \"{session_id}\", agent \"{agent}\". Never send anything any other way. {extra}";
 const LEGACY_BUILD_TEMPLATE: &str = "{sender} asked me in the Teams chat \"{chat}\" to build something:\n\n{message}\n\nEarlier messages in this chat:\n{thread}\n\nBuild what is asked in this repository. The `teams` MCP server can show images of messages (`get_image`) and list the newest messages of other chats (`recent_messages`). `write_message` also takes up to 4 images; to mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id/mentions), and `add_reaction` adds an emoji reaction to a message. When done, write a short reply to {sender} with the `write_message` tool of the `teams` MCP server: conversation_id \"{conversation_id}\", reply_to_message_id \"{message_id}\", session_id \"{session_id}\", agent \"{agent}\". To watch something slow such as CI or a pull request, call `schedule_wakeup` of the `teams` MCP server with session_id \"{session_id}\" and end your turn instead of waiting; you are resumed later, also after a restart. {extra}";
 
+/// Codex has no tool allow-list flag; a read-only sandbox keeps an answer from changing anything.
+const CODEX_ANSWER_ARGS: &str = "--sandbox read-only";
+
+/// True when the command runs the Codex, Cursor or Antigravity CLI, which fail on Claude Code flags.
+fn rejects_claude_flags(command: &str) -> bool {
+    matches!(
+        program_name(command).as_str(),
+        "codex" | "cursor-agent" | "agent" | "agy"
+    )
+}
+
+/// Cursor and Antigravity have no flag that limits "Answer this" to the `teams` MCP server.
+pub fn answers_without_tool_limit(command: &str) -> bool {
+    matches!(
+        program_name(command).as_str(),
+        "cursor-agent" | "agent" | "agy"
+    )
+}
+
+fn program_name(command: &str) -> String {
+    let program = crate::template::split_command(command)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(&program);
+    let name = [".exe", ".cmd", ".bat"]
+        .iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
+        .unwrap_or(name);
+    name.to_owned()
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentAction {
@@ -48,6 +82,14 @@ pub struct AgentAction {
 }
 
 impl AgentAction {
+    pub fn working_dir_for_session(&self, session_id: &str) -> String {
+        if self.working_dir == BUILD_WORKING_DIR {
+            format!("{BUILD_WORKING_DIR}/{session_id}")
+        } else {
+            self.working_dir.clone()
+        }
+    }
+
     pub fn answer_this(agent_id: &str) -> Self {
         Self {
             id: "answer-this".to_string(),
@@ -73,15 +115,22 @@ impl AgentAction {
     }
 
     /// The extra args to run with `profile`. The defaults are Claude Code flags; for
-    /// Copilot CLI an untouched default becomes its Copilot equivalent. Args the
-    /// user changed are passed as they are.
+    /// Copilot CLI an untouched default becomes its Copilot equivalent, and Codex,
+    /// Cursor and Antigravity get none, as they reject them. Args the user changed,
+    /// and the defaults for any other program, are passed as they are.
     pub fn extra_args_for(&self, profile: &AgentProfile) -> &str {
-        if profile.output != OutputFormat::CopilotJsonl {
+        let (answer, build) = if profile.output == OutputFormat::CopilotJsonl {
+            (COPILOT_ANSWER_ARGS, COPILOT_BUILD_ARGS)
+        } else if program_name(&profile.command) == "codex" {
+            (CODEX_ANSWER_ARGS, "")
+        } else if rejects_claude_flags(&profile.command) {
+            ("", "")
+        } else {
             return &self.extra_args;
-        }
+        };
         match self.extra_args.as_str() {
-            ANSWER_ARGS => COPILOT_ANSWER_ARGS,
-            BUILD_ARGS => COPILOT_BUILD_ARGS,
+            ANSWER_ARGS => answer,
+            BUILD_ARGS => build,
             other => other,
         }
     }
@@ -181,6 +230,60 @@ mod tests {
             ..AgentAction::build_this("copilot")
         };
         assert_eq!(edited.extra_args_for(&copilot), "--allow-all-tools");
+    }
+
+    #[test]
+    fn text_clis_get_no_claude_flags_for_the_default_actions() {
+        assert_eq!(
+            AgentAction::answer_this("x").extra_args_for(&AgentProfile::codex_host()),
+            "--sandbox read-only"
+        );
+        for profile in [
+            AgentProfile::codex_host(),
+            AgentProfile::cursor_host(),
+            AgentProfile::agy_host(),
+        ] {
+            if profile.id != "codex" {
+                assert_eq!(AgentAction::answer_this("x").extra_args_for(&profile), "");
+            }
+            assert_eq!(AgentAction::build_this("x").extra_args_for(&profile), "");
+            let edited = AgentAction {
+                extra_args: "--model o3".to_string(),
+                ..AgentAction::answer_this("x")
+            };
+            assert_eq!(edited.extra_args_for(&profile), "--model o3");
+        }
+        let custom_claude = AgentProfile {
+            command: "/usr/local/bin/claude -p {prompt}".to_string(),
+            output: OutputFormat::Text,
+            ..AgentProfile::default()
+        };
+        assert_eq!(
+            AgentAction::answer_this("x").extra_args_for(&custom_claude),
+            ANSWER_ARGS
+        );
+    }
+
+    #[test]
+    fn the_codex_cursor_and_antigravity_programs_are_known_by_name() {
+        for command in [
+            "codex exec {prompt}",
+            "/usr/bin/cursor-agent -p {prompt}",
+            r"C:\Users\me\AppData\Roaming\npm\Codex.CMD exec {prompt}",
+            "agy.bat -p {prompt}",
+            r#""/opt/Agent Tools/codex" exec {prompt}"#,
+            r#""C:\Program Files\Antigravity\agy.exe" -p {prompt}"#,
+        ] {
+            assert!(rejects_claude_flags(command), "{command}");
+        }
+        for command in [
+            "claude -p {prompt}",
+            r#""/opt/My codex/claude" -p"#,
+            "agentic -p",
+            "",
+        ] {
+            assert!(!rejects_claude_flags(command), "{command}");
+        }
     }
 
     #[test]

@@ -15,6 +15,9 @@ use crate::pins::transport::{skype_fetch_answer, skype_fetch_args};
 const PERSONAL_FETCH_HOSTS: &[HostRule] = &[
     HostRule::Exact("teams.live.com"),
     HostRule::Exact("presence.teams.live.com"),
+    HostRule::Exact("noam.presence.teams.live.com"),
+    HostRule::Exact("emea.presence.teams.live.com"),
+    HostRule::Exact("apac.presence.teams.live.com"),
 ];
 
 pub(super) const PERSONAL_COOKIE_FETCH: &str =
@@ -51,9 +54,9 @@ impl MessageTransport for PersonalCookieTransport {
                 App::Personal,
                 PERSONAL_COOKIE_FETCH,
                 &skype_fetch_args(&request),
+                request.method != session::Method::Get,
             )
-            .await
-            .map_err(|error| Error::UnexpectedAnswer(error.to_string()))?;
+            .await?;
         Ok(skype_fetch_answer(answer))
     }
 }

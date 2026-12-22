@@ -334,7 +334,7 @@ impl I420Buffer {
         }
     }
 
-    pub fn scale(&mut self, scaled_width: i32, scaled_height: i32) -> I420Buffer {
+    pub fn scale(&self, scaled_width: i32, scaled_height: i32) -> I420Buffer {
         self.handle.scale(scaled_width, scaled_height)
     }
 }
@@ -558,7 +558,7 @@ impl NV12Buffer {
         }
     }
 
-    pub fn scale(&mut self, scaled_width: i32, scaled_height: i32) -> NV12Buffer {
+    pub fn scale(&self, scaled_width: i32, scaled_height: i32) -> NV12Buffer {
         self.handle.scale(scaled_width, scaled_height)
     }
 }
@@ -633,6 +633,21 @@ pub mod native {
         #[cfg(target_os = "linux")]
         pub fn get_dmabuf_fd(&self) -> Option<DmaBufFileDescriptor> {
             self.handle.get_dmabuf_fd()
+        }
+
+        /// Wraps an existing `webrtc_sys` `VideoFrameBuffer` handle as a
+        /// `NativeBuffer`. Returns `None` if the handle is null.
+        #[cfg(target_os = "linux")]
+        pub fn from_sys_handle(
+            sys_handle: cxx::UniquePtr<webrtc_sys::video_frame_buffer::ffi::VideoFrameBuffer>,
+        ) -> Option<Self> {
+            vf_imp::NativeBuffer::from_sys_handle(sys_handle)
+        }
+
+        /// Fallibly converts this native buffer to I420, returning `None` if
+        /// conversion is unsupported or fails.
+        pub fn try_to_i420(&self) -> Option<I420Buffer> {
+            self.handle.try_to_i420()
         }
     }
 

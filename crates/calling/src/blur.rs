@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -14,16 +14,20 @@ use crate::error::Result;
 use crate::latest::Latest;
 use crate::mask::Mask;
 use crate::matte::{Matte, Planes, refine};
-use crate::motion::{LumaGrid, propagate};
+use crate::motion::{LumaGrid, estimate, warp};
 use crate::segmentation::LadderSegmenter;
 use crate::standout::Cutout;
 
 const CHANNELS: usize = 4;
-const MASK_SMOOTHING: f32 = 0.35;
-const STILL_SMOOTHING: f32 = 0.8;
+const FOLLOW_TIME_CONSTANT: Duration = Duration::from_millis(20);
+const LOSS_TIME_CONSTANT: Duration = Duration::from_millis(250);
+const STILL_FLIP_TIME_CONSTANT: Duration = Duration::from_millis(200);
+const LOSS_HOLD_CAP: Duration = Duration::from_millis(150);
+const ESTABLISHED_TIME_CONSTANT: Duration = Duration::from_secs(1);
+const ESTABLISHED: f32 = 0.4;
+const PERSON: f32 = 0.5;
 const STILL_LUMA: f32 = 3.;
 const FLIP: f32 = 0.25;
-const MOTION_GAIN: f32 = 2.;
 const SLOW_INFERENCE: Duration = Duration::from_millis(22);
 const VERY_SLOW_INFERENCE: Duration = Duration::from_millis(45);
 
@@ -68,18 +72,100 @@ pub fn compose_image(
     });
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum BackgroundMode {
+    #[default]
+    Off,
+    Pending,
+    Enabled,
+}
+
+#[derive(Default)]
+struct Background {
+    mode: BackgroundMode,
+    picture: Option<Arc<BackgroundPicture>>,
+    request: u64,
+}
+
+impl Background {
+    fn set_enabled(&mut self, enabled: bool) {
+        self.mode = if enabled {
+            BackgroundMode::Enabled
+        } else {
+            BackgroundMode::Off
+        };
+    }
+
+    fn wait(&mut self) {
+        self.request += 1;
+        self.mode = BackgroundMode::Pending;
+        self.picture = None;
+    }
+}
+
+pub(crate) struct PictureLoad {
+    settings: Weak<BlurSettings>,
+    request: u64,
+}
+
+impl PictureLoad {
+    /// Ignore obsolete failures as well as pictures. Check and install under
+    /// one lock so a newer choice can't slip between the two.
+    pub(crate) fn finish(self, picture: Result<BackgroundPicture>) -> Result<()> {
+        let Some(settings) = self.settings.upgrade() else {
+            return Ok(());
+        };
+        let mut background = settings.background.lock().expect("background lock");
+        if background.mode == BackgroundMode::Pending && background.request == self.request {
+            background.picture = Some(Arc::new(picture?));
+            background.mode = BackgroundMode::Enabled;
+        }
+        Ok(())
+    }
+}
+
+/// Time the background spent per step, summed over `frames`.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct EffectSteps {
+    pub frames: u32,
+    /// Taking the newest mask and moving it to the current frame.
+    pub mask: Duration,
+    /// Snapping the mask to the edges of the picture.
+    pub matte: Duration,
+    /// Blurring or replacing the background.
+    pub background: Duration,
+}
+
+impl EffectSteps {
+    fn summary(&self, inference: Duration) -> Option<String> {
+        if self.frames == 0 {
+            return None;
+        }
+        let each = |total: Duration| total.as_secs_f64() * 1000. / f64::from(self.frames);
+        Some(format!(
+            " effects mask={:.1}ms matte={:.1}ms background={:.1}ms inference={:.1}ms",
+            each(self.mask),
+            each(self.matte),
+            each(self.background),
+            inference.as_secs_f64() * 1000.
+        ))
+    }
+}
+
 /// Shared between the UI command and the camera thread.
 #[derive(Default)]
 pub struct BlurSettings {
-    enabled: AtomicBool,
+    background: Mutex<Background>,
     standout: AtomicBool,
     average_micros: AtomicU32,
-    picture: Mutex<Option<Arc<BackgroundPicture>>>,
+    steps: Mutex<EffectSteps>,
+    inference_micros: AtomicU64,
     effects: Mutex<CameraEffects>,
     cutout: Mutex<Option<Arc<Cutout>>>,
     model: Mutex<&'static str>,
     unavailable: AtomicBool,
     composed_on_gpu: AtomicBool,
+    send_max_fs: AtomicU32,
 }
 
 impl BlurSettings {
@@ -92,11 +178,37 @@ impl BlurSettings {
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Relaxed);
+        self.background
+            .lock()
+            .expect("background lock")
+            .set_enabled(enabled);
+    }
+
+    pub(crate) fn set_background(&self, enabled: bool, picture: Option<Arc<BackgroundPicture>>) {
+        let mut background = self.background.lock().expect("background lock");
+        background.picture = picture;
+        background.set_enabled(enabled);
+    }
+
+    pub fn wait_for_background(&self) {
+        self.background.lock().expect("background lock").wait();
+    }
+
+    pub(crate) fn begin_picture_load(self: &Arc<Self>) -> PictureLoad {
+        let mut background = self.background.lock().expect("background lock");
+        background.wait();
+        PictureLoad {
+            settings: Arc::downgrade(self),
+            request: background.request,
+        }
+    }
+
+    pub(crate) fn background(&self) -> BackgroundMode {
+        self.background.lock().expect("background lock").mode
     }
 
     pub fn enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed)
+        self.background() != BackgroundMode::Off
     }
 
     pub fn set_standout(&self, standout: bool) {
@@ -119,11 +231,15 @@ impl BlurSettings {
     }
 
     pub fn set_picture(&self, picture: Option<Arc<BackgroundPicture>>) {
-        *self.picture.lock().expect("picture lock") = picture;
+        self.background.lock().expect("background lock").picture = picture;
     }
 
     fn picture(&self) -> Option<Arc<BackgroundPicture>> {
-        self.picture.lock().expect("picture lock").clone()
+        self.background
+            .lock()
+            .expect("background lock")
+            .picture
+            .clone()
     }
 
     pub fn set_effects(&self, effects: CameraEffects) {
@@ -159,9 +275,38 @@ impl BlurSettings {
         self.composed_on_gpu.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn note_steps(&self, mask: Duration, matte: Duration, background: Duration) {
+        let mut steps = self.steps.lock().expect("steps lock");
+        steps.frames += 1;
+        steps.mask += mask;
+        steps.matte += matte;
+        steps.background += background;
+    }
+
+    pub(crate) fn set_inference(&self, inference: Duration) {
+        self.inference_micros
+            .store(inference.as_micros() as u64, Ordering::Relaxed);
+    }
+
+    /// The steps since the last call, for the stats line of the call report.
+    pub(crate) fn take_steps_summary(&self) -> Option<String> {
+        let steps = std::mem::take(&mut *self.steps.lock().expect("steps lock"));
+        let inference = Duration::from_micros(self.inference_micros.load(Ordering::Relaxed));
+        steps.summary(inference)
+    }
+
     pub fn set_average_ms(&self, average_ms: f64) {
         self.average_micros
             .store((average_ms * 1000.) as u32, Ordering::Relaxed);
+    }
+
+    /// The largest frame the mixer takes, in macroblocks; 0 for no limit.
+    pub fn set_send_max_fs(&self, max_fs: u32) {
+        self.send_max_fs.store(max_fs, Ordering::Relaxed);
+    }
+
+    pub fn send_max_fs(&self) -> u32 {
+        self.send_max_fs.load(Ordering::Relaxed)
     }
 }
 
@@ -204,6 +349,22 @@ impl BlurStage {
         self.covered.as_ref().map(|covered| &covered.planes)
     }
 
+    /// Use the same crop as the compositor, without sampling any camera pixels.
+    pub(crate) fn background_only(&mut self, buffer: &mut I420Buffer) {
+        let (width, height) = (buffer.width() as usize, buffer.height() as usize);
+        let (y, u, v) = buffer.data_mut();
+        if let Some(picture) = self.picture_planes(width, height) {
+            y.copy_from_slice(&picture.planes[0]);
+            u.copy_from_slice(&picture.planes[1]);
+            v.copy_from_slice(&picture.planes[2]);
+        } else {
+            // Limited-range I420 black.
+            y.fill(16);
+            u.fill(128);
+            v.fill(128);
+        }
+    }
+
     pub fn compose(&mut self, buffer: &mut I420Buffer, matte: &Matte) {
         let backdrop = self
             .picture_planes(buffer.width() as usize, buffer.height() as usize)
@@ -236,9 +397,10 @@ struct Outbox {
 }
 
 struct WorkerShared {
-    inbox: Latest<(u64, Frame)>,
+    inbox: Latest<(u64, u64, Duration, Frame)>,
     outbox: Mutex<Outbox>,
     stride: AtomicU64,
+    inference_micros: AtomicU64,
     model: Mutex<&'static str>,
     failed: AtomicBool,
 }
@@ -264,8 +426,9 @@ fn still_cells(before: &LumaGrid, now: &LumaGrid, width: usize, height: usize) -
         .map(|(old, new)| new - old)
         .collect();
     let mut sorted = differences.clone();
-    sorted.sort_by(f32::total_cmp);
-    let exposure = sorted[sorted.len() / 2];
+    let mid = sorted.len() / 2;
+    let (_, exposure, _) = sorted.select_nth_unstable_by(mid, f32::total_cmp);
+    let exposure = *exposure;
     let (columns, rows) = (now.width, now.height);
     let mut moved = vec![false; columns * rows];
     for (index, difference) in differences.iter().enumerate() {
@@ -288,21 +451,77 @@ fn still_cells(before: &LumaGrid, now: &LumaGrid, width: usize, height: usize) -
         .collect()
 }
 
-fn smooth_into(current: &mut Mask, fresh: &Mask, previous: &Mask, still: &[bool]) {
+fn follow_fraction(elapsed: Duration, time_constant: Duration) -> f32 {
+    let elapsed_seconds = elapsed.as_secs_f32();
+    if elapsed_seconds <= 0. {
+        return 0.;
+    }
+    1. - (-elapsed_seconds / time_constant.as_secs_f32()).exp()
+}
+
+/// What the filter remembers per mask cell. A lost cell fades slowly only where the
+/// person has been for a while, so background the model hits now and then drops at once.
+#[derive(Default)]
+struct CellHistory {
+    established: Mask,
+    lost_for: Vec<Duration>,
+}
+
+impl CellHistory {
+    fn starting_at(mask: &Mask) -> CellHistory {
+        CellHistory {
+            established: mask.clone(),
+            lost_for: vec![Duration::ZERO; mask.values.len()],
+        }
+    }
+}
+
+fn smooth_into(
+    current: &mut Mask,
+    fresh: &Mask,
+    previous: &Mask,
+    still: &[bool],
+    elapsed: Duration,
+    history: &mut CellHistory,
+) {
     if (current.width, current.height, current.matte) != (fresh.width, fresh.height, fresh.matte) {
         current.clone_from(fresh);
+        *history = CellHistory::starting_at(fresh);
         return;
     }
+    let follow_step = follow_fraction(elapsed, FOLLOW_TIME_CONSTANT);
+    let loss_step = follow_fraction(elapsed, LOSS_TIME_CONSTANT);
+    let still_flip_step = follow_fraction(elapsed, STILL_FLIP_TIME_CONSTANT);
+    let established_step = follow_fraction(elapsed, ESTABLISHED_TIME_CONSTANT);
     let same_size = (previous.width, previous.height) == (fresh.width, fresh.height);
-    for (index, (value, &new)) in current.values.iter_mut().zip(&fresh.values).enumerate() {
-        let change = new - *value;
-        let flipped = same_size && (new - previous.values[index]).abs() > FLIP;
-        let smoothing = if still[index] && flipped {
-            STILL_SMOOTHING
+    let cells = current
+        .values
+        .iter_mut()
+        .zip(&fresh.values)
+        .zip(&mut history.established.values)
+        .zip(&mut history.lost_for);
+    for (index, (((value, &new), established), lost_for)) in cells.enumerate() {
+        let holds = *established > ESTABLISHED && *lost_for <= LOSS_HOLD_CAP;
+        *lost_for = if new >= PERSON {
+            Duration::ZERO
         } else {
-            MASK_SMOOTHING * (1. - change.abs() * MOTION_GAIN).max(0.)
+            lost_for.saturating_add(elapsed)
         };
-        *value += change * (1. - smoothing);
+        let change = new - *value;
+        let step = if change >= 0. {
+            let flipped = same_size && (new - previous.values[index]).abs() > FLIP;
+            if still[index] && flipped {
+                still_flip_step
+            } else {
+                follow_step
+            }
+        } else if holds {
+            loss_step
+        } else {
+            follow_step
+        };
+        *value += change * step;
+        *established += (new - *established) * established_step;
     }
 }
 
@@ -310,22 +529,61 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
     let mut smoothed = Mask::default();
     let mut smoothed_reference = LumaGrid::default();
     let mut previous_fresh = Mask::default();
-    while let Some((source_frame, frame)) = shared.inbox.take() {
+    let mut history = CellHistory::default();
+    let mut last_timestamp: Option<Duration> = None;
+    let mut history_start = 0;
+    while let Some((source_frame, resume_at, timestamp, frame)) = shared.inbox.take() {
         let reference = LumaGrid::of(&frame);
         let started = Instant::now();
-        let Ok(fresh) = inference.infer(frame) else {
+        let result = inference.infer(frame);
+        if result.is_err() || history_start != resume_at {
+            history_start = resume_at;
+            smoothed = Mask::default();
+            smoothed_reference = LumaGrid::default();
+            previous_fresh = Mask::default();
+            history = CellHistory::default();
+            last_timestamp = None;
+        }
+        let Ok(mut fresh) = result else {
+            // Publish the loss of the mask just like a new result. Keep trying,
+            // but never propagate or smooth in a person from before the error.
+            let mut outbox = shared.outbox.lock().expect("outbox lock");
+            *outbox = Outbox {
+                source_frame,
+                version: outbox.version + 1,
+                ..Outbox::default()
+            };
             continue;
         };
+        let inferred = started.elapsed();
+        shared
+            .inference_micros
+            .store(inferred.as_micros() as u64, Ordering::Relaxed);
         let stride = if inference.accelerated() {
             1
         } else {
-            stride_for(started.elapsed())
+            stride_for(inferred)
         };
         shared.stride.store(stride, Ordering::Relaxed);
         *shared.model.lock().expect("model lock") = inference.model();
-        smoothed = propagate(&smoothed, &smoothed_reference, &reference);
+        let elapsed = last_timestamp.map_or(Duration::ZERO, |previous| {
+            timestamp.saturating_sub(previous)
+        });
+        fresh.clean_shape();
+        if let Some(flow) = estimate(&smoothed_reference, &reference, &smoothed) {
+            smoothed = warp(&smoothed, &flow);
+            history.established = warp(&history.established, &flow);
+        }
         let still = still_cells(&smoothed_reference, &reference, fresh.width, fresh.height);
-        smooth_into(&mut smoothed, &fresh, &previous_fresh, &still);
+        smooth_into(
+            &mut smoothed,
+            &fresh,
+            &previous_fresh,
+            &still,
+            elapsed,
+            &mut history,
+        );
+        last_timestamp = Some(timestamp);
         previous_fresh = fresh;
         smoothed_reference.clone_from(&reference);
         let mut outbox = shared.outbox.lock().expect("outbox lock");
@@ -345,10 +603,12 @@ pub struct MaskSource {
     source_frame: u64,
     seen_version: u64,
     frames: u64,
+    resume_at: u64,
+    started: Instant,
 }
 
 impl MaskSource {
-    /// The models load on the worker, so the first frames pass unchanged instead of the camera thread waiting on them.
+    /// The models load on the worker; the mask stays empty until the first result.
     pub fn new() -> Result<Self> {
         Ok(Self::spawn(|| LadderSegmenter::new().ok()))
     }
@@ -364,6 +624,7 @@ impl MaskSource {
             inbox: Latest::default(),
             outbox: Mutex::default(),
             stride: AtomicU64::new(1),
+            inference_micros: AtomicU64::new(0),
             model: Mutex::new(""),
             failed: AtomicBool::new(false),
         });
@@ -383,6 +644,8 @@ impl MaskSource {
             source_frame: 0,
             seen_version: 0,
             frames: 0,
+            resume_at: 0,
+            started: Instant::now(),
         }
     }
 
@@ -405,6 +668,11 @@ impl MaskSource {
         *self.shared.model.lock().expect("model lock")
     }
 
+    /// How long the model took for the newest mask.
+    pub fn inference(&self) -> Duration {
+        Duration::from_micros(self.shared.inference_micros.load(Ordering::Relaxed))
+    }
+
     /// The luma grid of the frame the mask was made from.
     pub fn reference(&self) -> &LumaGrid {
         &self.reference
@@ -415,14 +683,25 @@ impl MaskSource {
         self.frames.saturating_sub(self.source_frame + 1)
     }
 
-    /// Call once per frame; `frame` is only read when `due`. Answers whether a newer mask arrived.
-    pub fn refresh(&mut self, frame: impl FnOnce() -> Frame) -> bool {
+    /// Keep the model warm but discard the mask and any in-flight result
+    /// from before the pause. The person may have moved in the meantime.
+    pub(crate) fn pause(&mut self) {
+        self.resume_at = self.frames;
+        self.mask = Mask::default();
+        self.reference = LumaGrid::default();
+    }
+
+    /// Call once per frame with a monotonic frame `timestamp`; `frame` is only
+    /// read when `due`. A newer result can also be an empty mask if inference failed.
+    pub fn refresh_at(&mut self, timestamp: Duration, frame: impl FnOnce() -> Frame) -> bool {
         if self.due() {
-            self.shared.inbox.put((self.frames, frame()));
+            self.shared
+                .inbox
+                .put((self.frames, self.resume_at, timestamp, frame()));
         }
         self.frames += 1;
         let outbox = self.shared.outbox.lock().expect("outbox lock");
-        if outbox.version == self.seen_version {
+        if outbox.version == self.seen_version || outbox.source_frame < self.resume_at {
             return false;
         }
         self.seen_version = outbox.version;
@@ -430,6 +709,12 @@ impl MaskSource {
         self.reference.clone_from(&outbox.reference);
         self.source_frame = outbox.source_frame;
         true
+    }
+
+    /// Call once per frame; `frame` is only read when `due`. A newer result
+    /// can also be an empty mask if inference failed.
+    pub fn refresh(&mut self, frame: impl FnOnce() -> Frame) -> bool {
+        self.refresh_at(self.started.elapsed(), frame)
     }
 }
 
@@ -451,6 +736,33 @@ mod tests {
     const MASK_HEIGHT: usize = 144;
     const WIDTH: usize = 160;
     const HEIGHT: usize = 90;
+
+    #[test]
+    fn only_the_current_picture_load_can_uncover_the_camera_or_report_an_error() {
+        let settings = Arc::new(BlurSettings::default());
+        let picture = || BackgroundPicture::from_rgb(vec![255; 12], 2, 2).unwrap();
+        let failure = || crate::error::Error::Webrtc("unreadable image".into());
+        let first = settings.begin_picture_load();
+        let second = settings.begin_picture_load();
+        let current = settings.begin_picture_load();
+        first.finish(Ok(picture())).unwrap();
+        second.finish(Err(failure())).unwrap();
+        assert!(settings.background() == BackgroundMode::Pending);
+        assert!(settings.picture().is_none());
+        current.finish(Ok(picture())).unwrap();
+        assert!(settings.background() == BackgroundMode::Enabled);
+        assert!(settings.picture().is_some());
+
+        let failed = settings.begin_picture_load();
+        assert!(failed.finish(Err(failure())).is_err());
+        assert!(settings.background() == BackgroundMode::Pending);
+        assert!(settings.picture().is_none());
+        let cancelled = settings.begin_picture_load();
+        settings.set_background(false, None);
+        cancelled.finish(Ok(picture())).unwrap();
+        assert!(!settings.enabled());
+        assert!(settings.picture().is_none());
+    }
 
     fn checkerboard() -> Vec<u8> {
         let mut rgba = vec![255u8; WIDTH * HEIGHT * CHANNELS];
@@ -501,11 +813,19 @@ mod tests {
     fn flicker_after(before: &LumaGrid, now: &LumaGrid) -> f32 {
         let mut smoothed = Mask::filled(32, 18, 1.);
         let mut previous = Mask::filled(32, 18, 1.);
+        let mut history = CellHistory::starting_at(&smoothed);
         let (mut lowest, mut highest) = (1f32, 0f32);
-        for round in 0..30 {
+        for round in 0..120 {
             let fresh = Mask::filled(32, 18, if round % 2 == 0 { 0. } else { 1. });
             let still = still_cells(before, now, 32, 18);
-            smooth_into(&mut smoothed, &fresh, &previous, &still);
+            smooth_into(
+                &mut smoothed,
+                &fresh,
+                &previous,
+                &still,
+                Duration::from_millis(33),
+                &mut history,
+            );
             previous = fresh;
             if round >= 10 {
                 lowest = lowest.min(smoothed.values[0]);
@@ -521,21 +841,150 @@ mod tests {
     }
 
     #[test]
-    fn a_mask_on_a_moving_picture_follows_the_model() {
+    fn gaining_the_person_follows_quickly() {
         let mut now = grid(100.);
         now.values[..4].fill(160.);
-        assert!(flicker_after(&grid(100.), &now) > 0.9);
+        let still = still_cells(&grid(100.), &now, 32, 18);
+        let mut smoothed = Mask::filled(32, 18, 0.);
+        let mut history = CellHistory::starting_at(&smoothed);
+        let fresh = Mask::filled(32, 18, 1.);
+        smooth_into(
+            &mut smoothed,
+            &fresh,
+            &Mask::filled(32, 18, 0.),
+            &still,
+            Duration::from_millis(33),
+            &mut history,
+        );
+        assert!(smoothed.values[0] > 0.75);
     }
 
     #[test]
-    fn a_change_the_model_repeats_on_a_still_picture_is_followed() {
+    fn losing_the_person_decays_in_time_independent_of_stride() {
         let picture = grid(100.);
         let still = still_cells(&picture, &picture, 32, 18);
+        let fresh = Mask::filled(32, 18, 0.);
+        let mut stride_one = Mask::filled(32, 18, 1.);
+        let mut history_one = CellHistory::starting_at(&stride_one);
+        for _ in 0..3 {
+            smooth_into(
+                &mut stride_one,
+                &fresh,
+                &fresh,
+                &still,
+                Duration::from_millis(33),
+                &mut history_one,
+            );
+        }
+        let mut stride_three = Mask::filled(32, 18, 1.);
+        let mut history_three = CellHistory::starting_at(&stride_three);
+        smooth_into(
+            &mut stride_three,
+            &fresh,
+            &fresh,
+            &still,
+            Duration::from_millis(99),
+            &mut history_three,
+        );
+        assert!((stride_one.values[0] - stride_three.values[0]).abs() < 1e-4);
+
+        let mut repeated_mistake = Mask::filled(32, 18, 1.);
+        let mut history_mistake = CellHistory::starting_at(&repeated_mistake);
+        for _ in 0..2 {
+            smooth_into(
+                &mut repeated_mistake,
+                &fresh,
+                &fresh,
+                &still,
+                Duration::from_millis(33),
+                &mut history_mistake,
+            );
+        }
+        assert!(repeated_mistake.values[0] > 0.60);
+    }
+
+    #[test]
+    fn sustained_departure_clears_after_the_hold_cap() {
+        let picture = grid(100.);
+        let still = still_cells(&picture, &picture, 32, 18);
+        let fresh = Mask::filled(32, 18, 0.);
         let mut smoothed = Mask::filled(32, 18, 1.);
-        let (first, second) = (Mask::filled(32, 18, 0.), Mask::filled(32, 18, 0.));
-        smooth_into(&mut smoothed, &first, &Mask::filled(32, 18, 1.), &still);
-        smooth_into(&mut smoothed, &second, &first, &still);
-        assert!(smoothed.values[0] < 0.1);
+        let mut history = CellHistory::starting_at(&smoothed);
+        for _ in 0..10 {
+            smooth_into(
+                &mut smoothed,
+                &fresh,
+                &fresh,
+                &still,
+                Duration::from_millis(100),
+                &mut history,
+            );
+        }
+        assert!(smoothed.values[0] < 0.01);
+    }
+
+    const FRAME: Duration = Duration::from_millis(33);
+
+    fn smoothed_over(
+        start: f32,
+        still: bool,
+        frames: usize,
+        interval: Duration,
+        model: impl Fn(usize) -> f32,
+    ) -> Vec<f32> {
+        let mut smoothed = Mask::filled(1, 1, start);
+        let mut previous = smoothed.clone();
+        let mut history = CellHistory::starting_at(&smoothed);
+        (0..frames)
+            .map(|frame| {
+                let fresh = Mask::filled(1, 1, model(frame));
+                smooth_into(
+                    &mut smoothed,
+                    &fresh,
+                    &previous,
+                    &[still],
+                    interval,
+                    &mut history,
+                );
+                previous = fresh;
+                smoothed.values[0]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn background_the_model_hits_now_and_then_does_not_stay_half_visible() {
+        for still in [false, true] {
+            let shown = smoothed_over(0., still, 60, FRAME, |frame| f32::from(frame % 10 == 0));
+            let leftover = shown.iter().skip(3).step_by(10);
+            assert!(leftover.copied().all(|alpha| alpha < 0.05), "{shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_body_part_lost_for_a_few_frames_stays_covered() {
+        for still in [false, true] {
+            let shown = smoothed_over(1., still, 60, FRAME, |frame| {
+                f32::from(!(30..34).contains(&frame))
+            });
+            assert!(shown.iter().all(|&alpha| alpha > 0.5), "{shown:?}");
+        }
+    }
+
+    #[test]
+    fn one_bad_mask_on_a_slow_computer_does_not_cut_the_person_away() {
+        let shown = smoothed_over(1., false, 10, Duration::from_millis(200), |frame| {
+            f32::from(frame != 5)
+        });
+        assert!(shown.iter().all(|&alpha| alpha > 0.4), "{shown:?}");
+    }
+
+    #[test]
+    fn a_place_the_person_left_clears_within_a_quarter_second() {
+        for still in [false, true] {
+            let shown = smoothed_over(1., still, 8, FRAME, |_| 0.);
+            assert!(shown[7] < 0.02, "{shown:?}");
+        }
     }
 
     #[test]

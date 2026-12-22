@@ -5,6 +5,9 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 base64.workspace = true
@@ -14,6 +17,7 @@ rand = "0.9"
 rmcp = { version = "=3.5.1", features = ["server", "client", "macros", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = "0.10"
 store.workspace = true
 subtle = "2"
 thiserror.workspace = true

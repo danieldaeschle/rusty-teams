@@ -45,14 +45,23 @@ pub fn one_on_one_ids(chat_id: &str) -> Option<[String; 2]> {
         .strip_prefix("19:")?
         .strip_suffix(ONE_ON_ONE_SUFFIX)?;
     let (first, second) = pair.split_once('_')?;
+    if first.is_empty()
+        || second.is_empty()
+        || second.contains('_')
+        || first.contains(':')
+        || second.contains(':')
+    {
+        return None;
+    }
     Some([first.to_owned(), second.to_owned()])
 }
 
 pub fn thread_members(thread: &Value) -> Vec<NativeMember> {
-    thread["members"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    roster_members(thread["members"].as_array().map_or(&[], Vec::as_slice))
+}
+
+pub fn roster_members(rows: &[Value]) -> Vec<NativeMember> {
+    rows.iter()
         .filter_map(|member| {
             let user_id = member["id"].as_str()?.strip_prefix(ORGID_PREFIX)?;
             Some(NativeMember {
@@ -151,9 +160,19 @@ pub fn graph_chat_from_aggregator(chat: &Value, members: Vec<Value>) -> Option<C
         "members": members,
         "lastMessagePreview": preview,
         "viewpoint": {"lastMessageReadDateTime": read_time(read_ms), "isHidden": null},
-        "onlineMeetingInfo": {"joinWebUrl": chat.pointer("/meetingInformation/meetingJoinUrl")},
+        "onlineMeetingInfo": {
+            "joinWebUrl": chat.pointer("/meetingInformation/meetingJoinUrl"),
+            "tenantId": meeting_info_text(chat, "tenantId"),
+            "organizerId": meeting_info_text(chat, "organizerId"),
+        },
     }))
     .ok()
+}
+
+fn meeting_info_text<'a>(chat: &'a Value, key: &str) -> Option<&'a str> {
+    chat.pointer(&format!("/meetingInformation/{key}"))?
+        .as_str()
+        .filter(|value| !value.is_empty())
 }
 
 pub fn aggregator_members(chat: &Value) -> Vec<NativeMember> {
@@ -229,6 +248,23 @@ fn rfc3339(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn roster_members_keep_people_from_both_pages_and_skip_bots() {
+        let rows = [
+            json!({"id":"8:orgid:self"}),
+            json!({"id":"28:bot"}),
+            json!({"id":"8:orgid:other"}),
+        ];
+        let people = super::roster_members(&rows);
+        assert_eq!(
+            people
+                .iter()
+                .map(|p| p.user_id.as_str())
+                .collect::<Vec<_>>(),
+            ["self", "other"]
+        );
+    }
+
     #[test]
     fn a_channel_thread_from_the_aggregator_is_no_chat() {
         let channel = json!({"id": "19:c@thread.skype", "threadType": "topic", "chatType": "chat", "isOneOnOne": false});
@@ -424,6 +460,24 @@ mod tests {
     }
 
     #[test]
+    fn meeting_metadata_without_a_url_keeps_tenant_and_organizer() {
+        let chat = json!({
+            "id": "19:meeting_x@thread.v2",
+            "chatType": "meeting",
+            "meetingInformation": {
+                "tenantId": "tenant-1",
+                "organizerId": "organizer-1"
+            },
+            "members": []
+        });
+        let graph = graph_chat_from_aggregator(&chat, Vec::new()).unwrap();
+        let info = graph.online_meeting_info.unwrap();
+        assert_eq!(info.join_web_url, None);
+        assert_eq!(info.tenant_id.as_deref(), Some("tenant-1"));
+        assert_eq!(info.organizer_id.as_deref(), Some("organizer-1"));
+    }
+
+    #[test]
     fn the_aggregator_chat_has_the_meeting_link() {
         let chat = json!({
             "id": "19:meeting_x@thread.v2",
@@ -453,5 +507,10 @@ mod tests {
             Some(["ann".to_owned(), "bob".to_owned()])
         );
         assert_eq!(one_on_one_ids("19:a@thread.v2"), None);
+        assert_eq!(one_on_one_ids("19:_bob@unq.gbl.spaces"), None);
+        assert_eq!(one_on_one_ids("19:ann_@unq.gbl.spaces"), None);
+        assert_eq!(one_on_one_ids("19:a_b_c@unq.gbl.spaces"), None);
+        assert_eq!(one_on_one_ids("19:28:bot_ann@unq.gbl.spaces"), None);
+        assert_eq!(one_on_one_ids("19:ann_8:orgid:bob@unq.gbl.spaces"), None);
     }
 }

@@ -5,7 +5,11 @@ use url::Url;
 
 use crate::error::BrowserError;
 
-const LOGIN_HOSTS: [&str; 2] = ["login.microsoftonline.com", "login.live.com"];
+const LOGIN_HOSTS: [&str; 3] = [
+    "login.microsoftonline.com",
+    "login.microsoftonline.us",
+    "login.live.com",
+];
 /// Outlook tabs earlier versions opened next to Teams; nothing uses them any more.
 const RETIRED_HOSTS: [&str; 2] = ["outlook.office.com", "outlook.cloud.microsoft"];
 /// The real app host, also when a MCAS session proxy sits in front of it
@@ -48,6 +52,13 @@ impl App {
         }
     }
 
+    pub fn park_url(self, mcas: bool) -> &'static str {
+        match self {
+            App::Teams => session::App::Teams.park_url(mcas),
+            App::Personal => session::App::Personal.park_url(mcas),
+        }
+    }
+
     fn park_path(self) -> &'static str {
         match self {
             App::Teams | App::Personal => "/robots.txt",
@@ -56,7 +67,12 @@ impl App {
 
     fn hosts(self) -> &'static [&'static str] {
         match self {
-            App::Teams => &["teams.cloud.microsoft", "teams.microsoft.com"],
+            App::Teams => &[
+                "teams.cloud.microsoft",
+                "teams.microsoft.com",
+                "gov.teams.microsoft.us",
+                "dod.teams.microsoft.us",
+            ],
             App::Personal => &["teams.live.com"],
         }
     }
@@ -190,7 +206,8 @@ pub(crate) fn tab_from_url(id: String, url: &str) -> Tab {
     });
     let login = secure
         .as_deref()
-        .is_some_and(|host| LOGIN_HOSTS.contains(&host));
+        .is_some_and(|host| LOGIN_HOSTS.contains(&host))
+        || session::is_login_url(url);
     let parked =
         app.is_some_and(|app| Url::parse(url).is_ok_and(|parsed| parsed.path() == app.park_path()));
     let web = Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"));
@@ -308,6 +325,27 @@ pub(crate) fn app_tab(tabs: &[Tab], app: App) -> Option<&Tab> {
     tabs.iter().find(|tab| tab.app == Some(app))
 }
 
+pub(crate) fn app_tab_ids(tabs: &[Tab], app: App) -> Vec<String> {
+    tabs.iter()
+        .filter(|tab| tab.app == Some(app))
+        .map(|tab| tab.id.clone())
+        .collect()
+}
+
+/// The Teams Free tab when the window has no usable work Teams tab: the sign-in ended on a
+/// personal Microsoft account (ADR 0031). A parked Teams tab sleeps at robots.txt, so it is not
+/// a signed-in work session.
+pub(crate) fn personal_only_tab(tabs: &[Tab]) -> Option<&Tab> {
+    if tabs
+        .iter()
+        .any(|tab| tab.app == Some(App::Teams) && !tab.parked)
+    {
+        return None;
+    }
+    tabs.iter()
+        .find(|tab| tab.app == Some(App::Personal) && !tab.parked)
+}
+
 pub(crate) fn attached_target_ids(result: &serde_json::Value) -> HashSet<String> {
     result["targetInfos"]
         .as_array()
@@ -398,6 +436,16 @@ mod tests {
         let list = r#"[{"id":"L","type":"page","url":"https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=x"}]"#;
         let tabs = parse_tabs(list.as_bytes()).unwrap();
         assert!(tabs[0].login);
+        assert_eq!(
+            login_state(&tabs, &APPS, &HashSet::new()),
+            LoginState::Required
+        );
+    }
+
+    #[test]
+    fn a_parked_passkey_bridge_requires_visible_sign_in() {
+        let body = br#"[{"id":"F","type":"page","url":"https://login.microsoft.com/common/bridge/fido?iiv=1"}]"#;
+        let tabs = parse_tabs(body).unwrap();
         assert_eq!(
             login_state(&tabs, &APPS, &HashSet::new()),
             LoginState::Required
@@ -570,6 +618,38 @@ mod tests {
         let tabs = parse_tabs(list.as_bytes()).unwrap();
         assert!(tabs.iter().all(|tab| !tab.login && tab.app.is_none()));
         assert_eq!(tabs[2].host, None);
+    }
+
+    #[test]
+    fn app_tab_ids_lists_every_tab_of_that_app_even_parked() {
+        let personal = tab_from_url("P".into(), "https://teams.live.com/v2/");
+        let parked = tab_from_url("Q".into(), "https://teams.live.com/robots.txt");
+        let teams = tab_from_url("T".into(), "https://teams.cloud.microsoft/");
+        assert_eq!(
+            app_tab_ids(&[personal, parked, teams], App::Personal),
+            ["P", "Q"]
+        );
+    }
+
+    #[test]
+    fn personal_only_tab_skips_parked_tabs_and_any_work_teams_tab() {
+        let personal = tab_from_url("P".into(), "https://teams.live.com/v2/");
+        assert_eq!(
+            personal_only_tab(std::slice::from_ref(&personal)).map(|tab| tab.id.as_str()),
+            Some("P")
+        );
+        let teams = tab_from_url("T".into(), "https://teams.cloud.microsoft/");
+        assert_eq!(personal_only_tab(&[teams, personal.clone()]), None);
+        let parked_teams = tab_from_url("R".into(), "https://teams.microsoft.com/robots.txt");
+        assert_eq!(
+            personal_only_tab(&[parked_teams, personal.clone()]).map(|tab| tab.id.as_str()),
+            Some("P")
+        );
+        let parked_personal = tab_from_url("Q".into(), "https://teams.live.com/robots.txt");
+        assert_eq!(personal_only_tab(&[parked_personal]), None);
+        let login = tab_from_url("L".into(), "https://login.live.com/");
+        assert_eq!(personal_only_tab(&[login]), None);
+        assert_eq!(personal_only_tab(&[]), None);
     }
 
     #[test]

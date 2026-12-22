@@ -11,15 +11,38 @@ use crate::error::{Error, Result};
 use crate::messages::{ConversationRef, MessageTransport, Messages, encode, ensure_success};
 
 const URLP_BASE: &str = "https://de-prod.asyncgw.teams.microsoft.com/urlp/v1/url";
-pub const LINK_PROXY_HOST_SUFFIX: &str = ".asyncgw.teams.microsoft.com";
 const LIST_VIEW: &str = "msnp24Equivalent";
 const HOSTED_CONTENTS_SEGMENT: &str = "/hostedContents/";
 const HOSTED_URL_KEY: &str = ",url=";
-const LINK_PROXY_HOSTS: [HostRule; 1] = [HostRule::Domain("asyncgw.teams.microsoft.com")];
-const AMS_HOSTS: [HostRule; 1] = [HostRule::Domain("asm.skype.com")];
-const AMS_OBJECT_HOSTS: [HostRule; 2] = [AMS_HOSTS[0], LINK_PROXY_HOSTS[0]];
+pub(crate) const LINK_PROXY_HOSTS: [HostRule; 2] = [
+    HostRule::Domain("asyncgw.teams.microsoft.com"),
+    HostRule::Domain("asyncgw.teams.microsoft.us"),
+];
+const AMS_HOSTS: [HostRule; 7] = [
+    HostRule::Domain("asm.skype.com"),
+    HostRule::Domain("asm.skype.us"),
+    HostRule::Domain("ams.gcc.teams.microsoft.com"),
+    HostRule::Domain("ams.teams.microsoft.com"),
+    HostRule::Domain("ams.teams.microsoft.us"),
+    HostRule::Domain("ams.gov.teams.microsoft.us"),
+    HostRule::Domain("ams.dod.teams.microsoft.us"),
+];
+pub(crate) const AMS_OBJECT_HOSTS: [HostRule; 9] = [
+    AMS_HOSTS[0],
+    AMS_HOSTS[1],
+    AMS_HOSTS[2],
+    AMS_HOSTS[3],
+    AMS_HOSTS[4],
+    AMS_HOSTS[5],
+    AMS_HOSTS[6],
+    LINK_PROXY_HOSTS[0],
+    LINK_PROXY_HOSTS[1],
+];
 const OBJECTS_PATH: &str = "/v1/objects/";
 const VIEWS_SEGMENT: &str = "/views/";
+/// The views an org emoji's picture comes in: its animated thumbnail, or the compressed copy that
+/// inline images already fetch on arrival.
+const ARRIVAL_EMOJI_VIEWS: [&str; 2] = ["imgt2_anim", "imgo"];
 const FULL_SIZE_VIEW_PREFIX: &str = "imgpsh_fullsize";
 /// The view Teams opens in its image viewer; `_anim` keeps animated GIFs moving.
 const FULL_SIZE_VIEW: &str = "imgpsh_fullsize_anim";
@@ -72,6 +95,11 @@ pub fn image_proxy_url(url: &str) -> String {
     format!("{URLP_BASE}/image/original?url={}", encode(url))
 }
 
+/// What Teams makes of a card's picture on another host, so the host never sees the reader.
+pub fn card_image_proxy_url(url: &str) -> String {
+    format!("{URLP_BASE}/content?url={}&v=1", encode(url))
+}
+
 /// An AMS object view (`https://*.asm.skype.com/v1/objects/...`), the inline images of chat service messages.
 pub fn is_ams_image_url(url: &str) -> bool {
     trusted_ams_image_url(url).is_some()
@@ -87,6 +115,8 @@ pub fn is_ams_object_url(url: &str) -> bool {
 pub fn is_inline_image_preview(source: &str) -> bool {
     let decoded = source
         .strip_prefix("https://graph.microsoft.com/")
+        .or_else(|| source.strip_prefix("https://graph.microsoft.us/"))
+        .or_else(|| source.strip_prefix("https://dod-graph.microsoft.us/"))
         .and_then(hosted_content_image_url);
     trusted_https_url(decoded.as_deref().unwrap_or(source), &AMS_OBJECT_HOSTS).is_some_and(|url| {
         url.path()
@@ -94,6 +124,50 @@ pub fn is_inline_image_preview(source: &str) -> bool {
             .and_then(|path| path.strip_suffix("/views/imgo"))
             .is_some_and(|id| !id.is_empty() && !id.contains('/'))
     })
+}
+
+/// An org emoji's picture that can be fetched on arrival: one view of a Teams media object, given
+/// directly or inside the id of Graph's hosted copy. Only that media object is ever requested
+/// then: Graph itself, a link proxy or another site a sender could name stay out until the chat
+/// is opened. An opaque hosted content id keeps the emoji's name.
+pub fn org_emoji_arrival_url(source: &str) -> Option<String> {
+    let source = Url::parse(source).ok()?;
+    let decoded = if is_graph_hosted_content_value(source.as_str()) {
+        Some(hosted_content_image_url(source.as_str())?)
+    } else {
+        None
+    };
+    media_object_view(decoded.as_deref().unwrap_or(source.as_str())).map(String::from)
+}
+
+/// A Graph `.../hostedContents/{id}/$value` link, nothing after it.
+fn is_graph_hosted_content_value(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|parsed| {
+        parsed.scheme() == "https"
+            && parsed.host_str() == Some("graph.microsoft.com")
+            && parsed.query().is_none()
+            && parsed.fragment().is_none()
+            && parsed.path().contains(HOSTED_CONTENTS_SEGMENT)
+            && parsed.path().ends_with("/$value")
+    })
+}
+
+/// Exactly one small view of one media object (`/v1/objects/{id}/views/{view}`), nothing after
+/// it. The downloader fetches every URL on the link proxy host as it stands, so this is all it may
+/// send, and never a full-size view the sender picked.
+fn media_object_view(url: &str) -> Option<Url> {
+    let parsed = trusted_https_url(url, &AMS_OBJECT_HOSTS)?;
+    let (id, view) = parsed
+        .path()
+        .strip_prefix(OBJECTS_PATH)?
+        .split_once(VIEWS_SEGMENT)?;
+    let valid = parsed.query().is_none()
+        && parsed.fragment().is_none()
+        // An object id is letters, digits and dashes; nothing a host could decode to '/'.
+        && !id.is_empty()
+        && id.chars().all(|character| character.is_ascii_alphanumeric() || character == '-')
+        && ARRIVAL_EMOJI_VIEWS.contains(&view);
+    valid.then_some(parsed)
 }
 
 pub fn trusted_ams_image_url(url: &str) -> Option<Url> {
@@ -264,6 +338,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn org_emoji_images_come_from_teams_storage_only() {
+        let is_org_emoji_image = |source: &str| org_emoji_arrival_url(source).is_some();
+        let hosted = |url: &str| {
+            let id = STANDARD.encode(format!("id=,type=1,url={url}"));
+            format!(
+                "https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/{id}/$value"
+            )
+        };
+        let object =
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-d2-abc/views/imgt2_anim";
+        let proxy = "https://de-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/original?url=https%3A%2F%2Fexample.com";
+        assert!(is_org_emoji_image(object));
+        assert_eq!(
+            org_emoji_arrival_url(&hosted(object)).as_deref(),
+            Some(object)
+        );
+        let with_dot_segment = object.replace("/v1/", "/unused/../v1/");
+        assert_eq!(
+            org_emoji_arrival_url(&with_dot_segment).as_deref(),
+            Some(object)
+        );
+        assert!(is_org_emoji_image(
+            "https://eu.asm.skype.com/v1/objects/0-demo-d2-abc/views/imgo"
+        ));
+        let opaque =
+            "https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/opaque/$value";
+        assert!(!is_org_emoji_image(opaque));
+        assert!(!is_org_emoji_image(&format!("{}?a=b", hosted(object))));
+        assert!(!is_org_emoji_image(
+            &hosted(object).replace("/$value", "/$value/more")
+        ));
+        assert!(!is_org_emoji_image(proxy));
+        assert!(!is_org_emoji_image(&hosted(proxy)));
+        assert!(!is_org_emoji_image("https://graph.microsoft.com/v1.0/me"));
+        assert!(!is_org_emoji_image(
+            "https://media.giphy.com/media/a/giphy.gif"
+        ));
+        assert!(!is_org_emoji_image("https://example.com/v1/objects/a"));
+        for beyond_the_view in [
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a",
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a/views/",
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a/views/imgo/more",
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a/b/views/imgo",
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a/views/imgo?url=https%3A%2F%2Fexample.com",
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/x/../../../urlp/v1/url/image/original/views/imgo",
+            "https://eu.asm.skype.com/v1/objects/a/views/imgpsh_fullsize",
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a%2F..%2F..%2Furlp%2Fv1%2Furl%2Fimage/views/imgo",
+            "https://eu.asm.skype.com/v1/objects/a/views/original",
+        ] {
+            assert!(!is_org_emoji_image(beyond_the_view), "{beyond_the_view}");
+            assert!(
+                !is_org_emoji_image(&hosted(beyond_the_view)),
+                "{beyond_the_view}"
+            );
+        }
+    }
+
+    #[test]
     fn hosted_content_ids_carry_the_ams_url() {
         let ams = "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-weu-d1-abc/views/imgo";
         let id = STANDARD.encode(format!("id=x_0-weu-d1-abc,type=1,url={ams}"));
@@ -284,6 +416,16 @@ mod tests {
     fn ams_object_views_are_recognized_inside_hosted_content_ids() {
         let ams = "https://eu-api.asm.skype.com/v1/objects/0-frca-d14-abc/views/imgo";
         assert!(is_ams_image_url(ams));
+        let gcc_ams = "https://api.ams.gcc.teams.microsoft.com/v1/objects/0-usg-d1-abc/views/imgo";
+        assert!(is_ams_image_url(gcc_ams));
+        assert!(is_ams_object_url(gcc_ams));
+        assert!(is_inline_image_preview(gcc_ams));
+        assert_eq!(
+            ams_full_size_url(gcc_ams).as_deref(),
+            Some(
+                "https://api.ams.gcc.teams.microsoft.com/v1/objects/0-usg-d1-abc/views/imgpsh_fullsize_anim"
+            )
+        );
         let id = STANDARD.encode(format!("id=x_0-frca-d14-abc,type=1,url={ams}"));
         assert_eq!(
             hosted_content_image_url(&format!(

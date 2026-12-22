@@ -8,7 +8,7 @@ const WSL_PROGRAM: &str = "wsl.exe";
 const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
-const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
+const WSL_SCRIPT: &str = r#"case "$1" in "~"|"~/"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build|*/.rusty-teams/build/*) mkdir -p "$dir" || exit;; esac; cd "$dir" && shift && exec "$@""#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -16,6 +16,8 @@ pub struct Invocation {
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub stdin: Option<String>,
+    /// Overrides for this child only. Credentials must never go in `args`.
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +115,9 @@ fn write_mcp_config(
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(&path).map_err(to_error)?;
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))
+        .map_err(to_error)?;
     std::io::Write::write_all(&mut file, mcp_config_json(endpoint).as_bytes()).map_err(to_error)?;
     Ok(path)
 }
@@ -139,10 +144,10 @@ fn wsl_prefix(environment: &Environment) -> Vec<String> {
     }
 }
 
-fn working_directory(profile: &AgentProfile, action: &AgentAction) -> String {
+fn working_directory(profile: &AgentProfile, directory: &str) -> String {
     match profile.environment {
-        Environment::Host => expand_home(&action.working_dir),
-        Environment::Wsl { .. } => action.working_dir.clone(),
+        Environment::Host => expand_home(directory),
+        Environment::Wsl { .. } => directory.to_owned(),
     }
 }
 
@@ -163,7 +168,10 @@ pub fn build_invocation(
     mcp: Option<&McpEndpoint>,
     mcp_config_directory: Option<&Path>,
 ) -> Result<RunPlan, InvocationError> {
-    let working_dir = working_directory(profile, action);
+    if !is_plain_session_id(session_id) {
+        return Err(InvocationError::InvalidSessionId);
+    }
+    let working_dir = working_directory(profile, &action.working_dir);
     let values = Values {
         session_id: session_id.to_string(),
         agent: profile.id.clone(),
@@ -186,18 +194,28 @@ pub fn build_invocation(
         .map(|token| render(token, &values))
         .collect::<Result<Vec<_>, _>>()?;
     let mut cleanup = Vec::new();
+    let mut env = Vec::new();
     if let Some(endpoint) = mcp
         && let Some(directory) = mcp_config_directory
         && !profile.mcp_config_flag.is_empty()
     {
-        let path = write_mcp_config(directory, session_id, endpoint)?;
         tokens.push(profile.mcp_config_flag.clone());
-        tokens.push(mcp_config_argument(
-            &profile.mcp_config_flag,
-            &path,
-            &profile.environment,
-        ));
-        cleanup.push(path);
+        if profile.mcp_config_flag == "-c" {
+            // Codex has no --mcp-config. Replace the installed entry without hiding other servers.
+            let url = serde_json::to_string(&endpoint.url).expect("a string serializes");
+            tokens.push(format!(
+                "mcp_servers.teams={{url={url},bearer_token_env_var=\"RUSTY_TEAMS_MCP_TOKEN\"}}"
+            ));
+            env.push(("RUSTY_TEAMS_MCP_TOKEN".to_string(), endpoint.token.clone()));
+        } else {
+            let path = write_mcp_config(directory, session_id, endpoint)?;
+            tokens.push(mcp_config_argument(
+                &profile.mcp_config_flag,
+                &path,
+                &profile.environment,
+            ));
+            cleanup.push(path);
+        }
     }
     let stdin = (!uses_prompt_placeholder).then(|| prompt.to_string());
 
@@ -211,6 +229,7 @@ pub fn build_invocation(
                     args: tokens.collect(),
                     cwd: Some(PathBuf::from(working_dir)),
                     stdin,
+                    env,
                 },
                 stop: None,
                 cleanup,
@@ -225,12 +244,21 @@ pub fn build_invocation(
             );
             args.push(working_dir);
             args.extend(tokens);
+            if !env.is_empty() {
+                let mut wslenv = std::env::var("WSLENV").unwrap_or_default();
+                if !wslenv.is_empty() {
+                    wslenv.push(':');
+                }
+                wslenv.push_str("RUSTY_TEAMS_MCP_TOKEN/u");
+                env.push(("WSLENV".to_string(), wslenv));
+            }
             Ok(RunPlan {
                 run: Invocation {
                     program: WSL_PROGRAM.to_string(),
                     args,
                     cwd: None,
                     stdin,
+                    env,
                 },
                 stop: Some(app_stop_invocation(&profile.environment, session_id)),
                 cleanup,
@@ -247,6 +275,7 @@ fn app_stop_invocation(environment: &Environment, session_id: &str) -> Invocatio
         args,
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     }
 }
 
@@ -277,6 +306,7 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
                 .to_vec(),
             cwd: None,
             stdin: None,
+            env: Vec::new(),
         });
     }
     Some(Invocation {
@@ -292,6 +322,7 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
         .to_vec(),
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     })
 }
 
@@ -352,10 +383,15 @@ pub fn open_session_invocation(
     action: &AgentAction,
     session_id: &str,
 ) -> Result<Invocation, InvocationError> {
+    // Checked for every profile, because whether the id reaches a shell depends on the command:
+    // the WSL presets render it inside an `sh -lc` argument, the host ones pass it on its own.
+    if !is_plain_session_id(session_id) {
+        return Err(InvocationError::InvalidSessionId);
+    }
     let values = Values {
         session_id: session_id.to_string(),
         agent: profile.id.clone(),
-        cwd: working_directory(profile, action),
+        cwd: working_directory(profile, &action.working_dir),
         ..Values::default()
     };
     let mut tokens = split_command(&profile.open_session_command)
@@ -364,11 +400,13 @@ pub fn open_session_invocation(
         .collect::<Result<Vec<_>, _>>()?
         .into_iter();
     let program = tokens.next().ok_or(InvocationError::EmptyCommand)?;
+    let args: Vec<String> = tokens.collect();
     Ok(Invocation {
         program,
-        args: tokens.collect(),
+        args,
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     })
 }
 
@@ -383,6 +421,7 @@ pub fn version_check_invocation(profile: &AgentProfile) -> Invocation {
             args: vec!["--version".to_string()],
             cwd: None,
             stdin: None,
+            env: Vec::new(),
         },
         Environment::Wsl { .. } => {
             let mut args = wsl_prefix(&profile.environment);
@@ -398,6 +437,7 @@ pub fn version_check_invocation(profile: &AgentProfile) -> Invocation {
                 args,
                 cwd: None,
                 stdin: None,
+                env: Vec::new(),
             }
         }
     }
@@ -585,6 +625,87 @@ mod tests {
     }
 
     #[test]
+    fn codex_overrides_the_installed_server_url_and_credential_together() {
+        let directory = tempfile::tempdir().unwrap();
+        let endpoint = McpEndpoint {
+            url: "http://127.0.0.1:9/mcp?x=\"quoted\"".to_string(),
+            token: "tok\"\\\n".to_string(),
+        };
+        let plan = build_invocation(
+            &AgentProfile::codex_host(),
+            &AgentAction::default(),
+            "p",
+            "sid",
+            Some(&endpoint),
+            Some(directory.path()),
+        )
+        .unwrap();
+        let flag = plan.run.args.iter().position(|arg| arg == "-c").unwrap();
+        assert_eq!(
+            plan.run.args[flag + 1],
+            r#"mcp_servers.teams={url="http://127.0.0.1:9/mcp?x=\"quoted\"",bearer_token_env_var="RUSTY_TEAMS_MCP_TOKEN"}"#
+        );
+        assert!(
+            !plan
+                .run
+                .args
+                .iter()
+                .any(|arg| arg.contains(&endpoint.token))
+        );
+        assert_eq!(
+            plan.run.env,
+            vec![("RUSTY_TEAMS_MCP_TOKEN".to_string(), endpoint.token)]
+        );
+        assert!(plan.cleanup.is_empty());
+    }
+
+    #[test]
+    fn codex_credential_crosses_wsl_through_the_environment_not_the_command() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut profile = AgentProfile::codex_host();
+        profile.environment = Environment::Wsl { distro: None };
+        let endpoint = McpEndpoint {
+            token: "private-wsl-credential".into(),
+            ..endpoint()
+        };
+        let plan = build_invocation(
+            &profile,
+            &AgentAction::default(),
+            "p",
+            "sid",
+            Some(&endpoint),
+            Some(directory.path()),
+        )
+        .unwrap();
+        assert!(
+            !plan
+                .run
+                .args
+                .iter()
+                .any(|arg| arg.contains(&endpoint.token))
+        );
+        assert!(
+            plan.run
+                .env
+                .contains(&("RUSTY_TEAMS_MCP_TOKEN".into(), endpoint.token))
+        );
+        let (_, wslenv) = plan
+            .run
+            .env
+            .iter()
+            .find(|(key, _)| key == "WSLENV")
+            .unwrap();
+        assert!(
+            wslenv
+                .split(':')
+                .any(|entry| entry == "RUSTY_TEAMS_MCP_TOKEN/u")
+        );
+        if let Ok(inherited) = std::env::var("WSLENV") {
+            assert!(wslenv.starts_with(&inherited));
+        }
+    }
+
+    #[test]
     fn mcp_flag_is_omitted_without_endpoint_or_directory() {
         let directory = tempfile::tempdir().unwrap();
         let action = AgentAction::answer_this("claude");
@@ -675,7 +796,8 @@ mod tests {
 
     #[test]
     fn open_session_renders_cwd_and_session() {
-        let action = AgentAction::build_this("claude");
+        let mut action = AgentAction::build_this("claude");
+        action.working_dir = action.working_dir_for_session("sid-4");
         let invocation =
             open_session_invocation(&AgentProfile::claude_wsl(), &action, "sid-4").unwrap();
         assert_eq!(invocation.program, "wt.exe");
@@ -684,7 +806,7 @@ mod tests {
             [
                 "wsl.exe",
                 "--cd",
-                "~/.rusty-teams/build",
+                "~/.rusty-teams/build/sid-4",
                 "-e",
                 "sh",
                 "-lc",
@@ -694,6 +816,65 @@ mod tests {
         );
     }
 
+    #[test]
+    fn build_sessions_have_distinct_folders_and_resume_keeps_its_folder() {
+        let profile = AgentProfile::claude_host();
+        let action = AgentAction::build_this(&profile.id);
+        let mut action = action;
+        action.working_dir = action.working_dir_for_session("first");
+        let first = build_invocation(&profile, &action, "", "first", None, None).unwrap();
+        let second_action = AgentAction {
+            working_dir: AgentAction::build_this(&profile.id).working_dir_for_session("second"),
+            ..action.clone()
+        };
+        let second = build_invocation(&profile, &second_action, "", "second", None, None).unwrap();
+        let resumed = resume_invocation(&profile, &action, "", "first", None, None).unwrap();
+        assert_ne!(first.run.cwd, second.run.cwd);
+        assert_eq!(first.run.cwd, resumed.run.cwd);
+        assert!(first.run.cwd.unwrap().ends_with(".rusty-teams/build/first"));
+        let legacy = AgentAction::build_this(&profile.id);
+        let resumed = resume_invocation(&profile, &legacy, "", "old", None, None).unwrap();
+        assert!(resumed.run.cwd.unwrap().ends_with(".rusty-teams/build"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wsl_shell_expands_home_and_creates_the_session_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new("sh")
+            .env("HOME", home.path())
+            .args(["-c", WSL_SCRIPT, "sh", "~/.rusty-teams/build/sid-1", "pwd"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        let expected = home
+            .path()
+            .join(".rusty-teams/build/sid-1")
+            .canonicalize()
+            .unwrap();
+        assert_eq!(
+            PathBuf::from(String::from_utf8(result.stdout).unwrap().trim())
+                .canonicalize()
+                .unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn open_session_rejects_a_session_id_that_is_not_plain() {
+        let action = AgentAction::build_this("claude");
+        assert_eq!(
+            open_session_invocation(&AgentProfile::claude_wsl(), &action, "a b; rm"),
+            Err(InvocationError::InvalidSessionId)
+        );
+        // The host command reaches no shell, but wt.exe reads `;` as the next subcommand, so the
+        // check is applied there too. It runs before the empty-command check, so this holds on
+        // every platform even though the host command is empty off Windows.
+        assert_eq!(
+            open_session_invocation(&AgentProfile::claude_host(), &action, "x;calc"),
+            Err(InvocationError::InvalidSessionId)
+        );
+    }
     #[test]
     fn version_check_runs_the_first_token_in_the_same_environment() {
         let host = version_check_invocation(&AgentProfile::claude_host());
@@ -880,9 +1061,15 @@ mod tests {
     mod unix_kill {
         use super::super::*;
 
+        // `; true` keeps the shell alive. Bash, unlike dash, execs a lone simple command
+        // in place, so `/proc/<pid>/cmdline` would read `sleep 30` and lose the arguments
+        // the stop scripts match on. The `sleep` outlives a killed shell, so it must not
+        // hold the test's output open.
+        const SLEEPER: &str = "sleep 30 </dev/null >/dev/null 2>&1; true";
+
         fn spawn_agent_like(arguments: &[&str]) -> std::process::Child {
             std::process::Command::new("sh")
-                .args(["-c", "sleep 30", "claude"])
+                .args(["-c", SLEEPER, "claude"])
                 .args(arguments)
                 .spawn()
                 .unwrap()
@@ -940,7 +1127,9 @@ mod tests {
             let mut lookalike = std::process::Command::new("sh")
                 .args([
                     "-c",
-                    &format!("sleep 30 # {APP_STOP_SCRIPT}"),
+                    // Only the marker: the whole script also holds `--fork-session`,
+                    // which skips the kill on its own.
+                    &format!("{SLEEPER} # app-stop-marker"),
                     "sh",
                     "-p",
                     "--output-format",
@@ -958,7 +1147,7 @@ mod tests {
 
         fn spawn_sleeper(label: &str) -> std::process::Child {
             std::process::Command::new("sh")
-                .args(["-c", "sleep 30", label])
+                .args(["-c", SLEEPER, label])
                 .spawn()
                 .unwrap()
         }

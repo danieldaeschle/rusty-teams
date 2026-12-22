@@ -1,7 +1,9 @@
-// Personal Teams Free page-fetch on teams.live.com (ADR 0027).
+// Personal Teams Free page-fetch on teams.live.com (ADR 0031).
 // Acquires a SkypeToken via consumer authz inside the page (never returned to Rust),
 // then calls chatsvc/CSA with X-Skypetoken (or AMS with skype_token). Cookies alone are not enough.
 try {
+  // Both attempts share the download deadline. The authz request has its own timeout.
+  const signal = args.timeoutMs ? AbortSignal.timeout(args.timeoutMs) : undefined;
   const cache = (window.__rustyTeamsPersonalSkype = window.__rustyTeamsPersonalSkype || {});
   const findBearer = (pattern, now) => {
     let bearer = null;
@@ -36,11 +38,24 @@ try {
     return bearer;
   };
 
-  const acquireSkype = async (forceRefresh) => {
-    const now = Date.now();
-    if (!forceRefresh && cache.token && cache.expires && cache.expires > now + 60000) {
+  // Requests run side by side; those without a token wait for the one that is fetching it.
+  const acquireSkype = (forceRefresh) => {
+    if (!forceRefresh && cache.token && cache.expires && cache.expires > Date.now() + 60000) {
       return { token: cache.token, fresh: false };
     }
+    if (!cache.acquiring) {
+      const acquiring = fetchSkype();
+      cache.acquiring = acquiring;
+      const done = () => {
+        if (cache.acquiring === acquiring) cache.acquiring = null;
+      };
+      acquiring.then(done, done);
+    }
+    return cache.acquiring;
+  };
+
+  const fetchSkype = async () => {
+    const now = Date.now();
     const bearer = findBearer(/auth\.fl\.teams\.microsoft\.com/i, now);
     if (!bearer) {
       return { error: { status: 0, body: "no auth.fl.teams access token on the personal page" } };
@@ -57,6 +72,7 @@ try {
           "x-ms-client-version": "27/24010100000",
         },
         body: "{}",
+        signal: AbortSignal.timeout(20000),
       });
     } catch (error) {
       return { error: { status: 0, body: "authz_unreachable: " + String(error) } };
@@ -75,6 +91,7 @@ try {
       return { error: { status: 0, body: "authz_no_skypetoken" } };
     }
     cache.token = skype;
+    cache.ams = answer.regionGtms && answer.regionGtms.ams;
     cache.expires = now + Number((answer.skypeToken && answer.skypeToken.expiresIn) || 3600) * 1000;
     return { token: skype, fresh: true };
   };
@@ -167,20 +184,82 @@ try {
     return { init };
   };
 
-  let acquired = await acquireSkype(false);
+  // Creates an AMS image readable by the conversation's members, then stores its bytes, as Teams
+  // web does. The host comes from the account's own authz answer (regionGtms.ams).
+  const uploadImage = async (skypeToken) => {
+    let ams;
+    try {
+      ams = new URL(cache.ams);
+    } catch (error) {
+      return { status: 0, body: "authz_no_ams_host" };
+    }
+    if (ams.protocol !== "https:" || ams.port || !ams.hostname.endsWith(".asm.skype.com")) {
+      return { status: 0, body: "authz_untrusted_ams_host" };
+    }
+    const objects = ams.origin + "/v1/objects/";
+    const auth = {
+      Authorization: "skype_token " + skypeToken,
+      "x-ms-client-version": "1415/1.0.0.2018090100",
+    };
+    const refused = async (step, response) => ({
+      status: response.status,
+      retryAfter: response.headers.get("Retry-After"),
+      body: step + "_" + (await response.text()).slice(0, 300),
+    });
+    const created = await fetch(objects, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        type: "pish/image",
+        permissions: { [args.upload.conversationId]: ["read"] },
+        sharingMode: "Inline",
+        filename: args.upload.filename,
+      }),
+    });
+    if (!created.ok) return refused("create", created);
+    const id = (await created.json()).id;
+    const bytes = Uint8Array.from(atob(args.upload.base64), (character) => character.charCodeAt(0));
+    const stored = await fetch(objects + encodeURIComponent(id) + "/content/imgpsh", {
+      method: "PUT",
+      headers: {
+        ...auth,
+        "Content-Type": "application/octet-stream",
+        "Content-Range": `bytes 0-${bytes.length - 1}/${bytes.length}`,
+      },
+      body: bytes,
+    });
+    if (!stored.ok) return refused("put", stored);
+    return { status: stored.status, body: { id, base: ams.origin } };
+  };
+
+  // A token cached by an older script has no AMS host next to it.
+  let acquired = await acquireSkype(Boolean(args.upload) && !cache.ams);
   if (acquired.error) return acquired.error;
+  if (args.upload) {
+    const uploaded = await uploadImage(acquired.token);
+    if (uploaded.status !== 401 || acquired.fresh) return uploaded;
+    acquired = await acquireSkype(true);
+    if (acquired.error) return acquired.error;
+    return await uploadImage(acquired.token);
+  }
   if (args.authMode === "cookie") {
     const primed = await ensureImageAuthCookie(acquired.token, false);
     if (primed.error) return primed.error;
   }
+  const fetchInit = (init) => (signal ? { ...init, signal } : init);
   let built = buildInit(acquired.token);
   if (built.error) return built.error;
-  let response = await fetch(args.url, built.init);
+  let response = await fetch(args.url, fetchInit(built.init));
   if (response.status === 401 && (!acquired.fresh || args.authMode === "cookie")) {
-    cache.token = null;
-    cache.expires = 0;
+    signal?.throwIfAborted();
+    // Another request may have renewed it already.
+    const renewed = cache.token && cache.token !== acquired.token;
+    if (!renewed) {
+      cache.token = null;
+      cache.expires = 0;
+    }
     cache.imageAuthExpires = 0;
-    acquired = await acquireSkype(true);
+    acquired = await acquireSkype(!renewed);
     if (acquired.error) return acquired.error;
     if (args.authMode === "cookie") {
       const primed = await ensureImageAuthCookie(acquired.token, true);
@@ -188,10 +267,40 @@ try {
     }
     built = buildInit(acquired.token);
     if (built.error) return built.error;
-    response = await fetch(args.url, built.init);
+    response = await fetch(args.url, fetchInit(built.init));
   }
   if (args.binary && response.ok) {
-    const blob = await response.blob();
+    let blob;
+    if (args.maxBytes) {
+      const length = Number(response.headers.get("Content-Length"));
+      if (Number.isFinite(length) && length > args.maxBytes) {
+        if (response.body) await response.body.cancel();
+        return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+      }
+      if (response.body && typeof response.body.getReader === "function") {
+        const reader = response.body.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > args.maxBytes) {
+            await reader.cancel();
+            return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+          }
+          chunks.push(value);
+        }
+        blob = new Blob(chunks, { type: response.headers.get("Content-Type") || "" });
+      } else {
+        blob = await response.blob();
+        if (blob.size > args.maxBytes) {
+          return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+        }
+      }
+    } else {
+      blob = await response.blob();
+    }
     const base64 = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result).split(",")[1] || "");

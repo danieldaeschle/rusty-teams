@@ -1,10 +1,12 @@
 pub mod account;
 mod activity;
+mod app_settings;
 mod attachment_images;
 mod avatars;
 mod calendar_accounts;
 mod calendar_cache;
 mod chats;
+mod discarded_uploads;
 mod drafts;
 mod error;
 mod external_people;
@@ -32,13 +34,16 @@ mod time;
 pub use calendar_accounts::{
     CALENDAR_ACCOUNTS_KEY, CalDavAccount, CalDavCalendarInfo, CalendarAccounts, CalendarProvider,
     CalendarRef, GoogleAccount, GoogleCalendarInfo, GoogleTokenSet, IcsSubscription,
-    delete_google_refresh_token, finish_google_token_cleanup, load_calendar_accounts,
-    merge_caldav_metadata, merge_google_tokens, save_calendar_accounts,
+    OutlookCalendarInfo, delete_google_refresh_token, finish_google_token_cleanup,
+    load_calendar_accounts, merge_caldav_metadata, merge_google_tokens, merge_outlook_calendars,
+    save_calendar_accounts, set_outlook_calendar_access,
 };
 pub use calendar_cache::CachedCalendarEvent;
+pub use discarded_uploads::DiscardedUpload;
 pub use error::{Error, Result};
 pub use image_files::ImageFileCache;
 pub use keyring_lock::{keyring_lock, try_keyring_lock};
+pub use messages::MessageChanges;
 pub use migrations::latest_version;
 pub use models::{
     ActivityRecord, AgentMeetingRecord, AgentProposalMention, AgentProposalRecord,
@@ -50,5 +55,6 @@ pub use models::{
     SyncState, TeamLayoutRecord, TeamRecord, TeamRights, UNKNOWN_USER_NAME, is_bot_id,
 };
 pub use search::{HIGHLIGHT_END, HIGHLIGHT_START};
+pub use sidebar::{NameSortKey, name_sort_key};
 pub use store::{DATA_DIR_NAME, Store, default_database_path, report_slow_locks_to};
 pub use text::plain_text;

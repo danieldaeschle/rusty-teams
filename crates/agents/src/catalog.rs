@@ -51,9 +51,6 @@ pub fn scan_clis() -> Vec<CliHit> {
                 .and_then(|name| name.to_str())
                 .unwrap_or(template.names[0]);
             let mut profile = with_program((template.build)(), program);
-            if !cfg!(windows) {
-                profile.open_session_command.clear();
-            }
             profile.environment = Environment::Host;
             Some(CliHit { profile, binary })
         })

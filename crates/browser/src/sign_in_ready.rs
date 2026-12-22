@@ -13,15 +13,29 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-/// Page script. Returns `{opened, freshResources}`. `opened` counts sealed entries decrypted with
-/// the `msal.cache.encryption` cookie. `freshResources` lists the origins (never the tokens) of
-/// bearer access tokens whose `expiresOn` is still in the future, in the clear or opened.
-pub(crate) static PAGE_EXPRESSION: LazyLock<String> =
-    LazyLock::new(|| PAGE_TEMPLATE.replace("__UNSEAL__", session::UNSEAL_SCRIPT));
+/// Page script. Returns `{opened, freshResources, asksForSignIn, hasOlder}`. `opened` counts sealed
+/// entries decrypted with the `msal.cache.encryption` cookie. `freshResources` lists the origins (never the
+/// tokens) of bearer access tokens whose `expiresOn` is still in the future, in the clear or opened.
+/// `asksForSignIn` is Teams web's own state after a failed renewal of the active account: an access
+/// token issued before it can still be valid for hours while the page already shows "We need you to
+/// sign in again". The record of an org whose tenant login fails (a guest org that asks for MFA)
+/// does not count, else the sign-in window never closes for a user with such an org.
+/// `hasOlder` says there are valid ones from before `since_ms`, the moment the sign-in window
+/// opened (0 when it did not). Those are no proof of the new sign-in: an hour old IC3 token hid
+/// the window before Teams had stored the new login.
+pub(crate) fn page_expression(since_ms: u64) -> String {
+    static EXPRESSION: LazyLock<String> = LazyLock::new(|| {
+        PAGE_TEMPLATE
+            .replace("__UNSEAL__", session::UNSEAL_SCRIPT)
+            .replace("__ASKS_FOR_SIGN_IN__", session::ASKS_FOR_SIGN_IN_SCRIPT)
+    });
+    EXPRESSION.replace("__SINCE__", &since_ms.to_string())
+}
 
 const PAGE_TEMPLATE: &str = r#"(async () => {
   const sealed = [];
   const plain = [];
+  const asksForSignIn = (__ASKS_FOR_SIGN_IN__)();
   for (let index = 0; index < localStorage.length; index++) {
     const key = localStorage.key(index);
     let entry;
@@ -35,9 +49,12 @@ const PAGE_TEMPLATE: &str = r#"(async () => {
   const now = Date.now();
   const fresh = (entry) => entry && entry.credentialType === 'AccessToken' && (!entry.tokenType || entry.tokenType === 'Bearer') && Number(entry.expiresOn) * 1000 > now && typeof entry.secret === 'string' && entry.secret.length > 0;
   const origin = (scope) => { try { return new URL(scope).origin; } catch (error) { return null; } };
-  const freshResources = [...new Set(plain.concat(openedEntries).filter(fresh)
+  const since = __SINCE__;
+  const valid = plain.concat(openedEntries).filter(fresh);
+  const recent = valid.filter((entry) => since === 0 || Number(entry.cachedAt) * 1000 >= since);
+  const freshResources = [...new Set(recent
     .flatMap((entry) => String(entry.target || '').split(' ').map(origin).filter(Boolean)))];
-  return {opened: openedEntries.length, freshResources};
+  return {opened: openedEntries.length, freshResources, asksForSignIn, hasOlder: recent.length < valid.length};
 })()"#;
 
 /// Without an IC3 token after this long, other fresh tokens are enough. Normaly Teams has it
@@ -48,13 +65,17 @@ pub(crate) const IC3_GRACE: Duration = Duration::from_secs(180);
 pub(crate) enum PageTokens {
     /// A fresh IC3 token: Teams is signed in.
     Ic3,
-    /// Fresh tokens, but none for IC3 (yet).
+    /// Fresh tokens, but none for IC3 (yet), or only ones from before the sign-in window.
     OnlyOther,
     None,
 }
 
-/// What the page report holds. Key names, expired entries and a malformed report count as none.
+/// What the page report holds. Key names, expired entries and a malformed report count as none,
+/// and so does every token while Teams web itself asks to sign in again.
 pub(crate) fn page_tokens(value: &Value) -> PageTokens {
+    if value.get("asksForSignIn").and_then(Value::as_bool) == Some(true) {
+        return PageTokens::None;
+    }
     let resources = value
         .get("freshResources")
         .and_then(Value::as_array)
@@ -65,9 +86,10 @@ pub(crate) fn page_tokens(value: &Value) -> PageTokens {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let has_older = value.get("hasOlder").and_then(Value::as_bool) == Some(true);
     if resources.contains(&session::IC3) {
         PageTokens::Ic3
-    } else if resources.is_empty() {
+    } else if resources.is_empty() && !has_older {
         PageTokens::None
     } else {
         PageTokens::OnlyOther
@@ -113,6 +135,44 @@ pub(crate) fn sign_in_ready(
         }
     }
 }
+
+/// Removes stale MSAL cache entries and Teams auth-error records from `localStorage` on
+/// `teams.cloud.microsoft` without touching Microsoft's sign-in cookies (`ESTSAUTHPERSISTENT`).
+///
+/// When every 24-hour refresh token has expired, Teams keeps rendering cached chats with an
+/// auth-error flag (`tmp.auth.v1.*.UserAuthState`) instead of redirecting to
+/// `login.microsoftonline.com`. Clearing those stale entries forces a top-level OAuth authorize
+/// on the next load, which renews silently when the sign-in cookie is still valid or shows the
+/// real Microsoft sign-in prompt when interaction (e.g. MFA) is required.
+pub(crate) const CLEAR_STALE_AUTH_EXPRESSION: &str = r#"(() => {
+  let removed = 0;
+  const keys = [];
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index);
+    if (key) keys.push(key);
+  }
+  for (const key of keys) {
+    if (key.startsWith('tmp.auth.v1.') || key.startsWith('msal.') || key.endsWith('active-account-filters')) {
+      localStorage.removeItem(key);
+      removed++;
+      continue;
+    }
+    let entry;
+    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
+    if (!entry || typeof entry !== 'object') continue;
+    const isMsal = entry.credentialType === 'AccessToken'
+      || entry.credentialType === 'RefreshToken'
+      || entry.credentialType === 'IdToken'
+      || entry.credentialType === 'Account'
+      || typeof entry.homeAccountId === 'string'
+      || (entry.id && entry.nonce && entry.data);
+    if (isMsal) {
+      localStorage.removeItem(key);
+      removed++;
+    }
+  }
+  return removed;
+})()"#;
 
 /// Scope the guest-org probe asks Graph for. A leftover token for another resource does not
 /// satisfy that call, which is why a guest sign-in must not treat every fresh realm token as done.
@@ -209,6 +269,39 @@ mod tests {
             page_tokens(&json!({"opened": 3, "freshResources": []})),
             PageTokens::None
         );
+    }
+
+    #[test]
+    fn the_page_script_uses_the_shared_sign_in_check() {
+        let expression = page_expression(0);
+        assert!(expression.contains(session::ASKS_FOR_SIGN_IN_SCRIPT));
+        assert!(!expression.contains("__ASKS_FOR_SIGN_IN__"));
+        assert!(!expression.contains("__UNSEAL__"));
+    }
+
+    #[test]
+    fn a_fresh_ic3_token_does_not_count_while_teams_asks_to_sign_in_again() {
+        let report = json!({"opened": 20, "freshResources": [IC3], "asksForSignIn": true});
+        assert_eq!(page_tokens(&report), PageTokens::None);
+        let report = json!({"opened": 20, "freshResources": [IC3], "asksForSignIn": false});
+        assert_eq!(page_tokens(&report), PageTokens::Ic3);
+    }
+
+    #[test]
+    fn a_token_from_before_the_window_waits_like_other_tokens() {
+        assert_eq!(
+            page_tokens(&json!({"opened": 3, "freshResources": [], "hasOlder": true})),
+            PageTokens::OnlyOther
+        );
+        assert_eq!(
+            page_tokens(&json!({"opened": 3, "freshResources": [IC3], "hasOlder": true})),
+            PageTokens::Ic3
+        );
+        assert_eq!(
+            page_tokens(&json!({"opened": 0, "freshResources": [], "hasOlder": false})),
+            PageTokens::None
+        );
+        assert!(page_expression(1234).contains("const since = 1234;"));
     }
 
     #[test]
