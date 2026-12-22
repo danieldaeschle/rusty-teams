@@ -6,7 +6,6 @@ try {
   const signal = args.timeoutMs ? AbortSignal.timeout(args.timeoutMs) : undefined;
   const cache = (window.__rustyTeamsPersonalSkype = window.__rustyTeamsPersonalSkype || {});
   const activeHomeAccountId = () => {
-    const now = Date.now();
     let activeHome = null;
     const homes = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -21,15 +20,8 @@ try {
       if (key.endsWith("active-account-filters") && entry.homeAccountId) {
         activeHome = entry.homeAccountId;
       }
-      const expires = Number(entry.expiresOn) * 1000;
       if (
         entry.credentialType === "AccessToken" &&
-        (!entry.tokenType || entry.tokenType === "Bearer") &&
-        typeof entry.secret === "string" &&
-        entry.secret &&
-        Number.isFinite(expires) &&
-        expires > now &&
-        /auth\.fl\.teams\.microsoft\.com/i.test(entry.target || "") &&
         entry.homeAccountId &&
         !homes.includes(entry.homeAccountId)
       ) {
@@ -94,7 +86,7 @@ try {
       cache.expires &&
       cache.expires > Date.now() + 60000
     ) {
-      return { token: cache.token, fresh: false };
+      return { token: cache.token, ams: cache.ams, fresh: false };
     }
     if (cache.homeAccountId !== currentIdentity.home) {
       cache.imageAuthExpires = 0;
@@ -151,16 +143,17 @@ try {
     if (typeof skype !== "string" || !skype) {
       return { error: { status: 0, body: "authz_no_skypetoken" } };
     }
+    const amsUrl = answer.regionGtms && answer.regionGtms.ams;
     // Only publish into the shared cache if this identity is still active, so a late
     // overlapping acquisition from a previous account cannot clobber the active token.
     const latest = activeHomeAccountId();
     if (!latest.ambiguous && latest.home === identity.home) {
       cache.token = skype;
       cache.homeAccountId = identity.home;
-      cache.ams = answer.regionGtms && answer.regionGtms.ams;
+      cache.ams = amsUrl;
       cache.expires = now + Number((answer.skypeToken && answer.skypeToken.expiresIn) || 3600) * 1000;
     }
-    return { token: skype, fresh: true };
+    return { token: skype, ams: amsUrl, fresh: true };
   };
 
   const ensureImageAuthCookie = async (skypeToken, forceRefresh) => {
@@ -253,10 +246,10 @@ try {
 
   // Creates an AMS image readable by the conversation's members, then stores its bytes, as Teams
   // web does. The host comes from the account's own authz answer (regionGtms.ams).
-  const uploadImage = async (skypeToken) => {
+  const uploadImage = async (skypeToken, amsHost) => {
     let ams;
     try {
-      ams = new URL(cache.ams);
+      ams = new URL(amsHost);
     } catch (error) {
       return { status: 0, body: "authz_no_ams_host" };
     }
@@ -303,11 +296,11 @@ try {
   let acquired = await acquireSkype(Boolean(args.upload) && !cache.ams);
   if (acquired.error) return acquired.error;
   if (args.upload) {
-    const uploaded = await uploadImage(acquired.token);
+    const uploaded = await uploadImage(acquired.token, acquired.ams);
     if (uploaded.status !== 401 || acquired.fresh) return uploaded;
     acquired = await acquireSkype(true);
     if (acquired.error) return acquired.error;
-    return await uploadImage(acquired.token);
+    return await uploadImage(acquired.token, acquired.ams);
   }
   if (args.authMode === "cookie") {
     const primed = await ensureImageAuthCookie(acquired.token, false);

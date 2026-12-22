@@ -294,8 +294,8 @@ pub async fn supervise_personal(
                                 // Resume queued sends and receipts only when the discovered user
                                 // owns this cache.
                                 let _ = events.send(BackendEvent::PersonalSession(session.clone()));
+                                live_user_notified = true;
                             }
-                            live_user_notified = true;
                         }
                     }
                 }
@@ -1432,7 +1432,7 @@ pub async fn load_older_personal(
     if !verify_older_history_owner(&store, &session).await? {
         return Ok(Vec::new());
     }
-    let existing_state = store.sync_state(&conversation_id).ok().flatten();
+    let existing_state = store.sync_state(&conversation_id)?;
     if let Some(state) = &existing_state
         && !state.has_more
         && state.older_cursor.is_none()
