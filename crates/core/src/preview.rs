@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use chatsvc::substrate_search::{HighlightedText, split_highlights};
 use graph::Message;
 use serde_json::Value;
 use store::{ChatPreview, MessageRecord};
@@ -12,6 +13,9 @@ use crate::spans::{Span, html_to_spans};
 use crate::stored::{AttachmentInfo, LOOP_CARD_TYPE, attachments};
 
 const MAX_PREVIEW_CHARS: usize = 200;
+const HIT_START: char = '\u{E000}';
+const HIT_END: char = '\u{E001}';
+const OTHER_TAGS: &str = "b strong i em s strike del sup sub u ins span font mark code a at br li emoji customemoji img input video thead tbody td th systemeventmessage";
 
 pub const IMAGE_PREVIEW: &str = "Sent an image";
 pub const GIF_PREVIEW: &str = "\u{1F4F7} GIF";
@@ -66,6 +70,71 @@ pub struct PreviewEmoji {
 pub struct TextPreview {
     pub text: String,
     pub emoji: Vec<PreviewEmoji>,
+}
+
+/// HTML-to-text for a Substrate summary, keeping `<c0>` highlights and `<ddd/>` gaps.
+pub fn search_summary(summary: &str) -> HighlightedText {
+    let mut result = HighlightedText::default();
+    for (index, mut segment) in summary.split("<ddd/>").enumerate() {
+        if index > 0 {
+            result.text.push_str("...");
+            if let Some(end) = segment.find('>')
+                && !segment[..end].contains('<')
+                && end > 0
+                && matches!(segment.as_bytes()[end - 1], b'"' | b'\'')
+            {
+                segment = &segment[end + 1..];
+            }
+        }
+        let marked = segment.replace(HIT_START, "").replace(HIT_END, "");
+        let marked = marked
+            .replace("<c0>", "\u{E000}")
+            .replace("</c0>", "\u{E001}");
+        let mut parts = BodyParts::default();
+        collect(&html_to_spans(&escape_unknown_tags(&marked)), &mut parts);
+        let (text, _) = collapse_at_with_limit(&parts.text, &[], usize::MAX);
+        let marked = text.replace(HIT_START, "<c0>").replace(HIT_END, "</c0>");
+        let highlighted = split_highlights(&marked);
+        let offset = result.text.len();
+        result.text.push_str(&highlighted.text);
+        for range in highlighted.hits {
+            result.hits.push(range.start + offset..range.end + offset);
+        }
+    }
+    result
+}
+
+fn escape_unknown_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut start = 0;
+    for (index, _) in input.match_indices('<') {
+        out.push_str(&input[start..index]);
+        let after = &input[index + 1..];
+        let after = after.strip_prefix('/').unwrap_or(after);
+        let len = after
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+            .count();
+        let name = &after[..len];
+        let known = name.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+            && (name.eq_ignore_ascii_case("c0")
+                || name.eq_ignore_ascii_case("ddd")
+                || crate::spans::BLOCK_ELEMENTS
+                    .iter()
+                    .chain(crate::spans::SKIPPED_ELEMENTS.iter())
+                    .any(|tag| tag.eq_ignore_ascii_case(name))
+                || OTHER_TAGS
+                    .split_ascii_whitespace()
+                    .any(|tag| tag.eq_ignore_ascii_case(name)));
+        if known {
+            out.push('<');
+        } else {
+            out.push_str("&lt;");
+        }
+        start = index + 1;
+    }
+    out.push_str(&input[start..]);
+    out
 }
 
 /// Plain text of a message body as the chat list shows it: emoji as glyphs, mentions by name, reply quotes and images dropped.
@@ -246,6 +315,10 @@ fn collapse(text: &str) -> Option<String> {
 /// `text` with each run of white space as one space, cut at the preview length, and where each of
 /// `edges` (ascending, at character edges) lands in it. Edges past the cut are left out.
 fn collapse_at(text: &str, edges: &[usize]) -> (String, Vec<usize>) {
+    collapse_at_with_limit(text, edges, MAX_PREVIEW_CHARS)
+}
+
+fn collapse_at_with_limit(text: &str, edges: &[usize], max_chars: usize) -> (String, Vec<usize>) {
     let mut collapsed = String::new();
     let mut characters = 0;
     let mut after_space = false;
@@ -262,8 +335,8 @@ fn collapse_at(text: &str, edges: &[usize]) -> (String, Vec<usize>) {
             continue;
         }
         let needed = 1 + space_before(&collapsed, after_space);
-        if characters + needed > MAX_PREVIEW_CHARS {
-            if characters < MAX_PREVIEW_CHARS {
+        if characters + needed > max_chars {
+            if characters < max_chars {
                 collapsed.push(' ');
             }
             return (collapsed, moved);
@@ -459,6 +532,19 @@ mod tests {
             preview_text("<p>Hello <b>big</b>\n  world</p><p>second</p>").as_deref(),
             Some("Hello big world second")
         );
+    }
+
+    #[test]
+    fn search_summary_does_not_guess_a_leading_fragment_without_ddd() {
+        let summary = r#"href="https://example.test/x">See docs"#;
+        assert_eq!(search_summary(summary).text, summary);
+    }
+
+    #[test]
+    fn search_summary_keeps_less_than_and_generic_text() {
+        let highlighted = search_summary("a < b, <3, Vec<String>");
+        assert_eq!(highlighted.text, "a < b, <3, Vec<String>");
+        assert!(highlighted.hits.is_empty());
     }
 
     #[test]

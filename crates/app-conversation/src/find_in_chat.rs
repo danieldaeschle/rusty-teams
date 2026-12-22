@@ -2,9 +2,10 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use app_base::format::Zone;
-use chatsvc::substrate_search::{MessageFilter, SearchMessage, split_highlights};
+use chatsvc::substrate_search::{MessageFilter, SearchMessage};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, SearchHit};
+use teams_core::search_summary;
 
 use crate::app_state::Selection;
 
@@ -231,7 +232,7 @@ pub fn from_record(record: &MessageRecord, my_id: Option<&str>) -> FindHit {
 
 pub fn from_server(message: &SearchMessage) -> Option<FindHit> {
     let sent_at = message.sent_at?;
-    let highlighted = split_highlights(
+    let highlighted = search_summary(
         message
             .highlighted_summary
             .as_deref()
@@ -496,6 +497,42 @@ mod tests {
         let found = from_local(&search_hit, None, None);
         assert_eq!(found.text, "access is ready now");
         assert_eq!(&found.text[found.highlights[0].clone()], "ready");
+    }
+
+    fn server_hit(highlighted_summary: Option<&str>, preview: &str) -> FindHit {
+        let message = SearchMessage {
+            message_id: "m".into(),
+            highlighted_summary: highlighted_summary.map(str::to_owned),
+            preview: preview.to_owned(),
+            sent_at: Some(Utc.with_ymd_and_hms(2026, 10, 17, 9, 0, 0).unwrap()),
+            ..SearchMessage::default()
+        };
+        from_server(&message).unwrap()
+    }
+
+    #[test]
+    fn server_hits_render_link_markup_as_text_and_keep_byte_ranges() {
+        let linked = server_hit(
+            Some(r#"<c0>See <a href="https://example.test/">docs</a></c0>"#),
+            "",
+        );
+        assert_eq!(linked.text, "See docs");
+        assert_eq!(linked.highlights, [0..8]);
+        let fallback = server_hit(None, r#"<a href="https://example.test/">Open</a> docs"#);
+        assert_eq!(fallback.text, "Open docs");
+        assert!(fallback.highlights.is_empty());
+    }
+
+    #[test]
+    fn server_hits_with_only_dropped_markup_are_empty() {
+        let quoted = server_hit(
+            Some(
+                r#"<blockquote itemtype="http://schema.skype.com/Reply"><p><c0>hit</c0></p></blockquote>"#,
+            ),
+            "",
+        );
+        assert_eq!(quoted.text, "");
+        assert!(quoted.highlights.is_empty());
     }
 
     #[test]

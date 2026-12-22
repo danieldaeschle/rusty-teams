@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::i18n::tr;
 use chrono::NaiveDate;
-use teams_core::substrate_search::{SearchMessage, SearchPerson, split_highlights};
+use teams_core::search_summary;
+use teams_core::substrate_search::{SearchMessage, SearchPerson};
 
 use super::switcher::MessageResult;
 use crate::app_state::{MessageJump, Selection};
@@ -77,7 +78,7 @@ pub fn server_message_results(
         .iter()
         .filter_map(|message| {
             let (conversation, selection) = conversations.get(&message.conversation_id)?.clone();
-            let highlighted = split_highlights(
+            let highlighted = search_summary(
                 message
                     .highlighted_summary
                     .as_deref()
@@ -160,6 +161,27 @@ mod tests {
         }
     }
 
+    fn server_result(highlighted_summary: Option<&str>, preview: &str) -> MessageResult {
+        let conversations = HashMap::from([(
+            "19:a".to_owned(),
+            ("Ada".to_owned(), Selection::Chat("19:a".to_owned())),
+        )]);
+        let message = SearchMessage {
+            conversation_id: "19:a".to_owned(),
+            message_id: "1".to_owned(),
+            highlighted_summary: highlighted_summary.map(str::to_owned),
+            preview: preview.to_owned(),
+            ..SearchMessage::default()
+        };
+        server_message_results(
+            &[message],
+            &conversations,
+            NaiveDate::from_ymd_opt(2026, 11, 8).unwrap(),
+            chrono::FixedOffset::east_opt(0).unwrap().into(),
+        )
+        .remove(0)
+    }
+
     #[test]
     fn people_skip_me_shown_chats_and_entries_without_an_id() {
         let mut nameless = person("x", "No Id");
@@ -216,6 +238,88 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].snippet, "the build is green");
         assert_eq!(results[0].matches, [4..9]);
+    }
+
+    #[test]
+    fn server_summaries_render_links_and_entities_as_text_with_ranges() {
+        let with_summary = server_result(
+            Some(
+                r#"See <a href="https://example.test/x?a=1&amp;b=2"><c0>docs</c0></a> &amp; <c0>notes</c0>"#,
+            ),
+            "",
+        );
+        assert_eq!(with_summary.snippet, "See docs & notes");
+        assert_eq!(with_summary.matches, [4..8, 11..16]);
+        let fallback = server_result(None, r#"<a href="https://example.test/">link</a> open"#);
+        assert_eq!(fallback.snippet, "link open");
+        assert!(fallback.matches.is_empty());
+    }
+
+    #[test]
+    fn server_summaries_keep_highlight_ranges_across_links_and_entities() {
+        let around_link = server_result(
+            Some(r#"<c0>See <a href="https://example.test/">docs</a></c0>"#),
+            "",
+        );
+        assert_eq!(around_link.snippet, "See docs");
+        assert_eq!(around_link.matches, [0..8]);
+        let inside_link = server_result(
+            Some(r#"<a href="https://example.test/"><c0>Tom &amp; Jerry</c0></a>"#),
+            "",
+        );
+        assert_eq!(inside_link.snippet, "Tom & Jerry");
+        assert_eq!(inside_link.matches, [0..11]);
+        let only_in_href = server_result(
+            Some(r#"<a href="https://example.test/<c0>docs</c0>">label</a>"#),
+            "",
+        );
+        assert_eq!(only_in_href.snippet, "label");
+        assert!(only_in_href.matches.is_empty());
+    }
+
+    #[test]
+    fn server_summaries_split_truncated_quotes_at_ddd() {
+        let result = server_result(
+            Some(r#"See <a href="https://x <ddd/> later <c0>hit</c0>"#),
+            "",
+        );
+        assert_eq!(result.snippet, "See...later hit");
+        assert_eq!(result.matches, [12..15]);
+    }
+
+    #[test]
+    fn server_summaries_drop_trailing_half_tags_and_leading_fragments_after_ddd() {
+        let trailing = server_result(Some("See <a href=\"https://example.test/x"), "");
+        assert_eq!(trailing.snippet, "See");
+        assert!(trailing.matches.is_empty());
+        let leading = server_result(Some(r#"<ddd/>href="https://example.test/x">See docs"#), "");
+        assert_eq!(leading.snippet, "...See docs");
+        assert!(leading.matches.is_empty());
+        let unclosed_marker = server_result(Some("See <c0>docs"), "");
+        assert_eq!(unclosed_marker.snippet, "See docs");
+        assert!(unclosed_marker.matches.is_empty());
+    }
+
+    #[test]
+    fn server_summaries_keep_plain_text_less_than_and_entities() {
+        let result = server_result(
+            Some(
+                "a < b, <3, Vec<String>, Tom &amp; Jerry, &lt;a href=&quot;x&quot;&gt;docs&lt;/a&gt;",
+            ),
+            "",
+        );
+        assert_eq!(
+            result.snippet,
+            "a < b, <3, Vec<String>, Tom & Jerry, <a href=\"x\">docs</a>"
+        );
+        assert!(result.matches.is_empty());
+    }
+
+    #[test]
+    fn server_summaries_with_only_dropped_markup_are_empty() {
+        let image_only = server_result(Some("<p><img src=\"https://example.test/x.png\"></p>"), "");
+        assert_eq!(image_only.snippet, "");
+        assert!(image_only.matches.is_empty());
     }
 
     #[test]
