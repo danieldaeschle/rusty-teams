@@ -2488,6 +2488,7 @@ mod tests {
                     kind: FolderKind::Favorites,
                     expanded: true,
                     conversation_ids: vec!["19:fav-a@thread.v2".into(), "48:notes".into()],
+                    sort_type: None,
                 },
                 Folder {
                     id: "custom".into(),
@@ -2495,6 +2496,7 @@ mod tests {
                     kind: FolderKind::UserCreated,
                     expanded: false,
                     conversation_ids: vec!["19:proj-a@thread.v2".into()],
+                    sort_type: None,
                 },
                 Folder {
                     id: "recent".into(),
@@ -2502,6 +2504,7 @@ mod tests {
                     kind: FolderKind::Recent,
                     expanded: true,
                     conversation_ids: Vec::new(),
+                    sort_type: None,
                 },
             ],
         };
