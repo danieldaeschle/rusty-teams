@@ -1493,9 +1493,9 @@ impl Composer {
     }
 
     pub fn restore(&mut self, outgoing: &Outgoing, window: &mut Window, cx: &mut Context<Self>) {
+        self.voice_recording = None;
         let image_ids = if outgoing.edit.is_none() {
             self.cancel_uploads();
-            self.voice_recording = None;
             self.tray.restore(&outgoing.images, &outgoing.files)
         } else {
             Vec::new()

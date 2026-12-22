@@ -27,24 +27,23 @@ impl Drop for VoiceRecording {
             let _ = child.wait();
         }
         let _ = std::fs::remove_file(&self.path);
+        if let Some(parent) = self.path.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
     }
 }
 
 fn temp_voice_path() -> std::io::Result<PathBuf> {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("rusty-voice-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("rusty-voice-{}", uuid::Uuid::new_v4()));
     let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
+    builder.recursive(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt as _;
         builder.mode(0o700);
     }
     builder.create(&dir)?;
-    Ok(dir.join(format!("note-{stamp}.m4a")))
+    Ok(dir.join(VOICE_FILENAME))
 }
 
 fn format_elapsed(elapsed: Duration) -> String {
@@ -97,6 +96,7 @@ impl Composer {
     pub(super) fn render_voice_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let state = self.app.read(cx);
         let can_record = self.editing.is_none()
+            && self.reply.is_none()
             && self.conversation_id.is_some()
             && !state.mode.read_only
             && state.personal_session.is_some();
@@ -110,14 +110,14 @@ impl Composer {
             .map(|r| r.started_at.elapsed());
         let recording = elapsed.is_some();
         let tooltip_text = if sending {
-            "Sending voice note…"
+            crate::i18n::tr("composer.voice_sending_tooltip")
         } else if recording {
-            "Stop and send voice note"
+            crate::i18n::tr("composer.voice_stop")
         } else {
-            "Record voice note"
+            crate::i18n::tr("composer.voice_record")
         };
         let label = if sending {
-            Some("Sending…".to_owned())
+            Some(crate::i18n::tr("composer.voice_sending"))
         } else {
             elapsed.map(format_elapsed)
         };
@@ -139,7 +139,7 @@ impl Composer {
                 })
                 .when(recording, |button| button.bg(theme::red_tint()))
                 .when(sending, |button| button.opacity(0.65))
-                .tooltip(move |window, cx| Tooltip::new(tooltip_text).build(window, cx))
+                .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
                 .child(
                     h_flex()
                         .gap(px(5.))
@@ -258,6 +258,9 @@ impl Composer {
                         )
                     })?;
                     let _ = tokio::fs::remove_file(&path).await;
+                    if let Some(parent) = path.parent() {
+                        let _ = tokio::fs::remove_dir(parent).await;
+                    }
                     Ok::<(), String>(())
                 })
                 .await;
@@ -268,7 +271,11 @@ impl Composer {
                 match result {
                     Ok(Ok(())) => {
                         let _ = app.update(cx, |state, cx| {
-                            state.raise_notice("Voice note sent".to_owned(), None, cx);
+                            state.raise_notice(
+                                crate::i18n::tr("composer.voice_sent"),
+                                None,
+                                cx,
+                            );
                         });
                     }
                     Ok(Err(message)) => {
@@ -283,7 +290,7 @@ impl Composer {
             return;
         }
         let state = self.app.read(cx);
-        if state.mode.read_only || state.personal_session.is_none() {
+        if self.reply.is_some() || state.mode.read_only || state.personal_session.is_none() {
             return;
         }
         let Some(conversation_id) = self.conversation_id.clone() else {

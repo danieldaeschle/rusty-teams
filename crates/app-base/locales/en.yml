@@ -1732,6 +1732,11 @@ proposal:
 composer:
   emoji_gifs_stickers: "Emoji, GIFs and Stickers"
   placeholder: Type a message
+  voice_record: "Record voice note"
+  voice_stop: "Stop and send voice note"
+  voice_sending: "Sending…"
+  voice_sending_tooltip: "Sending voice note…"
+  voice_sent: "Voice note sent"
   message_to: "Message %{name}"
   reply_in_thread: Reply in thread
   spelling:

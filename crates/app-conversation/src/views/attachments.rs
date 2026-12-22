@@ -353,7 +353,7 @@ fn voice_playback_progress(key: &str) -> Option<(f32, f32)> {
     None
 }
 
-fn stop_voice_playback() {
+pub fn stop_voice_playback() {
     if let Ok(mut current) = voice_playback_slot().lock()
         && let Some(mut active) = current.take()
     {
