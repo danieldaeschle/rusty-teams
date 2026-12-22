@@ -10,10 +10,12 @@
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
+#include <condition_variable>
 #include <fstream>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "rtc_base/logging.h"
 #endif
@@ -87,25 +89,62 @@ bool IsVaapiDrmNodeSafe(const char* drm_device_path) {
   if (!drm_device_path || drm_device_path[0] == '\0') {
     return false;
   }
-  // Skip nonexistent or inaccessible render nodes before spawning a helper.
-  const int fd = open(drm_device_path, O_RDWR | O_CLOEXEC);
-  if (fd < 0) {
-    return false;
-  }
-  close(fd);
-
   const std::string key(drm_device_path);
-  static auto* cache_mutex = new std::mutex();
-  static auto* cache = new std::unordered_map<std::string, bool>();
+  struct ProbeCache {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::unordered_map<std::string, bool> results;
+    std::unordered_set<std::string> in_flight;
+  };
+  static auto* cache = new ProbeCache();
 
-  std::lock_guard<std::mutex> lock(*cache_mutex);
-  auto it = cache->find(key);
-  if (it != cache->end()) {
-    return it->second;
+  {
+    std::unique_lock<std::mutex> lock(cache->mutex);
+    for (;;) {
+      auto it = cache->results.find(key);
+      if (it != cache->results.end()) {
+        return it->second;
+      }
+      if (cache->in_flight.insert(key).second) {
+        break;
+      }
+      cache->cv.wait(lock);
+    }
+  }
+
+  struct InFlightGuard {
+    ProbeCache* cache;
+    const std::string* key;
+    bool active = true;
+    ~InFlightGuard() {
+      if (!active) {
+        return;
+      }
+      std::lock_guard<std::mutex> lock(cache->mutex);
+      cache->in_flight.erase(*key);
+      cache->cv.notify_all();
+    }
+  } guard{cache, &key};
+
+  // Skip nonexistent or inaccessible render nodes without spawning a helper
+  // and without waking a runtime-suspended GPU via open().
+  if (access(drm_device_path, R_OK | W_OK) != 0) {
+    return false;
   }
 
   const uint8_t probe_result =
       vaapi_probe_drm_node(rust::Str(key.data(), key.size()));
+
+  {
+    std::lock_guard<std::mutex> lock(cache->mutex);
+    if (probe_result != 2) {
+      cache->results.emplace(key, probe_result == 1);
+    }
+    cache->in_flight.erase(key);
+    cache->cv.notify_all();
+    guard.active = false;
+  }
+
   if (probe_result == 2) {
     // No out-of-process probe hook registered (e.g. direct unit tests): allow
     // in-process probing without poisoning the cache for later hook installs.
@@ -117,7 +156,6 @@ bool IsVaapiDrmNodeSafe(const char* drm_device_path) {
     RTC_LOG(LS_WARNING) << "VA-API DRM safety probe failed for " << key
                         << "; skipping hardware VA-API on this node";
   }
-  cache->emplace(key, safe);
   return safe;
 #else
   (void)drm_device_path;

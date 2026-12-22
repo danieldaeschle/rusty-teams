@@ -1,7 +1,6 @@
 use url::Url;
 
 const PROXY_PATH: &str = "/urlp/v1/url/content";
-const PROXY_HOST_SUFFIX: &str = chatsvc::links::LINK_PROXY_HOST_SUFFIX;
 const GIPHY_HOST: &str = "giphy.com";
 const TEAMS_CDN_HOST: &str = chatsvc::teams_cdn::HOST;
 
@@ -33,11 +32,7 @@ fn is_giphy_host(host: &str) -> bool {
 }
 
 fn is_proxy(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.path() == PROXY_PATH
-        && url
-            .host_str()
-            .is_some_and(|host| host.ends_with(PROXY_HOST_SUFFIX))
+    url.path() == PROXY_PATH && chatsvc::is_link_image_url(url.as_str())
 }
 
 fn direct_url(url: &Url) -> Option<String> {

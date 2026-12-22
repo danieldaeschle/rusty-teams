@@ -36,7 +36,7 @@ fn main() {
         .ok()
         .filter(|_| std::env::var("GITHUB_REF_TYPE").as_deref() == Ok("tag"))
         .filter(|tag| tag.starts_with('v'));
-    if let Some(tag) = release_tag {
+    if let Some(tag) = &release_tag {
         println!("cargo:rustc-env=TEAMS_RELEASE_TAG={tag}");
     }
     // Rerun only when HEAD moves, so an unchanged tree does not recompile the whole app crate.
@@ -56,7 +56,19 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=assets/icon/teams-fast.ico");
         println!("cargo:rerun-if-changed=assets/icon/app.rc");
-        embed_resource::compile("assets/icon/app.rc", embed_resource::NONE)
+        let version = release_tag
+            .as_deref()
+            .map_or(env!("CARGO_PKG_VERSION"), |tag| &tag[1..]);
+        let numbers = version
+            .split('-')
+            .next()
+            .unwrap_or_default()
+            .replace('.', ",");
+        let macros = [
+            format!("APP_VERSION=\"{version}\""),
+            format!("APP_VERSION_NUMBERS={numbers},0"),
+        ];
+        embed_resource::compile("assets/icon/app.rc", &macros)
             .manifest_optional()
             .unwrap();
     }
