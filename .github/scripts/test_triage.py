@@ -342,7 +342,7 @@ class KnownLabelTests(unittest.TestCase):
 
 class PullRequestTests(unittest.TestCase):
     def test_fix_gets_area(self):
-        decision = decide("fix(chat): a sent image no longer blinks", LINUX_BUG, [], True, ["crates/app/src/views/conversation.rs"])
+        decision = decide("fix(chat): a sent image no longer blinks", LINUX_BUG, [], True, ["crates/app-conversation/src/views/conversation.rs"])
         self.assertIsNone(decision.issue_type)
         self.assertEqual(labels_of(decision), {"area: chat"})
         self.assertEqual(decision.missing, [])

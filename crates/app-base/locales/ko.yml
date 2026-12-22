@@ -333,6 +333,11 @@ settings:
       detail: "일정의 주·월 보기와 날짜 선택기가 이 요일부터 시작합니다"
       auto: "자동(%{day})"
   chats:
+    customize_view: "보기 사용자 지정"
+    viewing_chats_channels: "채팅 및 채널 보기"
+    viewing_chats_channels_detail: "사이드바에 채팅, 팀 및 채널을 표시하는 방법을 선택합니다."
+    combined: "통합"
+    separate: "분리"
     channel_newest_first: "최근 활동 순"
     channel_oldest_first: "오래된 순"
     channel_posts: "채널 게시물"
@@ -2373,6 +2378,9 @@ attachments:
   upload_failed: "업로드 실패"
   uploading: "업로드 중 %{percent} %"
 card:
+  image_unavailable: "이미지를 사용할 수 없음"
+  unknown_app: "알 수 없는 앱"
+  via_app: "%{app}을(를) 통해"
   collapse: "축소"
   copy_code: "코드 복사"
   expand_lines: "확장(%{hidden}줄 더 보기)"

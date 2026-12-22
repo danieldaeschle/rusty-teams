@@ -217,6 +217,21 @@ fn delete_before_a_table_and_backspace_after_it_find_the_table() {
 }
 
 #[test]
+fn delete_in_an_empty_item_keeps_the_table_below() {
+    let mut draft = Draft::from_markdown("- a");
+    let emptied = draft.text().replace('a', "");
+    draft.apply_edit(&emptied, emptied.len(), None);
+    assert_eq!(draft.lines(), [LineKind::Bullet(0)]);
+    let index = draft.insert_table(emptied.len(), Table::new(1, 1));
+    let text = draft.text().to_owned();
+    for cursor in [0, emptied.len()] {
+        assert_eq!(draft.delete_forward(cursor), Some(emptied.len()));
+        assert_eq!(draft.text(), text);
+        assert!(draft.lines()[index].is_table());
+    }
+}
+
+#[test]
 fn leaving_a_table_lands_beside_it_and_adds_a_line_when_needed() {
     let mut draft = Draft::default();
     draft.insert_table(0, Table::new(1, 1));
@@ -619,6 +634,13 @@ fn shift_enter_keeps_the_indent_and_enter_is_left_to_send() {
     assert_eq!(enter(&mut draft, 1, false), None);
     assert_eq!(enter(&mut draft, 1, true), Some(2));
     assert_eq!(draft.lines(), [LineKind::Indent(1), LineKind::Indent(1)]);
+    assert_eq!(enter(&mut draft, 0, true), Some(1));
+    assert_eq!(draft.text(), "\na\n");
+    assert_eq!(draft.lines(), vec![LineKind::Indent(1); 3]);
+    assert_eq!(
+        draft.trimmed().to_html(),
+        Draft::from_spans(&html_to_spans("<p style=\"margin-left:40px\">a</p>")).to_html()
+    );
 }
 
 #[test]

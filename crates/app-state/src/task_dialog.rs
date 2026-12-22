@@ -23,6 +23,8 @@ pub struct UrlDialog {
     pub scope: CardScope,
     pub web_application_resource: Option<String>,
     pub valid_domains: Vec<String>,
+    /// The app and bot that opened the dialog; its submit goes to them.
+    pub recipient: Option<(teams_core::ChatApp, String)>,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]

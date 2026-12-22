@@ -8,6 +8,7 @@ use session::{
     TabCommand, TabEvent, Transport, is_login_url, is_personal_terms_page, parse_personal_sign_in,
     ready_personal_account,
 };
+use tokio::runtime::Handle;
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     watch,
@@ -69,6 +70,7 @@ pub struct WebViewTransport {
     state: watch::Receiver<HostState>,
     ready_wait: Duration,
     os_sso: bool,
+    runtime: Handle,
     next_dialog: AtomicU64,
     /// When the last Retry went out, and the `settled` count it was sent at.
     last_retry: Mutex<Option<(Instant, u64)>>,
@@ -80,6 +82,7 @@ impl WebViewTransport {
         waker: Arc<dyn Fn() + Send + Sync>,
         state: watch::Receiver<HostState>,
         os_sso: bool,
+        runtime: Handle,
     ) -> Self {
         WebViewTransport {
             requests,
@@ -87,6 +90,7 @@ impl WebViewTransport {
             state,
             ready_wait: READY_WAIT,
             os_sso,
+            runtime,
             next_dialog: AtomicU64::new(1),
             last_retry: Mutex::new(None),
         }
@@ -205,7 +209,7 @@ impl Transport for WebViewTransport {
             let requests = self.requests.clone();
             let waker = self.waker.clone();
             let mut commands = channel.commands;
-            app_base::runtime::handle().spawn(async move {
+            self.runtime.spawn(async move {
                 while let Some(command) = commands.recv().await {
                     if requests.send(UiRequest::Call { app, command }).is_err() {
                         break;
@@ -225,12 +229,12 @@ impl Transport for WebViewTransport {
         let _ = self.send(UiRequest::Hold { app, held });
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+    fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
         Box::pin(async move {
             let state = self.state.borrow();
             Ok(Diagnosis {
                 login_pending: state.urls.values().any(|url| is_login_url(url)),
-                app_tab_open: state.ready,
+                app_tab_open: state.ready && apps.iter().any(|app| state.urls.contains_key(app)),
             })
         })
     }
@@ -293,7 +297,13 @@ mod tests {
         let (sender, requests) = mpsc::channel();
         let (state, receiver) = watch::channel(HostState::default());
         FakeUi {
-            transport: WebViewTransport::new(sender, Arc::new(|| {}), receiver, os_sso),
+            transport: WebViewTransport::new(
+                sender,
+                Arc::new(|| {}),
+                receiver,
+                os_sso,
+                Handle::current(),
+            ),
             state,
             requests,
         }
@@ -450,8 +460,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn show_login_asks_the_ui_thread_with_the_force_flag() {
+    #[tokio::test]
+    async fn show_login_asks_the_ui_thread_with_the_force_flag() {
         let ui = fake_ui();
         ui.transport.show_login(false);
         assert!(matches!(
@@ -515,13 +525,13 @@ mod tests {
             App::Teams,
             "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
         )]));
-        let diagnosis = ui.transport.diagnose().await.unwrap();
+        let diagnosis = ui.transport.diagnose(&App::ALL).await.unwrap();
         assert!(diagnosis.login_pending);
         assert!(diagnosis.app_tab_open);
     }
 
-    #[test]
-    fn only_os_sso_in_the_work_tab_can_take_a_personal_account() {
+    #[tokio::test]
+    async fn only_os_sso_in_the_work_tab_can_take_a_personal_account() {
         let took_personal = |os_sso: bool, app: App, url: &str| {
             let ui = fake_ui_with_os_sso(os_sso);
             ui.state.send_replace(ready(&[(app, url)]));
