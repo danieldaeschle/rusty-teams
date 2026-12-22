@@ -211,6 +211,16 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
+    /// Live link came back. Changes pushed while it was down are lost and the server can have
+    /// dropped the subscription, so subscribe again and read every watched person once.
+    pub async fn presence_reconnected(&self) -> Result<()> {
+        let mut watched: Vec<String> = locked(&self.watched_presence).iter().cloned().collect();
+        watched.sort();
+        let subscribed = self.resubscribe_presence().await;
+        self.refresh_presence(&watched).await?;
+        subscribed
+    }
+
     async fn subscribe_watched(&self, endpoint: &TrouterEndpoint) -> Result<()> {
         let mut watched: Vec<String> = locked(&self.watched_presence).iter().cloned().collect();
         watched.sort();

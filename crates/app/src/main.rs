@@ -4,43 +4,55 @@
 )]
 
 mod account_session;
-mod active_appearance;
-mod active_locale;
-mod agent_direct;
-pub mod agents;
 #[cfg(target_os = "macos")]
 mod app_menu;
-pub mod call;
+#[cfg(test)]
+mod crate_layers;
 mod http_identity;
-mod i18n;
-mod inline_video;
-mod keyboard_layout;
+#[cfg(test)]
+mod keyboard_layout_tests;
 #[cfg(test)]
 mod layout_guard;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_browser;
-#[cfg(target_os = "linux")]
-mod linux_install;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
-mod linux_update;
 mod loaded_accounts;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
-mod main_window;
-mod mermaid;
-pub mod notify;
 mod quit;
-mod reopen_view;
-mod settings;
 mod sign_out;
-mod video_player;
 mod views;
-mod window_corners;
 mod window_placement;
 
-pub use state::*;
+pub use app_agents::agents;
+use app_agents_state::{activity_center, agent_api};
+use app_base::{autostart, crash_log, diagnostics, frame_log, updater, user_activity};
+#[cfg(test)]
+use app_base::{downloads, format};
+pub use app_call::call;
+use app_conversation::{agent_direct, inline_video};
+use app_desktop::single_instance;
+pub use app_notify::notify;
+#[cfg(target_os = "linux")]
+use app_settings::linux_install;
+use app_settings::{linux_update, quit_confirm, reopen_view, settings};
+use app_sidebar::chat_filter;
+#[cfg(test)]
+use app_ui_kit::render;
+use app_ui_kit::{appearance, theme, window_corners, zoom};
+use app_viewers::{mermaid, video_player};
+use app_widgets::{active_appearance, active_locale, i18n, keyboard_layout, main_window};
+#[cfg(windows)]
+use state::webview_sign_in;
+use state::{
+    app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,
+    connection_banner, data, demo, external_browser, manage_team, notice, org_actions,
+    settings_section, sidebar_model,
+};
+#[cfg(test)]
+use state::{channel_files, chat_settings_actions, demo_profiles, org_watch};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,7 +66,6 @@ use crate::call::remote_command::{
 };
 use account_session::AccountSession;
 use app_base::accounts::Accounts;
-pub use app_base::updater;
 use views::shell::{OpenTarget, Startup, bind_keys};
 
 const LINUX_APP_ID: &str = "rusty-teams";
@@ -211,7 +222,7 @@ fn start_list(arguments: &Arguments, path: Option<&Path>) -> Accounts {
 /// Whether the default account's folder holds an account: a saved context or a signed-in cache.
 fn default_account_used() -> bool {
     let account = store::account::process();
-    app_base::account_context::AccountContext::path(account).is_some_and(|path| path.is_file())
+    state::account_context::AccountContext::path(account).is_some_and(|path| path.is_file())
         || store::default_database_path(account)
             .ok()
             .filter(|path| path.is_file())
@@ -442,7 +453,7 @@ fn main() {
     mac_terminate::install();
 
     application
-        .with_assets(app_base::assets::AppAssets)
+        .with_assets(app_ui_kit::assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]
@@ -510,7 +521,7 @@ fn main() {
                 accounts.keep_list(list, list_path, opener);
                 accounts.show(shown_index, cx);
             });
-            cx.set_global(views::shell::UserActive(user_activity::track(
+            cx.set_global(views::app_hooks::UserActive(user_activity::track(
                 user_input.clone(),
             )));
             let shown = accounts.read(cx).shown(cx).unwrap_or_else(|| state.clone());

@@ -1,7 +1,7 @@
 //! Cold-start email prompt (ADR 0031).
 //!
 //! Shown instead of the splash when neither a persisted account context nor a migrated Work
-//! Chrome profile exists yet (see [`app_base::account_context::load_or_detect_existing`]). The
+//! Chrome profile exists yet (see [`state::account_context::load_or_detect_existing`]). The
 //! email is used to ask Microsoft's `GetUserRealm.srf` whether it is a work/school or a
 //! consumer account (`session::user_realm::lookup_realm`); the app then relaunches onto the
 //! right path with no browser/backend ever started for the wrong one. On Linux and macOS a work
@@ -22,9 +22,9 @@ use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use app_base::account_context::TeamsContext;
 use app_base::accounts::Slot;
 use session::RealmKind;
+use state::account_context::TeamsContext;
 
 use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
 use crate::app_state::AppState;
@@ -294,10 +294,10 @@ impl Render for ColdStartEmailPrompt {
 
 #[cfg(test)]
 mod tests {
-    use app_base::account_context::TeamsContext;
     use app_base::accounts::Accounts;
     use gpui_kit::{App, AppContext as _, Entity, Global, Task, TestAppContext};
     use session::RealmKind;
+    use state::account_context::TeamsContext;
 
     use super::{ColdStartEmailPrompt, Match, match_of};
     use crate::app_state::AppState;

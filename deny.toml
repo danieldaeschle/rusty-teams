@@ -14,9 +14,6 @@ ignore = [
     { id = "RUSTSEC-2026-0457", reason = "rmcp OAuth client check: we do not enable the OAuth client (#1172)" },
     { id = "RUSTSEC-2026-0461", reason = "rmcp unbounded tool-name cache: the server listens on 127.0.0.1 behind a token, Host and Origin check (#1172)" },
     { id = "RUSTSEC-2026-0462", reason = "rmcp client reads responses without a size limit: needs rmcp 3.9+ (#1172)" },
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.37 quadratic attribute check: only CalDAV responses from a server the user set up (#1172)" },
-    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.37 NsReader namespace stack: we do not use NsReader (#1172)" },
-    { id = "RUSTSEC-2026-0459", reason = "bundled SQLite < 3.54: we open only our own databases and the browser cookie store (#1172)" },
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained and no fix exists (#1172)" },
     { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained and no fix exists (#1172)" },
 ]

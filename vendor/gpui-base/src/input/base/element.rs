@@ -760,14 +760,16 @@ impl<M: InputModeKind> TextElement<M> {
         bounds: &Bounds<Pixels>,
     ) -> Option<Path<Pixels>> {
         let corners = Self::layout_range_corners(&range, last_layout)?;
-        let points = frame_outline_points(&corners);
         let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
         let mut builder = gpui::PathBuilder::fill();
-        builder.move_to(origin + *points.first()?);
-        for point in points.iter().skip(1) {
-            builder.line_to(origin + *point);
+        for outline in outlines(&corners) {
+            let points = frame_outline_points(outline);
+            builder.move_to(origin + *points.first()?);
+            for point in points.iter().skip(1) {
+                builder.line_to(origin + *point);
+            }
+            builder.close();
         }
-        builder.close();
         builder.build().ok()
     }
 
@@ -792,7 +794,6 @@ impl<M: InputModeKind> TextElement<M> {
             .zip(last_layout.lines.iter())
         {
             let mut offset = line_offset;
-            let alignment = last_layout.alignment_offset(line.longest_width);
             for (row, shaped) in line.wrapped_lines.iter().enumerate() {
                 let end = offset + shaped.len;
                 let start_ix = range.start.max(offset);
@@ -800,25 +801,36 @@ impl<M: InputModeKind> TextElement<M> {
                 let is_last = row + 1 == line.wrapped_lines.len();
                 // A selected newline has a one-space cell, including empty lines.
                 // A wrap boundary is not a newline and must not get such a cell.
-                let newline = is_last && range.start <= end && range.end > end;
-                if start_ix < end_ix || newline {
-                    let indent = line.line_indent(row);
-                    let left = alignment + indent + shaped.x_for_index(start_ix.min(end) - offset);
-                    let right = alignment
-                        + indent
-                        + if newline {
-                            shaped.width + last_layout.space_width
-                        } else {
-                            shaped.x_for_index(end_ix - offset)
-                        };
-                    let bottom = y + line.row_height(row, last_layout.line_height);
-                    corners.push(Corners {
-                        top_left: point(left, y),
-                        top_right: point(right, y),
-                        bottom_left: point(left, bottom),
-                        bottom_right: point(right, bottom),
-                    });
+                // A right-to-left row ends at the left edge, where there is no room for it.
+                let newline =
+                    is_last && range.start <= end && range.end > end && !shaped.starts_right();
+                let mut spans = if start_ix < end_ix {
+                    shaped.spans(start_ix - offset..end_ix - offset)
+                } else {
+                    Vec::new()
+                };
+                if newline && line.right_edge.is_some() {
+                    // The row ends on the left, like the rows of letters around it.
+                    let cell_start = -last_layout.space_width;
+                    match spans.first_mut() {
+                        Some(first) if first.start == px(0.) => first.start = cell_start,
+                        _ => spans.insert(0, cell_start..px(0.)),
+                    }
+                } else if newline {
+                    let cell_end = shaped.width + last_layout.space_width;
+                    match spans.last_mut() {
+                        Some(last) if last.end == shaped.width => last.end = cell_end,
+                        _ => spans.push(shaped.width..cell_end),
+                    }
                 }
+                let row_left = line.row_left(row, last_layout);
+                let bottom = y + line.row_height(row, last_layout.line_height);
+                corners.extend(spans.into_iter().map(|span| Corners {
+                    top_left: point(row_left + span.start, y),
+                    top_right: point(row_left + span.end, y),
+                    bottom_left: point(row_left + span.start, bottom),
+                    bottom_right: point(row_left + span.end, bottom),
+                }));
                 offset = end;
                 y += line.row_height(row, last_layout.line_height);
             }
@@ -875,24 +887,27 @@ impl<M: InputModeKind> TextElement<M> {
                     };
                     let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
                     let corners = pad_frame_corners(&corners, px(1.));
-                    let points = frame_outline_points(&corners)
-                        .into_iter()
-                        .map(|point| origin + point)
-                        .collect::<Vec<_>>();
-                    let (stroke_width, points) =
-                        snap_frame_outline(&points, px(1.), window.scale_factor());
-                    let points = clamp_frame_to_content_mask(points, stroke_width, content_mask);
-                    let Some(first) = points.first().copied() else {
-                        continue;
-                    };
-                    let mut builder = gpui::PathBuilder::stroke(stroke_width);
-                    builder.move_to(first);
-                    for point in points.iter().skip(1) {
-                        builder.line_to(*point);
-                    }
-                    builder.close();
-                    if let Ok(path) = builder.build() {
-                        frames.push((path, color));
+                    for outline in outlines(&corners) {
+                        let points = frame_outline_points(outline)
+                            .into_iter()
+                            .map(|point| origin + point)
+                            .collect::<Vec<_>>();
+                        let (stroke_width, points) =
+                            snap_frame_outline(&points, px(1.), window.scale_factor());
+                        let points =
+                            clamp_frame_to_content_mask(points, stroke_width, content_mask);
+                        let Some(first) = points.first().copied() else {
+                            continue;
+                        };
+                        let mut builder = gpui::PathBuilder::stroke(stroke_width);
+                        builder.move_to(first);
+                        for point in points.iter().skip(1) {
+                            builder.line_to(*point);
+                        }
+                        builder.close();
+                        if let Ok(path) = builder.build() {
+                            frames.push((path, color));
+                        }
                     }
                 }
             }
@@ -1108,6 +1123,7 @@ impl<M: InputModeKind> TextElement<M> {
                 for span in spans[first..]
                     .iter()
                     .take_while(|s| s.range().start < range.end)
+                    .filter(|s| !s.token().is_displayed_as_text())
                 {
                     if start < span.range().start {
                         paths.extend(Self::layout_match_range(
@@ -1815,6 +1831,7 @@ impl<M: InputModeKind> TextElement<M> {
         let spans = state.token_spans();
         let contexts: Vec<_> = spans
             .iter()
+            .filter(|span| !span.token().is_displayed_as_text())
             .filter(|span| {
                 let range = span.range();
                 span.token().is_block()
@@ -1861,6 +1878,7 @@ impl<M: InputModeKind> TextElement<M> {
                 cache.sizes.retain(|token, _| tokens.contains(token));
                 cache.metrics = spans
                     .iter()
+                    .filter(|span| !span.token().is_displayed_as_text())
                     .filter_map(|span| {
                         cache
                             .sizes
@@ -1893,6 +1911,7 @@ impl<M: InputModeKind> TextElement<M> {
                             for span in spans[first..]
                                 .iter()
                                 .take_while(|s| s.range().start < start + text.len())
+                                .filter(|s| !s.token().is_displayed_as_text())
                             {
                                 let local = span.range().start - start..span.range().end - start;
                                 let part = &text[offset..local.start];
@@ -1993,6 +2012,7 @@ impl<M: InputModeKind> TextElement<M> {
                     for span in spans[first..]
                         .iter()
                         .take_while(|s| s.range().start < line_start + range.end)
+                        .filter(|s| !s.token().is_displayed_as_text())
                     {
                         let local = span.range().start - line_start..span.range().end - line_start;
                         if offset < local.start {
@@ -2056,7 +2076,7 @@ impl<M: InputModeKind> TextElement<M> {
                         .char_indices()
                         .nth(indent as usize)
                         .map_or(text.len(), |(ix, _)| ix);
-                    lines[0].x_for_index(bytes)
+                    lines[0].indent_width(bytes)
                 } else {
                     px(0.)
                 };
@@ -2103,7 +2123,11 @@ impl<M: InputModeKind> TextElement<M> {
             let end = state.text.line_end_offset(row);
             let spans = state.token_spans();
             let first = spans.partition_point(|s| s.range().end <= start);
-            for span in spans[first..].iter().take_while(|s| s.range().start < end) {
+            for span in spans[first..]
+                .iter()
+                .take_while(|s| s.range().start < end)
+                .filter(|s| !s.token().is_displayed_as_text())
+            {
                 if let Some(position) =
                     layout.lines[ix].position_for_index(span.range().start - start, layout, false)
                 {
@@ -2154,6 +2178,52 @@ impl<M: InputModeKind> TextElement<M> {
                 .update(cx, |state, _| state.reconcile_token_hover());
         }
         out
+    }
+
+    /// Starts the lines that are read from the right at the right edge, as in a sent message.
+    /// Code and block tokens (images) stay on the left.
+    fn align_right_to_left_lines(
+        state: &InputBaseState<M>,
+        layout: &LastLayout,
+        lines: &mut [LineLayout],
+    ) {
+        let Some(wrap_width) = layout.wrap_width.filter(|_| !state.is_code_editor()) else {
+            return;
+        };
+        let visible = layout.visible_range_offset.start..layout.visible_range_offset.end + 1;
+        let decorations = state.extras.range_decorations(&[visible]);
+        let covering = |style: RangeDecorationStyle, line_start: usize| {
+            decorations.iter().find(|decoration| {
+                let range = decoration.range();
+                decoration.style() == style && (range.start..=range.end).contains(&line_start)
+            })
+        };
+        let mut from_right = None;
+        for ((line, &row), &start) in lines
+            .iter_mut()
+            .zip(&layout.visible_buffer_lines)
+            .zip(&layout.visible_line_byte_offsets)
+        {
+            // A line without letters goes on like the one above it.
+            let reads_from_right = state
+                .row_reads_from_right(row)
+                .or(from_right)
+                .unwrap_or_else(|| state.reads_from_right_at(start));
+            from_right = Some(reads_from_right);
+            if !reads_from_right || covering(RangeDecorationStyle::Block, start).is_some() {
+                continue;
+            }
+            let end = start + line.len();
+            let holds_block = state.token_spans().iter().any(|span| {
+                span.token().is_block() && span.range().start >= start && span.range().end <= end
+            });
+            if holds_block {
+                continue;
+            }
+            // The quote bar stays on the left, and so does the gap beside it.
+            let gap = covering(RangeDecorationStyle::Bar, start).map_or(px(0.), |bar| bar.gap());
+            line.right_edge = Some(wrap_width - (line.first_indent - gap).max(px(0.)));
+        }
     }
 
     fn paint_line_labels(
@@ -2361,7 +2431,7 @@ impl<M: InputModeKind> TextElement<M> {
                     .nth(line_item.indent as usize)
                     .map(|(ix, _)| ix)
                     .unwrap_or(line_text.len());
-                wrapped_lines[0].x_for_index(indent_byte_len)
+                wrapped_lines[0].indent_width(indent_byte_len)
             } else {
                 px(0.)
             };
@@ -2653,6 +2723,12 @@ fn rounded_quad(
     )
 }
 
+/// Splits the stretches of a range into shapes with one stretch on each row. A row of
+/// right-to-left text mixed with other text can hold more than one.
+fn outlines(corners: &[Corners<Point<Pixels>>]) -> impl Iterator<Item = &[Corners<Point<Pixels>>]> {
+    corners.chunk_by(|current, next| current.top_left.y < next.top_left.y)
+}
+
 fn frame_outline_points(corners: &[Corners<Point<Pixels>>]) -> Vec<Point<Pixels>> {
     let rects = corners
         .iter()
@@ -2938,6 +3014,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
         };
 
         let mut last_layout = LastLayout {
+            document_revision: state.document_revision,
             visible_range,
             visible_buffer_lines,
             visible_line_byte_offsets,
@@ -3021,7 +3098,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
         let whitespace_indicators =
             Self::layout_whitespace_indicators(&state, text_size, &text_style, window, cx);
 
-        let lines = Self::layout_lines(
+        let mut lines = Self::layout_lines(
             &state,
             &display_text,
             &last_layout,
@@ -3032,6 +3109,9 @@ impl<M: InputModeKind> Element for TextElement<M> {
             whitespace_indicators,
             window,
         );
+        if !is_empty {
+            Self::align_right_to_left_lines(state, &last_layout, &mut lines);
+        }
 
         let mut longest_line_width = wrap_width.unwrap_or(px(0.));
         // 1. Single line
@@ -3706,7 +3786,7 @@ fn push_text_fragments(
                 range: local.start - row_start..local.end - row_start,
                 x: *x,
                 width,
-                text: Some(shaped),
+                text: Some(shaped.into()),
                 placement,
             });
             *x += width;

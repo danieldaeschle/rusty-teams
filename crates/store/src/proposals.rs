@@ -10,10 +10,9 @@ use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_mill
 
 const PENDING_STATE: &str = "pending";
 
-const PROPOSAL_COLUMNS: &str = "id, conversation_id, reply_to_message_id, text, agent, session_id, created_at, state, resolved_at, mentions, subject";
+const PROPOSAL_COLUMNS: &str = "id, conversation_id, reply_to_message_id, text, agent, session_id, created_at, state, resolved_at, mentions, subject, writer";
 
-const REACTION_COLUMNS: &str =
-    "id, conversation_id, message_id, emoji, agent, session_id, created_at, state, resolved_at";
+const REACTION_COLUMNS: &str = "id, conversation_id, message_id, emoji, agent, session_id, created_at, state, resolved_at, action, text, mentions, writer";
 
 impl Store {
     pub fn insert_agent_proposal(&self, proposal: &AgentProposalRecord) -> Result<()> {
@@ -21,7 +20,7 @@ impl Store {
         let transaction = connection.transaction()?;
         transaction.execute(
             &format!(
-                "INSERT INTO agent_proposals ({PROPOSAL_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+                "INSERT INTO agent_proposals ({PROPOSAL_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
             ),
             params![
                 proposal.id,
@@ -35,6 +34,7 @@ impl Store {
                 optional_to_millis(proposal.resolved_at),
                 mentions_json(&proposal.mentions),
                 proposal.subject,
+                proposal.writer,
             ],
         )?;
         replace_images(&transaction, PROPOSAL_OWNER, &proposal.id, &proposal.images)?;
@@ -53,7 +53,7 @@ impl Store {
             "UPDATE agent_proposals SET state = ?2, resolved_at = ?3 WHERE id = ?1",
             params![proposal_id, state, optional_to_millis(resolved_at)],
         )?;
-        if state != PENDING_STATE {
+        if !matches!(state, PENDING_STATE | "revision_requested") {
             delete_images(&transaction, PROPOSAL_OWNER, proposal_id)?;
         }
         transaction.commit()?;
@@ -80,10 +80,21 @@ impl Store {
         let connection = self.lock()?;
         let removed = connection.execute(
             "DELETE FROM attachment_images WHERE owner_kind = ?1
-             AND owner_id NOT IN (SELECT id FROM agent_proposals WHERE state = ?2)",
+             AND owner_id NOT IN (SELECT id FROM agent_proposals WHERE state IN (?2, 'revision_requested'))",
             params![PROPOSAL_OWNER, PENDING_STATE],
         )?;
         Ok(removed)
+    }
+
+    pub fn agent_proposal_images(&self, proposal_id: &str) -> Result<Vec<crate::AttachmentImage>> {
+        let connection = self.read()?;
+        load_images(&connection, PROPOSAL_OWNER, proposal_id)
+    }
+
+    pub fn forget_agent_proposal_images(&self, proposal_id: &str) -> Result<()> {
+        let connection = self.lock()?;
+        delete_images(&connection, PROPOSAL_OWNER, proposal_id)?;
+        Ok(())
     }
 
     pub fn agent_proposal_image_count(&self, proposal_id: &str) -> Result<usize> {
@@ -97,10 +108,25 @@ impl Store {
     }
 
     pub fn insert_agent_reaction(&self, reaction: &AgentReactionRecord) -> Result<()> {
-        let connection = self.lock()?;
-        connection.execute(
+        self.replace_agent_reaction(reaction, None)
+    }
+
+    pub fn replace_agent_reaction(
+        &self,
+        reaction: &AgentReactionRecord,
+        replaced: Option<&str>,
+    ) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        if let Some(replaced) = replaced {
+            transaction.execute(
+                "UPDATE agent_reaction_proposals SET state = 'superseded', resolved_at = ?2 WHERE id = ?1",
+                params![replaced, to_millis(reaction.created_at)],
+            )?;
+        }
+        transaction.execute(
             &format!(
-                "INSERT INTO agent_reaction_proposals ({REACTION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+                "INSERT INTO agent_reaction_proposals ({REACTION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
             ),
             params![
                 reaction.id,
@@ -112,9 +138,13 @@ impl Store {
                 to_millis(reaction.created_at),
                 reaction.state,
                 optional_to_millis(reaction.resolved_at),
+                reaction.action,
+                reaction.text,
+                mentions_json(&reaction.mentions),
+                reaction.writer,
             ],
         )?;
-        Ok(())
+        Ok(transaction.commit()?)
     }
 
     pub fn set_agent_reaction_state(
@@ -185,6 +215,7 @@ fn proposal_from_row(row: &Row<'_>) -> rusqlite::Result<AgentProposalRecord> {
         state: row.get(7)?,
         resolved_at: optional_from_millis(row.get(8)?),
         subject: row.get(10)?,
+        writer: row.get(11)?,
     })
 }
 
@@ -196,8 +227,12 @@ fn reaction_from_row(row: &Row<'_>) -> rusqlite::Result<AgentReactionRecord> {
         emoji: row.get(3)?,
         agent: row.get(4)?,
         session_id: row.get(5)?,
+        writer: row.get(12)?,
         created_at: from_millis(row.get(6)?),
         state: row.get(7)?,
         resolved_at: optional_from_millis(row.get(8)?),
+        action: row.get(9)?,
+        text: row.get(10)?,
+        mentions: mentions_from_json(&row.get::<_, String>(11)?),
     })
 }

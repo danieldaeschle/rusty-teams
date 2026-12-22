@@ -7,12 +7,16 @@ use std::sync::Arc;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::sync::Mutex;
 
-use app_base::account_context::{AccountContext, TeamsContext};
 use app_base::accounts::{Accounts, Slot};
 use app_base::orgs::Org;
-use app_base::presence_link;
 use app_base::user_activity::UserInput;
+pub use app_widgets::loaded_accounts::slot_of;
+use app_widgets::loaded_accounts::{
+    AccountHooks, AccountOrgs, AccountRow, AccountSettings, OrgRow,
+};
 use gpui_kit::*;
+use state::account_context::{AccountContext, TeamsContext};
+use state::presence_link;
 
 use crate::Arguments;
 use crate::account_session::{self, AccountSession, SessionStop};
@@ -118,6 +122,27 @@ pub fn install(on_exit: OnExit, cx: &mut App) -> Entity<LoadedAccounts> {
         data_root: None,
     });
     cx.set_global(LoadedAccountsHandle(accounts.clone()));
+    cx.set_global(AccountHooks {
+        all_states,
+        homes,
+        rows,
+        accounts_with_orgs,
+        account_settings,
+        show_account,
+        open_in_org,
+        open_account,
+        next_account_to_add,
+        add_account,
+        close_account,
+        is_org_active,
+        set_org_active,
+        account_rail_saved,
+        set_account_rail,
+        observe: |changed, cx| {
+            let accounts = handle(cx)?;
+            Some(cx.observe(&accounts, move |_, cx| changed(cx)))
+        },
+    });
     accounts
 }
 
@@ -134,22 +159,6 @@ pub fn all_states(cx: &App) -> Vec<Entity<AppState>> {
 /// Every loaded account's home org: rings and meeting reminders come from these.
 pub fn homes(cx: &App) -> Vec<Entity<AppState>> {
     handle(cx).map_or_else(Vec::new, |accounts| accounts.read(cx).homes(cx))
-}
-
-/// One loaded account as the account menu lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AccountRow {
-    pub index: usize,
-    /// Which account it is; a click targets this, as positions move when accounts go.
-    pub slot: Slot,
-    /// The signed-in address, else the signed-in name, else a text that says nobody is.
-    pub label: String,
-    /// Someone is signed in to the account's home org. One nobody is signed in to yet may be
-    /// removed from the list: it has nothing to sign out.
-    pub signed_in: bool,
-    /// Chats with new messages across the account's orgs.
-    pub unread: usize,
-    pub shown: bool,
 }
 
 /// The loaded accounts in the order they were opened, for the account menu.
@@ -173,30 +182,6 @@ pub fn show_account(slot: Slot, cx: &mut App) {
             }
         })
     });
-}
-
-/// One org of a loaded account, in the account menu's org order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OrgRow {
-    pub org: Org,
-    /// Chats with new messages in the org.
-    pub unread: usize,
-    /// The org the account shows; the window's org when the account is shown.
-    pub active: bool,
-    /// The org needs the user to sign in again.
-    pub sign_in: bool,
-}
-
-/// A loaded account with its orgs, for the experimental account rail.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AccountOrgs {
-    pub row: AccountRow,
-    /// Who is signed in to the account's home org: user id and name, for its picture.
-    pub me: Option<(String, String)>,
-    /// The name of the account's home org, if known.
-    pub home_org: Option<String>,
-    /// Its orgs as the account menu lists them; none when the account has only its home org.
-    pub orgs: Vec<OrgRow>,
 }
 
 /// The loaded accounts with their orgs, in the account menu's order.
@@ -288,17 +273,6 @@ pub fn set_org_active(slot: Slot, org: Org, active: bool, cx: &mut App) {
     });
 }
 
-/// One loaded account as Settings > Accounts and orgs lists it.
-pub struct AccountSettings {
-    pub row: AccountRow,
-    /// Who is signed in to the account's home org, if known.
-    pub name: Option<String>,
-    /// The org the account shows: its sign-out starts there, as the profile menu's does.
-    pub shown: Entity<AppState>,
-    /// Every org of the account, in the profile menu's order, with whether it is on.
-    pub orgs: Vec<(Org, bool)>,
-}
-
 /// The loaded accounts with all their orgs, the ones turned off too.
 pub fn account_settings(cx: &App) -> Vec<AccountSettings> {
     handle(cx).map_or_else(Vec::new, |accounts| {
@@ -334,11 +308,6 @@ pub fn account_settings(cx: &App) -> Vec<AccountSettings> {
             })
             .collect()
     })
-}
-
-/// The account `state` belongs to, as the account list names it.
-pub fn slot_of(state: &Entity<AppState>, cx: &App) -> Slot {
-    app_base::accounts::slot_of(&state.read(cx).account)
 }
 
 /// `--account`: shows that account, after opening it when it is not loaded yet. Deferred: the
@@ -539,6 +508,9 @@ impl LoadedAccounts {
         } else if let Some(center) = crate::views::shell::notification_center(cx) {
             center.update(cx, |center, cx| center.watch_account(&home, cx));
         }
+        // The mailbox settings it reads also set the date format, so it does not wait for its tab.
+        app_calendar_state::calendar(&home, cx);
+        crate::agent_api::watch(&home, cx);
         orgs.update(cx, |orgs, cx| orgs.show_start_org(cx));
         self.count_unread(&orgs, cx);
         self.follow_call(cx);
@@ -1046,6 +1018,9 @@ impl LoadedAccounts {
             let elsewhere = holder.as_ref().is_some_and(|holder| holder != state);
             state.update(cx, |state, _| state.call_elsewhere = elsewhere);
         }
+        for state in &states {
+            state.read(cx).sync_call_presence();
+        }
         let Some(target) = holder.or_else(|| {
             let loaded = self.accounts.get(self.shown)?;
             Some(loaded.orgs.read(cx).home().clone())
@@ -1122,6 +1097,7 @@ pub struct MainRoot {
     shells: Vec<(Entity<AppState>, Entity<AppShell>)>,
     shown: Entity<AppShell>,
     _subscription: Subscription,
+    _focus_lost: Subscription,
 }
 
 impl MainRoot {
@@ -1142,6 +1118,7 @@ impl MainRoot {
             shells: vec![(state, shell.clone())],
             shown: shell,
             _subscription: cx.subscribe_in(&accounts, window, Self::on_accounts_event),
+            _focus_lost: cx.on_focus_lost(window, Self::refocus_shown_shell),
         };
         root.claim_close(window, cx);
         root
@@ -1208,6 +1185,13 @@ impl MainRoot {
         }
     }
 
+    /// A focused element can vanish, like a call button when the call ends; shortcuts then
+    /// still need the shell.
+    fn refocus_shown_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown
+            .update(cx, |shell, cx| shell.restore_focus(window, cx));
+    }
+
     /// The views the window shows.
     #[cfg(test)]
     pub(crate) fn shown_shell(&self) -> Entity<AppShell> {
@@ -1233,6 +1217,9 @@ impl Render for MainRoot {
         div().size_full().child(self.shown.clone())
     }
 }
+
+#[cfg(test)]
+mod feature_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -2034,7 +2021,7 @@ pub(crate) mod tests {
         sign_in_as_one_person(&first, &second, cx);
         cx.update(|cx| {
             second.update(cx, |state, _| {
-                state.mode.context = app_base::account_context::TeamsContext::Personal
+                state.mode.context = state::account_context::TeamsContext::Personal
             })
         });
         learn_who_signed_in(&second, cx);

@@ -77,7 +77,23 @@ const CHATSVC_HOSTS: [HostRule; 9] = [
 /// A redirect may keep the bearer token and credential headers only on the same origin or
 /// when it stays in the chatsvc host family.
 pub fn redirect_may_carry_credentials(raw: &str) -> bool {
-    is_trusted_https_url(raw, &CHATSVC_HOSTS)
+    is_trusted_https_url(raw, &CHATSVC_HOSTS) || is_trusted_https_url(raw, &PRESENCE_HOSTS)
+}
+
+/// presence sends a account to its region host (noam.presence.teams.microsoft.com) with a 301,
+/// without the token that gave 401 and a reload of the teams page every time
+/// The same five clouds as DIRECT_DOMAINS in chatsvc presence/base.rs, gcc and .us included
+const PRESENCE_HOSTS: [HostRule; 5] = [
+    HostRule::Domain("presence.teams.microsoft.com"),
+    HostRule::Domain("presence.gcc.teams.microsoft.com"),
+    HostRule::Domain("presence.teams.microsoft.us"),
+    HostRule::Domain("presence.gov.teams.microsoft.us"),
+    HostRule::Domain("presence.dod.teams.microsoft.us"),
+];
+
+/// The presence service or one of its region hosts.
+pub fn is_presence_host(raw: &str) -> bool {
+    is_trusted_https_url(raw, &PRESENCE_HOSTS)
 }
 
 fn is_websocket_to(raw: &str, rules: &[HostRule]) -> bool {

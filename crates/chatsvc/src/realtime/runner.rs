@@ -77,7 +77,7 @@ impl PageScript {
 
     fn ensure_body(&self) -> String {
         format!(
-            "{}\nreturn window.{}.ensure({{token, host: args.host, activity: args.activity}});",
+            "{}\nreturn window.{}.ensure({{token, host: args.host, registrar: args.registrar, activity: args.activity}});",
             self.worker_source, self.global_name
         )
     }
@@ -181,6 +181,7 @@ pub(super) struct Runner {
     script: PageScript,
     callbacks: CallbackPipes,
     host: String,
+    registrar: String,
     output: mpsc::UnboundedSender<RealtimeEvent>,
     activity: watch::Receiver<bool>,
     resend: Arc<Notify>,
@@ -194,6 +195,7 @@ impl Runner {
         config: RealtimeConfig,
         script: PageScript,
         host: String,
+        registrar: String,
         output: mpsc::UnboundedSender<RealtimeEvent>,
         callbacks: CallbackPipes,
         activity: watch::Receiver<bool>,
@@ -205,6 +207,7 @@ impl Runner {
             script,
             callbacks,
             host,
+            registrar,
             output,
             activity,
             resend,
@@ -214,10 +217,19 @@ impl Runner {
     }
 
     pub(super) async fn ensure(&mut self) -> session::Result<Value> {
-        let args = json!({"host": self.host, "activity": activity_label(*self.activity.borrow())});
+        let args = json!({
+            "host": self.host,
+            "registrar": self.registrar,
+            "activity": activity_label(*self.activity.borrow()),
+        });
         let outcome = if self.config.app == App::Personal {
             self.session
-                .run_page_script(App::Personal, &self.script.personal_ensure_body(), &args)
+                .run_page_script(
+                    App::Personal,
+                    &self.script.personal_ensure_body(),
+                    &args,
+                    true,
+                )
                 .await
         } else {
             self.session
@@ -227,6 +239,7 @@ impl Runner {
                     &self.script.ensure_body(),
                     &args,
                     self.force_refresh,
+                    true,
                 )
                 .await
         };
@@ -443,7 +456,7 @@ mod tests {
         let ensure_body = PageScript::new(&RealtimeConfig::default()).ensure_body();
         assert!(ensure_body.starts_with("(() => {"));
         assert!(ensure_body.trim_end().ends_with(
-            "window.__chatsvcTrouter.ensure({token, host: args.host, activity: args.activity});"
+            "window.__chatsvcTrouter.ensure({token, host: args.host, registrar: args.registrar, activity: args.activity});"
         ));
         assert_eq!(ensure_body.matches("const VERSION").count(), 1);
     }

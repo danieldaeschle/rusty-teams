@@ -74,7 +74,7 @@ impl Transport for MeetingTab {
         unreachable!()
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+    fn diagnose(&self, _: &'static [App]) -> BoxFuture<'_, session::Result<Diagnosis>> {
         unreachable!()
     }
 }
@@ -191,6 +191,7 @@ async fn run_meeting(outcome: Outcome) {
         },
         endpoint("before"),
         Liveness::default(),
+        crate::signaling::EPCONV_URL,
     );
     let mut diagnostics = engine.subscribe_recovery();
     let options = CallOptions {
