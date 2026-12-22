@@ -117,7 +117,7 @@ fn take_identity(existing: &mut CalendarEvent, incoming: &CalendarEvent) {
     existing.show_as = incoming.show_as;
 }
 
-fn same_meeting(left: &CalendarEvent, right: &CalendarEvent) -> bool {
+pub fn same_meeting(left: &CalendarEvent, right: &CalendarEvent) -> bool {
     let same_all_day = left.all_day
         && right.all_day
         && (left.start - right.start).abs() < chrono::Duration::days(1);

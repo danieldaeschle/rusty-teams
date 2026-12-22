@@ -9,4 +9,5 @@ mod pages;
 mod presence;
 mod read_marks;
 mod receipts;
+mod reliability;
 mod sidebar;

@@ -524,6 +524,51 @@ fn sync_state_round_trip() {
 }
 
 #[test]
+fn sync_state_updates_merge_concurrent_fields() {
+    let store = Store::open_in_memory().unwrap();
+    store.set_sync_state("c", &SyncState::default()).unwrap();
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let start = &start;
+        let store = &store;
+        scope.spawn(move || {
+            start.wait();
+            for _ in 0..50 {
+                store
+                    .update_sync_state("c", |state| {
+                        state.newest_seen =
+                            Some(state.newest_seen.unwrap_or(at(0)) + chrono::Duration::minutes(1));
+                    })
+                    .unwrap();
+            }
+        });
+        scope.spawn(move || {
+            start.wait();
+            for _ in 0..50 {
+                store
+                    .update_sync_state("c", |state| {
+                        state.oldest_loaded = Some(
+                            state.oldest_loaded.unwrap_or(at(0)) - chrono::Duration::minutes(1),
+                        );
+                        state.older_cursor = Some("next-page".into());
+                    })
+                    .unwrap();
+            }
+        });
+    });
+    let state = store.sync_state("c").unwrap().unwrap();
+    assert_eq!(
+        state.newest_seen,
+        Some(at(0) + chrono::Duration::minutes(50))
+    );
+    assert_eq!(
+        state.oldest_loaded,
+        Some(at(0) - chrono::Duration::minutes(50))
+    );
+    assert_eq!(state.older_cursor.as_deref(), Some("next-page"));
+}
+
+#[test]
 fn sidebar_groups_channels_under_teams() {
     let store = Store::open_in_memory().unwrap();
     store
@@ -719,6 +764,35 @@ fn file_database_uses_wal_persists_and_migrates_once() {
 }
 
 #[test]
+fn additive_indexes_keep_the_previous_schema_version_and_stored_data() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("cache.sqlite3");
+    {
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), store::latest_version());
+        store.upsert_messages(&[message("c", "m1", 1)]).unwrap();
+    }
+    let connection = rusqlite_open(&path);
+    connection
+        .execute_batch("DROP INDEX messages_by_thread; DROP INDEX messages_by_call_event")
+        .unwrap();
+    drop(connection);
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.schema_version().unwrap(), store::latest_version());
+    assert_eq!(reopened.message_count("c").unwrap(), 1);
+    drop(reopened);
+    let connection = rusqlite_open(&path);
+    let indexes: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN ('messages_by_thread', 'messages_by_call_event')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(indexes, 2);
+}
+
+#[test]
 fn newer_schema_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("cache.sqlite3");
@@ -824,6 +898,7 @@ fn migration_to_v13_clears_channel_delta_links_only() {
                  INSERT INTO channels (id, team_id, name) VALUES ('ch', 't', 'C');
                  INSERT INTO sync_state (conversation_id, delta_link) VALUES ('ch', 'link'), ('chat', 'link');
                  ALTER TABLE messages DROP COLUMN subject;
+                 DROP INDEX IF EXISTS messages_by_call_event;
                  ALTER TABLE messages DROP COLUMN call_event_json;
                  ALTER TABLE messages DROP COLUMN importance;
                  ALTER TABLE folders DROP COLUMN expanded;
@@ -1526,6 +1601,7 @@ fn migration_indexes_rows_that_predate_search() {
                  ALTER TABLE messages DROP COLUMN sender_application_id;
                  ALTER TABLE messages DROP COLUMN links_json;
                  ALTER TABLE messages DROP COLUMN subject;
+                 DROP INDEX IF EXISTS messages_by_call_event;
                  ALTER TABLE messages DROP COLUMN call_event_json;
                  ALTER TABLE messages DROP COLUMN importance;
                  ALTER TABLE chats DROP COLUMN muted;
@@ -2178,7 +2254,7 @@ fn migration_to_v20_adds_the_call_event_column() {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; ALTER TABLE messages DROP COLUMN call_event_json; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; PRAGMA user_version = 19",
+                "ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; DROP INDEX IF EXISTS messages_by_call_event; ALTER TABLE messages DROP COLUMN call_event_json; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; PRAGMA user_version = 19",
             )
             .unwrap();
     }
@@ -2625,5 +2701,88 @@ fn a_chat_without_a_last_message_keeps_the_time_of_its_last_real_activity() {
     assert_eq!(
         store.chat("empty").unwrap().unwrap().last_message_at,
         Some(at(3))
+    );
+}
+
+#[test]
+fn recent_chats_batches_members_in_position_order_and_sorts_null_last_message_last() {
+    let store = Store::open_in_memory().unwrap();
+    let member = |id: Option<&str>, name: &str| MemberRecord {
+        user_id: id.map(str::to_owned),
+        display_name: name.to_owned(),
+    };
+
+    let mut null_b = chat("null-b", "Null B", None);
+    null_b.members = vec![
+        member(Some("u-z"), "Zed"),
+        member(Some("u-a"), "Ada"),
+        member(None, "Guest"),
+    ];
+    let mut null_a = chat("null-a", "Null A", None);
+    null_a.members = vec![];
+    let mut tie_b = chat("tie-b", "Tie B", Some(at(10)));
+    tie_b.members = vec![member(Some("u-1"), "One")];
+    let mut tie_a = chat("tie-a", "Tie A", Some(at(10)));
+    tie_a.members = vec![member(Some("u-3"), "Three"), member(Some("u-2"), "Two")];
+    let mut newest = chat("newest", "Newest", Some(at(20)));
+    newest.members = vec![
+        member(Some("u-c"), "C"),
+        member(Some("u-b"), "B"),
+        member(Some("u-a"), "A"),
+    ];
+
+    store
+        .upsert_chats(&[null_b, tie_b, null_a, newest, tie_a])
+        .unwrap();
+
+    let loaded = store.recent_chats(10).unwrap();
+    let ids: Vec<&str> = loaded.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["newest", "tie-a", "tie-b", "null-a", "null-b"]);
+
+    fn names(chat: &ChatRecord) -> Vec<&str> {
+        chat.members
+            .iter()
+            .map(|m| m.display_name.as_str())
+            .collect()
+    }
+    assert_eq!(names(&loaded[0]), ["C", "B", "A"]);
+    assert_eq!(names(&loaded[1]), ["Three", "Two"]);
+    assert_eq!(names(&loaded[2]), ["One"]);
+    assert!(names(&loaded[3]).is_empty());
+    assert_eq!(names(&loaded[4]), ["Zed", "Ada", "Guest"]);
+}
+
+#[test]
+fn avatar_ids_needing_fetch_handles_missing_stale_boundary_and_fresh_rows() {
+    let store = Store::open_in_memory().unwrap();
+    let put = |id: &str, minute: u32| {
+        store
+            .upsert_avatar(&AvatarRecord {
+                user_id: id.to_owned(),
+                bytes: Some(vec![1, 2, 3]),
+                content_type: "image/png".to_owned(),
+                fetched_at: at(minute),
+            })
+            .unwrap();
+    };
+    put("stale", 9);
+    put("boundary", 10);
+    put("fresh", 15);
+
+    assert!(
+        store
+            .avatar_ids_needing_fetch(&[], at(10))
+            .unwrap()
+            .is_empty()
+    );
+    let ids = vec![
+        "missing".to_owned(),
+        "stale".to_owned(),
+        "boundary".to_owned(),
+        "fresh".to_owned(),
+    ];
+    assert_eq!(
+        store.avatar_ids_needing_fetch(&ids, at(10)).unwrap(),
+        vec!["missing", "stale"]
     );
 }

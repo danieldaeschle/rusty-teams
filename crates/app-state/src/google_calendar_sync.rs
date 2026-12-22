@@ -7,13 +7,18 @@ use chatsvc::{
     refresh_access_token,
 };
 
+/// The account id and calendar id of a calendar that did not load.
+pub type FailedCalendar = (String, String);
+
 /// Refresh tokens when needed and load events from every selected Google calendar.
+/// `failed` gets the calendars the result has no events of because they did not load.
 pub async fn fetch_google_events(
     teams_account: &Account,
     store: &Store,
     accounts: &mut CalendarAccounts,
     start: DateTime<Utc>,
     end: DateTime<Utc>,
+    failed: &mut Vec<FailedCalendar>,
 ) -> Result<(Vec<CalendarEvent>, Vec<String>), String> {
     let Some(oauth) = crate::google_oauth_client::resolve(teams_account, store).await else {
         // Connected accounts but no client id compiled in: say so instead of an empty week.
@@ -26,12 +31,7 @@ pub async fn fetch_google_events(
     // One rejected token must not hide calendars that still refresh.
     let mut account_errors = Vec::new();
     for index in 0..accounts.google_accounts.len() {
-        if let Err(error) = ensure_access_token(accounts, index, &oauth).await {
-            remember_account_error(&mut account_errors, error);
-            continue;
-        }
         let account = &accounts.google_accounts[index];
-        let access = account.tokens.access_token.clone();
         let account_id = account.id.clone();
         let calendars: Vec<(String, String)> = account
             .calendars
@@ -39,10 +39,7 @@ pub async fn fetch_google_events(
             .filter(|calendar| calendar.selected)
             .map(|calendar| (calendar.id.clone(), calendar.summary.clone()))
             .collect();
-        // Every calendar turned off (group check box): the account shows nothing.
-        if calendars.is_empty() && !account.calendars.is_empty() {
-            continue;
-        }
+        let all_off = calendars.is_empty() && !account.calendars.is_empty();
         let calendars = if calendars.is_empty() {
             vec![(
                 "primary".to_owned(),
@@ -51,6 +48,22 @@ pub async fn fetch_google_events(
         } else {
             calendars
         };
+        if let Err(error) = ensure_access_token(accounts, index, &oauth).await {
+            remember_account_error(&mut account_errors, error);
+            if !all_off {
+                failed.extend(
+                    calendars
+                        .into_iter()
+                        .map(|(id, _)| (account_id.clone(), id)),
+                );
+            }
+            continue;
+        }
+        // Every calendar turned off (group check box): the account shows nothing.
+        if all_off {
+            continue;
+        }
+        let access = accounts.google_accounts[index].tokens.access_token.clone();
         let client = GoogleCalendar::new(access);
         for (calendar_id, calendar_name) in calendars {
             match client.events(&calendar_id, start, end).await {
@@ -62,9 +75,13 @@ pub async fn fetch_google_events(
                     }
                     all.extend(events);
                 }
-                Err(error) => crate::diagnostics::record(format!(
-                    "calls: google calendar {calendar_id} not loaded: {error}"
-                )),
+                Err(error) => {
+                    crate::diagnostics::record(format!(
+                        "calls: google calendar {calendar_id} not loaded: {error}"
+                    ));
+                    remember_account_error(&mut account_errors, error.to_string());
+                    failed.push((account_id.clone(), calendar_id));
+                }
             }
         }
     }
