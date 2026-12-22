@@ -220,7 +220,7 @@ pub(crate) fn jitter_between(min: Duration, max: Duration, random: u64) -> Durat
     }
 }
 
-fn random_u64() -> u64 {
+pub(crate) fn random_u64() -> u64 {
     use std::hash::{BuildHasher, Hasher, RandomState};
     RandomState::new().build_hasher().finish()
 }
