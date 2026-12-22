@@ -71,12 +71,18 @@ impl SlotSelection {
     /// minutes are its times. On the day the clock goes forward, a time in the skipped
     /// hour does not exist in `zone`: it moves to when the clock resumes, and a block
     /// that would be left without time keeps its length from there. A block that runs to
-    /// midnight ends at 23:59, since the form keeps start and end on one date.
+    /// midnight ends at 23:59, since the form keeps start and end on one date. Where the
+    /// switch skips the rest of the evening, the day ends at the last minute before it.
     pub fn form_times<Tz: TimeZone + Copy>(&self, zone: Tz) -> FormTimes {
-        let start = existing_minute(self.date, self.start_minute, zone);
-        let mut end = existing_minute(self.date, self.end_minute, zone);
+        let day_end = day_end(self.date, zone);
+        let length = (self.end_minute - self.start_minute).max(1);
+        let mut start = existing_minute(self.date, self.start_minute, day_end, zone);
+        let mut end = existing_minute(self.date, self.end_minute, day_end, zone);
         if end <= start {
-            end = (start + (self.end_minute - self.start_minute).max(1)).min(MINUTES_PER_DAY);
+            end = (start + length).min(day_end);
+        }
+        if start >= day_end {
+            start = (day_end - length).max(0);
         }
         let time = |minute: i64| {
             let minute = minute.clamp(0, MINUTES_PER_DAY - 1);
@@ -86,29 +92,33 @@ impl SlotSelection {
         FormTimes {
             date: self.date,
             start: time(start),
-            end: if end >= MINUTES_PER_DAY {
-                NaiveTime::from_hms_opt(23, 59, 0).unwrap_or_default()
-            } else {
-                time(end)
-            },
+            end: time(if end >= day_end { day_end - 1 } else { end }),
         }
     }
 }
 
 /// `minute` on `date`, or the minute the clock resumes when a daylight saving switch skips
-/// it: never later, so a shortened end does not pass the end that was picked.
-fn existing_minute<Tz: TimeZone + Copy>(date: NaiveDate, minute: i64, zone: Tz) -> i64 {
-    if minute >= MINUTES_PER_DAY {
-        return minute;
-    }
-    let midnight = date.and_time(NaiveTime::MIN);
-    (minute..MINUTES_PER_DAY)
-        .find(|&later| {
-            zone.from_local_datetime(&(midnight + Duration::minutes(later)))
-                .earliest()
-                .is_some()
-        })
-        .unwrap_or(MINUTES_PER_DAY)
+/// it: never later, so a shortened end does not pass the end that was picked. `day_end` when
+/// the clock resumes on the next date.
+fn existing_minute<Tz: TimeZone>(date: NaiveDate, minute: i64, day_end: i64, zone: Tz) -> i64 {
+    (minute..day_end)
+        .find(|&later| exists(date, later, &zone))
+        .unwrap_or(day_end)
+}
+
+/// The minute after the last one `date` has in `zone`: midnight, except when a switch skips the
+/// end of the evening. A date the switch skips whole has none and counts as a full day.
+fn day_end<Tz: TimeZone>(date: NaiveDate, zone: Tz) -> i64 {
+    (0..MINUTES_PER_DAY)
+        .rev()
+        .find(|&minute| exists(date, minute, &zone))
+        .map_or(MINUTES_PER_DAY, |last| last + 1)
+}
+
+fn exists<Tz: TimeZone>(date: NaiveDate, minute: i64, zone: &Tz) -> bool {
+    zone.from_local_datetime(&(date.and_time(NaiveTime::MIN) + Duration::minutes(minute)))
+        .earliest()
+        .is_some()
 }
 
 /// The grid step a pixel offset inside a day column falls in, as its starting minute.
@@ -267,6 +277,20 @@ mod tests {
         let day = NaiveDate::from_ymd_opt(2027, 3, 21).unwrap();
         let plain = SlotSelection::between(day, 120, 120, 30).form_times(rome);
         assert_eq!((plain.start, plain.end), (time(2, 0), time(2, 30)));
+    }
+
+    #[test]
+    fn a_block_in_an_evening_a_switch_skips_ends_before_it() {
+        // Nuuk goes from 23:00 on 28 March 2026 to midnight: 23:00 to 23:59 do not exist.
+        let nuuk = chrono_tz::America::Nuuk;
+        let switch = NaiveDate::from_ymd_opt(2026, 3, 28).unwrap();
+        let form = |start: i64, end: i64| {
+            let form = SlotSelection::between(switch, start, end - 30, 30).form_times(nuuk);
+            (form.start, form.end)
+        };
+        assert_eq!(form(23 * 60, 23 * 60 + 30), (time(22, 30), time(22, 59)));
+        assert_eq!(form(22 * 60, 23 * 60 + 30), (time(22, 0), time(22, 59)));
+        assert_eq!(form(22 * 60, 22 * 60 + 30), (time(22, 0), time(22, 30)));
     }
 
     #[test]
