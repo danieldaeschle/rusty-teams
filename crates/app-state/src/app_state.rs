@@ -182,7 +182,7 @@ pub struct AppState {
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
     /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
-    personal_realtime_generation: u64,
+    pub(crate) personal_realtime_generation: u64,
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
     work_read_marks: crate::read_receipt::WorkReadMarks,

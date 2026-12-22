@@ -1974,17 +1974,32 @@ impl AppState {
             );
             return;
         };
+        let expected_launcher = launcher.clone();
+        let generation = self.personal_realtime_generation;
         let receiver =
             crate::runtime::spawn(async move { launcher.accept_ring(ring_id, mode).await });
         cx.spawn(async move |this, cx| {
             let handle = receiver.await.ok().flatten();
-            this.update(cx, |state, cx| match handle {
-                Some(handle) => state.begin_call(handle, model, conversation_id, cx),
-                None => state.raise_notice(
-                    app_base::ui_locale::tr("calls.notice.answer_failed"),
-                    None,
-                    cx,
-                ),
+            this.update(cx, |state, cx| {
+                let still_current = state
+                    .call_launcher
+                    .as_ref()
+                    .is_some_and(|current| std::sync::Arc::ptr_eq(current, &expected_launcher))
+                    && state.personal_realtime_generation == generation;
+                if !still_current {
+                    if let Some(handle) = handle {
+                        let _ = handle.commands.send(CallCommand::Hangup);
+                    }
+                    return;
+                }
+                match handle {
+                    Some(handle) => state.begin_call(handle, model, conversation_id, cx),
+                    None => state.raise_notice(
+                        app_base::ui_locale::tr("calls.notice.answer_failed"),
+                        None,
+                        cx,
+                    ),
+                }
             })
             .ok();
         })
