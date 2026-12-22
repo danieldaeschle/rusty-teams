@@ -130,6 +130,36 @@ fn the_base_knows_no_service() {
     assert!(found.is_empty(), "app-base must not depend on {found:?}");
 }
 
+/// A glob hides what a crate needs from the ones below it.
+#[test]
+fn no_crate_root_imports_a_whole_crate() {
+    let mut globs = Vec::new();
+    for entry in fs::read_dir(crates_folder()).expect("read crates directory") {
+        let folder = entry.expect("directory entry").path();
+        for file in ["src/lib.rs", "src/main.rs", "src/views/mod.rs"] {
+            let path = folder.join(file);
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            for line in text.lines() {
+                let import = line
+                    .trim_start_matches("pub ")
+                    .trim_start_matches("pub(crate) ");
+                if (import.starts_with("use state::*") || import.starts_with("use app_"))
+                    && import.ends_with("::*;")
+                {
+                    globs.push(format!("{}: {line}", path.display()));
+                }
+            }
+        }
+    }
+    assert!(
+        globs.is_empty(),
+        "name the modules instead:\n{}",
+        globs.join("\n")
+    );
+}
+
 #[test]
 fn every_app_crate_has_a_layer() {
     let known: BTreeSet<&str> = SHARED

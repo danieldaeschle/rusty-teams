@@ -15,14 +15,6 @@ pub fn describe_invocation(error: &agents::InvocationError) -> String {
     }
 }
 
-pub fn describe_delivery(error: &agents::DeliveryError) -> String {
-    use agents::DeliveryError;
-    match error {
-        DeliveryError::SessionGone => tr("errors.delivery.session_gone"),
-        DeliveryError::Failed(message) => localize_agent_message(message),
-    }
-}
-
 /// Text of the messages the `agents` crate builds as plain strings (run failures, delivery,
 /// the settings Test button). Unknown text is returned unchanged.
 pub fn localize_agent_message(message: &str) -> String {

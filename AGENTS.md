@@ -57,9 +57,14 @@ Every feature has its own crate, so an edit rebuilds that crate, the crates abov
 |---|---|
 | Binary | `app` |
 | Features | `app-agents`, `app-calendar`, `app-calendar-state`, `app-call`, `app-cards`, `app-composer`, `app-conversation`, `app-notify`, `app-people`, `app-settings`, `app-sidebar`, `app-viewers` |
-| Shared | `app-widgets` (reads `AppState`), `app-state`, `app-ui-kit`, `app-call-model`, `app-base` |
+| Shared state | `app-agents-state` (agent runs, MCP server, proposals, activity center), `app-state` (`AppState`), `app-call-model` |
+| Shared views | `app-widgets` (reads the app state), `app-ui-kit` (does not: theme, emoji, plain widgets) |
+| Foundation | `app-desktop` (tray, badge, toasts, sounds), `app-demo` (sample content), `app-base` (no Teams, no agents) |
 
 - A feature crate uses another feature crate only when `crates/app/src/crate_layers.rs` lists it. A test checks that.
+- Every crate names what it takes from the crates below in its `lib.rs` and `views/mod.rs`. No glob import of a whole crate.
+- What only one feature uses lives in that feature.
+- Call actions stay in `app-state`: almost every one changes a call together with other state. Pure call state belongs in `app-call-model`.
 - Code that two features need goes to `app-widgets`, or to `app-ui-kit` when it does not read `AppState`.
 - A feature reaches the shell (main window, quit, sign out, pop out) through `crates/app-widgets/src/views/app_hooks.rs`.
 - A feature with much state keeps it in an entity of its own above `AppState`, as `app-calendar-state` does. It updates `AppState` through methods; `AppState` answers with events only, because an update from both sides at once panics. Only the crates that show the state depend on it.

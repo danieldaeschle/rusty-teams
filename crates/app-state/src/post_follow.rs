@@ -9,9 +9,6 @@ use crate::runtime;
 pub fn turn_off_notifications() -> String {
     app_base::ui_locale::tr("state.notifications.turn_off")
 }
-pub fn turn_on_notifications() -> String {
-    app_base::ui_locale::tr("state.notifications.turn_on")
-}
 
 type PostKey = (String, String);
 

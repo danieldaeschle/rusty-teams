@@ -731,11 +731,6 @@ impl NotificationCenter {
             .unwrap_or(false)
     }
 
-    pub fn handle_incoming(&mut self, incoming: Incoming, cx: &mut Context<Self>) {
-        let app = self.app.clone();
-        self.handle_incoming_from(&app, incoming, cx);
-    }
-
     fn handle_incoming_from(
         &mut self,
         source: &Entity<AppState>,
