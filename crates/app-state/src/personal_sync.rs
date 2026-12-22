@@ -1277,14 +1277,6 @@ async fn fetch_changed_messages(
         (chat_id, page)
     }));
     while let Some((chat_id, answer)) = answers.next().await {
-        done += 1;
-        if show_progress {
-            let _ = events.send(BackendEvent::SyncProgress(Some(SyncProgress {
-                phase: "Syncing messages".to_owned(),
-                done,
-                total,
-            })));
-        }
         let page = match answer {
             Ok(page) => page,
             Err(error) => {
@@ -1308,7 +1300,7 @@ async fn fetch_changed_messages(
                 log::warn!("personal messages for {chat_id} not stored: {error}");
                 continue;
             }
-            let oldest = records.iter().map(|r| r.created_at).min();
+            let oldest = records.iter().map(|record| record.created_at).min();
             let _ = store.update_sync_state(&chat_id, |state| {
                 if state.older_cursor.is_none() && state.oldest_loaded.is_none() {
                     state.older_cursor = page.next_url.clone();
