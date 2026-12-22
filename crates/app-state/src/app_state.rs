@@ -2425,9 +2425,20 @@ impl AppState {
                 cx.emit(AppEvent::OrgMessage(message));
                 cx.notify();
             }
-            BackendEvent::Synced(time) => {
+            BackendEvent::Synced { at, full } => {
+                if full
+                    && !self.mode.demo
+                    && !self.mode.read_only
+                    && let Some(engine) = self.engine.clone()
+                {
+                    crate::runtime::handle().spawn(async move {
+                        if engine.retry_discarded_attachments().await.is_err() {
+                            crate::diagnostics::record("attachments: discard retry interrupted");
+                        }
+                    });
+                }
                 let first = self.last_sync.is_none();
-                self.last_sync = Some(time);
+                self.last_sync = Some(at);
                 if !first {
                     return;
                 }

@@ -265,7 +265,7 @@ pub(super) struct MarkdownPreview {
 }
 
 impl MarkdownPreview {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         MarkdownPreview {
             enabled: false,
             showing: false,

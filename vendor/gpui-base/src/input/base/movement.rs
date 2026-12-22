@@ -46,7 +46,9 @@ impl<M: InputModeKind> InputBaseState<M> {
                 let typed = self.text.slice_line(row).chars().filter(|character| {
                     let start = offset;
                     offset += character.len_utf8();
-                    let is_inside = |token: &InlineTokenSpan| token.range().contains(&start);
+                    let is_inside = |token: &InlineTokenSpan| {
+                        !token.token().is_displayed_as_text() && token.range().contains(&start)
+                    };
                     !self.token_spans().iter().any(is_inside)
                 });
                 gpui::reads_from_right(typed)

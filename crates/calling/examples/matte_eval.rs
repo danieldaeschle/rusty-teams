@@ -180,6 +180,7 @@ fn matte_of(segmenter: &mut FixedSegmenter, rgba: &[u8]) -> (Matte, f64, f64) {
         .expect("mask");
     let infer_ms = started.elapsed().as_secs_f64() * 1000.;
     let started = Instant::now();
+    mask.clean_shape();
     tighten_edges(&mut mask);
     let matte = refine_with(&mask, Planes::of(&camera), settings());
     (matte, infer_ms, started.elapsed().as_secs_f64() * 1000.)
