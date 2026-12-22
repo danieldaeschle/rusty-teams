@@ -10,7 +10,6 @@ doctest = false
 
 # Everything but the geometry helpers is Windows-only; tests build the shared modules everywhere.
 [target.'cfg(windows)'.dependencies]
-app-base.workspace = true
 serde_json.workspace = true
 session.workspace = true
 tokio.workspace = true

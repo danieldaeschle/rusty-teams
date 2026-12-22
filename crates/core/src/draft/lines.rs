@@ -69,6 +69,30 @@ pub(super) fn numbered_marker(line: &str) -> Option<(usize, u32)> {
     Some((digits + 2, line[..digits].parse().ok()?))
 }
 
+/// New markers by line, in order, for `splice_each`: a splice per line would make changing
+/// many lines quadratic.
+#[derive(Default)]
+struct NewMarkers {
+    lines: Vec<usize>,
+    edits: Vec<(Range<usize>, String)>,
+}
+
+impl NewMarkers {
+    fn push(&mut self, line: usize, marker: Range<usize>, new: String) {
+        debug_assert!(self.lines.last().is_none_or(|last| *last < line));
+        self.lines.push(line);
+        self.edits.push((marker, new));
+    }
+    /// The number line `at` starts with, counting its new marker.
+    fn number(&self, text: &str, ranges: &[Range<usize>], at: usize) -> Option<u32> {
+        let head = match self.lines.binary_search(&at) {
+            Ok(found) => self.edits[found].1.as_str(),
+            Err(_) => &text[ranges[at].clone()],
+        };
+        numbered_marker(head).map(|(_, number)| number)
+    }
+}
+
 impl Draft {
     pub fn line_ranges(&self) -> Vec<Range<usize>> {
         let mut ranges = Vec::with_capacity(self.lines.len());
@@ -144,6 +168,7 @@ impl Draft {
             LineKind::Indent(_) if !shift => None,
             LineKind::Indent(_) => {
                 self.splice(cursor..cursor, "\n", &[]);
+                self.lines[index] = kind.clone();
                 self.lines[index + 1] = kind;
                 Some(cursor + 1)
             }
@@ -217,6 +242,10 @@ impl Draft {
             match next {
                 Some(character) => {
                     self.splice(content.start..content.start + character.len_utf8(), "", &[]);
+                }
+                // An empty item keeps a table below it, as Delete at a line end does.
+                None if self.lines.get(index + 1).is_some_and(LineKind::is_table) => {
+                    return Some(content.start);
                 }
                 None if index + 1 < self.lines.len() => {
                     let next_content = self.content_range(index + 1);
@@ -300,14 +329,17 @@ impl Draft {
         if !lines.clone().all(|index| self.lines[index].is_in_list()) {
             return false;
         }
-        for index in lines {
-            let target = if outdent {
-                outdent_list(&self.lines[index])
-            } else {
-                indent_list(&self.lines[index])
-            };
-            self.set_line_kind(index, target, None, 0);
-        }
+        let kinds = lines
+            .map(|index| {
+                let target = if outdent {
+                    outdent_list(&self.lines[index])
+                } else {
+                    indent_list(&self.lines[index])
+                };
+                (index, target)
+            })
+            .collect::<Vec<_>>();
+        self.set_line_kinds(kinds);
         self.repair(0);
         true
     }
@@ -315,6 +347,7 @@ impl Draft {
     /// block indent step.
     pub fn indent_blocks(&mut self, range: Range<usize>, outdent: bool) {
         self.journal = Journal::default();
+        let mut kinds = Vec::new();
         for index in self.selected_items(&range) {
             let kind = self.lines[index].clone();
             let target = match (&kind, outdent) {
@@ -326,8 +359,9 @@ impl Draft {
                 (LineKind::Indent(level), true) => LineKind::Indent(level - 1),
                 _ => continue,
             };
-            self.set_line_kind(index, target, None, 0);
+            kinds.push((index, target));
         }
+        self.set_line_kinds(kinds);
         self.repair(0);
     }
     /// Decrease indent has something to lift: a list item or an indented paragraph.
@@ -342,15 +376,17 @@ impl Draft {
         let target = level.map_or(LineKind::Text, |level| {
             LineKind::Heading(level.clamp(1, MAX_HEADING))
         });
-        for index in self.selected_lines(&range) {
-            let current = &self.lines[index];
-            if current.object_mark().is_some() || matches!(current, LineKind::Code(_)) {
-                continue;
-            }
-            if *current != target {
-                self.set_line_kind(index, target.clone(), None, 0);
-            }
-        }
+        let kinds = self
+            .selected_lines(&range)
+            .filter(|index| {
+                let current = &self.lines[*index];
+                current.object_mark().is_none()
+                    && !matches!(current, LineKind::Code(_))
+                    && *current != target
+            })
+            .map(|index| (index, target.clone()))
+            .collect::<Vec<_>>();
+        self.set_line_kinds(kinds);
         self.repair(0);
     }
     /// The paragraph style of the cursor's line: `None` for Paragraph.
@@ -391,6 +427,7 @@ impl Draft {
         let all = lines
             .clone()
             .all(|index| self.lines[index].same_format(&kind));
+        let mut kinds = Vec::new();
         for index in lines {
             let current = self.lines[index].clone();
             if current.is_table() {
@@ -410,9 +447,10 @@ impl Draft {
                 _ => kind.clone(),
             };
             if target != current {
-                self.set_line_kind(index, target, None, 0);
+                kinds.push((index, target));
             }
         }
+        self.set_line_kinds(kinds);
         self.repair(0);
     }
     /// The lines of the code block at `cursor`: the run of code lines with one language.
@@ -535,8 +573,8 @@ impl Draft {
         let at_end = self.line_ranges()[index].end == cursor;
         (at_end && self.lines.get(index + 1).is_some_and(LineKind::is_table)).then_some(index + 1)
     }
-    /// Down or Right at the very end of a quote that ends the draft: a text line below it,
-    /// like the empty paragraph Teams keeps after a quote.
+    /// Down or Right (Left in right-to-left text) at the very end of a quote that ends the
+    /// draft: a text line below it, like the empty paragraph Teams keeps after a quote.
     pub fn leave_quote_at_end(&mut self, cursor: usize) -> Option<usize> {
         self.journal = Journal::default();
         let end = self.text.len();
@@ -657,12 +695,9 @@ impl Draft {
         self.repair(end)
     }
     /// `set_line_kind` for each inserted line, in order, but the first when it keeps its kind.
-    /// The markers go into the text in one pass: a splice per line would make a paste of
-    /// many lines quadratic.
     fn set_pasted_kinds(&mut self, index: usize, lines: &[DraftLine], line_was_empty: bool) {
         let ranges = self.line_ranges();
-        // Line index and marker, by line.
-        let mut markers: Vec<(usize, String)> = Vec::new();
+        let mut markers = NewMarkers::default();
         let mut rest = lines.len();
         for (position, line) in lines.iter().enumerate() {
             let line_index = index + position;
@@ -679,93 +714,20 @@ impl Draft {
             }
             self.lines[line_index] = line.kind.clone();
             let expected = self.expected_marker_with(line_index, line.number, &|at| {
-                // A marker this paste adds is the start of its line.
-                let head = match markers.binary_search_by_key(&at, |(line, _)| *line) {
-                    Ok(found) => markers[found].1.as_str(),
-                    Err(_) => &self.text[ranges[at].clone()],
-                };
-                numbered_marker(head).map(|(_, number)| number)
+                markers.number(&self.text, &ranges, at)
             });
             if !expected.is_empty() {
-                markers.push((line_index, expected));
+                let start = ranges[line_index].start;
+                markers.push(line_index, start..start, expected);
             }
         }
-        self.insert_line_markers(&ranges, &markers);
+        self.splice_each(&markers.edits, 0);
         for (position, line) in lines.iter().enumerate().skip(rest) {
             let first_and_kept = position == 0 && !line_was_empty;
             if !first_and_kept && line.kind != self.lines[index + position] {
                 self.set_line_kind(index + position, line.kind.clone(), line.number, 0);
             }
         }
-    }
-    /// Puts each marker at the start of its line, as one `splice` each would.
-    fn insert_line_markers(&mut self, ranges: &[Range<usize>], markers: &[(usize, String)]) {
-        if markers.is_empty() {
-            return;
-        }
-        // Where each marker goes in the text before and after the markers.
-        let starts: Vec<usize> = markers
-            .iter()
-            .map(|(line, _)| ranges[*line].start)
-            .collect();
-        let mut inserted_starts = Vec::with_capacity(markers.len());
-        let mut text = String::with_capacity(
-            self.text.len()
-                + markers
-                    .iter()
-                    .map(|(_, marker)| marker.len())
-                    .sum::<usize>(),
-        );
-        let mut copied = 0;
-        for (start, (_, marker)) in starts.iter().zip(markers) {
-            text.push_str(&self.text[copied..*start]);
-            inserted_starts.push(text.len());
-            text.push_str(marker);
-            copied = *start;
-        }
-        text.push_str(&self.text[copied..]);
-        let inserted = text.len() - self.text.len();
-        // `splice` moves a start at the insertion past it and leaves an end there.
-        let shift = |position: usize, moves: &dyn Fn(usize) -> bool| {
-            let count = starts.partition_point(|start| moves(*start));
-            position
-                + inserted_starts
-                    .get(count)
-                    .map_or(inserted, |at| at - starts[count])
-        };
-        let mut marks = Vec::with_capacity(self.marks.len());
-        for mark in std::mem::take(&mut self.marks) {
-            let start = shift(mark.range.start, &|at| at <= mark.range.start);
-            let end = shift(mark.range.end, &|at| at < mark.range.end);
-            // A mark across a marker leaves it out, as `splice` does.
-            let mut from = start;
-            let first = inserted_starts.partition_point(|at| *at < start);
-            for (at, (_, marker)) in inserted_starts[first..].iter().zip(&markers[first..]) {
-                if *at >= end {
-                    break;
-                }
-                if from < *at {
-                    marks.push(Mark {
-                        range: from..*at,
-                        kind: mark.kind.clone(),
-                    });
-                }
-                from = at + marker.len();
-            }
-            if from < end {
-                marks.push(Mark {
-                    range: from..end,
-                    kind: mark.kind,
-                });
-            }
-        }
-        self.text = text;
-        self.marks = marks;
-        self.normalize_marks();
-        // Every marker is inside or next to the inserted lines, so the journal merges them
-        // into the edit that inserted those lines, as it does one splice at a time.
-        self.journal
-            .record(starts[0]..starts[0], inserted, &self.text);
     }
     /// `insert_lines` for a paste. A table at its end keeps a line below it for the caret and
     /// the text that followed, as a table at its start gets a line above.
@@ -823,8 +785,11 @@ impl Draft {
     /// Leading and trailing blank lines and spaces dropped.
     pub fn trimmed(&self) -> Draft {
         let mut lines = self.slice(0..self.text.len());
-        let blank =
-            |line: &DraftLine| line.kind == LineKind::Text && line.content.trim().is_empty();
+        // An empty indented line is as empty as a plain one: Shift+Enter leaves one at either end.
+        let blank = |line: &DraftLine| {
+            matches!(line.kind, LineKind::Text | LineKind::Indent(_))
+                && line.content.trim().is_empty()
+        };
         while lines.len() > 1 && lines.first().is_some_and(blank) {
             lines.remove(0);
         }
@@ -991,6 +956,21 @@ impl Draft {
         let expected = self.expected_marker(index, number);
         self.replace_marker(marker, &expected, cursor)
     }
+    /// `set_line_kind` for each line in turn, in order, with no number of its own.
+    fn set_line_kinds(&mut self, kinds: impl IntoIterator<Item = (usize, LineKind)>) {
+        let ranges = self.line_ranges();
+        let mut markers = NewMarkers::default();
+        for (index, kind) in kinds {
+            let line = ranges[index].clone();
+            let length = marker_len(&self.lines[index], &self.text[line.clone()]);
+            self.lines[index] = kind;
+            // Only an ordered item's number counts, and its new marker always holds one.
+            let expected = self
+                .expected_marker_with(index, None, &|at| markers.number(&self.text, &ranges, at));
+            markers.push(index, line.start..line.start + length, expected);
+        }
+        self.splice_each(&markers.edits, 0);
+    }
     pub(super) fn replace_marker(
         &mut self,
         marker: Range<usize>,
@@ -1061,8 +1041,8 @@ impl Draft {
     pub(super) fn repair(&mut self, cursor: usize) -> usize {
         let mut cursor = self.repair_objects(cursor);
         cursor = self.repair_code_headers(cursor);
-        // Rebuilt only after a splice: once per line would make a paste of many lines quadratic.
-        let mut ranges = self.line_ranges();
+        let ranges = self.line_ranges();
+        let mut renumbered = NewMarkers::default();
         for index in 0..self.lines.len() {
             let kind = self.lines[index].clone();
             if kind.is_list_continuation() {
@@ -1077,7 +1057,7 @@ impl Draft {
             }
             let line = ranges[index].clone();
             let expected = self.expected_marker_with(index, None, &|at| {
-                numbered_marker(&self.text[ranges[at].clone()]).map(|(_, number)| number)
+                renumbered.number(&self.text, &ranges, at)
             });
             let current = &self.text[line.clone()];
             if current.starts_with(&expected) {
@@ -1085,14 +1065,12 @@ impl Draft {
             }
             match numbered_marker(current) {
                 Some((length, _)) if kind.list_ordered() == Some(true) => {
-                    cursor =
-                        self.replace_marker(line.start..line.start + length, &expected, cursor);
-                    ranges = self.line_ranges();
+                    renumbered.push(index, line.start..line.start + length, expected);
                 }
                 _ => self.lines[index] = kind.exit_list(),
             }
         }
-        cursor
+        self.splice_each(&renumbered.edits, cursor)
     }
 }
 

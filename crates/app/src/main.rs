@@ -4,42 +4,54 @@
 )]
 
 mod account_session;
-mod active_appearance;
-mod active_locale;
-mod agent_direct;
-pub mod agents;
 #[cfg(target_os = "macos")]
 mod app_menu;
-pub mod call;
+#[cfg(test)]
+mod crate_layers;
 mod http_identity;
-mod i18n;
-mod inline_video;
-mod keyboard_layout;
+#[cfg(test)]
+mod keyboard_layout_tests;
 #[cfg(test)]
 mod layout_guard;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_browser;
-#[cfg(target_os = "linux")]
-mod linux_install;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
-mod linux_update;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
-mod main_window;
-mod mermaid;
-pub mod notify;
 mod quit;
-mod reopen_view;
-mod settings;
 mod sign_out;
-mod video_player;
 mod views;
-mod window_corners;
 mod window_placement;
 
-pub use state::*;
+pub use app_agents::agents;
+use app_agents_state::{activity_center, agent_api};
+use app_base::{autostart, crash_log, diagnostics, frame_log, updater, user_activity};
+#[cfg(test)]
+use app_base::{downloads, format};
+pub use app_call::call;
+use app_conversation::{agent_direct, inline_video};
+use app_desktop::single_instance;
+pub use app_notify::notify;
+#[cfg(target_os = "linux")]
+use app_settings::linux_install;
+use app_settings::{linux_update, quit_confirm, reopen_view, settings};
+use app_sidebar::chat_filter;
+#[cfg(test)]
+use app_ui_kit::render;
+use app_ui_kit::{appearance, theme, window_corners, zoom};
+use app_viewers::{mermaid, video_player};
+use app_widgets::{active_appearance, active_locale, i18n, keyboard_layout, main_window};
+#[cfg(windows)]
+use state::webview_sign_in;
+use state::{
+    app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,
+    connection_banner, data, demo, external_browser, manage_team, notice, org_actions,
+    settings_section, sidebar_model,
+};
+#[cfg(test)]
+use state::{channel_files, chat_settings_actions, demo_profiles};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -53,7 +65,6 @@ use crate::call::remote_command::{
     ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
 };
 use account_session::AccountSession;
-pub use app_base::updater;
 use views::shell::{OpenTarget, Startup, bind_keys};
 
 const LINUX_APP_ID: &str = "rusty-teams";
@@ -357,7 +368,7 @@ fn main() {
     mac_terminate::install();
 
     application
-        .with_assets(app_base::assets::AppAssets)
+        .with_assets(app_ui_kit::assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]
@@ -415,7 +426,7 @@ fn main() {
                     state.raise_notice(app_base::ui_locale::tr(key), None, cx)
                 });
             }
-            cx.set_global(views::shell::UserActive(user_activity::track(
+            cx.set_global(views::app_hooks::UserActive(user_activity::track(
                 user_input.clone(),
             )));
             views::shell::install_globals(&state, user_input, cx);

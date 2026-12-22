@@ -113,7 +113,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     # webrtc-sys compiles its C++ against the hermetic libc++ inside the libwebrtc
     # artifact, which needs a clang as new as that libc++ (clang 21 today, see
     # check_clang_version in vendor/webrtc-sys/build.rs). The distro clang is older
@@ -145,7 +145,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' }}
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -172,7 +172,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' && needs.changes.outputs.macos != 'false' }}
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -186,7 +186,11 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check
-        run: cargo check -p app --all-targets
+        run: >-
+          cargo check --all-targets -p app -p app-base -p app-desktop -p app-demo -p app-ui-kit
+          -p app-widgets -p app-viewers -p app-cards -p app-people
+          -p app-agents -p app-agents-state -p app-calendar -p app-calendar-state -p app-composer -p app-conversation
+          -p app-call -p app-notify -p app-sidebar -p app-settings
 
       - name: Loaded org tests
         run: cargo test -p app loaded_orgs

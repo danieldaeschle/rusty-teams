@@ -18,7 +18,7 @@ use super::cookie_fetch::PersonalCookieTransport;
 use super::protocol::{PersonalOperation, PersonalProtocol};
 use crate::error::Result as ChatResult;
 use crate::messages::{MessageTransport, ensure_success};
-use crate::presence::{MAX_PRESENCE_IDS, UserPresence};
+use crate::presence::{MAX_PRESENCE_IDS, UserPresence, non_empty_str};
 
 pub const PERSONAL_PRESENCE_URL: &str = "https://presence.teams.live.com/v1/presence/getpresence/";
 /// The global host redirects an account to its region, and a browser refuses that redirect for a
@@ -209,6 +209,8 @@ pub fn parse_presences(body: &Value) -> Vec<UserPresence> {
                         .and_then(Value::as_str)
                         .map(str::to_owned)
                 },
+                last_active_at: non_empty_str(presence, "lastActiveTime"),
+                device_type: non_empty_str(presence, "deviceType"),
             })
         })
         .collect()
@@ -353,5 +355,35 @@ mod tests {
             }
         }]));
         assert_eq!(parsed[0].activity.as_deref(), Some("OutOfOffice"));
+    }
+
+    #[test]
+    fn parse_presences_reads_last_active_and_off_work() {
+        let parsed = parse_presences(&json!([
+            {
+                "mri": "8:live:offwork",
+                "presence": {
+                    "availability": "Offline",
+                    "activity": "OffWork",
+                    "deviceType": "Mobile",
+                    "lastActiveTime": "2026-12-21T09:30:00Z"
+                },
+                "status": 20000
+            },
+            {
+                "mri": "8:live:offline",
+                "presence": {"availability": "Offline", "activity": "Offline"},
+                "status": 20000
+            }
+        ]));
+        assert_eq!(parsed.len(), 2);
+        assert!(parsed[0].is_off_work());
+        assert_eq!(parsed[0].device_type.as_deref(), Some("Mobile"));
+        assert_eq!(
+            parsed[0].last_active_at.as_deref(),
+            Some("2026-12-21T09:30:00Z")
+        );
+        assert!(!parsed[1].is_off_work());
+        assert_eq!(parsed[1].last_active_at, None);
     }
 }
