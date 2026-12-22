@@ -95,23 +95,20 @@ impl SlotSelection {
     }
 }
 
-/// `minute` on `date`, or the first quarter hour after it that exists in `zone` when a
-/// daylight saving switch skips it.
+/// `minute` on `date`, or the minute the clock resumes when a daylight saving switch skips
+/// it: never later, so a shortened end does not pass the end that was picked.
 fn existing_minute<Tz: TimeZone + Copy>(date: NaiveDate, minute: i64, zone: Tz) -> i64 {
     if minute >= MINUTES_PER_DAY {
         return minute;
     }
     let midnight = date.and_time(NaiveTime::MIN);
-    (0..=16)
-        .map(|quarter| minute + 15 * quarter)
+    (minute..MINUTES_PER_DAY)
         .find(|&later| {
-            later >= MINUTES_PER_DAY
-                || zone
-                    .from_local_datetime(&(midnight + Duration::minutes(later)))
-                    .earliest()
-                    .is_some()
+            zone.from_local_datetime(&(midnight + Duration::minutes(later)))
+                .earliest()
+                .is_some()
         })
-        .unwrap_or(minute)
+        .unwrap_or(MINUTES_PER_DAY)
 }
 
 /// The grid step a pixel offset inside a day column falls in, as its starting minute.
@@ -257,6 +254,15 @@ mod tests {
         // From inside it to later: only the start moves.
         assert_eq!(form(150, 240), (time(3, 0), time(4, 0)));
         assert_eq!(form(600, 660), (time(10, 0), time(11, 0)));
+        // An end ten minutes early, as Outlook's shortening makes it, inside the skipped hour:
+        // it ends when the clock resumes, the end that was picked, and never after.
+        let shortened = SlotSelection {
+            date: switch,
+            start_minute: 90,
+            end_minute: 170,
+        }
+        .form_times(rome);
+        assert_eq!((shortened.start, shortened.end), (time(1, 30), time(3, 0)));
         // A day without a switch keeps every time.
         let day = NaiveDate::from_ymd_opt(2027, 3, 21).unwrap();
         let plain = SlotSelection::between(day, 120, 120, 30).form_times(rome);

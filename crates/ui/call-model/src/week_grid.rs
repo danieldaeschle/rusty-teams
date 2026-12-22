@@ -1,7 +1,9 @@
 use chatsvc::{CalendarEvent, ResponseType, ShowAs};
 
 pub use crate::calendar_prefs::WeekendWorkWeek;
-use chrono::{DateTime, Datelike, Duration, Months, NaiveDate, NaiveTime, TimeZone, Utc, Weekday};
+use chrono::{
+    DateTime, Datelike, Duration, Months, NaiveDate, NaiveTime, Offset, TimeZone, Utc, Weekday,
+};
 
 pub const MINUTES_PER_DAY: i64 = 24 * 60;
 pub const MONTH_GRID_DAYS: i64 = 42;
@@ -197,13 +199,18 @@ pub fn work_week_for(today: NaiveDate, layout: &WeekLayout) -> NaiveDate {
 
 /// When `date` starts in `zone`, with the offset of that date (a time zone with daylight
 /// saving time has two). A daylight saving switch at midnight skips or repeats it: the day
-/// then starts when the clock resumes, or at the first midnight.
+/// then starts when the clock jumps past midnight, or at the first midnight.
 pub fn local_midnight<Tz: TimeZone + Copy>(date: NaiveDate, zone: Tz) -> DateTime<Utc> {
     let midnight = date.and_time(NaiveTime::MIN);
-    (0..=4)
-        .map(|quarter| midnight + Duration::minutes(15 * quarter))
-        .find_map(|local| zone.from_local_datetime(&local).earliest())
-        .map_or_else(|| midnight.and_utc(), |start| start.with_timezone(&Utc))
+    if let Some(start) = zone.from_local_datetime(&midnight).earliest() {
+        return start.with_timezone(&Utc);
+    }
+    // The clock jumps at the instant that would have been midnight by the offset before the
+    // switch, however long the skipped stretch; a day before, that offset still holds.
+    let before = zone
+        .offset_from_utc_datetime(&(midnight - Duration::days(1)))
+        .fix();
+    (midnight - Duration::seconds(before.local_minus_utc().into())).and_utc()
 }
 
 /// UTC range from the first date's midnight to the midnight after the last date.
@@ -1152,5 +1159,14 @@ mod tests {
         ];
         let days = week_days(&meetings, &[day], santiago);
         assert_eq!(block_minutes(&days), [(60, 90), (540, 570)]);
+    }
+
+    #[test]
+    fn a_day_a_switch_skips_whole_starts_and_ends_when_the_clock_jumps() {
+        // Samoa went from 29 to 31 December 2011: the 30th never began there.
+        let apia = chrono_tz::Pacific::Apia;
+        let jump = Utc.with_ymd_and_hms(2011, 12, 30, 10, 0, 0).unwrap();
+        assert_eq!(local_midnight(date(2011, 12, 30), apia), jump);
+        assert_eq!(local_midnight(date(2011, 12, 31), apia), jump);
     }
 }
