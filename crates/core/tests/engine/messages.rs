@@ -1190,6 +1190,29 @@ async fn channel_mentions_use_the_parent_roster_only_for_standard_channels() {
 }
 
 #[tokio::test]
+async fn channel_mentions_never_restore_recent_authors_after_denial_or_missing_names() {
+    for denied_roster in [true, false] {
+        let mut fake = Fake::default();
+        fake.denied_roster = denied_roster;
+        *fake.channel_roster.lock().unwrap() = Some(vec![
+            serde_json::from_value(json!({"userId":"unknown","displayName":null})).unwrap(),
+        ]);
+        let fake = Arc::new(fake);
+        let engine = channel_engine(&fake).await;
+        engine.fetch_newer(CHANNEL).await.unwrap();
+        let found = engine.mention_candidates(CHANNEL, "", 10).await.unwrap();
+        assert!(!found.iter().any(|entry| matches!(
+            entry,
+            MentionCandidate::Person(_)
+                | MentionCandidate::Tag {
+                    member_count: Some(0),
+                    ..
+                }
+        )));
+    }
+}
+
+#[tokio::test]
 async fn channel_mentions_restore_known_names_only_for_confirmed_member_ids() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;

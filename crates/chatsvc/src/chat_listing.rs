@@ -428,12 +428,15 @@ mod tests {
     #[tokio::test]
     async fn channel_roster_follows_member_pages_on_the_original_proxy() {
         let transport = canned(vec![
-            json!({"members":[{"id":"self"}],"nextLink":"https://emea.ng.msg.teams.microsoft.com/v1/threads/19%3Ach/members?skip=1"}),
-            json!({"members":[{"id":"other"}]}),
+            json!({"members":[{"id":"8:orgid:self"}],"nextLink":"https://emea.ng.msg.teams.microsoft.com/v1/threads/19%3Ach/members?skip=1"}),
+            json!({"members":[{"id":"8:orgid:other"}]}),
         ]);
         let listing = ChatListing::with_transport(&transport, "emea");
         let members = listing.channel_members("19:ch").await.unwrap();
-        assert_eq!(members, [json!({"id":"self"}), json!({"id":"other"})]);
+        assert_eq!(
+            members,
+            [json!({"id":"8:orgid:self"}), json!({"id":"8:orgid:other"})]
+        );
         let urls = transport.requests.lock().unwrap();
         assert_eq!(
             urls[1],
@@ -444,7 +447,7 @@ mod tests {
     #[tokio::test]
     async fn channel_roster_rejects_links_to_another_thread_instead_of_returning_partial_results() {
         let transport = canned(vec![
-            json!({"members":[{"id":"self"}],"nextLink":"https://emea.ng.msg.teams.microsoft.com/v1/threads/other/members?skip=1"}),
+            json!({"members":[{"id":"8:orgid:self"}],"nextLink":"https://emea.ng.msg.teams.microsoft.com/v1/threads/other/members?skip=1"}),
         ]);
         let listing = ChatListing::with_transport(&transport, "emea");
         assert!(listing.channel_members("private").await.is_err());

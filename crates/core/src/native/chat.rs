@@ -241,6 +241,23 @@ fn rfc3339(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn roster_members_keep_people_from_both_pages_and_skip_bots() {
+        let rows = [
+            json!({"id":"8:orgid:self"}),
+            json!({"id":"28:bot"}),
+            json!({"id":"8:orgid:other"}),
+        ];
+        let people = super::roster_members(&rows);
+        assert_eq!(
+            people
+                .iter()
+                .map(|p| p.user_id.as_str())
+                .collect::<Vec<_>>(),
+            ["self", "other"]
+        );
+    }
+
+    #[test]
     fn a_channel_thread_from_the_aggregator_is_no_chat() {
         let channel = json!({"id": "19:c@thread.skype", "threadType": "topic", "chatType": "chat", "isOneOnOne": false});
         assert!(is_team_thread(&channel));

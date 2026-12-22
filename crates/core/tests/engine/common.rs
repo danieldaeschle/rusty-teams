@@ -135,6 +135,7 @@ pub(crate) struct Fake {
     pub(crate) chatsvc_posts: Mutex<Vec<(String, String, String, serde_json::Value)>>,
     pub(crate) folder_requests: Mutex<usize>,
     pub(crate) directory_users: Mutex<Vec<User>>,
+    pub(crate) denied_roster: bool,
     pub(crate) channel_roster: Mutex<Option<Vec<Member>>>,
     pub(crate) missing_mention_scopes: bool,
     pub(crate) horizons: Mutex<Vec<chatsvc::MemberHorizon>>,
@@ -1441,11 +1442,12 @@ impl Remote for Handle {
         if self.missing_mention_scopes {
             return Err(graph::Error::Session(session::Error::LoginRequired(String::new())).into());
         }
-        self.channel_roster
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or(Error::Unsupported("channel members"))
+        if self.denied_roster {
+            return Err(graph::Error::NotAMember.into());
+        }
+        self.channel_roster.lock().unwrap().clone().ok_or_else(|| {
+            graph::Error::Session(session::Error::api(0, "offline", json!({}))).into()
+        })
     }
 
     async fn team_tag_cards(&self, thread: &str) -> Result<Vec<chatsvc::pins::TagCard>> {
@@ -1463,6 +1465,8 @@ impl Remote for Handle {
             return Err(graph::Error::Session(session::Error::LoginRequired(String::new())).into());
         }
         Ok(vec![
+            serde_json::from_value(json!({"id":"empty", "displayName":"Empty", "memberCount":0}))
+                .unwrap(),
             serde_json::from_value(
                 json!({"id": "tag-design", "displayName": "Designers", "memberCount": 4}),
             )

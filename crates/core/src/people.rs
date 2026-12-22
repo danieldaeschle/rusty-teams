@@ -219,7 +219,10 @@ impl<R: Remote> SyncEngine<R> {
                     })
                     .collect())
             }
-            result => result,
+            result => result.map(|mut tags| {
+                tags.retain(|tag| tag.member_count != Some(0));
+                tags
+            }),
         }
     }
 
@@ -319,7 +322,7 @@ impl<R: Remote> SyncEngine<R> {
             }
             result => result?,
         };
-        let had_members = !members.is_empty();
+
         // A failed profile lookup needn't hide a confirmed member whose
         // name we already know from another conversation.
         let unnamed: Vec<_> = members
@@ -332,9 +335,6 @@ impl<R: Remote> SyncEngine<R> {
             .into_iter()
             .filter_map(|member| channel_person(member, &names))
             .collect();
-        if had_members && people.is_empty() {
-            return Err(Error::Unsupported("channel roster without names"));
-        }
         Ok(people)
     }
 
@@ -354,6 +354,7 @@ impl<R: Remote> SyncEngine<R> {
         let recent: Vec<_> = self
             .local_people(channel)?
             .into_iter()
+            .filter(|person| !is_bot_id(&person.user_id))
             .map(MentionCandidate::Person)
             .collect();
         // Recent authors give us ordering, not membership. Only use them as a fallback offline.
@@ -368,7 +369,11 @@ impl<R: Remote> SyncEngine<R> {
                 Some((person.user_id.as_str(), index))
             })
             .collect();
-        let people = roster.as_deref().unwrap_or(&recent);
+        let people: &[_] = match &roster {
+            Ok(people) => people,
+            Err(error) if offline_roster(error) => &recent,
+            Err(_) => &[],
+        };
         let scope: Vec<_> = self
             .scope_entries(channel, team)?
             .chain(tags.into_iter().map(tag_candidate))
@@ -607,6 +612,16 @@ impl<R: Remote> SyncEngine<R> {
     }
 }
 
+// A denied or malformed roster must never reintroduce former members.
+fn offline_roster(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Graph(graph::Error::Session(
+            session::Error::NoBrowser { .. } | session::Error::Api { status: 0, .. }
+        ))
+    )
+}
+
 fn has_member_name(member: &graph::Member) -> bool {
     member
         .display_name
@@ -620,6 +635,9 @@ fn channel_person(
 ) -> Option<MentionCandidate> {
     if !has_member_name(&member) {
         member.display_name = names.get(member.user_id.as_ref()?).cloned();
+    }
+    if !has_member_name(&member) || is_bot_id(member.user_id.as_ref()?) {
+        return None;
     }
     Some(MentionCandidate::Person(PersonCandidate {
         user_id: member.user_id?,
