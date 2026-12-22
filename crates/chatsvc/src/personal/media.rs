@@ -458,7 +458,7 @@ mod tests {
                 Box::pin(async { Ok(()) })
             }
 
-            fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+            fn diagnose(&self, _: &'static [App]) -> BoxFuture<'_, session::Result<Diagnosis>> {
                 Box::pin(async { Ok(Diagnosis::default()) })
             }
         }
@@ -555,7 +555,7 @@ mod tests {
                 Box::pin(async { Ok(()) })
             }
 
-            fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+            fn diagnose(&self, _: &'static [App]) -> BoxFuture<'_, session::Result<Diagnosis>> {
                 Box::pin(async { Ok(Diagnosis::default()) })
             }
         }

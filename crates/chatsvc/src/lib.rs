@@ -1,6 +1,7 @@
 pub mod activity_feed;
 pub mod activity_mentions;
 pub mod ams;
+mod authz;
 pub mod bot_profiles;
 pub mod caldav;
 pub mod calendar;
@@ -74,7 +75,7 @@ pub use calendar::{
     Reminder, Repeat, Reply, ResponseType, ShowAs, apply_event_details, join_info_text,
     meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
     new_event_body_with_join, normalize_join_url, parse_calendar_events, parse_created_event,
-    parse_graph_events, strip_html, truncate_preview,
+    parse_graph_events, same_meeting, strip_html, truncate_preview,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{
@@ -110,9 +111,9 @@ pub use language_settings::{
     parse_language_settings, target_patch,
 };
 pub use links::{
-    LinkImage, LinkInfo, MessageLinks, ams_full_size_url, hosted_content_image_url,
-    image_proxy_url, is_ams_image_url, is_ams_object_url, is_inline_image_preview,
-    is_link_image_url, org_emoji_arrival_url,
+    LinkImage, LinkInfo, MessageLinks, ams_full_size_url, card_image_proxy_url,
+    hosted_content_image_url, image_proxy_url, is_ams_image_url, is_ams_object_url,
+    is_inline_image_preview, is_link_image_url, org_emoji_arrival_url,
 };
 pub use mask::mask_conversation_id;
 pub use members::{
@@ -158,7 +159,7 @@ pub use substrate_search::{
 pub use team_admin::{
     ChannelEdit, ChannelPrivacy, ExistingChannel, Mailbox, NewChannel, TeamAdmin,
 };
-pub use tenants::{Tenant, list_tenants};
+pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
 pub use transcripts::{MeetingTranscript, TranscriptError, TranscriptTurn, Transcripts};
 pub use translate::{

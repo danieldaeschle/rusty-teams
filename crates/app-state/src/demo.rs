@@ -753,6 +753,7 @@ fn seed_orgs(state: &mut AppState) {
         id: id.to_owned(),
         name: name.to_owned(),
         guest,
+        member: false,
     };
     state.orgs.replace_list(vec![
         org(DEMO_HOME_ORG, "Contoso", false),
@@ -1329,6 +1330,9 @@ pub fn seed_directory(state: &mut AppState) {
         },
     ];
     state.bot_apps.insert(BOT_CHAT.to_owned(), vec![bot_app()]);
+    state
+        .directory
+        .mark_image_failed("https://images.example.invalid/missing.png");
     let directory = &mut state.directory;
     directory.pinned_channels = ids(&["demo-channel-1-1", "demo-channel-3-2"]);
     directory
@@ -1379,6 +1383,8 @@ pub fn seed_directory(state: &mut AppState) {
         if std::fs::write(&path, png).is_ok() {
             state.directory.set_image(STAGING_IMAGE_KEY, &path);
             state.directory.set_image(LINK_IMAGE_KEY, &path);
+            state.directory.set_image(CARD_PERSON_URL, &path);
+            state.directory.set_image(CARD_PAGE_URL, &path);
             let picture = teams_core::FileCard {
                 name: String::new(),
                 kind: teams_core::FileKind::Image,
@@ -1769,6 +1775,36 @@ fn bot_messages() -> Vec<MessageRecord> {
         "application/vnd.microsoft.teams.card.o365connector",
     );
     messages.push(webhook);
+    let mut extension = bot_card_message(
+        "extension",
+        at(0, 16, 5),
+        &serde_json::json!({
+            "type": "AdaptiveCard",
+            "body": [
+                {"type": "TextBlock", "weight": "bolder", "text": "Release checklist shared from Wiki"},
+                {"type": "TextBlock", "wrap": true, "text": "This card was posted through a message extension."}
+            ]
+        }),
+    );
+    extension.sender_id = Some(PRIYA_ID.to_owned());
+    extension.sender_name = Some("Priya Nair".to_owned());
+    extension.sender_application_id = None;
+    let mut attachments: serde_json::Value =
+        serde_json::from_str(&extension.attachments_json).unwrap();
+    attachments[0]["teams_app_id"] = serde_json::json!("demo-app-wiki");
+    extension.attachments_json = attachments.to_string();
+    messages.push(extension);
+    messages.push(bot_card_message(
+        "unavailable-image",
+        at(0, 16, 6),
+        &serde_json::json!({
+            "type": "AdaptiveCard",
+            "body": [
+                {"type": "TextBlock", "weight": "bolder", "text": "Release preview"},
+                {"type": "Image", "url": "https://images.example.invalid/missing.png", "width": "300px", "height": "60px", "altText": "Unavailable release preview"}
+            ]
+        }),
+    ));
     messages
 }
 

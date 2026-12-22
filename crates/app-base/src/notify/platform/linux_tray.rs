@@ -18,7 +18,7 @@ use crate::notify::tray_status;
 use crate::notify::wake::Waker;
 
 const TRAY_ICON_SIZES: [u32; 3] = [22, 32, 64];
-/// The presence colours of `status_glyph` in `crates/app/src/views/avatar.rs`, which decides what
+/// The presence colours of `status_glyph` in `crates/app-widgets/src/views/avatar.rs`, which decides what
 /// each one means, in the dark scheme's values. `theme` would answer from the tray's thread, but
 /// it answers for the app's window: the panel the icon is drawn into has a shade of its own, and
 /// nothing re-renders the icon when the app's changes. Dark, because that is the panel most

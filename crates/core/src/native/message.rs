@@ -437,6 +437,14 @@ mod tests {
             vec!["reference", "application/vnd.microsoft.card.adaptive"]
         );
         assert_eq!(graph.attachments[0].name.as_deref(), Some("plan.docx"));
+        assert_eq!(graph.attachments[1].teams_app_id.as_deref(), Some("app"));
+        let stored = crate::mapping::message_record(CHAT, &graph).unwrap();
+        assert_eq!(
+            crate::stored::attachments(&stored)[1]
+                .teams_app_id
+                .as_deref(),
+            Some("app")
+        );
         let html = graph.body.unwrap().content.unwrap();
         assert_eq!(
             html,

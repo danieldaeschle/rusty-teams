@@ -51,7 +51,7 @@ const REFRESH_SETTLE: Duration = Duration::from_secs(2);
 const REQUEST_COUNT_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const CALENDAR_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const CALENDAR_MIN_GAP: Duration = Duration::from_secs(30);
-const ORG_LIST_ATTEMPTS: usize = 5;
+const ORG_LIST_MAX_RETRY: Duration = Duration::from_secs(300);
 const REALTIME_RETRY: Duration = Duration::from_secs(15);
 /// Failed starts in a row double the wait up to this; each start looks up a token in the tab.
 const REALTIME_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
@@ -115,7 +115,10 @@ pub enum BackendEvent {
     Core(CoreEvent),
     Live(LiveState),
     Typing(TypingEvent),
-    Synced(DateTime<Utc>),
+    Synced {
+        at: DateTime<Utc>,
+        full: bool,
+    },
     LiveRetry(Arc<Notify>),
     Orgs(Vec<app_base::orgs::Org>),
     /// Opens the account's guest orgs on the home org's session.
@@ -164,7 +167,7 @@ impl BackendEvent {
             }
             BackendEvent::Live(_) => "Live".into(),
             BackendEvent::Typing(_) => "Typing".into(),
-            BackendEvent::Synced(_) => "Synced".into(),
+            BackendEvent::Synced { .. } => "Synced".into(),
             BackendEvent::LiveRetry(_) => "LiveRetry".into(),
             BackendEvent::Orgs(_) => "Orgs".into(),
             BackendEvent::Opener(_) => "Opener".into(),
@@ -481,6 +484,7 @@ async fn supervise(
     let _ = events.send(BackendEvent::CallPresence(call_presence));
     let _ = events.send(BackendEvent::Opener(OrgOpener {
         home: home.clone(),
+        home_engine: org.engine.clone(),
         launcher,
         activity: activity.clone(),
         presence: presence.clone(),
@@ -494,6 +498,7 @@ async fn supervise(
 #[derive(Clone)]
 pub struct OrgOpener {
     home: Home,
+    home_engine: Arc<Engine>,
     launcher: Arc<CallLauncher>,
     activity: watch::Receiver<bool>,
     presence: presence_link::Unregister,
@@ -501,10 +506,11 @@ pub struct OrgOpener {
 }
 
 impl OrgOpener {
-    pub fn open(&self, tenant: &str, store: Arc<Store>) -> OpenOrg {
-        self.watches.opened(tenant);
+    pub fn open(&self, org: &app_base::orgs::Org, store: Arc<Store>) -> OpenOrg {
+        self.watches.opened(&org.id);
         let (events, receiver) = mpsc::unbounded_channel();
-        let org = OrgBackend::open(&self.home, Some(tenant.to_owned()), store, &events);
+        let owner = (!org.member).then_some(&self.home_engine);
+        let org = OrgBackend::open(&self.home, Some((org.id.as_str(), owner)), store, &events);
         let _ = events.send(BackendEvent::Calls(
             self.launcher.clone(),
             Arc::new(org.session.clone()),
@@ -633,23 +639,25 @@ impl OrgBackend {
     /// Builds the org's engine and hands it to the window.
     fn open(
         home: &Home,
-        guest_tenant: Option<String>,
+        guest: Option<(&str, Option<&Arc<Engine>>)>,
         store: Arc<Store>,
         events: &EventSender,
     ) -> OrgBackend {
         // Chat files of a guest org go to the home OneDrive: the guest tenant has none.
-        let (session, home_drive) = match &guest_tenant {
-            Some(tenant) => (home.session.in_tenant(tenant), Some(home.session.clone())),
-            None => (home.session.clone(), None),
+        let session = match guest {
+            Some((tenant, _)) => home.session.in_tenant(tenant),
+            None => home.session.clone(),
         };
         let build = || {
             let graph = Graph::new(session.clone());
-            let graph = match &home_drive {
-                Some(home) => graph.with_home_drive(home.clone()),
-                None => graph,
+            let engine = match guest {
+                Some((_, Some(owner))) => {
+                    SyncEngine::new(graph.with_home_drive(home.session.clone()), store.clone())
+                        .with_home_engine(owner.clone())
+                }
+                _ => SyncEngine::new(graph, store.clone()),
             };
-            SyncEngine::new(graph, store.clone())
-                .with_folder_source(Arc::new(ChatsvcFolderSource::new(&session)))
+            engine.with_folder_source(Arc::new(ChatsvcFolderSource::new(&session)))
         };
         let engine = image_directory(&home.account)
             .and_then(|directory| {
@@ -663,7 +671,7 @@ impl OrgBackend {
         OrgBackend {
             home: home.clone(),
             session,
-            guest_tenant,
+            guest_tenant: guest.map(|(tenant, _)| tenant.to_owned()),
             store,
             engine,
         }
@@ -806,43 +814,54 @@ async fn msal_key_loop(session: Session) {
     }
 }
 
-/// Fetches the account's organizations once per start, retried a few times while sign-in settles,
-/// and keeps every guest org that has not been open live for notifications. An org left because
-/// its sign-in failed gets no watch either: its token searches would reload the shared Teams tab
-/// on every retry.
+/// Lists organizations after sign-in and keeps watches for the other organizations.
 async fn org_list(home: Session, watches: OrgWatches, events: EventSender) {
-    for _ in 0..ORG_LIST_ATTEMPTS {
+    let mut retry = CONNECT_RETRY;
+    loop {
         match chatsvc::list_tenants(&home).await {
             Ok(tenants) => {
-                let own_ids = crate::org_watch::own_ids(&home, &tenants).await;
-                let mut orgs = Vec::with_capacity(tenants.len());
-                for tenant in tenants {
-                    let org = app_base::orgs::Org {
-                        id: tenant.id,
-                        name: tenant.name,
-                        guest: tenant.guest,
-                    };
-                    if org.guest {
-                        watches.start(
-                            &org.id,
-                            crate::org_watch::watch(
-                                home.in_tenant(&org.id),
-                                org.clone(),
-                                tenant.user_id,
-                                own_ids.clone(),
-                                events.clone(),
-                            ),
-                        );
+                let ambiguous = chatsvc::home_is_ambiguous(&tenants);
+                let home_user_id = if ambiguous {
+                    crate::org_watch::own_object_id(&home).await
+                } else {
+                    None
+                };
+                let tenants = chatsvc::settle_home(tenants, home_user_id.as_deref());
+                if !ambiguous || tenants.iter().any(|tenant| tenant.home) {
+                    let own_ids = crate::org_watch::own_ids(&home, &tenants).await;
+                    let mut orgs = Vec::with_capacity(tenants.len());
+                    for tenant in tenants {
+                        let org = app_base::orgs::Org {
+                            id: tenant.id,
+                            name: tenant.name,
+                            guest: !tenant.home,
+                            member: !tenant.home && !tenant.guest,
+                        };
+                        if org.guest {
+                            watches.start(
+                                &org.id,
+                                crate::org_watch::watch(
+                                    home.in_tenant(&org.id),
+                                    org.clone(),
+                                    tenant.user_id,
+                                    own_ids.clone(),
+                                    events.clone(),
+                                ),
+                            );
+                        }
+                        orgs.push(org);
                     }
-                    orgs.push(org);
+                    let _ = events.send(BackendEvent::Orgs(orgs));
+                    return;
                 }
-                let _ = events.send(BackendEvent::Orgs(orgs));
-                return;
             }
             Err(error) => {
                 crate::diagnostics::record(format!("orgs: tenant list not loaded: {error}"));
-                tokio::time::sleep(CONNECT_RETRY).await;
             }
+        }
+        tokio::select! {
+            _ = events.closed() => return,
+            _ = tokio::time::sleep(retry) => retry = (retry * 2).min(ORG_LIST_MAX_RETRY),
         }
     }
 }
@@ -982,17 +1001,27 @@ async fn refresh_loop(
                     live_refused.load(Ordering::SeqCst),
                     &renewal,
                 )));
-                let _ = events.send(BackendEvent::Synced(Utc::now()));
+                let _ = events.send(BackendEvent::Synced {
+                    at: Utc::now(),
+                    full: false,
+                });
                 if resync == Resync::Chats {
                     clock.record(resync, started, true, false);
                     continue;
                 }
                 let folders = engine.refresh_folders().await;
                 clock.record(resync, started, true, folders.is_ok());
-                if let Err(error) = folders {
-                    crate::diagnostics::record(format!(
+                match folders {
+                    Ok(_) if resync == Resync::Full => {
+                        let _ = events.send(BackendEvent::Synced {
+                            at: Utc::now(),
+                            full: true,
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(error) => crate::diagnostics::record(format!(
                         "sync: chat folders and channel layout not refreshed: {error}"
-                    ));
+                    )),
                 }
             }
             Err(error) => {
@@ -1516,6 +1545,7 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
             &mut fetched_accounts,
             start,
             end,
+            &mut Vec::new(),
         )
         .await
         {
@@ -2037,7 +2067,10 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
             Box::pin(async { Ok(session::Diagnosis::default()) })
         }
 
@@ -2092,7 +2125,10 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
             Box::pin(async { Ok(session::Diagnosis::default()) })
         }
 

@@ -1494,28 +1494,50 @@ fn list_marker(line: &str) -> usize {
 
 fn inline_markdown(code: &str, range: Range<usize>, tokens: &mut Vec<(Range<usize>, Token)>) {
     let mut index = range.start;
+    let mut no_backtick = false;
+    let mut no_double_star = false;
+    let mut no_double_underscore = false;
+    let mut no_star = false;
+    let mut no_underscore = false;
+    let mut no_link = false;
     while index < range.end {
         let rest = &code[index..range.end];
-        let span = |open: &str, close: &str| {
-            rest.strip_prefix(open)?
-                .find(close)
-                .filter(|length| *length > 0)
-                .map(|length| index + open.len() + length + close.len())
+        let span = |open: &str, close: &str, exhausted: &mut bool| {
+            if *exhausted {
+                return None;
+            }
+            let after = rest.strip_prefix(open)?;
+            match after.find(close) {
+                Some(0) => None,
+                Some(length) => Some(index + open.len() + length + close.len()),
+                None => {
+                    *exhausted = true;
+                    None
+                }
+            }
         };
         let found = if rest.starts_with('`') {
-            span("`", "`").map(|end| (end, Token::String))
-        } else if rest.starts_with("**") || rest.starts_with("__") {
-            span(&rest[..2], &rest[..2]).map(|end| (end, Token::Strong))
-        } else if rest.starts_with(['*', '_']) {
-            span(&rest[..1], &rest[..1]).map(|end| (end, Token::Emphasis))
-        } else if rest.starts_with('[') {
-            rest.find("](")
-                .and_then(|label| {
-                    rest[label..]
-                        .find(')')
-                        .map(|close| index + label + close + 1)
-                })
-                .map(|end| (end, Token::Link))
+            span("`", "`", &mut no_backtick).map(|end| (end, Token::String))
+        } else if rest.starts_with("**") {
+            span("**", "**", &mut no_double_star).map(|end| (end, Token::Strong))
+        } else if rest.starts_with("__") {
+            span("__", "__", &mut no_double_underscore).map(|end| (end, Token::Strong))
+        } else if rest.starts_with('*') {
+            span("*", "*", &mut no_star).map(|end| (end, Token::Emphasis))
+        } else if rest.starts_with('_') {
+            span("_", "_", &mut no_underscore).map(|end| (end, Token::Emphasis))
+        } else if rest.starts_with('[') && !no_link {
+            match rest.find("](").and_then(|label| {
+                rest[label..]
+                    .find(')')
+                    .map(|close| index + label + close + 1)
+            }) {
+                Some(end) => Some((end, Token::Link)),
+                None => {
+                    no_link = true;
+                    None
+                }
+            }
         } else {
             None
         };
@@ -1725,5 +1747,47 @@ mod tests {
             vec![("\\section", Token::Keyword), ("% c", Token::Comment)]
         );
         assert_eq!(kinds("FROM x", "dockerFile")[0], ("FROM", Token::Keyword));
+    }
+
+    #[test]
+    fn inline_markdown_handles_adjacent_and_fallback_delimiters_exactly() {
+        // Adjacent empty delimiters must not prevent a later valid delimiter from matching.
+        assert_eq!(kinds("``x`", "md"), vec![("`x`", Token::String)]);
+        // Unclosed double delimiter still lets the inner single delimiter match.
+        assert_eq!(kinds("**foo*", "md"), vec![("*foo*", Token::Emphasis)]);
+        assert_eq!(kinds("__bar_", "md"), vec![("_bar_", Token::Emphasis)]);
+        // Unclosed link followed by valid emphasis.
+        assert_eq!(
+            kinds("[unclosed *em*", "md"),
+            vec![("*em*", Token::Emphasis)]
+        );
+    }
+
+    #[test]
+    fn inline_markdown_is_linear_on_pathological_unclosed_delimiters() {
+        let cases = [
+            "_".repeat(10_000),
+            "*".repeat(10_000),
+            format!("a{}", "`".repeat(10_000)),
+            "[".repeat(10_000),
+            "[a](b".repeat(5_000),
+            format!("{} *ok*", "[".repeat(10_000)),
+        ];
+        let start = std::time::Instant::now();
+        for (idx, input) in cases.iter().enumerate() {
+            let spans = highlight_uncached(input, "md").unwrap();
+            if idx == cases.len() - 1 {
+                assert_eq!(spans.len(), 1);
+                assert_eq!(&input[spans[0].0.clone()], "*ok*");
+                assert_eq!(spans[0].1, Token::Emphasis);
+            } else {
+                assert!(spans.is_empty(), "case {idx} should emit no tokens");
+            }
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "pathological inline_markdown took {:?}",
+            start.elapsed()
+        );
     }
 }
