@@ -47,4 +47,5 @@ tokio.workspace = true
 uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+app-desktop.workspace = true
 webview.workspace = true

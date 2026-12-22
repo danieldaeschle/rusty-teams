@@ -6,8 +6,8 @@ use gpui_kit::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use webview::{EmbedBounds, EmbedEvent, EmbedHost, EmbedSpec, MainEmbed};
 
-use crate::notify::platform;
 use crate::theme;
+use app_desktop::notify::platform;
 
 static USER_DATA_FOLDER: OnceLock<PathBuf> = OnceLock::new();
 static USER_OS_SSO: OnceLock<bool> = OnceLock::new();

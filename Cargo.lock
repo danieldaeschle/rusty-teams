@@ -534,6 +534,7 @@ dependencies = [
  "app-cards",
  "app-composer",
  "app-demo",
+ "app-desktop",
  "app-people",
  "app-state",
  "app-ui-kit",
