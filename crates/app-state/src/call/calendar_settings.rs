@@ -41,9 +41,12 @@ impl AppState {
                         .collect();
                     state.changed(cx);
                 }
-                Err(error) => crate::diagnostics::record(format!(
-                    "calendar: Outlook categories not read: {error}"
-                )),
+                Err(error) => {
+                    state.mailbox_settings_failed = true;
+                    crate::diagnostics::record(format!(
+                        "calendar: Outlook categories not read: {error}"
+                    ));
+                }
             })
             .ok();
         })
@@ -68,9 +71,12 @@ impl AppState {
             };
             this.update(cx, |state, _| match result {
                 Ok(settings) => state.shorten_events = settings,
-                Err(error) => crate::diagnostics::record(format!(
-                    "calendar: shorten events setting not read: {error}"
-                )),
+                Err(error) => {
+                    state.mailbox_settings_failed = true;
+                    crate::diagnostics::record(format!(
+                        "calendar: shorten events setting not read: {error}"
+                    ));
+                }
             })
             .ok();
         })
@@ -142,9 +148,12 @@ impl AppState {
                         );
                     }
                 }
-                Err(error) => crate::diagnostics::record(format!(
-                    "calendar: mailbox work hours not read: {error}"
-                )),
+                Err(error) => {
+                    state.mailbox_settings_failed = true;
+                    crate::diagnostics::record(format!(
+                        "calendar: mailbox work hours not read: {error}"
+                    ));
+                }
             })
             .ok();
         })
@@ -213,6 +222,7 @@ mod tests {
     use store::Store;
 
     use crate::app_state::{AppState, Mode};
+    use crate::backend::{BackendEvent, ConnectionState};
     use crate::call::calendar_prefs::{DefaultView, WorkHours, load_calendar_prefs};
     use crate::call::week_grid::CalendarSpan;
 
@@ -284,6 +294,22 @@ mod tests {
             })
         });
         assert_eq!(load_calendar_prefs(&store).work_hours, WorkHours::default());
+    }
+
+    #[gpui_kit::test]
+    fn mailbox_settings_not_read_are_read_again_once_online(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.mailbox_settings_failed = true;
+                state.apply(BackendEvent::Connection(ConnectionState::LoginRequired), cx);
+                assert!(state.mailbox_settings_failed);
+                state.apply(BackendEvent::Connection(ConnectionState::Online), cx);
+                assert!(!state.mailbox_settings_failed);
+            })
+        });
     }
 
     #[test]

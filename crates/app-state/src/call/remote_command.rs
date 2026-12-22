@@ -398,11 +398,13 @@ mod tests {
                     id: HOME.into(),
                     name: "Contoso".into(),
                     guest: false,
+                    member: false,
                 },
                 Org {
                     id: GUEST.into(),
                     name: "Fabrikam".into(),
                     guest: true,
+                    member: false,
                 },
             ],
         }

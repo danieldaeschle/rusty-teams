@@ -292,7 +292,7 @@ pub trait Remote {
         Err(Error::Unsupported("cloud files"))
     }
 
-    async fn delete_file(&self, _file: &UploadedFile) -> Result<()> {
+    async fn delete_file(&self, _file: &store::DiscardedUpload) -> Result<()> {
         Err(Error::Unsupported("deleting a file"))
     }
 
@@ -1247,8 +1247,10 @@ impl Remote for Graph {
         Ok(Graph::cloud_file_reference(self, file).await?)
     }
 
-    async fn delete_file(&self, file: &UploadedFile) -> Result<()> {
-        Ok(Graph::delete_uploaded(self, file).await?)
+    async fn delete_file(&self, file: &store::DiscardedUpload) -> Result<()> {
+        Ok(self
+            .delete_uploaded(&file.drive_id, &file.item_id, &file.etag)
+            .await?)
     }
 
     async fn resolve_share(&self, open_url: &str) -> Result<SharedFile> {
@@ -1702,10 +1704,17 @@ impl Remote for Graph {
         if let Some(tenant) = self.session().tenant() {
             return Ok(tenant.to_owned());
         }
-        chatsvc::list_tenants(self.session())
-            .await?
+        let tenants = chatsvc::list_tenants(self.session()).await?;
+        // A member of several tenants: the home one knows the account under its home id. A
+        // failed read is an error, not a guess: the engine keeps the answer for good.
+        let home_user_id = if chatsvc::home_is_ambiguous(&tenants) {
+            Some(Graph::me(self).await?.id)
+        } else {
+            None
+        };
+        chatsvc::settle_home(tenants, home_user_id.as_deref())
             .into_iter()
-            .find(|tenant| !tenant.guest)
+            .find(|tenant| tenant.home)
             .map(|tenant| tenant.id)
             .ok_or(Error::Unsupported("an account without a home tenant"))
     }

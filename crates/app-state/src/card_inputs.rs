@@ -467,9 +467,16 @@ impl AppState {
         let (conversation_id, message_id) =
             (scope.conversation_id.clone(), scope.message_id.clone());
         let (query, query_text) = (query.clone(), query_text.to_owned());
+        let card_index = scope.card_index;
         runtime::spawn(async move {
             engine
-                .card_search(&conversation_id, &message_id, &query, &query_text)
+                .card_search(
+                    &conversation_id,
+                    &message_id,
+                    card_index,
+                    &query,
+                    &query_text,
+                )
                 .await
                 .map_err(|error| short_reason(&error.to_string()))
         })

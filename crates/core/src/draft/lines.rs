@@ -168,6 +168,7 @@ impl Draft {
             LineKind::Indent(_) if !shift => None,
             LineKind::Indent(_) => {
                 self.splice(cursor..cursor, "\n", &[]);
+                self.lines[index] = kind.clone();
                 self.lines[index + 1] = kind;
                 Some(cursor + 1)
             }
@@ -241,6 +242,10 @@ impl Draft {
             match next {
                 Some(character) => {
                     self.splice(content.start..content.start + character.len_utf8(), "", &[]);
+                }
+                // An empty item keeps a table below it, as Delete at a line end does.
+                None if self.lines.get(index + 1).is_some_and(LineKind::is_table) => {
+                    return Some(content.start);
                 }
                 None if index + 1 < self.lines.len() => {
                     let next_content = self.content_range(index + 1);
@@ -780,8 +785,11 @@ impl Draft {
     /// Leading and trailing blank lines and spaces dropped.
     pub fn trimmed(&self) -> Draft {
         let mut lines = self.slice(0..self.text.len());
-        let blank =
-            |line: &DraftLine| line.kind == LineKind::Text && line.content.trim().is_empty();
+        // An empty indented line is as empty as a plain one: Shift+Enter leaves one at either end.
+        let blank = |line: &DraftLine| {
+            matches!(line.kind, LineKind::Text | LineKind::Indent(_))
+                && line.content.trim().is_empty()
+        };
         while lines.len() > 1 && lines.first().is_some_and(blank) {
             lines.remove(0);
         }
