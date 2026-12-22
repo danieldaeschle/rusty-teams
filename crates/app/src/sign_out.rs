@@ -141,7 +141,7 @@ fn restart(state: &Entity<AppState>, cx: &mut App) {
         .and_then(|marker| {
             let folder = marker.parent().unwrap_or(Path::new("."));
             std::fs::create_dir_all(folder)?;
-            write_marker(folder, 0)?;
+            write_marker(folder, 0, saved_at(&context_path(folder)))?;
             let spawned = std::env::current_exe().and_then(|exe| {
                 std::process::Command::new(exe)
                     .args(app_base::start_flags::current_restart_arguments())
@@ -204,6 +204,10 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
     // Older builds leave an empty marker, which does not say whose context is there. It is the one
     // of the account to sign out.
     let unnamed = marker_text.as_deref() == Some("");
+    let named = match &marker {
+        Some(path) if !unnamed => saved_at(path),
+        _ => saved_at(&context_path(data_dir)),
+    };
     let marker_text = marker_text.unwrap_or_default();
     let leftover_read = leftover_file
         .as_ref()
@@ -301,7 +305,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
             return Some("sign_out.incomplete");
         }
         let marker_ok = match (needs_account_retry, marker_path(account)) {
-            (true, Some(_)) => write_marker(data_dir, attempt).is_ok(),
+            (true, Some(_)) => write_marker(data_dir, attempt, named).is_ok(),
             (false, Some(path)) => {
                 let _ = std::fs::remove_file(&path);
                 true
@@ -391,19 +395,28 @@ fn split_outside_data_dir(
 
 /// Whether the saved context is another one than the sign-out was for. See [`write_marker`].
 fn successor_session_present(data_dir: &Path) -> bool {
-    let context = data_dir.join(state::account_context::CONTEXT_FILE);
+    let context = context_path(data_dir);
     let saved = saved_at(&context);
     context.exists() && (saved.is_none() || saved != saved_at(&data_dir.join(MARKER_FILE)))
 }
 
+fn context_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(state::account_context::CONTEXT_FILE)
+}
+
 /// The marker names the context of the account to sign out by its time: one saved later has
-/// another. Count and time arrive together, because a marker with the count alone would make the
-/// old context look like a later sign-in.
-fn write_marker(data_dir: &Path, attempts: u32) -> std::io::Result<()> {
+/// another. A retry keeps the time, so it never names a context saved meanwhile. Count and time
+/// arrive together, because a marker with the count alone would make the old context look like a
+/// later sign-in.
+fn write_marker(
+    data_dir: &Path,
+    attempts: u32,
+    named: Option<std::time::SystemTime>,
+) -> std::io::Result<()> {
     let marker = data_dir.join(MARKER_FILE);
     let staged = marker.with_extension("new");
     std::fs::write(&staged, attempts.to_string())?;
-    if let Some(time) = saved_at(&data_dir.join(state::account_context::CONTEXT_FILE)) {
+    if let Some(time) = named {
         let file = std::fs::File::options().write(true).open(&staged)?;
         file.set_modified(time)?;
     }
@@ -838,7 +851,7 @@ mod tests {
         let context = root.path().join("account-context.json");
         std::fs::write(&context, b"{}").unwrap();
         assert!(successor_session_present(root.path()));
-        super::write_marker(root.path(), 1).unwrap();
+        super::write_marker(root.path(), 1, super::saved_at(&context)).unwrap();
         assert!(
             !successor_session_present(root.path()),
             "a failed start left the context of the account to sign out"
@@ -876,7 +889,8 @@ mod tests {
     #[test]
     fn a_sign_out_removes_the_signed_in_account() {
         assert!(!stays_after_a_start("sign-out-now", |folder| {
-            super::write_marker(folder, 0).unwrap();
+            let context = super::saved_at(&super::context_path(folder));
+            super::write_marker(folder, 0, context).unwrap();
         }));
         assert!(!stays_after_a_start("sign-out-old-build", |folder| {
             std::fs::write(folder.join("sign-out-pending"), "").unwrap();
@@ -887,8 +901,9 @@ mod tests {
     fn a_sign_out_leaves_a_later_sign_in() {
         for attempts in [0, 1] {
             assert!(stays_after_a_start("sign-out-later", |folder| {
-                super::write_marker(folder, attempts).unwrap();
-                saved_a_second_later(&folder.join("account-context.json"));
+                let context = super::context_path(folder);
+                super::write_marker(folder, attempts, super::saved_at(&context)).unwrap();
+                saved_a_second_later(&context);
             }));
         }
     }
