@@ -132,7 +132,12 @@ impl ConversationView {
                     {
                         let name = first
                             .as_ref()
-                            .map_or(current.title.as_str(), |face| face.name.as_str());
+                            .map(|face| face.name.as_str())
+                            .filter(|name| {
+                                !name.trim().is_empty()
+                                    && !name.trim().eq_ignore_ascii_case(store::UNKNOWN_USER_NAME)
+                            })
+                            .unwrap_or(current.title.as_str());
                         let is_self_chat = is_notes_chat(chat_id);
                         let user_id = first.as_ref().and_then(|face| face.user_id.as_deref()).or(
                             if is_self_chat {
