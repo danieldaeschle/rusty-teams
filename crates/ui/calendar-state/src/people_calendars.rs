@@ -15,7 +15,7 @@ use chatsvc::{
     Calendar, CalendarEvent, CalendarSource, PersonSchedule, ScheduleItem, ShowAs,
     missing_permission,
 };
-use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use gpui_kit::{App, Context};
 use tokio::sync::oneshot;
 
@@ -737,13 +737,13 @@ impl CalendarState {
         receiver
     }
 
-    pub(crate) fn load_demo_people(&mut self, monday: NaiveDate, offset: FixedOffset) {
+    pub(crate) fn load_demo_people(&mut self, monday: NaiveDate) {
         let calendars = &mut self.people_calendars;
         if calendars.list.people.is_empty() {
             calendars.list = demo_list();
         }
         for person in calendars.list.people.clone() {
-            let events = person_events(&person, &demo_items(&person.id, monday, offset));
+            let events = person_events(&person, &demo_items(&person.id, monday, Local));
             calendars.weeks.insert(
                 person.id,
                 PersonWeek {
@@ -809,7 +809,7 @@ fn demo_people() -> Vec<PersonCalendar> {
     .collect()
 }
 
-fn demo_items(id: &str, monday: NaiveDate, offset: FixedOffset) -> Vec<ScheduleItem> {
+fn demo_items<Tz: TimeZone + Copy>(id: &str, monday: NaiveDate, zone: Tz) -> Vec<ScheduleItem> {
     // Day, start minute, length, look, shared subject.
     let slots: &[(i64, i64, i64, ShowAs, Option<&str>)] = match id {
         "demo-mara" => &[
@@ -830,7 +830,7 @@ fn demo_items(id: &str, monday: NaiveDate, offset: FixedOffset) -> Vec<ScheduleI
     slots
         .iter()
         .map(|&(day, minute, length, show_as, subject)| {
-            let start = local_midnight(monday + chrono::Duration::days(day), offset)
+            let start = local_midnight(monday + chrono::Duration::days(day), zone)
                 + chrono::Duration::minutes(minute);
             ScheduleItem {
                 start,
@@ -846,6 +846,7 @@ fn demo_items(id: &str, monday: NaiveDate, offset: FixedOffset) -> Vec<ScheduleI
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::FixedOffset;
 
     fn calendars() -> PeopleCalendars {
         PeopleCalendars {

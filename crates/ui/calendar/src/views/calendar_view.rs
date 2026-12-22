@@ -1644,7 +1644,7 @@ impl Render for CalendarView {
                 person: Some(person.id.clone()),
                 title: person.name.clone(),
                 color,
-                days: week_days(&person_events, &dates, offset),
+                days: week_days(&person_events, &dates, Local),
                 colors: vec![color; person_events.len()],
                 events: person_events,
             });
@@ -1657,7 +1657,7 @@ impl Render for CalendarView {
                 events.append(&mut panel.events);
                 colors.append(&mut panel.colors);
             }
-            (week_days(&events, &dates, offset), events, colors)
+            (week_days(&events, &dates, Local), events, colors)
         } else {
             (days, events, colors)
         };

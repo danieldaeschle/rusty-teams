@@ -4,7 +4,7 @@ date: 2026-12-22
 superseded-by:
 ---
 
-# ADR 0062: People's calendars can share one grid
+# ADR 0070: People's calendars can share one grid
 
 ## Context
 

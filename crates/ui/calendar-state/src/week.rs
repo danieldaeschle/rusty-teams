@@ -495,7 +495,7 @@ impl CalendarState {
                 &store::load_calendar_accounts(&self.store),
                 monday,
             ));
-            self.load_demo_people(monday, offset);
+            self.load_demo_people(monday);
             if let Some(app) = self.app.upgrade() {
                 events.extend(app.read(cx).demo_meetings.iter().cloned());
             }
