@@ -664,7 +664,10 @@ impl ConversationView {
                 // Completion can beat the core event. Protect the draft before selection changes.
                 if requested != chat_id {
                     self.composer.update(cx, |composer, cx| {
-                        composer.rekey_conversation(&requested, &chat_id, kept_target_draft, cx)
+                        composer.rekey_conversation(&requested, &chat_id, kept_target_draft, cx);
+                        if kept_target_draft {
+                            composer.keep_target_draft(&chat_id);
+                        }
                     });
                 }
                 self.draft_created = Some((user_ids, chat_id.clone()));

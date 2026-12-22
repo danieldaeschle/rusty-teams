@@ -3638,6 +3638,34 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_new_chat_that_lands_in_one_with_a_draft_keeps_that_draft(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                let preview = |store: &store::Store| store.draft("known").unwrap().unwrap().preview;
+                composer.set_conversation("known", window, cx);
+                composer.set_text("keep this", window, cx);
+                composer.set_conversation("", window, cx);
+                composer.set_text("follow up", window, cx);
+                composer.keep_target_draft("known");
+                composer.carry_images_into("known".into());
+                composer.set_conversation("known", window, cx);
+                assert_eq!(composer.current_draft(cx).text(), "follow up");
+                composer.save_draft_now(cx);
+                assert_eq!(preview(&store), "keep this");
+
+                composer.submit_current(window, cx);
+                assert_eq!(composer.current_draft(cx).text(), "keep this");
+                composer.set_text("keep this and more", window, cx);
+                composer.set_conversation("other", window, cx);
+                assert_eq!(preview(&store), "keep this and more");
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn each_conversation_keeps_its_own_draft(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {

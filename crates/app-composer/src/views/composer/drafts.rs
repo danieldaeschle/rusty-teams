@@ -225,6 +225,12 @@ impl Composer {
         self.write_draft_now(DraftWrite::Delete(conversation_id), cx);
     }
 
+    /// A new chat landed in one that has a saved draft: text typed since the send must not
+    /// replace that draft when the composer moves there.
+    pub fn keep_target_draft(&mut self, conversation_id: &str) {
+        self.kept_target_draft = Some(conversation_id.to_owned());
+    }
+
     pub fn rekey_conversation(
         &mut self,
         old_id: &str,
