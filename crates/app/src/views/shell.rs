@@ -1668,6 +1668,11 @@ impl Render for AppShell {
                                 && let Some(browser) = &state.browser
                             {
                                 browser.open_login_window(true);
+                                // there the live retry sends a dead login to the
+                                // sign-in page, the window shows itself after it
+                                if cfg!(windows) {
+                                    state.retry_live();
+                                }
                                 return;
                             }
                             state.retry_live();

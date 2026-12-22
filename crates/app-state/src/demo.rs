@@ -782,6 +782,7 @@ fn seed_orgs(state: &mut AppState) {
         .or_default()
         .insert(guest_chat_id(DEMO_FABRIKAM_ORG, "project"));
     state.org_sign_in.insert(DEMO_NORTHWIND_ORG.to_owned());
+    state.org_live_blocked.insert(DEMO_FABRIKAM_ORG.to_owned());
 }
 
 /// A guest org of the demo, opened from the account menu: its own chats in its own cache.

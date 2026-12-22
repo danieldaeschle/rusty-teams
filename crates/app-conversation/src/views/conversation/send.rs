@@ -683,6 +683,7 @@ impl ConversationView {
                     .clone()
                     .filter(|_| user_ids.len() != 1)
                     .map(|id| (user_ids, id));
+                log::warn!("chat: new chat not started: {error}");
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
                     row.delivery = Delivery::Failed(error);
                 }
@@ -1066,6 +1067,8 @@ impl ConversationView {
             }
             Some(_) if send_left_queued(&result) => {}
             Some(error) => {
+                // was in no log at all, only on screen
+                log::warn!("chat: message not sent: {error}");
                 store.mark_outbox_failed(key, &error).ok();
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
                     row.delivery = Delivery::Failed(error.clone());
