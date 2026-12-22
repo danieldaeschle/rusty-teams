@@ -757,31 +757,18 @@ async fn ring_wait_loop(
 ) {
     let inner = engine.inner.clone();
     let route_id = links.call_id().to_owned();
-    let sleep = tokio::time::sleep(limit);
+    let deadline = tokio::time::Instant::now() + limit;
+    let sleep = tokio::time::sleep_until(deadline);
     tokio::pin!(sleep);
+    let mut remaining_callbacks = None;
     loop {
+        // Drain callbacks that were already queued at the deadline, but don't allow a
+        // continual stream of nonterminal events to extend the ring's lifetime.
+        if remaining_callbacks.is_none() && tokio::time::Instant::now() >= deadline {
+            remaining_callbacks = Some(callbacks.len());
+        }
         tokio::select! {
-            () = &mut sleep => {
-                // Teams never ended the ring: tell the UI too, so no toast outlives the task.
-                inner.emit(EngineEvent::RingEnded {
-                    ring_id,
-                    kind: EndKind::NoAnswer,
-                    answered_by: None,
-                });
-                break;
-            }
-            callback = callbacks.recv() => {
-                let Some(callback) = callback else { break };
-                let event = decode_body(&callback).and_then(|body| classify(&callback.path, body));
-                if let Ok((_, CallEvent::End(end))) = event {
-                    inner.emit(EngineEvent::RingEnded {
-                        ring_id,
-                        kind: end.kind(),
-                        answered_by: end.accepted_elsewhere_by,
-                    });
-                    break;
-                }
-            }
+            biased;
             command = commands.recv() => match command {
                 Some(RingCommand::Accept(_, answer)) if answer.is_closed() => {
                     if let Some(call_leg) = attached.links.get("callLeg")
@@ -819,6 +806,30 @@ async fn ring_wait_loop(
                     break;
                 }
                 Some(RingCommand::Drop) | None => break,
+            },
+            callback = callbacks.recv(), if remaining_callbacks != Some(0) => {
+                let Some(callback) = callback else { break };
+                if let Some(remaining) = &mut remaining_callbacks {
+                    *remaining -= 1;
+                }
+                let event = decode_body(&callback).and_then(|body| classify(&callback.path, body));
+                if let Ok((_, CallEvent::End(end))) = event {
+                    inner.emit(EngineEvent::RingEnded {
+                        ring_id,
+                        kind: end.kind(),
+                        answered_by: end.accepted_elsewhere_by,
+                    });
+                    break;
+                }
+            }
+            () = &mut sleep => {
+                // Teams never ended the ring: tell the UI too, so no toast outlives the task.
+                inner.emit(EngineEvent::RingEnded {
+                    ring_id,
+                    kind: EndKind::NoAnswer,
+                    answered_by: None,
+                });
+                break;
             }
         }
     }
@@ -1025,6 +1036,69 @@ mod tests {
             callbacks.try_recv(),
             Err(mpsc::error::TryRecvError::Disconnected)
         ));
+    }
+
+    #[tokio::test]
+    async fn queued_ring_end_or_drop_takes_priority_over_deadline() {
+        for remote_end in [true, false] {
+            let (engine, mut events) = test_engine_with_events().await;
+            let (commands_tx, commands_rx) = mpsc::unbounded_channel();
+            let (callbacks_tx, callbacks_rx) = mpsc::unbounded_channel();
+            let links = engine.inner.callback_links();
+            let participant = engine.inner.participant("part-1");
+            let timeline = Timeline::new(false);
+            let signaling = engine.inner.signaling(timeline.clone());
+            if remote_end {
+                for (path, body) in [
+                    ("callAgent/abc/1/call/csrcInfo/", "{}"),
+                    (
+                        "callAgent/abc/1/call/end/",
+                        r#"{"callEnd":{"code":450,"subCode":0,"acceptedElsewhereBy":{"displayName":"Test User"}}}"#,
+                    ),
+                ] {
+                    callbacks_tx
+                        .send(TrouterCallback {
+                            request_id: 1,
+                            path: path.into(),
+                            content_encoding: None,
+                            body: body.into(),
+                        })
+                        .unwrap();
+                }
+            } else {
+                commands_tx.send(RingCommand::Drop).unwrap();
+            }
+            ring_wait_loop(
+                engine.clone(),
+                dummy_notification(),
+                dummy_attached(),
+                links,
+                participant,
+                1,
+                callbacks_rx,
+                engine.inner.callback_changes(),
+                commands_rx,
+                signaling,
+                timeline,
+                Duration::ZERO,
+            )
+            .await;
+
+            if remote_end {
+                assert!(matches!(
+                    events.try_recv(),
+                    Ok(EngineEvent::RingEnded {
+                        kind: EndKind::AnsweredElsewhere,
+                        answered_by: Some(answered_by),
+                        ..
+                    }) if answered_by == "Test User"
+                ));
+            }
+            assert!(matches!(
+                events.try_recv(),
+                Err(mpsc::error::TryRecvError::Empty)
+            ));
+        }
     }
 
     #[tokio::test]

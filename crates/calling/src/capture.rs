@@ -8,54 +8,27 @@ use tokio::task::JoinHandle as TaskHandle;
 const STOP_WAIT: Duration = Duration::from_secs(2);
 const STOP_POLL: Duration = Duration::from_millis(5);
 
-static STOPPING: Mutex<Vec<(Instant, JoinHandle<()>)>> = Mutex::new(Vec::new());
+static STOPPING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
 fn wait_for_stopping_captures() {
-    wait_for_stopping_in(&STOPPING, STOP_WAIT, STOP_POLL);
-}
-
-fn wait_for_stopping_in(
-    queue: &Mutex<Vec<(Instant, JoinHandle<()>)>>,
-    wait: Duration,
-    poll: Duration,
-) {
     let started = Instant::now();
     loop {
-        let now = Instant::now();
-        let mut finished = Vec::new();
-        let mut evicted = 0usize;
-        let idle = {
-            let mut stopping = queue
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let mut running = Vec::new();
-            for (pushed_at, thread) in std::mem::take(&mut *stopping) {
-                if thread.is_finished() {
-                    finished.push(thread);
-                } else if now.saturating_duration_since(pushed_at) >= wait {
-                    // Detach the wedged thread so it cannot stall every future capture forever.
-                    evicted += 1;
-                    drop(thread);
-                } else {
-                    running.push((pushed_at, thread));
-                }
-            }
-            *stopping = running;
-            stopping.is_empty()
-        };
+        let mut stopping = STOPPING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (finished, running): (Vec<_>, Vec<_>) = std::mem::take(&mut *stopping)
+            .into_iter()
+            .partition(|thread| thread.is_finished());
+        *stopping = running;
+        let idle = stopping.is_empty();
+        drop(stopping);
         for thread in finished {
             let _ = thread.join();
         }
-        if evicted > 0 {
-            eprintln!(
-                "calls: detached {evicted} wedged capture thread(s) after {} ms",
-                wait.as_millis()
-            );
-        }
-        if idle || started.elapsed() >= wait {
+        if idle || started.elapsed() >= STOP_WAIT {
             return;
         }
-        std::thread::sleep(poll);
+        std::thread::sleep(STOP_POLL);
     }
 }
 
@@ -184,7 +157,7 @@ impl Drop for Capture {
                     STOPPING
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .push((Instant::now(), thread));
+                        .push(thread);
                 }
             }
             Capture::Task(task) => task.abort(),
@@ -277,42 +250,5 @@ mod tests {
         let started = Instant::now();
         drop(capture);
         assert!(started.elapsed() < Duration::from_secs(1));
-    }
-
-    #[test]
-    fn a_wedged_thread_is_evicted_after_wait_so_subsequent_captures_do_not_stall() {
-        use std::sync::Mutex;
-
-        use super::wait_for_stopping_in;
-
-        let queue = Mutex::new(Vec::new());
-        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
-        let wedged = std::thread::spawn(move || {
-            let _ = release_rx.recv();
-        });
-        let enqueued_at = Instant::now();
-        queue.lock().unwrap().push((enqueued_at, wedged));
-
-        let wait = Duration::from_millis(40);
-        let poll = Duration::from_millis(2);
-        wait_for_stopping_in(&queue, wait, poll);
-        assert!(
-            enqueued_at.elapsed() >= wait,
-            "the stopping thread may be evicted only after its enqueue age reaches `wait`"
-        );
-        assert!(
-            queue.lock().unwrap().is_empty(),
-            "wedged thread should be evicted once it exceeds `wait`"
-        );
-
-        let second_start = Instant::now();
-        wait_for_stopping_in(&queue, wait, poll);
-        assert!(
-            second_start.elapsed() < Duration::from_millis(20),
-            "subsequent captures must not stall after the wedged thread was evicted"
-        );
-
-        // Allow the background thread to exit cleanly.
-        let _ = release_tx.send(());
     }
 }
