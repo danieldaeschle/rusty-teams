@@ -45,7 +45,7 @@ Open these files first.
 | Main window, start, quit, loaded orgs | `crates/app/src/views/shell.rs`, `main.rs`, `quit.rs`, `loaded_orgs.rs` |
 | Settings | `crates/app-settings/src/settings/` |
 | Notifications | `crates/app-notify/src/notify/center.rs` |
-| Calendar | `crates/app-calendar/src/views/` |
+| Calendar | Views in `crates/app-calendar/src/views/`, state in `crates/app-calendar-state/src/`: grid `week.rs`, changes to events `events.rs`, accounts `accounts.rs`. Agenda and reminders in `crates/app-state/src/call/calendar.rs` and `reminder.rs` |
 | Profile card, switcher, new chat, chat menu | `crates/app-people/src/views/` |
 | Layout overlap rules | `crates/app/src/layout_guard.rs` |
 
@@ -56,12 +56,13 @@ Every feature has its own crate, so an edit rebuilds that crate, the crates abov
 | Layer | Crates |
 |---|---|
 | Binary | `app` |
-| Features | `app-agents`, `app-calendar`, `app-call`, `app-cards`, `app-composer`, `app-conversation`, `app-notify`, `app-people`, `app-settings`, `app-sidebar`, `app-viewers` |
+| Features | `app-agents`, `app-calendar`, `app-calendar-state`, `app-call`, `app-cards`, `app-composer`, `app-conversation`, `app-notify`, `app-people`, `app-settings`, `app-sidebar`, `app-viewers` |
 | Shared | `app-widgets` (reads `AppState`), `app-state`, `app-ui-kit`, `app-call-model`, `app-base` |
 
 - A feature crate uses another feature crate only when `crates/app/src/crate_layers.rs` lists it. A test checks that.
 - Code that two features need goes to `app-widgets`, or to `app-ui-kit` when it does not read `AppState`.
 - A feature reaches the shell (main window, quit, sign out, pop out) through `crates/app-widgets/src/views/app_hooks.rs`.
+- A feature with much state keeps it in an entity of its own above `AppState`, as `app-calendar-state` does. It updates `AppState` through methods; `AppState` answers with events only, because an update from both sides at once panics. Only the crates that show the state depend on it.
 - A test that needs the whole shell stays in `app`. A helper for tests in other crates is `#[cfg(any(test, feature = "test-support"))]`.
 - A new app crate needs `opt-level = 1` under `[profile.release.package.<name>]` in the root `Cargo.toml`, and `-p <name>` in the macOS check in `.github/workflows/test.yml`.
 
