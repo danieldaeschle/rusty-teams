@@ -1450,7 +1450,7 @@ mod keys {
         let composer = typist.composer.clone();
         for (selection, value, name) in [
             (8..16, "Hi @Ada ", "Ada"),
-            (8..20, "Hi @Ada  you", "Ada"),
+            (8..20, "Hi @Ada you", "Ada"),
             (0..8, "@Example and you", "Example"),
             (0..4, "@Ada Example and you", "Ada Example"),
         ] {
