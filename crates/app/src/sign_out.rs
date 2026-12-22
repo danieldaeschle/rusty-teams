@@ -506,8 +506,8 @@ fn remove_work_account(account: &Account, data_dir: &Path) -> Vec<String> {
     })
 }
 
-/// The profiles go first, and the caches only after them: as long as the old session is there,
-/// the cache says whose it is and the prompt asks again. `profiles_gone` runs in between.
+/// The profiles go first and the home cache last: as long as anything of the old account is there,
+/// that cache says whose it is and the prompt asks again. `profiles_gone` runs after the profiles.
 fn remove_work_files(
     profiles: &[PathBuf],
     data_dir: &Path,
@@ -530,7 +530,19 @@ fn remove_work_files(
     }
     remove_calendar_credentials(&work_paths(data_dir));
     // Listed again: opening a cache may have left its journal files.
-    left(&work_paths(data_dir))
+    let (home, others): (Vec<PathBuf>, Vec<PathBuf>) =
+        work_paths(data_dir).into_iter().partition(|path| {
+            path.file_name().is_some_and(|name| {
+                name.to_string_lossy()
+                    .starts_with(app_base::orgs::HOME_DATABASE)
+            })
+        });
+    let failed = left(&others);
+    if failed.is_empty() {
+        left(&home)
+    } else {
+        failed
+    }
 }
 
 /// First line is the attempt count; further lines are absolute paths still to remove.
@@ -1394,7 +1406,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_cache_stays_while_the_old_session_cannot_be_removed() {
+    fn the_home_cache_stays_while_anything_else_cannot_be_removed() {
         use std::os::unix::fs::PermissionsExt as _;
         let root = tempfile::tempdir().unwrap();
         let locked = root.path().join("locked");
@@ -1409,6 +1421,14 @@ mod tests {
         set_mode(0o500);
         let failed = super::remove_work_files(&profiles, &data, Instant::now(), || Ok(()));
         set_mode(0o700);
+        assert_eq!(failed.len(), 1);
+        assert!(data.join("cache.sqlite3").exists());
+        let images = data.join("images");
+        std::fs::create_dir(&images).unwrap();
+        std::fs::write(images.join("photo"), b"x").unwrap();
+        std::fs::set_permissions(&images, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let failed = super::remove_work_files(&profiles, &data, Instant::now(), || Ok(()));
+        std::fs::set_permissions(&images, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(failed.len(), 1);
         assert!(data.join("cache.sqlite3").exists());
         let failed = super::remove_work_files(&profiles, &data, Instant::now(), || Ok(()));
