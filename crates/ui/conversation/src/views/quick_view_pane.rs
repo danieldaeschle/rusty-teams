@@ -201,6 +201,7 @@ pub struct QuickViewPane {
     scroll: ScrollHandle,
     selected_saved: Option<(String, String)>,
     detail_conversation: Option<Entity<ConversationView>>,
+    covered: bool,
     _observations: [Subscription; 2],
 }
 
@@ -258,7 +259,24 @@ impl QuickViewPane {
             scroll: ScrollHandle::new(),
             selected_saved: None,
             detail_conversation: None,
+            covered: false,
             _observations: observations,
+        }
+    }
+
+    /// Updates whether the quick-view pane is hidden behind another tab or overlay.
+    pub fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
+        if self.covered == covered {
+            return;
+        }
+        self.covered = covered;
+        if let Some(detail) = &self.detail_conversation {
+            detail.update(cx, |view, cx| {
+                if covered {
+                    view.save_draft_now(cx);
+                }
+                view.set_covered(covered, cx);
+            });
         }
     }
 
@@ -323,7 +341,12 @@ impl QuickViewPane {
             None => {
                 let app = self.app.clone();
                 let initial = selection.clone();
-                let entity = cx.new(|cx| ConversationView::for_saved(app, initial, window, cx));
+                let covered = self.covered;
+                let entity = cx.new(|cx| {
+                    let mut view = ConversationView::for_saved(app, initial, window, cx);
+                    view.set_covered(covered, cx);
+                    view
+                });
                 self.detail_conversation = Some(entity.clone());
                 entity
             }

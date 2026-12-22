@@ -960,8 +960,10 @@ impl ConversationView {
             cx.subscribe_in(&recap_search, window, Self::on_recap_search_event),
             cx.observe_window_activation(window, Self::on_window_activation),
             cx.on_app_quit(|this, cx| {
-                this.composer
-                    .update(cx, |composer, cx| composer.save_draft_now(cx));
+                if !this.covered {
+                    this.composer
+                        .update(cx, |composer, cx| composer.save_draft_now(cx));
+                }
                 async {}
             }),
             cx.observe_keystrokes(|this, event, _, cx| {
@@ -1136,7 +1138,9 @@ impl ConversationView {
             return;
         }
         self.covered = covered;
-        if !covered {
+        if covered {
+            self.save_draft_now(cx);
+        } else {
             // Called from AppShell::render: marking read updates the app state, so not inside it.
             let this = cx.weak_entity();
             cx.defer(move |cx| {
@@ -1236,6 +1240,10 @@ impl ConversationView {
             }
             AppEvent::ForwardSelection => self.on_forward_selection_changed(window, cx),
             AppEvent::Calendar(CalendarRequest::WeekStart) => self.rebuild_in_background(cx),
+            AppEvent::LocalPreviews if self.covered => {
+                self.composer
+                    .update(cx, |composer, cx| composer.reload_stored_draft(window, cx));
+            }
             AppEvent::TaskDialog
             | AppEvent::LocalPreviews
             | AppEvent::Forward

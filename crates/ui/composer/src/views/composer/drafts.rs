@@ -268,6 +268,11 @@ impl Composer {
         }
     }
 
+    /// Reloads the stored draft for the current conversation, replacing the in-memory buffer.
+    pub fn reload_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_stored_draft(window, cx);
+    }
+
     pub(super) fn load_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.preserve_stored_draft = None;
         let store = &self.app.read(cx).store;
