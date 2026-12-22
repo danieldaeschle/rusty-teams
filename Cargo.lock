@@ -464,6 +464,7 @@ dependencies = [
  "calling",
  "chatsvc",
  "chrono",
+ "chrono-tz",
  "gpui-kit",
  "image",
  "log",
