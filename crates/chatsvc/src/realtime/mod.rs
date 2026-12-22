@@ -22,6 +22,7 @@ pub use event::{
 };
 pub use host::{DEFAULT_TROUTER_HOST, PERSONAL_TROUTER_HOST, is_trouter_host};
 pub use liveness::{Confirmed, Liveness};
+pub use runner::wait_pending_cleanup;
 
 use crate::error::Result;
 use native::NativeTrouter;

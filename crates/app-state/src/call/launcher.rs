@@ -135,9 +135,6 @@ impl CallLauncher {
         }
         let mut predecessor_done = self.predecessor_done.clone();
         let predecessor_pending = !*predecessor_done.borrow();
-        if !predecessor_pending && previous.is_none() {
-            return None;
-        }
         Some(crate::runtime::handle().spawn(async move {
             if predecessor_pending {
                 let _ = predecessor_done.wait_for(|done| *done).await;
@@ -145,6 +142,7 @@ impl CallLauncher {
             if let Some(engine) = previous {
                 engine.stop().await;
             }
+            chatsvc::realtime::wait_pending_cleanup().await;
         }))
     }
 

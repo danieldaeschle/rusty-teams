@@ -173,6 +173,22 @@ impl Attached {
     }
 }
 
+static PENDING_CLEANUPS: std::sync::LazyLock<
+    std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Awaits any page-runner cleanup tasks spawned by dropping an `Attached` guard (for example,
+/// when a startup attempt was aborted before `ensure` completed).
+pub async fn wait_pending_cleanup() {
+    let pending: Vec<_> = {
+        let mut guard = PENDING_CLEANUPS.lock().expect("pending cleanups lock");
+        std::mem::take(&mut *guard)
+    };
+    for handle in pending {
+        let _ = handle.await;
+    }
+}
+
 impl Drop for Attached {
     fn drop(&mut self) {
         if self.cleaned {
@@ -184,7 +200,7 @@ impl Drop for Attached {
         let control = self.control.clone();
         let stop_expression = self.stop_expression.clone();
         let script_identifier = self.script_identifier.clone();
-        handle.spawn(async move {
+        let cleanup = handle.spawn(async move {
             let _ = tokio::time::timeout(STOP_STEP_TIMEOUT, control.evaluate(&stop_expression))
                 .await;
             let _ = tokio::time::timeout(
@@ -193,6 +209,9 @@ impl Drop for Attached {
             )
             .await;
         });
+        let mut guard = PENDING_CLEANUPS.lock().expect("pending cleanups lock");
+        guard.retain(|existing| !existing.is_finished());
+        guard.push(cleanup);
     }
 }
 
