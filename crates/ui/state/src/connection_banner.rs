@@ -8,7 +8,7 @@ use crate::backend::{ConnectionState, LiveState};
 use crate::browser_sign_in::BrowserSignInState;
 
 pub const SHOW_AFTER: Duration = Duration::from_secs(4);
-pub const CONNECTING_SHOW_AFTER: Duration = Duration::from_secs(15);
+pub const CONNECTING_SHOW_AFTER: Duration = Duration::ZERO;
 /// The hidden browser can lose its Teams tab for a few seconds while it restarts or reloads, and
 /// the backend retries that on its own: offer to sign in only once it lasted this long.
 pub const SIGN_IN_LOST_SHOW_AFTER: Duration = Duration::from_secs(30);
@@ -367,19 +367,10 @@ mod tests {
     }
 
     #[test]
-    fn connecting_waits_longer_than_a_lost_connection() {
+    fn connecting_shows_immediately() {
         let mut timing = BannerTiming::default();
         let start = Instant::now();
-        timing.update(Some(BannerKind::Connecting), start);
-        assert!(
-            timing
-                .update(Some(BannerKind::Connecting), start + SHOW_AFTER)
-                .is_some()
-        );
-        assert_eq!(
-            timing.update(Some(BannerKind::Connecting), start + CONNECTING_SHOW_AFTER),
-            None
-        );
+        assert_eq!(timing.update(Some(BannerKind::Connecting), start), None);
         assert_eq!(timing.visible(), Some(BannerKind::Connecting));
     }
 
