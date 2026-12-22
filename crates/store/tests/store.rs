@@ -2132,6 +2132,59 @@ fn the_team_thread_id_is_the_general_channel_id() {
         Some("19:b-renamed")
     );
     assert_eq!(store.team_thread_id("group-c").unwrap(), None);
+    assert_eq!(store.verified_team_thread_id("group-a").unwrap(), None);
+    store.set_channel_hidden("19:a-general", true).unwrap();
+    assert_eq!(store.verified_team_thread_id("group-a").unwrap(), None);
+    assert_eq!(
+        store.verified_team_thread_id("group-b").unwrap().as_deref(),
+        Some("19:b-renamed")
+    );
+    store.replace_team_layout(&[]).unwrap();
+    assert_eq!(store.verified_team_thread_id("group-b").unwrap(), None);
+}
+
+#[test]
+fn verified_team_thread_id_rejects_ambiguous_or_mismatched_layouts() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_teams(&["a", "b"].map(|id| TeamRecord {
+            id: id.into(),
+            name: id.into(),
+        }))
+        .unwrap();
+    store
+        .upsert_channels(&[ChannelRecord {
+            id: "c".into(),
+            team_id: "a".into(),
+            name: "General".into(),
+            membership_type: None,
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+    let general = |id: &str| ChannelLayoutRecord {
+        channel_id: id.into(),
+        general: true,
+        hidden: false,
+        tabs: vec![],
+        notifications: ChannelNotifications::default(),
+        substrate_group_id: None,
+    };
+    let layout = |team_id: &str, channels| TeamLayoutRecord {
+        team_id: team_id.into(),
+        hidden: false,
+        rights: Default::default(),
+        channels,
+    };
+    store
+        .replace_team_layout(&[layout("a", vec![general("c"), general("missing")])])
+        .unwrap();
+    assert_eq!(store.verified_team_thread_id("a").unwrap(), None);
+    store
+        .replace_team_layout(&[layout("b", vec![general("c")])])
+        .unwrap();
+    assert_eq!(store.verified_team_thread_id("a").unwrap(), None);
+    assert_eq!(store.verified_team_thread_id("b").unwrap(), None);
 }
 
 #[test]
