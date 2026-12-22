@@ -2373,6 +2373,9 @@ attachments:
   upload_failed: "Échec de l'importation."
   uploading: "Importation %{percent} %"
 card:
+  image_unavailable: "Image indisponible"
+  unknown_app: "Application inconnue"
+  via_app: "Via %{app}"
   collapse: "Réduire"
   copy_code: "Copier le code"
   expand_lines: "Développer (%{hidden} lignes de plus)"

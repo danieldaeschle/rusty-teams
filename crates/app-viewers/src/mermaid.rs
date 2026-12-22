@@ -28,8 +28,8 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
 const FONT_FAMILY: &str = "Google Sans Flex";
 const FONTS: [&[u8]; 2] = [
-    include_bytes!("../assets/fonts/GoogleSansFlex-Regular.ttf"),
-    include_bytes!("../assets/fonts/GoogleSansFlex-SemiBold.ttf"),
+    include_bytes!("../../app/assets/fonts/GoogleSansFlex-Regular.ttf"),
+    include_bytes!("../../app/assets/fonts/GoogleSansFlex-SemiBold.ttf"),
 ];
 /// Drawn at twice the size for sharp text on a dense screen.
 const PIXEL_SCALE: f32 = 2.;

@@ -279,8 +279,11 @@ dependencies = [
  "agents",
  "app-base",
  "app-call-model",
+ "app-cards",
  "app-state",
  "app-ui-kit",
+ "app-viewers",
+ "app-widgets",
  "arboard",
  "browser",
  "calling",
@@ -294,10 +297,8 @@ dependencies = [
  "graph",
  "image",
  "libc",
- "libloading 0.8.9",
  "log",
  "mcp",
- "mermaid-rs-renderer",
  "objc2 0.6.5",
  "regex",
  "resvg 0.46.0",
@@ -347,6 +348,7 @@ dependencies = [
  "ring",
  "rodio",
  "rust-i18n",
+ "rust-i18n-support",
  "serde",
  "serde_json",
  "session",
@@ -386,6 +388,23 @@ dependencies = [
  "teams-core",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "app-cards"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "app-state",
+ "app-ui-kit",
+ "app-viewers",
+ "app-widgets",
+ "gpui-kit",
+ "image",
+ "serde_json",
+ "store",
+ "teams-core",
+ "tempfile",
 ]
 
 [[package]]
@@ -435,6 +454,41 @@ dependencies = [
  "teams-core",
  "unicode-bidi",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "app-viewers"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "app-state",
+ "app-ui-kit",
+ "app-widgets",
+ "gpui-kit",
+ "image",
+ "libc",
+ "libloading 0.8.9",
+ "log",
+ "mermaid-rs-renderer",
+ "resvg 0.46.0",
+ "store",
+ "teams-core",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "app-widgets"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "app-state",
+ "app-ui-kit",
+ "gpui-kit",
+ "image",
+ "store",
+ "teams-core",
+ "tempfile",
 ]
 
 [[package]]
@@ -11024,7 +11078,6 @@ dependencies = [
 name = "webview"
 version = "0.11.0"
 dependencies = [
- "app-base",
  "serde_json",
  "session",
  "tokio",
