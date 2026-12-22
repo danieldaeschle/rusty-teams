@@ -17,6 +17,7 @@ embed-resource = "3"
 app-call = { workspace = true, features = ["test-support"] }
 app-composer = { workspace = true, features = ["test-support"] }
 app-conversation = { workspace = true, features = ["test-support"] }
+app-notify = { workspace = true, features = ["test-support"] }
 app-settings = { workspace = true, features = ["test-support"] }
 app-state = { workspace = true, features = ["test-support"] }
 app-viewers = { workspace = true, features = ["test-support"] }

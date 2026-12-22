@@ -223,7 +223,7 @@ impl AppState {
                         .as_ref()
                         .is_some_and(|(app, _)| app.allows_task_url(url))
                     {
-                        crate::diagnostics::record(
+                        self.diagnostics.record(
                             "task dialog: refused an unknown app or URL outside its domains",
                         );
                         return UrlDialogNext::Close;
@@ -358,13 +358,13 @@ impl AppState {
             }
             TaskDialogKind::Url { url, fallback_url } => {
                 let Some((app, bot_id)) = app else {
-                    app_base::diagnostics::record("task dialog: refused an unknown app");
+                    self.diagnostics
+                        .record("task dialog: refused an unknown app");
                     return;
                 };
                 if !app.allows_task_url(&url) {
-                    app_base::diagnostics::record(
-                        "task dialog: refused a url outside the app's domains",
-                    );
+                    self.diagnostics
+                        .record("task dialog: refused a url outside the app's domains");
                     return;
                 }
                 let fallback_url = allowed_fallback(&url, fallback_url, |candidate| {

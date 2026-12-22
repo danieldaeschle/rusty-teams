@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use store::account::Account;
 
 pub const CONTEXT_FILE: &str = "account-context.json";
-/// One-shot flag written by «switch account». Without it the Work browser profile from the
-/// previous sign-in is detected on the next cold start and the email prompt never appears.
+/// One-shot flag the removed «Switch account» wrote. Still honoured: an install that quit at
+/// the email prompt after it must get the prompt again, not the old Work profile adopted.
 const SKIP_PROFILE_DETECTION_FILE: &str = "switch-account-skip-profile-detection";
 const WORK_CHROME_PROFILE: &str = "rusty-teams-chrome";
 const WORK_FIREFOX_PROFILE: &str = "rusty-teams-firefox";
@@ -683,14 +683,15 @@ mod tests {
     }
 
     #[test]
-    fn switch_account_skips_profile_detection_until_a_context_is_saved() {
+    fn a_left_switch_account_flag_skips_profile_detection_until_a_context_is_saved() {
         let temp = tempfile::tempdir().unwrap();
         let context_path = temp.path().join("state").join(CONTEXT_FILE);
         let profile_root = temp.path().join("profiles");
         std::fs::create_dir_all(&work_profile_markers(&profile_root, None)[0]).unwrap();
         let skip_marker = skip_profile_detection_marker(&context_path);
 
-        clear_and_skip_profile_detection_in(&context_path);
+        std::fs::create_dir_all(skip_marker.parent().unwrap()).unwrap();
+        std::fs::write(&skip_marker, b"").unwrap();
         assert!(skip_marker.is_file());
         assert_eq!(
             load_or_detect_existing_in(&context_path, Some(&profile_root), None),

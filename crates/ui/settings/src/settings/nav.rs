@@ -9,8 +9,9 @@ use crate::settings_section::SettingsSection;
 use crate::theme;
 use crate::views::widgets::icon;
 
-pub const TEAMS_GROUP: [SettingsSection; 8] = [
+pub const TEAMS_GROUP: [SettingsSection; 9] = [
     SettingsSection::General,
+    SettingsSection::AccountsOrgs,
     SettingsSection::Notifications,
     SettingsSection::Appearance,
     SettingsSection::Chats,
@@ -52,6 +53,12 @@ const CALENDAR_ACCOUNTS_TERMS: [&str; 12] = [
     "settings.calendar.outlook_mailbox",
 ];
 
+const ACCOUNTS_ORGS_TERMS: [&str; 3] = [
+    "settings.accounts_orgs.intro",
+    "settings.accounts_orgs.home_org_detail",
+    "settings.accounts_orgs.rail",
+];
+
 fn search_terms(section: SettingsSection) -> Vec<String> {
     match section {
         SettingsSection::General => vec![
@@ -73,6 +80,11 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.behavior_title"),
             tr("settings.general.never_translate"),
         ],
+        SettingsSection::AccountsOrgs => ACCOUNTS_ORGS_TERMS
+            .iter()
+            .map(|key| tr(key))
+            .chain([tr("status_menu.sign_out")])
+            .collect(),
         SettingsSection::Notifications => vec![
             tr("settings.notifications.weekly_pause"),
             tr("settings.notifications.chat_messages"),
@@ -180,6 +192,7 @@ pub fn first_match(query: &str, agents_available: bool) -> Option<SettingsSectio
 pub fn label(section: SettingsSection) -> String {
     match section {
         SettingsSection::General => tr("settings.nav.general"),
+        SettingsSection::AccountsOrgs => tr("settings.nav.accounts_orgs"),
         SettingsSection::Notifications => tr("settings.nav.notifications"),
         SettingsSection::Appearance => tr("settings.nav.appearance"),
         SettingsSection::Chats => tr("settings.nav.chats"),
@@ -197,6 +210,7 @@ pub fn label(section: SettingsSection) -> String {
 fn icon_name(section: SettingsSection) -> IconName {
     match section {
         SettingsSection::General => IconName::SlidersHorizontal,
+        SettingsSection::AccountsOrgs => IconName::Building2,
         SettingsSection::Notifications => IconName::Bell,
         SettingsSection::Appearance => IconName::Palette,
         SettingsSection::Chats => IconName::MessageSquare,
@@ -222,6 +236,7 @@ pub fn label_selector(section: SettingsSection) -> String {
 fn element_id(section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::General => "settings-nav-general",
+        SettingsSection::AccountsOrgs => "settings-nav-accounts-orgs",
         SettingsSection::Notifications => "settings-nav-notifications",
         SettingsSection::Appearance => "settings-nav-appearance",
         SettingsSection::Chats => "settings-nav-chats",
@@ -460,6 +475,13 @@ mod tests {
         assert!(matches(SettingsSection::Mcp, "conversation access"));
         assert!(!matches(SettingsSection::Appearance, "receipts"));
         assert!(matches(SettingsSection::Appearance, "  "));
+        assert!(matches(SettingsSection::AccountsOrgs, "sign out"));
+        assert!(matches(SettingsSection::AccountsOrgs, "orgs"));
+        assert!(matches(SettingsSection::AccountsOrgs, "app bar"));
+        assert_eq!(
+            first_match("accounts and", true),
+            Some(SettingsSection::AccountsOrgs)
+        );
         assert_eq!(first_match("noise", true), Some(SettingsSection::Devices));
         assert_eq!(first_match("claude", false), None);
         assert_eq!(first_match("xyz", true), None);
@@ -533,6 +555,7 @@ mod tests {
                 "settings.mcp.meetings",
                 "settings.mcp.transcripts",
             ],
+            SettingsSection::AccountsOrgs => &super::ACCOUNTS_ORGS_TERMS,
             _ => &[],
         }
     }
@@ -560,6 +583,10 @@ mod tests {
             (SettingsSection::Calendar, include_str!("calendar.rs")),
             (SettingsSection::CalendarAccounts, calendar_accounts_source),
             (SettingsSection::Mcp, include_str!("mcp.rs")),
+            (
+                SettingsSection::AccountsOrgs,
+                include_str!("accounts_orgs.rs"),
+            ),
         ];
         for (section, source) in pages {
             for key in search_term_keys(section) {

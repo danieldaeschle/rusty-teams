@@ -21,7 +21,6 @@ use mcp::{
 use store::Store;
 
 use crate::app_state::{AppEvent, AppState, CaptionLine};
-use crate::backend::Engine;
 use crate::runtime;
 use pending::PendingProposal;
 use source::AppSource;
@@ -212,15 +211,9 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
 
 /// Follows one org: its session and the captions of its calls.
 pub fn watch(app: &Entity<AppState>, cx: &mut App) {
-    if let Some(engine) = app.read(cx).engine.clone() {
-        engine_ready(engine, cx);
-    }
+    connect_engine(app, cx);
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
-        AppEvent::EngineReady => {
-            if let Some(engine) = app.read(cx).engine.clone() {
-                engine_ready(engine, cx);
-            }
-        }
+        AppEvent::EngineReady => connect_engine(&app, cx),
         AppEvent::Caption(line) => note_caption(line, cx),
         AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
         _ => {}
@@ -228,12 +221,14 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
     .detach();
 }
 
-fn engine_ready(engine: Arc<Engine>, cx: &mut App) {
-    let Some(api) = handle(cx) else {
+/// Only the org whose chats the agents read may send for them: with several accounts loaded,
+/// another account's engine can be ready first.
+fn connect_engine(app: &Entity<AppState>, cx: &mut App) {
+    let (Some(api), Some(engine)) = (handle(cx), app.read(cx).engine.clone()) else {
         return;
     };
     let api = api.read(cx);
-    if api.source.set_engine(engine.clone()) {
+    if Arc::ptr_eq(&api.store, &app.read(cx).store) && api.source.set_engine(engine.clone()) {
         bridge::spawn_message_bridge(engine, api.hub.clone(), api.source.clone());
     }
 }

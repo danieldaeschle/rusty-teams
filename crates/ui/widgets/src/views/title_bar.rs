@@ -63,11 +63,6 @@ fn mode_pill(label: String) -> Div {
     title_pill(label, theme::amber()).debug_selector(|| "shell/title-bar/mode-pill".into())
 }
 
-fn account_pill(account: SharedString) -> Div {
-    title_pill(account, theme::accent_text())
-        .debug_selector(|| "shell/title-bar/account-pill".into())
-}
-
 fn title_pill(label: impl Into<SharedString>, color: Hsla) -> Div {
     div()
         .flex_none()
@@ -162,7 +157,6 @@ struct Reserved {
 struct TitleBarRow {
     menu: Option<AnyElement>,
     app_icon: AppIcon,
-    account: Option<SharedString>,
     mode_label: Option<String>,
     controls: Vec<AnyElement>,
     on_search: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
@@ -176,7 +170,6 @@ struct TitleBarRow {
 pub fn render_title_bar(
     menu: Option<AnyElement>,
     app_icon: AppIcon,
-    account: Option<SharedString>,
     mode_label: Option<String>,
     controls: impl IntoIterator<Item = AnyElement>,
     on_search: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -185,7 +178,6 @@ pub fn render_title_bar(
     TitleBarRow {
         menu,
         app_icon,
-        account,
         mode_label,
         controls: controls.into_iter().collect(),
         on_search: Box::new(on_search),
@@ -281,7 +273,6 @@ impl RenderOnce for TitleBarRow {
                         .child(app_base::APP_NAME),
                 )
             })
-            .children(self.account.map(account_pill))
             .children(self.mode_label.map(mode_pill));
         let trailing = h_flex()
             .debug_selector(|| "shell/title-bar/trailing".into())
@@ -381,7 +372,6 @@ mod tests {
                 .child(render_title_bar(
                     None,
                     AppIcon::ALL[0],
-                    Some("work".into()),
                     Some(tr("title_bar.demo")),
                     [
                         update_button(&UpdateStatus::Ready, move |_, _, _| {
@@ -418,7 +408,6 @@ mod tests {
             ("shell/title-bar/own-status", false),
             ("shell/title-bar/search", false),
             ("shell/title-bar/leading", true),
-            ("shell/title-bar/account-pill", true),
         ] {
             let Some(bounds) = window_cx.debug_bounds(selector) else {
                 found.push(format!("{selector} was not rendered"));

@@ -72,6 +72,7 @@ pub async fn create_across_targets(
     mut accounts: CalendarAccounts,
     teams_account: Account,
     store: Arc<Store>,
+    log: app_base::diagnostics::SessionDiagnostics,
 ) -> Result<CreatedAcrossTargets, String> {
     if !needs_join_first(&accounts) {
         return launcher
@@ -95,6 +96,7 @@ pub async fn create_across_targets(
     for target in targets {
         match write_target(
             launcher.as_ref(),
+            &log,
             &teams_account,
             store.as_ref(),
             &mut accounts,
@@ -117,14 +119,14 @@ pub async fn create_across_targets(
     }
     let _ = store::save_calendar_accounts(&store, &accounts);
     if !failed.is_empty() {
-        crate::diagnostics::record("meeting creation: one or more calendar targets failed");
+        log.record("meeting creation: one or more calendar targets failed");
         if first_id.is_empty() {
             return Err(partial_create_notice(&join_url, &failed));
         }
     }
     let warning = create_warning(&join_url, event.attendees.len(), invited, caldav_save_only);
     if warning.is_some() {
-        crate::diagnostics::record("meeting created without sending invitations");
+        log.record("meeting created without sending invitations");
     }
     Ok(CreatedAcrossTargets {
         event: CreatedEvent {
@@ -147,6 +149,7 @@ struct WrittenTarget {
 
 async fn write_target(
     launcher: &CallLauncher,
+    log: &app_base::diagnostics::SessionDiagnostics,
     teams_account: &Account,
     store: &Store,
     accounts: &mut CalendarAccounts,
@@ -173,6 +176,7 @@ async fn write_target(
             let mut draft = GoogleEventDraft::from(event);
             draft.join_url = Some(join_url.to_owned());
             crate::google_calendar_sync::insert_google_event(
+                log,
                 teams_account,
                 store,
                 accounts,

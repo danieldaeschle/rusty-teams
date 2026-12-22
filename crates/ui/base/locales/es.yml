@@ -34,9 +34,17 @@ notice:
   refused_org_no_sign_in: "%{name} pide un inicio de sesión que Rusty Teams aún no puede mostrar aquí, así que tu organización principal está abierta"
   refused_org: "El inicio de sesión en %{name} no ha terminado, así que tu organización principal está abierta. Cambia otra vez a %{name} para reintentarlo."
 settings:
+  accounts_orgs:
+    intro: "Activa las organizaciones de las que quieres recibir notificaciones. Las organizaciones activadas aparecen en el menú del perfil."
+    home_org_detail: "La organización propia de la cuenta. Siempre está activada."
+    rail: "Mostrar cuentas en la barra de aplicaciones"
+    rail_detail: "Un icono por cada cuenta y organización en la parte inferior de la barra de aplicaciones. Selecciona uno para cambiar a él."
+    rail_forced: "Activado en esta ejecución: la aplicación se inició con %{flag}."
+    remove: "Quitar"
   search:
     no_results: No se han encontrado ajustes
   nav:
+    accounts_orgs: "Cuentas y organizaciones"
     general: General
     notifications: Notificaciones y actividad
     appearance: Apariencia y accesibilidad
@@ -87,6 +95,8 @@ settings:
     open_logs: Carpeta de registros
     open_logs_detail: diagnostics.log y volcados de llamadas
   caption:
+    accounts: "CUENTAS"
+    experimental: "EXPERIMENTAL"
     system: SISTEMA
     browser: NAVEGADOR
     compose_box: CUADRO DE REDACCIÓN
@@ -291,6 +301,7 @@ rail:
   calendar_short: Calendario
   calls: Llamadas
   agents: Agentes
+  accounts_more: Más cuentas
   shortcut_activity: Abrir Actividad
   shortcut_chats: Mostrar chats
   shortcut_channels: Mostrar canales
@@ -325,6 +336,11 @@ app_menu:
   help: "Ayuda de %{app}"
   collect_support_files: Recopilar archivos de soporte
   check_for_updates: Buscar actualizaciones…
+account_duplicate:
+  already_added: "Esta cuenta ya está agregada."
+  go_to_account: "Ir a esa cuenta"
+  closed: "Esta cuenta ya estaba agregada. El segundo inicio de sesión se cerró y se cerrará la sesión en el próximo inicio."
+  closed_not_signed_out: "Esta cuenta ya estaba agregada. El segundo inicio de sesión se cerró."
 sign_out:
   title: "¿Cerrar sesión?"
   body: "%{app} se reinicia y elimina esta cuenta de este dispositivo: el inicio de sesión, los chats en caché, los borradores y la configuración de la aplicación. Tus chats permanecen en Teams."
@@ -728,7 +744,8 @@ status_menu:
   guest_org: "%{name} (Invitado)"
   view_account: Ver cuenta
   sign_out: "Cerrar sesión"
-  switch_account: "Cambiar de cuenta"
+  not_signed_in: "Cuenta nueva (sin iniciar sesión)"
+  add_account: "Agregar otra cuenta"
   set_status_message: Establecer mensaje de estado
   resume_notifications: Reanudar notificaciones
   chat_list: Lista de chats

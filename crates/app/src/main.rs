@@ -17,6 +17,7 @@ mod layout_guard;
 mod linux_browser;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
+mod loaded_accounts;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
@@ -51,20 +52,20 @@ use state::{
     settings_section, sidebar_model,
 };
 #[cfg(test)]
-use state::{channel_files, chat_settings_actions, demo_profiles};
+use state::{channel_files, chat_settings_actions, demo_profiles, org_watch};
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::*;
 use store::Store;
 
-use crate::app_state::AppState;
 use crate::call::remote_command::{
     ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
 };
 use account_session::AccountSession;
+use app_base::accounts::Accounts;
 use views::shell::{OpenTarget, Startup, bind_keys};
 
 const LINUX_APP_ID: &str = "rusty-teams";
@@ -96,6 +97,8 @@ struct Arguments {
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
     open_link: Option<String>,
+    /// The experimental account group in the rail, off unless asked for.
+    account_rail: bool,
 }
 
 fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
@@ -128,6 +131,7 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             "--type" => arguments.composer_text = input.next(),
             "--reply-last" => arguments.reply_to_last = true,
             "--channels-tab" => arguments.channels_tab = true,
+            views::rail::ACCOUNT_RAIL_FLAG => arguments.account_rail = true,
             autostart::AUTOSTART_FLAG => arguments.autostart = true,
             "--demo-sync" => {
                 arguments.demo_sync = input
@@ -168,7 +172,62 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             _ => return Err(format!("unknown argument {flag:?}")),
         }
     }
+    if arguments.remote_command.is_none()
+        && let Some(name) = &arguments.account
+    {
+        arguments.remote_command = Some(RemoteCommand::OpenAccount(name.clone()));
+    }
     Ok(arguments)
+}
+
+impl Arguments {
+    /// The flags that apply to every account: the demo ones and `--read-only`, the safety net of
+    /// a real-account test, which must hold for each account of the process, whether loaded at
+    /// start, added later or opened by a forwarded `--account`. The cache, endpoint and personal
+    /// path of the command line belong to the first account.
+    fn for_another_account(&self) -> Arguments {
+        Arguments {
+            demo: self.demo,
+            demo_personal: self.demo_personal,
+            demo_sync: self.demo_sync,
+            read_only: self.read_only,
+            ..Arguments::default()
+        }
+    }
+}
+
+/// The accounts to load: the saved list with an asked account added, or with `--database` or
+/// `--endpoint` the one account they apply to.
+fn start_list(arguments: &Arguments, path: Option<&Path>) -> Accounts {
+    if arguments.database.is_some() || arguments.endpoint.is_some() {
+        return Accounts {
+            slots: vec![arguments.account.clone()],
+            shown: arguments.account.clone(),
+            ..Accounts::default()
+        };
+    }
+    let saved = path.and_then(Accounts::load);
+    let default_used = arguments.demo || saved.is_some() || default_account_used();
+    let mut list =
+        app_base::accounts::start_list(saved, arguments.account.as_deref(), default_used);
+    // `--demo --account multiple` tries several accounts: the demo's extra ones come too.
+    if arguments.demo && arguments.account.as_deref() == Some(crate::demo::MULTIPLE_ACCOUNTS) {
+        for account in &crate::demo::EXTRA_ACCOUNTS {
+            list.add(&Some(account.name.to_owned()));
+        }
+    }
+    list
+}
+
+/// Whether the default account's folder holds an account: a saved context or a signed-in cache.
+fn default_account_used() -> bool {
+    let account = store::account::process();
+    state::account_context::AccountContext::path(account).is_some_and(|path| path.is_file())
+        || store::default_database_path(account)
+            .ok()
+            .filter(|path| path.is_file())
+            .and_then(|path| Store::open(&path).ok())
+            .is_some_and(|store| crate::data::me(&store).is_some())
 }
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
@@ -224,7 +283,7 @@ fn main() {
         }
     };
     if let Some(account) = &arguments.account
-        && let Err(error) = store::account::select(account)
+        && let Err(error) = store::account::Account::named(account)
     {
         eprintln!("{error}");
         std::process::exit(2);
@@ -257,7 +316,7 @@ fn main() {
     );
     diagnostics::install(
         app_base::support::diagnostics_log_path()
-            .unwrap_or_else(|| data_path(diagnostics::DIAGNOSTICS_FILE)),
+            .unwrap_or_else(|| data_path(diagnostics::PROCESS_FILE)),
     );
     let _ = diagnostics::enable_from_override();
     if let Some(Err(error)) = folder_move {
@@ -268,8 +327,6 @@ fn main() {
     app_base::linux_fonts::hide_system_color_emoji();
     #[cfg(target_os = "linux")]
     app_base::linux_gpu::leave_sleeping_chips_alone();
-    let account = store::account::process().clone();
-    let mut sign_out_notice = None;
     if !arguments.demo && arguments.database.is_none() {
         let relaunch_value = std::env::var(updater::RELAUNCH_ENV).ok();
         if let Some(value) = &relaunch_value {
@@ -296,18 +353,59 @@ fn main() {
         {
             return;
         }
-        sign_out_notice = sign_out::finish_pending(&account);
     } else if let Some(link) = &arguments.open_link {
         // Demo and test databases skip the single-instance claim, which would queue the link.
         single_instance::queue_command(&RemoteCommand::OpenLink(link.clone()).encode());
     }
-    if !arguments.demo {
-        views::image_viewer::remove_opened_pictures(&account, arguments.database.as_deref());
-    }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
-    let mut session = AccountSession::open(account, &arguments);
-    let store = session.store.clone();
+    let list_path =
+        (!arguments.demo && arguments.database.is_none() && arguments.endpoint.is_none())
+            .then(Accounts::path)
+            .flatten();
+    let mut list = start_list(&arguments, list_path.as_deref());
+    let another = arguments.for_another_account();
+    // A pending sign-out finishes first: only then may an account signed out from among several
+    // leave the list, before anything of it opens or shows.
+    let mut prepared: Vec<_> = list
+        .slots
+        .iter()
+        .filter_map(|slot| Some((slot.clone(), app_base::accounts::account(slot).ok()?)))
+        .enumerate()
+        .map(|(index, (slot, account))| {
+            let flags = if index == 0 { &arguments } else { &another };
+            let notice = account_session::prepare_folder(&account, flags);
+            (slot, account, notice)
+        })
+        .collect();
+    if let Some(path) = &list_path {
+        let gone = sign_out::drop_signed_out(&mut list, |slot| {
+            app_base::accounts::account(slot).ok()?.data_local_dir()
+        });
+        prepared.retain(|(slot, _, _)| !gone.contains(slot));
+        if let Err(error) = list.save(path) {
+            diagnostics::record(format!("accounts: not saved: {error}"));
+        }
+        let named = list.slots.iter().filter_map(|slot| slot.as_deref());
+        if let Err(error) = autostart::move_account_entries(named) {
+            diagnostics::record(format!("autostart: {error}"));
+        }
+    }
+    let on_exit = loaded_accounts::OnExit::default();
+    let mut sessions: Vec<(AccountSession, Option<&'static str>)> = prepared
+        .into_iter()
+        .enumerate()
+        .map(|(index, (_, account, notice))| {
+            let flags = if index == 0 { &arguments } else { &another };
+            if !flags.demo {
+                views::image_viewer::remove_opened_pictures(&account, flags.database.as_deref());
+            }
+            let session = AccountSession::open(account, flags, on_exit.presence.clone());
+            (session, notice)
+        })
+        .collect();
+    let shown_index = list.shown_index().min(sessions.len().saturating_sub(1));
+    let store = sessions[0].0.store.clone();
     let stored_diag = store
         .meta(diagnostics::DIAGNOSTICS_SETTING_KEY)
         .ok()
@@ -323,25 +421,11 @@ fn main() {
         call_reports,
     );
     let user_input = user_activity::UserInput::new();
-    #[cfg(windows)]
-    session.start(
-        &arguments,
-        &user_input,
-        format!(
-            "{} - {}",
-            app_base::app_name(),
-            app_base::ui_locale::tr("auth.sign_in")
-        ),
-    );
-    #[cfg(not(windows))]
-    session.start(&arguments, &user_input);
-    let mode = session.mode;
-    let presence = session.presence();
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let browser = session.browser();
-
-    #[cfg(target_os = "linux")]
-    let browser_on_exit = browser.clone();
+    for (index, (session, _)) in sessions.iter_mut().enumerate() {
+        let flags = if index == 0 { &arguments } else { &another };
+        session.start(flags, &user_input);
+    }
+    let mode = sessions[0].0.mode;
     let startup_zoom = appearance::load(&store).zoom;
     let platform = zoom::wrap(
         gpui_kit::platform::current_platform(false),
@@ -350,6 +434,7 @@ fn main() {
             .scoped(LINUX_APP_ID)
             .into_owned(),
     );
+    let loaded_on_exit = on_exit.clone();
     let mut application = Application::with_platform(platform);
     let user_agent = http_identity::user_agent(std::env::consts::OS);
     if let Ok(http_client) = reqwest_client::ReqwestClient::user_agent(&user_agent) {
@@ -372,22 +457,17 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]
-            let browser_on_quit = browser.clone();
+            let on_quit = loaded_on_exit.clone();
             cx.on_app_quit(move |cx| {
                 // The process ends after this: a call report still waiting for its
                 // diagnostics or for the writer task is written now, or it is lost.
-                let states = loaded_orgs::handle(cx)
-                    .map(|orgs| orgs.read(cx).states())
-                    .unwrap_or_default();
-                for state in states {
+                for state in loaded_accounts::all_states(cx) {
                     state.update(cx, |state, _| state.write_call_reports_on_quit());
                 }
                 // On macOS `run` never returns (NSApp terminates the process), so the
                 // cleanup after it never runs. Stop the managed Chrome here instead.
                 #[cfg(target_os = "macos")]
-                if let Some(browser) = &browser_on_quit {
-                    browser.stop();
-                }
+                on_quit.stop_browsers();
                 updater::exit_after_grace();
                 async {}
             })
@@ -413,23 +493,39 @@ fn main() {
             app_menu::bind_keys(cx);
             bind_keys(cx);
             keyboard_layout::follow_layout_changes(cx);
-            let mut events = None;
-            let guests = session.guests();
-            let state = cx.new(|_| {
-                let mut state = AppState::new(store, mode);
-                state.start_on_channels = arguments.channels_tab;
-                events = session.connect(&mut state);
-                state
-            });
-            if let Some(key) = sign_out_notice {
-                state.update(cx, |state, cx| {
-                    state.raise_notice(app_base::ui_locale::tr(key), None, cx)
-                });
+            if arguments.account_rail {
+                views::rail::enable_account_rail(cx);
             }
+            let accounts = loaded_accounts::install(loaded_on_exit.clone(), cx);
+            let channels_tab = arguments.channels_tab;
+            let homes: Vec<_> = sessions
+                .into_iter()
+                .map(|(session, notice)| {
+                    let home = accounts.update(cx, |accounts, cx| {
+                        accounts.open(session, |state| state.start_on_channels = channels_tab, cx)
+                    });
+                    if let Some(key) = notice {
+                        home.update(cx, |state, cx| {
+                            state.raise_notice(app_base::ui_locale::tr(key), None, cx)
+                        });
+                    }
+                    home
+                })
+                .collect();
+            let state = homes[0].clone();
+            let opener = loaded_accounts::Opener {
+                arguments: another,
+                user_input: user_input.clone(),
+            };
+            accounts.update(cx, |accounts, cx| {
+                accounts.keep_list(list, list_path, opener);
+                accounts.show(shown_index, cx);
+            });
             cx.set_global(views::app_hooks::UserActive(user_activity::track(
                 user_input.clone(),
             )));
-            views::shell::install_globals(&state, user_input, cx);
+            let shown = accounts.read(cx).shown(cx).unwrap_or_else(|| state.clone());
+            views::shell::install_globals(&shown, user_input, cx);
             #[cfg(target_os = "macos")]
             mac_terminate::attach(&state, cx);
             #[cfg(target_os = "macos")]
@@ -439,13 +535,6 @@ fn main() {
                 agents::install(state.clone(), cx);
                 agent_direct::install(state.clone(), cx);
             }
-            if arguments.demo {
-                demo::start_session(&state, cx);
-            }
-            if let Some(events) = events {
-                events.forward(state.clone(), cx);
-            }
-            loaded_orgs::install(state.clone(), guests, cx);
 
             // The main window decides when to quit (see `main_window`): closing it into
             // the tray leaves the app running without windows.
@@ -469,7 +558,7 @@ fn main() {
                     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                         cx.new(|cx| {
                             window_placement::track_main_window(store, window, cx);
-                            loaded_orgs::MainRoot::new(open_target, startup, window, cx)
+                            loaded_accounts::MainRoot::new(open_target, startup, window, cx)
                         })
                     });
                     match opened {
@@ -507,11 +596,9 @@ fn main() {
             })
             .detach();
         });
-    presence.on_exit(ENDPOINT_UNREGISTER_TIMEOUT);
+    on_exit.presence.on_exit(ENDPOINT_UNREGISTER_TIMEOUT);
     #[cfg(target_os = "linux")]
-    if let Some(browser) = browser_on_exit {
-        browser.stop();
-    }
+    on_exit.stop_browsers();
     #[cfg(windows)]
     updater::exit_now();
 }
@@ -532,6 +619,11 @@ mod tests {
         for input in [["--account", "work"].as_slice(), &["--account=work"]] {
             let arguments = parse(input).expect("parsed");
             assert_eq!(arguments.account.as_deref(), Some("work"), "{input:?}");
+            assert_eq!(
+                arguments.remote_command,
+                Some(RemoteCommand::OpenAccount("work".to_owned())),
+                "{input:?}"
+            );
         }
         assert_eq!(
             parse(&["--account"]).expect("parsed").account.as_deref(),
@@ -597,5 +689,66 @@ mod tests {
         assert!(arguments.demo && arguments.read_only && arguments.autostart);
         assert_eq!(arguments.remote_command, Some(RemoteCommand::EchoCall));
         assert!(parse(&[]).is_ok());
+    }
+
+    #[test]
+    fn another_account_keeps_read_only_and_drops_the_first_accounts_paths() {
+        let first = parse(&[
+            "--demo",
+            "--demo-personal",
+            "--read-only",
+            "--personal",
+            "--database",
+            "/tmp/cache.db",
+            "--endpoint",
+            "http://127.0.0.1:9222",
+            "--account",
+            "work",
+        ])
+        .expect("parsed");
+        let another = first.for_another_account();
+        assert!(another.read_only && another.demo && another.demo_personal);
+        assert!(!another.personal);
+        assert!(another.database.is_none() && another.endpoint.is_none());
+        assert!(another.account.is_none() && another.remote_command.is_none());
+        assert!(!parse(&["--demo"]).unwrap().for_another_account().read_only);
+    }
+
+    #[test]
+    fn a_demo_with_a_named_account_loads_the_default_one_and_that_one() {
+        let demo = parse(&["--demo"]).expect("parsed");
+        let alone = super::start_list(&demo, None);
+        assert_eq!(alone.slots, [None]);
+        let named = parse(&["--demo", "--account", "second"]).expect("parsed");
+        let list = super::start_list(&named, None);
+        assert_eq!(list.slots, [None, Some("second".to_owned())]);
+        assert_eq!(list.shown, Some("second".to_owned()));
+    }
+
+    #[test]
+    fn a_demo_with_multiple_accounts_loads_the_demo_extra_accounts_too() {
+        let multiple = crate::demo::MULTIPLE_ACCOUNTS;
+        let arguments = parse(&["--demo", "--account", multiple]).expect("parsed");
+        let list = super::start_list(&arguments, None);
+        assert_eq!(
+            list.slots,
+            [
+                None,
+                Some(multiple.to_owned()),
+                Some("demo-woodgrove".to_owned()),
+                Some("demo-adatum".to_owned()),
+            ]
+        );
+        assert_eq!(list.shown, Some(multiple.to_owned()));
+        // Without the demo the name is just an account.
+        let real = parse(&["--account", multiple]).expect("parsed");
+        assert!(!real.demo);
+    }
+
+    #[test]
+    fn the_account_rail_is_off_unless_asked_for() {
+        assert!(!parse(&["--demo"]).expect("parsed").account_rail);
+        let arguments = parse(&["--demo", crate::views::rail::ACCOUNT_RAIL_FLAG]).expect("parsed");
+        assert!(arguments.account_rail);
     }
 }

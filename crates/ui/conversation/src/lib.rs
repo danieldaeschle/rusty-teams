@@ -9,7 +9,7 @@ pub mod views;
 
 pub use app_agents::agents;
 use app_agents_state::{activity_center, agent_api};
-use app_base::{avatar_image, diagnostics, downloads, format, fuzzy, runtime};
+use app_base::{avatar_image, downloads, format, fuzzy, runtime};
 use app_demo::{demo_library, demo_recap};
 use app_ui_kit::{emoticons, render, theme, window_corners};
 use app_viewers::video_player;

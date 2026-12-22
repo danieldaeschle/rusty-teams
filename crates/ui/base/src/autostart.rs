@@ -37,7 +37,7 @@ impl StartupSettings {
 }
 
 pub fn launch_command(executable: &Path) -> String {
-    command_with(executable, &store::account::process().arguments())
+    command_with(executable, &[])
 }
 
 fn command_with(executable: &Path, account: &[String]) -> String {
@@ -112,10 +112,7 @@ fn login_entry(name: &str, executable: std::path::PathBuf) -> io::Result<String>
 
 #[cfg(target_os = "linux")]
 fn appimage_entry(name: &str, image: &Path) -> io::Result<String> {
-    let command = append_autostart_args(
-        appimage_exec(image)?,
-        &store::account::process().arguments(),
-    );
+    let command = append_autostart_args(appimage_exec(image)?, &[]);
     Ok(desktop_entry_with_command(name, &command))
 }
 
@@ -126,12 +123,35 @@ pub fn launched_by_autostart(arguments: impl IntoIterator<Item = String>) -> boo
 }
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
-fn entry_path() -> Option<std::path::PathBuf> {
+fn entry_path(account: Option<&str>) -> Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|base| {
         base.config_dir()
             .join("autostart")
-            .join(entry_file_name(store::account::process().name()))
+            .join(entry_file_name(account))
     })
+}
+
+/// Removes the own entries of accounts that ran as their own app (ADR 0030); the app's entry
+/// opens them now. When one was there and the app has none, the app gets one.
+pub fn move_account_entries<'a>(names: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
+    let mut moved = false;
+    for name in names {
+        moved |= remove_account_entry(name)?;
+    }
+    if moved && !is_enabled(&crate::app_name()) {
+        set_enabled(&crate::app_name(), true)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn remove_account_entry(name: &str) -> io::Result<bool> {
+    let path = entry_path(Some(name)).ok_or_else(|| io::Error::other("no config directory"))?;
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(any(all(not(windows), not(target_os = "macos")), test))]
@@ -146,12 +166,11 @@ fn entry(name: &str) -> io::Result<String> {
 
 /// macOS reads no XDG autostart folder: a login item is a LaunchAgent that runs at login.
 #[cfg(target_os = "macos")]
-fn entry_path() -> Option<std::path::PathBuf> {
+fn entry_path(account: Option<&str>) -> Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|base| {
-        base.home_dir().join("Library/LaunchAgents").join(format!(
-            "{}.plist",
-            launch_agent_label(store::account::process().name())
-        ))
+        base.home_dir()
+            .join("Library/LaunchAgents")
+            .join(format!("{}.plist", launch_agent_label(account)))
     })
 }
 
@@ -163,12 +182,7 @@ fn launch_agent_label(account: Option<&str>) -> String {
 #[cfg(target_os = "macos")]
 fn entry(_name: &str) -> io::Result<String> {
     let executable = installed_executable()?;
-    let account = store::account::process();
-    Ok(launch_agent(
-        &launch_agent_label(account.name()),
-        &executable,
-        &account.arguments(),
-    ))
+    Ok(launch_agent(&launch_agent_label(None), &executable, &[]))
 }
 
 /// The running app, unless macOS runs it from a translocated copy.
@@ -238,18 +252,18 @@ fn xml_escape(text: &str) -> String {
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
 pub fn is_enabled(_name: &str) -> bool {
-    entry_path().is_some_and(|path| path.is_file())
+    entry_path(None).is_some_and(|path| path.is_file())
 }
 
 /// Turning the item off under System Settings > General > Login Items keeps the plist.
 #[cfg(target_os = "macos")]
 pub fn is_enabled(_name: &str) -> bool {
-    entry_path().is_some_and(|path| path.is_file() && !needs_approval(&path))
+    entry_path(None).is_some_and(|path| path.is_file() && !needs_approval(&path))
 }
 
 #[cfg(not(windows))]
 pub fn set_enabled(name: &str, enabled: bool) -> io::Result<()> {
-    let path = entry_path().ok_or_else(|| io::Error::other("no config directory"))?;
+    let path = entry_path(None).ok_or_else(|| io::Error::other("no config directory"))?;
     if !enabled {
         return match std::fs::remove_file(&path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -343,6 +357,21 @@ pub fn is_enabled(name: &str) -> bool {
     }
 }
 
+/// The Run value an account wrote while it ran as its own app.
+#[cfg(any(windows, test))]
+fn account_entry_name(name: &str) -> String {
+    format!("{} ({name})", crate::APP_NAME)
+}
+
+#[cfg(windows)]
+fn remove_account_entry(name: &str) -> io::Result<bool> {
+    if !is_enabled(&account_entry_name(name)) {
+        return Ok(false);
+    }
+    set_enabled(&account_entry_name(name), false)?;
+    Ok(true)
+}
+
 #[cfg(windows)]
 pub fn set_enabled(name: &str, enabled: bool) -> io::Result<()> {
     use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
@@ -385,7 +414,7 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        AUTOSTART_FLAG, StartupSettings, command_with, desktop_entry, entry_file_name,
+        AUTOSTART_FLAG, StartupSettings, account_entry_name, desktop_entry, entry_file_name,
         is_translocated, launch_agent, launch_agent_label, launch_command, launched_by_autostart,
         stable_executable,
     };
@@ -426,12 +455,8 @@ mod tests {
     }
 
     #[test]
-    fn an_account_starts_itself_and_has_its_own_entry() {
-        let account = ["--account".to_owned(), "work".to_owned()];
-        assert_eq!(
-            command_with(Path::new("/opt/teams"), &account),
-            format!("\"/opt/teams\" --account work {AUTOSTART_FLAG}")
-        );
+    fn the_entries_an_account_wrote_as_its_own_app_are_found_by_its_name() {
+        assert_eq!(account_entry_name("work"), "Rusty Teams (work)");
         assert_eq!(entry_file_name(None), "rusty-teams.desktop");
         assert_eq!(entry_file_name(Some("work")), "rusty-teams-work.desktop");
     }

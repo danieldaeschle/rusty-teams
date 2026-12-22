@@ -23,7 +23,7 @@ pub mod week;
 
 #[cfg(test)]
 use app_base::regional;
-use app_base::{diagnostics, runtime};
+use app_base::runtime;
 use state::{
     app_state, backend, caldav_credentials, caldav_sync, call, demo, external_browser,
     google_calendar_sync, google_oauth_client, notice,
@@ -42,6 +42,7 @@ pub struct CalendarState {
     app: WeakEntity<AppState>,
     store: Arc<Store>,
     account: Account,
+    diagnostics: app_base::diagnostics::SessionDiagnostics,
     mode: Mode,
     calendar_event_peek_request: Option<CalendarEvent>,
     /// Authorize URL while Google OAuth waits on the loopback redirect.
@@ -92,12 +93,14 @@ impl CalendarState {
         });
         let state = app.read(cx);
         let (store, account, mode) = (state.store.clone(), state.account.clone(), state.mode);
+        let diagnostics = state.diagnostics.clone();
         let has_session = state.engine.is_some();
         let calendar_prefs = load_calendar_prefs(&store);
         let mut calendar = CalendarState {
             app: app.downgrade(),
             store,
             account,
+            diagnostics,
             mode,
             calendar_event_peek_request: None,
             google_connect_pending: None,

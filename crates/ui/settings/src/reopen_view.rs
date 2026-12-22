@@ -1,6 +1,7 @@
 //! What the main window showed when the app quit, so the next start opens it again.
 //! Kept in the org's local database: every account and org gets its own place back.
 
+use app_base::diagnostics::SessionDiagnostics;
 use serde::{Deserialize, Serialize};
 use store::Store;
 
@@ -47,12 +48,12 @@ pub fn load(store: &Store) -> Option<LastView> {
     serde_json::from_str(&value).ok()
 }
 
-pub fn save(store: &Store, view: &LastView) {
+pub fn save(store: &Store, view: &LastView, log: &SessionDiagnostics) {
     let Ok(value) = serde_json::to_string(view) else {
         return;
     };
     if let Err(error) = store.set_meta(META_LAST_VIEW, &value) {
-        log::warn!("last view not saved: {error}");
+        log.record_debug(format!("warn teams: last view not saved: {error}"));
     }
 }
 
@@ -66,7 +67,7 @@ mod tests {
         assert_eq!(load(&store), None);
         let channel = Selection::Channel("19:channel".to_owned());
         let view = LastView::new("channels", Some(&channel), Some("170".to_owned()));
-        save(&store, &view);
+        save(&store, &view, &SessionDiagnostics::default());
         assert_eq!(load(&store), Some(view.clone()));
         save_reopen(&store, false);
         assert_eq!(load(&store), None);

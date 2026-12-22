@@ -121,6 +121,21 @@ pub fn current_context_switch_arguments(keep_endpoint: bool, drop_database: bool
     context_switch_arguments(std::env::args_os().skip(1), keep_endpoint, drop_database)
 }
 
+/// `arguments` without `--account`: the next process opens every listed account.
+pub fn without_account(arguments: Vec<OsString>) -> Vec<OsString> {
+    let flag = store::account::ACCOUNT_FLAG;
+    let mut arguments = arguments.into_iter();
+    let mut kept = Vec::with_capacity(arguments.len());
+    while let Some(argument) = arguments.next() {
+        if argument == flag {
+            arguments.next();
+        } else if !argument.to_string_lossy().starts_with(&format!("{flag}=")) {
+            kept.push(argument);
+        }
+    }
+    kept
+}
+
 /// Restart arguments, plus a message link still waiting for its chat.
 pub fn restart_arguments_with_link(open_link: Option<&str>) -> Vec<OsString> {
     let mut arguments = current_restart_arguments();
@@ -161,6 +176,12 @@ mod tests {
             restart_arguments(current),
             arguments(&["--demo", "--database", "cache.sqlite3", "--autostart"])
         );
+    }
+
+    #[test]
+    fn a_relaunch_opens_every_listed_account() {
+        let current = arguments(&["--account", "work", "--read-only", "--account=home"]);
+        assert_eq!(without_account(current), arguments(&["--read-only"]));
     }
 
     #[test]

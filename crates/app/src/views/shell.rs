@@ -110,19 +110,17 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
     cx.set_global(UserInputHandle(user_input));
     cx.set_global(AppHooks {
         pop_out_chat: chat_pop_out::pop_out_chat,
-        loaded_orgs: |cx| {
-            crate::loaded_orgs::handle(cx)
-                .map(|orgs| orgs.read(cx).states())
-                .unwrap_or_default()
-        },
+        loaded_orgs: crate::loaded_accounts::all_states,
         activity_for,
         confirm_sign_out: crate::sign_out::confirm,
         quit_would_ask: crate::quit::would_ask,
         request_quit: |cx| crate::quit::request(crate::quit::QuitFrom::MainWindow, cx),
         main_window: |cx| {
-            cx.windows()
-                .into_iter()
-                .find(|handle| handle.downcast::<crate::loaded_orgs::MainRoot>().is_some())
+            cx.windows().into_iter().find(|handle| {
+                handle
+                    .downcast::<crate::loaded_accounts::MainRoot>()
+                    .is_some()
+            })
         },
     });
     cx.set_global(RenderHooks {
@@ -329,6 +327,7 @@ pub struct AppShell {
     _subscription: Subscription,
     _panel_subscriptions: [Subscription; 2],
     _sidebar_subscription: Subscription,
+    _rail_subscription: Subscription,
     _agents_subscription: Option<Subscription>,
     _agent_subscription: Option<Subscription>,
     _escape_observation: Subscription,
@@ -558,6 +557,7 @@ impl AppShell {
         )
         .detach();
         let rail = cx.new(|cx| RailView::new(state.clone(), activity.clone(), sidebar.clone(), cx));
+        let rail_subscription = Self::close_rail_flyout_on_pick(&rail, cx);
         let conversation = cx.new(|cx| ConversationView::new(state.clone(), window, cx));
         let subscription =
             cx.subscribe_in(&state, window, |this, _, event: &AppEvent, window, cx| {
@@ -704,6 +704,7 @@ impl AppShell {
             _subscription: subscription,
             _panel_subscriptions: panel_subscriptions,
             _sidebar_subscription: sidebar_subscription,
+            _rail_subscription: rail_subscription,
             _agents_subscription: agents_subscription,
             _agent_subscription: agent_subscription,
             _escape_observation: escape_observation,
@@ -830,7 +831,7 @@ impl AppShell {
             window_active: window.is_window_active(),
             composer_empty: conversation.composer_is_empty(cx),
             send_in_flight: conversation.send_in_flight(),
-            in_call: crate::loaded_orgs::call_holder(cx).is_some(),
+            in_call: crate::loaded_accounts::call_holder(cx).is_some(),
         });
         // On Linux only the user restarts: the update dialog or the title bar button.
         if idle && cfg!(not(target_os = "linux")) {
@@ -896,7 +897,8 @@ impl AppShell {
 
     fn save_last_view(&self, cx: &App) {
         if let Some(view) = self.current_view(cx) {
-            reopen_view::save(&self.state.read(cx).store, &view);
+            let state = self.state.read(cx);
+            reopen_view::save(&state.store, &view, &state.diagnostics);
         }
     }
 
@@ -1028,6 +1030,22 @@ impl AppShell {
     pub(crate) fn open_later(&mut self, target: OpenTarget, cx: &mut Context<Self>) {
         self.open_target = Some(target);
         self.apply_open_target(cx);
+    }
+
+    /// Closes the settings dialog, if open, and says which section it showed: the window shows
+    /// another org's views now, which open it again.
+    pub(crate) fn take_settings(&mut self, cx: &mut Context<Self>) -> Option<SettingsSection> {
+        let dialog = self.settings_dialog.take()?;
+        cx.notify();
+        Some(dialog.read(cx).section())
+    }
+
+    /// The section the settings dialog shows, if it is open.
+    #[cfg(test)]
+    pub(crate) fn settings_section(&self, cx: &App) -> Option<SettingsSection> {
+        self.settings_dialog
+            .as_ref()
+            .map(|dialog| dialog.read(cx).section())
     }
 
     pub(crate) fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1220,7 +1238,7 @@ impl AppShell {
         cx.notify();
     }
 
-    fn open_settings(
+    pub(crate) fn open_settings(
         &mut self,
         section: SettingsSection,
         window: &mut Window,
@@ -1660,6 +1678,7 @@ impl Render for AppShell {
         );
         let show_apps = rail_folded.then(|| self.show_apps_button(cx));
         let downloads = downloads_button(&self.state, window, cx);
+        let org_sign_in = super::status_menu::org_needs_sign_in(&self.state, cx);
         let settings_more = settings_more_button(&self.state, window, cx);
         let state = self.state.read(cx);
         let banner = state
@@ -1693,10 +1712,6 @@ impl Render for AppShell {
         let title_bar = render_title_bar(
             show_apps,
             crate::active_appearance::current(cx).app_icon,
-            state
-                .account
-                .name()
-                .map(|name| SharedString::from(name.to_owned())),
             mode_label(state.mode),
             [
                 update_button(
@@ -1705,7 +1720,7 @@ impl Render for AppShell {
                 ),
                 downloads,
                 Some(settings_more),
-                own_status_button(&self.state, state),
+                own_status_button(&self.state, state, org_sign_in),
             ]
             .into_iter()
             .flatten(),

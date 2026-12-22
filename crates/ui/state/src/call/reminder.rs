@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use chatsvc::{CalendarEvent, ResponseType};
 use chrono::{DateTime, Duration, FixedOffset, Utc};
@@ -24,6 +25,9 @@ fn in_banner_window(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
         && now >= event.start - Duration::minutes(15)
         && now <= event.end + Duration::minutes(5)
 }
+
+/// Toast ids count across every account of the process, so two accounts' reminders never share one.
+static NEXT_TOAST_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReminderPhase {
@@ -146,7 +150,6 @@ pub struct MeetingToasts {
     snoozed: HashSet<String>,
     dismissed: HashMap<String, ReminderPhase>,
     chimed: HashSet<String>,
-    next_id: u64,
     next_check: Option<DateTime<Utc>>,
     last_live_poll: Option<DateTime<Utc>>,
     discovery_due: HashMap<String, DateTime<Utc>>,
@@ -314,9 +317,8 @@ impl MeetingToasts {
                 self.chimed.insert(key.clone());
                 chime = true;
             }
-            self.next_id += 1;
             self.entries.push(MeetingToast {
-                id: self.next_id,
+                id: NEXT_TOAST_ID.fetch_add(1, Ordering::Relaxed),
                 event_key: key,
                 event_id: event.object_id.clone(),
                 phase,

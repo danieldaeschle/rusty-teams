@@ -215,6 +215,7 @@ impl AppState {
         };
         let accounts = store::load_calendar_accounts(&self.store);
         let (teams_account, store) = (self.account.clone(), self.store.clone());
+        let log = self.diagnostics.clone();
         let created = runtime::spawn(async move {
             super::meeting_create::create_across_targets(
                 launcher,
@@ -222,6 +223,7 @@ impl AppState {
                 accounts,
                 teams_account,
                 store,
+                log,
             )
             .await
         });

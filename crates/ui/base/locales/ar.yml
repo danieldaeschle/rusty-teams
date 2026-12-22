@@ -46,9 +46,17 @@ notice:
   personal_library_download_unavailable: "غير متاح على Teams Free الشخصي بعد: تنزيل ملفات المكتبة غير مدعوم"
   personal_link_download_unavailable: "غير متاح على Teams Free الشخصي بعد: لا يمكن تنزيل رابط هذا الملف"
 settings:
+  accounts_orgs:
+    intro: "فعّل المؤسسات التي تريد تلقي الإشعارات منها. تظهر المؤسسات المفعّلة في قائمة ملفك الشخصي."
+    home_org_detail: "المؤسسة الخاصة بحسابك. تكون مفعّلة دائمًا."
+    rail: "إظهار الحسابات في شريط التطبيقات"
+    rail_detail: "أيقونة لكل حساب ومؤسسة أسفل شريط التطبيقات. اختر إحداها للتبديل إليها."
+    rail_forced: "مفعّل لهذا التشغيل: بدأ التطبيق مع %{flag}."
+    remove: "إزالة"
   search:
     no_results: لم يتم العثور على أي إعدادات
   nav:
+    accounts_orgs: "الحسابات والمؤسسات"
     general: عام
     notifications: الإشعارات والنشاط
     appearance: المظهر وإمكانية الوصول
@@ -115,6 +123,8 @@ settings:
     open_logs: مجلد السجلات
     open_logs_detail: "diagnostics.log وملفات تفريغ المكالمات"
   caption:
+    accounts: "الحسابات"
+    experimental: "تجريبي"
     system: النظام
     browser: المتصفح
     compose_box: "مربع الكتابة"
@@ -450,6 +460,7 @@ rail:
   calendar_short: تقويم
   calls: المكالمات
   agents: الوكلاء
+  accounts_more: "المزيد من الحسابات"
   shortcut_activity: فتح النشاط
   shortcut_chats: عرض المحادثات
   shortcut_channels: عرض القنوات
@@ -488,6 +499,11 @@ app_menu:
   menu_help: "مساعدة"
   menu_view: "عرض"
   menu_window: "نافذة"
+account_duplicate:
+  already_added: "هذا الحساب مضاف بالفعل."
+  go_to_account: "الانتقال إلى ذلك الحساب"
+  closed: "كان هذا الحساب مضافًا بالفعل. أُغلق تسجيل الدخول الثاني وسيُسجَّل خروجه عند بدء التشغيل التالي."
+  closed_not_signed_out: "كان هذا الحساب مضافًا بالفعل. أُغلق تسجيل الدخول الثاني."
 sign_out:
   title: "تسجيل الخروج؟"
   body: "يعيد %{app} التشغيل ويحذف هذا الحساب من هذا الجهاز: تسجيل الدخول، المحادثات المخزنة مؤقتًا، المسودات وإعدادات التطبيق. تبقى محادثاتك في Teams."
@@ -1319,7 +1335,8 @@ status_menu:
   org_live_blocked: لا إشعارات من هذه المنظمة. شبكة منظمتك تحجبها. بدّل لرؤية الرسائل الجديدة.
   view_account: عرض الحساب
   sign_out: "تسجيل الخروج"
-  switch_account: تبديل الحساب
+  not_signed_in: "حساب جديد (لم يُسجَّل الدخول)"
+  add_account: "إضافة حساب آخر"
   set_status_message: تعيين رسالة الحالة
   resume_notifications: استئناف الإشعارات
   chat_list: قائمة المحادثات

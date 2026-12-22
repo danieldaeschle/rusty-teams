@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -196,6 +197,14 @@ impl Mode {
     }
 }
 
+/// The WebView2 user data folder an account's embedded views use, and whether they sign in with the
+/// Windows account. Equal to the sign-in host's: WebView2 allows one set of options per folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebViewProfile {
+    pub user_data_folder: std::path::PathBuf,
+    pub os_sso: bool,
+}
+
 pub struct AppState {
     /// The account whose session this state shows: its folders, browser and keyring entries.
     pub account: Account,
@@ -207,8 +216,14 @@ pub struct AppState {
     /// The session's WebView2 sign-in host, which also hosts task module dialogs.
     #[cfg(windows)]
     pub task_dialog_host: Option<Arc<webview::WebViewTransport>>,
-    /// One relaunch per session: the sync and realtime loops can both ask for one before
-    /// `cx.quit()` runs, and two children would race for the same WebView2 profile.
+    /// Where the inline video player of this account keeps its WebView2 data; Windows only.
+    pub inline_video: Option<WebViewProfile>,
+    /// Where this account's log, call reports and call dumps go.
+    pub diagnostics: app_base::diagnostics::SessionDiagnostics,
+    /// The account was added while the app ran ("Add another account"): its email prompt
+    /// offers Cancel, which closes it again. A first run has nothing to go back to.
+    pub added_while_running: bool,
+    /// This account asked for a relaunch; [`relaunch_once`] lets one of them through.
     relaunching: bool,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
@@ -222,6 +237,8 @@ pub struct AppState {
     personal_image_cache: Option<Arc<store::ImageFileCache>>,
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
+    /// The personal realtime client's events; dropping it ends the client.
+    personal_realtime: Option<Task<()>>,
     /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
     personal_realtime_generation: u64,
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
@@ -528,6 +545,9 @@ impl AppState {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            inline_video: None,
+            diagnostics: Default::default(),
+            added_while_running: false,
             relaunching: false,
             store,
             engine: None,
@@ -542,6 +562,7 @@ impl AppState {
             personal_session: None,
             personal_image_cache: None,
             personal_realtime_started: false,
+            personal_realtime: None,
             personal_realtime_generation: 0,
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
             work_read_marks: Default::default(),
@@ -808,9 +829,10 @@ impl AppState {
         if !engine.has_older_chats() || engine.is_loading_older_chats() {
             return;
         }
+        let log = self.diagnostics.clone();
         drop(crate::runtime::spawn(async move {
             if let Err(error) = engine.load_older_chats().await {
-                crate::diagnostics::record(format!("sync: older chats not loaded: {error}"));
+                log.record(format!("sync: older chats not loaded: {error}"));
             }
         }));
     }
@@ -1040,6 +1062,7 @@ impl AppState {
         // paints on the next frame instead of in this one.
         self.directory.mark_avatars_pending(&wanted);
         let store = self.store.clone();
+        let log = self.diagnostics.clone();
         let personal = self.mode.context == crate::account_context::TeamsContext::Personal;
         cx.spawn(async move |this, cx| {
             let (cached, uncached) = cx
@@ -1105,10 +1128,10 @@ impl AppState {
                                         });
                                     }
                                     Err(error) => {
-                                        log::warn!("personal avatar failed: {error}");
-                                        crate::diagnostics::record(format!(
-                                            "personal avatar: {error}"
+                                        log.record_debug(format!(
+                                            "warn state: personal avatar failed: {error}"
                                         ));
+                                        log.record(format!("personal avatar: {error}"));
                                     }
                                 }
                                 let _ = tx.send(key);
@@ -1337,6 +1360,7 @@ impl AppState {
                 None => {
                     let started = Instant::now();
                     let done = fetch(&engine, image.clone());
+                    let log = self.diagnostics.clone();
                     cx.spawn(async move |this, cx| {
                         let failure = match done.await {
                             Ok(Ok(())) => None,
@@ -1345,7 +1369,7 @@ impl AppState {
                         };
                         let elapsed = started.elapsed();
                         if elapsed.as_secs() >= 5 {
-                            crate::diagnostics::record(format!(
+                            log.record(format!(
                                 "images: preview fetch took {} ms, success={}",
                                 elapsed.as_millis(),
                                 failure.is_none()
@@ -1358,7 +1382,9 @@ impl AppState {
                                 .nth(1)
                                 .and_then(|rest| rest.split('/').next())
                                 .unwrap_or_default();
-                            log::warn!("image from {host} not loaded: {failure}");
+                            log.record_debug(format!(
+                                "warn state: image from {host} not loaded: {failure}"
+                            ));
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
                                 // Redraw the failed-image placeholder.
@@ -1457,6 +1483,7 @@ impl AppState {
             let cache = cache.clone();
             let key = image.key().to_owned();
             let url = image.url.clone();
+            let log = self.diagnostics.clone();
             cx.spawn(async move |this, cx| {
                 let downloaded = app_base::runtime::spawn(async move {
                     download_personal_image(&session, &cache, &key).await
@@ -1465,7 +1492,7 @@ impl AppState {
                 let path = match downloaded {
                     Ok(Ok(path)) => Some(path),
                     Ok(Err(error)) => {
-                        log::warn!("personal image not loaded: {error}");
+                        log.record_debug(format!("warn state: personal image not loaded: {error}"));
                         None
                     }
                     Err(_) => None,
@@ -1664,8 +1691,9 @@ impl AppState {
         if self.personal_realtime_started {
             return;
         }
+        let log = self.diagnostics.clone();
         let generation = self.personal_realtime_generation;
-        cx.spawn(async move |this, cx| {
+        self.personal_realtime = Some(cx.spawn(async move |this, cx| {
             // The Trouter client is built with Tokio timers and sockets, so it has to start on
             // the network runtime. The GPUI executor only waits for the result.
             let started = app_base::runtime::spawn(async move {
@@ -1694,11 +1722,11 @@ impl AppState {
                     realtime
                 }
                 Ok(Err(error)) => {
-                    crate::diagnostics::record(format!("personal realtime: start failed: {error}"));
+                    log.record(format!("personal realtime: start failed: {error}"));
                     return;
                 }
                 Err(_) => {
-                    crate::diagnostics::record("personal realtime: start task dropped".to_owned());
+                    log.record("personal realtime: start task dropped");
                     return;
                 }
             };
@@ -1714,12 +1742,15 @@ impl AppState {
                 }
                 match event {
                     RealtimeEvent::Presence(updates) => {
-                        let _ = this.update(cx, |state, cx| {
+                        let applied = this.update(cx, |state, cx| {
                             state.apply_personal_presence(updates, generation, cx);
                         });
+                        if applied.is_err() {
+                            return;
+                        }
                     }
                     RealtimeEvent::Status(status) if status.kind != StatusKind::Connected => {
-                        crate::diagnostics::record(format!(
+                        log.record(format!(
                             "personal realtime: {:?} {}",
                             status.kind, status.detail
                         ));
@@ -1731,8 +1762,18 @@ impl AppState {
                 realtime.stop().await;
             })
             .await;
-        })
-        .detach();
+        }));
+    }
+
+    /// Ends the personal realtime client for good: the account closes.
+    pub fn stop_personal_realtime(&mut self) {
+        self.personal_realtime_started = true;
+        self.personal_realtime = None;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn run_personal_realtime(&mut self, task: Task<()>) {
+        self.personal_realtime = Some(task);
     }
 
     pub fn presence_pushed(&self) -> bool {
@@ -1782,6 +1823,7 @@ impl AppState {
             // page-fetch session the personal chats use.
             self.directory.mark_presence_requested(&wanted, now);
             let ids = wanted.clone();
+            let log = self.diagnostics.clone();
             let generation = self.personal_realtime_generation;
             cx.spawn(async move |this, cx| {
                 if session.is_revoked() {
@@ -1802,11 +1844,11 @@ impl AppState {
                 let presences = match found {
                     Ok(Ok(presences)) => presences,
                     Ok(Err(error)) => {
-                        crate::diagnostics::record(format!("personal presence: {error}"));
+                        log.record(format!("personal presence: {error}"));
                         Vec::new()
                     }
                     Err(_) => {
-                        crate::diagnostics::record("personal presence: task dropped".to_owned());
+                        log.record("personal presence: task dropped");
                         Vec::new()
                     }
                 };
@@ -1873,16 +1915,17 @@ impl AppState {
             )
         });
         if let Some(saved) = saved {
-            Self::reload_after_section_change(saved, cx);
+            self.reload_after_section_change(saved, cx);
         }
         cx.emit(AppEvent::Sidebar);
         cx.notify();
     }
 
     /// Reloads the sidebar; after a failure the store still has the old section.
-    fn reload_after_section_change(saved: data::Done, cx: &mut Context<Self>) {
+    fn reload_after_section_change(&self, saved: data::Done, cx: &mut Context<Self>) {
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
-            let failed = section_change_failed(saved.await);
+            let failed = section_change_failed(&log, saved.await);
             this.update(cx, |state, cx| {
                 state.reload_directory();
                 if failed {
@@ -1968,6 +2011,7 @@ impl AppState {
             };
             let conversation_id = conversation_id.to_owned();
             let pending = self.pending_receipts.clone();
+            let log = self.diagnostics.clone();
             pending
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
@@ -1990,7 +2034,7 @@ impl AppState {
                     Err(error) => {
                         // The badge already cleared locally; the receipt stays pending and is
                         // retried on the next open or when the personal session reconnects.
-                        app_base::diagnostics::record(format!("personal read horizon: {error}"));
+                        log.record(format!("personal read horizon: {error}"));
                     }
                 }
             }));
@@ -2082,6 +2126,7 @@ impl AppState {
         for (conversation_id, horizon) in pending {
             let session = session.clone();
             let pending = self.pending_receipts.clone();
+            let log = self.diagnostics.clone();
             drop(crate::runtime::spawn(async move {
                 if session.is_revoked() {
                     return;
@@ -2095,9 +2140,7 @@ impl AppState {
                 {
                     Ok(()) => forget_pending_receipt(&pending, &conversation_id, &horizon),
                     Err(error) => {
-                        app_base::diagnostics::record(format!(
-                            "personal read horizon retry: {error}"
-                        ));
+                        log.record(format!("personal read horizon retry: {error}"));
                     }
                 }
             }));
@@ -2393,7 +2436,8 @@ impl AppState {
                 if connection == self.connection {
                     return;
                 }
-                app_base::diagnostics::record(format!("connection: {connection:?}"));
+                self.diagnostics
+                    .record(format!("connection: {connection:?}"));
                 let came_online = connection == ConnectionState::Online;
                 self.connection = connection;
                 if self.connection == ConnectionState::Online {
@@ -2412,7 +2456,8 @@ impl AppState {
             }
             BackendEvent::BrowserSignIn(sign_in) => {
                 if sign_in != self.browser_sign_in {
-                    app_base::diagnostics::record(format!("browser_sign_in: {sign_in:?}"));
+                    self.diagnostics
+                        .record(format!("browser_sign_in: {sign_in:?}"));
                 }
                 self.browser_sign_in = sign_in;
                 self.refresh_connection_banner(cx);
@@ -2599,9 +2644,10 @@ impl AppState {
                     && !self.mode.read_only
                     && let Some(engine) = self.engine.clone()
                 {
+                    let log = self.diagnostics.clone();
                     crate::runtime::handle().spawn(async move {
                         if engine.retry_discarded_attachments().await.is_err() {
-                            crate::diagnostics::record("attachments: discard retry interrupted");
+                            log.record("attachments: discard retry interrupted");
                         }
                     });
                 }
@@ -2621,7 +2667,7 @@ impl AppState {
                 // per-account instance claim. An automatic successor would then read another
                 // run's handoff, so leave the stop banner up instead of writing that file.
                 if self.database.is_some() {
-                    app_base::diagnostics::record(
+                    self.diagnostics.record(
                         "connection: personal account handoff skipped for a custom database",
                     );
                     return;
@@ -2629,14 +2675,13 @@ impl AppState {
                 // A handoff without an account could activate a different personal profile;
                 // leave the account stop up for the user instead of relaunching blindly.
                 let Some(account) = account else {
-                    app_base::diagnostics::record(
+                    self.diagnostics.record(
                         "connection: personal account refusal without an account name; staying on sign-in",
                     );
                     return;
                 };
-                app_base::diagnostics::record(
-                    "connection: switching to the personal Teams Free path",
-                );
+                self.diagnostics
+                    .record("connection: switching to the personal Teams Free path");
                 let previous = crate::account_context::AccountContext::path(&self.account)
                     .map(|path| crate::account_context::AccountContext::load(&path))
                     .as_ref()
@@ -2674,7 +2719,7 @@ impl AppState {
                         if let Some(browser) = &self.browser {
                             browser.personal_handoff_failed();
                         }
-                        app_base::diagnostics::record(format!(
+                        self.diagnostics.record(format!(
                             "connection: could not save the personal account context: {error}"
                         ));
                         let text = app_base::ui_locale::tr("notice.generic_detail")
@@ -2687,7 +2732,7 @@ impl AppState {
                 if self.relaunching {
                     return;
                 }
-                app_base::diagnostics::record(
+                self.diagnostics.record(
                     "connection: consumer token refused, retrying without OS single sign-on",
                 );
                 self.relaunch_once(cx, "os sso refused", true, false);
@@ -2758,6 +2803,8 @@ impl AppState {
             }
         };
         match adopted {
+            // Interim: the next process reopens every listed account and shows this one, now on
+            // the path the email picked, also for an account added while the app runs.
             Ok(_) => self.relaunch_process(cx, "cold start email", true, true),
             Err(error) => {
                 self.relaunch_failed(cx, "cold start email", &error.to_string());
@@ -2810,6 +2857,24 @@ fn forget_pending_receipt(
     }
 }
 
+/// One relaunch per process, whichever account or guest org asks: the sync and realtime loops
+/// or two accounts can all ask before `cx.quit()` runs, and a second child would claim the
+/// single instance after its retry timeout and share caches and browser profiles with the first.
+static RELAUNCHING: AtomicBool = AtomicBool::new(false);
+
+/// Runs `spawn` for the first caller only; `None` for the others. After a failed spawn the next
+/// caller may try again.
+fn relaunch_once(spawn: impl FnOnce() -> std::io::Result<()>) -> Option<std::io::Result<()>> {
+    if RELAUNCHING.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    let spawned = spawn();
+    if spawned.is_err() {
+        RELAUNCHING.store(false, Ordering::Release);
+    }
+    Some(spawned)
+}
+
 impl AppState {
     fn relaunch_once(
         &mut self,
@@ -2824,29 +2889,13 @@ impl AppState {
         self.relaunch_process(cx, reason, keep_endpoint, drop_database);
     }
 
-    /// «Switch account» (banner/settings action): clears the persisted context and relaunches
-    /// onto the email prompt (ADR 0031), the same cold start a fresh install gets.
-    pub fn switch_account(&mut self, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.relaunching, true) {
-            return;
-        }
-        app_base::diagnostics::record("connection: switching account, back to the email prompt");
-        let previous = crate::account_context::AccountContext::path(&self.account)
-            .map(|path| crate::account_context::AccountContext::load(&path))
-            .as_ref()
-            .and_then(previous_personal_cache_owner);
-        if let Some(previous) = previous.as_deref() {
-            remember_personal_cache_owner(&self.account, previous);
-        }
-        crate::account_context::clear_and_skip_profile_detection(&self.account);
-        self.relaunch_process(cx, "switch account", false, true);
-    }
-
     /// Stops the managed browser, then re-execs this binary. The next process reads whatever
     /// [`crate::account_context::AccountContext`] is on disk now (already updated by the
     /// caller before this runs). Normal process flags (`--read-only`, and `--endpoint` on an
     /// automatic switch) are kept; `--personal` is not, because it would override the persisted
-    /// context. `--database` is dropped only when the relaunch changes the cache context.
+    /// context, and `--account` is not, because the next process opens every listed account and
+    /// shows the one shown now. `--database` is dropped only when the relaunch changes the cache
+    /// context.
     fn relaunch_process(
         &mut self,
         cx: &mut Context<Self>,
@@ -2854,37 +2903,39 @@ impl AppState {
         keep_endpoint: bool,
         drop_database: bool,
     ) {
-        let executable = match std::env::current_exe() {
-            Ok(executable) => executable,
-            Err(error) => {
-                self.relaunch_failed(cx, reason, &error.to_string());
-                return;
+        let spawned = relaunch_once(|| {
+            let executable = std::env::current_exe()?;
+            if let Some(browser) = &self.browser {
+                browser.stop();
             }
-        };
-        if let Some(browser) = &self.browser {
-            browser.stop();
-        }
-        let mut command = std::process::Command::new(executable);
-        command.args(app_base::start_flags::current_context_switch_arguments(
-            keep_endpoint,
-            drop_database,
-        ));
-        if let Some(link) = self.pending_link_to_keep() {
-            command.arg(app_base::orgs::OPEN_LINK_FLAG).arg(link);
-        }
-        command.env(
-            app_base::updater::RELAUNCH_ENV,
-            std::process::id().to_string(),
-        );
-        match command.spawn() {
-            Ok(_) => cx.quit(),
-            Err(error) => self.relaunch_failed(cx, reason, &error.to_string()),
+            let mut command = std::process::Command::new(executable);
+            command.args(app_base::start_flags::without_account(
+                app_base::start_flags::current_context_switch_arguments(
+                    keep_endpoint,
+                    drop_database,
+                ),
+            ));
+            if let Some(link) = self.pending_link_to_keep() {
+                command.arg(app_base::orgs::OPEN_LINK_FLAG).arg(link);
+            }
+            command.env(
+                app_base::updater::RELAUNCH_ENV,
+                std::process::id().to_string(),
+            );
+            command.spawn().map(drop)
+        });
+        match spawned {
+            Some(Ok(())) => cx.quit(),
+            Some(Err(error)) => self.relaunch_failed(cx, reason, &error.to_string()),
+            // Another account relaunches. If that fails, this one may ask again.
+            None => self.relaunching = false,
         }
     }
 
     fn relaunch_failed(&mut self, cx: &mut Context<Self>, reason: &'static str, error: &str) {
         self.relaunching = false;
-        app_base::diagnostics::record(format!("could not relaunch for {reason}: {error}"));
+        self.diagnostics
+            .record(format!("could not relaunch for {reason}: {error}"));
         let text = app_base::ui_locale::tr("notice.generic_detail").replace("%{detail}", error);
         self.raise_notice(text, None, cx);
     }
@@ -2918,13 +2969,14 @@ fn save_section_change(
 
 /// Whether the save failed; the error text can hold folder ids, so it isn't logged.
 fn section_change_failed(
+    log: &app_base::diagnostics::SessionDiagnostics,
     saved: Result<Result<(), String>, tokio::sync::oneshot::error::RecvError>,
 ) -> bool {
     match saved {
         Ok(Ok(())) => false,
         Ok(Err(_)) => {
             log::warn!("section change failed");
-            crate::diagnostics::record("section change: not saved");
+            log.record("section change: not saved");
             true
         }
         Err(_) => true,
@@ -3105,12 +3157,40 @@ mod tests {
     use std::time::Instant;
 
     use super::{
-        AppEvent, AppState, Mode, Selection, chat_title, forget_pending_receipt, selection_for,
-        selection_title,
+        AppEvent, AppState, Mode, RELAUNCHING, Selection, chat_title, forget_pending_receipt,
+        relaunch_once, selection_for, selection_title,
     };
     use crate::backend::{BackendEvent, ConnectionState};
     use crate::data::Person;
     use store::Sidebar;
+
+    #[test]
+    fn only_one_relaunch_per_process_goes_through_and_a_failed_one_can_be_retried() {
+        let failed = relaunch_once(|| Err(std::io::Error::other("no binary")));
+        assert!(matches!(failed, Some(Err(_))));
+        let spawns = AtomicUsize::new(0);
+        let relaunched = std::thread::scope(|scope| {
+            let tasks: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        relaunch_once(|| {
+                            spawns.fetch_add(1, Ordering::SeqCst);
+                            Ok(())
+                        })
+                    })
+                })
+                .collect();
+            tasks
+                .into_iter()
+                .filter_map(|task| task.join().unwrap())
+                .count()
+        });
+        let after = relaunch_once(|| Ok(()));
+        RELAUNCHING.store(false, Ordering::SeqCst);
+        assert_eq!(relaunched, 1);
+        assert_eq!(spawns.load(Ordering::SeqCst), 1);
+        assert!(after.is_none());
+    }
 
     #[tokio::test]
     async fn a_section_change_fails_when_teams_refuses_it_or_the_save_is_dropped() {
@@ -3123,9 +3203,18 @@ mod tests {
         refused.0.send(Err("403".to_owned())).unwrap();
         drop(dropped.0);
 
-        assert!(!super::section_change_failed(accepted.1.await));
-        assert!(super::section_change_failed(refused.1.await));
-        assert!(super::section_change_failed(dropped.1.await));
+        assert!(!super::section_change_failed(
+            &Default::default(),
+            accepted.1.await
+        ));
+        assert!(super::section_change_failed(
+            &Default::default(),
+            refused.1.await
+        ));
+        assert!(super::section_change_failed(
+            &Default::default(),
+            dropped.1.await
+        ));
     }
 
     /// Rows saved by a lookup that could not find pictures must not hide them for good.

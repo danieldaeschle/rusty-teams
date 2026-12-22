@@ -46,9 +46,17 @@ notice:
   personal_library_download_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: sťahovanie z knižnice súborov nie je podporované"
   personal_link_download_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: tento odkaz na súbor nemožno stiahnuť"
 settings:
+  accounts_orgs:
+    intro: "Zapnite organizácie, z ktorých chcete dostávať oznámenia. Zapnuté organizácie sa zobrazujú v ponuke profilu."
+    home_org_detail: "Vlastná organizácia konta. Je vždy zapnutá."
+    rail: "Zobraziť kontá na paneli aplikácií"
+    rail_detail: "Ikona pre každé konto a organizáciu v dolnej časti panela aplikácií. Výberom ikony sa prepnete."
+    rail_forced: "Zapnuté pre toto spustenie: aplikácia sa spustila s %{flag}."
+    remove: "Odstrániť"
   search:
     no_results: Nenašli sa žiadne nastavenia
   nav:
+    accounts_orgs: "Kontá a organizácie"
     general: Všeobecné
     notifications: Upozornenia a aktivita
     appearance: Vzhľad a prístupnosť
@@ -115,6 +123,8 @@ settings:
     open_logs: Priečinok so záznamami
     open_logs_detail: diagnostics.log a výpisy hovorov
   caption:
+    accounts: "KONTÁ"
+    experimental: "EXPERIMENTÁLNE"
     system: SYSTÉM
     browser: PREHLIADAČ
     compose_box: POLE SPRÁVY
@@ -450,6 +460,7 @@ rail:
   calendar_short: Kalendár
   calls: Hovory
   agents: Agenti
+  accounts_more: Ďalšie účty
   shortcut_activity: Otvoriť Aktivitu
   shortcut_chats: Zobraziť chaty
   shortcut_channels: Zobraziť kanály
@@ -488,6 +499,11 @@ app_menu:
   menu_help: "Pomocník"
   menu_view: "Zobraziť"
   menu_window: "Okno"
+account_duplicate:
+  already_added: "Toto konto je už pridané."
+  go_to_account: "Prejsť na toto konto"
+  closed: "Toto konto už bolo pridané. Druhé prihlásenie sa zatvorilo a pri ďalšom spustení sa odhlási."
+  closed_not_signed_out: "Toto konto už bolo pridané. Druhé prihlásenie sa zatvorilo."
 sign_out:
   title: "Odhlásiť sa?"
   body: "Aplikácia %{app} sa reštartuje a odstráni tento účet zo zariadenia vrátane prihlásenia, uložených chatov, konceptov a nastavení aplikácie. Vaše chaty zostanú v Teams."
@@ -1319,7 +1335,8 @@ status_menu:
   org_live_blocked: Žiadne oznámenia z tejto organizácie. Sieť vašej organizácie ich blokuje. Prepnite sa, ak chcete vidieť nové správy.
   view_account: Zobraziť účet
   sign_out: "Odhlásiť sa"
-  switch_account: Prepnúť účet
+  not_signed_in: "Nový účet (neprihlásený)"
+  add_account: "Pridať ďalšie konto"
   set_status_message: Nastaviť stavovú správu
   resume_notifications: Obnoviť upozornenia
   chat_list: Zoznam chatov

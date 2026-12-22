@@ -53,6 +53,7 @@ pub(crate) enum UiRequest {
         id: u64,
         command: DialogCommand,
     },
+    Shutdown,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -94,6 +95,11 @@ impl WebViewTransport {
             next_dialog: AtomicU64::new(1),
             last_retry: Mutex::new(None),
         }
+    }
+
+    /// Closes the host's views and windows and ends its thread. Every later request fails.
+    pub fn shutdown(&self) {
+        let _ = self.send(UiRequest::Shutdown);
     }
 
     pub fn open_dialog(&self, spec: DialogSpec) -> (DialogHandle, UnboundedReceiver<DialogEvent>) {

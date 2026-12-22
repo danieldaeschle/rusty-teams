@@ -28,7 +28,7 @@ async fn main() {
         user_data_folder: folder,
         os_sso: true,
         window_title: "Rusty Teams probe - Sign in".into(),
-        log: |line| println!("{line}"),
+        log: std::sync::Arc::new(|line: &str| println!("{line}")),
         apps: &session::App::ALL,
         runtime: tokio::runtime::Handle::current(),
     });

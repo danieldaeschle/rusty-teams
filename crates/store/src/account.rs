@@ -1,10 +1,9 @@
-//! A named account runs as its own instance beside the default one: own data, own sign-in
-//! browser, own ports. Without an account every name, path and port stays the default.
+//! A named account has its own data, sign-in browser and ports beside the default one, in the
+//! same process. Without a name every name, path and port stays the default.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use directories::ProjectDirs;
 
@@ -15,48 +14,70 @@ const MAX_NAME_LENGTH: usize = 32;
 const PORT_SPAN: u32 = 1000;
 const PORT_PROBES: u32 = 8;
 
-static SELECTION: Selection = Selection::new();
 static PROCESS: OnceLock<Account> = OnceLock::new();
 
-/// Once anything has read the account, selecting one would leave names already derived from
-/// the default behind, so `select` refuses.
-struct Selection {
-    name: OnceLock<String>,
-    read: AtomicBool,
-}
-
-impl Selection {
-    const fn new() -> Selection {
-        Selection {
-            name: OnceLock::new(),
-            read: AtomicBool::new(false),
-        }
-    }
-
-    fn select(&self, name: &str) -> Result<(), String> {
-        validate(name)?;
-        if self.read.load(Ordering::SeqCst) {
-            return Err("the account was read before it was selected".to_owned());
-        }
-        self.name
-            .set(name.to_owned())
-            .map_err(|_| "the account is already set".to_owned())
-    }
-
-    fn current(&self) -> Option<&str> {
-        self.read.store(true, Ordering::SeqCst);
-        self.name.get().map(String::as_str)
-    }
-}
-
 fn validate(name: &str) -> Result<(), String> {
-    if is_valid_name(name) {
-        Ok(())
-    } else {
-        Err(format!(
+    validate_with(name, has_folder)
+}
+
+/// A reserved name whose account `exists` already stays usable, so nobody loses an account they
+/// made before the reservation; only new ones are refused.
+fn validate_with(name: &str, exists: impl Fn(&str) -> bool) -> Result<(), String> {
+    if !is_valid_name(name) {
+        return Err(format!(
             "invalid account name {name:?}: use 1 to {MAX_NAME_LENGTH} characters from a-z, 0-9, - and _"
-        ))
+        ));
     }
+    if is_reserved_name(name) {
+        if !exists(name) {
+            return Err(format!(
+                "invalid account name {name:?}: \"{PERSONAL_SCOPE}\" and names starting with \"{PERSONAL_SCOPE}-\" are reserved"
+            ));
+        }
+        warn_reserved_once(name);
+    }
+    Ok(())
+}
+
+/// Waits for the app's logger: the start checks the name before it installs one.
+fn warn_reserved_once(name: &str) {
+    static WARNED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    if !log::log_enabled!(log::Level::Warn) {
+        return;
+    }
+    let Ok(mut warned) = WARNED.lock() else {
+        return;
+    };
+    if warned.iter().any(|known| known == name) {
+        return;
+    }
+    warned.push(name.to_owned());
+    log::warn!(
+        "account {name:?} has a reserved name: its sign-in browser profile can be the default account's personal profile"
+    );
+}
+
+/// Whether the named account has a data folder, under the current or the old product name.
+fn has_folder(name: &str) -> bool {
+    [DATA_DIR_NAME, LEGACY_DATA_DIR_NAME]
+        .into_iter()
+        .any(|base| {
+            named_dirs(base, Some(name)).is_some_and(|directories| {
+                directories.data_local_dir().is_dir() || directories.data_dir().is_dir()
+            })
+        })
+}
+
+/// Browser profiles are `rusty-teams-chrome[-personal][-name]`. Without this reservation the
+/// default account's personal profile (`…-personal`) would be the work profile of an account
+/// named `personal`, and account `a`'s personal profile (`…-personal-a`) the work profile of
+/// `personal-a`: shared cookies, and a sign-out that deletes the other's profile. The default
+/// account and generated `account-N` names keep their existing paths.
+const PERSONAL_SCOPE: &str = "personal";
+
+fn is_reserved_name(name: &str) -> bool {
+    name.strip_prefix(PERSONAL_SCOPE)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 
 /// The name ends up in paths, socket names and the window class.
@@ -68,16 +89,11 @@ fn is_valid_name(name: &str) -> bool {
         })
 }
 
-/// Set once at start, before anything resolves a path.
-pub fn select(name: &str) -> Result<(), String> {
-    SELECTION.select(name)
-}
-
-/// The account this process was started for. Names that belong to the process (the single
-/// instance socket, the window class, the tray, autostart, logs) derive from it. A session uses
-/// its own [`Account`].
+/// The default account, which the process belongs to. Names that belong to the process (the
+/// single instance socket, the window class, the tray, autostart, logs) derive from it. Every
+/// loaded account uses its own [`Account`].
 pub fn process() -> &'static Account {
-    PROCESS.get_or_init(|| Account::unchecked(SELECTION.current()))
+    PROCESS.get_or_init(Account::default)
 }
 
 /// The default account (no name) or a named one. Clones share the folder name, which is
@@ -139,11 +155,6 @@ impl Account {
     /// Ports the sign-in browser falls back to when another browser holds every candidate.
     pub fn fallback_ports(&self, base: u16) -> Vec<u16> {
         fallback_ports_for(base, self.name())
-    }
-
-    /// The flags that start this same account again.
-    pub fn arguments(&self) -> Vec<String> {
-        arguments_for(self.name())
     }
 
     /// Moves this account's folders from the old product name (`ms-teams-linux`) to
@@ -241,12 +252,6 @@ fn move_folders(pairs: &[(PathBuf, PathBuf)]) -> Result<bool, String> {
     }
 }
 
-fn arguments_for(account: Option<&str>) -> Vec<String> {
-    account
-        .map(|name| vec![ACCOUNT_FLAG.to_owned(), name.to_owned()])
-        .unwrap_or_default()
-}
-
 fn named_dirs(base: &str, account: Option<&str>) -> Option<ProjectDirs> {
     ProjectDirs::from("", "", &scoped_for(base, account))
 }
@@ -308,6 +313,77 @@ mod tests {
         );
         assert_eq!(fallback_ports_for(3, None), [2, 1]);
         assert!(fallback_ports_for(9222, Some("work")).is_empty());
+    }
+
+    #[test]
+    fn names_that_would_share_a_browser_profile_are_rejected() {
+        let new = |_: &str| false;
+        for name in ["personal", "personal-work", "personal-", "personal-a-b"] {
+            assert!(validate_with(name, new).is_err(), "{name}");
+        }
+        for name in [
+            "work",
+            "account-1",
+            "personalwork",
+            "my-personal",
+            "personal_x",
+            "a",
+        ] {
+            assert!(validate_with(name, new).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_existing_account_with_a_reserved_name_still_loads() {
+        let existing = |name: &str| name == "personal-old";
+        assert!(validate_with("personal-old", existing).is_ok());
+        assert!(validate_with("personal-new", existing).is_err());
+        assert!(validate_with("../personal", |_| true).is_err());
+    }
+
+    #[test]
+    fn no_two_accounts_and_contexts_share_a_profile_name() {
+        let names = [
+            "work",
+            "personal-x",
+            "personal",
+            "a",
+            "a-personal",
+            "personal-a",
+            "account-1",
+            "account-12",
+            "my-personal",
+            "personalwork",
+            "x-personal-a",
+            "personal_a",
+            "a_b",
+            "b",
+            "chrome",
+            "a-b",
+            "personal-personal",
+        ];
+        let accounts: Vec<Option<&str>> = std::iter::once(None)
+            .chain(
+                names
+                    .iter()
+                    .copied()
+                    .filter(|name| validate_with(name, |_| false).is_ok())
+                    .map(Some),
+            )
+            .collect();
+        let mut seen = std::collections::HashMap::new();
+        for base in ["rusty-teams-chrome", "rusty-teams-firefox"] {
+            for context in ["", "-personal"] {
+                for account in &accounts {
+                    let profile = scoped_for(&format!("{base}{context}"), *account).into_owned();
+                    let previous = seen.insert(profile.clone(), (base, context, *account));
+                    assert!(
+                        previous.is_none(),
+                        "{profile}: {previous:?} and {account:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -411,24 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn an_account_is_selected_once_and_only_before_it_is_read() {
-        let selection = Selection::new();
-        assert!(selection.select("Work").is_err());
-        selection.select("work").unwrap();
-        assert!(selection.select("other").is_err());
-        assert_eq!(selection.current(), Some("work"));
-
-        let late = Selection::new();
-        assert_eq!(late.current(), None);
-        assert_eq!(
-            late.select("work"),
-            Err("the account was read before it was selected".to_owned())
-        );
-        assert_eq!(late.current(), None);
-    }
-
-    #[test]
-    fn an_account_gets_a_sibling_data_folder_and_restart_flags() {
+    fn an_account_gets_a_sibling_data_folder() {
         let default = named_dirs(DATA_DIR_NAME, None).expect("home directory");
         let work = named_dirs(DATA_DIR_NAME, Some("work")).expect("home directory");
         let as_default = |path: &std::path::Path| {
@@ -444,8 +503,6 @@ mod tests {
             assert_ne!(work, default);
             assert_eq!(as_default(work), default.to_string_lossy());
         }
-        assert!(arguments_for(None).is_empty());
-        assert_eq!(arguments_for(Some("work")), ["--account", "work"]);
     }
 
     #[test]
@@ -456,7 +513,6 @@ mod tests {
         assert_eq!(work.scoped("rusty-teams"), "rusty-teams-work");
         assert_eq!(work.port_candidates(9222), ports_for(9222, Some("work")));
         assert!(work.fallback_ports(9222).is_empty());
-        assert_eq!(work.arguments(), ["--account", "work"]);
         assert_eq!(work, work.clone());
         assert_ne!(work, Account::default());
 
@@ -465,7 +521,6 @@ mod tests {
         assert_eq!(default.scoped("rusty-teams"), "rusty-teams");
         assert_eq!(default.port_candidates(9222), [9222]);
         assert_eq!(default.fallback_ports(9222), fallback_ports_for(9222, None));
-        assert!(default.arguments().is_empty());
     }
 
     #[test]

@@ -6,9 +6,11 @@
 //! profile and the account's files before it opens anything, then shows the sign-in as on a
 //! first start. During a call the app hangs up first, like quitting does.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use app_base::diagnostics::SessionDiagnostics;
 use app_base::ui_locale::{tr, tr_with};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -22,11 +24,14 @@ use crate::app_state::AppState;
 /// Count-only, so an older build that parses the whole file as an integer still retries a full
 /// wipe instead of treating leftover profile paths as attempt zero.
 const MARKER_FILE: &str = "sign-out-pending";
+/// Left beside the marker when the account is not the only one loaded: once its sign-out has
+/// finished, the start closes it and takes it off the account list instead of asking to sign in.
+const LEAVE_FILE: &str = "sign-out-leaves-list";
 /// Leftover Flatpak/snap profile paths still to stop and erase. Older builds ignore this file.
 const LEFTOVER_FILE: &str = "sign-out-pending-profiles";
 /// Account files and folders in the data folder, besides the cache databases. Both contexts are
 /// covered: a personal sign-in keeps its images and its `account-context.json` too.
-const ACCOUNT_ENTRIES: [&str; 9] = [
+const ACCOUNT_ENTRIES: [&str; 15] = [
     app_base::orgs::ORGS_FILE,
     state::account_context::CONTEXT_FILE,
     "account-context.json.tmp",
@@ -36,6 +41,12 @@ const ACCOUNT_ENTRIES: [&str; 9] = [
     "images-personal",
     "banners",
     crate::views::image_viewer::PICTURE_FOLDER,
+    app_base::diagnostics::DIAGNOSTICS_FILE,
+    "diagnostics.log.1",
+    "diagnostics.log.2",
+    app_base::support::CALL_REPORTS_DIR,
+    app_base::support::CALL_DUMPS_DIR,
+    app_base::support::SUPPORT_BUNDLES_DIR,
 ];
 /// The WebView2 profiles of both contexts, in the data folder (Windows has no managed
 /// Chromium profile). Must match `WEBVIEW_FOLDER` in `crates/app/src/main.rs`.
@@ -66,7 +77,9 @@ const BROWSER_CLOSE_WAIT: Duration = Duration::from_secs(4);
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const BROWSER_STOP_WAIT: Duration = Duration::from_secs(15);
 
-/// Asks before signing out; the dialog says what goes away and that a call ends.
+/// Asks before signing out the account of `state`, the one whose menu or settings row was used;
+/// the dialog says what goes away and that a call ends. The restart quits the whole app, so a
+/// call in any loaded account ends, but only this account is signed out.
 pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
     let unavailable = if state.read(cx).mode.demo {
         Some("sign_out.demo")
@@ -76,13 +89,17 @@ pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
         None
     };
     if let Some(key) = unavailable {
-        state.update(cx, |state, cx| state.raise_notice(tr(key), None, cx));
+        // Settings may ask for an account the window does not show: the window's shows it.
+        let shown = crate::loaded_accounts::handle(cx)
+            .and_then(|accounts| accounts.read(cx).shown(cx))
+            .unwrap_or_else(|| state.clone());
+        shown.update(cx, |state, cx| state.raise_notice(tr(key), None, cx));
         return;
     }
-    let state = crate::loaded_orgs::call_or_shown(cx).unwrap_or_else(|| state.clone());
+    let state = state.clone();
     let app = [("app", app_base::APP_NAME)];
     let mut description = tr_with("sign_out.body", &app);
-    if state.read(cx).in_call() {
+    if call_to_end(&state, cx).is_some() {
         description = format!("{description}\n\n{}", tr("sign_out.in_call"));
     }
     window.open_alert_dialog(cx, move |alert, _, _| {
@@ -111,19 +128,32 @@ fn custom_session(arguments: impl IntoIterator<Item = String>) -> bool {
         .any(|argument| CUSTOM_SESSION_FLAGS.contains(&argument.as_str()))
 }
 
-/// Hangs up a running call and waits for it to end, then restarts into the sign-out.
+/// The org whose call the sign-out's restart ends: `state`'s own, else any loaded org's, as
+/// one call runs at a time across accounts.
+fn call_to_end(state: &Entity<AppState>, cx: &App) -> Option<Entity<AppState>> {
+    std::iter::once(state.clone())
+        .chain(crate::loaded_accounts::all_states(cx))
+        .find(|state| state.read(cx).in_call())
+}
+
+/// Hangs up a running call, in whichever account holds it, and waits for it to end, then
+/// restarts into the sign-out of `state`'s account.
 fn start(state: Entity<AppState>, cx: &mut App) {
-    if !state.read(cx).in_call() {
+    start_with(state, restart, cx);
+}
+
+fn start_with(state: Entity<AppState>, restart: fn(&Entity<AppState>, &mut App), cx: &mut App) {
+    let Some(call) = call_to_end(&state, cx) else {
         restart(&state, cx);
         return;
-    }
-    state.update(cx, |state, cx| state.hang_up_all(cx));
+    };
+    call.update(cx, |call, cx| call.hang_up_all(cx));
     let started = Instant::now();
     cx.spawn(async move |cx| {
         loop {
             let waiting = cx.update(|cx| {
-                let state = state.read(cx);
-                state.in_call() || state.call_reports_awaiting_diagnostics()
+                let call = call.read(cx);
+                call.in_call() || call.call_reports_awaiting_diagnostics()
             });
             if !waiting || started.elapsed() >= HANG_UP_WAIT {
                 break;
@@ -136,16 +166,29 @@ fn start(state: Entity<AppState>, cx: &mut App) {
 }
 
 fn restart(state: &Entity<AppState>, cx: &mut App) {
-    let result = marker_path(&state.read(cx).account)
+    let result = state
+        .read(cx)
+        .account
+        .data_local_dir()
         .ok_or_else(|| std::io::Error::other("no data folder"))
-        .and_then(|marker| {
-            if let Some(parent) = marker.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
+        .and_then(|folder| {
+            std::fs::create_dir_all(&folder)?;
+            let marker = folder.join(MARKER_FILE);
             std::fs::write(&marker, b"")?;
+            let slot = crate::loaded_accounts::slot_of(state, cx);
+            crate::loaded_accounts::forget_inactive_orgs(&slot, cx);
+            let leaves = leave_list_after(state, &folder, cx).unwrap_or_else(|error| {
+                let log = state.read(cx).diagnostics.clone();
+                log.record(format!("sign-out: stays on the account list: {error}"));
+                false
+            });
+            let mut arguments = app_base::start_flags::current_restart_arguments();
+            if leaves && let Some(name) = slot.as_deref() {
+                arguments = without_account(arguments, name);
+            }
             let spawned = std::env::current_exe().and_then(|exe| {
                 std::process::Command::new(exe)
-                    .args(app_base::start_flags::current_restart_arguments())
+                    .args(arguments)
                     .env(
                         app_base::updater::RELAUNCH_ENV,
                         std::process::id().to_string(),
@@ -156,17 +199,105 @@ fn restart(state: &Entity<AppState>, cx: &mut App) {
             // start would remove the account unasked: take the marker back.
             if spawned.is_err() {
                 let _ = std::fs::remove_file(&marker);
+                let _ = std::fs::remove_file(folder.join(LEAVE_FILE));
             }
             spawned.map(|_| ())
         });
     match result {
         Ok(()) => cx.quit(),
         Err(error) => {
-            app_base::diagnostics::record(format!("sign-out: restart failed: {error}"));
+            let log = state.read(cx).diagnostics.clone();
+            log.record(format!("sign-out: restart failed: {error}"));
             let text = tr("notice.generic_detail").replace("%{detail}", &error.to_string());
             state.update(cx, |state, cx| state.raise_notice(text, None, cx));
         }
     }
+}
+
+/// The account of `state` signs out while other accounts are loaded: it leaves the account list
+/// once its sign-out has finished, and the next start shows another account. The last account
+/// stays listed and asks to sign in again. True when it leaves.
+fn leave_list_after(
+    state: &Entity<AppState>,
+    folder: &Path,
+    cx: &mut App,
+) -> std::io::Result<bool> {
+    let slot = crate::loaded_accounts::slot_of(state, cx);
+    if !crate::loaded_accounts::others_loaded(&slot, cx) {
+        return Ok(false);
+    }
+    std::fs::write(folder.join(LEAVE_FILE), b"")?;
+    crate::loaded_accounts::show_another_at_next_start(&slot, cx);
+    Ok(true)
+}
+
+/// Signs the account with the data folder `folder` out on its next start, then takes it off the
+/// account list, as a sign-out from among several accounts does: for an account closed while the
+/// app runs, whose session cannot be removed while this process holds it.
+pub fn sign_out_and_leave_in(folder: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    std::fs::write(folder.join(MARKER_FILE), b"")?;
+    std::fs::write(folder.join(LEAVE_FILE), b"")
+}
+
+/// Whether the account with the data folder `folder` signed out from among several and that
+/// sign-out has finished: it leaves the account list now. Asked once: the mark goes. A sign-out
+/// that has not finished keeps it for the next start.
+pub fn leaves_list_in(folder: &Path) -> bool {
+    let leave = folder.join(LEAVE_FILE);
+    if !leave.exists() || folder.join(MARKER_FILE).exists() || folder.join(LEFTOVER_FILE).exists() {
+        return false;
+    }
+    let _ = std::fs::remove_file(leave);
+    true
+}
+
+/// Takes the accounts whose sign-out from among several has finished off the start's `list`,
+/// before any of them opens, and returns them. `folder_of` names an account's data folder. One
+/// account always stays: the last one asks to sign in again. A shown account that goes leaves
+/// the first one shown.
+pub fn drop_signed_out(
+    list: &mut app_base::accounts::Accounts,
+    folder_of: impl Fn(&app_base::accounts::Slot) -> Option<PathBuf>,
+) -> Vec<app_base::accounts::Slot> {
+    let leaving: Vec<_> = list
+        .slots
+        .iter()
+        .filter(|slot| folder_of(slot).is_some_and(|folder| leaves_list_in(&folder)))
+        .cloned()
+        .collect();
+    let mut gone = Vec::new();
+    for slot in leaving {
+        if list.slots.len() > 1 && list.remove(&slot) {
+            gone.push(slot);
+        }
+    }
+    if !list.slots.contains(&list.shown)
+        && let Some(first) = list.slots.first()
+    {
+        list.shown = first.clone();
+    }
+    gone
+}
+
+/// `arguments` without `--account name`: the restart after signing out that account from among
+/// several must not open it again.
+fn without_account(arguments: Vec<OsString>, name: &str) -> Vec<OsString> {
+    let mut kept = Vec::with_capacity(arguments.len());
+    let mut arguments = arguments.into_iter().peekable();
+    while let Some(argument) = arguments.next() {
+        if argument == store::account::ACCOUNT_FLAG
+            && arguments.peek().is_some_and(|value| value == name)
+        {
+            arguments.next();
+            continue;
+        }
+        if argument == format!("{}={name}", store::account::ACCOUNT_FLAG).as_str() {
+            continue;
+        }
+        kept.push(argument);
+    }
+    kept
 }
 
 fn marker_path(account: &Account) -> Option<PathBuf> {
@@ -214,13 +345,14 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
     let parsed = parse_marker(&marker_text);
     let leftover = leftover_profiles(&leftover_text, &parsed.remaining, data_dir);
     let attempt = parsed.attempts.max(parse_marker(&leftover_text).attempts) + 1;
-    app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
+    let log = SessionDiagnostics::default();
+    log.record(format!("sign-out: finishing, attempt {attempt}"));
     let successor = later_sign_in(marker.is_some(), data_dir);
 
     if leftover_file.is_some() && leftover.is_empty() && marker.is_none() {
         let failed =
             leftover_read_error.unwrap_or_else(|| "leftover profile list unreadable".to_owned());
-        app_base::diagnostics::record(format!("sign-out: {failed}"));
+        log.record(format!("sign-out: {failed}"));
         if attempt < MAX_ATTEMPTS {
             return Some("sign_out.incomplete");
         }
@@ -231,18 +363,16 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
     }
 
     let outcome = if successor {
-        app_base::diagnostics::record(
-            "sign-out: leftover profiles skipped, a later sign-in is using this account",
-        );
+        log.record("sign-out: leftover profiles skipped, a later sign-in is using this account");
         RemovalOutcome {
             errors: Vec::new(),
             remaining: Vec::new(),
             aborted: false,
         }
     } else if marker.is_none() {
-        remove_remaining(&leftover)
+        remove_remaining(&log, &leftover, data_dir)
     } else {
-        remove_account(account, data_dir, true)
+        remove_account(&log, account, data_dir, true)
     };
 
     let mut remaining = outcome.remaining;
@@ -254,7 +384,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
         && let Some(path) = state::account_context::AccountContext::path(account)
         && path.exists()
     {
-        errors.push(format!("{}: still present", path.display()));
+        errors.push(format!("{}: still present", logged_path(&path, data_dir)));
         if !remaining.iter().any(|entry| entry == &path) {
             remaining.push(path);
         }
@@ -278,7 +408,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
         }
         if !successor {
             state::account_context::clear_and_skip_profile_detection(account);
-            app_base::diagnostics::record("sign-out: account removed from this device");
+            log.record("sign-out: account removed from this device");
         }
         return None;
     }
@@ -286,7 +416,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
     let failed = errors.join("; ");
     if attempt < MAX_ATTEMPTS {
         if !write_leftover(account, attempt, &leftover_remaining) {
-            app_base::diagnostics::record(format!(
+            log.record(format!(
                 "sign-out: leftover list not saved, marker kept: {failed}"
             ));
             return Some("sign_out.incomplete");
@@ -300,9 +430,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
             _ => true,
         };
         if marker_ok {
-            app_base::diagnostics::record(format!(
-                "sign-out: tries again on the next start: {failed}"
-            ));
+            log.record(format!("sign-out: tries again on the next start: {failed}"));
             return Some("sign_out.incomplete");
         }
     }
@@ -312,7 +440,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
     if let Some(path) = &marker {
         let _ = std::fs::remove_file(path);
     }
-    app_base::diagnostics::record(format!("sign-out: given up: {failed}"));
+    log.record(format!("sign-out: given up: {failed}"));
     Some("sign_out.given_up")
 }
 
@@ -413,7 +541,12 @@ struct RemovalOutcome {
 }
 
 /// Removes the session and the account's files of both contexts.
-fn remove_account(account: &Account, data_dir: &Path, stop_leftover: bool) -> RemovalOutcome {
+fn remove_account(
+    log: &SessionDiagnostics,
+    account: &Account,
+    data_dir: &Path,
+    stop_leftover: bool,
+) -> RemovalOutcome {
     #[cfg(windows)]
     let _ = (account, stop_leftover);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -425,9 +558,10 @@ fn remove_account(account: &Account, data_dir: &Path, stop_leftover: bool) -> Re
             // A running browser keeps the old session and signs the app back in, so removing
             // the caches now would only lose them again: leave everything for the next start.
             return RemovalOutcome {
+                // The process log outlives the account: its errors may name the profile.
                 errors: running
-                    .into_iter()
-                    .map(|error| format!("sign-in browser still running: {error}"))
+                    .iter()
+                    .map(|_| "sign-in browser still running".to_owned())
                     .collect(),
                 remaining: Vec::new(),
                 aborted: true,
@@ -439,7 +573,7 @@ fn remove_account(account: &Account, data_dir: &Path, stop_leftover: bool) -> Re
             held_profiles = stop_leftover_profile_browsers(account);
         }
     }
-    remove_calendar_credentials(&account_paths(data_dir));
+    remove_calendar_credentials(log, &account_paths(data_dir));
     // Listed after the caches were read: opening one may have left its journal files.
     let mut targets = account_paths(data_dir);
     if let Some(path) = state::account_context::AccountContext::path(account)
@@ -460,17 +594,14 @@ fn remove_account(account: &Account, data_dir: &Path, stop_leftover: bool) -> Re
     let mut errors = Vec::new();
     let mut remaining = Vec::new();
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    for (path, error) in held_profiles {
-        errors.push(format!(
-            "leftover profile browser still running ({}): {error}",
-            path.display()
-        ));
+    for (path, _) in held_profiles {
+        errors.push("leftover profile browser still running".to_owned());
         if path.exists() {
             remaining.push(path);
         }
     }
     for (path, error) in remove_all(&targets, Instant::now() + REMOVE_WAIT) {
-        errors.push(format!("{}: {error}", path.display()));
+        errors.push(format!("{}: {error}", logged_path(&path, data_dir)));
         remaining.push(path);
     }
     RemovalOutcome {
@@ -481,7 +612,11 @@ fn remove_account(account: &Account, data_dir: &Path, stop_leftover: bool) -> Re
 }
 
 /// Retries only the paths left in the marker: never re-lists account caches.
-fn remove_remaining(paths: &[PathBuf]) -> RemovalOutcome {
+fn remove_remaining(
+    log: &SessionDiagnostics,
+    paths: &[PathBuf],
+    data_dir: &Path,
+) -> RemovalOutcome {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let held = {
         let platform = browser::Platform::detect();
@@ -504,26 +639,32 @@ fn remove_remaining(paths: &[PathBuf]) -> RemovalOutcome {
         .cloned()
         .collect();
     // Credentials only when a cache path is still listed.
-    remove_calendar_credentials(&targets);
+    remove_calendar_credentials(log, &targets);
     let mut errors = Vec::new();
     let mut remaining = Vec::new();
-    for (path, error) in held {
-        errors.push(format!(
-            "leftover profile browser still running ({}): {error}",
-            path.display()
-        ));
+    for (path, _) in held {
+        errors.push("leftover profile browser still running".to_owned());
         if path.exists() {
             remaining.push(path);
         }
     }
     for (path, error) in remove_all(&targets, Instant::now() + REMOVE_WAIT) {
-        errors.push(format!("{}: {error}", path.display()));
+        errors.push(format!("{}: {error}", logged_path(&path, data_dir)));
         remaining.push(path);
     }
     RemovalOutcome {
         errors,
         remaining,
         aborted: false,
+    }
+}
+
+/// How the process log names a path that could not be removed: the log outlives the account,
+/// so neither its folder nor its browser profile, whose names carry the account's name, shows.
+fn logged_path(path: &Path, data_dir: &Path) -> String {
+    match path.strip_prefix(data_dir) {
+        Ok(inside) => inside.display().to_string(),
+        Err(_) => "a sign-in browser profile".to_owned(),
     }
 }
 
@@ -557,7 +698,7 @@ fn cache_suffix(name: &str) -> Option<&str> {
 }
 
 /// Calendar credentials sit in the OS keyring, outside the files, for every org.
-fn remove_calendar_credentials(targets: &[PathBuf]) {
+fn remove_calendar_credentials(log: &SessionDiagnostics, targets: &[PathBuf]) {
     let accounts: Vec<store::CalendarAccounts> = targets
         .iter()
         .filter(|path| {
@@ -574,18 +715,17 @@ fn remove_calendar_credentials(targets: &[PathBuf]) {
         return;
     }
     let (sender, receiver) = std::sync::mpsc::channel();
+    let keyring_log = log.clone();
     std::thread::spawn(move || {
         for accounts in accounts {
             for account in accounts.caldav_accounts {
                 if let Err(error) = crate::caldav_credentials::delete_password(&account.id) {
-                    app_base::diagnostics::record(format!(
-                        "sign-out: CalDAV password not removed: {error}"
-                    ));
+                    keyring_log.record(format!("sign-out: CalDAV password not removed: {error}"));
                 }
             }
             for account in accounts.google_accounts {
                 if let Err(error) = store::delete_google_refresh_token(&account.id) {
-                    app_base::diagnostics::record(format!(
+                    keyring_log.record(format!(
                         "sign-out: Google refresh token not removed: {error}"
                     ));
                 }
@@ -594,7 +734,7 @@ fn remove_calendar_credentials(targets: &[PathBuf]) {
         let _ = sender.send(());
     });
     if receiver.recv_timeout(KEYRING_WAIT).is_err() {
-        app_base::diagnostics::record("sign-out: the keyring did not answer, passwords may stay");
+        log.record("sign-out: the keyring did not answer, passwords may stay");
     }
 }
 
@@ -754,8 +894,13 @@ fn remove(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
     #[cfg(unix)]
     use std::time::Instant;
+
+    use calling::CallCommand;
+    use gpui_kit::{App, Entity, Global, TestAppContext};
 
     #[cfg(unix)]
     use super::remove_all;
@@ -763,7 +908,8 @@ mod tests {
         account_paths, attempts, custom_session, is_account_entry, later_sign_in,
         leftover_profiles, parse_marker, remove, split_outside_data_dir, successor_session_present,
     };
-    use std::path::PathBuf;
+    use crate::app_state::{AppEvent, AppState};
+    use crate::loaded_accounts::tests::{FIRST, SECOND, slot, start_call, two_accounts};
 
     #[test]
     fn counts_the_starts_that_tried() {
@@ -843,10 +989,9 @@ mod tests {
     #[test]
     fn logs_and_shared_caches_stay() {
         for name in [
-            "diagnostics.log",
+            "app.log",
             "crash.log",
             "native-dumps",
-            "call-reports",
             "backgrounds",
             "agent-mcp",
             "cachex.sqlite3",
@@ -856,6 +1001,19 @@ mod tests {
             "cache.opened-pictures",
         ] {
             assert!(!is_account_entry(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_account_logs_call_reports_and_support_bundles_go() {
+        for name in [
+            "diagnostics.log",
+            "diagnostics.log.2",
+            "call-reports",
+            "call-dumps",
+            "support-bundles",
+        ] {
+            assert!(is_account_entry(name), "{name}");
         }
     }
 
@@ -870,7 +1028,15 @@ mod tests {
             .iter()
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, ["cache.sqlite3", "cache.sqlite3-wal", "images"]);
+        assert_eq!(
+            names,
+            [
+                "cache.sqlite3",
+                "cache.sqlite3-wal",
+                "diagnostics.log",
+                "images"
+            ]
+        );
     }
 
     #[test]
@@ -998,5 +1164,230 @@ mod tests {
         assert!(!free.exists());
         let left: Vec<_> = left.into_iter().map(|(path, _)| path).collect();
         assert_eq!(left, [inside]);
+    }
+
+    struct Restarted(Entity<AppState>);
+
+    impl Global for Restarted {}
+
+    fn record_restart(state: &Entity<AppState>, cx: &mut App) {
+        cx.set_global(Restarted(state.clone()));
+    }
+
+    fn restarted(cx: &mut TestAppContext) -> Option<Entity<AppState>> {
+        cx.update(|cx| {
+            cx.try_global::<Restarted>()
+                .map(|restarted| restarted.0.clone())
+        })
+    }
+
+    #[gpui_kit::test]
+    fn signing_out_one_account_during_a_call_in_another_hangs_up_there_and_signs_out_this_one(
+        cx: &mut TestAppContext,
+    ) {
+        let (_accounts, first, second) = two_accounts(cx);
+        let mut control = start_call(&first, cx);
+        cx.update(|cx| {
+            assert_eq!(super::call_to_end(&second, cx), Some(first.clone()));
+            super::start_with(second.clone(), record_restart, cx);
+        });
+        cx.run_until_parked();
+        assert!(matches!(
+            control.try_recv_command(),
+            Some(CallCommand::Hangup)
+        ));
+        assert_eq!(restarted(cx), None, "waits for the call to end");
+
+        cx.update(|cx| {
+            first.update(cx, |state, cx| {
+                state.call = None;
+                cx.emit(AppEvent::Call);
+            })
+        });
+        cx.executor().advance_clock(super::HANG_UP_POLL);
+        cx.run_until_parked();
+        let signed_out = restarted(cx).expect("the sign-out restarts");
+        assert_eq!(signed_out, second);
+        cx.update(|cx| {
+            let slot = crate::loaded_accounts::slot_of(&signed_out, cx);
+            assert_eq!(slot.as_deref(), Some(SECOND));
+            assert_eq!(
+                crate::loaded_accounts::slot_of(&first, cx).as_deref(),
+                Some(FIRST)
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_tells_in_the_shown_account_that_a_sign_out_is_unavailable(cx: &mut TestAppContext) {
+        let (_accounts, first, second) = two_accounts(cx);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| super::confirm(&second, window, cx));
+        cx.update(|cx| {
+            assert!(
+                first.read(cx).notice.is_some(),
+                "the window's account tells"
+            );
+            assert!(second.read(cx).notice.is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn signing_out_without_a_call_restarts_at_once_for_that_account(cx: &mut TestAppContext) {
+        let (_accounts, _first, second) = two_accounts(cx);
+        cx.update(|cx| {
+            assert_eq!(super::call_to_end(&second, cx), None);
+            super::start_with(second.clone(), record_restart, cx);
+        });
+        assert_eq!(restarted(cx), Some(second));
+    }
+
+    #[test]
+    fn a_signed_out_account_leaves_the_list_only_once_its_sign_out_finished() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(!super::leaves_list_in(folder.path()), "no sign-out");
+        super::sign_out_and_leave_in(folder.path()).unwrap();
+        assert!(!super::leaves_list_in(folder.path()), "not finished yet");
+        std::fs::remove_file(folder.path().join(super::MARKER_FILE)).unwrap();
+        assert!(super::leaves_list_in(folder.path()));
+        assert!(!super::leaves_list_in(folder.path()), "asked once");
+    }
+
+    /// Account folders under `root`, the default account's as `default`.
+    fn folder_of(root: &std::path::Path) -> impl Fn(&app_base::accounts::Slot) -> Option<PathBuf> {
+        let root = root.to_owned();
+        move |slot| Some(root.join(slot.as_deref().unwrap_or("default")))
+    }
+
+    fn signed_out(root: &std::path::Path, name: &str, finished: bool) {
+        let folder = root.join(name);
+        super::sign_out_and_leave_in(&folder).unwrap();
+        if finished {
+            std::fs::remove_file(folder.join(super::MARKER_FILE)).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_start_drops_accounts_signed_out_from_among_several_before_any_opens() {
+        let root = tempfile::tempdir().unwrap();
+        let mut list = app_base::accounts::Accounts {
+            slots: vec![
+                None,
+                slot("account-2"),
+                slot("account-3"),
+                slot("account-4"),
+            ],
+            shown: slot("account-3"),
+            ..Default::default()
+        };
+        signed_out(root.path(), "account-2", false);
+        signed_out(root.path(), "account-3", true);
+        signed_out(root.path(), "account-4", true);
+        let gone = super::drop_signed_out(&mut list, folder_of(root.path()));
+        assert_eq!(gone, [slot("account-3"), slot("account-4")]);
+        assert_eq!(list.slots, [None, slot("account-2")]);
+        assert_eq!(list.shown, None, "the shown one went: the first shows");
+        assert!(
+            root.path()
+                .join("account-2")
+                .join(super::LEAVE_FILE)
+                .exists(),
+            "a sign-out not finished leaves at a later start"
+        );
+        // Asked once: the next start keeps the list as it is.
+        assert!(super::drop_signed_out(&mut list, folder_of(root.path())).is_empty());
+    }
+
+    #[test]
+    fn the_default_account_leaves_too_and_the_last_account_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let mut list = app_base::accounts::Accounts {
+            slots: vec![None, slot("work")],
+            shown: slot("work"),
+            ..Default::default()
+        };
+        signed_out(root.path(), "default", true);
+        signed_out(root.path(), "work", true);
+        let gone = super::drop_signed_out(&mut list, folder_of(root.path()));
+        assert_eq!(gone, [None]);
+        assert_eq!((list.slots, list.shown), (vec![slot("work")], slot("work")));
+        assert!(
+            !root.path().join("work").join(super::LEAVE_FILE).exists(),
+            "the last account asks to sign in and leaves no later start"
+        );
+    }
+
+    #[test]
+    fn the_restart_after_leaving_does_not_ask_for_that_account_again() {
+        let arguments =
+            |values: &[&str]| -> Vec<OsString> { values.iter().map(OsString::from).collect() };
+        assert_eq!(
+            super::without_account(
+                arguments(&["--demo-sync", "--account", "account-3", "--read-only"]),
+                "account-3"
+            ),
+            arguments(&["--demo-sync", "--read-only"])
+        );
+        assert_eq!(
+            super::without_account(arguments(&["--account=account-3"]), "account-3"),
+            arguments(&[])
+        );
+        let other = arguments(&["--account", "work"]);
+        assert_eq!(super::without_account(other.clone(), "account-3"), other);
+    }
+
+    #[gpui_kit::test]
+    fn signing_out_one_of_several_accounts_leaves_the_list_and_another_shows_next(
+        cx: &mut TestAppContext,
+    ) {
+        let list_folder = tempfile::tempdir().unwrap();
+        let (_accounts, _first, second, path) =
+            crate::loaded_accounts::tests::two_listed_accounts(list_folder.path(), cx);
+        cx.update(|cx| crate::loaded_accounts::show_account(slot(SECOND), cx));
+        cx.run_until_parked();
+        assert_eq!(
+            app_base::accounts::Accounts::load(&path).unwrap().shown,
+            slot(SECOND)
+        );
+        let data = tempfile::tempdir().unwrap();
+        let leaves = cx.update(|cx| super::leave_list_after(&second, data.path(), cx));
+        assert!(leaves.unwrap());
+        assert!(data.path().join(super::LEAVE_FILE).exists());
+        let saved = app_base::accounts::Accounts::load(&path).unwrap();
+        assert_eq!(saved.shown, slot(FIRST));
+        assert_eq!(
+            saved.slots,
+            [slot(FIRST), slot(SECOND)],
+            "until it is signed out"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn signing_out_the_only_account_keeps_it_listed(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let accounts = cx.update(|cx| {
+            crate::loaded_accounts::install(crate::loaded_accounts::OnExit::default(), cx)
+        });
+        let only = crate::loaded_accounts::tests::open(&accounts, FIRST, cx);
+        let data = tempfile::tempdir().unwrap();
+        let leaves = cx.update(|cx| super::leave_list_after(&only, data.path(), cx));
+        assert!(!leaves.unwrap());
+        assert!(!data.path().join(super::LEAVE_FILE).exists());
+    }
+
+    #[test]
+    fn the_process_log_names_no_account_folder_or_profile() {
+        let data = std::path::Path::new("/data/RustyTeams-account-2");
+        assert_eq!(
+            super::logged_path(&data.join("cache.sqlite3"), data),
+            "cache.sqlite3"
+        );
+        assert_eq!(
+            super::logged_path(
+                std::path::Path::new("/home/joe/.local/share/rusty-teams-chrome-account-2"),
+                data
+            ),
+            "a sign-in browser profile"
+        );
     }
 }

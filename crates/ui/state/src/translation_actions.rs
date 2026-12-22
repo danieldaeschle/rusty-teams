@@ -124,9 +124,9 @@ impl AppState {
                         state.apply_regional_format();
                         state.save_translation_settings();
                     }
-                    Err(error) => app_base::diagnostics::record(format!(
-                        "translation settings: read failed: {error}"
-                    )),
+                    Err(error) => state
+                        .diagnostics
+                        .record(format!("translation settings: read failed: {error}")),
                 }
                 if let Some(languages) = languages.filter(|languages| !languages.is_empty()) {
                     state.translation.languages = languages;
@@ -337,6 +337,7 @@ impl AppState {
                 .translate_messages(&requested_conversation, &ids, &requested_target, &trigger)
                 .await
         });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
                 Ok(Ok(translations)) => {
@@ -345,7 +346,7 @@ impl AppState {
                             translation.status,
                             TranslationStatus::Done | TranslationStatus::NotNeeded
                         ) {
-                            app_base::diagnostics::record(format!(
+                            log.record(format!(
                                 "translation: message not translated: {:?}",
                                 translation.status
                             ));
@@ -354,7 +355,7 @@ impl AppState {
                     Ok(translations)
                 }
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("translation: request failed: {error}"));
+                    log.record(format!("translation: request failed: {error}"));
                     Err(short_error(&error))
                 }
                 Err(_) => Err(app_base::ui_locale::tr("state.cancelled")),

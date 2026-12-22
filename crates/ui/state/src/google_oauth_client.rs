@@ -41,7 +41,11 @@ pub async fn secret_is_stored(teams_account: &Account) -> bool {
 }
 
 /// Saved pair, then the environment, then the client compiled into the build.
-pub async fn resolve(teams_account: &Account, store: &Store) -> Option<GoogleOAuth> {
+pub async fn resolve(
+    log: &app_base::diagnostics::SessionDiagnostics,
+    teams_account: &Account,
+    store: &Store,
+) -> Option<GoogleOAuth> {
     let stored_id = load_client_id(store);
     // Without a saved id the keyring is never asked, so Secret Service stays out of every fetch.
     let stored_secret = if stored_id.is_empty() {
@@ -50,7 +54,9 @@ pub async fn resolve(teams_account: &Account, store: &Store) -> Option<GoogleOAu
         match load_secret(teams_account).await {
             Ok(secret) => secret,
             Err(_) => {
-                log::warn!("saved Google client secret not read from the keyring");
+                log.record_debug(
+                    "warn state: saved Google client secret not read from the keyring",
+                );
                 String::new()
             }
         }

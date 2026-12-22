@@ -8,6 +8,9 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[features]
+test-support = []
+
 [dev-dependencies]
 app-state = { workspace = true, features = ["test-support"] }
 app-widgets = { workspace = true, features = ["test-support"] }

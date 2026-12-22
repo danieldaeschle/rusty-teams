@@ -46,9 +46,17 @@ notice:
   personal_library_download_unavailable: "個人版 Teams Free 尚未支援：不支援從檔案庫下載"
   personal_link_download_unavailable: "個人版 Teams Free 尚未支援：無法下載此檔案連結"
 settings:
+  accounts_orgs:
+    intro: "開啟您要接收通知的組織。開啟的組織會顯示在您的設定檔功能表中。"
+    home_org_detail: "帳戶本身的組織。一律開啟。"
+    rail: "在應用程式列中顯示帳戶"
+    rail_detail: "在應用程式列底部為每個帳戶和組織顯示一個圖示。選取一個即可切換過去。"
+    rail_forced: "本次執行已開啟: 應用程式是以 %{flag} 啟動的。"
+    remove: "移除"
   search:
     no_results: 找不到設定
   nav:
+    accounts_orgs: "帳戶和組織"
     general: 一般
     notifications: 通知和活動
     appearance: 外觀和協助工具
@@ -115,6 +123,8 @@ settings:
     open_logs: 記錄資料夾
     open_logs_detail: diagnostics.log 與通話傾印檔
   caption:
+    accounts: "帳戶"
+    experimental: "實驗性"
     system: 系統
     browser: 瀏覽器
     compose_box: 撰寫方塊
@@ -450,6 +460,7 @@ rail:
   calendar_short: 行事曆
   calls: 通話
   agents: 代理程式
+  accounts_more: 更多帳戶
   shortcut_activity: 開啟最新動態
   shortcut_chats: 顯示聊天
   shortcut_channels: 顯示頻道
@@ -488,6 +499,11 @@ app_menu:
   menu_help: "說明"
   menu_view: "檢視"
   menu_window: "視窗"
+account_duplicate:
+  already_added: "已新增此帳戶。"
+  go_to_account: "前往該帳戶"
+  closed: "此帳戶已新增。第二次登入已關閉，並會在下次啟動時登出。"
+  closed_not_signed_out: "此帳戶已新增。第二次登入已關閉。"
 sign_out:
   title: "確定要登出嗎？"
   body: "%{app} 將重新啟動並從這台裝置移除此帳戶，包括登入狀態、快取的聊天、草稿與應用程式設定。您的聊天內容仍會保留在 Teams 中。"
@@ -1319,7 +1335,8 @@ status_menu:
   org_live_blocked: 沒有來自此組織的通知。您組織的網路封鎖了這些通知。切換以查看新訊息。
   view_account: 檢視帳戶
   sign_out: "登出"
-  switch_account: 切換帳戶
+  not_signed_in: "新帳戶 (未登入)"
+  add_account: "新增其他帳戶"
   set_status_message: 設定狀態訊息
   resume_notifications: 恢復通知
   chat_list: 聊天清單

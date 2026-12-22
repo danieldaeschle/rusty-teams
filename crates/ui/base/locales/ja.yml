@@ -44,9 +44,17 @@ notice:
   personal_delete_unavailable: "個人用 Teams Free ではまだ使えません: メッセージは削除されませんでした"
   personal_reply_unavailable: "個人用 Teams Free ではまだ使えません: 送信できるのは通常のチャット メッセージのみです"
 settings:
+  accounts_orgs:
+    intro: "通知を受け取る組織をオンにします。オンの組織はプロフィール メニューに表示されます。"
+    home_org_detail: "アカウント自身の組織です。常にオンです。"
+    rail: "アプリ バーにアカウントを表示"
+    rail_detail: "アプリ バーの下部に、アカウントと組織ごとのアイコンを表示します。選択すると切り替わります。"
+    rail_forced: "この起動ではオンです: アプリは %{flag} で起動されました。"
+    remove: "削除"
   search:
     no_results: 設定が見つかりません
   nav:
+    accounts_orgs: "アカウントと組織"
     general: 全般
     notifications: 通知とアクティビティ
     appearance: 外観とアクセシビリティ
@@ -113,6 +121,8 @@ settings:
     open_logs: ログ フォルダー
     open_logs_detail: diagnostics.log と通話ダンプ
   caption:
+    accounts: "アカウント"
+    experimental: "試験運用"
     system: システム
     browser: ブラウザー
     compose_box: 作成ボックス
@@ -422,6 +432,7 @@ rail:
   calendar: 予定表
   calls: 通話
   agents: エージェント
+  accounts_more: その他のアカウント
   shortcut_activity: アクティビティを開く
   shortcut_chats: チャットを表示
   shortcut_channels: チャネルを表示
@@ -460,6 +471,11 @@ app_menu:
   menu_help: "ヘルプ"
   menu_view: "表示"
   menu_window: "ウィンドウ"
+account_duplicate:
+  already_added: "このアカウントは既に追加されています。"
+  go_to_account: "そのアカウントに移動"
+  closed: "このアカウントは既に追加されていました。2 つ目のサインインは閉じられ、次回の起動時にサインアウトされます。"
+  closed_not_signed_out: "このアカウントは既に追加されていました。2 つ目のサインインは閉じられました。"
 sign_out:
   title: "サインアウトしますか?"
   body: "%{app} が再起動し、このデバイスからこのアカウント (サインイン情報、キャッシュされたチャット、下書き、アプリの設定) を削除します。チャットは Teams に残ります。"
@@ -1269,7 +1285,8 @@ status_menu:
   org_live_blocked: この組織からの通知は届きません。所属組織のネットワークがブロックしています。新しいメッセージを確認するには切り替えてください。
   view_account: アカウントを表示
   sign_out: "サインアウト"
-  switch_account: アカウントを切り替える
+  not_signed_in: "新しいアカウント (未サインイン)"
+  add_account: "別のアカウントを追加"
   set_status_message: ステータス メッセージを設定
   resume_notifications: 通知を再開
   chat_list: チャット リスト

@@ -1,6 +1,8 @@
 pub const ISLAND_GAP: f32 = 6.;
 pub const RAIL_ITEM_WIDTH: f32 = 48.;
 pub const RAIL_WIDTH: f32 = RAIL_ITEM_WIDTH + 2. * ISLAND_GAP;
+pub const CONNECTION_BANNER_HEIGHT: f32 = 32.;
+pub const MEETING_BANNER_HEIGHT: f32 = 34.;
 pub const SIDEBAR_WIDTH: f32 = 300.;
 /// Below this window width the rail folds into a menu button in the title bar, as Teams does,
 /// so the chat list and the conversation get its room.

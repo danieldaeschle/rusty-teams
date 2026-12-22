@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use app_base::diagnostics::SessionDiagnostics;
 use chatsvc::{Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs};
 use chrono::{DateTime, Duration, FixedOffset, Local, NaiveDate, Offset, Utc, Weekday};
 use gpui_kit::Context;
@@ -508,7 +509,8 @@ impl CalendarState {
         }
         if self.calendar_week.range != Some((from, to)) {
             self.calendar_week.range = Some((from, to));
-            let (sources, restored) = cached_source_events(&self.store, from, to);
+            let (sources, restored) =
+                cached_source_events(&self.diagnostics, &self.store, from, to);
             let accounts = store::load_calendar_accounts(&self.store);
             self.calendar_week.events =
                 merge_fresh_and_restored(&sources, &restored, home_calendar(&accounts.home));
@@ -528,6 +530,7 @@ impl CalendarState {
         self.calendar_week.loading = true;
         self.calendar_changed(cx);
         let teams_account = self.account.clone();
+        let log = self.diagnostics.clone();
         let store = self.store.clone();
         let receiver = crate::runtime::spawn(async move {
             let started = Instant::now();
@@ -555,6 +558,7 @@ impl CalendarState {
                 let mut fetched_accounts = accounts.clone();
                 let mut failed = Vec::new();
                 let result = crate::google_calendar_sync::fetch_google_events(
+                    &log,
                     &teams_account,
                     &store,
                     &mut fetched_accounts,
@@ -602,7 +606,7 @@ impl CalendarState {
             let other_outlook = async {
                 let calendar = Calendar::new(engine.remote().session());
                 let (events, failure) = crate::outlook_calendar_sync::fetch_other_outlook_events(
-                    &calendar, &store, from, to,
+                    &log, &calendar, &store, from, to,
                 )
                 .await;
                 Some(Ok((events, failure.into_iter().collect())))
@@ -655,7 +659,7 @@ impl CalendarState {
                 &mut combined,
                 &mut failures,
             );
-            crate::diagnostics::record(load_summary(
+            log.record(load_summary(
                 from,
                 to,
                 outlook_count,
@@ -728,6 +732,7 @@ struct CachedSourceEvent {
 }
 
 fn cached_source_events(
+    log: &SessionDiagnostics,
     store: &store::Store,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
@@ -735,7 +740,7 @@ fn cached_source_events(
     let payloads = match store.cached_calendar_events(from, to) {
         Ok(payloads) => payloads,
         Err(error) => {
-            log::warn!("calendar cache not read: {error}");
+            log.record_debug(format!("warn state: calendar cache not read: {error}"));
             return (Vec::new(), Vec::new());
         }
     };
@@ -753,22 +758,23 @@ fn cached_source_events(
     }
     let count = fresh.len() + restored.len();
     if count < payloads.len() {
-        log::warn!(
-            "calendar cache: {} of {} events unreadable",
+        log.record_debug(format!(
+            "warn state: calendar cache: {} of {} events unreadable",
             payloads.len() - count,
             payloads.len()
-        );
+        ));
     }
     (fresh, restored)
 }
 
 #[cfg(test)]
 fn cached_events(
+    log: &SessionDiagnostics,
     store: &store::Store,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> Vec<CalendarEvent> {
-    let (fresh, restored) = cached_source_events(store, from, to);
+    let (fresh, restored) = cached_source_events(log, store, from, to);
     fresh.into_iter().chain(restored).collect()
 }
 
@@ -781,21 +787,24 @@ impl CalendarState {
             return;
         }
         let store = self.store.clone();
+        let log = self.diagnostics.clone();
         let events = self.calendar_week.source_events.clone();
         let restored = self.calendar_week.restored_events.clone();
         drop(crate::runtime::spawn(async move {
-            save_cached_events(&store, from, to, &events, &restored);
+            save_cached_events(&log, &store, from, to, &events, &restored);
         }));
     }
 
     pub(crate) fn forget_calendar_cache(&mut self) {
         if let Err(error) = self.store.clear_calendar_events() {
-            log::warn!("calendar cache not cleared: {error}");
+            self.diagnostics
+                .record_debug(format!("warn state: calendar cache not cleared: {error}"));
         }
     }
 }
 
 fn save_cached_events(
+    log: &SessionDiagnostics,
     store: &store::Store,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
@@ -825,7 +834,7 @@ fn save_cached_events(
         now + Duration::days(CACHE_KEEP_AHEAD_DAYS),
     );
     if let Err(error) = store.replace_calendar_events(from, to, &rows, keep) {
-        log::warn!("calendar cache not saved: {error}");
+        log.record_debug(format!("warn state: calendar cache not saved: {error}"));
     }
 }
 
@@ -1260,8 +1269,8 @@ mod tests {
     use store::Store;
 
     use super::{
-        CalendarLoadFailure, cached_events, dates_range, keep_failed_sources, load_summary,
-        save_cached_events, take_source, with_demo_details,
+        CalendarLoadFailure, SessionDiagnostics, cached_events, dates_range, keep_failed_sources,
+        load_summary, save_cached_events, take_source, with_demo_details,
     };
     use crate::app_state::Mode;
     use crate::test_support::calendar_with;
@@ -1332,7 +1341,14 @@ mod tests {
                 let mut cached = event("review", CalendarSource::Outlook, 9);
                 cached.start = from + chrono::Duration::hours(30);
                 cached.end = cached.start + chrono::Duration::minutes(30);
-                save_cached_events(&store, from, to, std::slice::from_ref(&cached), &[]);
+                save_cached_events(
+                    &Default::default(),
+                    &store,
+                    from,
+                    to,
+                    std::slice::from_ref(&cached),
+                    &[],
+                );
                 state.show_calendar_event(cached.start, vec![cached.subject.clone()], cx);
                 state.open_calendar(cx);
                 assert!(state.calendar_week.from_cache);
@@ -1645,7 +1661,14 @@ mod tests {
                 let mut cached = event("standup", CalendarSource::Outlook, 9);
                 cached.start = from + chrono::Duration::hours(9);
                 cached.end = cached.start + chrono::Duration::minutes(15);
-                save_cached_events(&store, from, to, std::slice::from_ref(&cached), &[]);
+                save_cached_events(
+                    &Default::default(),
+                    &store,
+                    from,
+                    to,
+                    std::slice::from_ref(&cached),
+                    &[],
+                );
                 state.open_calendar(cx);
                 assert_eq!(state.calendar_week.events, vec![cached]);
                 assert!(state.calendar_week.from_cache);
@@ -1660,9 +1683,10 @@ mod tests {
         let to = from + chrono::Duration::days(7);
         let outlook = event("outlook", CalendarSource::Outlook, 9);
         let google = event("google", CalendarSource::Google, 10);
-        save_cached_events(&store, from, to, &[outlook, google.clone()], &[]);
-        save_cached_events(&store, from, to, std::slice::from_ref(&google), &[]);
-        assert_eq!(cached_events(&store, from, to), vec![google]);
+        let log = SessionDiagnostics::default();
+        save_cached_events(&log, &store, from, to, &[outlook, google.clone()], &[]);
+        save_cached_events(&log, &store, from, to, std::slice::from_ref(&google), &[]);
+        assert_eq!(cached_events(&log, &store, from, to), vec![google]);
     }
 
     #[gpui_kit::test]
@@ -1902,8 +1926,15 @@ mod tests {
         };
         let from = event_a.start - chrono::Duration::hours(1);
         let to = event_a.end + chrono::Duration::hours(1);
-        save_cached_events(&store, from, to, &[event_b.clone()], &[event_a.clone()]);
-        let (fresh, restored) = super::cached_source_events(&store, from, to);
+        save_cached_events(
+            &Default::default(),
+            &store,
+            from,
+            to,
+            &[event_b.clone()],
+            &[event_a.clone()],
+        );
+        let (fresh, restored) = super::cached_source_events(&Default::default(), &store, from, to);
         assert_eq!(fresh, [event_b.clone()]);
         assert_eq!(restored, [event_a]);
         let home = chatsvc::HomeCalendar {

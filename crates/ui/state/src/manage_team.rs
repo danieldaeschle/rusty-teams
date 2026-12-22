@@ -129,7 +129,8 @@ impl AppState {
                 MembersLoad::Loaded(members)
             }
             Err(error) => {
-                app_base::diagnostics::record(format!("manage team: members failed: {error}"));
+                self.diagnostics
+                    .record(format!("manage team: members failed: {error}"));
                 MembersLoad::Failed(app_base::ui_locale::tr("state.team.members_failed"))
             }
         };

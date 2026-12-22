@@ -38,9 +38,17 @@ notice:
   personal_delete_unavailable: "Ainda não disponível no Teams Free pessoal: mensagem não excluída"
   personal_reply_unavailable: "Ainda não disponível no Teams Free pessoal: apenas mensagens simples de chat podem ser enviadas"
 settings:
+  accounts_orgs:
+    intro: "Ative as organizações das quais você deseja receber notificações. As organizações ativadas aparecem no menu do perfil."
+    home_org_detail: "A organização da própria conta. Ela está sempre ativada."
+    rail: "Mostrar contas na barra de aplicativos"
+    rail_detail: "Um ícone para cada conta e organização na parte inferior da barra de aplicativos. Selecione um para alternar para ele."
+    rail_forced: "Ativado nesta execução: o aplicativo foi iniciado com %{flag}."
+    remove: "Remover"
   search:
     no_results: Nenhuma configuração encontrada
   nav:
+    accounts_orgs: "Contas e organizações"
     general: Geral
     notifications: Notificações e atividade
     appearance: Aparência e acessibilidade
@@ -96,6 +104,8 @@ settings:
     open_logs: Pasta de logs
     open_logs_detail: diagnostics.log e dumps de chamada
   caption:
+    accounts: "CONTAS"
+    experimental: "EXPERIMENTAL"
     system: SISTEMA
     browser: NAVEGADOR
     compose_box: CAIXA DE COMPOSIÇÃO
@@ -304,6 +314,7 @@ rail:
   calendar_short: Calendário
   calls: Chamadas
   agents: Agentes
+  accounts_more: Mais contas
   shortcut_activity: Abrir Atividade
   shortcut_chats: Mostrar Chats
   shortcut_channels: Mostrar Canais
@@ -338,6 +349,11 @@ app_menu:
   help: "Ajuda do %{app}"
   collect_support_files: Coletar Arquivos de Suporte
   check_for_updates: Verificar Atualizações…
+account_duplicate:
+  already_added: "Esta conta já foi adicionada."
+  go_to_account: "Ir para essa conta"
+  closed: "Esta conta já tinha sido adicionada. O segundo login foi fechado e será desconectado na próxima inicialização."
+  closed_not_signed_out: "Esta conta já tinha sido adicionada. O segundo login foi fechado."
 sign_out:
   title: "Sair?"
   body: "%{app} será reiniciado e removerá esta conta deste dispositivo: o login, chats em cache, rascunhos e configurações do app. Seus chats permanecem no Teams."
@@ -753,7 +769,8 @@ status_menu:
   guest_org: "%{name} (Convidado)"
   view_account: Ver conta
   sign_out: "Sair"
-  switch_account: "Alternar conta"
+  not_signed_in: "Nova conta (não conectada)"
+  add_account: "Adicionar outra conta"
   set_status_message: Definir mensagem de status
   resume_notifications: Retomar notificações
   chat_list: Lista de chats

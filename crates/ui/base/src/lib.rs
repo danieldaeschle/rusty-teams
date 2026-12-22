@@ -1,3 +1,4 @@
+pub mod accounts;
 pub mod app_icon;
 pub mod app_quit;
 pub mod autostart;
@@ -42,12 +43,9 @@ pub mod window_focus;
 
 pub const APP_NAME: &str = "Rusty Teams";
 
-/// The name the desktop shows for this instance: windows, tray, toasts, autostart.
+/// The name the desktop shows for the app: windows, tray, toasts, autostart.
 pub fn app_name() -> std::borrow::Cow<'static, str> {
-    match store::account::process().name() {
-        Some(account) => format!("{APP_NAME} ({account})").into(),
-        None => APP_NAME.into(),
-    }
+    APP_NAME.into()
 }
 
 #[cfg(not(locales_from_disk))]

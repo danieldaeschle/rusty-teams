@@ -9,6 +9,8 @@ use session::Session;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
+use app_base::diagnostics::SessionDiagnostics;
+
 const FALLBACK_AFTER: Duration = Duration::from_secs(120);
 const FALLBACK_INTERVAL: Duration = Duration::from_secs(120);
 const CHECK_INTERVAL: Duration = Duration::from_secs(30);
@@ -47,17 +49,16 @@ pub fn start(
     call_presence: watch::Receiver<EndpointPresence>,
     resend: Arc<Notify>,
     unregister: &Unregister,
+    log: SessionDiagnostics,
 ) -> mpsc::UnboundedSender<LinkSignal> {
     let (signals, receiver) = mpsc::unbounded_channel();
-    let (sender, unregisters) = mpsc::unbounded_channel();
-    if let Ok(mut senders) = unregister.0.lock() {
-        senders.push(sender);
-    }
+    let unregisters = unregister.add_link();
     let link = Link::new(
         PresenceService::new(session),
         activity,
         call_presence,
         resend,
+        log,
     );
     tokio::spawn(link.run(receiver, unregisters));
     signals
@@ -66,28 +67,77 @@ pub fn start(
 /// Unregisters the presence endpoints of a session's orgs when the app quits. Empty until an
 /// org's presence link starts.
 #[derive(Clone, Default)]
-pub struct Unregister(Arc<Mutex<Vec<mpsc::UnboundedSender<oneshot::Sender<()>>>>>);
+pub struct Unregister(Arc<Mutex<Links>>);
+
+type UnregisterSender = mpsc::UnboundedSender<oneshot::Sender<()>>;
+
+#[derive(Default)]
+struct Links {
+    senders: Vec<UnregisterSender>,
+    accounts: Vec<Unregister>,
+}
 
 impl Unregister {
+    /// One more link: its unregister requests arrive here, each answered once it is done.
+    pub fn add_link(&self) -> mpsc::UnboundedReceiver<oneshot::Sender<()>> {
+        let (sender, unregisters) = mpsc::unbounded_channel();
+        if let Ok(mut links) = self.0.lock() {
+            links.senders.push(sender);
+        }
+        unregisters
+    }
+
+    /// An account's own links: [`Self::on_account_closed`] unregisters only them, and this one
+    /// still unregisters them when the app quits.
+    pub fn for_account(&self) -> Unregister {
+        let account = Unregister::default();
+        if let Ok(mut links) = self.0.lock() {
+            links.accounts.push(account.clone());
+        }
+        account
+    }
+
     /// Gives up after `timeout` so quitting is never held back.
     pub fn on_exit(&self, timeout: Duration) {
-        let senders = match self.0.lock() {
-            Ok(senders) => senders.clone(),
-            Err(_) => return,
-        };
-        let finished: Vec<_> = senders
-            .iter()
-            .filter_map(|unregister| {
-                let (done, finished) = oneshot::channel();
-                unregister.send(done).ok().map(|()| finished)
-            })
-            .collect();
+        let finished = self.ask(false);
         if finished.is_empty() {
             return;
         }
         let _ = app_base::runtime::handle().block_on(async move {
             tokio::time::timeout(timeout, futures_util::future::join_all(finished)).await
         });
+    }
+
+    /// Unregisters the links once, before the account's sync stops; the app quitting later
+    /// leaves them alone. Gives up after `timeout`.
+    pub async fn on_account_closed(&self, timeout: Duration) {
+        let finished = self.ask(true);
+        if finished.is_empty() {
+            return;
+        }
+        let _ = tokio::time::timeout(timeout, futures_util::future::join_all(finished)).await;
+    }
+
+    fn ask(&self, forget: bool) -> Vec<oneshot::Receiver<()>> {
+        self.senders(forget)
+            .iter()
+            .filter_map(|unregister| {
+                let (done, finished) = oneshot::channel();
+                unregister.send(done).ok().map(|()| finished)
+            })
+            .collect()
+    }
+
+    fn senders(&self, forget: bool) -> Vec<UnregisterSender> {
+        let (mut senders, accounts) = match self.0.lock() {
+            Ok(mut links) if forget => (std::mem::take(&mut links.senders), Vec::new()),
+            Ok(links) => (links.senders.clone(), links.accounts.clone()),
+            Err(_) => return Vec::new(),
+        };
+        for account in accounts {
+            senders.extend(account.senders(false));
+        }
+        senders
     }
 }
 
@@ -162,6 +212,7 @@ struct Link<T: CardTransport> {
     last_report: Option<Instant>,
     retry: RetryState,
     endpoint_logged: bool,
+    log: SessionDiagnostics,
 }
 
 impl<T: CardTransport> Link<T> {
@@ -170,6 +221,7 @@ impl<T: CardTransport> Link<T> {
         activity: watch::Receiver<bool>,
         call_presence: watch::Receiver<EndpointPresence>,
         resend: Arc<Notify>,
+        log: SessionDiagnostics,
     ) -> Self {
         Link {
             service,
@@ -185,6 +237,7 @@ impl<T: CardTransport> Link<T> {
             last_report: None,
             retry: RetryState::default(),
             endpoint_logged: false,
+            log,
         }
     }
 
@@ -241,7 +294,8 @@ impl<T: CardTransport> Link<T> {
         }
         if self.retired_endpoints.len() >= MAX_RETIRED_ENDPOINTS {
             self.retired_endpoints.remove(0);
-            app_base::diagnostics::record("presence: retired endpoint queue full; dropped oldest");
+            self.log
+                .record("presence: retired endpoint queue full; dropped oldest");
         }
         self.retired_endpoints.push(RetiredEndpoint {
             id: endpoint_id,
@@ -279,9 +333,8 @@ impl<T: CardTransport> Link<T> {
                 Err(error) => {
                     let permanent = is_permanent_failure(error_status(&error));
                     if let Some(message) = self.retired_endpoints[index].retry.failed(now, &error) {
-                        app_base::diagnostics::record(format!(
-                            "presence: retired endpoint not removed: {message}"
-                        ));
+                        self.log
+                            .record(format!("presence: retired endpoint not removed: {message}"));
                     }
                     if permanent {
                         // Keep retrying after PERMANENT_FAILURE_RETRY without blocking other endpoints.
@@ -385,7 +438,7 @@ impl<T: CardTransport> Link<T> {
         if !self.endpoint_logged {
             self.endpoint_logged = true;
             let endpoint = self.service.endpoint().await;
-            app_base::diagnostics::record(format!(
+            self.log.record(format!(
                 "presence: service {} with a token for {}",
                 endpoint.base, endpoint.resource
             ));
@@ -417,9 +470,8 @@ impl<T: CardTransport> Link<T> {
                 // so treat the remote presence as unknown until a later PUT succeeds.
                 self.applied_presence = None;
                 if let Some(message) = self.retry.failed(now, &error) {
-                    app_base::diagnostics::record(format!(
-                        "presence: endpoint not registered: {message}"
-                    ));
+                    self.log
+                        .record(format!("presence: endpoint not registered: {message}"));
                 }
             }
         }
@@ -456,7 +508,8 @@ impl<T: CardTransport> Link<T> {
                 }
             }
         }
-        app_base::diagnostics::record(format!("presence: activity not reported: {error}"));
+        self.log
+            .record(format!("presence: activity not reported: {error}"));
     }
 
     async fn unregister_now(&mut self) {
@@ -488,6 +541,38 @@ mod tests {
         let started = std::time::Instant::now();
         Unregister::default().on_exit(Duration::from_secs(5));
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    fn counted_link(unregister: &Unregister) -> Arc<std::sync::atomic::AtomicUsize> {
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut unregisters = unregister.add_link();
+        let counted = count.clone();
+        app_base::runtime::handle().spawn(async move {
+            while let Some(done) = unregisters.recv().await {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = done.send(());
+            }
+        });
+        count
+    }
+
+    #[test]
+    fn a_closed_account_unregisters_once_and_quitting_unregisters_each_other_account_once() {
+        use std::sync::atomic::Ordering;
+        let all = Unregister::default();
+        let (work, school) = (all.for_account(), all.for_account());
+        let (work_home, work_guest) = (counted_link(&work), counted_link(&work));
+        let school_home = counted_link(&school);
+
+        app_base::runtime::handle().block_on(work.on_account_closed(Duration::from_secs(5)));
+        assert_eq!(work_home.load(Ordering::SeqCst), 1);
+        assert_eq!(work_guest.load(Ordering::SeqCst), 1);
+        assert_eq!(school_home.load(Ordering::SeqCst), 0);
+
+        all.on_exit(Duration::from_secs(5));
+        assert_eq!(work_home.load(Ordering::SeqCst), 1);
+        assert_eq!(work_guest.load(Ordering::SeqCst), 1);
+        assert_eq!(school_home.load(Ordering::SeqCst), 1);
     }
 
     type Sent = Arc<Mutex<Vec<(Method, String, Option<String>, Option<String>)>>>;
@@ -544,7 +629,13 @@ mod tests {
             sent: sent.clone(),
         });
         (
-            Link::new(service, activity, call_presence_rx, resend.clone()),
+            Link::new(
+                service,
+                activity,
+                call_presence_rx,
+                resend.clone(),
+                SessionDiagnostics::default(),
+            ),
             call_presence_tx,
             sent,
             resend,
@@ -980,7 +1071,13 @@ mod tests {
             delete_started: delete_started.clone(),
             release_delete: release_delete.clone(),
         });
-        let mut link = Link::new(service, activity, call_presence_rx, resend);
+        let mut link = Link::new(
+            service,
+            activity,
+            call_presence_rx,
+            resend,
+            SessionDiagnostics::default(),
+        );
 
         link.apply(LinkSignal::Endpoint("a".into())).await;
         call_presence_tx.send_replace(EndpointPresence::InACall);

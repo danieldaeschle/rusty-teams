@@ -10,6 +10,7 @@ use gpui_kit::*;
 use super::AppShell;
 use crate::i18n::tr;
 use crate::theme;
+use crate::views::rail::{RailEvent, RailView};
 
 pub const SHOW_APPS_TAG: &str = "shell/title-bar/show-apps";
 pub const RAIL_FLYOUT_TAG: &str = "shell/rail-flyout";
@@ -94,8 +95,31 @@ impl AppShell {
         )
     }
 
+    /// A pick in the account group's "more" menu closes the flyout, also when the window stays
+    /// as it was: the menu lies over the flyout, so the release on the entry does not reach it.
+    pub(super) fn close_rail_flyout_on_pick(
+        rail: &Entity<RailView>,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe(rail, |this, _, event: &RailEvent, cx| match event {
+            RailEvent::AccountPicked => this.close_rail_flyout(cx),
+        })
+    }
+
+    /// The flyout is open.
+    #[cfg(test)]
+    pub(crate) fn rail_flyout_open(&self) -> bool {
+        self.rail_flyout
+    }
+
+    /// The rail the window shows, docked or in the flyout.
+    #[cfg(test)]
+    pub(crate) fn rail(&self) -> &Entity<RailView> {
+        &self.rail
+    }
+
     /// Also called on Escape and whenever the app changes, so a keyboard switch closes it too.
-    pub(super) fn close_rail_flyout(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_rail_flyout(&mut self, cx: &mut Context<Self>) {
         if self.rail_flyout {
             self.rail_flyout = false;
             cx.notify();

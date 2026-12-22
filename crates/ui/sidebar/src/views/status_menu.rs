@@ -1,3 +1,4 @@
+use app_base::orgs::Org;
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -16,6 +17,7 @@ use super::widgets::{count_badge, icon, menu_icon, symbol};
 use crate::app_state::AppState;
 use crate::data::{Person, PresenceKind};
 use crate::i18n::{tr, tr_with};
+use crate::loaded_accounts::AccountRow;
 use crate::notify::pause;
 use crate::own_status::{
     STATUS_CHOICES, STATUS_DURATIONS, StateSummary, StatusDuration, choice_label, duration_target,
@@ -27,8 +29,8 @@ use crate::theme;
 pub const MENU_WIDTH: f32 = 250.;
 pub const TITLE_AVATAR_SIZE: f32 = 28.;
 pub const OWN_AVATAR_DISC: &str = "shell/title-bar/own-status/avatar/disc";
-pub(crate) const SETTINGS_MORE_TAG: &str = "shell/title-bar/settings-more";
-pub(crate) const SIGN_OUT_TAG: &str = "shell/title-bar/own-status/sign-out";
+pub const SETTINGS_MORE_TAG: &str = "shell/title-bar/settings-more";
+pub const SIGN_OUT_TAG: &str = "shell/title-bar/own-status/sign-out";
 const VIEW_ACCOUNT_URL: &str = "https://myaccount.microsoft.com";
 const TITLE_PRESENCE_SIZE: f32 = 14.;
 const HEADER_AVATAR_SIZE: f32 = 40.;
@@ -98,7 +100,20 @@ struct MenuContext {
     summary: StateSummary,
 }
 
-pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
+/// Whether an org the profile menu lists needs the user to sign in again: an org turned off
+/// in Settings > Accounts and orgs is not listed, so it puts no sign on the picture.
+pub fn org_needs_sign_in(app: &Entity<AppState>, cx: &App) -> bool {
+    let state = app.read(cx);
+    active_orgs(app, cx)
+        .iter()
+        .any(|org| state.org_needs_sign_in(org))
+}
+
+pub fn own_status_button(
+    app: &Entity<AppState>,
+    state: &AppState,
+    org_sign_in: bool,
+) -> Option<AnyElement> {
     let person = state.directory.me.clone()?;
     let presence = state.directory.presence_of(&person.user_id);
     let summary = state_summary(&state.own_status, state.own_presence_kind(), &Local::now());
@@ -124,7 +139,6 @@ pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<Any
     )
     .debug_selector(|| OWN_AVATAR_DISC.into());
     let toggle = app.clone();
-    let org_sign_in = state.any_org_needs_sign_in();
     Some(
         div()
             .debug_selector(|| "shell/title-bar/own-status".into())
@@ -289,7 +303,8 @@ fn status_menu(
             header(&header_context, cx)
         }))
         .separator();
-    org_items(popup, &context.app, cx)
+    let popup = org_items(popup, &context.app, cx);
+    account_items(popup, cx)
         .submenu_with_icon(
             Some(status_icon(context.summary.presence)),
             row_label,
@@ -308,12 +323,13 @@ fn status_menu(
         )
 }
 
-/// One row per organization of the account, the open one checked and the others with their
-/// count of chats with new messages; picking another org restarts on it.
+/// One row per organization of the account that is on (Settings > Accounts and orgs), the open
+/// one checked and the others with their count of chats with new messages; picking another org
+/// shows it.
 fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    let orgs = active_orgs(app, cx);
     let state = app.read(cx);
-    let rows: Vec<_> = state
-        .switchable_orgs()
+    let rows: Vec<_> = orgs
         .iter()
         .map(|org| {
             let label = if org.guest && !org.member {
@@ -338,31 +354,104 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
         .fold(
             popup,
             |popup, (org, label, active, unread, sign_in, mute)| {
-                let mute_id = SharedString::from(format!("org-live-blocked-{}", org.id));
                 let app = app.clone();
+                let mute = mute.then(|| SharedString::from(format!("org-live-blocked-{}", org.id)));
                 popup.item(
-                    PopupMenuItem::element(move |_, _| {
-                        h_flex()
-                            .w_full()
-                            .gap(px(8.))
-                            .items_center()
-                            .child(div().min_w_0().truncate().child(label.clone()))
-                            // Teams puts the sign right after the name.
-                            .when(sign_in, |row| row.child(sign_in_sign("org-sign-in")))
-                            .when(mute, |row| row.child(live_blocked_sign(mute_id.clone())))
-                            .child(div().flex_1())
-                            .when(unread > 0, |row| {
-                                row.child(count_badge(unread.min(u32::MAX as usize) as u32, false))
-                            })
-                    })
-                    .checked(active)
-                    .on_click(move |_, _, cx| {
-                        app.update(cx, |state, cx| state.switch_org(&org, None, cx));
-                    }),
+                    indented_row(label, sign_in, mute, unread, ORG_INDENT)
+                        .checked(active)
+                        .on_click(move |_, _, cx| {
+                            app.update(cx, |state, cx| state.switch_org(&org, None, cx));
+                        }),
                 )
             },
         )
         .separator()
+}
+
+/// The orgs the menu lists: the account's orgs that are on, none when only the home org is.
+pub fn active_orgs(app: &Entity<AppState>, cx: &App) -> Vec<Org> {
+    let slot = crate::loaded_accounts::slot_of(app, cx);
+    let orgs: Vec<Org> = app
+        .read(cx)
+        .switchable_orgs()
+        .iter()
+        .filter(|org| crate::loaded_accounts::is_org_active(&slot, org, cx))
+        .cloned()
+        .collect();
+    if orgs.len() < 2 { Vec::new() } else { orgs }
+}
+
+/// One row per other account loaded in the window, below the orgs of the shown one, like the
+/// profile-picture menu of new Teams: each with its count of chats with new messages; picking
+/// one shows it in place. With no other account the section is left out.
+fn account_items(popup: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    let rows = other_accounts(crate::loaded_accounts::rows(cx));
+    if rows.is_empty() {
+        return popup;
+    }
+    rows.into_iter()
+        .fold(popup, |popup, row| {
+            let slot = row.slot;
+            popup.item(
+                switch_row(row.label, false, row.unread).on_click(move |_, _, cx| {
+                    crate::loaded_accounts::show_account(slot.clone(), cx);
+                }),
+            )
+        })
+        .separator()
+}
+
+/// The accounts the menu offers to switch to: every loaded one but the shown one, whose orgs the
+/// menu lists above.
+fn other_accounts(rows: Vec<AccountRow>) -> Vec<AccountRow> {
+    rows.into_iter().filter(|row| !row.shown).collect()
+}
+
+/// An org or account row: its name, the sign-in sign, and the unread count at the end.
+pub(crate) fn switch_row(label: String, sign_in: bool, unread: usize) -> PopupMenuItem {
+    indented_row(label, sign_in, None, unread, 0.)
+}
+
+/// How far the orgs of the shown account sit in from the other accounts' rows below them.
+const ORG_INDENT: f32 = 14.;
+pub const ORG_LABEL_TAG: &str = "popup-menu/org-label";
+pub const ACCOUNT_LABEL_TAG: &str = "popup-menu/account-label";
+
+fn indented_row(
+    label: String,
+    sign_in: bool,
+    mute: Option<SharedString>,
+    unread: usize,
+    indent: f32,
+) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| {
+        h_flex()
+            .w_full()
+            .pl(px(indent))
+            .gap(px(8.))
+            .items_center()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .debug_selector(|| {
+                        if indent > 0. {
+                            ORG_LABEL_TAG
+                        } else {
+                            ACCOUNT_LABEL_TAG
+                        }
+                        .into()
+                    })
+                    .child(label.clone()),
+            )
+            // Teams puts the sign right after the name.
+            .when(sign_in, |row| row.child(sign_in_sign("org-sign-in")))
+            .children(mute.clone().map(live_blocked_sign))
+            .child(div().flex_1())
+            .when(unread > 0, |row| {
+                row.child(count_badge(unread.min(u32::MAX as usize) as u32, false))
+            })
+    })
 }
 
 fn pause_item(
@@ -460,7 +549,6 @@ fn settings_more_menu(
     let call_app = app.clone();
     let zoom_app = app.clone();
     let ring_app = app.clone();
-    let switch_account_app = app.clone();
     let demo = app.read(cx).mode.demo;
     let popup = popup
         .min_w(px(MENU_WIDTH))
@@ -518,18 +606,16 @@ fn settings_more_menu(
         .item(PopupMenuItem::element(move |_, cx| {
             super::window_zoom::menu_row(&zoom_app, cx)
         }));
-    // Clears the persisted account context and relaunches onto the email prompt (ADR 0031).
-    // Hidden in demo mode: the relaunch drops argv and would exit the demo without --demo.
-    let popup = if demo {
-        popup
-    } else {
+    // Teams desktop's "Add another account" (Microsoft support, "Manage accounts and
+    // organizations in Microsoft Teams"): the account opens beside the others, in this window.
+    let popup = if crate::loaded_accounts::next_account_to_add(cx).is_some() {
         popup.separator().item(
-            PopupMenuItem::new(tr("status_menu.switch_account"))
-                .icon(menu_icon(IconName::LogOut).text_color(theme::red_soft()))
-                .on_click(move |_, _, cx| {
-                    switch_account_app.update(cx, |state, cx| state.switch_account(cx));
-                }),
+            PopupMenuItem::new(tr("status_menu.add_account"))
+                .icon(menu_icon(IconName::UserPlus))
+                .on_click(move |_, _, cx| crate::loaded_accounts::add_account(cx)),
         )
+    } else {
+        popup
     };
     if !demo {
         return popup;
@@ -652,4 +738,31 @@ fn duration_item(
             };
             app.update(cx, |state, cx| state.set_own_availability(Some(forced), cx));
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::other_accounts;
+    use crate::loaded_accounts::AccountRow;
+
+    fn row(index: usize, shown: bool) -> AccountRow {
+        AccountRow {
+            index,
+            slot: Some(format!("account-{index}")),
+            label: format!("user{index}@example.com"),
+            signed_in: true,
+            unread: index,
+            shown,
+        }
+    }
+
+    #[test]
+    fn the_account_rows_list_only_the_accounts_not_shown() {
+        assert_eq!(
+            other_accounts(vec![row(0, false), row(1, true), row(2, false)]),
+            [row(0, false), row(2, false)]
+        );
+        assert!(other_accounts(vec![row(0, true)]).is_empty());
+        assert!(other_accounts(Vec::new()).is_empty());
+    }
 }

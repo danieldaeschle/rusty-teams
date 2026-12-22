@@ -38,7 +38,12 @@ pub struct RingView {
 
 impl RingView {
     pub fn new(center: Entity<NotificationCenter>, ring_id: u64, cx: &mut Context<Self>) -> Self {
-        let app = center.read(cx).app().clone();
+        let app = {
+            let center = center.read(cx);
+            center
+                .ring_owner(ring_id, cx)
+                .unwrap_or_else(|| center.app().clone())
+        };
         let subscription = cx.observe(&app, |_, _, cx| cx.notify());
         RingView {
             app,

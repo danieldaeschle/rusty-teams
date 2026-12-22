@@ -130,14 +130,13 @@ impl AppState {
             return;
         };
         let fetched = runtime::spawn(async move { launcher.reminder_view(start, end).await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let fetched = fetched
                 .await
                 .unwrap_or_else(|_| Err("reminder fetch was dropped".to_owned()));
             if let Err(error) = &fetched {
-                crate::diagnostics::record(format!(
-                    "calendar: Outlook reminders not read: {error}"
-                ));
+                log.record(format!("calendar: Outlook reminders not read: {error}"));
             }
             this.update(cx, |state, _| {
                 state
@@ -158,13 +157,14 @@ impl AppState {
             return;
         };
         self.meeting_toasts.outlook_mut().note(&event_id, write);
+        let log = self.diagnostics.clone();
         runtime::handle().spawn(async move {
             let written = match write {
                 ReminderWrite::Snooze(until) => launcher.snooze_reminder(&event_id, until).await,
                 ReminderWrite::Dismiss => launcher.dismiss_reminder(&event_id).await,
             };
             if let Err(error) = written {
-                crate::diagnostics::record(format!(
+                log.record(format!(
                     "calendar: Outlook reminder {write:?} not saved: {error}"
                 ));
             }

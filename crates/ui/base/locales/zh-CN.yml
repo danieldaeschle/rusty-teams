@@ -46,9 +46,17 @@ notice:
   personal_library_download_unavailable: "Teams 免费版个人帐户暂不支持从文件库下载。"
   personal_link_download_unavailable: "Teams 免费版个人帐户暂不支持下载此文件链接。"
 settings:
+  accounts_orgs:
+    intro: "打开你要接收通知的组织。打开的组织会显示在你的个人资料菜单中。"
+    home_org_detail: "帐户自己的组织。它始终处于打开状态。"
+    rail: "在应用栏中显示帐户"
+    rail_detail: "在应用栏底部为每个帐户和组织显示一个图标。选择一个即可切换到它。"
+    rail_forced: "本次运行已打开: 应用是使用 %{flag} 启动的。"
+    remove: "删除"
   search:
     no_results: 未找到相关设置
   nav:
+    accounts_orgs: "帐户和组织"
     general: 常规
     notifications: 通知和活动
     appearance: 外观和辅助功能
@@ -115,6 +123,8 @@ settings:
     open_logs: 日志文件夹
     open_logs_detail: diagnostics.log 和通话转储文件
   caption:
+    accounts: "帐户"
+    experimental: "实验性"
     system: 系统
     browser: 浏览器
     compose_box: 撰写框
@@ -450,6 +460,7 @@ rail:
   calendar_short: 日历
   calls: 通话
   agents: 智能体
+  accounts_more: 更多帐户
   shortcut_activity: 打开“活动”
   shortcut_chats: 显示“聊天”
   shortcut_channels: 显示“频道”
@@ -488,6 +499,11 @@ app_menu:
   menu_help: "帮助"
   menu_view: "视图"
   menu_window: "窗口"
+account_duplicate:
+  already_added: "已添加此帐户。"
+  go_to_account: "转到该帐户"
+  closed: "此帐户已添加。第二次登录已关闭，并将在下次启动时注销。"
+  closed_not_signed_out: "此帐户已添加。第二次登录已关闭。"
 sign_out:
   title: "要注销吗？"
   body: "%{app} 将重启并从此设备移除该帐户及其登录信息、缓存的聊天、草稿和应用设置。你的聊天仍保留在 Teams 中。"
@@ -1319,7 +1335,8 @@ status_menu:
   org_live_blocked: 没有来自此组织的通知。你的组织网络阻止了它们。切换以查看新消息。
   view_account: 查看帐户
   sign_out: "注销"
-  switch_account: 切换帐户
+  not_signed_in: "新帐户 (未登录)"
+  add_account: "添加其他帐户"
   set_status_message: 设置状态消息
   resume_notifications: 恢复通知
   chat_list: 聊天列表

@@ -14,9 +14,8 @@ mod native_stub;
 use native_stub as native;
 
 use native::Native;
-pub use native::available;
-#[cfg(windows)]
-pub use native::configure;
+
+use crate::app_state::WebViewProfile;
 
 const SHAREPOINT_DOMAIN: &str = "sharepoint.com";
 const SHAREPOINT_HOSTS: [HostRule; 1] = [HostRule::Domain(SHAREPOINT_DOMAIN)];
@@ -60,12 +59,19 @@ pub struct InlineVideo {
 
 impl Global for InlineVideo {}
 
-pub fn play(key: SharedString, content_url: &str, window: &mut Window, cx: &mut App) -> bool {
-    let Some(url) = player_url(content_url).filter(|_| available()) else {
+/// Plays the video in the account's own WebView2 profile, so its SharePoint session signs it in.
+pub fn play(
+    profile: &WebViewProfile,
+    key: SharedString,
+    content_url: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(url) = player_url(content_url) else {
         return false;
     };
     stop(cx);
-    let Some((native, mut new_windows)) = Native::open(&url, window) else {
+    let Some((native, mut new_windows)) = Native::open(profile, &url, window) else {
         return false;
     };
     cx.spawn(async move |cx| {

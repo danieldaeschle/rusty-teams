@@ -46,9 +46,17 @@ notice:
   personal_library_download_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없습니다. 파일 라이브러리 다운로드는 지원되지 않습니다"
   personal_link_download_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없습니다. 이 파일 링크는 다운로드할 수 없습니다"
 settings:
+  accounts_orgs:
+    intro: "알림을 받을 조직을 켭니다. 켜진 조직은 프로필 메뉴에 표시됩니다."
+    home_org_detail: "계정 자체의 조직입니다. 항상 켜져 있습니다."
+    rail: "앱 바에 계정 표시"
+    rail_detail: "앱 바 아래쪽에 계정과 조직마다 아이콘을 표시합니다. 선택하면 전환됩니다."
+    rail_forced: "이번 실행에서 켜짐: 앱이 %{flag}(으)로 시작되었습니다."
+    remove: "제거"
   search:
     no_results: "설정을 찾을 수 없습니다"
   nav:
+    accounts_orgs: "계정 및 조직"
     general: "일반"
     notifications: "알림 및 활동"
     appearance: "모양 및 접근성"
@@ -115,6 +123,8 @@ settings:
     open_logs: "로그 폴더"
     open_logs_detail: "diagnostics.log 및 통화 덤프"
   caption:
+    accounts: "계정"
+    experimental: "실험적"
     system: "시스템"
     browser: "브라우저"
     compose_box: "작성 상자"
@@ -450,6 +460,7 @@ rail:
   calendar_short: "일정"
   calls: "통화"
   agents: "에이전트"
+  accounts_more: "계정 더 보기"
   shortcut_activity: "활동 열기"
   shortcut_chats: "채팅 열기"
   shortcut_channels: "채널 열기"
@@ -488,6 +499,11 @@ app_menu:
   menu_help: "도움말"
   menu_view: "보기"
   menu_window: "윈도우"
+account_duplicate:
+  already_added: "이 계정은 이미 추가되어 있습니다."
+  go_to_account: "해당 계정으로 이동"
+  closed: "이 계정은 이미 추가되어 있었습니다. 두 번째 로그인은 닫혔으며 다음 시작 시 로그아웃됩니다."
+  closed_not_signed_out: "이 계정은 이미 추가되어 있었습니다. 두 번째 로그인은 닫혔습니다."
 sign_out:
   title: "로그아웃하시겠습니까?"
   body: "%{app} 앱이 다시 시작되고 이 장치에서 이 계정의 로그인 정보, 캐시된 채팅, 초안, 앱 설정이 제거됩니다. 채팅은 Teams에 그대로 남아 있습니다."
@@ -1319,7 +1335,8 @@ status_menu:
   org_live_blocked: 이 조직의 알림이 없습니다. 조직의 네트워크에서 알림을 차단합니다. 새 메시지를 보려면 이 조직으로 전환하세요.
   view_account: "계정 보기"
   sign_out: "로그아웃"
-  switch_account: "계정 전환"
+  not_signed_in: "새 계정(로그인하지 않음)"
+  add_account: "다른 계정 추가"
   set_status_message: "상태 메시지 설정"
   resume_notifications: "알림 다시 시작"
   chat_list: "채팅 목록"

@@ -46,9 +46,17 @@ notice:
   personal_library_download_unavailable: "Non ancora disponibile in Teams Free personale: i download dalla raccolta file non sono supportati"
   personal_link_download_unavailable: "Non ancora disponibile in Teams Free personale: questo collegamento al file non può essere scaricato"
 settings:
+  accounts_orgs:
+    intro: "Attiva le organizzazioni da cui vuoi ricevere notifiche. Le organizzazioni attive compaiono nel menu del profilo."
+    home_org_detail: "L'organizzazione propria dell'account. È sempre attiva."
+    rail: "Mostra gli account nella barra delle app"
+    rail_detail: "Un'icona per ogni account e organizzazione in fondo alla barra delle app. Selezionane una per passarci."
+    rail_forced: "Attivo per questa sessione: l'app è stata avviata con %{flag}."
+    remove: "Rimuovi"
   search:
     no_results: Nessuna impostazione trovata
   nav:
+    accounts_orgs: "Account e organizzazioni"
     general: Generale
     notifications: Notifiche e attività
     appearance: Aspetto e accessibilità
@@ -115,6 +123,8 @@ settings:
     open_logs: Cartella dei log
     open_logs_detail: diagnostics.log e dump delle chiamate
   caption:
+    accounts: "ACCOUNT"
+    experimental: "SPERIMENTALE"
     system: SISTEMA
     browser: BROWSER
     compose_box: CASELLA DI COMPOSIZIONE
@@ -450,6 +460,7 @@ rail:
   calendar_short: Calendario
   calls: Chiamate
   agents: Agenti
+  accounts_more: Altri account
   shortcut_activity: Apri Attività
   shortcut_chats: Mostra le chat
   shortcut_channels: Mostra i canali
@@ -488,6 +499,11 @@ app_menu:
   menu_help: Aiuto
   menu_view: Vista
   menu_window: Finestra
+account_duplicate:
+  already_added: "Questo account è già stato aggiunto."
+  go_to_account: "Vai a quell'account"
+  closed: "Questo account era già stato aggiunto. Il secondo accesso è stato chiuso e verrà disconnesso al prossimo avvio."
+  closed_not_signed_out: "Questo account era già stato aggiunto. Il secondo accesso è stato chiuso."
 sign_out:
   title: "Disconnettersi?"
   body: "%{app} si riavvia e rimuove questo account da questo dispositivo: l'accesso, le chat memorizzate nella cache, le bozze e le impostazioni dell'app. Le tue chat restano in Teams."
@@ -1319,7 +1335,8 @@ status_menu:
   org_live_blocked: Nessuna notifica da questa organizzazione. La rete della tua organizzazione le blocca. Passa a questa organizzazione per vedere i nuovi messaggi.
   view_account: Visualizza account
   sign_out: Disconnetti
-  switch_account: Cambia account
+  not_signed_in: "Nuovo account (accesso non effettuato)"
+  add_account: "Aggiungi un altro account"
   set_status_message: Imposta messaggio di stato
   resume_notifications: Riprendi le notifiche
   chat_list: Elenco chat

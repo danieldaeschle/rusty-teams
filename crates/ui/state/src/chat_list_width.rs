@@ -83,7 +83,8 @@ impl AppState {
             .map(|width| width.to_string())
             .unwrap_or_default();
         if let Err(error) = self.store.set_meta(META_CHAT_LIST_WIDTH, &value) {
-            log::warn!("chat list width not saved: {error}");
+            self.diagnostics
+                .record_debug(format!("warn state: chat list width not saved: {error}"));
         }
         cx.notify();
     }

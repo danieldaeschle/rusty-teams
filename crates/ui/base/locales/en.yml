@@ -46,9 +46,17 @@ notice:
   personal_library_download_unavailable: "Not available on personal Teams Free yet: file library downloads are not supported"
   personal_link_download_unavailable: "Not available on personal Teams Free yet: this file link cannot be downloaded"
 settings:
+  accounts_orgs:
+    intro: "Turn on the orgs you want to receive notifications from. Orgs that are on show in your profile menu."
+    home_org_detail: "Your account's own org. It is always on."
+    rail: "Show accounts in the app bar"
+    rail_detail: "An icon for each account and org at the bottom of the app bar. Select one to switch to it."
+    rail_forced: "On for this run: the app started with %{flag}."
+    remove: "Remove"
   search:
     no_results: No settings found
   nav:
+    accounts_orgs: "Accounts and orgs"
     general: General
     notifications: Notifications and activity
     appearance: Appearance and accessibility
@@ -115,6 +123,8 @@ settings:
     open_logs: Logs folder
     open_logs_detail: diagnostics.log and call dumps
   caption:
+    accounts: "ACCOUNTS"
+    experimental: "EXPERIMENTAL"
     system: SYSTEM
     browser: BROWSER
     compose_box: COMPOSE BOX
@@ -450,6 +460,7 @@ rail:
   calendar_short: Calendar
   calls: Calls
   agents: Agents
+  accounts_more: More accounts
   shortcut_activity: Open Activity
   shortcut_chats: Show Chats
   shortcut_channels: Show Channels
@@ -488,6 +499,11 @@ app_menu:
   menu_help: "Help"
   menu_view: "View"
   menu_window: "Window"
+account_duplicate:
+  already_added: "This account is already added."
+  go_to_account: "Go to that account"
+  closed: "This account was already added. The second sign-in was closed and is signed out at the next start."
+  closed_not_signed_out: "This account was already added. The second sign-in was closed."
 sign_out:
   title: "Sign out?"
   body: "%{app} restarts and removes this account from this device: the sign-in, cached chats, drafts and app settings. Your chats stay in Teams."
@@ -1319,7 +1335,8 @@ status_menu:
   org_live_blocked: No notifications from this organization. Your organization's network blocks them. Switch to see new messages.
   view_account: View account
   sign_out: "Sign out"
-  switch_account: Switch account
+  not_signed_in: "New account (not signed in)"
+  add_account: "Add another account"
   set_status_message: Set status message
   resume_notifications: Resume notifications
   chat_list: Chat list

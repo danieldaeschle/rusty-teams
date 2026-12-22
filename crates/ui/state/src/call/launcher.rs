@@ -5,6 +5,7 @@ use std::time::Duration;
 use tokio::sync::{Notify, OnceCell, watch};
 use tokio::time::Instant;
 
+use app_base::diagnostics::SessionDiagnostics;
 use calling::camera::CameraStart;
 use calling::{
     AcceptMode, BackgroundCache, CallControl, CallEngine, CallHandle, CallSpec, CallState,
@@ -103,6 +104,7 @@ pub struct CallLauncher {
     starts: Arc<Starts>,
     default_camera: Mutex<DeviceChoice>,
     default_mic: Mutex<MicSettings>,
+    task: std::sync::OnceLock<tokio::task::AbortHandle>,
 }
 
 impl CallLauncher {
@@ -111,6 +113,7 @@ impl CallLauncher {
     pub fn start(
         transport: Arc<dyn Transport>,
         ringable: bool,
+        diagnostics: SessionDiagnostics,
         on_event: impl Fn(EngineEvent) + Send + 'static,
         on_consumer_refusal: impl Future<Output = ()> + Send + 'static,
     ) -> Arc<CallLauncher> {
@@ -119,13 +122,22 @@ impl CallLauncher {
             starts: Arc::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
+            task: std::sync::OnceLock::new(),
         });
         let running = launcher.clone();
         // Kept across retries: a fresh session would forget the token cooldown and reload the tabs each try.
         let sessions = Arc::new(OnceCell::new());
-        crate::runtime::handle().spawn(async move {
+        let task = crate::runtime::handle().spawn(async move {
             let Some((engine, mut events)) = start_with_retry(
-                || start_engine(transport.clone(), sessions.clone(), ringable),
+                &diagnostics,
+                || {
+                    start_engine(
+                        transport.clone(),
+                        sessions.clone(),
+                        ringable,
+                        diagnostics.clone(),
+                    )
+                },
                 &running.starts,
                 start_refused,
                 &START_RETRY_STEPS,
@@ -137,7 +149,7 @@ impl CallLauncher {
                 return;
             };
             let endpoints = chatsvc::endpoints::resolve(&engine.session()).await;
-            crate::diagnostics::record(format!(
+            diagnostics.record(format!(
                 "calls: engine ready, registered with the registrar (host {}, registrar {})",
                 endpoints
                     .trouter_host
@@ -152,7 +164,24 @@ impl CallLauncher {
                 on_event(event);
             }
         });
+        let _ = launcher.task.set(task.abort_handle());
         launcher
+    }
+
+    /// Stops starting the call engine, and stops the engine once it runs: no rings, no
+    /// registration. For an account that closes; calls cannot start on it again.
+    pub fn stop(&self) {
+        if let Some(task) = self.task.get() {
+            task.abort();
+        }
+        if let Some(engine) = self.engine.send_replace(None) {
+            crate::runtime::handle().spawn(async move { engine.stop().await });
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.task.get().is_some_and(|task| task.is_finished())
     }
 
     fn engine(&self) -> Option<CallEngine> {
@@ -479,6 +508,7 @@ fn start_refused(error: &calling::Error) -> Option<Refused> {
 /// Retries until the engine starts. `None` when Microsoft refuses the account as a personal one:
 /// that refusal is permanent, so retrying would only spin.
 async fn start_with_retry<T, E, F, S>(
+    log: &SessionDiagnostics,
     mut start: S,
     starts: &Starts,
     refused: impl Fn(&E) -> Option<Refused>,
@@ -502,13 +532,13 @@ where
         };
         starts.failed(refusal);
         if session::is_consumer_token_refused(&failure) {
-            crate::diagnostics::record("calls: engine not started: personal account");
+            log.record("calls: engine not started: personal account");
             return None;
         }
         let delay = steps.get(failures).copied().unwrap_or(steady);
         failures += 1;
         if failure != last_failure {
-            crate::diagnostics::record(format!(
+            log.record(format!(
                 "calls: engine start failed, retrying in {}s: {failure}",
                 delay.as_secs()
             ));
@@ -525,6 +555,7 @@ async fn start_engine(
     transport: Arc<dyn Transport>,
     sessions: Arc<OnceCell<(Session, Session)>>,
     ringable: bool,
+    log: SessionDiagnostics,
 ) -> calling::Result<(
     CallEngine,
     tokio::sync::mpsc::UnboundedReceiver<EngineEvent>,
@@ -538,11 +569,10 @@ async fn start_engine(
         })
         .await?
         .clone();
-    let dump_dir = crate::support::call_dumps_dir();
     let config = EngineConfig {
         ringable,
         wait_for_background: true,
-        dump_dir,
+        dump_dir: log.call_dumps_dir(),
         ..EngineConfig::default()
     };
     let (engine, events) = CallEngine::start(session, poll_session, config).await?;
@@ -551,9 +581,7 @@ async fn start_engine(
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match recovery.recv().await {
-                Ok(detail) => {
-                    crate::diagnostics::record(format!("calls: trouter recovery: {detail}"))
-                }
+                Ok(detail) => log.record(format!("calls: trouter recovery: {detail}")),
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             }
@@ -631,6 +659,7 @@ mod tests {
         let attempts = Arc::new(AtomicU32::new(0));
         let counter = attempts.clone();
         let started = runtime.block_on(start_with_retry(
+            &SessionDiagnostics::default(),
             move || {
                 let attempt = counter.fetch_add(1, Ordering::SeqCst);
                 async move {
@@ -655,6 +684,7 @@ mod tests {
         let attempts = Arc::new(AtomicU32::new(0));
         let counter = attempts.clone();
         let started = start_with_retry(
+            &SessionDiagnostics::default(),
             move || {
                 counter.fetch_add(1, Ordering::SeqCst);
                 async {
@@ -710,9 +740,15 @@ mod tests {
     #[tokio::test]
     async fn the_launcher_hands_a_personal_account_refusal_on() {
         let (refused, heard) = tokio::sync::oneshot::channel();
-        let launcher = CallLauncher::start(Arc::new(PersonalAccount), false, |_| {}, async move {
-            let _ = refused.send(());
-        });
+        let launcher = CallLauncher::start(
+            Arc::new(PersonalAccount),
+            false,
+            SessionDiagnostics::default(),
+            |_| {},
+            async move {
+                let _ = refused.send(());
+            },
+        );
         tokio::time::timeout(Duration::from_secs(5), heard)
             .await
             .expect("the refusal reaches the backend")
@@ -826,6 +862,7 @@ mod tests {
         let retries = tokio::spawn(async move {
             let mut left = outcomes.into_iter();
             let started = start_with_retry(
+                &SessionDiagnostics::default(),
                 move || {
                     let outcome = left.next();
                     async move {

@@ -140,7 +140,10 @@ fn collect_support_files(cx: &mut App) {
     };
     match state.read(cx).create_support_bundle() {
         Ok(bundle) => AppState::reveal_support_bundle(&bundle),
-        Err(error) => app_base::diagnostics::record(format!("support bundle: {error}")),
+        Err(error) => state
+            .read(cx)
+            .diagnostics
+            .record(format!("support bundle: {error}")),
     }
 }
 

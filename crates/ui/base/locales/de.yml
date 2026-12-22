@@ -46,9 +46,17 @@ notice:
   personal_library_download_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Downloads aus der Dateibibliothek werden nicht unterstützt"
   personal_link_download_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Dieser Dateilink kann nicht heruntergeladen werden"
 settings:
+  accounts_orgs:
+    intro: "Aktivieren Sie die Organisationen, von denen Sie Benachrichtigungen erhalten möchten. Aktivierte Organisationen erscheinen im Profilmenü."
+    home_org_detail: "Die eigene Organisation des Kontos. Sie ist immer aktiv."
+    rail: "Konten in der App-Leiste anzeigen"
+    rail_detail: "Ein Symbol für jedes Konto und jede Organisation unten in der App-Leiste. Wählen Sie eines aus, um dorthin zu wechseln."
+    rail_forced: "Für diesen Start aktiv: Die App wurde mit %{flag} gestartet."
+    remove: "Entfernen"
   search:
     no_results: Keine Einstellungen gefunden
   nav:
+    accounts_orgs: "Konten und Organisationen"
     general: Allgemein
     notifications: Benachrichtigungen und Aktivität
     appearance: Darstellung und Barrierefreiheit
@@ -115,6 +123,8 @@ settings:
     open_logs: Log-Ordner
     open_logs_detail: diagnostics.log und Anruf-Dumps
   caption:
+    accounts: "KONTEN"
+    experimental: "EXPERIMENTELL"
     system: SYSTEM
     browser: BROWSER
     compose_box: EINGABEFELD
@@ -450,6 +460,7 @@ rail:
   calendar_short: Kalender
   calls: Anrufe
   agents: Agents
+  accounts_more: Weitere Konten
   shortcut_activity: Aktivität öffnen
   shortcut_chats: Chats anzeigen
   shortcut_channels: Kanäle anzeigen
@@ -488,6 +499,11 @@ app_menu:
   menu_help: "Hilfe"
   menu_view: "Ansicht"
   menu_window: "Fenster"
+account_duplicate:
+  already_added: "Dieses Konto ist bereits hinzugefügt."
+  go_to_account: "Zu diesem Konto wechseln"
+  closed: "Dieses Konto war bereits hinzugefügt. Die zweite Anmeldung wurde geschlossen und beim nächsten Start abgemeldet."
+  closed_not_signed_out: "Dieses Konto war bereits hinzugefügt. Die zweite Anmeldung wurde geschlossen."
 sign_out:
   title: "Abmelden?"
   body: "%{app} startet neu und entfernt dieses Konto von diesem Gerät: die Anmeldung, zwischengespeicherte Chats, Entwürfe und App-Einstellungen. Deine Chats bleiben in Teams."
@@ -1319,7 +1335,8 @@ status_menu:
   org_live_blocked: Keine Benachrichtigungen von dieser Organisation. Das Netzwerk Ihrer Organisation blockiert sie. Wechseln Sie, um neue Nachrichten zu sehen.
   view_account: Konto anzeigen
   sign_out: "Abmelden"
-  switch_account: Konto wechseln
+  not_signed_in: "Neues Konto (nicht angemeldet)"
+  add_account: "Weiteres Konto hinzufügen"
   set_status_message: Statusmeldung festlegen
   resume_notifications: Benachrichtigungen fortsetzen
   chat_list: Chatliste

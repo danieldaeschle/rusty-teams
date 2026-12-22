@@ -1,6 +1,7 @@
 mod app;
 mod error;
 mod events;
+mod extensions;
 mod forget_sign_in;
 mod http;
 pub mod msal_key;

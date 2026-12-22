@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
@@ -51,10 +51,11 @@ use crate::active_locale::ActiveLocale;
 use crate::activity_center::ActivityCenter;
 use crate::agent_api::{self, pending::PendingProposal};
 use crate::agents::{AgentRun, AgentRunsEvent, RunState};
-use crate::app_state::{AppEvent, AppState, selection_for_or_store};
+use crate::app_state::{AppEvent, AppState, Selection, selection_for_or_store};
 use crate::appearance::AppIcon;
 use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
+use crate::call::remote_command::RemoteCommand;
 use crate::data::{self, Directory, PresenceKind};
 use crate::i18n::{tr, tr_with};
 use crate::org_watch::OrgMessage;
@@ -63,6 +64,7 @@ use crate::runtime;
 use crate::settings_section::SettingsSection;
 use crate::single_instance;
 use crate::views::app_hooks;
+use app_base::orgs::Org;
 use app_desktop::{notify::wake, notify::wake::Waker};
 
 const TICK: Duration = Duration::from_millis(33);
@@ -78,6 +80,8 @@ const DEMO_RING_KIND_ENV: &str = "TEAMS_DEMO_RING_KIND";
 const DEMO_CALL_ENV: &str = "TEAMS_DEMO_CALL";
 const DEMO_SCENE_DELAY: Duration = Duration::from_millis(1500);
 const AGENT_BODY_LINES: usize = 2;
+/// Watched-org toasts whose account the center remembers, see `org_message_owners`.
+const ORG_MESSAGE_OWNERS: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum CallToast {
@@ -137,9 +141,10 @@ impl Source {
 
 pub struct NotificationCenter {
     app: Entity<AppState>,
-    /// The home org: rings and meeting reminders come from its registration and calendar.
-    home: Entity<AppState>,
-    /// The org that holds the call, else the home org.
+    /// Every loaded account's home org: rings and meeting reminders come from their
+    /// registrations and calendars.
+    homes: Vec<Entity<AppState>>,
+    /// The org that holds the call, else the shown account's home org.
     calls: Entity<AppState>,
     activity: Entity<ActivityCenter>,
     main_window: AnyWindowHandle,
@@ -163,6 +168,9 @@ pub struct NotificationCenter {
     pill_opening: bool,
     hover_hold: bool,
     unread_mentions: HashSet<String>,
+    /// The state each watched-org toast came from, by toast id: its account opens it. The
+    /// newest [`ORG_MESSAGE_OWNERS`] are kept, enough for the toasts and desktop notifications.
+    org_message_owners: BTreeMap<u64, Entity<AppState>>,
     tray: Option<Tray>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     launcher_badge: Option<platform::LauncherBadge>,
@@ -227,8 +235,12 @@ impl NotificationCenter {
             this.relocalize_tray();
             this.sync_tray(cx);
         });
-        let loaded = app_hooks::loaded_orgs(cx);
-        let home = loaded.first().cloned().unwrap_or_else(|| app.clone());
+        let loaded = crate::loaded_accounts::all_states(cx);
+        let mut homes = crate::loaded_accounts::homes(cx);
+        if homes.is_empty() {
+            homes.push(app.clone());
+        }
+        let calls = homes[0].clone();
         let mut sources = vec![Source::watch(&app, cx)];
         for state in loaded.iter().filter(|state| **state != app) {
             sources.push(Source::watch(state, cx));
@@ -271,6 +283,7 @@ impl NotificationCenter {
             pill_opening: false,
             hover_hold: false,
             unread_mentions: HashSet::new(),
+            org_message_owners: BTreeMap::new(),
             tray,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             launcher_badge: (!app.read(cx).mode.demo).then(|| {
@@ -305,8 +318,8 @@ impl NotificationCenter {
             shown_badge: None,
             shown_mention_dot: false,
             animations: platform::animations_enabled(),
-            calls: home.clone(),
-            home,
+            calls,
+            homes,
             app,
             activity,
             _activity_observation: activity_observation,
@@ -374,6 +387,15 @@ impl NotificationCenter {
 
     pub fn app(&self) -> &Entity<AppState> {
         &self.app
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_toasts(&self) -> usize {
+        self.stack
+            .ids()
+            .into_iter()
+            .filter(|id| self.stack.get(*id).is_some_and(|toast| !toast.dismissed))
+            .count()
     }
 
     pub fn settings(&self) -> &Settings {
@@ -515,6 +537,31 @@ impl NotificationCenter {
         cx.notify();
     }
 
+    /// The notification settings of the account `state` belongs to: what it saved locally, and
+    /// the Teams settings of that account.
+    fn settings_of(state: &Entity<AppState>, cx: &App) -> Settings {
+        let state = state.read(cx);
+        let mut settings = settings::load(&state.store);
+        settings.account = state.account_chat_settings().notifications;
+        if let Some(sounds) = state.account_sounds.clone() {
+            settings.sounds = sounds;
+        }
+        settings
+    }
+
+    fn same_account(&self, a: &Entity<AppState>, b: &Entity<AppState>, cx: &App) -> bool {
+        a == b || a.read(cx).account == b.read(cx).account
+    }
+
+    /// The settings a toast from `source` follows: the shown account's, or its own account's
+    /// mute and sound rules when the window shows another account.
+    pub fn settings_for(&self, source: &Entity<AppState>, cx: &App) -> Settings {
+        if self.same_account(&self.app, source, cx) {
+            return self.settings.clone();
+        }
+        Self::settings_of(source, cx)
+    }
+
     fn on_account_notifications(&mut self, cx: &mut Context<Self>) {
         self.settings.account = self.app.read(cx).account_chat_settings().notifications;
         cx.notify();
@@ -558,15 +605,18 @@ impl NotificationCenter {
         sound_cache::play(file_name, cx);
     }
 
-    fn play_urgent_sound(&self, cx: &App) {
-        let file_name = self.settings.sounds.urgent_sound_type.file_name();
-        sound_cache::play(file_name, cx);
-    }
-
     /// The window shows `state` now: selection, badge and tray follow it.
     pub fn show(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
         self.watch_org(state, cx);
+        let other_account = !self.same_account(&self.app, state, cx);
         self.app = state.clone();
+        if other_account {
+            self.settings = Self::settings_of(state, cx);
+            self.show_in_tray(self.settings.show_in_tray, cx);
+            if !self.demo_mode {
+                self.prefetch_sounds(cx);
+            }
+        }
         if let Some(activity) = app_hooks::activity_for(state, cx) {
             self.use_activity(activity, cx);
         }
@@ -589,8 +639,35 @@ impl NotificationCenter {
         self.refresh_badge(cx);
     }
 
+    /// Rings and meeting reminders of another loaded account, beside its new chat messages.
+    pub fn watch_account(&mut self, home: &Entity<AppState>, cx: &mut Context<Self>) {
+        if !self.homes.contains(home) {
+            self.homes.push(home.clone());
+        }
+        self.watch_org(home, cx);
+    }
+
+    /// The home org whose ring `ring_id` is.
+    pub fn ring_owner(&self, ring_id: u64, cx: &App) -> Option<Entity<AppState>> {
+        self.homes
+            .iter()
+            .find(|home| home.read(cx).rings.get(ring_id).is_some())
+            .cloned()
+    }
+
+    /// The home org whose meeting reminder `toast_id` is.
+    pub fn meeting_owner(&self, toast_id: u64, cx: &App) -> Option<Entity<AppState>> {
+        self.homes
+            .iter()
+            .find(|home| home.read(cx).meeting_toasts.get(toast_id).is_some())
+            .cloned()
+    }
+
+    /// Stops watching `state`: a closed guest org, or an org of a closed account, whose rings
+    /// and meeting reminders go too when it is the account's home org.
     pub fn forget_org(&mut self, state: &Entity<AppState>) {
         self.sources.retain(|source| source.state != *state);
+        self.homes.retain(|home| home != state);
     }
 
     /// Toasts for the new chat messages of another loaded org, beside the ones of the org the window shows.
@@ -608,10 +685,12 @@ impl NotificationCenter {
     ) {
         match event {
             AppEvent::Messages(conversation_id) => self.on_messages(source, conversation_id, cx),
-            AppEvent::OrgMessage(message) => self.present_org_message(message, cx),
-            AppEvent::Ring if *source == self.home => self.on_rings_changed(cx),
-            AppEvent::MeetingReminder if *source == self.home => self.on_meeting_reminder(cx),
-            AppEvent::MeetingChime if *source == self.home => self.on_meeting_chime(cx),
+            AppEvent::OrgMessage(message) => self.present_org_message(source, message, cx),
+            AppEvent::Ring if self.homes.contains(source) => self.on_rings_changed(cx),
+            AppEvent::MeetingReminder if self.homes.contains(source) => {
+                self.on_meeting_reminder(cx)
+            }
+            AppEvent::MeetingChime if self.homes.contains(source) => self.on_meeting_chime(cx),
             AppEvent::CallTone(tone) if *source == self.calls => self.on_call_tone(*tone, cx),
             AppEvent::Call if *source == self.calls => self.sync_call_sounds(cx),
             _ if *source != self.app => {}
@@ -759,13 +838,20 @@ impl NotificationCenter {
             self.unread_mentions
                 .insert(incoming.conversation_id.clone());
         }
-        let decision = decide(&self.settings, &incoming, environment);
+        let settings = self.settings_for(source, cx);
+        // An org turned off still has its call chat and its unread mentions, but no toast,
+        // sound or flash.
+        let decision = if org_turned_on(source, None, cx) {
+            decide(&settings, &incoming, environment)
+        } else {
+            SILENT
+        };
         self.present(source, &incoming, decision, cx);
         if !environment.chat_in_foreground {
             self.urgent_repeats.track(&incoming, Utc::now());
             self.waker.wake();
         }
-        if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
+        if should_flash(&settings, decision.toast, self.main_window_active(cx))
             && let Some(native) = self.main_native
         {
             platform::flash(native);
@@ -797,11 +883,13 @@ impl NotificationCenter {
         let audible =
             outcome.plays_sound(throttle_allows) || (decision.urgent_sound && throttle_allows);
         if decision.sound && audible && !self.app.read(cx).mode.demo {
-            if decision.urgent_sound {
-                self.play_urgent_sound(cx);
+            let sounds = self.settings_for(&source, cx).sounds;
+            let file_name = if decision.urgent_sound {
+                sounds.urgent_sound_type.file_name()
             } else {
-                self.play_notification_sound(cx);
-            }
+                sounds.notification_sound_type.file_name()
+            };
+            sound_cache::play(file_name, cx);
         }
         if let Some(user_id) = incoming.sender_id.clone() {
             source.update(cx, |state, cx| state.request_avatars(vec![user_id], cx));
@@ -824,13 +912,25 @@ impl NotificationCenter {
         )
     }
 
-    fn present_org_message(&mut self, message: &OrgMessage, cx: &mut Context<Self>) {
+    fn present_org_message(
+        &mut self,
+        source: &Entity<AppState>,
+        message: &OrgMessage,
+        cx: &mut Context<Self>,
+    ) {
+        if !org_turned_on(source, Some(&message.org), cx) {
+            return;
+        }
         let decision = self.own_feature_decision(cx);
         if !decision.toast {
             return;
         }
         let now = Instant::now();
         let id = self.stack.push_org_message(message, now);
+        self.org_message_owners.insert(id, source.clone());
+        while self.org_message_owners.len() > ORG_MESSAGE_OWNERS {
+            self.org_message_owners.pop_first();
+        }
         if let Some(model) = self.stack.get_mut(id) {
             model.time = crate::format::clock_label(&chrono::Local::now());
         }
@@ -1043,16 +1143,20 @@ impl NotificationCenter {
 
     fn call_toasts(&self, cx: &App) -> Vec<(CallToast, f32)> {
         let in_call = self.calls.read(cx).call.is_some();
-        let state = self.home.read(cx);
-        let rings = state
-            .rings
-            .ringing()
-            .map(|entry| (CallToast::Ring(entry.ring.ring_id), ring_height(in_call)));
-        let meetings = state
-            .meeting_toasts
-            .entries()
-            .iter()
-            .map(|toast| (CallToast::Meeting(toast.id), MEETING_HEIGHT));
+        let homes: Vec<&AppState> = self.homes.iter().map(|home| home.read(cx)).collect();
+        let rings = homes.iter().flat_map(|state| {
+            state
+                .rings
+                .ringing()
+                .map(|entry| (CallToast::Ring(entry.ring.ring_id), ring_height(in_call)))
+        });
+        let meetings = homes.iter().flat_map(|state| {
+            state
+                .meeting_toasts
+                .entries()
+                .iter()
+                .map(|toast| (CallToast::Meeting(toast.id), MEETING_HEIGHT))
+        });
         rings.chain(meetings).collect()
     }
 }
@@ -1159,12 +1263,12 @@ impl NotificationCenter {
     fn finish_ring_card(&mut self, ring_id: u64, cx: &mut Context<Self>) {
         #[cfg(target_os = "linux")]
         {
-            let still_ringing = self
-                .home
-                .read(cx)
-                .rings
-                .ringing()
-                .any(|entry| entry.ring.ring_id == ring_id);
+            let still_ringing = self.homes.iter().any(|home| {
+                home.read(cx)
+                    .rings
+                    .ringing()
+                    .any(|entry| entry.ring.ring_id == ring_id)
+            });
             if !still_ringing {
                 self.queue_desktop_close(DesktopKey::Ring(ring_id));
             }
@@ -1362,7 +1466,10 @@ impl NotificationCenter {
     }
 
     fn on_meeting_reminder(&mut self, cx: &mut Context<Self>) {
-        if !self.home.read(cx).meeting_toasts.is_empty()
+        if self
+            .homes
+            .iter()
+            .any(|home| !home.read(cx).meeting_toasts.is_empty())
             && !self.main_window_active(cx)
             && let Some(native) = self.main_native
         {
@@ -1388,8 +1495,9 @@ impl NotificationCenter {
 
     pub fn join_meeting_toast(&mut self, id: u64, cx: &mut Context<Self>) {
         self.raise_main_window(cx);
-        self.home
-            .update(cx, |state, cx| state.join_meeting_toast(id, cx));
+        if let Some(owner) = self.meeting_owner(id, cx) {
+            owner.update(cx, |state, cx| state.join_meeting_toast(id, cx));
+        }
     }
 
     fn reminders_quiet(&self, cx: &App) -> bool {
@@ -1397,7 +1505,10 @@ impl NotificationCenter {
     }
 
     fn on_rings_changed(&mut self, cx: &mut Context<Self>) {
-        let ringing = self.home.read(cx).rings.is_ringing();
+        let ringing = self
+            .homes
+            .iter()
+            .any(|home| home.read(cx).rings.is_ringing());
         if ringing
             && !self.main_window_active(cx)
             && let Some(native) = self.main_native
@@ -1535,6 +1646,24 @@ impl NotificationCenter {
         cx.notify();
     }
 
+    /// Takes away the toasts of orgs turned off in Settings > Accounts and orgs.
+    pub fn drop_turned_off(&mut self, cx: &mut Context<Self>) {
+        let gone: Vec<u64> = self
+            .stack
+            .ids()
+            .into_iter()
+            .filter(|id| {
+                self.stack.get(*id).is_some_and(|toast| {
+                    let owner = self.org_toast_owner(*id, toast.source.clone());
+                    !org_turned_on(&owner, toast.org.as_ref(), cx)
+                })
+            })
+            .collect();
+        for id in gone {
+            self.drop_toast(id, cx);
+        }
+    }
+
     pub fn hide_all(&mut self, cx: &mut Context<Self>) {
         for id in self.stack.ids() {
             self.drop_toast(id, cx);
@@ -1582,12 +1711,10 @@ impl NotificationCenter {
         if !self.urgent_repeats.is_empty() {
             self.repeat_urgent(cx);
         }
-        if !self.home.read(cx).rings.is_empty() {
-            self.home.update(cx, |state, cx| state.tick_rings(cx));
-        }
-        // Reminders belong to home, but the visible Teams list can be a guest org.
+        // Reminders belong to each account's home, but the visible Teams list can be a guest org.
         let utc = Utc::now();
-        for org in std::iter::once(&self.home).chain((self.app != self.home).then_some(&self.app)) {
+        let shown_guest = (!self.homes.contains(&self.app)).then(|| self.app.clone());
+        for org in self.homes.clone().into_iter().chain(shown_guest) {
             if org
                 .read(cx)
                 .next_live_check()
@@ -1596,15 +1723,14 @@ impl NotificationCenter {
                 org.update(cx, |state, cx| state.tick_live_meetings(utc, cx));
             }
         }
-        if self
-            .home
-            .read(cx)
-            .meeting_toasts
-            .is_due_for_check(Utc::now())
-        {
-            let show = !self.reminders_quiet(cx);
-            self.home
-                .update(cx, |state, cx| state.tick_meeting_reminders(show, cx));
+        for home in self.homes.clone() {
+            if !home.read(cx).rings.is_empty() {
+                home.update(cx, |state, cx| state.tick_rings(cx));
+            }
+            if home.read(cx).meeting_toasts.is_due_for_check(Utc::now()) {
+                let show = !self.reminders_quiet(cx);
+                home.update(cx, |state, cx| state.tick_meeting_reminders(show, cx));
+            }
         }
         #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut needs_sync = self.needs_sync(cx);
@@ -1643,7 +1769,17 @@ impl NotificationCenter {
             let token = single_instance::take_activation_token();
             self.raise_main_window_for_launch(token, cx);
         }
-        for command in single_instance::take_commands() {
+        self.run_remote_commands(single_instance::take_commands(), cx);
+    }
+
+    /// Commands a second start forwarded. An account to open waits until this update ends
+    /// ([`crate::loaded_accounts::open_account`]), as opening and showing it update the center.
+    pub fn run_remote_commands(&mut self, commands: Vec<String>, cx: &mut Context<Self>) {
+        for command in commands {
+            if let Some(RemoteCommand::OpenAccount(name)) = RemoteCommand::decode(&command) {
+                crate::loaded_accounts::open_account(&name, cx);
+                continue;
+            }
             self.calls
                 .update(cx, |state, cx| state.run_remote_command(&command, cx));
         }
@@ -1658,17 +1794,22 @@ impl NotificationCenter {
             || !self.call_opening.is_empty()
             || !self.urgent_repeats.is_empty()
             || !state.rings.is_empty()
+            || self
+                .homes
+                .iter()
+                .any(|home| !home.read(cx).rings.is_empty())
     }
 
     /// Windows, sounds or desktop notifications to place or update this tick.
     fn needs_sync(&self, cx: &App) -> bool {
-        let state = self.home.read(cx);
         !self.stack.is_empty()
             || !self.windows.is_empty()
             || self.pill.is_some()
             || !self.call_windows.is_empty()
-            || state.rings.is_ringing()
-            || !state.meeting_toasts.is_empty()
+            || self.homes.iter().any(|home| {
+                let state = home.read(cx);
+                state.rings.is_ringing() || !state.meeting_toasts.is_empty()
+            })
             || self.desktop_pending()
     }
 
@@ -1697,14 +1838,16 @@ impl NotificationCenter {
             return TICK;
         }
         let until_reminder = self
-            .home
-            .read(cx)
-            .meeting_toasts
-            .next_check()
+            .homes
+            .iter()
+            .filter_map(|home| home.read(cx).meeting_toasts.next_check())
+            .min()
             .and_then(|next| (next - Utc::now()).to_std().ok())
             .unwrap_or_default();
-        let until_live = [&self.home, &self.app]
-            .into_iter()
+        let until_live = self
+            .homes
+            .iter()
+            .chain((!self.homes.contains(&self.app)).then_some(&self.app))
             .filter_map(|org| org.read(cx).next_live_check())
             .min()
             .map(|next| (next - Utc::now()).to_std().unwrap_or_default())
@@ -1732,14 +1875,20 @@ impl NotificationCenter {
                     .stop_conversation(&incoming.conversation_id);
                 continue;
             }
-            let decision = decide(&self.settings, &incoming, environment);
+            let source = self.org_of_conversation(&incoming.conversation_id, cx);
+            if !org_turned_on(&source, None, cx) {
+                self.urgent_repeats
+                    .stop_conversation(&incoming.conversation_id);
+                continue;
+            }
+            let settings = self.settings_for(&source, cx);
+            let decision = decide(&settings, &incoming, environment);
             // Only a repeat that shows replaces the chat's toasts; a held-back one leaves them.
             if decision.toast {
                 self.stack.remove_conversation(&incoming.conversation_id);
             }
-            let source = self.org_of_conversation(&incoming.conversation_id, cx);
             self.present(&source, &incoming, decision, cx);
-            if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
+            if should_flash(&settings, decision.toast, self.main_window_active(cx))
                 && let Some(native) = self.main_native
             {
                 platform::flash(native);
@@ -1868,36 +2017,45 @@ impl NotificationCenter {
         let mut used_avatars = HashSet::new();
         let message_toasts: Vec<_> = self.stack.visible().to_vec();
         let (ring_payloads, meeting_payloads) = {
-            let state = self.home.read(cx);
-            let rings: Vec<_> = state
-                .rings
-                .ringing()
-                .filter(|entry| !self.card_is_the_alert(CallToast::Ring(entry.ring.ring_id)))
-                .map(|entry| {
-                    (
-                        desktop_payload::ring_payload(
-                            entry.ring.ring_id,
-                            entry.caller_name(),
-                            entry.subtitle(),
-                            entry.ring.video,
-                            &ring_labels,
-                        ),
-                        entry.caller_user_id(),
-                    )
-                })
-                .collect();
+            let mut rings = Vec::new();
+            let mut meetings = Vec::new();
             let now = Utc::now();
             let offset = Local::now().offset().fix();
-            let meetings: Vec<_> = state
-                .meeting_toasts
-                .entries()
-                .iter()
-                .filter(|toast| !self.card_is_the_alert(CallToast::Meeting(toast.id)))
-                .map(|toast| {
-                    let body = crate::call::meeting_subtitle(toast, now, offset);
-                    desktop_payload::meeting_payload(toast, &body, &meeting_labels)
-                })
-                .collect();
+            for home in &self.homes {
+                let state = home.read(cx);
+                rings.extend(
+                    state
+                        .rings
+                        .ringing()
+                        .filter(|entry| {
+                            !self.card_is_the_alert(CallToast::Ring(entry.ring.ring_id))
+                        })
+                        .map(|entry| {
+                            (
+                                desktop_payload::ring_payload(
+                                    entry.ring.ring_id,
+                                    entry.caller_name(),
+                                    entry.subtitle(),
+                                    entry.ring.video,
+                                    &ring_labels,
+                                ),
+                                entry.caller_user_id(),
+                                home.clone(),
+                            )
+                        }),
+                );
+                meetings.extend(
+                    state
+                        .meeting_toasts
+                        .entries()
+                        .iter()
+                        .filter(|toast| !self.card_is_the_alert(CallToast::Meeting(toast.id)))
+                        .map(|toast| {
+                            let body = crate::call::meeting_subtitle(toast, now, offset);
+                            desktop_payload::meeting_payload(toast, &body, &meeting_labels)
+                        }),
+                );
+            }
             (rings, meetings)
         };
         if !message_toasts.is_empty() || !self.desktop_history.is_empty() {
@@ -1949,11 +2107,11 @@ impl NotificationCenter {
             visible_logical.insert(payload.key.replace_token());
             visible.push(Self::to_bus(payload, image, Some(toast.count)));
         }
-        for (payload, caller_id) in ring_payloads {
+        for (payload, caller_id, owner) in ring_payloads {
             if let Some(user_id) = caller_id.as_deref() {
                 used_avatars.insert(user_id.to_owned());
             }
-            let image = self.avatar_notification_image(self.home.read(cx), caller_id.as_deref());
+            let image = self.avatar_notification_image(owner.read(cx), caller_id.as_deref());
             visible_logical.insert(payload.key.replace_token());
             visible.push(Self::to_bus(payload, image, None));
         }
@@ -2008,9 +2166,9 @@ impl NotificationCenter {
                 } => {
                     if reason == CLOSED_BY_USER
                         && let Some(DesktopKey::Meeting(toast_id)) = parse_logical_key(&logical_key)
+                        && let Some(owner) = self.meeting_owner(toast_id, cx)
                     {
-                        self.home
-                            .update(cx, |state, cx| state.dismiss_meeting_toast(toast_id, cx));
+                        owner.update(cx, |state, cx| state.dismiss_meeting_toast(toast_id, cx));
                     }
                 }
             }
@@ -2041,8 +2199,9 @@ impl NotificationCenter {
             DesktopKey::Message(id) if action_id == action::MARK_READ => self.mark_read(id, cx),
             DesktopKey::Ring(ring_id) if action_id == action::DECLINE => {
                 self.queue_desktop_close(DesktopKey::Ring(ring_id));
-                self.home
-                    .update(cx, |state, cx| state.decline_ring(ring_id, cx));
+                if let Some(owner) = self.ring_owner(ring_id, cx) {
+                    owner.update(cx, |state, cx| state.decline_ring(ring_id, cx));
+                }
             }
             DesktopKey::Ring(ring_id) if action_id == action::ACCEPT_AUDIO => {
                 self.queue_desktop_close(DesktopKey::Ring(ring_id));
@@ -2060,8 +2219,9 @@ impl NotificationCenter {
             }
             DesktopKey::Meeting(toast_id) if action_id == action::SNOOZE => {
                 self.queue_desktop_close(DesktopKey::Meeting(toast_id));
-                self.home
-                    .update(cx, |state, cx| state.snooze_meeting_toast(toast_id, cx));
+                if let Some(owner) = self.meeting_owner(toast_id, cx) {
+                    owner.update(cx, |state, cx| state.snooze_meeting_toast(toast_id, cx));
+                }
             }
             _ => {}
         }
@@ -2140,14 +2300,16 @@ impl NotificationCenter {
 
     pub fn accept_ring(&mut self, ring_id: u64, mode: calling::AcceptMode, cx: &mut Context<Self>) {
         self.raise_main_window(cx);
-        self.home
-            .update(cx, |state, cx| state.accept_ring(ring_id, mode, cx));
+        if let Some(owner) = self.ring_owner(ring_id, cx) {
+            owner.update(cx, |state, cx| state.accept_ring(ring_id, mode, cx));
+        }
         self.finish_ring_card(ring_id, cx);
     }
 
     pub fn decline_ring(&mut self, ring_id: u64, cx: &mut Context<Self>) {
-        self.home
-            .update(cx, |state, cx| state.decline_ring(ring_id, cx));
+        if let Some(owner) = self.ring_owner(ring_id, cx) {
+            owner.update(cx, |state, cx| state.decline_ring(ring_id, cx));
+        }
         self.finish_ring_card(ring_id, cx);
     }
 
@@ -2429,15 +2591,13 @@ impl NotificationCenter {
         if self.is_dismissed(id) {
             return;
         }
-        if let Some((org, conversation_id)) = self
-            .stack
-            .get(id)
-            .and_then(|toast| Some((toast.org.clone()?, toast.conversation_id.clone())))
-        {
+        if let Some((org, conversation_id, source)) = self.stack.get(id).and_then(|toast| {
+            let org = self.toast_org(toast.org.clone(), toast.source.as_ref(), cx)?;
+            Some((org, toast.conversation_id.clone(), toast.source.clone()))
+        }) {
+            let owner = self.org_toast_owner(id, source);
             self.drop_toast(id, cx);
-            self.app.update(cx, |state, cx| {
-                state.switch_org(&org, Some(&conversation_id), cx)
-            });
+            self.open_in_org(&owner, org, conversation_id, cx);
             return;
         }
         let Some((conversation_id, message_id, proposal_id)) = self.stack.get(id).map(|toast| {
@@ -2452,11 +2612,89 @@ impl NotificationCenter {
         }) else {
             return;
         };
+        let hidden_source = self.hidden_source(id);
         self.drop_toast(id, cx);
         if let Some(proposal_id) = proposal_id {
             agent_api::mark_proposal_seen(&proposal_id, cx);
         }
-        self.open_conversation(&conversation_id, message_id, cx);
+        match hidden_source {
+            Some(source) => self.open_in_hidden_account(&source, conversation_id, message_id, cx),
+            None => self.open_conversation(&conversation_id, message_id, cx),
+        }
+    }
+
+    /// The state of a toast that came from an account the window does not show now: it has no
+    /// org to switch to (a personal account, or a work account before its orgs are known).
+    fn hidden_source(&self, id: u64) -> Option<Entity<AppState>> {
+        let source = self.stack.get(id)?.source.clone()?;
+        (source != self.app).then_some(source)
+    }
+
+    /// Shows the account of `source`, then opens the chat there: never in the shown account.
+    fn open_in_hidden_account(
+        &mut self,
+        source: &Entity<AppState>,
+        conversation_id: String,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.raise_main_window(cx);
+        crate::loaded_accounts::show_account(crate::loaded_accounts::slot_of(source, cx), cx);
+        let source = source.clone();
+        // Deferred after the account is shown: the toast click runs inside the centre's update.
+        cx.defer(move |cx| {
+            let state = source.read(cx);
+            let Some(selection) =
+                selection_for_or_store(&state.sidebar, &state.store, &conversation_id)
+            else {
+                return;
+            };
+            source.update(cx, |state, cx| {
+                open_selection(state, selection, message_id, cx)
+            });
+        });
+    }
+
+    /// The org a toast opens in: the one it names, else its source's when the window shows
+    /// another state now (it was shown when the toast came).
+    fn toast_org(
+        &self,
+        org: Option<Org>,
+        source: Option<&Entity<AppState>>,
+        cx: &App,
+    ) -> Option<Org> {
+        org.or_else(|| {
+            let source = source.filter(|source| **source != self.app)?;
+            source.read(cx).orgs.current().cloned()
+        })
+    }
+
+    /// The state an org's toast came from: its source, else the state that reported the
+    /// watched org's message, else the shown one.
+    fn org_toast_owner(&self, id: u64, source: Option<Entity<AppState>>) -> Entity<AppState> {
+        source
+            .or_else(|| self.org_message_owners.get(&id).cloned())
+            .unwrap_or_else(|| self.app.clone())
+    }
+
+    /// Opens a toast's chat in `org` of the account `owner` belongs to, which the window may not
+    /// show: that account's orgs show it, never the shown account's.
+    fn open_in_org(
+        &mut self,
+        owner: &Entity<AppState>,
+        org: Org,
+        conversation_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.raise_main_window(cx);
+        if !crate::loaded_accounts::installed(cx) {
+            owner.update(cx, |state, cx| {
+                state.switch_org(&org, Some(&conversation_id), cx)
+            });
+            return;
+        }
+        let slot = crate::loaded_accounts::slot_of(owner, cx);
+        crate::loaded_accounts::open_in_org(slot, org, Some(conversation_id), cx);
     }
 
     fn open_conversation(
@@ -2470,15 +2708,7 @@ impl NotificationCenter {
         let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
         if let Some(selection) = selection {
             self.app.update(cx, |state, cx| {
-                if !message_id.is_empty() {
-                    state.jump_to_message(selection, message_id, cx);
-                } else if state.selection.as_ref() == Some(&selection) {
-                    // Conversation already open — still emit so the view scrolls/refreshes.
-                    cx.emit(crate::app_state::AppEvent::Selection);
-                    cx.notify();
-                } else {
-                    state.select(selection, cx);
-                }
+                open_selection(state, selection, message_id, cx)
             });
         }
     }
@@ -2496,25 +2726,30 @@ impl NotificationCenter {
         if action_id != action::DEFAULT && action_id != action::REPLY && action_id != "reply-open" {
             return;
         }
-        self.open_target(target, cx);
+        self.open_target(id, target, cx);
     }
 
     #[cfg(target_os = "linux")]
     fn open_target(
         &mut self,
+        id: u64,
         target: super::desktop_targets::DesktopTarget,
         cx: &mut Context<Self>,
     ) {
         if let Some(proposal_id) = &target.proposal_id {
             agent_api::mark_proposal_seen(proposal_id, cx);
         }
-        if let Some(org) = target.org {
-            self.app.update(cx, |state, cx| {
-                state.switch_org(&org, Some(&target.conversation_id), cx)
-            });
+        if let Some(org) = self.toast_org(target.org.clone(), target.source.as_ref(), cx) {
+            let owner = self.org_toast_owner(id, target.source.clone());
+            self.open_in_org(&owner, org, target.conversation_id, cx);
             return;
         }
-        self.open_conversation(&target.conversation_id, target.message_id, cx);
+        match target.source.clone().filter(|source| *source != self.app) {
+            Some(source) => {
+                self.open_in_hidden_account(&source, target.conversation_id, target.message_id, cx)
+            }
+            None => self.open_conversation(&target.conversation_id, target.message_id, cx),
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -2536,7 +2771,7 @@ impl NotificationCenter {
         }
         let watched = target.org.is_some() && target.source.is_none();
         let Some(engine) = engine.filter(|_| !mode.read_only && !watched) else {
-            self.open_target(target, cx);
+            self.open_target(id, target, cx);
             return;
         };
         let (conversation_id, message_id) =
@@ -2556,7 +2791,7 @@ impl NotificationCenter {
                 if sent {
                     center.mark_conversation_read(&target.conversation_id, &source, cx);
                 } else {
-                    center.open_target(target, cx);
+                    center.open_target(id, target, cx);
                 }
             })
             .ok();
@@ -2588,6 +2823,53 @@ impl NotificationCenter {
         self.throttle = SoundThrottle::default();
         let app = self.app.clone();
         self.present(&app, &incoming, decision, cx);
+    }
+
+    /// The org call sounds and forwarded commands go to.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn calls(&self) -> &Entity<AppState> {
+        &self.calls
+    }
+
+    /// A message toast from `source`, as a new message there brings one; its id.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn present_message_from(
+        &mut self,
+        source: &Entity<AppState>,
+        conversation_id: &str,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let incoming = Incoming {
+            conversation_id: conversation_id.to_owned(),
+            message_id: "toast-test".to_owned(),
+            kind: ChatKind::Direct,
+            chat_title: "Mara Lindqvist".to_owned(),
+            sender_id: None,
+            sender_name: "Mara Lindqvist".to_owned(),
+            preview: Preview::Text("Hello".to_owned()),
+            mentions_me: false,
+            muted: false,
+            signals: Default::default(),
+            chat: Default::default(),
+            created_at: Utc::now(),
+            importance: Default::default(),
+        };
+        let decision = Decision {
+            toast: true,
+            sound: false,
+            urgent_sound: false,
+        };
+        self.present(source, &incoming, decision, cx);
+        self.stack
+            .ids()
+            .into_iter()
+            .rev()
+            .find(|id| {
+                self.stack
+                    .get(*id)
+                    .is_some_and(|toast| toast.conversation_id == conversation_id)
+            })
+            .expect("the toast is shown")
     }
 
     fn show_demo_toasts(&mut self, cx: &mut Context<Self>) {
@@ -2674,6 +2956,26 @@ fn open_popup_or<V: Into<AnyView>>(
         };
         center.update(cx, |this, cx| opened(this, Some(window), cx));
     });
+}
+
+const SILENT: Decision = Decision {
+    toast: false,
+    sound: false,
+    urgent_sound: false,
+};
+
+/// Whether `org`, else the org `source` shows, is on in Settings > Accounts and orgs: an org
+/// turned off sends no notifications, as in Teams.
+pub fn org_turned_on(source: &Entity<AppState>, org: Option<&Org>, cx: &App) -> bool {
+    let org = match org {
+        Some(org) => org.clone(),
+        None => match source.read(cx).orgs.active_guest() {
+            Some(org) => org.clone(),
+            None => return true,
+        },
+    };
+    let slot = crate::loaded_accounts::slot_of(source, cx);
+    crate::loaded_accounts::is_org_active(&slot, &org, cx)
 }
 
 fn window_is_open(window_id: WindowId, cx: &App) -> bool {
@@ -2955,6 +3257,23 @@ fn demo_incoming() -> Vec<Incoming> {
             false,
         ),
     ]
+}
+
+fn open_selection(
+    state: &mut AppState,
+    selection: Selection,
+    message_id: String,
+    cx: &mut Context<AppState>,
+) {
+    if !message_id.is_empty() {
+        state.jump_to_message(selection, message_id, cx);
+    } else if state.selection.as_ref() == Some(&selection) {
+        // Conversation already open — still emit so the view scrolls/refreshes.
+        cx.emit(crate::app_state::AppEvent::Selection);
+        cx.notify();
+    } else {
+        state.select(selection, cx);
+    }
 }
 
 #[cfg(test)]

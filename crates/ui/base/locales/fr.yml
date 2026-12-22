@@ -46,9 +46,17 @@ notice:
   personal_library_download_unavailable: "Pas encore disponible sur Teams Free personnel : les téléchargements depuis la bibliothèque de fichiers ne sont pas pris en charge"
   personal_link_download_unavailable: "Pas encore disponible sur Teams Free personnel : ce lien de fichier ne peut pas être téléchargé"
 settings:
+  accounts_orgs:
+    intro: "Activez les organisations dont vous souhaitez recevoir les notifications. Les organisations activées apparaissent dans le menu du profil."
+    home_org_detail: "L’organisation propre au compte. Elle est toujours activée."
+    rail: "Afficher les comptes dans la barre d’applications"
+    rail_detail: "Une icône pour chaque compte et organisation en bas de la barre d’applications. Sélectionnez-en une pour y basculer."
+    rail_forced: "Activé pour cette session : l’application a démarré avec %{flag}."
+    remove: "Supprimer"
   search:
     no_results: Aucun paramètre trouvé
   nav:
+    accounts_orgs: "Comptes et organisations"
     general: Général
     notifications: Notifications et activité
     appearance: Apparence et accessibilité
@@ -115,6 +123,8 @@ settings:
     open_logs: Dossier des journaux
     open_logs_detail: "diagnostics.log et vidages d'appel"
   caption:
+    accounts: "COMPTES"
+    experimental: "EXPÉRIMENTAL"
     system: SYSTÈME
     browser: NAVIGATEUR
     compose_box: ZONE DE RÉDACTION
@@ -450,6 +460,7 @@ rail:
   calendar_short: Agenda
   calls: Appels
   agents: Agents
+  accounts_more: Autres comptes
   shortcut_activity: Ouvrir Activité
   shortcut_chats: Afficher les conversations
   shortcut_channels: Afficher les canaux
@@ -488,6 +499,11 @@ app_menu:
   menu_help: "Aide"
   menu_view: "Affichage"
   menu_window: "Fenêtre"
+account_duplicate:
+  already_added: "Ce compte est déjà ajouté."
+  go_to_account: "Aller à ce compte"
+  closed: "Ce compte était déjà ajouté. La deuxième connexion a été fermée et sera déconnectée au prochain démarrage."
+  closed_not_signed_out: "Ce compte était déjà ajouté. La deuxième connexion a été fermée."
 sign_out:
   title: "Se déconnecter ?"
   body: "%{app} redémarre et supprime ce compte de cet appareil : la connexion, les conversations en cache, les brouillons et les paramètres de l'application. Vos conversations restent dans Teams."
@@ -1319,7 +1335,8 @@ status_menu:
   org_live_blocked: Aucune notification de cette organisation. Le réseau de votre organisation les bloque. Changez de compte pour voir les nouveaux messages.
   view_account: Afficher le compte
   sign_out: "Se déconnecter"
-  switch_account: "Changer de compte"
+  not_signed_in: "Nouveau compte (non connecté)"
+  add_account: "Ajouter un autre compte"
   set_status_message: "Définir le message d'état"
   resume_notifications: Reprendre les notifications
   chat_list: Liste des conversations

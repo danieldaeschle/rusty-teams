@@ -46,9 +46,17 @@ notice:
   personal_library_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: pobieranie z biblioteki plików nie jest obsługiwane"
   personal_link_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: tego linku do pliku nie można pobrać"
 settings:
+  accounts_orgs:
+    intro: "Włącz organizacje, z których chcesz otrzymywać powiadomienia. Włączone organizacje są widoczne w menu profilu."
+    home_org_detail: "Własna organizacja konta. Jest zawsze włączona."
+    rail: "Pokaż konta na pasku aplikacji"
+    rail_detail: "Ikona każdego konta i organizacji u dołu paska aplikacji. Wybierz jedną, aby się przełączyć."
+    rail_forced: "Włączone w tym uruchomieniu: aplikację uruchomiono z %{flag}."
+    remove: "Usuń"
   search:
     no_results: Nie znaleziono ustawień
   nav:
+    accounts_orgs: "Konta i organizacje"
     general: Ogólne
     notifications: Powiadomienia i aktywność
     appearance: Wygląd i ułatwienia dostępu
@@ -115,6 +123,8 @@ settings:
     open_logs: Folder logów
     open_logs_detail: diagnostics.log i zrzuty połączeń
   caption:
+    accounts: "KONTA"
+    experimental: "EKSPERYMENTALNE"
     system: SYSTEM
     browser: PRZEGLĄDARKA
     compose_box: POLE TWORZENIA WIADOMOŚCI
@@ -450,6 +460,7 @@ rail:
   calendar_short: Kalendarz
   calls: Połączenia
   agents: Agenci
+  accounts_more: Więcej kont
   shortcut_activity: Otwórz Aktywność
   shortcut_chats: Pokaż czaty
   shortcut_channels: Pokaż kanały
@@ -488,6 +499,11 @@ app_menu:
   menu_help: "Pomoc"
   menu_view: "Widok"
   menu_window: "Okno"
+account_duplicate:
+  already_added: "To konto zostało już dodane."
+  go_to_account: "Przejdź do tego konta"
+  closed: "To konto zostało już dodane. Drugie logowanie zostało zamknięte i zostanie wylogowane przy następnym uruchomieniu."
+  closed_not_signed_out: "To konto zostało już dodane. Drugie logowanie zostało zamknięte."
 sign_out:
   title: "Wylogować się?"
   body: "%{app} uruchomi się ponownie i usunie to konto z tego urządzenia: logowanie, zapisane czaty, wersje robocze i ustawienia aplikacji. Twoje czaty zostają w Teams."
@@ -1319,7 +1335,8 @@ status_menu:
   org_live_blocked: Brak powiadomień z tej organizacji. Sieć Twojej organizacji je blokuje. Przełącz się, aby zobaczyć nowe wiadomości.
   view_account: Wyświetl konto
   sign_out: "Wyloguj się"
-  switch_account: Przełącz konto
+  not_signed_in: "Nowe konto (niezalogowane)"
+  add_account: "Dodaj inne konto"
   set_status_message: Ustaw komunikat o stanie
   resume_notifications: Wznów powiadomienia
   chat_list: Lista czatów

@@ -1,5 +1,6 @@
 mod about;
 mod account;
+mod accounts_orgs;
 mod appearance;
 mod caldav_form;
 mod calendar;

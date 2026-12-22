@@ -46,9 +46,17 @@ notice:
   personal_library_download_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: dosya kitaplığı indirmeleri desteklenmiyor"
   personal_link_download_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: bu dosya bağlantısı indirilemiyor"
 settings:
+  accounts_orgs:
+    intro: "Bildirim almak istediğiniz kuruluşları açın. Açık kuruluşlar profil menünüzde görünür."
+    home_org_detail: "Hesabın kendi kuruluşu. Her zaman açıktır."
+    rail: "Hesapları uygulama çubuğunda göster"
+    rail_detail: "Uygulama çubuğunun altında her hesap ve kuruluş için bir simge. Geçiş yapmak için birini seçin."
+    rail_forced: "Bu çalıştırmada açık: uygulama %{flag} ile başlatıldı."
+    remove: "Kaldır"
   search:
     no_results: Ayar bulunamadı
   nav:
+    accounts_orgs: "Hesaplar ve kuruluşlar"
     general: Genel
     notifications: Bildirimler ve etkinlik
     appearance: Görünüm ve erişilebilirlik
@@ -115,6 +123,8 @@ settings:
     open_logs: Günlükler klasörü
     open_logs_detail: diagnostics.log ve arama dökümleri
   caption:
+    accounts: "HESAPLAR"
+    experimental: "DENEYSEL"
     system: SİSTEM
     browser: TARAYICI
     compose_box: YAZMA KUTUSU
@@ -450,6 +460,7 @@ rail:
   calendar_short: "Takvim"
   calls: Aramalar
   agents: Agent'lar
+  accounts_more: Diğer hesaplar
   shortcut_activity: Etkinlik'i aç
   shortcut_chats: Sohbetleri göster
   shortcut_channels: Kanalları göster
@@ -488,6 +499,11 @@ app_menu:
   menu_help: Yardım
   menu_view: Görünüm
   menu_window: Pencere
+account_duplicate:
+  already_added: "Bu hesap zaten eklendi."
+  go_to_account: "O hesaba git"
+  closed: "Bu hesap zaten eklenmişti. İkinci oturum açma kapatıldı ve bir sonraki başlangıçta oturumu kapatılacak."
+  closed_not_signed_out: "Bu hesap zaten eklenmişti. İkinci oturum açma kapatıldı."
 sign_out:
   title: Oturum kapatılsın mı?
   body: "%{app} yeniden başlar ve bu hesabı bu cihazdan kaldırır: oturum, önbelleğe alınmış sohbetler, taslaklar ve uygulama ayarları. Sohbetleriniz Teams'te kalır."
@@ -1319,7 +1335,8 @@ status_menu:
   org_live_blocked: Bu kuruluştan bildirim yok. Kuruluşunuzun ağı bunları engelliyor. Yeni iletileri görmek için geçiş yapın.
   view_account: Hesabı görüntüle
   sign_out: Oturumu kapat
-  switch_account: Hesap değiştir
+  not_signed_in: "Yeni hesap (oturum açılmadı)"
+  add_account: "Başka bir hesap ekle"
   set_status_message: Durum iletisi ayarla
   resume_notifications: Bildirimleri sürdür
   chat_list: Sohbet listesi
