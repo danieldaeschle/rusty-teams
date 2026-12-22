@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use crate::error::Result;
 use crate::store::Store;
@@ -67,45 +67,6 @@ impl Store {
         Ok(())
     }
 
-    /// The cached payload of one event, by its key.
-    pub fn cached_calendar_event(&self, key: &str) -> Result<Option<String>> {
-        let connection = self.read()?;
-        let mut statement = connection
-            .prepare_cached("SELECT payload FROM calendar_events WHERE event_key = ?1")?;
-        let mut rows = statement.query(params![key])?;
-        Ok(match rows.next()? {
-            Some(row) => Some(row.get(0)?),
-            None => None,
-        })
-    }
-
-    /// Rewrites the payload of a cached event with what `change` makes of it. The row is read and
-    /// written under the write lock, so no save comes between. `None` from `change`, or an event
-    /// no longer cached, writes nothing.
-    pub fn change_cached_calendar_event(
-        &self,
-        key: &str,
-        change: impl FnOnce(&str) -> Option<String>,
-    ) -> Result<()> {
-        let mut connection = self.lock()?;
-        let transaction = connection.transaction()?;
-        let payload: Option<String> = transaction
-            .query_row(
-                "SELECT payload FROM calendar_events WHERE event_key = ?1",
-                params![key],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(changed) = payload.as_deref().and_then(change) {
-            transaction.execute(
-                "UPDATE calendar_events SET payload = ?2 WHERE event_key = ?1",
-                params![key, changed],
-            )?;
-        }
-        transaction.commit()?;
-        Ok(())
-    }
-
     pub fn clear_calendar_events(&self) -> Result<()> {
         let connection = self.lock()?;
         connection.execute("DELETE FROM calendar_events", [])?;
@@ -154,31 +115,6 @@ mod tests {
                 .cached_calendar_events(to, next_week)
                 .unwrap()
                 .is_empty()
-        );
-    }
-
-    #[test]
-    fn one_cached_event_reads_and_rewrites_by_its_key() {
-        let store = Store::open_in_memory().unwrap();
-        let from = Utc.with_ymd_and_hms(2026, 12, 7, 0, 0, 0).unwrap();
-        let to = from + Duration::days(7);
-        let keep = (from - Duration::days(90), to + Duration::days(365));
-        let saved = [event("a", 8, "first"), event("b", 9, "second")];
-        store
-            .replace_calendar_events(from, to, &saved, keep)
-            .unwrap();
-        assert_eq!(
-            store.cached_calendar_event("a").unwrap().as_deref(),
-            Some("first")
-        );
-        store
-            .change_cached_calendar_event("a", |payload| Some(format!("{payload}, changed")))
-            .unwrap();
-        // Nothing to change leaves the row.
-        store.change_cached_calendar_event("b", |_| None).unwrap();
-        assert_eq!(
-            store.cached_calendar_events(from, to).unwrap(),
-            vec!["first, changed".to_owned(), "second".to_owned()]
         );
     }
 
@@ -246,12 +182,6 @@ mod tests {
             .replace_calendar_events(from, to, &[event("a", 8, "kept")], wide)
             .unwrap();
         store.clear_calendar_events().unwrap();
-        assert_eq!(store.cached_calendar_event("anything").unwrap(), None);
-        // A row no longer cached stays out.
-        store
-            .change_cached_calendar_event("anything", |_| Some("{}".to_owned()))
-            .unwrap();
-        assert_eq!(store.cached_calendar_event("anything").unwrap(), None);
         assert!(store.cached_calendar_events(from, to).unwrap().is_empty());
     }
 }

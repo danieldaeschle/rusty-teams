@@ -511,36 +511,8 @@ impl CalendarState {
             }
             !pending.replies.is_empty()
         });
-        self.put_back_unloaded(&grid_changes, shown.answer);
         self.set_event_responses(&grid_changes, &agenda_changes, Some(shown.answer), cx);
         self.raise_notice(app_base::ui_locale::tr("calls.notice.response_failed"), cx);
-    }
-
-    /// The week a reply was shown in may no longer be loaded, but its cache still holds the
-    /// answer: the cached copies that still show `from` go back too.
-    fn put_back_unloaded(&self, changes: &Answers, from: ResponseType) {
-        if self.mode.demo {
-            return;
-        }
-        let week = &self.calendar_week;
-        let unloaded: Answers = changes
-            .iter()
-            .filter(|(event, _)| {
-                !week
-                    .events
-                    .iter()
-                    .chain(&week.source_events)
-                    .chain(&week.restored_events)
-                    .any(|loaded| same_source_event(loaded, event))
-            })
-            .cloned()
-            .collect();
-        if unloaded.is_empty() {
-            return;
-        }
-        for (event, answer) in &unloaded {
-            crate::week::put_back_cached_answer(&self.store, event, from, *answer);
-        }
     }
 
     /// Reply `number` went through: its answer is what a later one that fails goes back to.
@@ -1208,44 +1180,6 @@ mod tests {
             state.reply_failed(third, cx);
         });
         assert_eq!(monday(&app, &calendar, cx), (Declined, Declined));
-    }
-
-    #[gpui_kit::test]
-    fn a_failed_reply_puts_back_the_cache_of_a_week_no_longer_loaded(cx: &mut TestAppContext) {
-        use ResponseType::{Accepted, NotResponded};
-        let (_app, calendar) = reply_test_lists(cx);
-        let (shown, monday, store) = calendar.update(cx, |state, cx| {
-            let shown = state.show_reply(|event| event.object_id == "monday", Accepted, cx);
-            let monday = state.calendar_week.events[0].clone();
-            (shown, monday, state.store.clone())
-        });
-        // The week was saved with the answer, then the user moved to another week.
-        let row = store::CachedCalendarEvent {
-            key: crate::week::cache_key(&monday),
-            start: monday.start,
-            end: monday.end,
-            payload: serde_json::to_string(&monday).unwrap(),
-        };
-        let keep = (
-            monday.start - chrono::Duration::days(400),
-            monday.end + chrono::Duration::days(400),
-        );
-        store
-            .replace_calendar_events(monday.start, monday.end, &[row], keep)
-            .unwrap();
-        calendar.update(cx, |state, cx| {
-            let week = &mut state.calendar_week;
-            week.events.clear();
-            week.source_events.clear();
-            week.restored_events.clear();
-            state.reply_failed(shown, cx);
-        });
-        let payload = store
-            .cached_calendar_event(&crate::week::cache_key(&monday))
-            .unwrap()
-            .unwrap();
-        let cached: CalendarEvent = serde_json::from_str(&payload).unwrap();
-        assert_eq!(cached.response, NotResponded);
     }
 
     #[gpui_kit::test]

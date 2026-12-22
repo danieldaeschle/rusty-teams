@@ -17,11 +17,18 @@ pub fn merge_calendar_events(
     home: Option<HomeCalendar<'_>>,
 ) -> Vec<CalendarEvent> {
     let mut merged: Vec<CalendarEvent> = Vec::new();
+    // The iCal UIDs of every copy each meeting merged: the kept copy carries its own as its
+    // identity, and a later copy may still match by another's.
+    let mut uids: Vec<Vec<String>> = Vec::new();
     for event in events {
-        if let Some(existing) = merged
-            .iter_mut()
-            .find(|candidate| same_meeting(candidate, &event))
-        {
+        let found = merged.iter().zip(&uids).position(|(candidate, seen)| {
+            same_meeting_by(candidate, seen.iter().map(String::as_str), &event)
+        });
+        if let Some(index) = found {
+            if let Some(uid) = own_uid(&event).filter(|uid| !uids[index].contains(uid)) {
+                uids[index].push(uid);
+            }
+            let existing = &mut merged[index];
             if !existing.sources.contains(&event.source) {
                 existing.sources.push(event.source);
             }
@@ -72,6 +79,7 @@ pub fn merge_calendar_events(
             }
             continue;
         }
+        uids.push(own_uid(&event).into_iter().collect());
         merged.push(event);
     }
     merged.sort_by_key(|event| (event.start, event.end));
@@ -135,16 +143,29 @@ fn take_identity(existing: &mut CalendarEvent, incoming: &CalendarEvent) {
 }
 
 pub fn same_meeting(left: &CalendarEvent, right: &CalendarEvent) -> bool {
+    same_meeting_by(left, left.ical_uid.as_deref().into_iter(), right)
+}
+
+fn own_uid(event: &CalendarEvent) -> Option<String> {
+    event.ical_uid.clone().filter(|uid| !uid.is_empty())
+}
+
+/// `same_meeting`, with `uids` as the iCal UIDs `left` goes by.
+fn same_meeting_by<'a>(
+    left: &CalendarEvent,
+    mut uids: impl Iterator<Item = &'a str>,
+    right: &CalendarEvent,
+) -> bool {
     let same_all_day = left.all_day
         && right.all_day
         && (left.start - right.start).abs() < chrono::Duration::days(1);
     if left.start != right.start && !same_all_day {
         return false;
     }
-    if let (Some(a), Some(b)) = (&left.ical_uid, &right.ical_uid) {
-        if !a.is_empty() && a == b {
-            return true;
-        }
+    if let Some(b) = right.ical_uid.as_deref().filter(|b| !b.is_empty())
+        && uids.any(|a| a == b)
+    {
+        return true;
     }
     match (
         left.join_url.as_deref().map(normalize_join_url),
@@ -271,6 +292,17 @@ mod tests {
         assert_eq!(merged[0].object_id, "o1");
         assert_eq!(merged[0].ical_uid.as_deref(), Some("outlook-uid"));
         assert_eq!(merged[0].series_master_id, None);
+    }
+
+    #[test]
+    fn a_later_copy_still_matches_by_a_replaced_uid() {
+        let join = Some("https://teams.microsoft.com/l/meetup-join/x");
+        let google = event("g1", CalendarSource::Google, Some("google-uid"), join);
+        let outlook = event("o1", CalendarSource::Outlook, Some("outlook-uid"), join);
+        let google_again = event("g2", CalendarSource::Google, Some("google-uid"), None);
+        let merged = merge_calendar_events(vec![google, outlook, google_again], None);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].ical_uid.as_deref(), Some("outlook-uid"));
     }
 
     #[test]

@@ -838,29 +838,7 @@ fn save_cached_events(
     }
 }
 
-/// Puts `answer` on the cached copy of `event` that still shows `from`: a failed reply's copy in
-/// a week no longer loaded.
-pub(crate) fn put_back_cached_answer(
-    store: &store::Store,
-    event: &CalendarEvent,
-    from: ResponseType,
-    answer: ResponseType,
-) {
-    // Read and written in one go: a save in between would otherwise be overwritten.
-    let changed = store.change_cached_calendar_event(&cache_key(event), |payload| {
-        let mut row = serde_json::from_str::<CachedSourceEvent>(payload).ok()?;
-        if row.event.response != from {
-            return None;
-        }
-        row.event.response = answer;
-        serde_json::to_string(&row).ok()
-    });
-    if let Err(error) = changed {
-        log::warn!("calendar cache not saved: {error}");
-    }
-}
-
-pub(crate) fn cache_key(event: &CalendarEvent) -> String {
+fn cache_key(event: &CalendarEvent) -> String {
     format!(
         "{}:{}:{}:{}@{}",
         event.source.label(),
@@ -1950,37 +1928,6 @@ mod tests {
         let read = cached_events(&store, from, to);
         assert_eq!(read[0].object_id, "legacy");
         assert_eq!(read[0].series_master_id, None);
-    }
-
-    #[test]
-    fn a_cached_answer_goes_back_only_from_the_failed_one() {
-        let store = Store::open_in_memory().unwrap();
-        let from = Utc.with_ymd_and_hms(2026, 11, 16, 0, 0, 0).unwrap();
-        let to = from + chrono::Duration::days(7);
-        let accepted = CalendarEvent {
-            response: chatsvc::ResponseType::Accepted,
-            series_master_id: Some("master".into()),
-            ..event("saved", CalendarSource::Outlook, 9)
-        };
-        save_cached_events(&store, from, to, std::slice::from_ref(&accepted), &[]);
-        let declined = chatsvc::ResponseType::Declined;
-        super::put_back_cached_answer(
-            &store,
-            &accepted,
-            declined,
-            chatsvc::ResponseType::Tentative,
-        );
-        assert_eq!(cached_events(&store, from, to), vec![accepted.clone()]);
-        let accepted_now = chatsvc::ResponseType::Accepted;
-        super::put_back_cached_answer(
-            &store,
-            &accepted,
-            accepted_now,
-            chatsvc::ResponseType::Tentative,
-        );
-        let read = cached_events(&store, from, to);
-        assert_eq!(read[0].response, chatsvc::ResponseType::Tentative);
-        assert_eq!(read[0].series_master_id.as_deref(), Some("master"));
     }
 
     #[test]
