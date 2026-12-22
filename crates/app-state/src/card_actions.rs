@@ -571,7 +571,6 @@ mod tests {
             short_description: None,
             bot_ids: bot_ids.iter().map(|bot| (*bot).into()).collect(),
             small_image_url: None,
-            short_description: None,
             accent_color: None,
             web_application_resource: None,
             valid_domains: Vec::new(),
@@ -689,7 +688,6 @@ mod tests {
             short_description: None,
             accent_color: None,
             web_application_resource: None,
-            short_description: None,
             valid_domains: vec!["bot.example".into()],
         };
         let allowed = |candidate: &str| app.allows_task_url(candidate);
