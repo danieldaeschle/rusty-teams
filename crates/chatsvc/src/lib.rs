@@ -80,6 +80,7 @@ pub use calendar::{
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{
     CardActions, ChatApp, InvokeRequest, InvokeResponse, TaskContent, TaskContinue, TaskResponse,
+    bot_guid, bot_mri,
 };
 pub use channel_notifications::{ChannelNotificationLevel, ChannelNotifications, ChannelSettings};
 pub use channel_visibility::{ChannelKind, ChannelMembership, ChannelTarget, ChannelVisibility};

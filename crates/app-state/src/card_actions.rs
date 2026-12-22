@@ -62,7 +62,15 @@ impl AppState {
         self.cards.set_phase(&action_key, ActionPhase::Busy);
         self.cards.clear_note(&scope.card_key());
         self.announce_cards(&scope, cx);
-        let answer = self.card_answer(&scope, task);
+        // An action in a card dialog goes to the app that opened the dialog.
+        let recipient = match scope.surface {
+            Surface::Dialog => self
+                .task_dialog
+                .as_ref()
+                .and_then(|dialog| dialog.recipient.clone()),
+            Surface::Message => None,
+        };
+        let answer = self.card_answer(&scope, task, recipient);
         cx.spawn(async move |this, cx| {
             let answer = match answer {
                 Some(receiver) => receiver.await.unwrap_or_else(|_| Err(cancelled())),
@@ -76,10 +84,13 @@ impl AppState {
         .detach();
     }
 
+    /// Without a `recipient` the card's app is read once, and the same app gets the request
+    /// and decides which urls its answer may open.
     fn card_answer(
         &self,
         scope: &CardScope,
         task: CardTask,
+        recipient: Option<(ChatApp, String)>,
     ) -> Option<oneshot::Receiver<CardAnswer>> {
         if self.mode.demo {
             return Some(runtime::spawn(crate::demo::card_answer(task)));
@@ -92,24 +103,27 @@ impl AppState {
             (scope.conversation_id.clone(), scope.message_id.clone());
         let card_index = scope.card_index;
         Some(runtime::spawn(async move {
+            let recipient = match recipient {
+                Some(recipient) => recipient,
+                None => engine
+                    .card_app(&conversation_id, &message_id, card_index)
+                    .await
+                    .map_err(|error| short_reason(&error.to_string()))?,
+            };
             let outcome = match task {
                 CardTask::Action(action) => {
                     engine
-                        .card_action(&conversation_id, &message_id, card_index, &action)
+                        .card_action_to(&recipient, &conversation_id, &message_id, &action)
                         .await
                 }
                 CardTask::Submit(data) => {
                     engine
-                        .task_submit(&conversation_id, &message_id, card_index, data)
+                        .task_submit_to(&recipient, &conversation_id, &message_id, data)
                         .await
                 }
             }
             .map_err(|error| short_reason(&error.to_string()))?;
-            let app = engine
-                .card_app(&conversation_id, &message_id, card_index)
-                .await
-                .ok();
-            Ok((outcome, app))
+            Ok((outcome, Some(recipient)))
         }))
     }
 
@@ -168,10 +182,11 @@ impl AppState {
     pub fn submit_url_dialog(
         &mut self,
         scope: CardScope,
+        recipient: Option<(ChatApp, String)>,
         result: Value,
         cx: &mut Context<Self>,
     ) -> Task<UrlDialogNext> {
-        let answer = self.card_answer(&scope, CardTask::Submit(result));
+        let answer = self.card_answer(&scope, CardTask::Submit(result), recipient);
         cx.spawn(async move |this, cx| {
             let answer = match answer {
                 Some(receiver) => receiver.await.unwrap_or_else(|_| Err(cancelled())),
@@ -336,6 +351,7 @@ impl AppState {
                     },
                     width: dialog.width,
                     height: dialog.height,
+                    recipient: app,
                 });
                 cx.emit(AppEvent::TaskDialog);
                 cx.notify();
@@ -355,6 +371,7 @@ impl AppState {
                     app.allows_task_url(candidate)
                 });
                 let web_application_resource = app.own_sso_resource(&url);
+                let recipient = Some((app.clone(), bot_id.clone()));
                 let url_dialog = UrlDialog {
                     title,
                     url,
@@ -366,6 +383,7 @@ impl AppState {
                     scope: scope.clone(),
                     web_application_resource,
                     valid_domains: app.valid_domains,
+                    recipient,
                 };
                 #[cfg(windows)]
                 open_url_dialog(
@@ -550,6 +568,7 @@ mod tests {
         teams_core::ChatApp {
             app_id: id.into(),
             name: name.into(),
+            short_description: None,
             bot_ids: bot_ids.iter().map(|bot| (*bot).into()).collect(),
             small_image_url: None,
             accent_color: None,
@@ -624,6 +643,7 @@ mod tests {
                 name: "Wiki".into(),
                 bot_ids: vec!["bot".into()],
                 small_image_url: None,
+                short_description: None,
                 accent_color: None,
                 web_application_resource: None,
                 valid_domains: Vec::new(),
@@ -665,6 +685,7 @@ mod tests {
             name: "Bot".into(),
             bot_ids: Vec::new(),
             small_image_url: None,
+            short_description: None,
             accent_color: None,
             web_application_resource: None,
             valid_domains: vec!["bot.example".into()],
@@ -707,6 +728,7 @@ mod tests {
             name: "Bot".into(),
             bot_ids: vec!["bot".into()],
             small_image_url: None,
+            short_description: None,
             accent_color: None,
             web_application_resource: None,
             valid_domains: vec!["bot.example".into()],

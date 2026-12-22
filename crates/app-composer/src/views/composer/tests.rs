@@ -2653,7 +2653,7 @@ two https://c.d"
         typist.press("down");
         typist.act(|_, cx| {
             composer.update(cx, |composer, cx| {
-                composer.apply_candidates("zzzz", Vec::new(), cx)
+                composer.apply_candidates("zzzz", Vec::new(), false, cx)
             })
         });
         assert_eq!(
@@ -2681,7 +2681,9 @@ two https://c.d"
         let answer = |typist: &mut Typist<'_>| {
             let people = people.clone();
             typist.act(|_, cx| {
-                composer.update(cx, |composer, cx| composer.apply_candidates("", people, cx))
+                composer.update(cx, |composer, cx| {
+                    composer.apply_candidates("", people, false, cx)
+                })
             });
         };
         let popup = |typist: &mut Typist<'_>| {

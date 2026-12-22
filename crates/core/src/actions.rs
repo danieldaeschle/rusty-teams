@@ -67,7 +67,11 @@ impl<R: Remote> SyncEngine<R> {
             }
             resolved => resolved,
         };
-        let (html, mentions) = outgoing(&conversation, html, mentions)?;
+        let mentions = match conversation {
+            Conversation::Chat => self.with_bot_app_ids(conversation_id, mentions).await,
+            Conversation::Channel { .. } => mentions.to_vec(),
+        };
+        let (html, mentions) = outgoing(&conversation, html, &mentions)?;
         let sent = match (conversation, thread_root_id) {
             (Conversation::Chat, None) => {
                 let sent = self
@@ -941,7 +945,13 @@ impl<R: Remote> SyncEngine<R> {
         subject: Option<&str>,
     ) -> Result<bool> {
         let conversation = self.resolve(conversation_id).await?;
-        let (mut html, mentions) = outgoing(&conversation, html, mentions)?;
+        let (mut html, mentions) = match conversation {
+            Conversation::Chat => {
+                let mentions = self.with_bot_app_ids(conversation_id, mentions).await;
+                outgoing(&conversation, html, &mentions)?
+            }
+            Conversation::Channel { .. } => outgoing(&conversation, html, mentions)?,
+        };
         let target = self.message_target(conversation_id, message_id)?;
         let mut extras = MessageExtras::default();
         let mut stored_subject = None;

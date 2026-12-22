@@ -7,10 +7,11 @@ use teams_core::SyncEngine;
 use super::common::*;
 
 const BOT_GUID: &str = "0000aaaa-0000-0000-0000-000000000001";
-fn chat_app(app_id: &str, name: &str, bot_ids: &[&str]) -> chatsvc::ChatApp {
+pub(crate) fn chat_app(app_id: &str, name: &str, bot_ids: &[&str]) -> chatsvc::ChatApp {
     chatsvc::ChatApp {
         app_id: app_id.to_owned(),
         name: name.to_owned(),
+        short_description: None,
         bot_ids: bot_ids.iter().map(|bot| (*bot).to_owned()).collect(),
         small_image_url: None,
         accent_color: None,
@@ -71,6 +72,31 @@ async fn card_submit_invokes_the_matching_bot_and_caches_the_apps() {
     assert_eq!(invokes[0].server_message_id, "m0001");
     assert_eq!(invokes[0].conversation_id, CHAT);
     assert_eq!(invokes[0].display_name, "Me Myself");
+}
+#[tokio::test]
+async fn a_dialog_submit_goes_to_the_app_that_opened_it_after_the_chat_apps_changed() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &[BOT_GUID])];
+    let engine = card_engine(&fake, BOT_GUID).await;
+    let opener = engine.card_app(CHAT, "m0001", 0).await.unwrap();
+    *fake.apps.lock().unwrap() = vec![chat_app("app-replaced", "Replaced", &[BOT_GUID])];
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(301)).await;
+    assert!(engine.refresh_chat_apps(CHAT).await);
+    assert_eq!(
+        engine.card_app(CHAT, "m0001", 0).await.unwrap().0.app_id,
+        "app-replaced"
+    );
+
+    engine
+        .task_submit_to(&opener, CHAT, "m0001", json!({"answer": "yes"}))
+        .await
+        .unwrap();
+
+    let invokes = fake.invokes.lock().unwrap();
+    assert_eq!(invokes[0].app_id, "app-wiki");
+    assert_eq!(invokes[0].bot_id, BOT_GUID);
+    assert_eq!(invokes[0].name.as_deref(), Some("task/submit"));
 }
 #[tokio::test]
 async fn a_bot_installed_for_the_user_answers_its_card_in_the_personal_chat() {

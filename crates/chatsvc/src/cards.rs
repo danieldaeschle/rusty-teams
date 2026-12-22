@@ -113,6 +113,7 @@ pub enum TaskContent {
 pub struct ChatApp {
     pub app_id: String,
     pub name: String,
+    pub short_description: Option<String>,
     pub bot_ids: Vec<String>,
     pub small_image_url: Option<String>,
     pub accent_color: Option<String>,
@@ -432,6 +433,7 @@ fn parse_app(definition: &Value) -> Option<ChatApp> {
     Some(ChatApp {
         app_id: text("id")?,
         name: text("name")?,
+        short_description: text("shortDescription"),
         bot_ids: definition
             .get("bots")
             .and_then(Value::as_array)
@@ -462,6 +464,7 @@ mod tests {
     #[test]
     fn only_the_apps_own_sso_resource_is_offered() {
         let app = |resource: &str| ChatApp {
+            short_description: None,
             app_id: "a".into(),
             name: "Bot".into(),
             bot_ids: vec!["28:11111111-2222-3333-4444-555555555555".into()],
@@ -552,6 +555,7 @@ mod tests {
             {
                 "id": "app-1",
                 "name": "Wiki Bot",
+                "shortDescription": "Finds wiki pages",
                 "smallImageUrl": "https://cdn.example/small.png",
                 "largeImageUrl": "https://cdn.example/large.png",
                 "accentColor": "#0052CC",
@@ -657,6 +661,7 @@ mod tests {
         ChatApp {
             app_id: "a".into(),
             name: "A".into(),
+            short_description: None,
             bot_ids: Vec::new(),
             small_image_url: None,
             accent_color: None,
@@ -780,6 +785,7 @@ mod tests {
         assert_eq!(apps.len(), 2);
         let wiki = &apps[0];
         assert_eq!(wiki.name, "Wiki Bot");
+        assert_eq!(wiki.short_description.as_deref(), Some("Finds wiki pages"));
         assert_eq!(
             wiki.small_image_url.as_deref(),
             Some("https://cdn.example/small.png")

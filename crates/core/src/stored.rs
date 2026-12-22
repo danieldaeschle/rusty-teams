@@ -237,6 +237,18 @@ pub struct MentionInfo {
     pub group_kind: Option<GroupMentionKind>,
 }
 
+impl MentionInfo {
+    /// Only an application mention has a target that is neither a user nor a group.
+    pub(crate) fn bot_id(&self) -> Option<&str> {
+        if self.group || self.user_id.is_some() {
+            return None;
+        }
+        self.target_id
+            .as_deref()
+            .filter(|target_id| !target_id.contains(':'))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GroupMentionKind {
@@ -271,7 +283,10 @@ impl MentionInfo {
             // Team and tag mentions have no chatsvc ids at hand, so a channel edit that
             // still carries them falls back to Graph PATCH and fails. Leave them as text
             // until that save path exists.
-            Some(GroupMentionKind::Team) | Some(GroupMentionKind::Tag) | None => None,
+            Some(GroupMentionKind::Team) | Some(GroupMentionKind::Tag) => None,
+            None => self
+                .bot_id()
+                .map(|bot_id| MentionInput::bot(bot_id, None, text)),
         }
     }
 }
@@ -1077,14 +1092,19 @@ pub(crate) fn quote_time(message_id: &str) -> Option<String> {
     )
 }
 
-pub fn user_mention_inputs(record: &MessageRecord) -> Vec<MentionInput> {
+/// The mentions of people and bots, to send back with an edit.
+pub fn editable_mention_inputs(record: &MessageRecord) -> Vec<MentionInput> {
     let infos = mentions(record);
     let mut inputs = Vec::new();
-    collect_user_mentions(&spans_with_mentions(record, &infos), &infos, &mut inputs);
+    collect_editable_mentions(&spans_with_mentions(record, &infos), &infos, &mut inputs);
     inputs
 }
 
-fn collect_user_mentions(spans: &[Span], infos: &[MentionInfo], inputs: &mut Vec<MentionInput>) {
+fn collect_editable_mentions(
+    spans: &[Span],
+    infos: &[MentionInfo],
+    inputs: &mut Vec<MentionInput>,
+) {
     for span in spans {
         match span {
             Span::Bold(children)
@@ -1099,22 +1119,23 @@ fn collect_user_mentions(spans: &[Span], infos: &[MentionInfo], inputs: &mut Vec
             | Span::Heading { children, .. }
             | Span::Quote { children, .. }
             | Span::BlockQuote(children)
-            | Span::Link { children, .. } => collect_user_mentions(children, infos, inputs),
+            | Span::Link { children, .. } => collect_editable_mentions(children, infos, inputs),
             Span::List { items, .. } => items
                 .iter()
-                .for_each(|item| collect_user_mentions(item, infos, inputs)),
+                .for_each(|item| collect_editable_mentions(item, infos, inputs)),
             Span::Table { rows, .. } => rows
                 .iter()
                 .flatten()
-                .for_each(|cell| collect_user_mentions(cell, infos, inputs)),
+                .for_each(|cell| collect_editable_mentions(cell, infos, inputs)),
             Span::Mention { name, id } => {
                 let parsed: Option<i64> = id.as_deref().and_then(|id| id.parse().ok());
-                let user_id = infos
+                let info = infos
                     .iter()
-                    .find(|info| parsed.is_some() && info.id == parsed)
-                    .and_then(|info| info.user_id.as_deref());
-                if let Some(user_id) = user_id {
+                    .find(|info| parsed.is_some() && info.id == parsed);
+                if let Some(user_id) = info.and_then(|info| info.user_id.as_deref()) {
                     inputs.push(MentionInput::user(user_id, name));
+                } else if let Some(bot_id) = info.and_then(MentionInfo::bot_id) {
+                    inputs.push(MentionInput::bot(bot_id, None, name));
                 }
             }
             _ => {}
@@ -2043,6 +2064,19 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_keeps_a_bot_mention_but_not_a_group_mention() {
+        let json = r#"[
+            {"user_id":null,"name":"Wiki","id":0,"target_id":"bot-1"},
+            {"user_id":null,"name":"Everyone","id":1,"target_id":"19:g@thread.v2","group":true}
+        ]"#;
+        let html = r#"<at id="0">Wiki</at> and <at id="1">Everyone</at>"#;
+        assert_eq!(
+            editable_mention_inputs(&with_mentions(html, json)),
+            vec![MentionInput::bot("bot-1", None, "Wiki")]
+        );
+    }
+
+    #[test]
     fn edit_mentions_follow_the_merged_names() {
         let json = r#"[
             {"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
@@ -2051,7 +2085,7 @@ mod tests {
         ]"#;
         let html = r#"<at id="0">Ada</at> <at id="1">Lovelace</at> and <at id="2">Bob</at>"#;
         assert_eq!(
-            user_mention_inputs(&with_mentions(html, json)),
+            editable_mention_inputs(&with_mentions(html, json)),
             vec![
                 MentionInput::user("U1", "Ada Lovelace"),
                 MentionInput::user("U2", "Bob"),
@@ -2097,5 +2131,21 @@ mod tests {
             ..channel
         };
         assert_eq!(tag.edit_input("Design"), None);
+    }
+
+    #[test]
+    fn edit_input_keeps_a_bot_mention() {
+        let bot = MentionInfo {
+            user_id: None,
+            name: "Wiki".into(),
+            id: Some(0),
+            target_id: Some("bot-1".into()),
+            group: false,
+            group_kind: None,
+        };
+        assert_eq!(
+            bot.edit_input("Wiki"),
+            Some(MentionInput::bot("bot-1", None, "Wiki"))
+        );
     }
 }
