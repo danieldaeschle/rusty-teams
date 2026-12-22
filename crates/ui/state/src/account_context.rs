@@ -39,11 +39,10 @@ fn work_profile_markers(profile_root: &Path, account: Option<&str>) -> Vec<PathB
 }
 
 /// `--account personal` has the profile names of the default account's personal context (ADR 0030),
-/// so its work profile is not this account's alone to remove.
+/// and `--account personal-x` those of account `x`: that work profile is not theirs alone to remove.
 pub fn work_profile_is_shared(account: Option<&str>) -> bool {
     cfg!(not(windows))
-        && account.is_some()
-        && store::account::scoped_for(WORK_CHROME_PROFILE, account) == PERSONAL_CHROME_PROFILE
+        && account.is_some_and(|name| name == "personal" || name.starts_with("personal-"))
 }
 
 fn has_work_profile(profile_root: &Path, account: Option<&str>) -> bool {
@@ -550,11 +549,17 @@ mod tests {
 
     #[cfg(not(windows))]
     #[test]
-    fn only_the_account_named_personal_shares_its_work_profile() {
-        let personal = store::account::scoped_for(WORK_FIREFOX_PROFILE, Some("personal"));
-        assert_eq!(personal, PERSONAL_FIREFOX_PROFILE);
-        assert!(work_profile_is_shared(Some("personal")));
-        assert!(!work_profile_is_shared(Some("work")));
+    fn an_account_named_like_a_personal_context_shares_its_work_profile() {
+        use store::account::scoped_for;
+        for (named, other) in [("personal", None), ("personal-x", Some("x"))] {
+            assert_eq!(
+                scoped_for(WORK_CHROME_PROFILE, Some(named)),
+                scoped_for(PERSONAL_CHROME_PROFILE, other)
+            );
+            assert!(work_profile_is_shared(Some(named)));
+        }
+        assert!(!work_profile_is_shared(Some("personality")));
+        assert!(!work_profile_is_shared(Some("x")));
         assert!(!work_profile_is_shared(None));
     }
 
