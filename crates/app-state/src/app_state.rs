@@ -770,8 +770,12 @@ impl AppState {
             .filter(|chat| chat.unread)
             .map(|chat| chat.id.clone())
             .collect();
+        let mut changed = false;
         for conversation_id in unread {
-            self.mark_chat_read(&conversation_id, cx);
+            changed |= self.read_chat(&conversation_id);
+        }
+        if changed {
+            self.reload_sidebar(cx);
         }
     }
 
@@ -1866,25 +1870,32 @@ impl AppState {
     }
 
     pub fn mark_chat_read(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        if self.read_chat(conversation_id) {
+            self.reload_sidebar(cx);
+        }
+    }
+
+    /// Clears the badge in the store and sends the receipt. True when the sidebar must reload.
+    fn read_chat(&mut self, conversation_id: &str) -> bool {
         if self.keeps_unread(conversation_id) {
             self.keep_unread = None;
         }
         if self.mode.demo {
-            if let Some(chat) = self
+            let Some(chat) = self
                 .sidebar
                 .chats
                 .iter()
                 .find(|chat| chat.id == conversation_id)
-            {
-                let mut read = chat.clone();
-                read.unread = false;
-                let _ = self.store.upsert_chats(&[read]);
-                self.reload_sidebar(cx);
-            }
-            return;
+            else {
+                return false;
+            };
+            let mut read = chat.clone();
+            read.unread = false;
+            let _ = self.store.upsert_chats(&[read]);
+            return true;
         }
         if self.mode.read_only {
-            return;
+            return false;
         }
         // The unread badge is local state, so it clears on both paths. Only the server
         // receipt needs a transport: the Graph engine on work, the consumer
@@ -1895,7 +1906,6 @@ impl AppState {
         let last_message_at = chat.and_then(|chat| chat.last_message_at).unwrap_or(now);
         // Read up to what the receipt says, not now: a message the receipt misses stays unread.
         let _ = self.store.mark_chat_read(conversation_id, last_message_at);
-        self.reload_sidebar(cx);
         if self.engine.is_none() {
             let session = self
                 .personal_session
@@ -1916,7 +1926,7 @@ impl AppState {
                 None
             };
             let Some(horizon) = horizon else {
-                return;
+                return true;
             };
             let conversation_id = conversation_id.to_owned();
             let pending = self.pending_receipts.clone();
@@ -1925,7 +1935,7 @@ impl AppState {
                 .unwrap_or_else(|error| error.into_inner())
                 .insert(conversation_id.clone(), horizon.clone());
             let Some(session) = session else {
-                return;
+                return true;
             };
             drop(crate::runtime::spawn(async move {
                 if session.is_revoked() {
@@ -1946,15 +1956,16 @@ impl AppState {
                     }
                 }
             }));
-            return;
+            return true;
         }
         let Some(engine) = self.engine.clone() else {
-            return;
+            return true;
         };
         let conversation_id = conversation_id.to_owned();
         drop(crate::runtime::spawn(async move {
             engine.mark_read(&conversation_id).await
         }));
+        true
     }
 
     /// Retry receipts that failed while the personal session was unavailable.
