@@ -24,14 +24,14 @@ pub fn message_extras(record: &MessageRecord, my_user_id: Option<&str>) -> Messa
                 mine: summary.mine,
             })
             .collect(),
-        mentions: teams_core::user_mention_inputs(record)
+        mentions: teams_core::editable_mention_inputs(record)
             .into_iter()
-            .map(|input| MentionInfo {
-                user_id: match input.target {
-                    MentionTarget::User { user_id } => Some(user_id),
-                    _ => None,
-                },
-                name: input.text,
+            .filter_map(|input| match input.target {
+                MentionTarget::User { user_id } => Some(MentionInfo {
+                    user_id: Some(user_id),
+                    name: input.text,
+                }),
+                _ => None,
             })
             .collect(),
         files: teams_core::files(record)

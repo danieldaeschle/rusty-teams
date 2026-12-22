@@ -22,6 +22,8 @@ const CONTEXT_KEY: &str = "context";
 
 static URL_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"https://[^\s<>"'\])]+"#).expect("url pattern"));
+static ANCHOR_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("a[href]").expect("anchor selector"));
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadMeeting {
@@ -149,10 +151,19 @@ pub fn find_meeting_link(text: &str) -> Option<(String, MeetingLink)> {
 }
 
 pub fn meeting_link_in_html(html: &str) -> Option<String> {
-    let anchors = Selector::parse("a[href]").ok()?;
+    // The dot of the host can be written as a character reference.
+    if !html.contains("&#")
+        && !html.contains("&period;")
+        && !html
+            .as_bytes()
+            .windows(6)
+            .any(|window| window.eq_ignore_ascii_case(b"teams."))
+    {
+        return None;
+    }
     let fragment = Html::parse_fragment(html);
     let linked = fragment
-        .select(&anchors)
+        .select(&ANCHOR_SELECTOR)
         .filter_map(|anchor| anchor.value().attr("href"))
         .find(|href| parse_meeting_link(href).is_some());
     match linked {
@@ -347,6 +358,10 @@ mod tests {
         assert_eq!(meeting_link_in_html(&anchor).as_deref(), Some(JOIN_LINK));
         let plain = format!("<p>Join {JOIN_LINK}</p>");
         assert_eq!(meeting_link_in_html(&plain).as_deref(), Some(JOIN_LINK));
+        for dot in ["&#46;", "&#x2e;", "&period;"] {
+            let encoded = anchor.replace("teams.", &format!("teams{dot}"));
+            assert_eq!(meeting_link_in_html(&encoded).as_deref(), Some(JOIN_LINK));
+        }
         assert_eq!(
             meeting_link_in_html("<p>see <a href=\"https://example.com\">x</a></p>"),
             None

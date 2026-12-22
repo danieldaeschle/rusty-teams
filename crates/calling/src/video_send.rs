@@ -31,10 +31,11 @@ use crate::effects::CameraEffects;
 use crate::error::{Error, Result};
 use crate::notices::{CAMERA_STOPPED_NOTICE, SCREEN_SHARE_STOPPED_NOTICE, notice_with_detail};
 use crate::screen::{
-    PortalFollowUp, ShareKind, ShareSource, start_portal_capture, start_screen_capture,
+    PortalFollowUp, ScreenFrame, ShareKind, ShareSource, start_portal_capture_frames,
+    start_screen_capture_frames,
 };
 use crate::send_control::{
-    EncoderLimits, LayerPlan, SendLimit, encoder_limits, keyframe_rids, plan_layers,
+    EncoderLimits, LayerPlan, SendLimit, encoder_limits, keyframe_rids, largest_max_fs, plan_layers,
 };
 use crate::standout::StandoutOverlay;
 use crate::timeline::Timeline;
@@ -156,6 +157,36 @@ impl LocalSink {
             });
         }
     }
+
+    pub fn push_screen(&mut self, frame: ScreenFrame) {
+        match frame {
+            ScreenFrame::I420(buffer) => self.push(buffer),
+            #[cfg(target_os = "linux")]
+            ScreenFrame::Native(native) => {
+                if self
+                    .standout
+                    .as_ref()
+                    .is_some_and(StandoutOverlay::is_active)
+                {
+                    if let Some(i420) = native.try_to_i420() {
+                        self.push(i420);
+                    }
+                    return;
+                }
+                if let Some(frame_size) = &self.frame_size {
+                    frame_size.store(
+                        pack_size(native.width(), native.height()),
+                        Ordering::Relaxed,
+                    );
+                }
+                let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, native);
+                frame.timestamp_us = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_micros() as i64);
+                self.source.capture_frame(&frame);
+            }
+        }
+    }
 }
 
 fn pack_size(width: u32, height: u32) -> u64 {
@@ -212,18 +243,23 @@ impl Outgoing {
     }
 }
 
-/// On Linux, screen share asks for the software encoder. The share parameters assume OpenH264 in
-/// screen-content mode; the automatic choice takes a hardware encoder first (VA-API or NVENC),
-/// which has no screen-content mode, and receivers saw text turn into 8x8 and 16x16 blocks at
-/// screen-share bitrates. libwebrtc still creates the first encoder automatically and switches to
-/// the software one at the first bitrate or resolution update, so the first frames of a share may
-/// come from the hardware.
+/// On Linux, screen share defaults to the software encoder (OpenH264 in screen-content mode) so
+/// shared text stays sharp instead of turning into 8x8 and 16x16 blocks under VA-API or NVENC at
+/// screen-share bitrates (#919). Setting `LK_ENABLE_VAAPI_DMABUF=1` on Wayland when VA-API and
+/// PipeWire are available keeps the automatic hardware encoder so PipeWire DMA-BUF frames stay
+/// zero-copy through VA-API VPP and H.264 encode (`LK_DISABLE_VAAPI_DMABUF=1` overrides it).
+/// libwebrtc still creates the first encoder automatically and switches to the software one at the
+/// first bitrate or resolution update, so the first frames of a default share may come from the
+/// hardware.
 ///
 /// Only Linux: nobody has seen blocks from the native encoders on Windows (Media Foundation) or
 /// macOS (VideoToolbox), and OpenH264 there would cost CPU and battery without evidence. Those
 /// platforms keep the automatic choice.
 #[cfg(target_os = "linux")]
 pub(crate) fn prefer_share_encoder(sender: &RtpSender) {
+    if crate::wayland_dmabuf::should_use_vaapi_share_encoder() {
+        return;
+    }
     sender.set_video_encoder_backend(VideoEncoderBackend::Software);
 }
 
@@ -408,6 +444,9 @@ impl LocalVideo {
         source: SendSource,
         limits: &[SendLimit],
     ) -> Result<Option<Vec<LayerPlan>>> {
+        if source == SendSource::Camera {
+            self.blur.set_send_max_fs(largest_max_fs(limits));
+        }
         let sending = match source {
             SendSource::Camera => self.camera_on(),
             SendSource::Screen => self.share_live(),
@@ -646,13 +685,20 @@ impl LocalVideo {
             requested.applied_for = None;
         }
         if let Some(lines) = self.lines.take() {
-            let _ = lines.camera.sender().set_track(None);
-            let _ = Self::set_active(&lines.camera.sender(), false);
+            Self::clear_line(&lines.camera);
             if let Some(share) = lines.share {
-                let _ = share.sender().set_track(None);
-                let _ = Self::set_active(&share.sender(), false);
+                Self::clear_line(&share);
             }
         }
+    }
+
+    pub(crate) fn clear_line(transceiver: &RtpTransceiver) {
+        if transceiver.direction() == RtpTransceiverDirection::Stopped {
+            return;
+        }
+        let sender = transceiver.sender();
+        let _ = sender.set_track(None);
+        let _ = Self::set_active(&sender, false);
     }
 
     pub fn camera_mid(&self) -> Option<String> {
@@ -751,6 +797,10 @@ impl LocalVideo {
 
     pub fn portal_is_open(&self) -> bool {
         self.portal_armed
+    }
+
+    pub fn portal_is_open_for(&self, generation: u64) -> bool {
+        self.portal_armed && self.portal_generation == generation
     }
 
     /// The system picker is open, or its pick is bound but `start_share` has
@@ -983,14 +1033,15 @@ impl LocalVideo {
         .reporting_size(self.camera.frame_size.clone())
     }
 
-    /// Local share frames go to the encoder and to the window in the chat.
+    /// Local share frames go to the encoder; only pattern/test mode publishes
+    /// unused `VideoKey::LocalScreen` self-view pictures so real sharing avoids
+    /// 1080p `I420ToARGB` churn and preserves zero-copy DMA-BUF delivery.
     fn screen_sink(&self) -> LocalSink {
-        LocalSink::new(
-            self.screen.source.clone(),
-            Some((self.hub.clone(), VideoKey::LocalScreen)),
-        )
-        .with_standout(self.blur.clone())
-        .reporting_size(self.screen.frame_size.clone())
+        let self_view =
+            (self.mode == VideoMode::Pattern).then(|| (self.hub.clone(), VideoKey::LocalScreen));
+        LocalSink::new(self.screen.source.clone(), self_view)
+            .with_standout(self.blur.clone())
+            .reporting_size(self.screen.frame_size.clone())
     }
 
     /// A capture thread that was replaced meanwhile must not switch off its successor.
@@ -1254,7 +1305,9 @@ impl LocalVideo {
         self.camera.capture = None;
         self.hub.reset_camera_key();
         self.blur.set_cutout(None);
-        if let Some(lines) = &self.lines {
+        if let Some(lines) = &self.lines
+            && lines.camera.direction() != RtpTransceiverDirection::Stopped
+        {
             let _ = Self::set_active(&lines.camera.sender(), false);
         }
     }
@@ -1307,20 +1360,20 @@ impl LocalVideo {
             &self.share_generation,
             CallCommand::StopShare,
         );
-        let capture = start_portal_capture(
+        let capture = start_portal_capture_frames(
             kind,
             self.share_fps.clone(),
-            move |buffer| sink.push(buffer),
+            move |frame| sink.push_screen(frame),
             move |follow| match follow {
                 PortalFollowUp::Share(source) => {
                     let _ = commands.send(CallCommand::FinishPortalShare { source, generation });
                 }
                 PortalFollowUp::Quiet => {
-                    let _ = commands.send(CallCommand::AbandonPortalShare);
+                    let _ = commands.send(CallCommand::AbandonPortalShare { generation });
                 }
                 PortalFollowUp::Notice(text) => {
                     let _ = updates.send(CallUpdate::Notice(text.to_owned()));
-                    let _ = commands.send(CallCommand::AbandonPortalShare);
+                    let _ = commands.send(CallCommand::AbandonPortalShare { generation });
                 }
             },
             ended,
@@ -1350,10 +1403,10 @@ impl LocalVideo {
             let mut sink = self.screen_sink();
             let capture = match self.mode {
                 VideoMode::Pattern => Capture::Task(spawn_pattern(sink, PatternKind::Screen, None)),
-                _ => start_screen_capture(
+                _ => start_screen_capture_frames(
                     source.clone(),
                     self.share_fps.clone(),
-                    move |buffer| sink.push(buffer),
+                    move |frame| sink.push_screen(frame),
                     self.report_end(
                         SCREEN_SHARE_STOPPED_NOTICE,
                         &self.share_generation,
@@ -1397,6 +1450,13 @@ impl LocalVideo {
     pub fn stop_all(&mut self) {
         self.stop_camera();
         self.stop_share();
+    }
+}
+
+impl Drop for LocalVideo {
+    fn drop(&mut self) {
+        self.stop_all();
+        self.clear_lines();
     }
 }
 
@@ -2078,6 +2138,68 @@ mod tests {
         assert_share_sender(&share_portal, &share_track_id, 10.0);
 
         video.stop_share();
+        peer.close();
+    }
+
+    #[tokio::test]
+    async fn dropping_local_video_stops_captures_and_clears_lines() {
+        let factory = crate::devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let camera = peer
+            .add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec!["camera".into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("camera");
+        let share = peer
+            .add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec!["screen".into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("share");
+        let (updates, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video
+            .set_lines(VideoLines {
+                camera: camera.clone(),
+                share: Some(share.clone()),
+            })
+            .expect("lines");
+        video
+            .start_camera(&DeviceChoice::SystemDefault)
+            .expect("start camera");
+        video
+            .start_share(&ShareSource {
+                id: 0,
+                kind: ShareKind::Screen,
+                title: String::new(),
+            })
+            .expect("start share");
+        assert!(camera.sender().track().is_some());
+        assert!(share.sender().track().is_some());
+        assert!(camera.sender().parameters().encodings[0].active);
+        assert!(share.sender().parameters().encodings[0].active);
+
+        drop(video);
+
+        // Do not call sender.track() after set_track(None): the FFI wrapper crashes on nullptr.
+        assert!(!camera.sender().parameters().encodings[0].active);
+        assert!(!share.sender().parameters().encodings[0].active);
         peer.close();
     }
 

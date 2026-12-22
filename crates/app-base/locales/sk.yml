@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: reakcia nebola odoslaná"
   personal_delete_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: správa nebola odstránená"
   personal_reply_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: možno odosielať iba obyčajné chatové správy"
+  personal_library_download_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: sťahovanie z knižnice súborov nie je podporované"
+  personal_link_download_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: tento odkaz na súbor nemožno stiahnuť"
 settings:
   search:
     no_results: Nenašli sa žiadne nastavenia
@@ -331,6 +333,11 @@ settings:
       detail: "Týmto dňom sa začínajú týždne a mesiace v kalendári aj výbery dátumu"
       auto: "Automaticky (%{day})"
   chats:
+    customize_view: "Prispôsobiť zobrazenie"
+    viewing_chats_channels: "Zobrazenie chatov a kanálov"
+    viewing_chats_channels_detail: "Vyberte spôsob zobrazenia chatov, tímov a kanálov na bočnom paneli."
+    combined: "Kombinované"
+    separate: "Samostatné"
     channel_newest_first: "Najnovšia aktivita ako prvá"
     channel_oldest_first: "Najstaršie ako prvé"
     channel_posts: "Príspevky v kanáli"
@@ -702,7 +709,7 @@ calls:
     noise_suppression: Potlačenie šumu
     music_mode: Hudobný režim
     mic_level: Úroveň mikrofónu
-    push_to_talk: Mikrofón je zapnutý – uvoľnením Ctrl+Space ho stíšite
+    push_to_talk: Mikrofón je zapnutý – uvoľnením klávesov %{keys} ho stíšite
     hand_raised: Zdvihnutá ruka
     hand_position: "Ruka %{position}"
     reconnecting: Znova sa pripája...
@@ -781,6 +788,8 @@ calls:
     err_other_outlook_rsvp: "Na kalendáre Outlook iba na čítanie nemožno odpovedať"
     err_cancelled: "Požiadavka bola zrušená."
     partial_create: "Odkaz na schôdzku je pripravený, ale zápis do kalendára zlyhal pre %{calendars}: %{url}"
+    caldav_save_only: "Schôdzka uložená, ale tento kalendár CalDAV nemôže posielať pozvánky: %{url}"
+    invites_unsent: "Schôdzka uložená, ale pozvánky neboli odoslané: %{url}"
     repeat_never: "Neopakuje sa"
     repeat_daily: "Denne"
     repeat_weekdays: "V pracovné dni"
@@ -855,6 +864,7 @@ calls:
     someone: "Niekto"
     is_sharing: "Používateľ %{name} zdieľa obsah"
     is_sharing_whiteboard: "Používateľ %{name} zdieľa tabuľu"
+    is_sharing_document: "Používateľ %{name} zdieľa dokument"
     ringing: "Vyzváňa"
     calling: "Volá sa..."
     left: "Odišiel"
@@ -1191,6 +1201,7 @@ agents:
     command: "Príkaz"
     command_empty: "Príkaz je prázdny"
     command_hint: "Zadanie sa odošle na štandardný vstup, pokiaľ príkaz neobsahuje {prompt}."
+    answer_without_tool_limit: "Pri „Answer this“ môže tento agent bez opýtania použiť všetky vaše nástroje a servery MCP. Správa od niekoho iného sa ho k tomu môže pokúsiť naviesť."
     distro_name: "Názov distribúcie"
     extra_args: "Ďalšie argumenty"
     extra_args_hint: "Pridajú sa za príkaz agenta."
@@ -1407,6 +1418,8 @@ shortcuts:
     shift: "Shift"
     up: "Hore"
     down: "Dole"
+    left: "Doľava"
+    right: "Doprava"
     enter: "Enter"
     space: "Medzerník"
     page_up: "Page Up"
@@ -1462,6 +1475,10 @@ shortcuts:
     open_saved: "Otvoriť Uložené"
     open_the_lobby_list: "Otvoriť zoznam čakárne"
     open_the_share_menu_or_stop_sharing: "Otvoriť ponuku zdieľania alebo zastaviť zdieľanie"
+    pan_shared_content_up: "Posunúť zdieľaný obsah nahor"
+    pan_shared_content_down: "Posunúť zdieľaný obsah nadol"
+    pan_shared_content_left: "Posunúť zdieľaný obsah doľava"
+    pan_shared_content_right: "Posunúť zdieľaný obsah doprava"
     paragraph: "Odsek"
     paste_as_plain_text: "Vložiť ako obyčajný text"
     pop_out_selected_chat: "Otvoriť vybraný chat v samostatnom okne"
@@ -1532,6 +1549,7 @@ regional:
     "no": Nórsko
     pl: Poľsko
     se: Švédsko
+    tw: Taiwan
     us: Spojené štáty
 text_viewer:
   too_large: "Tento súbor je príliš veľký na zobrazenie náhľadu (viac ako %{size})."
@@ -1682,6 +1700,9 @@ conversation:
   no_posts: "V tomto kanáli zatiaľ nie sú žiadne príspevky"
 proposal:
   send_and_allow: Odoslať a povoliť na
+  pill_unreact: "odstrániť %{emoji}"
+  pill_delete: "odstrániť túto správu"
+  pill_edit: "zmeniť text na"
   duration_minutes: "%{minutes} min"
   duration_hours: "%{hours} h"
   duration_hours_minutes: "%{hours} h %{minutes} min"
@@ -1705,6 +1726,8 @@ proposal:
   request_changes_placeholder: "Čo má agent %{agent} zmeniť?"
   send_feedback: "Odoslať agentovi %{agent}"
   revision_waiting: "Čaká sa, kým agent %{agent} text prepíše: %{feedback}"
+  revision_unheard: "%{agent} nie je pripojený: %{feedback}"
+  write_myself: "Napísať sám"
 composer:
   emoji_gifs_stickers: "Emoji, GIF-y a nálepky"
   placeholder: Napíšte správu
@@ -1816,7 +1839,10 @@ composer:
     style_heading_2: "Nadpis 2"
     style_heading_3: "Nadpis 3"
   mention:
+    add_someone: "Pridať niekoho do chatu"
     channel: "Kanál"
+    everyone: "Upozorniť všetkých v chate"
+    suggestions: "Návrhy"
     tag: "Značka"
     team: "Tím"
   plus:
@@ -1904,6 +1930,8 @@ composer:
   upload:
     paste_failed: "Nepodarilo sa vložiť %{name}."
   table_edit:
+    select_row: "Vybrať riadok"
+    select_column: "Vybrať stĺpec"
     insert_row_above: "Vložiť riadok nad"
     insert_row_below: "Vložiť riadok pod"
     insert_column_left: "Vložiť stĺpec vľavo"
@@ -2350,6 +2378,9 @@ attachments:
   upload_failed: "Nahrávanie zlyhalo."
   uploading: "Nahráva sa %{percent} %"
 card:
+  image_unavailable: "Obrázok nie je dostupný"
+  unknown_app: "Neznáma aplikácia"
+  via_app: "Cez %{app}"
   collapse: "Zbaliť"
   copy_code: "Kopírovať kód"
   expand_lines: "Rozbaliť (ďalších %{hidden} riadkov)"
@@ -2475,6 +2506,7 @@ message_row:
   send_now: "Odoslať teraz"
 new_chat:
   group_name_placeholder: "Názov skupiny (nepovinné)"
+  invite_email: "Pozvať %{email}"
   name: "Názov"
   new_group: "Nový skupinový chat s vami a ďalšími %{count} ľuďmi"
   no_messages: "Zatiaľ žiadne správy. Pozdravte ostatných."
@@ -2662,6 +2694,9 @@ agent_api:
   could_not_create: "Nepodarilo sa vytvoriť %{subject}: %{reason}"
   proposes_reply: "Agent %{agent} navrhuje odpoveď"
   proposes_reaction: "Agent %{agent} navrhuje reakciu"
+  proposes_edit: "%{agent} navrhuje úpravu"
+  proposes_delete: "%{agent} navrhuje odstrániť správu"
+  proposes_unreact: "%{agent} navrhuje odstrániť reakciu"
   headline_in: "%{title} v chate %{chat}"
   reaction_to: "%{glyph} k správe: %{excerpt}"
   not_in_contacts: "%{name} (nie je vo vašich kontaktoch)"

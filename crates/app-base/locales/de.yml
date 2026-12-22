@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Reaktion nicht gesendet"
   personal_delete_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Nachricht nicht gelöscht"
   personal_reply_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Es können nur einfache Chat-Nachrichten gesendet werden"
+  personal_library_download_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Downloads aus der Dateibibliothek werden nicht unterstützt"
+  personal_link_download_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Dieser Dateilink kann nicht heruntergeladen werden"
 settings:
   search:
     no_results: Keine Einstellungen gefunden
@@ -331,6 +333,11 @@ settings:
       detail: "Wochen, Monate und Datumsauswahl im Kalender beginnen an diesem Tag"
       auto: "Automatisch (%{day})"
   chats:
+    customize_view: "Ansicht anpassen"
+    viewing_chats_channels: "Anzeige von Chats und Kanälen"
+    viewing_chats_channels_detail: "Wählen Sie, wie Chats, Teams und Kanäle in der Seitenleiste angezeigt werden."
+    combined: "Kombiniert"
+    separate: "Getrennt"
     channel_newest_first: "Neueste Aktivität zuerst"
     channel_oldest_first: "Älteste zuerst"
     channel_posts: "Kanalbeiträge"
@@ -702,7 +709,7 @@ calls:
     noise_suppression: Rauschunterdrückung
     music_mode: Musikmodus
     mic_level: Mikrofonpegel
-    push_to_talk: Entstummt – Strg+Leertaste loslassen zum Stummschalten
+    push_to_talk: Entstummt – %{keys} loslassen zum Stummschalten
     hand_raised: Hand gehoben
     hand_position: "Hand %{position}"
     reconnecting: Verbindung wird wiederhergestellt...
@@ -781,6 +788,8 @@ calls:
     err_other_outlook_rsvp: "Schreibgeschützte Outlook-Kalender können keine Antwort senden"
     err_cancelled: "Die Anfrage wurde abgebrochen."
     partial_create: "Besprechungslink bereit, aber das Schreiben in den Kalender ist fehlgeschlagen für %{calendars}: %{url}"
+    caldav_save_only: "Besprechung gespeichert, aber dieser CalDAV-Kalender kann keine Einladungen senden: %{url}"
+    invites_unsent: "Besprechung gespeichert, aber die Einladungen wurden nicht gesendet: %{url}"
     repeat_never: "Wird nicht wiederholt"
     repeat_daily: "Täglich"
     repeat_weekdays: "Werktags"
@@ -855,6 +864,7 @@ calls:
     someone: "Jemand"
     is_sharing: "%{name} gibt den Bildschirm frei"
     is_sharing_whiteboard: "%{name} teilt ein Whiteboard"
+    is_sharing_document: "%{name} teilt ein Dokument"
     ringing: "Es klingelt"
     calling: "Anruf wird aufgebaut..."
     left: "Hat verlassen"
@@ -1191,6 +1201,7 @@ agents:
     command: "Befehl"
     command_empty: "Der Befehl ist leer"
     command_hint: "Der Prompt geht an stdin, ausser der Befehl enthält {prompt}."
+    answer_without_tool_limit: "Bei \"Answer this\" kann dieser Agent alle deine Werkzeuge und MCP-Server ohne Rückfrage nutzen. Eine Nachricht von jemand anderem könnte versuchen, ihn dazu zu bringen."
     distro_name: "Distributionsname"
     extra_args: "Zusätzliche Argumente"
     extra_args_hint: "Werden nach dem Agentenbefehl angefügt."
@@ -1407,6 +1418,8 @@ shortcuts:
     shift: "Umschalt"
     up: "Nach oben"
     down: "Nach unten"
+    left: "Nach links"
+    right: "Nach rechts"
     enter: "Eingabe"
     space: "Leertaste"
     page_up: "Bild auf"
@@ -1462,6 +1475,10 @@ shortcuts:
     open_saved: "Gespeichert öffnen"
     open_the_lobby_list: "Warteraumliste öffnen"
     open_the_share_menu_or_stop_sharing: "Freigabemenü öffnen oder Freigabe beenden"
+    pan_shared_content_up: "Freigegebenen Inhalt nach oben verschieben"
+    pan_shared_content_down: "Freigegebenen Inhalt nach unten verschieben"
+    pan_shared_content_left: "Freigegebenen Inhalt nach links verschieben"
+    pan_shared_content_right: "Freigegebenen Inhalt nach rechts verschieben"
     paragraph: "Absatz"
     paste_as_plain_text: "Als reinen Text einfügen"
     pop_out_selected_chat: "Ausgewählten Chat in eigenem Fenster öffnen"
@@ -1532,6 +1549,7 @@ regional:
     "no": Norwegen
     pl: Polen
     se: Schweden
+    tw: Taiwan
     us: Vereinigte Staaten
 text_viewer:
   too_large: "Diese Datei ist zu gross für die Vorschau (über %{size})."
@@ -1682,6 +1700,9 @@ conversation:
   no_posts: "In diesem Kanal gibt es noch keine Beiträge"
 proposal:
   send_and_allow: Senden und erlauben für
+  pill_unreact: "%{emoji} entfernen"
+  pill_delete: "diese Nachricht löschen"
+  pill_edit: "Text ändern in"
   duration_minutes: "%{minutes} Min."
   duration_hours: "%{hours} Std."
   duration_hours_minutes: "%{hours} Std. %{minutes} Min."
@@ -1705,6 +1726,8 @@ proposal:
   request_changes_placeholder: "Was soll %{agent} ändern?"
   send_feedback: "An %{agent} senden"
   revision_waiting: "Wartet auf neue Fassung von %{agent}: %{feedback}"
+  revision_unheard: "%{agent} ist nicht verbunden: %{feedback}"
+  write_myself: "Selbst schreiben"
 composer:
   emoji_gifs_stickers: "Emoji, GIFs und Sticker"
   placeholder: Nachricht eingeben
@@ -1816,7 +1839,10 @@ composer:
     style_heading_2: "Überschrift 2"
     style_heading_3: "Überschrift 3"
   mention:
+    add_someone: "Jemanden zum Chat hinzufügen"
     channel: "Kanal"
+    everyone: "Alle im Chat benachrichtigen"
+    suggestions: "Vorschläge"
     tag: "Tag"
     team: "Team"
   plus:
@@ -1908,6 +1934,8 @@ composer:
     insert_row_below: "Zeile unterhalb einfügen"
     insert_column_left: "Spalte links einfügen"
     insert_column_right: "Spalte rechts einfügen"
+    select_row: "Zeile auswählen"
+    select_column: "Spalte auswählen"
     delete_row: "Zeile löschen"
     delete_column: "Spalte löschen"
     delete_table: "Tabelle löschen"
@@ -2350,6 +2378,9 @@ attachments:
   upload_failed: "Hochladen fehlgeschlagen."
   uploading: "Hochladen %{percent} %"
 card:
+  image_unavailable: "Bild nicht verfügbar"
+  unknown_app: "Unbekannte App"
+  via_app: "Über %{app}"
   collapse: "Einklappen"
   copy_code: "Code kopieren"
   expand_lines: "Erweitern (%{hidden} weitere Zeilen)"
@@ -2475,6 +2506,7 @@ message_row:
   send_now: "Jetzt senden"
 new_chat:
   group_name_placeholder: "Gruppenname (optional)"
+  invite_email: "%{email} einladen"
   name: "Name"
   new_group: "Neuer Gruppenchat mit Ihnen und %{count} Personen"
   no_messages: "Noch keine Nachrichten. Sag Hallo."
@@ -2662,6 +2694,9 @@ agent_api:
   could_not_create: "%{subject} konnte nicht erstellt werden: %{reason}"
   proposes_reply: "%{agent} schlägt eine Antwort vor"
   proposes_reaction: "%{agent} schlägt eine Reaktion vor"
+  proposes_edit: "%{agent} schlägt eine Änderung vor"
+  proposes_delete: "%{agent} schlägt vor, eine Nachricht zu löschen"
+  proposes_unreact: "%{agent} schlägt vor, eine Reaktion zu entfernen"
   headline_in: "%{title} in %{chat}"
   reaction_to: "%{glyph} auf: %{excerpt}"
   not_in_contacts: "%{name} (nicht in Ihren Kontakten)"

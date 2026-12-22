@@ -551,6 +551,7 @@ const KIND_MUTED: &str = "MutedChats";
 const META_MUTED_SECTION: &str = "chat_section_muted";
 const META_MEETING_SECTION: &str = "chat_section_meeting";
 const META_MESSAGE_PREVIEWS: &str = "chat_list_message_previews";
+const META_COMBINED_VIEW: &str = "combined_chat_view";
 const META_ADAPTIVE_RAIL: &str = "adaptive_rail";
 
 fn to_record(folder: &ChatFolder) -> FolderRecord {
@@ -586,33 +587,46 @@ fn from_record(record: FolderRecord) -> ChatFolder {
     }
 }
 
-pub fn stored_section_settings(store: &Store) -> ChatSectionSettings {
-    let read = |key: &str| {
-        store
-            .meta(key)
-            .ok()
-            .flatten()
-            .and_then(|value| value.parse().ok())
-    };
-    ChatSectionSettings {
-        muted: read(META_MUTED_SECTION),
-        meeting: read(META_MEETING_SECTION),
-        message_previews: read(META_MESSAGE_PREVIEWS),
-        adaptive_rail: read(META_ADAPTIVE_RAIL),
-    }
+pub fn stored_section_settings(store: &Store) -> Result<ChatSectionSettings> {
+    let [
+        muted,
+        meeting,
+        message_previews,
+        adaptive_rail,
+        combined_view,
+    ] = store
+        .org_meta_snapshot([
+            META_MUTED_SECTION,
+            META_MEETING_SECTION,
+            META_MESSAGE_PREVIEWS,
+            META_ADAPTIVE_RAIL,
+            META_COMBINED_VIEW,
+        ])?
+        .map(|value| value.and_then(|value| value.parse().ok()));
+    Ok(ChatSectionSettings {
+        muted,
+        meeting,
+        message_previews,
+        adaptive_rail,
+        combined_view,
+    })
 }
 
 pub fn store_section_settings(store: &Store, settings: &ChatSectionSettings) -> Result<()> {
-    for (key, value) in [
+    let values = [
         (META_MUTED_SECTION, settings.muted),
         (META_MEETING_SECTION, settings.meeting),
         (META_ADAPTIVE_RAIL, settings.adaptive_rail),
+        (META_COMBINED_VIEW, settings.combined_view),
         (META_MESSAGE_PREVIEWS, settings.message_previews),
-    ] {
-        let text = value.map(|enabled| enabled.to_string()).unwrap_or_default();
-        store.set_meta(key, &text)?;
-    }
-    Ok(())
+    ]
+    .map(|(key, value)| {
+        (
+            key,
+            value.map(|enabled| enabled.to_string()).unwrap_or_default(),
+        )
+    });
+    Ok(store.set_org_meta_batch(&values)?)
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -679,7 +693,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     fn apply_section_settings(&self, settings: &ChatSectionSettings) -> Result<()> {
-        if stored_section_settings(&self.store) != *settings {
+        if stored_section_settings(&self.store).as_ref().ok() != Some(settings) {
             store_section_settings(&self.store, settings)?;
             let _ = self.events.send(CoreEvent::FoldersChanged);
         }
@@ -691,9 +705,22 @@ impl<R: Remote> SyncEngine<R> {
         self.folder_source()?
             .set_section_enabled(section, enabled)
             .await?;
-        let mut settings = stored_section_settings(&self.store);
-        settings.set(section, enabled);
-        self.apply_section_settings(&settings)
+        let key = match section {
+            ChatSection::Muted => META_MUTED_SECTION,
+            ChatSection::Meeting => META_MEETING_SECTION,
+            ChatSection::MessagePreviews => META_MESSAGE_PREVIEWS,
+            ChatSection::CombinedView => META_COMBINED_VIEW,
+        };
+        let mut values = vec![(key, enabled.to_string())];
+        if section == ChatSection::CombinedView {
+            values.push((META_ADAPTIVE_RAIL, true.to_string()));
+        }
+        if let Err(error) = self.store.set_org_meta_batch(&values) {
+            self.report(format!("cannot cache chat list setting: {error}"));
+        } else {
+            let _ = self.events.send(CoreEvent::FoldersChanged);
+        }
+        Ok(())
     }
 
     pub async fn set_skin_tone(&self, tone: u8) -> Result<()> {

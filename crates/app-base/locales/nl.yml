@@ -267,6 +267,11 @@ settings:
       detail: Kalenderweken, maanden en datumkiezers beginnen op deze dag
       auto: "Automatisch (%{day})"
   chats:
+    customize_view: "Weergave aanpassen"
+    viewing_chats_channels: "Chats en kanalen weergeven"
+    viewing_chats_channels_detail: "Kies hoe chats, teams en kanalen worden weergegeven in de zijbalk."
+    combined: "Gecombineerd"
+    separate: "Gescheiden"
     density: Berichtdichtheid
     read_receipts: Leesbevestigingen
     message_actions: Berichtacties tonen bij rechtsklikken
@@ -499,7 +504,7 @@ calls:
     camera_on_first: Zet eerst je camera aan
     noise_suppression: Ruisonderdrukking
     music_mode: Muziekmodus
-    push_to_talk: "Niet gedempt: laat Ctrl+Spatie los om te dempen"
+    push_to_talk: "Niet gedempt: laat %{keys} los om te dempen"
     hand_raised: Hand opgestoken
     hand_position: "Hand %{position}"
     reconnecting: Opnieuw verbinden...
@@ -798,6 +803,8 @@ shortcuts:
   search: "Zoeken op actie of toetsen"
   empty: "Geen overeenkomende sneltoetsen"
   title: Sneltoetsen
+  key:
+    space: Spatie
   group:
     general: Algemeen
     navigation: Navigatie
@@ -833,6 +840,7 @@ regional:
     "no": Noorwegen
     pl: Polen
     se: Zweden
+    tw: Taiwan
     us: Verenigde Staten
 shared_tab:
   copy_links: "Koppelingen kopiëren (%{count})"

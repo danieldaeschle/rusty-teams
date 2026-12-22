@@ -9,8 +9,13 @@ use crate::browser_sign_in::BrowserSignInState;
 
 pub const SHOW_AFTER: Duration = Duration::from_secs(4);
 pub const CONNECTING_SHOW_AFTER: Duration = Duration::from_secs(15);
+/// The hidden browser can lose its Teams tab for a few seconds while it restarts or reloads, and
+/// the backend retries that on its own: offer to sign in only once it lasted this long.
+pub const SIGN_IN_LOST_SHOW_AFTER: Duration = Duration::from_secs(30);
 pub const MIN_VISIBLE: Duration = Duration::from_secs(3);
 const DEMO_OFFLINE_VARIABLE: &str = "TEAMS_DEMO_OFFLINE";
+/// The value of `TEAMS_DEMO_OFFLINE` that shows the banner of a lost sign-in instead.
+const DEMO_SIGN_IN_LOST: &str = "sign-in";
 /// Shows the sign-in banner in the demo, its value as the host the window shows.
 const DEMO_SIGN_IN_VARIABLE: &str = "TEAMS_DEMO_SIGN_IN";
 const DEMO_LAST_SYNC_AGO: chrono::Duration = chrono::Duration::minutes(12);
@@ -20,6 +25,9 @@ pub enum BannerKind {
     Connecting,
     Reconnecting,
     Offline,
+    /// The hidden browser has had no Teams tab for a while, e.g. after a sign-in window closed
+    /// before the sign-in finished: a new sign-in brings the tab back.
+    SignInLost,
     SignIn,
     UnsupportedAccount,
     LiveUnavailable,
@@ -57,7 +65,9 @@ pub fn banner_kind(
         ConnectionState::Connecting => return Some(BannerKind::Connecting),
         ConnectionState::LoginRequired => return Some(BannerKind::SignIn),
         ConnectionState::UnsupportedAccount => return Some(BannerKind::UnsupportedAccount),
-        ConnectionState::NoBrowser | ConnectionState::NoAppTab | ConnectionState::Failed(_) => {
+        // A browser that is missing or did not start cannot open a sign-in window either.
+        ConnectionState::NoAppTab => return Some(BannerKind::SignInLost),
+        ConnectionState::NoBrowser | ConnectionState::Failed(_) => {
             return Some(BannerKind::Offline);
         }
         ConnectionState::Online => {}
@@ -84,27 +94,20 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
             ..text("auth.banner.reconnecting")
         },
         BannerKind::Offline => BannerText {
-            detail: last_sync.map(|time| {
-                app_base::ui_locale::tr("auth.banner.last_synced").replace(
-                    "%{time}",
-                    &app_base::format::clock_label(&time.with_timezone(&Local)),
-                )
-            }),
+            detail: last_sync_detail(last_sync),
             ..text("auth.banner.offline")
         },
-        BannerKind::SignIn | BannerKind::UnsupportedAccount => {
+        BannerKind::SignIn | BannerKind::UnsupportedAccount | BannerKind::SignInLost => {
             let key = match kind {
                 BannerKind::SignIn => "auth.banner.sign_in",
+                BannerKind::SignInLost => "auth.banner.offline",
                 _ => "auth.banner.personal_account_unsupported",
             };
-            #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(unused_mut))]
             let mut banner = text(key);
-            // Windows signs in through the embedded view. The managed window exists
-            // only on Linux and macOS, so other platforms get no button.
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            {
-                banner.action = Some(app_base::ui_locale::tr("auth.sign_in"));
+            if kind == BannerKind::SignInLost {
+                banner.detail = last_sync_detail(last_sync);
             }
+            banner.action = Some(app_base::ui_locale::tr("auth.sign_in"));
             banner
         }
         BannerKind::LiveUnavailable => BannerText {
@@ -112,6 +115,15 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
             ..text("auth.banner.live_unavailable")
         },
     }
+}
+
+fn last_sync_detail(last_sync: Option<DateTime<Utc>>) -> Option<String> {
+    last_sync.map(|time| {
+        app_base::ui_locale::tr("auth.banner.last_synced").replace(
+            "%{time}",
+            &app_base::format::clock_label(&time.with_timezone(&Local)),
+        )
+    })
 }
 
 /// The host the sign-in window shows, so the user can tell whose page asks for the password.
@@ -128,7 +140,7 @@ fn sign_in_page_detail(kind: BannerKind, host: Option<&str>) -> Option<String> {
 fn leave_label(kind: BannerKind, orgs: &app_base::orgs::Orgs) -> Option<String> {
     let stuck = matches!(
         kind,
-        BannerKind::SignIn | BannerKind::Connecting | BannerKind::Offline
+        BannerKind::SignIn | BannerKind::Connecting | BannerKind::Offline | BannerKind::SignInLost
     );
     stuck.then(|| back_to_home(orgs)).flatten()
 }
@@ -145,6 +157,9 @@ fn back_to_home(orgs: &app_base::orgs::Orgs) -> Option<String> {
 pub struct BannerTiming {
     bad_since: Option<Instant>,
     shown: Option<(BannerKind, Instant)>,
+    /// Since when the Teams tab is missing: Sign in waits for this episode alone, not for an
+    /// earlier bad state or a banner already on screen.
+    lost_since: Option<Instant>,
 }
 
 impl BannerTiming {
@@ -153,7 +168,29 @@ impl BannerTiming {
     }
 
     /// Returns when to check again, if the visible banner may change without a new state.
+    /// A missing Teams tab shows as Offline until it lasted SIGN_IN_LOST_SHOW_AFTER.
     pub fn update(&mut self, wanted: Option<BannerKind>, now: Instant) -> Option<Duration> {
+        let mut lost_wait = None;
+        let wanted = if wanted == Some(BannerKind::SignInLost) {
+            let lasted = now.duration_since(*self.lost_since.get_or_insert(now));
+            if lasted >= SIGN_IN_LOST_SHOW_AFTER {
+                wanted
+            } else {
+                lost_wait = Some(SIGN_IN_LOST_SHOW_AFTER - lasted);
+                Some(BannerKind::Offline)
+            }
+        } else {
+            self.lost_since = None;
+            wanted
+        };
+        let recheck = self.update_kind(wanted, now);
+        match (recheck, lost_wait) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn update_kind(&mut self, wanted: Option<BannerKind>, now: Instant) -> Option<Duration> {
         match wanted {
             Some(kind) => {
                 let bad_since = *self.bad_since.get_or_insert(now);
@@ -202,15 +239,18 @@ impl AppState {
                 self.sign_in_host = Some(host);
                 Some(BannerKind::SignIn)
             } else {
-                let offline = std::env::var_os(DEMO_OFFLINE_VARIABLE).is_some();
-                if offline {
+                let offline = std::env::var(DEMO_OFFLINE_VARIABLE).ok();
+                if offline.is_some() {
                     self.last_sync
                         .get_or_insert_with(|| Utc::now() - DEMO_LAST_SYNC_AGO);
                 }
-                offline.then_some(BannerKind::Offline)
+                offline.map(|value| match value.as_str() {
+                    DEMO_SIGN_IN_LOST => BannerKind::SignInLost,
+                    _ => BannerKind::Offline,
+                })
             }
         } else {
-            banner_kind(&self.connection, self.live, &self.browser_sign_in)
+            self.wanted_banner()
         };
         let before = self.connection_banner.visible();
         let recheck = self.connection_banner.update(wanted, Instant::now());
@@ -243,6 +283,33 @@ impl AppState {
         Some(banner)
     }
 
+    /// The banner the current state asks for. Sign in needs the managed browser (none with
+    /// `--endpoint`), and its plain window signs in to the home org only, so a guest org that
+    /// lost its tab keeps the offline banner and its way home.
+    fn wanted_banner(&self) -> Option<BannerKind> {
+        let kind = banner_kind(&self.connection, self.live, &self.browser_sign_in);
+        if kind == Some(BannerKind::SignInLost)
+            && (self.browser.is_none() || self.orgs.active_guest().is_some())
+        {
+            return Some(BannerKind::Offline);
+        }
+        kind
+    }
+
+    /// Whether the banner's action opens the sign-in window rather than retrying the live
+    /// connection: the banner on screen must offer it and the current state still ask for it. A
+    /// banner stays up to MIN_VISIBLE after the connection came back, and must not open a window
+    /// then.
+    pub fn banner_action_signs_in(&self) -> bool {
+        let signs_in = |kind: Option<BannerKind>| {
+            matches!(
+                kind,
+                Some(BannerKind::SignIn | BannerKind::SignInLost | BannerKind::UnsupportedAccount)
+            )
+        };
+        signs_in(self.connection_banner.visible()) && signs_in(self.wanted_banner())
+    }
+
     pub fn retry_live(&mut self) {
         if let Some(retry) = &self.live_retry {
             retry.notify_one();
@@ -257,8 +324,9 @@ mod tests {
     use chrono::Utc;
 
     use super::{
-        BannerKind, BannerTiming, CONNECTING_SHOW_AFTER, MIN_VISIBLE, SHOW_AFTER, back_to_home,
-        banner_kind, banner_text, leave_label, sign_in_page_detail,
+        BannerKind, BannerTiming, CONNECTING_SHOW_AFTER, MIN_VISIBLE, SHOW_AFTER,
+        SIGN_IN_LOST_SHOW_AFTER, back_to_home, banner_kind, banner_text, leave_label,
+        sign_in_page_detail,
     };
 
     use crate::backend::{ConnectionState, LiveState};
@@ -270,6 +338,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             guest,
+            member: false,
         };
         let mut orgs = Orgs {
             active: Some("bbbb-02".into()),
@@ -387,6 +456,22 @@ mod tests {
             Some(BannerKind::Offline)
         );
         assert_eq!(
+            banner_kind(&ConnectionState::NoAppTab, LiveState::Off, &idle),
+            Some(BannerKind::SignInLost)
+        );
+        assert_eq!(
+            banner_kind(&ConnectionState::NoBrowser, LiveState::Off, &idle),
+            Some(BannerKind::Offline)
+        );
+        assert_eq!(
+            banner_kind(
+                &ConnectionState::Connecting,
+                LiveState::Off,
+                &crate::browser_sign_in::BrowserSignInState::Failed("chrome not found".into())
+            ),
+            Some(BannerKind::Offline)
+        );
+        assert_eq!(
             banner_kind(
                 &ConnectionState::Connecting,
                 LiveState::Off,
@@ -407,17 +492,70 @@ mod tests {
                 .is_some()
         );
         assert!(banner_text(BannerKind::Reconnecting, None).action.is_some());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert!(banner_text(BannerKind::SignIn, None).action.is_some());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert!(
             banner_text(BannerKind::UnsupportedAccount, None)
                 .action
                 .is_some()
         );
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        assert!(banner_text(BannerKind::SignIn, None).action.is_none());
         assert!(banner_text(BannerKind::Offline, None).action.is_none());
+    }
+
+    /// The hidden browser losing its tab for a moment while it reloads shows the plain offline
+    /// banner; Sign in comes once the tab has been missing SIGN_IN_LOST_SHOW_AFTER.
+    #[test]
+    fn a_short_loss_of_the_teams_tab_offers_no_sign_in() {
+        let mut timing = BannerTiming::default();
+        let start = Instant::now();
+        assert_eq!(
+            timing.update(Some(BannerKind::SignInLost), start),
+            Some(SHOW_AFTER)
+        );
+        assert_eq!(
+            timing.update(Some(BannerKind::SignInLost), start + SHOW_AFTER),
+            Some(SIGN_IN_LOST_SHOW_AFTER - SHOW_AFTER)
+        );
+        assert_eq!(timing.visible(), Some(BannerKind::Offline));
+        timing.update(
+            Some(BannerKind::SignInLost),
+            start + SIGN_IN_LOST_SHOW_AFTER,
+        );
+        assert_eq!(timing.visible(), Some(BannerKind::SignInLost));
+    }
+
+    /// An earlier bad state, or a banner already on screen, does not count toward the wait.
+    #[test]
+    fn sign_in_waits_for_the_loss_of_the_tab_itself() {
+        let mut timing = BannerTiming::default();
+        let start = Instant::now();
+        timing.update(Some(BannerKind::Offline), start);
+        timing.update(Some(BannerKind::Offline), start + SIGN_IN_LOST_SHOW_AFTER);
+        assert_eq!(timing.visible(), Some(BannerKind::Offline));
+        let lost = start + SIGN_IN_LOST_SHOW_AFTER;
+        timing.update(Some(BannerKind::SignInLost), lost);
+        timing.update(Some(BannerKind::SignInLost), lost + SHOW_AFTER);
+        assert_eq!(timing.visible(), Some(BannerKind::Offline));
+        timing.update(Some(BannerKind::SignInLost), lost + SIGN_IN_LOST_SHOW_AFTER);
+        assert_eq!(timing.visible(), Some(BannerKind::SignInLost));
+        // The tab came back for a moment: the next loss waits again.
+        timing.update(
+            Some(BannerKind::Offline),
+            lost + SIGN_IN_LOST_SHOW_AFTER * 2,
+        );
+        timing.update(
+            Some(BannerKind::SignInLost),
+            lost + SIGN_IN_LOST_SHOW_AFTER * 2,
+        );
+        assert_eq!(timing.visible(), Some(BannerKind::Offline));
+    }
+
+    /// A lost sign-in says the same as the offline banner and offers to sign in again (#1270).
+    #[test]
+    fn a_lost_sign_in_offers_to_sign_in_again() {
+        let lost = banner_text(BannerKind::SignInLost, Some(Utc::now()));
+        assert_eq!(lost.text, banner_text(BannerKind::Offline, None).text);
+        assert!(lost.detail.is_some());
+        assert_eq!(lost.action, Some(app_base::ui_locale::tr("auth.sign_in")));
     }
 
     #[test]

@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Not available on personal Teams Free yet: reaction not sent"
   personal_delete_unavailable: "Not available on personal Teams Free yet: message not deleted"
   personal_reply_unavailable: "Not available on personal Teams Free yet: only plain chat messages can be sent"
+  personal_library_download_unavailable: "Not available on personal Teams Free yet: file library downloads are not supported"
+  personal_link_download_unavailable: "Not available on personal Teams Free yet: this file link cannot be downloaded"
 settings:
   search:
     no_results: No settings found
@@ -331,6 +333,11 @@ settings:
       detail: "Calendar weeks, months and date pickers start on this day"
       auto: "Automatic (%{day})"
   chats:
+    customize_view: "Customize view"
+    viewing_chats_channels: "Viewing chats and channels"
+    viewing_chats_channels_detail: "Choose how chats, teams, and channels appear in the sidebar."
+    combined: "Combined"
+    separate: "Separate"
     channel_newest_first: "Newest activity first"
     channel_oldest_first: "Oldest first"
     channel_posts: "Channel posts"
@@ -702,7 +709,7 @@ calls:
     noise_suppression: Noise suppression
     music_mode: Music mode
     mic_level: Microphone level
-    push_to_talk: Unmuted - release Ctrl+Space to mute
+    push_to_talk: Unmuted - release %{keys} to mute
     hand_raised: Hand raised
     hand_position: "Hand %{position}"
     reconnecting: Reconnecting...
@@ -781,6 +788,8 @@ calls:
     err_other_outlook_rsvp: "Read-only Outlook calendars cannot RSVP"
     err_cancelled: "The request was cancelled."
     partial_create: "Meeting link ready, but calendar write failed for %{calendars}: %{url}"
+    caldav_save_only: "Meeting saved, but this CalDAV calendar cannot send invitations: %{url}"
+    invites_unsent: "Meeting saved, but invitations were not sent: %{url}"
     repeat_never: "Does not repeat"
     repeat_daily: "Daily"
     repeat_weekdays: "Weekdays"
@@ -855,6 +864,7 @@ calls:
     someone: "Someone"
     is_sharing: "%{name} is sharing"
     is_sharing_whiteboard: "%{name} is sharing a whiteboard"
+    is_sharing_document: "%{name} is sharing a document"
     ringing: "Ringing"
     calling: "Calling..."
     left: "Left"
@@ -1191,6 +1201,7 @@ agents:
     command: "Command"
     command_empty: "The command is empty"
     command_hint: "The prompt goes to stdin unless the command has {prompt}."
+    answer_without_tool_limit: "With \"Answer this\" this agent can use all your tools and MCP servers without asking. A message from someone else could try to make it do that."
     distro_name: "Distro name"
     extra_args: "Extra args"
     extra_args_hint: "Added after the agent command."
@@ -1407,6 +1418,8 @@ shortcuts:
     shift: "Shift"
     up: "Up"
     down: "Down"
+    left: "Left"
+    right: "Right"
     enter: "Enter"
     space: "Space"
     page_up: "Page Up"
@@ -1462,6 +1475,10 @@ shortcuts:
     open_saved: "Open Saved"
     open_the_lobby_list: "Open the lobby list"
     open_the_share_menu_or_stop_sharing: "Open the share menu or stop sharing"
+    pan_shared_content_up: "Pan shared content up"
+    pan_shared_content_down: "Pan shared content down"
+    pan_shared_content_left: "Pan shared content left"
+    pan_shared_content_right: "Pan shared content right"
     paragraph: "Paragraph"
     paste_as_plain_text: "Paste as plain text"
     pop_out_selected_chat: "Pop out selected chat"
@@ -1532,6 +1549,7 @@ regional:
     "no": Norway
     pl: Poland
     se: Sweden
+    tw: Taiwan
     us: United States
 text_viewer:
   too_large: "This file is too large to preview (over %{size})."
@@ -1682,6 +1700,9 @@ conversation:
   no_posts: "No posts in this channel yet"
 proposal:
   send_and_allow: Send and allow for
+  pill_unreact: "remove %{emoji}"
+  pill_delete: "delete this message"
+  pill_edit: "change the text to"
   duration_minutes: "%{minutes} min"
   duration_hours: "%{hours} h"
   duration_hours_minutes: "%{hours} h %{minutes} min"
@@ -1705,6 +1726,8 @@ proposal:
   request_changes_placeholder: "What should %{agent} change?"
   send_feedback: "Send to %{agent}"
   revision_waiting: "Waiting for %{agent} to rewrite it: %{feedback}"
+  revision_unheard: "%{agent} is not connected: %{feedback}"
+  write_myself: "Write it myself"
 composer:
   emoji_gifs_stickers: "Emoji, GIFs and Stickers"
   placeholder: Type a message
@@ -1816,7 +1839,10 @@ composer:
     style_heading_2: "Heading 2"
     style_heading_3: "Heading 3"
   mention:
+    add_someone: "Add someone to the chat"
     channel: "Channel"
+    everyone: "Notify everyone in the chat"
+    suggestions: "Suggestions"
     tag: "Tag"
     team: "Team"
   plus:
@@ -1908,6 +1934,8 @@ composer:
     insert_row_below: "Insert row below"
     insert_column_left: "Insert column to the left"
     insert_column_right: "Insert column to the right"
+    select_row: "Select row"
+    select_column: "Select column"
     delete_row: "Delete row"
     delete_column: "Delete column"
     delete_table: "Delete table"
@@ -2350,6 +2378,9 @@ attachments:
   upload_failed: "Upload failed."
   uploading: "Uploading %{percent} %"
 card:
+  image_unavailable: "Image unavailable"
+  unknown_app: "Unknown app"
+  via_app: "Via %{app}"
   collapse: "Collapse"
   copy_code: "Copy code"
   expand_lines: "Expand (%{hidden} more lines)"
@@ -2475,6 +2506,7 @@ message_row:
   send_now: "Send now"
 new_chat:
   group_name_placeholder: "Group name (optional)"
+  invite_email: "Invite %{email}"
   name: "Name"
   new_group: "New group chat with you and %{count} people"
   no_messages: "No messages yet. Say hi."
@@ -2662,6 +2694,9 @@ agent_api:
   could_not_create: "Could not create %{subject}: %{reason}"
   proposes_reply: "%{agent} proposes a reply"
   proposes_reaction: "%{agent} proposes a reaction"
+  proposes_edit: "%{agent} proposes an edit"
+  proposes_delete: "%{agent} proposes to delete a message"
+  proposes_unreact: "%{agent} proposes to remove a reaction"
   headline_in: "%{title} in %{chat}"
   reaction_to: "%{glyph} to: %{excerpt}"
   not_in_contacts: "%{name} (not in your contacts)"

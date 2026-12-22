@@ -16,10 +16,8 @@ pub mod card_actions;
 pub mod card_inputs;
 pub mod card_refresh;
 pub mod card_state;
-pub mod channel_filter;
 pub mod channel_menu;
 pub mod chat_actions;
-pub mod chat_filter;
 pub mod chat_list_width;
 pub mod chat_members;
 pub mod chat_settings_actions;
@@ -33,9 +31,7 @@ pub mod demo_profiles;
 pub mod download_actions;
 pub mod emoji;
 pub mod external_browser;
-pub mod find_in_chat;
 pub mod forward_selection;
-pub mod gifs;
 pub mod google_calendar_sync;
 pub mod google_oauth_client;
 pub mod ics_sync;
@@ -61,6 +57,7 @@ pub mod presence_follow;
 pub mod profile_model;
 pub mod profile_state;
 pub mod reaction_model;
+mod read_receipt;
 pub mod regional_format;
 pub mod renewal_wait;
 pub mod restorable_deletes;
@@ -84,6 +81,8 @@ pub mod translation_actions;
 pub mod typing;
 pub mod urgent_ack;
 mod warm_chats;
+#[cfg(windows)]
+pub mod webview_sign_in;
 
 pub use app_base::{
     APP_NAME, app_name, appearance, autostart, avatar_image, channel_files, crash_log, demo_cards,

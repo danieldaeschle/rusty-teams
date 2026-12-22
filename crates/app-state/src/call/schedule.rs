@@ -4,6 +4,7 @@ use gpui_kit::Context;
 use tokio::sync::oneshot;
 
 use super::agenda::demo_join_url;
+use super::week::same_source_event;
 use crate::app_state::AppState;
 use crate::runtime;
 
@@ -229,12 +230,17 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let outcome = created
                 .await
-                .unwrap_or_else(|_| Err(app_base::ui_locale::tr("calls.meeting.err_cancelled")))
-                .map(|_| ());
-            if outcome.is_ok() {
-                this.update(cx, |state, cx| state.refresh_calendar(cx)).ok();
+                .unwrap_or_else(|_| Err(app_base::ui_locale::tr("calls.meeting.err_cancelled")));
+            if let Ok(created) = &outcome {
+                this.update(cx, |state, cx| {
+                    state.refresh_calendar(cx);
+                    if let Some(warning) = &created.warning {
+                        state.raise_notice(warning.clone(), None, cx);
+                    }
+                })
+                .ok();
             }
-            let _ = sender.send(outcome);
+            let _ = sender.send(outcome.map(|_| ()));
         })
         .detach();
         receiver
@@ -245,12 +251,14 @@ impl AppState {
         cx.notify();
     }
 
-    fn set_event_response(&mut self, event_id: &str, response: ResponseType) {
+    fn set_event_response(&mut self, selected: &CalendarEvent, response: ResponseType) {
         for event in self
             .calendar_events
             .iter_mut()
             .chain(self.calendar_week.events.iter_mut())
-            .filter(|event| event.object_id == event_id)
+            .chain(self.calendar_week.source_events.iter_mut())
+            .chain(self.calendar_week.restored_events.iter_mut())
+            .filter(|event| same_source_event(event, selected))
         {
             event.response = response;
         }
@@ -259,30 +267,21 @@ impl AppState {
         self.save_calendar_cache();
     }
 
-    fn remove_calendar_event(&mut self, event_id: &str) -> Option<CalendarEvent> {
-        let mut removed = None;
-        if let Some(index) = self
-            .calendar_week
+    fn remove_calendar_event(&mut self, selected: &CalendarEvent) {
+        self.calendar_week
             .events
-            .iter()
-            .position(|event| event.object_id == event_id)
-        {
-            removed = Some(self.calendar_week.events.remove(index));
-        }
-        if let Some(index) = self
-            .calendar_events
-            .iter()
-            .position(|event| event.object_id == event_id)
-        {
-            let event = self.calendar_events.remove(index);
-            if removed.is_none() {
-                removed = Some(event);
-            }
-        }
+            .retain(|event| !same_source_event(event, selected));
+        self.calendar_events
+            .retain(|event| !same_source_event(event, selected));
+        self.calendar_week
+            .source_events
+            .retain(|event| !same_source_event(event, selected));
+        self.calendar_week
+            .restored_events
+            .retain(|event| !same_source_event(event, selected));
         self.meeting_toasts.recheck();
         self.calls_list.invalidate();
         self.save_calendar_cache();
-        removed
     }
 
     fn restore_calendar_event(&mut self, event: CalendarEvent) {
@@ -290,9 +289,18 @@ impl AppState {
             .calendar_week
             .events
             .iter()
-            .any(|existing| existing.object_id == event.object_id)
+            .any(|existing| same_source_event(existing, &event))
         {
             self.calendar_week.events.push(event.clone());
+            if !self
+                .calendar_week
+                .source_events
+                .iter()
+                .chain(self.calendar_week.restored_events.iter())
+                .any(|existing| same_source_event(existing, &event))
+            {
+                self.calendar_week.source_events.push(event.clone());
+            }
             self.calendar_week
                 .events
                 .sort_by_key(|item| (item.start, item.end));
@@ -301,7 +309,7 @@ impl AppState {
         if !self
             .calendar_events
             .iter()
-            .any(|existing| existing.object_id == event.object_id)
+            .any(|existing| same_source_event(existing, &event))
         {
             self.calendar_events.push(event);
             self.calendar_events
@@ -332,7 +340,7 @@ impl AppState {
         let calendar_id = event.calendar_id.clone();
         let series = event.series;
         let occurrence_start = event.start;
-        self.remove_calendar_event(&event_id);
+        self.remove_calendar_event(&snapshot);
         cx.emit(crate::app_state::AppEvent::CallHistory);
         cx.notify();
         let launcher = self.call_launcher.clone().filter(|_| !self.mode.demo);
@@ -415,6 +423,8 @@ impl AppState {
     }
 
     pub fn request_calendar_event_peek(&mut self, event: CalendarEvent, cx: &mut Context<Self>) {
+        // A card the user opens wins over one still waiting from Activity.
+        self.calendar_week.drop_peek_target();
         self.calendar_event_peek_request = Some(event);
         cx.emit(crate::app_state::AppEvent::CalendarEventPeek);
         cx.notify();
@@ -434,6 +444,8 @@ impl AppState {
             .calendar_week
             .events
             .iter_mut()
+            .chain(self.calendar_week.source_events.iter_mut())
+            .chain(self.calendar_week.restored_events.iter_mut())
             .chain(self.calendar_events.iter_mut())
         {
             if event.object_id == event_key {
@@ -612,6 +624,7 @@ impl AppState {
             .iter()
             .chain(&self.calendar_week.events)
             .find(|event| event.object_id == event_key)
+            .cloned()
         else {
             return;
         };
@@ -620,7 +633,7 @@ impl AppState {
         let source = event.source;
         let account_id = event.account_id.clone();
         let calendar_id = event.calendar_id.clone();
-        self.set_event_response(&event_id, response_for(reply));
+        self.set_event_response(&event, response_for(reply));
         cx.emit(crate::app_state::AppEvent::CallHistory);
         cx.notify();
         let launcher = self.call_launcher.clone().filter(|_| !self.mode.demo);
@@ -697,7 +710,7 @@ impl AppState {
                     state.refresh_calendar(cx);
                     return;
                 }
-                state.set_event_response(&event_id, previous);
+                state.set_event_response(&event, previous);
                 cx.emit(crate::app_state::AppEvent::CallHistory);
                 state.raise_notice(
                     app_base::ui_locale::tr("calls.notice.response_failed"),
@@ -740,6 +753,42 @@ mod tests {
             name: name.to_owned(),
             mail: mail.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn optimistic_calendar_edits_match_the_selected_provider_occurrence() {
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, crate::app_state::Mode::default());
+        let selected = CalendarEvent {
+            object_id: "same-id".into(),
+            source: chatsvc::CalendarSource::Google,
+            account_id: Some("account-a".into()),
+            calendar_id: Some("calendar".into()),
+            start: utc(10, 0, 0),
+            response: ResponseType::NotResponded,
+            ..Default::default()
+        };
+        let other = CalendarEvent {
+            account_id: Some("account-b".into()),
+            ..selected.clone()
+        };
+        state.calendar_events = vec![selected.clone()];
+        state.calendar_week.events = vec![other.clone()];
+        state.calendar_week.source_events = vec![selected.clone(), other.clone()];
+
+        state.set_event_response(&selected, ResponseType::Accepted);
+        assert_eq!(state.calendar_events[0].response, ResponseType::Accepted);
+        assert_eq!(state.calendar_week.events[0], other);
+        assert_eq!(state.calendar_week.source_events[1], other);
+
+        state.remove_calendar_event(&selected);
+        assert!(state.calendar_events.is_empty());
+        assert_eq!(state.calendar_week.events, [other.clone()]);
+        assert_eq!(state.calendar_week.source_events, [other.clone()]);
+        state.restore_calendar_event(selected.clone());
+        assert!(state.calendar_week.events.contains(&other));
+        assert!(state.calendar_week.source_events.contains(&selected));
+        assert!(state.calendar_week.source_events.contains(&other));
     }
 
     #[test]

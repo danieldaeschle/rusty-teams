@@ -117,6 +117,7 @@ pub(super) struct DriveState {
     pub(super) share_carry: ShareCarry,
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
+    pub(super) content_share: Option<whiteboard::ContentShare>,
     pub(super) sent_replacement: Option<Replacement>,
     pub(super) echo_add_tx: mpsc::UnboundedSender<Result<()>>,
     pub(super) echo_add_rx: mpsc::UnboundedReceiver<Result<()>>,
@@ -615,6 +616,7 @@ pub(super) async fn prepare(
                 &current.peer,
                 Some(&track),
                 &teams_offer,
+                None,
                 video_answer,
                 None,
                 None,
@@ -778,7 +780,7 @@ pub(super) async fn prepare(
     let mut leave_at = hard_deadline;
     let mut reconnect_deadline: Option<Instant> = None;
     let mut next: Option<NextPeer> = None;
-    let mut roster = Roster::default();
+    let mut roster = Roster::for_self(own_mri.clone());
     let roster_report = RosterReport::default();
     if let Some(snapshot) = &conversation.roster
         && roster.apply_snapshot(snapshot)
@@ -1004,6 +1006,7 @@ pub(super) async fn prepare(
         share_carry: ShareCarry::Idle,
         deferred_changes,
         remote_direct_share,
+        content_share: None,
         sent_replacement,
         echo_add_tx,
         echo_add_rx,

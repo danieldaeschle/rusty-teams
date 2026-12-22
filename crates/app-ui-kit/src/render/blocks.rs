@@ -400,6 +400,17 @@ impl Block {
         }
     }
 
+    pub fn has_trailing_inline(&self) -> bool {
+        match self {
+            Block::Paragraph(_) => true,
+            Block::List { items, .. } => items
+                .last()
+                .and_then(|item| item.last())
+                .is_some_and(Block::has_trailing_inline),
+            _ => false,
+        }
+    }
+
     pub fn starts_rtl(&self) -> bool {
         match self {
             Block::Paragraph(inline) | Block::Heading { inline, .. } => inline.starts_rtl(),
@@ -1124,6 +1135,7 @@ mod tests {
         let emoji = |url: &str| Span::CustomEmoji {
             name: "cat".into(),
             url: url.into(),
+            glyph: None,
         };
         let blocks = layout_blocks(&[text("hi "), emoji("a"), emoji("a"), text(" ok")]);
         let Block::Paragraph(inline) = &blocks[0] else {
@@ -1207,8 +1219,19 @@ mod tests {
 
     #[test]
     fn balanced_parentheses_stay_in_url() {
-        let inline = paragraph_inline(&[text("https://example.com/Rust_(language)")]);
-        assert_eq!(inline.links()[0].1, "https://example.com/Rust_(language)");
+        for url in [
+            "https://example.com/Rust_(language)",
+            "https://example.com/Product_Support_(2nd_level)/Ticket/912",
+        ] {
+            for body in [
+                format!("<p>({url}).</p>"),
+                teams_core::markdown_to_html(&format!("([{url}]({url})).")),
+            ] {
+                let inline = paragraph_inline(&teams_core::html_to_spans(&body));
+                assert_eq!(inline.text, format!("({url})."));
+                assert_eq!(inline.links(), vec![(1..1 + url.len(), url.to_owned())]);
+            }
+        }
         let wrapped = paragraph_inline(&[text("(see https://example.com)")]);
         assert_eq!(wrapped.links()[0].1, "https://example.com");
     }
@@ -1626,5 +1649,38 @@ mod tests {
     fn empty_input_has_no_blocks() {
         assert!(layout_blocks(&[]).is_empty());
         assert!(layout_blocks(&[Span::LineBreak, text("  ")]).is_empty());
+    }
+
+    #[test]
+    fn has_trailing_inline_matches_last_inline_mut() {
+        let mut cases = vec![
+            Block::Paragraph(Inline::plain("hi")),
+            Block::List {
+                ordered: false,
+                start: 1,
+                items: vec![vec![Block::Paragraph(Inline::plain("item"))]],
+            },
+            Block::List {
+                ordered: false,
+                start: 1,
+                items: vec![vec![Block::Code {
+                    language: None,
+                    code: "x".into(),
+                }]],
+            },
+            Block::Code {
+                language: None,
+                code: "x".into(),
+            },
+            Block::Rule,
+            Block::Quote(vec![Block::Paragraph(Inline::plain("q"))]),
+        ];
+        for block in &mut cases {
+            assert_eq!(
+                block.has_trailing_inline(),
+                block.last_inline_mut().is_some(),
+                "{block:?}"
+            );
+        }
     }
 }

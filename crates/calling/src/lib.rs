@@ -5,6 +5,7 @@ pub mod awake;
 pub mod background;
 pub mod band_meter;
 pub mod blur;
+pub(crate) mod blur_pool;
 pub mod breakout;
 pub mod call;
 pub mod callee_gate;
@@ -19,6 +20,7 @@ pub mod data_channel;
 pub mod device_watch;
 pub mod devices;
 pub mod diagnostics;
+pub mod effect_metrics;
 pub mod effects;
 pub mod end;
 pub mod engine;
@@ -88,6 +90,8 @@ pub mod video_send;
 pub mod voice_bands;
 pub mod voice_high_pass;
 pub mod wav_dump;
+#[cfg(target_os = "linux")]
+pub mod wayland_dmabuf;
 pub mod whiteboard;
 pub(crate) mod win_timer;
 

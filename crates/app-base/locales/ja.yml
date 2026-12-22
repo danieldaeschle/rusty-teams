@@ -307,6 +307,11 @@ settings:
       detail: "予定表の週・月と日付の選択はこの曜日から始まります"
       auto: "自動 (%{day})"
   chats:
+    customize_view: "ビューのカスタマイズ"
+    viewing_chats_channels: "チャットとチャネルの表示"
+    viewing_chats_channels_detail: "チャット、チーム、チャネルをサイドバーに表示する方法を選択します。"
+    combined: "結合"
+    separate: "個別"
     channel_newest_first: "新しいアクティビティ順"
     channel_oldest_first: "古い順"
     channel_posts: "チャネルの投稿"
@@ -672,7 +677,7 @@ calls:
     noise_suppression: ノイズ抑制
     music_mode: 音楽モード
     mic_level: マイクのレベル
-    push_to_talk: ミュート解除中 - Ctrl+Space を離すとミュートします
+    push_to_talk: ミュート解除中 - %{keys} を離すとミュートします
     hand_raised: 手を挙げています
     hand_position: "挙手 %{position}"
     reconnecting: 再接続しています...
@@ -1151,6 +1156,7 @@ agents:
     command: "コマンド"
     command_empty: "コマンドが空です"
     command_hint: "コマンドに {prompt} がない場合、プロンプトは stdin に渡されます。"
+    answer_without_tool_limit: "「Answer this」では、このエージェントは確認なしですべてのツールと MCP サーバーを使えます。他の人のメッセージがそうさせようとする可能性があります。"
     distro_name: "ディストリビューション名"
     extra_args: "追加の引数"
     extra_args_hint: "エージェントのコマンドの後に追加されます。"
@@ -1470,6 +1476,7 @@ regional:
     "no": ノルウェー
     pl: ポーランド
     se: スウェーデン
+    tw: 台湾
     us: アメリカ合衆国
 text_viewer:
   too_large: "このファイルは大きすぎるため (%{size} 超)、プレビューできません。"
@@ -1720,7 +1727,10 @@ composer:
     style_heading_2: "見出し 2"
     style_heading_3: "見出し 3"
   mention:
+    add_someone: "チャットにユーザーを追加"
     channel: "チャネル"
+    everyone: "チャットの全員に通知"
+    suggestions: "候補"
     tag: "タグ"
     team: "チーム"
   plus:
@@ -2243,6 +2253,9 @@ attachments:
   upload_failed: "アップロードに失敗しました。"
   uploading: "アップロード中 %{percent} %"
 card:
+  image_unavailable: "画像を表示できません"
+  unknown_app: "不明なアプリ"
+  via_app: "%{app} 経由"
   collapse: "折りたたむ"
   copy_code: "コードをコピー"
   expand_lines: "展開 (残り %{hidden} 行)"
@@ -2362,6 +2375,7 @@ message_row:
   send_now: "今すぐ送信"
 new_chat:
   group_name_placeholder: "グループ名 (省略可能)"
+  invite_email: "%{email} を招待"
   name: "名前"
   new_group: "あなたと %{count} 人の新しいグループ チャット"
   no_messages: "まだメッセージはありません。あいさつしましょう。"

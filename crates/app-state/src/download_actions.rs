@@ -13,6 +13,9 @@ use crate::backend::Engine;
 use crate::notice::short_error;
 use crate::runtime;
 
+const DOWNLOADS_TITLE_LINGER: Duration = Duration::from_secs(10);
+const DOWNLOADS_PEEK_TIME: Duration = Duration::from_secs(3);
+
 const DOWNLOADS_META_KEY: &str = "downloads_history";
 const DEMO_DOWNLOAD_STEPS: u8 = 10;
 const DEMO_DOWNLOAD_STEP: Duration = Duration::from_millis(100);
@@ -27,6 +30,11 @@ pub struct DownloadRequest {
 enum DownloadEvent {
     Progress(u8),
     Finished(Result<PathBuf, String>),
+}
+
+enum DownloadBackend {
+    Work(std::sync::Arc<Engine>),
+    Personal(session::Session),
 }
 
 async fn save_file(
@@ -47,7 +55,35 @@ async fn save_file(
         DownloadSource::Library(file) => engine.download_library_file(file, write, progress).await,
     }
     .map_err(|error| short_error(&error))?;
-    part.finish().map_err(|error| short_error(&error))
+    part.finish_from(Some(&card.open_url))
+        .map_err(|error| short_error(&error))
+}
+
+async fn save_personal_file(
+    session: &session::Session,
+    card: &FileCard,
+    target: &Path,
+    source: &DownloadSource,
+    replacement: Option<Replacement>,
+    events: &UnboundedSender<DownloadEvent>,
+) -> Result<PathBuf, String> {
+    if !matches!(source, DownloadSource::Share) {
+        return Err(tr("notice.personal_library_download_unavailable"));
+    }
+    if chatsvc::personal::personal_file_url(&card.open_url).is_none() {
+        return Err(tr("notice.personal_link_download_unavailable"));
+    }
+    let mut part = PartFile::create_at(target, replacement).map_err(|error| short_error(&error))?;
+    let _ = events.send(DownloadEvent::Progress(0));
+    let bytes = chatsvc::personal::download_file(session, &card.open_url)
+        .await
+        .map_err(|error| short_error(&error))?;
+    part.write(&bytes).map_err(|error| short_error(&error))?;
+    let saved = part
+        .finish_from(Some(&card.open_url))
+        .map_err(|error| short_error(&error))?;
+    let _ = events.send(DownloadEvent::Progress(100));
+    Ok(saved)
 }
 
 /// Loads saved downloads and reports whether the stored history could be read safely. When the
@@ -99,6 +135,7 @@ impl AppState {
         if !self.downloads.begin(&key, &card.name, &source_title) {
             return false;
         }
+        self.show_downloads_in_title(cx);
         let replacement = if replace {
             Replacement::confirm(&target)
         } else {
@@ -115,6 +152,7 @@ impl AppState {
         self.notify_downloads(cx);
         let demo = self.mode.demo;
         let engine = self.engine.clone();
+        let personal_session = self.personal_session.clone();
         if demo {
             cx.spawn(async move |this, cx| {
                 for step in 1..=DEMO_DOWNLOAD_STEPS {
@@ -137,13 +175,25 @@ impl AppState {
             .detach();
             return true;
         }
-        let Some(engine) = engine else {
-            self.finish_download(&key, Err(tr("conversation.notice.not_connected")), cx);
-            return true;
+        let backend = match (engine, personal_session) {
+            (Some(engine), _) => DownloadBackend::Work(engine),
+            (None, Some(session)) => DownloadBackend::Personal(session),
+            (None, None) => {
+                self.finish_download(&key, Err(tr("conversation.notice.not_connected")), cx);
+                return true;
+            }
         };
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
         drop(runtime::spawn(async move {
-            let outcome = save_file(&engine, &card, &target, &source, replacement, &sender).await;
+            let outcome = match backend {
+                DownloadBackend::Work(engine) => {
+                    save_file(&engine, &card, &target, &source, replacement, &sender).await
+                }
+                DownloadBackend::Personal(session) => {
+                    save_personal_file(&session, &card, &target, &source, replacement, &sender)
+                        .await
+                }
+            };
             let _ = sender.send(DownloadEvent::Finished(outcome));
         }));
         cx.spawn(async move |this, cx| {
@@ -163,6 +213,29 @@ impl AppState {
         true
     }
 
+    pub fn set_downloads_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if open {
+            self.downloads_peek = false;
+        }
+        if self.downloads_open != open {
+            if open {
+                self.downloads_open_in_title = self.downloads_in_title;
+            }
+            self.downloads_open = open;
+            cx.notify();
+        }
+    }
+
+    /// Whether the title bar shows Downloads. The open list keeps the place it opened from, so a
+    /// download starting or the 10 s timer ending does not move it.
+    pub fn downloads_button_shown(&self) -> bool {
+        if self.downloads_open {
+            self.downloads_open_in_title
+        } else {
+            self.downloads_in_title
+        }
+    }
+
     pub fn begin_download(
         &mut self,
         key: DownloadKey,
@@ -172,6 +245,7 @@ impl AppState {
     ) -> bool {
         let started = self.downloads.begin(&key, name, source);
         if started {
+            self.show_downloads_in_title(cx);
             self.prune_download_requests();
             self.notify_downloads(cx);
         }
@@ -203,7 +277,72 @@ impl AppState {
         if saved {
             self.persist_downloads();
         }
+        self.hide_downloads_in_title_later(cx);
         self.notify_downloads(cx);
+    }
+
+    fn show_downloads_in_title(&mut self, cx: &mut Context<Self>) {
+        self.downloads_in_title = true;
+        self.downloads_title_generation += 1;
+        let first_running = self
+            .downloads
+            .entries()
+            .iter()
+            .filter(|entry| matches!(entry.state, downloads::DownloadState::Saving(_)))
+            .count()
+            == 1;
+        if first_running && !self.downloads_open {
+            self.peek_downloads(cx);
+        }
+    }
+
+    fn peek_downloads(&mut self, cx: &mut Context<Self>) {
+        self.downloads_peek = true;
+        self.downloads_peek_generation += 1;
+        let generation = self.downloads_peek_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DOWNLOADS_PEEK_TIME).await;
+            this.update(cx, |state, cx| {
+                if state.downloads_peek_generation == generation {
+                    state.end_downloads_peek(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn end_downloads_peek(&mut self, cx: &mut Context<Self>) {
+        if self.downloads_peek {
+            self.downloads_peek = false;
+            cx.notify();
+        }
+    }
+
+    fn hide_downloads_in_title_later(&mut self, cx: &mut Context<Self>) {
+        if self.any_download_saving() {
+            return;
+        }
+        self.downloads_title_generation += 1;
+        let generation = self.downloads_title_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DOWNLOADS_TITLE_LINGER).await;
+            this.update(cx, |state, cx| {
+                if state.downloads_title_generation == generation && !state.any_download_saving() {
+                    state.downloads_in_title = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn any_download_saving(&self) -> bool {
+        self.downloads
+            .entries()
+            .iter()
+            .any(|entry| matches!(entry.state, downloads::DownloadState::Saving(_)))
     }
 
     fn prune_download_requests(&mut self) {

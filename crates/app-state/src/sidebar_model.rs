@@ -11,8 +11,8 @@ use teams_core::{ChatSection, chat_picture_key, is_event_preview};
 
 use crate::app_state::chat_title;
 use crate::data::{
-    Directory, FolderKind, Person, face_members, is_one_on_one, one_on_one_bot, others,
-    unread_count, unread_importance_of,
+    Directory, FolderKind, Person, face_members, first_other_user_id, is_one_on_one,
+    one_on_one_bot, unread_count, unread_importance_of,
 };
 use crate::format;
 use crate::typing::{TypingState, preview_label};
@@ -24,6 +24,14 @@ pub const SECTION_PAGE_SIZE: usize = 5;
 
 pub fn favorites_fallback_name() -> String {
     tr("sidebar.favorites")
+}
+
+/// Teams sends its default English name; keep any other name as it is.
+pub fn favorites_name(server_name: &str) -> String {
+    match server_name.trim() {
+        "" | "Favorites" => favorites_fallback_name(),
+        name => name.to_owned(),
+    }
 }
 
 pub fn empty_folder_hint() -> String {
@@ -185,7 +193,6 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
     if chat.kind.eq_ignore_ascii_case("meeting") {
         return AvatarSpec::Meeting;
     }
-    let faces = face_members(chat, me);
     let face = |(user_id, name): (Option<String>, String)| Face { user_id, name };
     if let Some(bot) = one_on_one_bot(chat, me) {
         return AvatarSpec::Bot(face(bot));
@@ -193,12 +200,19 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
     if let Some(picture) = group_picture(chat) {
         return AvatarSpec::Single(picture);
     }
+    let faces = face_members(chat, me);
     if is_one_on_one(chat) || faces.len() < 2 {
         return AvatarSpec::Single(match faces.into_iter().next() {
             Some(first) => face(first),
-            None => Face {
-                user_id: None,
-                name: chat_title(chat),
+            None => match me.filter(|_| is_one_on_one(chat)) {
+                Some(me) => Face {
+                    user_id: Some(me.user_id.clone()),
+                    name: me.display_name.clone(),
+                },
+                None => Face {
+                    user_id: None,
+                    name: chat_title(chat),
+                },
             },
         });
     }
@@ -235,13 +249,10 @@ pub fn chat_item(chat: &ChatRecord, input: &SectionInput<'_>, folder_id: Option<
         Unread::None
     };
     let presence_user = (is_one_on_one(chat) && !chat.muted)
-        .then(|| {
-            others(chat, me)
-                .into_iter()
-                .find_map(|(user_id, _)| user_id)
-        })
+        .then(|| first_other_user_id(chat, me))
         .flatten()
-        .filter(|user_id| !is_bot_id(user_id));
+        .filter(|user_id| !is_bot_id(user_id))
+        .map(str::to_owned);
     let typing_names = input.typing.names(&chat.id);
     let preview = if typing_names.is_empty() {
         preview_for(chat, me)
@@ -405,31 +416,27 @@ pub fn channel_badge(team: &SidebarTeam, channel_id: &str) -> Option<MentionBadg
 
 /// The collapsed team row sums personal mentions of every channel, the icons only of shown channels.
 pub fn team_badge(team: &SidebarTeam, expanded: bool) -> Option<MentionBadge> {
-    if expanded || !team_has_unread(team) {
+    if expanded || team.mentions.is_empty() || !team_has_unread(team) {
         return None;
     }
-    let personal: u32 = team
-        .mentions
-        .iter()
-        .filter(|(channel_id, _)| {
-            team.channels
-                .iter()
-                .any(|channel| &channel.id == *channel_id)
-        })
-        .map(|(_, mentions)| mentions.personal)
-        .sum();
-    if personal > 0 {
-        return Some(MentionBadge::Count(personal));
+    let mut personal = 0u32;
+    let mut has_channel = false;
+    let mut has_team = false;
+    for channel in &team.channels {
+        let Some(mentions) = team.mentions.get(&channel.id) else {
+            continue;
+        };
+        personal += mentions.personal;
+        if (!has_channel || !has_team) && channel_shown(team, &channel.id) {
+            has_channel |= mentions.channel > 0;
+            has_team |= mentions.team > 0;
+        }
     }
-    let shown = || {
-        team.channels
-            .iter()
-            .filter(|channel| channel_shown(team, &channel.id))
-            .map(|channel| team.channel_mentions(&channel.id))
-    };
-    if shown().any(|mentions| mentions.channel > 0) {
+    if personal > 0 {
+        Some(MentionBadge::Count(personal))
+    } else if has_channel {
         Some(MentionBadge::Channel)
-    } else if shown().any(|mentions| mentions.team > 0) {
+    } else if has_team {
         Some(MentionBadge::Team)
     } else {
         None
@@ -496,14 +503,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
         .iter()
         .map(|folder| {
             let (kind, name) = match folder.kind {
-                FolderKind::Favorites => (
-                    SectionKind::Favorites,
-                    if folder.name.trim().is_empty() {
-                        favorites_fallback_name()
-                    } else {
-                        folder.name.clone()
-                    },
-                ),
+                FolderKind::Favorites => (SectionKind::Favorites, favorites_name(&folder.name)),
                 FolderKind::UserCreated => (SectionKind::Folder, folder.name.clone()),
                 FolderKind::Recent | FolderKind::Meeting | FolderKind::Muted => return None,
             };
@@ -634,6 +634,22 @@ pub fn step_id(ids: &[&str], current: Option<&str>, step: Step) -> Option<String
     ids.get(target).map(|id| (*id).to_owned())
 }
 
+/// Steps in `shown` from a row the filter just removed, by its place in the `unfiltered` order.
+pub fn step_id_from_removed(
+    shown: &[&str],
+    unfiltered: &[&str],
+    current: &str,
+    step: Step,
+) -> Option<String> {
+    let position = unfiltered.iter().position(|id| *id == current)?;
+    let is_shown = |id: &&&str| shown.contains(*id);
+    let found = match step {
+        Step::Next => unfiltered[position + 1..].iter().find(is_shown),
+        Step::Previous => unfiltered[..position].iter().rev().find(is_shown),
+    };
+    found.map(|id| (*id).to_owned())
+}
+
 pub fn step_unread_id(sections: &[Section], current: Option<&str>, step: Step) -> Option<String> {
     let items: Vec<&ChatItem> = sections
         .iter()
@@ -741,33 +757,35 @@ pub fn team_channel_rows<'a>(
     revealed: bool,
     is_selected: impl Fn(&ChannelRecord) -> bool,
 ) -> TeamChannelRows<'a> {
-    let shown: Vec<&ChannelRecord> = entry
-        .channels
-        .iter()
-        .filter(|channel| {
-            if hoisted_only {
-                channel_hoisted(entry, &channel.id)
-            } else {
-                is_selected(channel) || channel_shown(entry, &channel.id)
-            }
-        })
-        .collect();
     if hoisted_only {
+        let shown = entry
+            .channels
+            .iter()
+            .filter(|channel| channel_hoisted(entry, &channel.id))
+            .collect();
         return TeamChannelRows {
             shown,
             hidden_count: 0,
             revealed: Vec::new(),
         };
     }
-    let hidden: Vec<&ChannelRecord> = entry
-        .channels
-        .iter()
-        .filter(|channel| !shown.iter().any(|row| row.id == channel.id))
-        .collect();
+    let mut shown = Vec::with_capacity(entry.channels.len());
+    let mut hidden_count = 0usize;
+    let mut revealed_rows = Vec::new();
+    for channel in &entry.channels {
+        if is_selected(channel) || channel_shown(entry, &channel.id) {
+            shown.push(channel);
+        } else {
+            hidden_count += 1;
+            if revealed {
+                revealed_rows.push(channel);
+            }
+        }
+    }
     TeamChannelRows {
         shown,
-        hidden_count: hidden.len(),
-        revealed: if revealed { hidden } else { Vec::new() },
+        hidden_count,
+        revealed: revealed_rows,
     }
 }
 
@@ -939,6 +957,15 @@ mod tests {
         let single = [chat("a", "group", false)];
         let sections = build_sections(&input(&single, &directory, &collapsed));
         assert_eq!(next_chat_id(&sections, "a"), None);
+    }
+
+    #[test]
+    fn a_row_the_filter_removed_still_gives_the_place_to_step_from() {
+        let (shown, unfiltered) = (["a", "d"], ["a", "b", "c", "d"]);
+        let step = |current, step| step_id_from_removed(&shown, &unfiltered, current, step);
+        assert_eq!(step("b", Step::Next), Some("d".to_owned()));
+        assert_eq!(step("c", Step::Previous), Some("a".to_owned()));
+        assert_eq!(step("elsewhere", Step::Next), None);
     }
 
     #[test]

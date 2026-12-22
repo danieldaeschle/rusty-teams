@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,9 +24,11 @@ TITLE_PATTERN = re.compile(r"^(feat|fix|perf|refactor|docs|test|chore|ci|build)(
 UI_DIRECTORIES = ("views", "settings", "agents")
 # notify/ holds both: these draw toasts and call cards, center.rs and the rest are logic only.
 UI_NOTIFY_FILES = ("toast", "agent_toast", "ring_view", "meeting_view")
+# Every app crate draws, except these; app-ui-kit counts as a whole below.
+LOGIC_CRATES = ("base", "call-model", "state")
 UI_PATH_PATTERN = re.compile(
-    rf"^crates/app/src/({'|'.join(UI_DIRECTORIES)})/"
-    rf"|^crates/app/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
+    rf"^crates/app(?!-({'|'.join(LOGIC_CRATES)})/)(-[a-z-]+)?/src/({'|'.join(UI_DIRECTORIES)})/"
+    rf"|^crates/app-notify/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
     r"|^crates/app/src/[^/]+_view\.rs$|^crates/app-ui-kit/src/|/locales/"
 )
 IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\(|<img\s|<video\s|github\.com/user-attachments/|\.(png|jpe?g|gif|webp|mp4|webm)\b", re.IGNORECASE)
@@ -33,7 +36,15 @@ ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rus
 NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible change", re.IGNORECASE | re.MULTILINE)
 PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")
-WINDOWS_CODE_PATTERN = re.compile(r"^\+.*(cfg\((all\()?windows|target_os\s*=\s*\"windows\")", re.MULTILINE)
+CFG_TOKEN = re.compile(
+    r'(?:br|cr|r)(?P<hashes>#{0,255})"|//[^\n]*|/\*|'
+    r"'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|[^\n])|[^'\\\n])'|"
+    r'"(?:\\.|[^"\\])*"|[a-zA-Z_]\w*|[^\s]'
+)
+BLOCK_COMMENT_BOUNDARY = re.compile(r'/\*|\*/')
+PLATFORM_LITERAL = re.compile(r'"[a-zA-Z0-9_-]+"')
+# A patch comes from a PR and can contain arbitrary nested expressions.
+MAX_CFG_DEPTH = 32
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
 # "Not run: Windows" does not count: the line has to say where this build was tested.
 TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
@@ -171,6 +182,156 @@ def needs_tested_line(pull_request: PullRequest) -> bool:
     return opened >= TESTED_ON_SINCE
 
 
+
+def platform_predicate(tokens: list[str]) -> str | None:
+    if tokens == ["windows"]:
+        return "windows"
+    if len(tokens) == 3 and tokens[:2] == ["target_os", "="] and PLATFORM_LITERAL.fullmatch(tokens[2]):
+        return tokens[2][1:-1]
+    return None
+
+
+def predicate_terms(tokens: list[str]) -> list[list[str]]:
+    """Split a predicate list at top-level commas and stop at its closing parenthesis."""
+    terms: list[list[str]] = []
+    start = depth = 0
+    for index, token in enumerate(tokens):
+        if depth == 0 and token in (",", ")"):
+            if start != index:
+                terms.append(tokens[start:index])
+            if token == ")":
+                return terms
+            start = index + 1
+        elif token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+    if start < len(tokens):
+        terms.append(tokens[start:])
+    return terms
+
+
+def applies_to_windows(tokens: list[str], depth: int = 0) -> bool | None:
+    if depth == MAX_CFG_DEPTH:
+        return None
+    platform = platform_predicate(tokens)
+    if platform is not None:
+        return platform == "windows"
+    if tokens == ["unix"]:
+        return False
+    if len(tokens) < 3 or tokens[1] != "(" or tokens[-1] != ")":
+        return None
+    operator = tokens[0]
+    values = [applies_to_windows(term, depth + 1) for term in predicate_terms(tokens[2:])]
+    if operator == "not" and len(values) == 1 and values[0] is not None:
+        return not values[0]
+    if operator == "all":
+        return False if False in values else None if None in values else True
+    if operator == "any":
+        return True if True in values else None if None in values else False
+    return None
+
+
+def requires_windows_note(tokens: list[str], depth: int = 0) -> bool:
+    if depth == MAX_CFG_DEPTH:
+        return False
+    if platform_predicate(tokens) == "windows":
+        return True
+    if len(tokens) < 3 or tokens[1] != "(" or tokens[-1] != ")":
+        return False
+    terms = predicate_terms(tokens[2:])
+    if tokens[0] == "all":
+        return applies_to_windows(tokens) is not False and any(requires_windows_note(term, depth + 1) for term in terms)
+    if tokens[0] == "any":
+        platforms = [platform_predicate(term) for term in terms]
+        return (
+            ("windows" in platforms and None not in platforms)
+            or (bool(terms) and all(requires_windows_note(term, depth + 1) for term in terms))
+        )
+    return False
+
+
+def cfg_tokens(source: str):
+    """Yield tokens without rescanning a raw string or comment body."""
+    cursor = 0
+    while match := CFG_TOKEN.search(source, cursor):
+        cursor = match.end()
+        if (hashes := match["hashes"]) is not None:
+            terminator = '"' + hashes
+            end = source.find(terminator, cursor)
+            cursor = end + len(terminator) if end >= 0 else len(source)
+        elif match[0] == "/*":
+            depth = 1
+            for boundary in BLOCK_COMMENT_BOUNDARY.finditer(source, cursor):
+                depth += 1 if boundary[0] == "/*" else -1
+                if depth == 0:
+                    cursor = boundary.end()
+                    break
+            else:
+                cursor = len(source)
+            continue
+        elif match[0].startswith("//"):
+            continue
+        yield match
+
+
+def cargo_target_touches_windows(line: str) -> bool:
+    header = line.strip()
+    if not header.startswith("["):
+        return False
+    try:
+        targets = tomllib.loads(header).get("target", {})
+    except tomllib.TOMLDecodeError:
+        return False
+    if not isinstance(targets, dict):
+        return False
+    for target in targets:
+        tokens = [match[0] for match in cfg_tokens(target)]
+        if tokens[:2] == ["cfg", "("] and tokens[-1] == ")" and requires_windows_note(tokens[2:-1]):
+            return True
+    return False
+
+
+def patch_touches_windows(patch: str, path: str) -> bool:
+    if not path.endswith((".rs", ".toml")):
+        return False
+    for hunk in re.split(r"^@@.*$", patch, flags=re.MULTILINE):
+        lines = [line for line in hunk.splitlines() if line.startswith(("+", " "))]
+        if path.endswith(".toml"):
+            if any(cargo_target_touches_windows(line[1:]) for line in lines if line.startswith("+")):
+                return True
+            continue
+        source = "\n".join(lines)
+        added_starts = [match.start() for match in re.finditer(r"^\+", source, re.MULTILINE)]
+        if not added_starts:
+            continue
+        # Keep offsets while removing the diff prefix before tokenizing multiline predicates.
+        source = re.sub(r"^[+ ]", " ", source, flags=re.MULTILINE)
+        tokens = list(cfg_tokens(source))
+        for index, match in enumerate(tokens):
+            if match[0] not in ("cfg", "cfg_attr"):
+                continue
+            start = index + 1
+            if start < len(tokens) and tokens[start][0] == "!":
+                start += 1
+            if start >= len(tokens) or tokens[start][0] != "(":
+                continue
+            condition = []
+            depth = 0
+            for offset in range(start + 1, len(tokens)):
+                token = tokens[offset][0]
+                if depth == 0 and token in (",", ")"):
+                    break
+                condition.append(token)
+                depth += (token == "(") - (token == ")")
+            if not condition:
+                continue
+            ending = tokens[start + len(condition)].end()
+            line_start = source.rfind("\n", 0, match.start()) + 1
+            if any(line_start <= position < ending for position in added_starts) and requires_windows_note(condition):
+                return True
+    return False
+
 def check(pull_request: PullRequest) -> list[str]:
     """Returns one line per missing item, empty when the PR is ready for review."""
     missing: list[str] = []
@@ -215,7 +376,7 @@ def check(pull_request: PullRequest) -> list[str]:
             f"**Tests**: name the app version and where you tested, for example `{TESTED_EXAMPLE}`. "
             "A distribution name counts as well, for example `Tested: 0.6.1 on Ubuntu 24.04`."
         )
-    touches_windows = any(WINDOWS_CODE_PATTERN.search(changed.patch) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
+    touches_windows = any(patch_touches_windows(changed.patch, changed.path) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
     if tests and touches_windows and "windows" not in tests.lower():
         missing.append("**Tests**: the change touches Windows-only code. Say whether you built and ran it on Windows.")
 

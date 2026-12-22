@@ -224,7 +224,7 @@ impl NativeHttp {
         let margin = session.config.refresh_margin;
         let lookup = move || async move {
             let value = session
-                .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh)
+                .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh, false)
                 .await?;
             match value {
                 Value::String(token) => Ok((app, token)),
@@ -284,7 +284,11 @@ impl NativeHttp {
             }
             answers.extend(join_all(pending).await);
         }
-        if answers.iter().any(|answer| answer.status == 401) {
+        if requests
+            .iter()
+            .zip(&answers)
+            .any(|(request, answer)| !request.anonymous && answer.status == 401)
+        {
             self.forget(scope);
         }
         Some(answers)
@@ -300,9 +304,9 @@ impl NativeHttp {
         let lookup = move || async move {
             let started = tokio::time::Instant::now();
             let mut failure: Option<SharedFailure> = None;
-            for app in App::ALL {
+            for app in session.config.apps.iter().copied() {
                 match session
-                    .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh)
+                    .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh, false)
                     .await
                 {
                     Ok(Value::String(token)) => {
@@ -342,7 +346,8 @@ impl NativeHttp {
     }
 
     async fn execute(&self, request: &Request, credential: Option<&(App, String)>) -> ApiResponse {
-        match tokio::time::timeout(self.timeout, self.exchange(request, credential)).await {
+        let timeout = self.timeout + upload_timeout(request);
+        match tokio::time::timeout(timeout, self.exchange(request, credential)).await {
             Ok(Ok(response)) => response,
             Ok(Err(error)) => ApiResponse {
                 status: 0,
@@ -362,6 +367,7 @@ impl NativeHttp {
         request: &Request,
         credential: Option<&(App, String)>,
     ) -> reqwest::Result<ApiResponse> {
+        let timeout = self.timeout + upload_timeout(request);
         let mut url = request.url.clone();
         let mut verb = request.method;
         let mut body = request.body.clone();
@@ -370,7 +376,7 @@ impl NativeHttp {
         let mut redirects = 0;
         let mut strip_credentials = false;
         let mut strip_body_headers = false;
-        let response = loop {
+        let mut response = loop {
             let response = self
                 .send_once(
                     request,
@@ -382,6 +388,7 @@ impl NativeHttp {
                         credential,
                         strip_credentials,
                         strip_body_headers,
+                        timeout,
                     },
                 )
                 .await?;
@@ -390,7 +397,7 @@ impl NativeHttp {
                 && redirects < MAX_REDIRECTS
                 && let Some(next) = redirect_url(&url, &response)
             {
-                let trusted = redirect_carries_credentials(&url, &next);
+                let trusted = redirect_keeps_credentials(request, &url, &next);
                 // Keep payload-bearing methods on the same origin or in the chatsvc host family.
                 let safe = verb == Method::Get || status == 303;
                 if !trusted && !safe {
@@ -405,7 +412,7 @@ impl NativeHttp {
                 }
                 // The bearer credential and request credential headers follow one rule:
                 // keep both on the same origin or in the chatsvc host family, drop both elsewhere.
-                if !redirect_carries_credentials(&url, &next) {
+                if !trusted {
                     strip_credentials = true;
                     credential = None;
                 }
@@ -426,19 +433,12 @@ impl NativeHttp {
                 .get("Content-Type")
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned);
-            let bytes = response.bytes().await?;
-            if bytes.len() as u64 > self.max_bytes {
-                let body = format!(
-                    "download is {} bytes, over the {} limit",
-                    bytes.len(),
-                    self.max_bytes
-                );
-                return Ok(ApiResponse {
-                    status: 413,
-                    body: Value::String(body),
-                    retry_after: None,
-                });
-            }
+            let bytes = match read_bounded(&mut response, self.max_bytes).await? {
+                Ok(bytes) => bytes,
+                Err(size) => {
+                    return Ok(too_large(size, self.max_bytes));
+                }
+            };
             let body = json!({"base64": STANDARD.encode(&bytes), "contentType": content_type});
             return Ok(ApiResponse {
                 status,
@@ -451,7 +451,14 @@ impl NativeHttp {
             .get("Location")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let text = response.text().await?;
+        let bytes = match read_bounded(&mut response, self.max_bytes).await? {
+            Ok(bytes) => bytes,
+            Err(size) => {
+                return Ok(too_large(size, self.max_bytes));
+            }
+        };
+        let text = String::from_utf8(bytes)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
         let mut body = if text.is_empty() {
             Value::Null
         } else {
@@ -478,16 +485,14 @@ impl NativeHttp {
         request: &Request,
         send: SendOnce<'_>,
     ) -> reqwest::Result<reqwest::Response> {
-        let mut builder = self.client.request(reqwest_method(send.verb), send.url);
+        let mut builder = self
+            .client
+            .request(reqwest_method(send.verb), send.url)
+            .timeout(send.timeout);
         let mut has_content_type = false;
         for (name, value) in &request.headers {
             let lower = name.to_ascii_lowercase();
-            if send.strip_credentials
-                && matches!(
-                    lower.as_str(),
-                    "authorization" | "cookie" | "proxy-authorization"
-                )
-            {
+            if send.strip_credentials && is_credential_header(&lower) {
                 continue;
             }
             if send.strip_body_headers
@@ -530,6 +535,25 @@ struct SendOnce<'a> {
     credential: Option<&'a (App, String)>,
     strip_credentials: bool,
     strip_body_headers: bool,
+    timeout: Duration,
+}
+
+pub(crate) fn is_credential_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "authorization" | "proxy-authorization" | "cookie" | "x-skypetoken" | "authentication"
+    )
+}
+
+/// Extra allowance for large binary uploads (such as AMS images) on a slow uplink.
+const SLOW_UPLINK_BYTES_PER_SECOND: u64 = 128 * 1024;
+
+fn upload_timeout(request: &Request) -> Duration {
+    let Some(encoded) = &request.body_base64 else {
+        return Duration::ZERO;
+    };
+    let decoded_estimate = (encoded.len() as u64 / 4) * 3;
+    Duration::from_secs(decoded_estimate / SLOW_UPLINK_BYTES_PER_SECOND)
 }
 
 const MAX_REDIRECTS: usize = 10;
@@ -562,6 +586,21 @@ fn redirect_url(current: &str, response: &reqwest::Response) -> Option<String> {
     Some(next.to_string())
 }
 
+/// Credentials the caller attached itself (a Skype token, an authz bearer) stay on their origin,
+/// as the browser's fetch does it; only the session's own bearer may go to the chatsvc family.
+fn redirect_keeps_credentials(request: &Request, current: &str, next: &str) -> bool {
+    let attached = request.anonymous
+        && request
+            .headers
+            .iter()
+            .any(|(name, _)| is_credential_header(name));
+    if attached {
+        same_origin(current, next)
+    } else {
+        redirect_carries_credentials(current, next)
+    }
+}
+
 fn redirect_carries_credentials(current: &str, next: &str) -> bool {
     same_origin(current, next) || trusted_url::redirect_may_carry_credentials(next)
 }
@@ -579,6 +618,42 @@ fn same_origin(left: &str, right: &str) -> bool {
     match (origin(left), origin(right)) {
         (Some(left), Some(right)) => left == right,
         _ => false,
+    }
+}
+
+/// Reads the body incrementally, aborting before buffering unbounded memory if `Content-Length`
+/// or the accumulated chunk bytes exceed `max_bytes`.
+async fn read_bounded(
+    response: &mut reqwest::Response,
+    max_bytes: u64,
+) -> reqwest::Result<std::result::Result<Vec<u8>, u64>> {
+    if let Some(len) = response.content_length()
+        && len > max_bytes
+    {
+        return Ok(Err(len));
+    }
+    let initial_cap = response
+        .content_length()
+        .map(|len| (len as usize).min(1024 * 1024))
+        .unwrap_or(0);
+    let mut bytes = Vec::with_capacity(initial_cap);
+    while let Some(chunk) = response.chunk().await? {
+        let total = bytes.len() as u64 + chunk.len() as u64;
+        if total > max_bytes {
+            return Ok(Err(total));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(Ok(bytes))
+}
+
+fn too_large(size: u64, max_bytes: u64) -> ApiResponse {
+    ApiResponse {
+        status: 413,
+        body: Value::String(format!(
+            "download is {size} bytes, over the {max_bytes} limit"
+        )),
+        retry_after: None,
     }
 }
 
@@ -904,6 +979,84 @@ mod tests {
         server.await.unwrap();
     }
 
+    #[tokio::test]
+    async fn cross_origin_redirect_drops_skype_token_header() {
+        let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let second = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first_url = format!("http://{}/start", first.local_addr().unwrap());
+        let second_url = format!("http://{}/target", second.local_addr().unwrap());
+        let target_header = second_url.clone();
+        let s1 = tokio::spawn(async move {
+            let (mut stream, _) = first.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {target_header}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            tokio::io::AsyncWriteExt::write_all(&mut stream, resp.as_bytes())
+                .await
+                .unwrap();
+        });
+        let s2 = tokio::spawn(async move {
+            let (mut stream, _) = second.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let n = tokio::io::AsyncReadExt::read(&mut stream, &mut buf)
+                .await
+                .unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+            assert!(!req.contains("x-skypetoken"), "leaked header: {req}");
+            assert!(!req.contains("authorization"), "leaked header: {req}");
+            tokio::io::AsyncWriteExt::write_all(
+                &mut stream,
+                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            )
+            .await
+            .unwrap();
+        });
+        let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
+        let mut request = Request::get(&first_url);
+        request
+            .headers
+            .push(("x-skypetoken".into(), "secret-skype".into()));
+        let answer = http
+            .exchange(&request, Some(&(App::Teams, "bearer-secret".into())))
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 200);
+        s1.await.unwrap();
+        s2.await.unwrap();
+    }
+
+    #[test]
+    fn attached_credentials_stay_on_their_origin() {
+        let current = "https://teams.cloud.microsoft/a";
+        let family = "https://teams.microsoft.com/b";
+        let mut request = Request::get(current);
+        assert!(redirect_keeps_credentials(&request, current, family));
+        request.anonymous = true;
+        request
+            .headers
+            .push(("Authorization".into(), "skype_token secret".into()));
+        assert!(!redirect_keeps_credentials(&request, current, family));
+        assert!(redirect_keeps_credentials(
+            &request,
+            current,
+            "https://teams.cloud.microsoft/b"
+        ));
+    }
+
+    #[test]
+    fn upload_timeout_scales_with_encoded_payload_size() {
+        assert_eq!(
+            upload_timeout(&Request::get("https://example.test")),
+            Duration::ZERO
+        );
+        // 512 KiB binary -> ~699_052 base64 chars -> ~4 seconds at 128 KiB/s.
+        let mut req = Request::get("https://example.test");
+        req.body_base64 = Some("A".repeat(699_052));
+        assert_eq!(upload_timeout(&req), Duration::from_secs(4));
+    }
+
     #[test]
     fn only_the_same_origin_or_a_trusted_redirect_keeps_credentials() {
         assert!(same_origin(
@@ -953,5 +1106,66 @@ mod tests {
         let spliced = Request::with_body(Method::Post, "https://x.example/", json!({"t": "@@t@@"}))
             .with_body_token("https://r", "s", "@@t@@");
         assert!(!eligible(&spliced));
+    }
+
+    #[tokio::test]
+    async fn exchange_rejects_oversized_content_length_without_reading_body() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/big.bin", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = vec![0; 4096];
+            let _ = socket.read(&mut head).await;
+            // Advertise 100 MB but never send the body: exchange must reject upfront on headers.
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 104857600\r\n\r\n")
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let http = NativeHttp::new(Duration::from_secs(2), 64).unwrap();
+        let answer = http
+            .exchange(&Request::binary_get(&url), None)
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 413);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn exchange_aborts_chunked_response_once_max_bytes_is_exceeded() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/stream.bin", listener.local_addr().unwrap());
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = vec![0; 4096];
+            let _ = socket.read(&mut head).await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            // Send 32-byte chunks; 3 chunks (96 bytes) already exceed max_bytes=64, so the client
+            // should return 413 without waiting for the terminating 0-length chunk.
+            let chunk = format!("{:x}\r\n{}\r\n", 32, "a".repeat(32));
+            for _ in 0..4 {
+                if socket.write_all(chunk.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+            let _ = done_rx.await;
+        });
+        let http = NativeHttp::new(Duration::from_secs(2), 64).unwrap();
+        let answer = http
+            .exchange(&Request::binary_get(&url), None)
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 413);
+        let _ = done_tx.send(());
+        let _ = server.await;
     }
 }

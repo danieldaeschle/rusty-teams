@@ -69,6 +69,30 @@ pub(super) fn numbered_marker(line: &str) -> Option<(usize, u32)> {
     Some((digits + 2, line[..digits].parse().ok()?))
 }
 
+/// New markers by line, in order, for `splice_each`: a splice per line would make changing
+/// many lines quadratic.
+#[derive(Default)]
+struct NewMarkers {
+    lines: Vec<usize>,
+    edits: Vec<(Range<usize>, String)>,
+}
+
+impl NewMarkers {
+    fn push(&mut self, line: usize, marker: Range<usize>, new: String) {
+        debug_assert!(self.lines.last().is_none_or(|last| *last < line));
+        self.lines.push(line);
+        self.edits.push((marker, new));
+    }
+    /// The number line `at` starts with, counting its new marker.
+    fn number(&self, text: &str, ranges: &[Range<usize>], at: usize) -> Option<u32> {
+        let head = match self.lines.binary_search(&at) {
+            Ok(found) => self.edits[found].1.as_str(),
+            Err(_) => &text[ranges[at].clone()],
+        };
+        numbered_marker(head).map(|(_, number)| number)
+    }
+}
+
 impl Draft {
     pub fn line_ranges(&self) -> Vec<Range<usize>> {
         let mut ranges = Vec::with_capacity(self.lines.len());
@@ -144,6 +168,7 @@ impl Draft {
             LineKind::Indent(_) if !shift => None,
             LineKind::Indent(_) => {
                 self.splice(cursor..cursor, "\n", &[]);
+                self.lines[index] = kind.clone();
                 self.lines[index + 1] = kind;
                 Some(cursor + 1)
             }
@@ -217,6 +242,10 @@ impl Draft {
             match next {
                 Some(character) => {
                     self.splice(content.start..content.start + character.len_utf8(), "", &[]);
+                }
+                // An empty item keeps a table below it, as Delete at a line end does.
+                None if self.lines.get(index + 1).is_some_and(LineKind::is_table) => {
+                    return Some(content.start);
                 }
                 None if index + 1 < self.lines.len() => {
                     let next_content = self.content_range(index + 1);
@@ -300,14 +329,17 @@ impl Draft {
         if !lines.clone().all(|index| self.lines[index].is_in_list()) {
             return false;
         }
-        for index in lines {
-            let target = if outdent {
-                outdent_list(&self.lines[index])
-            } else {
-                indent_list(&self.lines[index])
-            };
-            self.set_line_kind(index, target, None, 0);
-        }
+        let kinds = lines
+            .map(|index| {
+                let target = if outdent {
+                    outdent_list(&self.lines[index])
+                } else {
+                    indent_list(&self.lines[index])
+                };
+                (index, target)
+            })
+            .collect::<Vec<_>>();
+        self.set_line_kinds(kinds);
         self.repair(0);
         true
     }
@@ -315,6 +347,7 @@ impl Draft {
     /// block indent step.
     pub fn indent_blocks(&mut self, range: Range<usize>, outdent: bool) {
         self.journal = Journal::default();
+        let mut kinds = Vec::new();
         for index in self.selected_items(&range) {
             let kind = self.lines[index].clone();
             let target = match (&kind, outdent) {
@@ -326,8 +359,9 @@ impl Draft {
                 (LineKind::Indent(level), true) => LineKind::Indent(level - 1),
                 _ => continue,
             };
-            self.set_line_kind(index, target, None, 0);
+            kinds.push((index, target));
         }
+        self.set_line_kinds(kinds);
         self.repair(0);
     }
     /// Decrease indent has something to lift: a list item or an indented paragraph.
@@ -342,15 +376,17 @@ impl Draft {
         let target = level.map_or(LineKind::Text, |level| {
             LineKind::Heading(level.clamp(1, MAX_HEADING))
         });
-        for index in self.selected_lines(&range) {
-            let current = &self.lines[index];
-            if current.object_mark().is_some() || matches!(current, LineKind::Code(_)) {
-                continue;
-            }
-            if *current != target {
-                self.set_line_kind(index, target.clone(), None, 0);
-            }
-        }
+        let kinds = self
+            .selected_lines(&range)
+            .filter(|index| {
+                let current = &self.lines[*index];
+                current.object_mark().is_none()
+                    && !matches!(current, LineKind::Code(_))
+                    && *current != target
+            })
+            .map(|index| (index, target.clone()))
+            .collect::<Vec<_>>();
+        self.set_line_kinds(kinds);
         self.repair(0);
     }
     /// The paragraph style of the cursor's line: `None` for Paragraph.
@@ -391,6 +427,7 @@ impl Draft {
         let all = lines
             .clone()
             .all(|index| self.lines[index].same_format(&kind));
+        let mut kinds = Vec::new();
         for index in lines {
             let current = self.lines[index].clone();
             if current.is_table() {
@@ -410,9 +447,10 @@ impl Draft {
                 _ => kind.clone(),
             };
             if target != current {
-                self.set_line_kind(index, target, None, 0);
+                kinds.push((index, target));
             }
         }
+        self.set_line_kinds(kinds);
         self.repair(0);
     }
     /// The lines of the code block at `cursor`: the run of code lines with one language.
@@ -535,8 +573,8 @@ impl Draft {
         let at_end = self.line_ranges()[index].end == cursor;
         (at_end && self.lines.get(index + 1).is_some_and(LineKind::is_table)).then_some(index + 1)
     }
-    /// Down or Right at the very end of a quote that ends the draft: a text line below it,
-    /// like the empty paragraph Teams keeps after a quote.
+    /// Down or Right (Left in right-to-left text) at the very end of a quote that ends the
+    /// draft: a text line below it, like the empty paragraph Teams keeps after a quote.
     pub fn leave_quote_at_end(&mut self, cursor: usize) -> Option<usize> {
         self.journal = Journal::default();
         let end = self.text.len();
@@ -550,11 +588,14 @@ impl Draft {
     }
     pub fn slice(&self, range: Range<usize>) -> Vec<DraftLine> {
         let mut lines = Vec::new();
+        // The part of each line taken, to give it the marks on it.
+        let mut parts: Vec<Range<usize>> = Vec::new();
         for (index, line) in self.line_ranges().into_iter().enumerate() {
             if line.end < range.start || line.start > range.end {
                 continue;
             }
-            let content = self.content_range(index);
+            let marker = marker_len(&self.lines[index], &self.text[line.clone()]);
+            let content = line.start + marker..line.end;
             let whole_start = range.start <= content.start;
             let start = range.start.max(content.start);
             let end = range.end.min(content.end).max(start);
@@ -569,23 +610,30 @@ impl Draft {
                 }
                 _ => None,
             };
-            let marks = self
-                .marks
-                .iter()
-                .filter_map(|mark| {
-                    let clipped = mark.range.start.max(start)..mark.range.end.min(end);
-                    (!clipped.is_empty()).then(|| Mark {
-                        range: clipped.start - start..clipped.end - start,
-                        kind: mark.kind.clone(),
-                    })
-                })
-                .collect();
+            parts.push(start..end);
             lines.push(DraftLine {
                 kind,
                 number,
                 content: self.text[start..end].to_owned(),
-                marks,
+                marks: Vec::new(),
             });
+        }
+        // The parts go forward through the text: each mark looks only at those it reaches,
+        // which keeps a slice of many lines linear. Marks keep their order on each line.
+        for mark in &self.marks {
+            let first = parts.partition_point(|part| part.end <= mark.range.start);
+            for (part, line) in parts[first..].iter().zip(&mut lines[first..]) {
+                if part.start >= mark.range.end {
+                    break;
+                }
+                let clipped = mark.range.start.max(part.start)..mark.range.end.min(part.end);
+                if !clipped.is_empty() {
+                    line.marks.push(Mark {
+                        range: clipped.start - part.start..clipped.end - part.start,
+                        kind: mark.kind.clone(),
+                    });
+                }
+            }
         }
         lines
     }
@@ -641,16 +689,45 @@ impl Draft {
         }
         self.add_marks(marks);
         let length_before_markers = self.text.len();
-        for (position, line) in lines.iter().enumerate() {
-            let first_and_kept = position == 0 && !line_was_empty;
-            if first_and_kept || line.kind == self.lines[index + position] {
-                continue;
-            }
-            self.set_line_kind(index + position, line.kind.clone(), line.number, 0);
-        }
+        self.set_pasted_kinds(index, lines, line_was_empty);
         let end =
             (range.start + joined.len() + self.text.len()).saturating_sub(length_before_markers);
         self.repair(end)
+    }
+    /// `set_line_kind` for each inserted line, in order, but the first when it keeps its kind.
+    fn set_pasted_kinds(&mut self, index: usize, lines: &[DraftLine], line_was_empty: bool) {
+        let ranges = self.line_ranges();
+        let mut markers = NewMarkers::default();
+        let mut rest = lines.len();
+        for (position, line) in lines.iter().enumerate() {
+            let line_index = index + position;
+            let first_and_kept = position == 0 && !line_was_empty;
+            if first_and_kept || line.kind == self.lines[line_index] {
+                continue;
+            }
+            let text = &self.text[ranges[line_index].clone()];
+            if marker_len(&self.lines[line_index], text) > 0 {
+                // A marker to replace, only when pasted text starts like one: the rest of the
+                // lines take the general way.
+                rest = position;
+                break;
+            }
+            self.lines[line_index] = line.kind.clone();
+            let expected = self.expected_marker_with(line_index, line.number, &|at| {
+                markers.number(&self.text, &ranges, at)
+            });
+            if !expected.is_empty() {
+                let start = ranges[line_index].start;
+                markers.push(line_index, start..start, expected);
+            }
+        }
+        self.splice_each(&markers.edits, 0);
+        for (position, line) in lines.iter().enumerate().skip(rest) {
+            let first_and_kept = position == 0 && !line_was_empty;
+            if !first_and_kept && line.kind != self.lines[index + position] {
+                self.set_line_kind(index + position, line.kind.clone(), line.number, 0);
+            }
+        }
     }
     /// `insert_lines` for a paste. A table at its end keeps a line below it for the caret and
     /// the text that followed, as a table at its start gets a line above.
@@ -708,8 +785,11 @@ impl Draft {
     /// Leading and trailing blank lines and spaces dropped.
     pub fn trimmed(&self) -> Draft {
         let mut lines = self.slice(0..self.text.len());
-        let blank =
-            |line: &DraftLine| line.kind == LineKind::Text && line.content.trim().is_empty();
+        // An empty indented line is as empty as a plain one: Shift+Enter leaves one at either end.
+        let blank = |line: &DraftLine| {
+            matches!(line.kind, LineKind::Text | LineKind::Indent(_))
+                && line.content.trim().is_empty()
+        };
         while lines.len() > 1 && lines.first().is_some_and(blank) {
             lines.remove(0);
         }
@@ -741,12 +821,22 @@ impl Draft {
         }
         None
     }
-    pub(super) fn previous_number(&self, index: usize, depth: u8, quoted: bool) -> Option<u32> {
+    /// `number_of` gives the number a line's text starts with.
+    fn previous_number_with(
+        &self,
+        index: usize,
+        depth: u8,
+        quoted: bool,
+        number_of: &dyn Fn(usize) -> Option<u32>,
+    ) -> Option<u32> {
         let previous = self.previous_list_item(index, depth, quoted)?;
         if self.lines[previous].list_ordered() != Some(true) {
             return None;
         }
-        let range = self.line_ranges()[previous].clone();
+        number_of(previous)
+    }
+    fn line_number(&self, index: usize) -> Option<u32> {
+        let range = self.line_ranges()[index].clone();
         numbered_marker(&self.text[range]).map(|(_, number)| number)
     }
     fn list_owner(&self, index: usize) -> Option<usize> {
@@ -784,20 +874,24 @@ impl Draft {
         first..=last
     }
     pub(super) fn expected_marker(&self, index: usize, own_number: Option<u32>) -> String {
+        self.expected_marker_with(index, own_number, &|line| self.line_number(line))
+    }
+    /// `expected_marker` with `number_of` giving the number a line's text starts with.
+    fn expected_marker_with(
+        &self,
+        index: usize,
+        own_number: Option<u32>,
+        number_of: &dyn Fn(usize) -> Option<u32>,
+    ) -> String {
         let kind = &self.lines[index];
         let number = match kind {
             LineKind::Numbered(depth)
             | LineKind::QuotedList {
                 ordered: true,
                 depth,
-            } => match self.previous_number(index, *depth, kind.is_quoted()) {
+            } => match self.previous_number_with(index, *depth, kind.is_quoted(), number_of) {
                 Some(previous) => previous + 1,
-                None => own_number
-                    .or_else(|| {
-                        let line = self.line_ranges()[index].clone();
-                        numbered_marker(&self.text[line]).map(|(_, number)| number)
-                    })
-                    .unwrap_or(1),
+                None => own_number.or_else(|| number_of(index)).unwrap_or(1),
             },
             LineKind::Code(_) if self.first_of_block(index) => {
                 return CODE_HEADER_MARK.to_string();
@@ -811,29 +905,41 @@ impl Draft {
     }
     /// Only the first line of a code block holds the header mark.
     pub(super) fn repair_code_headers(&mut self, mut cursor: usize) -> usize {
+        // Rebuilt only after a splice: once per line would make a paste of many lines quadratic.
+        let mut ranges = self.line_ranges();
         let stray: Vec<usize> = self
             .text
             .match_indices(CODE_HEADER_MARK)
             .map(|(at, _)| at)
             .filter(|at| {
-                let index = self.line_at(*at);
+                let index = ranges.partition_point(|line| line.end < *at);
                 !matches!(self.lines[index], LineKind::Code(_))
                     || !self.first_of_block(index)
-                    || self.line_ranges()[index].start != *at
+                    || ranges[index].start != *at
             })
             .collect();
-        for at in stray.into_iter().rev() {
-            let mark = at..at + CODE_HEADER_MARK.len_utf8();
-            self.splice(mark.clone(), "", &[]);
-            if cursor > at {
-                cursor -= (cursor - at).min(mark.len());
+        if !stray.is_empty() {
+            for at in stray.into_iter().rev() {
+                let mark = at..at + CODE_HEADER_MARK.len_utf8();
+                self.splice(mark.clone(), "", &[]);
+                if cursor > at {
+                    cursor -= (cursor - at).min(mark.len());
+                }
             }
+            ranges = self.line_ranges();
         }
         for index in 0..self.lines.len() {
             if matches!(self.lines[index], LineKind::Code(_)) {
-                let marker = self.marker_range(index);
-                let expected = self.expected_marker(index, None);
-                cursor = self.replace_marker(marker, &expected, cursor);
+                let line = ranges[index].clone();
+                let length = marker_len(&self.lines[index], &self.text[line.clone()]);
+                let marker = line.start..line.start + length;
+                let expected = self.expected_marker_with(index, None, &|at| {
+                    numbered_marker(&self.text[ranges[at].clone()]).map(|(_, number)| number)
+                });
+                if self.text[marker.clone()] != expected {
+                    cursor = self.replace_marker(marker, &expected, cursor);
+                    ranges = self.line_ranges();
+                }
             }
         }
         cursor
@@ -849,6 +955,21 @@ impl Draft {
         self.lines[index] = kind;
         let expected = self.expected_marker(index, number);
         self.replace_marker(marker, &expected, cursor)
+    }
+    /// `set_line_kind` for each line in turn, in order, with no number of its own.
+    fn set_line_kinds(&mut self, kinds: impl IntoIterator<Item = (usize, LineKind)>) {
+        let ranges = self.line_ranges();
+        let mut markers = NewMarkers::default();
+        for (index, kind) in kinds {
+            let line = ranges[index].clone();
+            let length = marker_len(&self.lines[index], &self.text[line.clone()]);
+            self.lines[index] = kind;
+            // Only an ordered item's number counts, and its new marker always holds one.
+            let expected = self
+                .expected_marker_with(index, None, &|at| markers.number(&self.text, &ranges, at));
+            markers.push(index, line.start..line.start + length, expected);
+        }
+        self.splice_each(&markers.edits, 0);
     }
     pub(super) fn replace_marker(
         &mut self,
@@ -920,6 +1041,8 @@ impl Draft {
     pub(super) fn repair(&mut self, cursor: usize) -> usize {
         let mut cursor = self.repair_objects(cursor);
         cursor = self.repair_code_headers(cursor);
+        let ranges = self.line_ranges();
+        let mut renumbered = NewMarkers::default();
         for index in 0..self.lines.len() {
             let kind = self.lines[index].clone();
             if kind.is_list_continuation() {
@@ -932,21 +1055,22 @@ impl Draft {
             if !kind.is_list() {
                 continue;
             }
-            let line = self.line_ranges()[index].clone();
-            let expected = self.expected_marker(index, None);
+            let line = ranges[index].clone();
+            let expected = self.expected_marker_with(index, None, &|at| {
+                renumbered.number(&self.text, &ranges, at)
+            });
             let current = &self.text[line.clone()];
             if current.starts_with(&expected) {
                 continue;
             }
             match numbered_marker(current) {
                 Some((length, _)) if kind.list_ordered() == Some(true) => {
-                    cursor =
-                        self.replace_marker(line.start..line.start + length, &expected, cursor);
+                    renumbered.push(index, line.start..line.start + length, expected);
                 }
                 _ => self.lines[index] = kind.exit_list(),
             }
         }
-        cursor
+        self.splice_each(&renumbered.edits, cursor)
     }
 }
 

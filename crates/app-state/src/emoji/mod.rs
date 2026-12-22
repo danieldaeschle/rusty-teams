@@ -43,6 +43,47 @@ pub enum Suggestion {
     },
 }
 
+/// Finds `query_lower` (already lowercased) in `haystack` case-insensitively,
+/// returning `(is_exact, is_prefix, highlight_range)` with valid UTF-8 byte offsets
+/// into the original `haystack`.
+fn find_case_insensitive(haystack: &str, query_lower: &str) -> Option<(bool, bool, Range<usize>)> {
+    if haystack.is_ascii() {
+        let lower = haystack.to_ascii_lowercase();
+        let start = lower.find(query_lower)?;
+        return Some((
+            lower == query_lower,
+            start == 0,
+            start..start + query_lower.len(),
+        ));
+    }
+    // Lowercasing turns a sigma at the end of a word into `ς`, also at the end of a query that
+    // stops inside the name. Both forms are two bytes, so each character's lowercase width still
+    // maps the result back to its source.
+    let lower = haystack.to_lowercase().replace('ς', "σ");
+    let query_lower = query_lower.replace('ς', "σ");
+    let mut lower_start = 0;
+    let mut mapping: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    for (orig_start, ch) in haystack.char_indices() {
+        let orig_end = orig_start + ch.len_utf8();
+        let lower_end = lower_start + ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+        mapping.push((lower_start..lower_end, orig_start..orig_end));
+        lower_start = lower_end;
+    }
+    let match_start = lower.find(&query_lower)?;
+    let match_end = match_start + query_lower.len();
+    let orig_start = mapping
+        .iter()
+        .find(|(lower_range, _)| lower_range.end > match_start)?
+        .1
+        .start;
+    let orig_end = mapping
+        .iter()
+        .rfind(|(lower_range, _)| lower_range.start < match_end)?
+        .1
+        .end;
+    Some((lower == query_lower, match_start == 0, orig_start..orig_end))
+}
+
 /// Match the visible name, retaining the full Teams key for insertion. Keep
 /// partial custom matches within reach even on a full page of built-ins.
 pub fn suggestions(
@@ -59,14 +100,14 @@ pub fn suggestions(
     let mut matches = custom
         .iter()
         .filter_map(|key| {
-            let name = chatsvc::custom_emoji(key)?.name.to_lowercase();
-            let start = name.find(&query)?;
+            let name = chatsvc::custom_emoji(key)?.name;
+            let (exact, prefix, highlight) = find_case_insensitive(name, &query)?;
             let rank = recent.iter().position(|item| item == key);
             Some((
-                (name != query, start != 0, rank.unwrap_or(usize::MAX)),
+                (!exact, !prefix, rank.unwrap_or(usize::MAX)),
                 Suggestion::Custom {
                     key: key.clone(),
-                    highlight: start..start + query.len(),
+                    highlight,
                     recent: rank.is_some(),
                 },
             ))
@@ -419,5 +460,58 @@ mod tests {
         assert_eq!(lookup("pause"), Some("⏸️"));
         assert_eq!(lookup("1"), Some("1️⃣"));
         assert_eq!(lookup("ganzneu"), None);
+    }
+
+    #[test]
+    fn custom_emoji_highlights_stay_on_utf8_boundaries_for_case_changing_unicode() {
+        let custom = vec![
+            "İstanbul;0-demo-1".to_owned(),
+            "ẞ_test;0-demo-2".to_owned(),
+            "Party_Time;0-demo-3".to_owned(),
+            "ΟΣ;0-demo-4".to_owned(),
+            "ΦΟΣΑ;0-demo-5".to_owned(),
+            "malformed_no_object_id".to_owned(),
+        ];
+        let find_custom = |query: &str, prefix: &str| {
+            super::suggestions(query, &[], &custom, 10, 5)
+                .into_iter()
+                .find_map(|s| match s {
+                    super::Suggestion::Custom { key, highlight, .. } if key.starts_with(prefix) => {
+                        Some((key, highlight))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("expected custom suggestion {prefix} for {query:?}"))
+        };
+
+        // 'İ' (2 bytes) lowercases to "i\u{307}" (3 bytes): matching "tan" must slice "tan" in original.
+        let (key, highlight) = find_custom("tan", "İstanbul");
+        assert_eq!(key, "İstanbul;0-demo-1");
+        let name = chatsvc::custom_emoji(&key).unwrap().name;
+        assert_eq!(name.get(highlight), Some("tan"));
+
+        // Matching "i" inside 'İ' must highlight the full 'İ' char boundary, never panicking mid-char.
+        let (key, highlight) = find_custom("i", "İstanbul");
+        let name = chatsvc::custom_emoji(&key).unwrap().name;
+        assert_eq!(name.get(highlight), Some("İ"));
+
+        // 'ẞ' (3 bytes) lowercases to 'ß' (2 bytes): matching "test" and "ß" must stay aligned.
+        let (key, highlight) = find_custom("test", "ẞ_test");
+        assert_eq!(key, "ẞ_test;0-demo-2");
+        let name = chatsvc::custom_emoji(&key).unwrap().name;
+        assert_eq!(name.get(highlight), Some("test"));
+
+        let (key, highlight) = find_custom("ß", "ẞ_test");
+        let name = chatsvc::custom_emoji(&key).unwrap().name;
+        assert_eq!(name.get(highlight), Some("ẞ"));
+
+        let (key, highlight) = find_custom("ΟΣ", "ΟΣ");
+        let name = chatsvc::custom_emoji(&key).unwrap().name;
+        assert_eq!(name.get(highlight), Some("ΟΣ"));
+
+        // A query that ends inside the name ends in a final sigma, the name does not.
+        let (key, highlight) = find_custom("ΟΣ", "ΦΟΣΑ");
+        let name = chatsvc::custom_emoji(&key).unwrap().name;
+        assert_eq!(name.get(highlight), Some("ΟΣ"));
     }
 }

@@ -536,9 +536,10 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
                 source: PersonSource::Member,
             })
         });
-    let everyone = demo_chats()
+    let group = demo_chats()
         .into_iter()
-        .find(|chat| chat.id == conversation_id && chat.kind == "group")
+        .find(|chat| chat.id == conversation_id && chat.kind == "group");
+    let everyone = group
         .map(|chat| MentionCandidate::Everyone {
             chat_id: chat.id.to_owned(),
         })
@@ -565,7 +566,22 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
     } else {
         Vec::new()
     };
-    everyone.into_iter().chain(people).chain(scope).collect()
+    let app = bot_app();
+    // Only the bot's own chat has it as a member.
+    let bot = (conversation_id == BOT_CHAT)
+        .then(|| MentionCandidate::Bot {
+            bot_id: BOT_ID.to_owned(),
+            app_id: app.app_id,
+            name: app.name,
+            description: app.short_description,
+            icon_url: app.small_image_url,
+        })
+        .filter(|candidate| matches(candidate.display_name()));
+    bot.into_iter()
+        .chain(people)
+        .chain(scope)
+        .chain(everyone)
+        .collect()
 }
 
 pub fn send_in_chat(
@@ -753,6 +769,7 @@ fn seed_orgs(state: &mut AppState) {
         id: id.to_owned(),
         name: name.to_owned(),
         guest,
+        member: false,
     };
     state.orgs.replace_list(vec![
         org(DEMO_HOME_ORG, "Contoso", false),
@@ -1018,6 +1035,33 @@ pub fn activity_snapshot() -> ActivitySnapshot {
                 true,
             )
         },
+        // A Calendar app item for "Design review" in the demo calendar: clicking it opens the
+        // event in the app calendar.
+        ActivityItem {
+            source_thread_id: String::new(),
+            source_message_id: None,
+            source_reply_chain_id: None,
+            source_user_id: None,
+            source_app_name: Some("Calendar".to_owned()),
+            event_start_ms: Some(
+                (crate::call::calendar::demo_anchor() + Duration::minutes(240)).timestamp_millis(),
+            ),
+            event_end_ms: Some(
+                (crate::call::calendar::demo_anchor() + Duration::minutes(300)).timestamp_millis(),
+            ),
+            ..item(
+                "demo-activity-8",
+                "msGraph",
+                "eventUpdated",
+                "",
+                "",
+                "",
+                ("", "Calendar"),
+                "Design review",
+                at(0, 8, 15),
+                false,
+            )
+        },
     ];
     ActivitySnapshot {
         items,
@@ -1177,6 +1221,7 @@ fn seed_agent_access(store: &Store) {
         }],
         agent: Some("claude".to_owned()),
         session_id: Some("demo-session-1".to_owned()),
+        writer: None,
         created_at: Utc::now() - Duration::minutes(1),
         state: "pending".to_owned(),
         resolved_at: None,
@@ -1192,6 +1237,7 @@ fn seed_agent_access(store: &Store) {
         images: Vec::new(),
         agent: Some("claude".to_owned()),
         session_id: None,
+        writer: None,
         created_at: Utc::now() - Duration::minutes(2),
         state: "pending".to_owned(),
         resolved_at: None,
@@ -1203,9 +1249,30 @@ fn seed_agent_access(store: &Store) {
         emoji: "\u{1F44D}".to_owned(),
         agent: Some("claude".to_owned()),
         session_id: None,
+        writer: None,
         created_at: Utc::now() - Duration::minutes(1),
         state: "pending".to_owned(),
         resolved_at: None,
+        action: "react".to_owned(),
+        text: None,
+        mentions: Vec::new(),
+    });
+    let _ = store.insert_agent_reaction(&store::AgentReactionRecord {
+        id: "demo-edit".to_owned(),
+        conversation_id: PRIORITY_CHAT.to_owned(),
+        message_id: "p1".to_owned(),
+        emoji: String::new(),
+        agent: Some("claude".to_owned()),
+        session_id: None,
+        writer: None,
+        created_at: Utc::now() - Duration::minutes(1),
+        state: "pending".to_owned(),
+        resolved_at: None,
+        action: "edit".to_owned(),
+        text: Some(
+            "Have you seen the error on staging yet? It started after the 10:30 deploy.".to_owned(),
+        ),
+        mentions: Vec::new(),
     });
 }
 
@@ -1218,6 +1285,16 @@ pub const CUSTOM_REACTIONS: [&str; 3] = [
     "team-party;demo-party",
     "team-wave;demo-wave",
 ];
+
+/// An org emoji typed inline in a message, as Teams sends it.
+fn inline_custom_emoji(key: &str) -> String {
+    let emoji = chatsvc::custom_emoji(key).expect("demo custom emoji");
+    format!(
+        "<span contenteditable=\"false\"><img alt=\"{}\" itemid=\"{key}\" itemtype=\"http://schema.skype.com/CustomEmoji\" src=\"{}\" style=\"width:20px;height:20px;\"></span>",
+        emoji.name,
+        emoji.image_url()
+    )
+}
 
 pub fn seed_directory(state: &mut AppState) {
     state.own_status = crate::own_status::demo_status();
@@ -1269,6 +1346,9 @@ pub fn seed_directory(state: &mut AppState) {
         },
     ];
     state.bot_apps.insert(BOT_CHAT.to_owned(), vec![bot_app()]);
+    state
+        .directory
+        .mark_image_failed("https://images.example.invalid/missing.png");
     let directory = &mut state.directory;
     directory.pinned_channels = ids(&["demo-channel-1-1", "demo-channel-3-2"]);
     directory
@@ -1319,6 +1399,8 @@ pub fn seed_directory(state: &mut AppState) {
         if std::fs::write(&path, png).is_ok() {
             state.directory.set_image(STAGING_IMAGE_KEY, &path);
             state.directory.set_image(LINK_IMAGE_KEY, &path);
+            state.directory.set_image(CARD_PERSON_URL, &path);
+            state.directory.set_image(CARD_PAGE_URL, &path);
             let picture = teams_core::FileCard {
                 name: String::new(),
                 kind: teams_core::FileKind::Image,
@@ -1709,6 +1791,36 @@ fn bot_messages() -> Vec<MessageRecord> {
         "application/vnd.microsoft.teams.card.o365connector",
     );
     messages.push(webhook);
+    let mut extension = bot_card_message(
+        "extension",
+        at(0, 16, 5),
+        &serde_json::json!({
+            "type": "AdaptiveCard",
+            "body": [
+                {"type": "TextBlock", "weight": "bolder", "text": "Release checklist shared from Wiki"},
+                {"type": "TextBlock", "wrap": true, "text": "This card was posted through a message extension."}
+            ]
+        }),
+    );
+    extension.sender_id = Some(PRIYA_ID.to_owned());
+    extension.sender_name = Some("Priya Nair".to_owned());
+    extension.sender_application_id = None;
+    let mut attachments: serde_json::Value =
+        serde_json::from_str(&extension.attachments_json).unwrap();
+    attachments[0]["teams_app_id"] = serde_json::json!("demo-app-wiki");
+    extension.attachments_json = attachments.to_string();
+    messages.push(extension);
+    messages.push(bot_card_message(
+        "unavailable-image",
+        at(0, 16, 6),
+        &serde_json::json!({
+            "type": "AdaptiveCard",
+            "body": [
+                {"type": "TextBlock", "weight": "bolder", "text": "Release preview"},
+                {"type": "Image", "url": "https://images.example.invalid/missing.png", "width": "300px", "height": "60px", "altText": "Unavailable release preview"}
+            ]
+        }),
+    ));
     messages
 }
 
@@ -1840,6 +1952,7 @@ fn bot_app() -> ChatApp {
     ChatApp {
         app_id: "demo-app-wiki".to_owned(),
         name: BOT_APP_NAME.to_owned(),
+        short_description: Some("Finds and updates wiki pages from the chat.".to_owned()),
         bot_ids: vec![BOT_ID.to_owned()],
         small_image_url: None,
         accent_color: None,
@@ -2316,7 +2429,8 @@ fn release_messages() -> Vec<MessageRecord> {
             (PRIYA_ID, priya_name),
             at(0, 13, 45),
             &format!(
-                "<p>Ship it!</p><img src=\"{}\" width=\"{}\" height=\"{}\" alt=\"Party\" itemtype=\"http://schema.skype.com/Giphy\">",
+                "<p>Ship it! {}</p><img src=\"{}\" width=\"{}\" height=\"{}\" alt=\"Party\" itemtype=\"http://schema.skype.com/Giphy\">",
+                inline_custom_emoji(CUSTOM_REACTIONS[1]),
                 demo_gifs::RECEIVED_GIF_KEY,
                 demo_gifs::RECEIVED_GIF_SIZE.0,
                 demo_gifs::RECEIVED_GIF_SIZE.1
@@ -3397,7 +3511,9 @@ mod tests {
         assert!(matches!(channel[0], MentionCandidate::Channel { .. }));
         let all = mention_candidates("demo-chat-release", "");
         assert_eq!(all.len(), 6);
-        assert!(matches!(all[0], MentionCandidate::Everyone { .. }));
+        assert!(matches!(all[5], MentionCandidate::Everyone { .. }));
+        let in_bot_chat = mention_candidates(BOT_CHAT, "wiki");
+        assert!(matches!(in_bot_chat[..], [MentionCandidate::Bot { .. }]));
         assert!(
             mention_candidates("demo-chat-mara", "")
                 .iter()

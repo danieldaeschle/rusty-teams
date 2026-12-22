@@ -41,7 +41,7 @@ impl LocalePreference {
     }
 }
 
-/// Language codes compiled from `locales/<code>.yml`. English stays first because it is the fallback.
+/// Language codes from `locales/<code>.yml`. English stays first because it is the fallback.
 pub fn available_locales() -> &'static [&'static str] {
     static LOCALES: OnceLock<Vec<&'static str>> = OnceLock::new();
     LOCALES.get_or_init(|| {

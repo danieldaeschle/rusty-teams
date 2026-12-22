@@ -70,6 +70,104 @@ impl AppState {
                     .await
                     .map_err(|error| short_error(&error))
             })
+        } else if let Some(session) = self.personal_session.clone() {
+            let display_name = crate::people::resolve_names(self, std::slice::from_ref(&owned_id))
+                .remove(&owned_id)
+                .filter(|name| {
+                    !name.trim().is_empty()
+                        && !name.trim().eq_ignore_ascii_case(store::UNKNOWN_USER_NAME)
+                })
+                .or_else(|| {
+                    existing_one_on_one(&self.sidebar.chats, self.directory.me.as_ref(), &owned_id)
+                        .map(|chat| chat.title.clone())
+                        .filter(|title| {
+                            !title.trim().is_empty()
+                                && !title.trim().eq_ignore_ascii_case(store::UNKNOWN_USER_NAME)
+                        })
+                });
+            let entry = self.profiles.entry(owned_id.clone()).or_default();
+            entry.profile = Some(Arc::new(PersonProfile {
+                user_id: owned_id.clone(),
+                display_name: display_name.clone(),
+                job_title: None,
+                department: None,
+                company: None,
+                office_location: None,
+                email: None,
+                user_principal_name: None,
+                work_phones: Vec::new(),
+                mobile_phone: None,
+                manager: None,
+                direct_reports: Vec::new(),
+                time_zone: None,
+                availability: None,
+                status_message: None,
+                out_of_office: None,
+                work_location: None,
+            }));
+            entry.fetching = false;
+            entry.failed = false;
+            entry.fetched_at = Some(now);
+            self.changed(cx);
+            if let Some(name) = display_name.filter(|name| !name.trim().is_empty()) {
+                let target_id = owned_id.clone();
+                let query = name.clone();
+                cx.spawn(async move |this, cx| {
+                    let found = crate::runtime::spawn(async move {
+                        chatsvc::personal::search_people(&session, &query).await
+                    })
+                    .await;
+                    let Ok(Ok(people)) = found else {
+                        return;
+                    };
+                    let Some(person) = people.into_iter().find(|p| {
+                        p.user_id == target_id || p.aliases.iter().any(|alias| alias == &target_id)
+                    }) else {
+                        return;
+                    };
+                    let _ = this.update(cx, |state, cx| {
+                        let email = person.email.clone();
+                        let company = person.organization.clone();
+                        if email.is_none() && company.is_none() {
+                            return;
+                        }
+                        let entry = state.profiles.entry(target_id.clone()).or_default();
+                        let mut profile = entry
+                            .profile
+                            .as_deref()
+                            .cloned()
+                            .unwrap_or_else(|| PersonProfile {
+                                user_id: target_id.clone(),
+                                display_name: Some(person.display_name.clone()),
+                                job_title: None,
+                                department: None,
+                                company: None,
+                                office_location: None,
+                                email: None,
+                                user_principal_name: None,
+                                work_phones: Vec::new(),
+                                mobile_phone: None,
+                                manager: None,
+                                direct_reports: Vec::new(),
+                                time_zone: None,
+                                availability: None,
+                                status_message: None,
+                                out_of_office: None,
+                                work_location: None,
+                            });
+                        if profile.email.is_none() {
+                            profile.email = email;
+                        }
+                        if profile.company.is_none() {
+                            profile.company = company;
+                        }
+                        entry.profile = Some(Arc::new(profile));
+                        state.changed(cx);
+                    });
+                })
+                .detach();
+            }
+            return;
         } else {
             entry.failed = true;
             self.changed(cx);

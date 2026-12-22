@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "個人版 Teams Free 尚未支援：未傳送心情回應"
   personal_delete_unavailable: "個人版 Teams Free 尚未支援：未刪除訊息"
   personal_reply_unavailable: "個人版 Teams Free 尚未支援：僅能傳送純文字聊天訊息"
+  personal_library_download_unavailable: "個人版 Teams Free 尚未支援：不支援從檔案庫下載"
+  personal_link_download_unavailable: "個人版 Teams Free 尚未支援：無法下載此檔案連結"
 settings:
   search:
     no_results: 找不到設定
@@ -331,6 +333,11 @@ settings:
       detail: "行事曆的週、月檢視與日期選擇器的起始星期"
       auto: "自動 (%{day})"
   chats:
+    customize_view: "自訂檢視"
+    viewing_chats_channels: "檢視聊天和頻道"
+    viewing_chats_channels_detail: "選擇聊天、團隊和頻道在側邊欄中的顯示方式。"
+    combined: "合併"
+    separate: "分開"
     channel_newest_first: "最新活動優先"
     channel_oldest_first: "最舊優先"
     channel_posts: "頻道貼文"
@@ -702,7 +709,7 @@ calls:
     noise_suppression: 雜音抑制
     music_mode: 音樂模式
     mic_level: 麥克風音量
-    push_to_talk: 已取消靜音 - 放開 Ctrl+Space 鍵即可靜音
+    push_to_talk: 已取消靜音 - 放開 %{keys} 即可靜音
     hand_raised: 已舉手
     hand_position: "舉手順序 %{position}"
     reconnecting: 重新連線中...
@@ -781,6 +788,8 @@ calls:
     err_other_outlook_rsvp: "唯讀的 Outlook 行事曆無法回覆邀請"
     err_cancelled: "要求已取消。"
     partial_create: "已建立會議連結，但無法寫入 %{calendars} 行事曆：%{url}"
+    caldav_save_only: "會議已儲存，但此 CalDAV 行事曆無法傳送邀請：%{url}"
+    invites_unsent: "會議已儲存，但邀請未傳送：%{url}"
     repeat_never: "不重複"
     repeat_daily: "每天"
     repeat_weekdays: "每個工作日"
@@ -855,6 +864,7 @@ calls:
     someone: "某人"
     is_sharing: "%{name} 正在分享"
     is_sharing_whiteboard: "%{name} 正在共用白板"
+    is_sharing_document: "%{name} 正在共用文件"
     ringing: "響鈴中"
     calling: "撥號中..."
     left: "已離開"
@@ -1191,6 +1201,7 @@ agents:
     command: "指令"
     command_empty: "指令不可為空"
     command_hint: "除非指令包含 {prompt}，否則提示詞會傳送至標準輸入（stdin）。"
+    answer_without_tool_limit: "使用「Answer this」時，此代理程式可以不經詢問使用你的所有工具和 MCP 伺服器。他人的訊息可能會試圖誘使它這麼做。"
     distro_name: "發行版本名稱"
     extra_args: "額外參數"
     extra_args_hint: "附加在代理程式指令後方。"
@@ -1407,6 +1418,8 @@ shortcuts:
     shift: "Shift"
     up: "上"
     down: "下"
+    left: "左"
+    right: "右"
     enter: "Enter"
     space: "空白鍵"
     page_up: "Page Up"
@@ -1462,6 +1475,10 @@ shortcuts:
     open_saved: "開啟已儲存項目"
     open_the_lobby_list: "開啟大廳清單"
     open_the_share_menu_or_stop_sharing: "開啟分享選單或停止分享"
+    pan_shared_content_up: "向上移動分享的內容"
+    pan_shared_content_down: "向下移動分享的內容"
+    pan_shared_content_left: "向左移動分享的內容"
+    pan_shared_content_right: "向右移動分享的內容"
     paragraph: "段落"
     paste_as_plain_text: "以純文字貼上"
     pop_out_selected_chat: "彈出所選聊天"
@@ -1532,6 +1549,7 @@ regional:
     "no": 挪威
     pl: 波蘭
     se: 瑞典
+    tw: 台灣
     us: 美國
 text_viewer:
   too_large: "此檔案太大無法預覽（超過 %{size}）。"
@@ -1682,6 +1700,9 @@ conversation:
   no_posts: "這個頻道還沒有貼文"
 proposal:
   send_and_allow: 傳送並允許期間為
+  pill_unreact: "移除 %{emoji}"
+  pill_delete: "刪除這則訊息"
+  pill_edit: "將文字改為"
   duration_minutes: "%{minutes} 分鐘"
   duration_hours: "%{hours} 小時"
   duration_hours_minutes: "%{hours} 小時 %{minutes} 分鐘"
@@ -1705,6 +1726,8 @@ proposal:
   request_changes_placeholder: "希望 %{agent} 修改什麼？"
   send_feedback: "傳送給 %{agent}"
   revision_waiting: "正在等待 %{agent} 依回饋改寫：%{feedback}"
+  revision_unheard: "%{agent} 未連線：%{feedback}"
+  write_myself: "我自己寫"
 composer:
   emoji_gifs_stickers: "表情符號、GIF 與貼圖"
   placeholder: 輸入訊息
@@ -1816,7 +1839,10 @@ composer:
     style_heading_2: "標題 2"
     style_heading_3: "標題 3"
   mention:
+    add_someone: "將某人新增至聊天"
     channel: "頻道"
+    everyone: "通知聊天中的所有人"
+    suggestions: "建議"
     tag: "標籤"
     team: "團隊"
   plus:
@@ -1904,6 +1930,8 @@ composer:
   upload:
     paste_failed: "無法貼上 %{name}。"
   table_edit:
+    select_row: "選取列"
+    select_column: "選取欄"
     insert_row_above: "在上方插入列"
     insert_row_below: "在下方插入列"
     insert_column_left: "在左側插入欄"
@@ -2350,6 +2378,9 @@ attachments:
   upload_failed: "上傳失敗。"
   uploading: "正在上傳 %{percent} %"
 card:
+  image_unavailable: "圖片無法使用"
+  unknown_app: "未知的應用程式"
+  via_app: "透過 %{app}"
   collapse: "摺疊"
   copy_code: "複製程式碼"
   expand_lines: "展開（還有 %{hidden} 行）"
@@ -2475,6 +2506,7 @@ message_row:
   send_now: "立即傳送"
 new_chat:
   group_name_placeholder: "群組名稱（選填）"
+  invite_email: "邀請 %{email}"
   name: "名稱"
   new_group: "包含您與其他 %{count} 人的新群組聊天"
   no_messages: "尚無訊息，打聲招呼吧。"
@@ -2662,6 +2694,9 @@ agent_api:
   could_not_create: "無法建立 %{subject}：%{reason}"
   proposes_reply: "%{agent} 建議回覆"
   proposes_reaction: "%{agent} 建議新增心情回應"
+  proposes_edit: "%{agent} 建議編輯訊息"
+  proposes_delete: "%{agent} 建議刪除一則訊息"
+  proposes_unreact: "%{agent} 建議移除一個反應"
   headline_in: "在 %{chat} 中的 %{title}"
   reaction_to: "%{glyph} 回應給：%{excerpt}"
   not_in_contacts: "%{name}（不在您的聯絡人清單中）"

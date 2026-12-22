@@ -4,6 +4,10 @@ mod flow_text;
 pub mod hooks;
 pub mod link_menu;
 mod link_tooltip;
+#[cfg(all(test, target_os = "linux"))]
+mod mark_tests;
+#[cfg(test)]
+mod rtl_input_tests;
 #[cfg(test)]
 mod rtl_tests;
 mod selectable;
@@ -18,3 +22,4 @@ pub use elements::{
     TABLE_SCROLL_TAG, TABLE_TAG, highlight_styles, render_blocks, render_blocks_with_images,
     render_code_row, render_table, table_preferred_width,
 };
+pub use selectable::paint_inline_image;
