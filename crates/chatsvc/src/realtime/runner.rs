@@ -136,6 +136,7 @@ pub(super) struct Attached {
     events: TabEvents,
     script_identifier: String,
     stop_expression: String,
+    cleaned: bool,
 }
 
 pub(super) async fn attach(
@@ -152,11 +153,13 @@ pub(super) async fn attach(
         events,
         script_identifier,
         stop_expression: script.stop_expression(),
+        cleaned: false,
     })
 }
 
 impl Attached {
-    pub(super) async fn shutdown(self) {
+    pub(super) async fn shutdown(mut self) {
+        self.cleaned = true;
         let _ = tokio::time::timeout(
             STOP_STEP_TIMEOUT,
             self.control.evaluate(&self.stop_expression),
@@ -167,6 +170,29 @@ impl Attached {
             self.control.remove_injected_script(&self.script_identifier),
         )
         .await;
+    }
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        if self.cleaned {
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let control = self.control.clone();
+        let stop_expression = self.stop_expression.clone();
+        let script_identifier = self.script_identifier.clone();
+        handle.spawn(async move {
+            let _ = tokio::time::timeout(STOP_STEP_TIMEOUT, control.evaluate(&stop_expression))
+                .await;
+            let _ = tokio::time::timeout(
+                STOP_STEP_TIMEOUT,
+                control.remove_injected_script(&script_identifier),
+            )
+            .await;
+        });
     }
 }
 
