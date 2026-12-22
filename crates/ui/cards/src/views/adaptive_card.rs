@@ -732,17 +732,24 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
     }
     .min(CARD_FULL_WIDTH - 2. * CARD_PADDING);
     let height = fixed_image_height(image.height, image.person, width);
+    // A person picture without a height of its own stays square at the width its column leaves.
+    let square = image.person && image.height.is_none();
     let radius = px(if image.person {
         width.min(height.unwrap_or(width)) / 2.
     } else {
         IMAGE_RADIUS
     });
     let pending = |width: f32| {
-        image_frame(width, Some(height.unwrap_or(IMAGE_PENDING_HEIGHT)), false)
-            .id(ElementId::Name(id.to_owned().into()))
-            .rounded(radius)
-            .child(image_placeholder(radius))
-            .into_any_element()
+        image_frame(
+            width,
+            Some(height.unwrap_or(IMAGE_PENDING_HEIGHT)),
+            false,
+            square,
+        )
+        .id(ElementId::Name(id.to_owned().into()))
+        .rounded(radius)
+        .child(image_placeholder(radius))
+        .into_any_element()
     };
     if !EXTERNAL_IMAGE_SCHEMES
         .iter()
@@ -757,13 +764,18 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
         Some(entry) => (ImageSource::from(entry.path), entry.size, height),
         None => {
             if state.directory.image_failed(&image.url) || !state.loads_public_images() {
-                return image_frame(width, Some(height.unwrap_or(IMAGE_PENDING_HEIGHT)), false)
-                    .child(
-                        div()
-                            .text_color(theme::text_muted())
-                            .child(tr("card.image_unavailable")),
-                    )
-                    .into_any_element();
+                return image_frame(
+                    width,
+                    Some(height.unwrap_or(IMAGE_PENDING_HEIGHT)),
+                    false,
+                    square,
+                )
+                .child(
+                    div()
+                        .text_color(theme::text_muted())
+                        .child(tr("card.image_unavailable")),
+                )
+                .into_any_element();
             }
             return pending(width);
         }
@@ -775,7 +787,7 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
         .rounded(radius)
         .with_loading(move || image_placeholder(radius))
         .with_fallback(move || image_placeholder(radius));
-    let frame = image_frame(fit.width(), height, fit.unknown_size())
+    let frame = image_frame(fit.width(), height, fit.unknown_size(), square)
         .id(ElementId::Name(id.to_owned().into()))
         .debug_selector(|| id.to_owned())
         .rounded(radius)
@@ -858,11 +870,15 @@ impl PictureFit {
 }
 
 /// The box around a card image. A picture of unknown size sits in a flex box so its height cap holds.
-fn image_frame(width: f32, height: Option<f32>, unknown_size: bool) -> Div {
+/// A `square` box takes its height from its width after a narrow column caps it, not from `height`.
+fn image_frame(width: f32, height: Option<f32>, unknown_size: bool, square: bool) -> Div {
     div()
         .w(px(width))
         .max_w(relative(1.))
-        .when_some(height, |frame, height| frame.h(px(height)))
+        .when(square, |frame| frame.aspect_square())
+        .when(!square, |frame| {
+            frame.when_some(height, |frame, height| frame.h(px(height)))
+        })
         .when(unknown_size, |frame| frame.flex().items_start())
         .flex_none()
         .overflow_hidden()
@@ -1253,7 +1269,7 @@ mod picture_layout_tests {
             let fit = PictureFit::new(456., None, self.known.then_some(self.picture));
             div().w(px(self.width)).flex().flex_col().child(
                 div().w_full().flex().flex_row().child(
-                    image_frame(fit.width(), None, fit.unknown_size())
+                    image_frame(fit.width(), None, fit.unknown_size(), false)
                         .debug_selector(|| FRAME.into())
                         .child(fit.apply(picture)),
                 ),
@@ -1293,6 +1309,38 @@ mod picture_layout_tests {
 
     fn pixels(size: Size<gpui_kit::Pixels>) -> (f32, f32) {
         (f32::from(size.width), f32::from(size.height))
+    }
+
+    /// A stretched person picture in a full width card asks for the card's content width.
+    struct PersonColumn {
+        width: f32,
+    }
+
+    impl Render for PersonColumn {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let frame = image::Frame::new(image::RgbaImage::new(64, 64));
+            let source: ImageSource = Arc::new(RenderImage::new(vec![frame])).into();
+            let picture = img(source).debug_selector(|| PICTURE.into());
+            let fit = PictureFit::new(696., Some(696.), Some((64, 64)));
+            div().w(px(self.width)).flex().flex_col().child(
+                div().w_full().flex().flex_row().child(
+                    image_frame(fit.width(), Some(696.), fit.unknown_size(), true)
+                        .debug_selector(|| FRAME.into())
+                        .child(fit.apply(picture)),
+                ),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_stretched_person_picture_stays_square_in_a_narrow_column(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| PersonColumn { width: 456. });
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        let frame = visual.debug_bounds(FRAME).expect("frame").size;
+        let picture = visual.debug_bounds(PICTURE).expect("picture").size;
+        assert_eq!(pixels(frame), (456., 456.));
+        assert_eq!(pixels(picture), (456., 456.));
     }
 
     #[gpui_kit::test]
