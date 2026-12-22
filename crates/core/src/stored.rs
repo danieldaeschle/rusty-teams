@@ -755,18 +755,24 @@ impl AudioNote {
     }
 }
 
-/// Parses simple ISO-8601 durations returned by Teams audio cards (e.g. `PT6S`, `PT1M12S`).
+/// Parses simple ISO-8601 durations returned by Teams audio cards (e.g. `PT6S`, `PT1M12.5S`).
 fn parse_iso_duration(value: &str) -> Option<u32> {
     let rest = value.strip_prefix("PT")?;
     let mut num = String::new();
+    let mut in_fraction = false;
     let mut total: u32 = 0;
     let mut seen = false;
     for ch in rest.chars() {
         if ch.is_ascii_digit() {
-            num.push(ch);
+            if !in_fraction {
+                num.push(ch);
+            }
+        } else if ch == '.' && !in_fraction && !num.is_empty() {
+            in_fraction = true;
         } else {
             let part: u32 = num.parse().ok()?;
             num.clear();
+            in_fraction = false;
             let scale = match ch {
                 'H' => 3600,
                 'M' => 60,
@@ -777,7 +783,7 @@ fn parse_iso_duration(value: &str) -> Option<u32> {
             seen = true;
         }
     }
-    (seen && num.is_empty()).then_some(total)
+    (seen && num.is_empty() && !in_fraction).then_some(total)
 }
 
 /// Extracts voice note cards (`application/vnd.microsoft.card.audio`) from a message.
@@ -803,7 +809,11 @@ fn audio_notes_in(all: &[AttachmentInfo]) -> Vec<AudioNote> {
                 .get("url")
                 .and_then(serde_json::Value::as_str)?
                 .to_owned();
-            if !url.starts_with("https://") {
+            let Some(rest) = url.strip_prefix("https://") else {
+                return None;
+            };
+            let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+            if host.is_empty() || host.contains(char::is_whitespace) {
                 return None;
             }
             let duration_seconds = parsed

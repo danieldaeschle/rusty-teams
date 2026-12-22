@@ -1565,8 +1565,13 @@ impl Composer {
         if self.voice_recording.is_some() || self.editing.is_some() {
             return;
         }
-        // Do not overwrite newer text or attachments typed while recording.
-        if !self.draft.text().trim().is_empty() || self.tray.has_chips() {
+        // Do not overwrite newer text, attachments, replies, or post fields typed while recording.
+        if !self.draft.text().trim().is_empty()
+            || self.has_attachments(cx)
+            || self.reply.is_some()
+            || self.post_subject_text(cx).is_some()
+            || self.announcement.is_some()
+        {
             return;
         }
         let key = self.conversation_id.clone();

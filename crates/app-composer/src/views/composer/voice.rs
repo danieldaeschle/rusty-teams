@@ -217,6 +217,9 @@ impl Composer {
                     let _ = child.wait();
                 }
                 let _ = std::fs::remove_file(&path);
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::remove_dir(parent);
+                }
                 self.voice_sending = false;
                 cx.notify();
                 return;
@@ -224,11 +227,28 @@ impl Composer {
             cx.spawn(async move |this, cx| {
                 let result = app_base::runtime::spawn(async move {
                     if let Some(mut child) = child {
-                        if let Some(mut stdin) = child.stdin.take() {
-                            let _ = stdin.write_all(b"q\n");
-                            let _ = stdin.flush();
-                        }
-                        let _ = child.wait();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Some(mut stdin) = child.stdin.take() {
+                                let _ = stdin.write_all(b"q\n");
+                                let _ = stdin.flush();
+                            }
+                            let deadline =
+                                std::time::Instant::now() + std::time::Duration::from_secs(5);
+                            loop {
+                                match child.try_wait() {
+                                    Ok(Some(_)) | Err(_) => break,
+                                    Ok(None) if std::time::Instant::now() >= deadline => {
+                                        let _ = child.kill();
+                                        let _ = child.wait();
+                                        break;
+                                    }
+                                    Ok(None) => {
+                                        std::thread::sleep(std::time::Duration::from_millis(25));
+                                    }
+                                }
+                            }
+                        })
+                        .await;
                     }
                     let bytes = tokio::fs::read(&path)
                         .await

@@ -323,14 +323,18 @@ fn play_badge() -> Div {
 }
 
 struct VoicePlayback {
+    generation: u64,
     key: String,
     card_id: String,
     url: String,
     child: std::process::Child,
     started_at: std::time::Instant,
     offset_secs: f32,
+    /// `0.0` when duration is unknown so elapsed time still ticks upward.
     total_secs: f32,
 }
+
+static NEXT_VOICE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn voice_playback_slot() -> &'static std::sync::Mutex<Option<VoicePlayback>> {
     static PLAYING: std::sync::OnceLock<std::sync::Mutex<Option<VoicePlayback>>> =
@@ -340,7 +344,11 @@ fn voice_playback_slot() -> &'static std::sync::Mutex<Option<VoicePlayback>> {
 
 /// Returns `(elapsed_secs, total_secs)` if this card is currently playing, clearing finished processes.
 /// Matches `saved_key` when download history still has the path, otherwise falls back to `(card_id, url)`.
-fn voice_playback_progress(saved_key: Option<&str>, card_id: &str, url: &str) -> Option<(f32, f32)> {
+fn voice_playback_progress(
+    saved_key: Option<&str>,
+    card_id: &str,
+    url: &str,
+) -> Option<(u64, f32, f32)> {
     let mut current = voice_playback_slot().lock().ok()?;
     if let Some(active) = current.as_mut() {
         if let Ok(Some(_)) = active.child.try_wait() {
@@ -352,9 +360,13 @@ fn voice_playback_progress(saved_key: Option<&str>, card_id: &str, url: &str) ->
             None => active.card_id == card_id && active.url == url,
         };
         if matches {
-            let elapsed = (active.offset_secs + active.started_at.elapsed().as_secs_f32())
-                .min(active.total_secs.max(1.0));
-            return Some((elapsed, active.total_secs.max(1.0)));
+            let raw_elapsed = active.offset_secs + active.started_at.elapsed().as_secs_f32();
+            let elapsed = if active.total_secs > 0.0 {
+                raw_elapsed.min(active.total_secs)
+            } else {
+                raw_elapsed
+            };
+            return Some((active.generation, elapsed, active.total_secs));
         }
     }
     None
@@ -376,15 +388,20 @@ fn start_voice_playback(
     url: &str,
     offset_secs: f32,
     total_secs: f32,
-) -> bool {
+) -> Option<u64> {
     let Ok(mut current) = voice_playback_slot().lock() else {
-        return false;
+        return None;
     };
     if let Some(mut active) = current.take() {
         let _ = active.child.kill();
         let _ = active.child.wait();
     }
     let mut cmd = std::process::Command::new("ffplay");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
     cmd.args([
         "-nodisp",
         "-autoexit",
@@ -405,7 +422,9 @@ fn start_voice_playback(
         .stderr(std::process::Stdio::null());
     match cmd.spawn() {
         Ok(child) => {
+            let generation = NEXT_VOICE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             *current = Some(VoicePlayback {
+                generation,
                 key: key.to_owned(),
                 card_id: card_id.to_owned(),
                 url: url.to_owned(),
@@ -414,11 +433,11 @@ fn start_voice_playback(
                 offset_secs,
                 total_secs,
             });
-            true
+            Some(generation)
         }
         Err(error) => {
             app_base::diagnostics::record(&format!("voice playback unavailable (ffplay): {error}"));
-            false
+            None
         }
     }
 }
@@ -444,6 +463,7 @@ fn format_voice_time(secs: f32) -> String {
 }
 
 fn spawn_voice_ticker(
+    generation: u64,
     saved_key: Option<String>,
     card_id: String,
     url: String,
@@ -456,8 +476,8 @@ fn spawn_voice_ticker(
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(200))
                     .await;
-                let active =
-                    voice_playback_progress(saved_key.as_deref(), &card_id, &url).is_some();
+                let active = voice_playback_progress(saved_key.as_deref(), &card_id, &url)
+                    .is_some_and(|(active_gen, _, _)| active_gen == generation);
                 let _ = cx.update(|window, _| window.refresh());
                 if !active {
                     break;
@@ -489,7 +509,8 @@ fn file_view(
         .map(|path| format!("{}|{}", path.display(), card.open_url));
     let voice_progress = is_voice
         .then(|| voice_playback_progress(voice_saved_key.as_deref(), &id, &card.open_url))
-        .flatten();
+        .flatten()
+        .map(|(_, elapsed, total)| (elapsed, total));
     let is_playing = voice_progress.is_some();
     let known_duration = parse_voice_duration_secs(&card.name);
     let total_secs = known_duration.unwrap_or(0.0);
@@ -528,15 +549,22 @@ fn file_view(
                     let key = play_key
                         .clone()
                         .unwrap_or_else(|| format!("{}|{}", path.display(), play_url));
-                    if start_voice_playback(
+                    if let Some(generation) = start_voice_playback(
                         path,
                         &key,
                         &play_card_id,
                         &play_url,
                         0.0,
-                        total_secs.max(1.0),
+                        total_secs,
                     ) {
-                        spawn_voice_ticker(play_key.clone(), play_card_id.clone(), play_url.clone(), window, cx);
+                        spawn_voice_ticker(
+                            generation,
+                            play_key.clone(),
+                            play_card_id.clone(),
+                            play_url.clone(),
+                            window,
+                            cx,
+                        );
                     }
                     window.refresh();
                 } else if let Some(activate) = &activate {
@@ -555,11 +583,15 @@ fn file_view(
             0.0
         };
         let time_text = if is_playing {
-            format!(
-                "{} / {}",
-                format_voice_time(elapsed),
-                format_voice_time(total)
-            )
+            if total > 0.0 {
+                format!(
+                    "{} / {}",
+                    format_voice_time(elapsed),
+                    format_voice_time(total)
+                )
+            } else {
+                format_voice_time(elapsed)
+            }
         } else if saved_path.is_some() {
             app_base::ui_locale::tr_with(
                 "attachments.voice_seek_hint",
@@ -609,7 +641,7 @@ fn file_view(
                         let key = seek_key
                             .clone()
                             .unwrap_or_else(|| format!("{}|{}", path.display(), seek_url));
-                        if start_voice_playback(
+                        if let Some(generation) = start_voice_playback(
                             path,
                             &key,
                             &seek_card_id,
@@ -618,6 +650,7 @@ fn file_view(
                             total_secs,
                         ) {
                             spawn_voice_ticker(
+                                generation,
                                 seek_key.clone(),
                                 seek_card_id.clone(),
                                 seek_url.clone(),
@@ -676,7 +709,9 @@ fn file_view(
         .items_center()
         .child(badge)
         .child(content_col)
-        .child(icon(IconName::ExternalLink, 14., theme::text_muted()))
+        .when(!is_voice, |row| {
+            row.child(icon(IconName::ExternalLink, 14., theme::text_muted()))
+        })
         .children(button);
     v_flex()
         .id(ElementId::Name(id.into()))
@@ -707,6 +742,9 @@ fn file_view(
             )
         })
         .on_click(move |_, window, cx| {
+            if is_voice {
+                return;
+            }
             if !preview_file
                 .as_ref()
                 .is_some_and(|preview| preview(index, window, cx))
