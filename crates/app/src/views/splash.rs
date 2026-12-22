@@ -163,6 +163,12 @@ impl Splash {
         self.hidden_at.is_none()
     }
 
+    /// The splash still covers the window while it fades out.
+    pub fn covers_window(&self) -> bool {
+        self.hidden_at
+            .is_none_or(|hidden_at| hidden_at.elapsed() < FADE_OUT)
+    }
+
     pub fn hide(&mut self) {
         self.hidden_at.get_or_insert_with(Instant::now);
     }
@@ -180,10 +186,10 @@ impl Splash {
         corners: Corners<Pixels>,
         cx: &App,
     ) -> Option<AnyElement> {
-        let fading = self.hidden_at.map(|hidden_at| hidden_at.elapsed());
-        if fading.is_some_and(|since| since >= FADE_OUT) {
+        if !self.covers_window() {
             return None;
         }
+        let fading = self.hidden_at.map(|hidden_at| hidden_at.elapsed());
         let still = cx.reduce_motion();
         let app_icon = crate::active_appearance::current(cx).app_icon;
         let (status, running, hint) = match phase {

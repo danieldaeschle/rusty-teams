@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "Mantiene la cancellazione dell'eco e disattiva il resto"
     report: Salva un report di test dopo ogni chiamata
     report_detail: "Pseudonimizzato, resta su questo computer"
+    no_second_ringer: "Nessuna"
+    second_ringer: "Suoneria secondaria"
+    second_ringer_detail: "Squilla anche qui quando ricevi una chiamata"
+    second_ringer_missing: "%{device} (non connesso)"
     soft_focus_high: Alta
     soft_focus_low: Bassa
     soft_focus_medium: Media
@@ -570,6 +574,7 @@ install:
   open_release: Apri versione
   up_to_date: Rusty Teams è aggiornato
   update_failed: "Controllo degli aggiornamenti non riuscito: %{detail}"
+  download_failed: "Download dell'aggiornamento non riuscito: %{detail}"
 calls:
   notice:
     not_connected: Non ancora connesso a Teams
@@ -769,6 +774,18 @@ calls:
     repeat: Ripeti
     details: Dettagli
     details_placeholder: Aggiungi dettagli
+    location: "Luogo"
+    location_placeholder: "Aggiungi una sala o un luogo"
+    rooms: "Sale"
+    rooms_suggested: "Suggerimenti"
+    rooms_browse: "Sfoglia tutte le sale"
+    rooms_loading: "Caricamento delle sale…"
+    rooms_failed: "Impossibile caricare le sale. Puoi comunque digitare un luogo."
+    rooms_none: "Nessuna sala trovata. Puoi comunque digitare un luogo."
+    room_available: "Disponibile"
+    room_unavailable: "Non disponibile"
+    rooms_series_hint: "La disponibilità vale per la prima riunione. Una sala può rifiutare una serie senza data di fine."
+    rooms_not_booked: "Riunione creata, ma nessun calendario di Outlook l'ha salvata: le sale potrebbero non essere prenotate. %{url}"
     teams_link_added: Il collegamento alla riunione di Teams è stato aggiunto
     show_as: Mostra come
     show_as_free: Disponibile
@@ -806,12 +823,11 @@ calls:
     layout_speaker: Relatore
     layout_content: Concentrati sul contenuto
     in_this_call: In questa chiamata
+    in_this_meeting: In questa riunione
     group_organizers: Organizzatori
     group_presenters: Relatori
     group_attendees: Partecipanti
     role_organizer: Organizzatore
-    role_presenter: Relatore
-    role_attendee: Partecipante
     level_good: Buona
     level_poor: Scarsa
     level_bad: Pessima
@@ -1449,6 +1465,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filtra elenco chat: solo chat"
     filter_chat_list_by_meeting_chats_only: "Filtra elenco chat: solo chat delle riunioni"
     filter_chat_list_by_muted_chats_only: "Filtra elenco chat: solo chat con notifiche disattivate"
+    mark_all_as_read: Segna tutto come letto
+    collapse_all_sections: Comprimi tutte le sezioni
     filter_chat_list_by_unread_chats_only: "Filtra elenco chat: solo chat non lette"
     find_in_chat: Trova nella chat
     full_screen: Schermo intero

@@ -306,6 +306,12 @@ impl<R: Remote> SyncEngine<R> {
             return Ok(unchanged(true));
         }
         let raised = match newest_missed(&records, stored_at, listed_at) {
+            // A chat at the departure's own time is not checked again, so the retry for the line
+            // needs it a millisecond earlier; that run gives it the full time.
+            Some(missed) if line_failed.is_some() => self.store.touch_chat_time(
+                chat_id,
+                missed.min(listed_at - chrono::Duration::milliseconds(1)),
+            )?,
             Some(missed) => self.store.touch_chat_time(chat_id, missed)?,
             None => false,
         };
@@ -466,7 +472,8 @@ impl<R: Remote> SyncEngine<R> {
                 })
             })
             .filter(|record| moves_the_chat(record) && !keeps_previous_line(record))
-            .max_by_key(|record| record.created_at);
+            // Pages read one after the other can hold two versions of one message.
+            .max_by_key(|record| (record.created_at, record.deleted, record.edited_at));
         let Some(line) = line else {
             return Ok(false);
         };

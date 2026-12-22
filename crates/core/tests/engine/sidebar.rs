@@ -1464,6 +1464,55 @@ async fn a_departure_check_keeps_what_it_covered_past_a_page_without_times() {
     assert_eq!(record.preview_at, Some(base() + Duration::minutes(5)));
 }
 #[tokio::test]
+async fn a_failed_line_read_is_tried_again_when_a_call_is_as_new_as_the_departure() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .store()
+        .touch_chat_time(CHAT, base() + Duration::minutes(30))
+        .unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    let edited = |text: &str, edited_minute| {
+        let mut edited = message(6, 10, text);
+        edited.last_edited_date_time = Some(base() + Duration::minutes(edited_minute));
+        edited
+    };
+    let first_page = || RemotePage {
+        items: vec![
+            departure(8, 50),
+            serde_json::from_value(ended_call(50)).unwrap(),
+            edited("<p>newest edit</p>", 45),
+        ],
+        next_link: Some("older".to_owned()),
+        older_unfollowed: false,
+        oldest_at: Some(base() + Duration::minutes(30)),
+    };
+    fake.chat_pages.lock().unwrap().push_back(first_page());
+    *fake.refused_chat_links.lock().unwrap() = Some(429);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.preview_at, Some(base() + Duration::minutes(5)));
+
+    // The next page still holds the message as it was before its last edit.
+    *fake.refused_chat_links.lock().unwrap() = None;
+    fake.chat_pages.lock().unwrap().extend([
+        first_page(),
+        RemotePage {
+            items: vec![edited("<p>older edit</p>", 44)],
+            next_link: None,
+            older_unfollowed: false,
+            oldest_at: Some(base() + Duration::minutes(7)),
+        },
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(50)));
+    assert_eq!(record.last_message_preview.as_deref(), Some("newest edit"));
+}
+#[tokio::test]
 async fn a_departure_check_keeps_the_time_when_a_page_read_for_the_line_fails() {
     let fake = Arc::new(Fake::default());
     fake.set_chat_messages(numbered(5));
