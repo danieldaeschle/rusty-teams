@@ -87,6 +87,7 @@ settings:
     preview_truncated: Показано перші 256 КБ
     preview_binary: Цей файл не є звичайним текстом, тож його не можна тут переглянути.
     preview_error: Не вдалося прочитати цей файл.
+    open_folder_failed: Не вдалося відкрити цю папку.
     version: Версія
     platform: Платформа
     locale: Мова та часовий пояс

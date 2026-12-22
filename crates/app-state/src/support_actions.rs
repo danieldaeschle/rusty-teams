@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use gpui_kit::Context;
 
 use crate::app_state::AppState;
@@ -41,10 +43,19 @@ impl AppState {
         crate::downloads::reveal_in_file_manager(&bundle.directory);
     }
 
-    pub fn reveal_logs_folder() {
-        if let Some(directory) = support::local_data_dir().or_else(app_base::diagnostics::directory)
-        {
-            crate::downloads::reveal_in_file_manager(&directory);
+    pub fn open_logs_folder(&mut self, cx: &mut Context<Self>) {
+        let directory = support::local_data_dir().or_else(app_base::diagnostics::directory);
+        self.open_local_folder(directory, cx);
+    }
+
+    pub fn open_local_folder(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        match support::available_folder(folder) {
+            Some(folder) => cx.open_with_system(&folder),
+            None => self.raise_notice(
+                app_base::ui_locale::tr("settings.help.open_folder_failed"),
+                None,
+                cx,
+            ),
         }
     }
 
@@ -104,5 +115,34 @@ fn device_label(choice: &DeviceChoice) -> String {
         DeviceChoice::SystemDefault => "default".to_owned(),
         DeviceChoice::Device(key) if key.is_empty() => "none".to_owned(),
         DeviceChoice::Device(_) => "selected".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use store::Store;
+
+    use crate::app_state::{AppState, Mode};
+
+    #[gpui_kit::test]
+    fn an_unavailable_folder_raises_a_notice(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let notices = state.notice_count;
+                state.open_local_folder(None, cx);
+                assert_eq!(state.notice_count, notices + 1);
+                state.open_local_folder(Some(file.join("data")), cx);
+                assert_eq!(state.notice_count, notices + 2);
+            })
+        });
     }
 }
