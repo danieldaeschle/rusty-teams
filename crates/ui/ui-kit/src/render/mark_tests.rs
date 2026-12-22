@@ -69,7 +69,7 @@ fn a_mark_sits_on_its_letter() {
 
 #[test]
 fn a_number_at_the_start_of_a_right_to_left_line_is_drawn() {
-    for text in ["1. نن", "12 نن", "1) نن 2"] {
+    for text in ["1. نن", "12 نن", "1) نن 2", "۱. نن", "١. نن"] {
         let layout = shape(text);
         for (index, letter) in text.char_indices() {
             assert!(
