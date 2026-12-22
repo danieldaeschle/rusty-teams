@@ -1,8 +1,8 @@
 pub use app_base::ui_locale::{tr, tr_args, tr_with};
 
 /// Serialises tests that set the UI language and keeps that language on the test thread.
-#[cfg(test)]
-pub(crate) fn locale_test_lock() -> app_base::ui_locale::LocaleTestGuard {
+#[doc(hidden)]
+pub fn locale_test_lock() -> app_base::ui_locale::LocaleTestGuard {
     app_base::ui_locale::locale_test_lock()
 }
 

@@ -10,7 +10,7 @@ use gpui_kit::*;
 use store::Store;
 use teams_core::{FileKind, FileReference, UploadedFile};
 
-use super::attachments::{file_badge, kind_description};
+use super::file_badge::{file_badge, kind_description};
 use super::widgets::icon;
 use crate::format;
 use crate::i18n::{tr, tr_with};
