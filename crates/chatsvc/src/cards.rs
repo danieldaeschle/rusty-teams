@@ -384,10 +384,9 @@ pub fn task_url_allowed(valid_domains: &[String], url: &str) -> bool {
     let Some(host) = parsed.host_str().filter(|_| parsed.scheme() == "https") else {
         return false;
     };
-    valid_domains.is_empty()
-        || valid_domains
-            .iter()
-            .any(|domain| domain_allows(domain, host))
+    valid_domains
+        .iter()
+        .any(|domain| domain_allows(domain, host))
 }
 
 fn domain_allows(domain: &str, host: &str) -> bool {
@@ -682,7 +681,7 @@ mod tests {
         assert!(!app.allows_task_url("javascript:alert(document.cookie)"));
         assert!(!app.allows_task_url("http://bot.example/task"));
         let open = app_with_domains(&[]);
-        assert!(open.allows_task_url("https://anything.example/"));
+        assert!(!open.allows_task_url("https://anything.example/"));
         assert!(!open.allows_task_url("javascript:alert(1)"));
         assert!(!open.allows_task_url("data:text/html,x"));
     }

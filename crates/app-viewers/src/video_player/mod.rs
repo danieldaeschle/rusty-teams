@@ -114,7 +114,7 @@ pub fn progress_fraction(position_secs: f64, duration_secs: f64) -> f32 {
     (position_secs / duration_secs).clamp(0., 1.) as f32
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn libmpv_missing() -> bool {
     if available() {
         return false;

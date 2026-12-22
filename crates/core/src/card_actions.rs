@@ -82,9 +82,12 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         conversation_id: &str,
         message_id: &str,
+        card_index: usize,
         action: &CardAction,
     ) -> Result<CardActionOutcome> {
-        let recipient = self.card_app(conversation_id, message_id).await?;
+        let recipient = self
+            .card_app(conversation_id, message_id, card_index)
+            .await?;
         self.card_action_to(&recipient, conversation_id, message_id, action)
             .await
     }
@@ -115,13 +118,30 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         conversation_id: &str,
         message_id: &str,
+        card_index: usize,
         action: &ExecuteAction,
         trigger: ExecuteTrigger,
     ) -> Result<CardActionOutcome> {
+        if trigger == ExecuteTrigger::Automatic {
+            let (app, _) = self
+                .card_app(conversation_id, message_id, card_index)
+                .await?;
+            let sender = self
+                .store
+                .messages_by_id(conversation_id, &[message_id.to_owned()])?
+                .remove(message_id)
+                .and_then(|record| record.sender_application_id);
+            if !sender.is_some_and(|id| app.has_bot(&id) || app.app_id.eq_ignore_ascii_case(&id)) {
+                return Err(Error::Unsupported(
+                    "automatic refresh from an unverified app",
+                ));
+            }
+        }
         let payload = action.payload_for(trigger);
         self.invoke_card(
             conversation_id,
             message_id,
+            card_index,
             payload.name.as_deref(),
             payload.value,
         )
@@ -132,9 +152,12 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         conversation_id: &str,
         message_id: &str,
+        card_index: usize,
         data: Value,
     ) -> Result<CardActionOutcome> {
-        let recipient = self.card_app(conversation_id, message_id).await?;
+        let recipient = self
+            .card_app(conversation_id, message_id, card_index)
+            .await?;
         self.task_submit_to(&recipient, conversation_id, message_id, data)
             .await
     }
@@ -161,6 +184,7 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         conversation_id: &str,
         message_id: &str,
+        card_index: usize,
         query: &ChoiceQuery,
         query_text: &str,
     ) -> Result<Vec<InputChoice>> {
@@ -168,6 +192,7 @@ impl<R: Remote> SyncEngine<R> {
             .invoke_response(
                 conversation_id,
                 message_id,
+                card_index,
                 Some(SEARCH_INVOKE_NAME),
                 search_request_value(query, query_text),
             )
@@ -183,10 +208,13 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         conversation_id: &str,
         message_id: &str,
+        card_index: usize,
         name: Option<&str>,
         value: Value,
     ) -> Result<CardActionOutcome> {
-        let recipient = self.card_app(conversation_id, message_id).await?;
+        let recipient = self
+            .card_app(conversation_id, message_id, card_index)
+            .await?;
         self.invoke_card_to(&recipient, conversation_id, message_id, name, value)
             .await
     }
@@ -209,10 +237,13 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         conversation_id: &str,
         message_id: &str,
+        card_index: usize,
         name: Option<&str>,
         value: Value,
     ) -> Result<InvokeResponse> {
-        let recipient = self.card_app(conversation_id, message_id).await?;
+        let recipient = self
+            .card_app(conversation_id, message_id, card_index)
+            .await?;
         self.invoke_response_to(&recipient, conversation_id, message_id, name, value)
             .await
     }
@@ -245,26 +276,38 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         conversation_id: &str,
         message_id: &str,
+        card_index: usize,
     ) -> Result<(ChatApp, String)> {
-        let sender_application_id = self
+        let record = self
             .store
             .messages_by_id(conversation_id, &[message_id.to_owned()])?
             .remove(message_id)
-            .and_then(|record| record.sender_application_id);
+            .ok_or(Error::Unsupported("a card from an unknown app"))?;
+        let sender_application_id = record.sender_application_id.as_deref();
+        let cards = crate::stored::adaptive_cards(&record);
         let sender_of = |apps: &[ChatApp]| {
-            let sender = sender_application_id.as_deref()?;
+            let sender = sender_application_id?;
             apps.iter()
-                .find(|app| app.has_bot(sender) || app.app_id == sender)
+                .find(|app| app.has_bot(sender) || app.app_id.eq_ignore_ascii_case(sender))
                 .cloned()
         };
-        let mut matched = sender_of(&self.chat_apps(conversation_id).await?);
+        let apps = self.chat_apps(conversation_id).await?;
+        let mut matched = sender_of(&apps);
         if matched.is_none() && sender_application_id.is_some() {
             matched = sender_of(self.user_apps().await?);
         }
-        // A card posted by a person must never reach a bot: that would invoke it as the viewer.
-        let app = matched.ok_or(Error::Unsupported("a card from an unknown app"))?;
+        // A message extension posts as the user, but retains its app identity on the card.
+        let app = matched
+            .or_else(|| {
+                let id = cards.get(card_index)?.teams_app_id.as_deref()?;
+                apps.iter()
+                    .find(|app| app.app_id.eq_ignore_ascii_case(id))
+                    .cloned()
+            })
+            .ok_or(Error::Unsupported("a card from an unknown app"))?;
         let bot_id = sender_application_id
             .filter(|sender| app.has_bot(sender))
+            .map(str::to_owned)
             .or_else(|| app.bot_ids.first().cloned())
             .ok_or(Error::Unsupported("a card from an app without a bot"))?;
         Ok((app, bot_id))

@@ -192,11 +192,14 @@ pub(super) fn suggested_name(path: &Path, rotated: bool) -> String {
 
 pub(super) fn write_image(source: &Path, target: &Path, quarter_turns: u8) -> std::io::Result<()> {
     if quarter_turns == 0 {
-        return std::fs::copy(source, target).map(|_| ());
+        std::fs::copy(source, target)?;
+    } else {
+        let bytes = rotated_png(source, quarter_turns)
+            .ok_or_else(|| std::io::Error::other("rotation failed"))?;
+        std::fs::write(target, bytes)?;
     }
-    let bytes = rotated_png(source, quarter_turns)
-        .ok_or_else(|| std::io::Error::other("rotation failed"))?;
-    std::fs::write(target, bytes)
+    downloads::mark_download(target, None);
+    Ok(())
 }
 
 /// Left padding of the header: on macOS it clears the traffic lights, which go away in full screen.

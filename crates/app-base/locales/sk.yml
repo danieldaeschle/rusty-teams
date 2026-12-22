@@ -2373,6 +2373,9 @@ attachments:
   upload_failed: "Nahrávanie zlyhalo."
   uploading: "Nahráva sa %{percent} %"
 card:
+  image_unavailable: "Obrázok nie je dostupný"
+  unknown_app: "Neznáma aplikácia"
+  via_app: "Cez %{app}"
   collapse: "Zbaliť"
   copy_code: "Kopírovať kód"
   expand_lines: "Rozbaliť (ďalších %{hidden} riadkov)"
