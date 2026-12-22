@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 use chatsvc::outlook_people_calendars::{
     PeopleGroup, PeopleList, PersonCalendar, add_people_calendars, arrange_people_by_name,
-    color_person_calendar, create_people_group, delete_people_group, move_person_calendar,
-    read_people_calendars, remove_person_calendar, rename_people_group, select_people_calendars,
-    step_people_group, step_person_calendar,
+    color_person_calendar, create_people_group, delete_people_group, error_summary,
+    move_person_calendar, read_people_calendars, remove_person_calendar, rename_people_group,
+    select_only_person, select_people_calendars, step_people_group, step_person_calendar,
 };
 use chatsvc::{Calendar, CalendarEvent, CalendarSource, PersonSchedule, ScheduleItem, ShowAs};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
@@ -50,7 +50,7 @@ type Range = (DateTime<Utc>, DateTime<Utc>);
 #[derive(Debug, Clone, Default)]
 pub struct PersonWeek {
     pub events: Vec<CalendarEvent>,
-    /// The person's calendar did not load; the earlier events stay.
+    /// The person's calendar did not load. The earlier events stay when only the request failed.
     pub failed: bool,
 }
 
@@ -181,21 +181,39 @@ impl PeopleCalendars {
 /// A change of the list on its way to the account.
 enum PeopleChange {
     Ticks(Vec<(String, bool)>),
+    /// "Show this only"; `own_shown` when it also hid the own calendars.
+    Only {
+        id: String,
+        own_shown: bool,
+    },
     Color(String, Option<u32>),
     Remove(String),
-    Step { id: String, up: bool },
-    Move { id: String, group: String },
+    Step {
+        id: String,
+        up: bool,
+    },
+    Move {
+        id: String,
+        group: String,
+    },
     Arrange(String),
     NewGroup(String),
-    RenameGroup { group: String, name: String },
+    RenameGroup {
+        group: String,
+        name: String,
+    },
     DeleteGroup(String),
-    StepGroup { group: String, up: bool },
+    StepGroup {
+        group: String,
+        up: bool,
+    },
 }
 
 impl PeopleChange {
     async fn save(self, session: &session::Session) -> chatsvc::Result<()> {
         match self {
             PeopleChange::Ticks(changed) => select_people_calendars(session, &changed).await,
+            PeopleChange::Only { id, .. } => select_only_person(session, &id).await,
             PeopleChange::Color(id, color) => color_person_calendar(session, &id, color).await,
             PeopleChange::Remove(id) => remove_person_calendar(session, &id).await,
             PeopleChange::Step { id, up } => step_person_calendar(session, &id, up).await,
@@ -245,17 +263,19 @@ fn status_text(show_as: ShowAs) -> String {
     })
 }
 
-fn person_week(person: &PersonCalendar, schedules: &[PersonSchedule]) -> Option<PersonWeek> {
-    let schedule = schedules
-        .iter()
-        .find(|schedule| schedule.email.eq_ignore_ascii_case(&person.email))?;
-    schedule.error.is_none().then(|| PersonWeek {
-        events: person_events(person, &schedule.items),
-        failed: false,
-    })
+/// The person's entries. An answer without them clears the earlier ones: the person may have
+/// stopped sharing.
+fn person_week(person: &PersonCalendar, schedules: &[PersonSchedule]) -> PersonWeek {
+    let schedule = schedules.iter().find(|schedule| {
+        schedule.error.is_none() && schedule.email.eq_ignore_ascii_case(&person.email)
+    });
+    PersonWeek {
+        events: schedule.map_or_else(Vec::new, |schedule| person_events(person, &schedule.items)),
+        failed: schedule.is_none(),
+    }
 }
 
-/// One result per person; `None` when that person's calendar did not load.
+/// One result per person; `None` when the request failed, which says nothing about the person.
 async fn fetch_weeks(
     calendar: &Calendar,
     people: &[PersonCalendar],
@@ -265,17 +285,21 @@ async fn fetch_weeks(
     for chunk in people.chunks(SCHEDULES_PER_REQUEST) {
         let emails: Vec<String> = chunk.iter().map(|person| person.email.clone()).collect();
         let schedules = match calendar.schedules(&emails, from, to).await {
-            Ok(schedules) => schedules,
+            Ok(schedules) => Some(schedules),
             Err(error) => {
-                crate::diagnostics::record(format!("calendar: people not loaded: {error}"));
-                Vec::new()
+                crate::diagnostics::record(format!(
+                    "calendar: people not loaded: {}",
+                    error_summary(&error)
+                ));
+                None
             }
         };
-        weeks.extend(
-            chunk
-                .iter()
-                .map(|person| (person.id.clone(), person_week(person, &schedules))),
-        );
+        weeks.extend(chunk.iter().map(|person| {
+            let week = schedules
+                .as_ref()
+                .map(|schedules| person_week(person, schedules));
+            (person.id.clone(), week)
+        }));
     }
     weeks
 }
@@ -300,7 +324,8 @@ impl CalendarState {
                     Ok(people) => Some(people),
                     Err(error) => {
                         crate::diagnostics::record(format!(
-                            "calendar: people's calendars not listed: {error}"
+                            "calendar: people's calendars not listed: {}",
+                            error_summary(&error)
                         ));
                         None
                     }
@@ -371,11 +396,40 @@ impl CalendarState {
 
     /// "Show this only": this person stays, every other calendar goes off.
     pub fn show_only_person_calendar(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.can_change_people(cx) {
+            return;
+        }
+        let own_shown = self.own_calendars_shown();
         self.hide_own_calendars(cx);
-        self.select_people(|person| person.id == id, cx);
+        self.people_calendars.select(|person| person.id == id);
+        self.people_calendars.changes += 1;
+        cx.notify();
+        let id = id.to_owned();
+        self.save_people_change(PeopleChange::Only { id, own_shown }, cx);
+        self.load_calendar_week(cx);
+    }
+
+    /// Asked before a change shows, so the list never has one the account cannot get.
+    fn can_change_people(&mut self, cx: &mut Context<Self>) -> bool {
+        let refused = if self.mode.demo {
+            None
+        } else if self.mode.read_only {
+            Some("calls.notice.read_only")
+        } else if self.engine(cx).is_none() {
+            Some("calls.notice.not_connected")
+        } else {
+            None
+        };
+        if let Some(key) = refused {
+            self.raise_notice(app_base::ui_locale::tr(key), cx);
+        }
+        refused.is_none()
     }
 
     fn select_people(&mut self, on: impl Fn(&PersonCalendar) -> bool, cx: &mut Context<Self>) {
+        if !self.can_change_people(cx) {
+            return;
+        }
         let changed = self.people_calendars.select(on);
         if changed.is_empty() {
             return;
@@ -392,6 +446,9 @@ impl CalendarState {
 
     /// `None` is "Automatic".
     pub fn color_person_calendar(&mut self, id: &str, color: Option<u32>, cx: &mut Context<Self>) {
+        if !self.can_change_people(cx) {
+            return;
+        }
         let people = &mut self.people_calendars.list.people;
         let Some(person) = people
             .iter_mut()
@@ -406,6 +463,9 @@ impl CalendarState {
     }
 
     pub fn remove_person_calendar(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.can_change_people(cx) {
+            return;
+        }
         self.people_calendars
             .list
             .people
@@ -498,6 +558,9 @@ impl CalendarState {
         change: PeopleChange,
         cx: &mut Context<Self>,
     ) {
+        if !self.can_change_people(cx) {
+            return;
+        }
         show(&mut self.people_calendars.list);
         self.people_calendars.changes += 1;
         cx.notify();
@@ -515,6 +578,13 @@ impl CalendarState {
         };
         // Everything but a tick can give an entry a new id, change key or order.
         let list_again = !matches!(change, PeopleChange::Ticks(_));
+        let show_own_again = matches!(
+            change,
+            PeopleChange::Only {
+                own_shown: true,
+                ..
+            }
+        );
         self.people_calendars.saving += 1;
         let save = self
             .people_calendars
@@ -526,7 +596,8 @@ impl CalendarState {
                 let failed = match saved {
                     Ok(Err(error)) => {
                         crate::diagnostics::record(format!(
-                            "calendar: people's calendars not saved: {error}"
+                            "calendar: people's calendars not saved: {}",
+                            error_summary(&error)
                         ));
                         state.raise_notice(
                             app_base::ui_locale::tr("calendar.view.people_not_saved"),
@@ -536,6 +607,9 @@ impl CalendarState {
                     }
                     _ => false,
                 };
+                if failed && show_own_again {
+                    state.show_own_calendars(cx);
+                }
                 if state.people_calendars.saved(failed || list_again) {
                     state.load_calendar_week(cx);
                 }
@@ -578,7 +652,10 @@ impl CalendarState {
             add_people_calendars(session, &added)
                 .await
                 .map_err(|error| {
-                    crate::diagnostics::record(format!("calendar: people not added: {error}"));
+                    crate::diagnostics::record(format!(
+                        "calendar: people not added: {}",
+                        error_summary(&error)
+                    ));
                     app_base::ui_locale::tr("calendar.view.people_not_saved")
                 })
         });
@@ -756,9 +833,19 @@ mod tests {
             items: Vec::new(),
             error: error.map(str::to_owned),
         };
-        assert!(person_week(person, &[schedule(None)]).is_some());
-        assert!(person_week(person, &[schedule(Some("not found"))]).is_none());
-        assert!(person_week(person, &[]).is_none());
+        assert!(!person_week(person, &[schedule(None)]).failed);
+        let refused = PersonSchedule {
+            items: demo_items(
+                &person.id,
+                NaiveDate::from_ymd_opt(2026, 11, 16).unwrap(),
+                FixedOffset::east_opt(0).unwrap(),
+            ),
+            ..schedule(Some("not found"))
+        };
+        for schedules in [vec![refused], Vec::new()] {
+            let week = person_week(person, &schedules);
+            assert!(week.failed && week.events.is_empty());
+        }
     }
 
     #[test]

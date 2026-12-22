@@ -295,7 +295,7 @@ pub(crate) mod frames {
     use crate::views::calendar_picker::{CALENDAR_PANE_TAG, MINI_MONTH_TAG, PEOPLE_FAILED_TAG};
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG,
-        CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG,
+        CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG, PEOPLE_NOTICE_TAG,
     };
     const CHAT_FILTER_TAGS: &[&str] = &[FILTER_TAG, FILTER_PILLS_TAG];
     const CHAT_FILTER_OPEN_TAGS: &[&str] = &[FILTER_INPUT_TAG, FILTER_EMPTY_TAG];
@@ -5155,6 +5155,23 @@ pub(crate) mod frames {
         assert!(!visual.update(|_, cx| state.read(cx).own_calendars_shown()));
         let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
         assert_eq!(days.size.width, panels.size.width);
+
+        // The own calendars stay on for the agenda and the reminders. A click on one shows them
+        // again, with the ticks they had.
+        let stored = |visual: &mut VisualTestContext| {
+            visual.update(|_, cx| {
+                let app = cx.global::<AppHandle>().0.clone();
+                store::load_calendar_accounts(&app.read(cx).store)
+            })
+        };
+        let kept = stored(&mut visual);
+        assert!(kept.outlook_selected);
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.toggle_outlook_calendar_selected(cx))
+        });
+        visual.run_until_parked();
+        assert_eq!(stored(&mut visual), kept);
+        assert!(visual.update(|_, cx| state.read(cx).calendar_accounts() == kept));
     }
 
     /// A list of people that did not load says so in the calendar list, also when there is no
@@ -5185,6 +5202,14 @@ pub(crate) mod frames {
             failed.left() >= pane.left() && failed.right() <= pane.right(),
             "{failed:?} in {pane:?}"
         );
+        assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_none());
+
+        // The narrow calendar has no list, so the grid says it.
+        visual.simulate_resize(size(px(900.), px(800.)));
+        visual.run_until_parked();
+        collect(&mut visual, Some(PEOPLE_NOTICE_TAG));
+        assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_none());
+        assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_some());
     }
 
     /// Opens Calls in the narrowest window at `zoom` and returns History's filters, each

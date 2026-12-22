@@ -45,6 +45,13 @@ impl AddPersonForm {
         !self.saving && !self.people.read(cx).chips().is_empty()
     }
 
+    /// The people are fixed while they are being added: a later pick would be lost.
+    fn set_saving(&mut self, saving: bool, cx: &mut Context<Self>) {
+        self.saving = saving;
+        self.people
+            .update(cx, |people, cx| people.set_locked(saving, cx));
+    }
+
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_add(cx) {
             return;
@@ -61,7 +68,7 @@ impl AddPersonForm {
             })
             .collect();
         self.error = None;
-        self.saving = true;
+        self.set_saving(true, cx);
         let added = self
             .calendar
             .update(cx, |state, cx| state.add_people_calendars(people, cx));
@@ -73,7 +80,7 @@ impl AddPersonForm {
             this.update_in(cx, |form, window, cx| match outcome {
                 Ok(()) => window.close_dialog(cx),
                 Err(message) => {
-                    form.saving = false;
+                    form.set_saving(false, cx);
                     form.error = Some(message);
                     cx.notify();
                 }
@@ -99,6 +106,7 @@ impl Render for AddPersonForm {
                 div()
                     .rounded(px(6.))
                     .bg(theme::surface_raised())
+                    .when(self.saving, |people| people.opacity(0.6))
                     .child(self.people.clone()),
             )
             .when_some(self.error.clone(), |form, error| {

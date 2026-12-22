@@ -551,6 +551,8 @@ pub struct NewChatDraft {
     excluded: Vec<String>,
     form_field: bool,
     floating: bool,
+    /// Its people are being saved: nobody can be added or removed.
+    locked: bool,
     results_scroll: ScrollHandle,
     /// Where the field was drawn, for the floating list.
     bounds: Bounds<Pixels>,
@@ -592,6 +594,7 @@ impl NewChatDraft {
             excluded: Vec::new(),
             form_field: false,
             floating: false,
+            locked: false,
             results_scroll: ScrollHandle::new(),
             bounds: Bounds::default(),
             allow_email_invite: false,
@@ -638,6 +641,11 @@ impl NewChatDraft {
     pub fn excluding(mut self, user_ids: Vec<String>) -> Self {
         self.excluded = user_ids;
         self
+    }
+
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.locked = locked;
+        cx.notify();
     }
 
     pub fn chips(&self) -> &[Pick] {
@@ -994,6 +1002,9 @@ impl NewChatDraft {
     }
 
     fn add(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
         let demo = self.app.read(cx).mode.demo;
         let mut pick = pick;
         fill_pick_from_lookup(&mut pick, &self.remote, demo);
@@ -1019,7 +1030,7 @@ impl NewChatDraft {
     }
 
     fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.chips.len() {
+        if index < self.chips.len() && !self.locked {
             self.chips.remove(index);
             self.highlighted = 0;
             cx.emit(NewChatEvent::Changed);

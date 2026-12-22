@@ -45,6 +45,19 @@ fn current_id<'a>(replaced: &'a BTreeMap<String, String>, mut id: &'a str) -> &'
     id
 }
 
+/// The ticked list with the newest id of every entry. The account keeps an old id when moving a
+/// tick to the new one failed.
+fn with_current_ids(replaced: &BTreeMap<String, String>, selected: &[String]) -> Vec<String> {
+    let mut current: Vec<String> = Vec::with_capacity(selected.len());
+    for id in selected {
+        let id = current_id(replaced, id);
+        if !current.iter().any(|known| known == id) {
+            current.push(id.to_owned());
+        }
+    }
+    current
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PersonCalendar {
     /// Id of the entry in the calendar list, which the ticked list names.
@@ -470,20 +483,32 @@ fn service_request(action: &str, payload: &Value) -> Request {
     request
 }
 
+/// What the diagnostics may hold of an error: a service's answer can name people.
+pub fn error_summary(error: &Error) -> String {
+    match error {
+        Error::Session(session::Error::Api { status, .. }) => format!("HTTP {status}"),
+        other => other.to_string(),
+    }
+}
+
+/// `Session::send` puts the answer into its error; only the status goes on.
+fn status_only(what: &str, error: session::Error) -> Error {
+    match error {
+        session::Error::Api { status, .. } => {
+            Error::UnexpectedAnswer(format!("Outlook {what}: HTTP {status}"))
+        }
+        other => other.into(),
+    }
+}
+
 async fn call(session: &Session, action: &str, payload: &Value) -> Result<Value> {
     let answer = session
         .send(
             service_request(action, payload),
             &Scope::new(OUTLOOK, ".default"),
         )
-        .await?;
-    // Only the status reaches the diagnostics: an answer can name people.
-    if !answer.is_success() {
-        return Err(Error::UnexpectedAnswer(format!(
-            "Outlook {action}: HTTP {}",
-            answer.status
-        )));
-    }
+        .await
+        .map_err(|error| status_only(action, error))?;
     // A refused change answers 200 with an error in the body.
     let refused = answer
         .body
@@ -523,13 +548,8 @@ async fn reorder(session: &Session, kind: &str, id: &str, place: Value) -> Resul
     let request = reorder_request(kind, id, place);
     let answer = session
         .send(request, &Scope::new(OUTLOOK, ".default"))
-        .await?;
-    if !answer.is_success() {
-        return Err(Error::UnexpectedAnswer(format!(
-            "Outlook reorder {kind}: HTTP {}",
-            answer.status
-        )));
-    }
+        .await
+        .map_err(|error| status_only(&format!("reorder {kind}"), error))?;
     text(&answer.body, "DisplayOrder").ok_or_else(|| {
         Error::UnexpectedAnswer(format!("Outlook reorder {kind}: no order in the answer"))
     })
@@ -692,6 +712,7 @@ fn group_is_empty(group: &Value) -> bool {
 }
 
 pub async fn read_people_calendars(session: &Session) -> Result<PeopleList> {
+    let replaced = WRITING.lock().await.clone();
     let list = list_payload();
     let view_state = read_payload();
     let (list, view_state) = tokio::join!(
@@ -701,6 +722,7 @@ pub async fn read_people_calendars(session: &Session) -> Result<PeopleList> {
     let mut list = listed(&list?)?;
     // An account without a ticked list still has its people.
     let selected = parse_selected(&view_state?).unwrap_or_default();
+    let selected = with_current_ids(&replaced, &selected);
     for person in &mut list.people {
         person.selected = selected.contains(&person.id);
     }
@@ -715,12 +737,33 @@ pub async fn select_people_calendars(session: &Session, changes: &[(String, bool
         .iter()
         .map(|(id, on)| (current_id(&replaced, id).to_owned(), *on))
         .collect();
-    write_selected(session, &changes).await
+    write_selected(session, &replaced, &changes).await
 }
 
-async fn write_selected(session: &Session, changes: &[(String, bool)]) -> Result<()> {
+/// "Show this only": ticks this person and unticks everyone else on the list, also someone
+/// ticked in Teams web meanwhile. The user's own calendars keep their ticks.
+pub async fn select_only_person(session: &Session, id: &str) -> Result<()> {
+    let replaced = WRITING.lock().await;
+    let id = current_id(&replaced, id);
+    let list = listed(&call(session, LIST, &list_payload()).await?)?;
+    write_selected(session, &replaced, &only(&list, id)).await
+}
+
+fn only(list: &PeopleList, id: &str) -> Vec<(String, bool)> {
+    list.people
+        .iter()
+        .map(|person| (person.id.clone(), person.id == id))
+        .collect()
+}
+
+/// Every write also brings the ids of the list up to date.
+async fn write_selected(
+    session: &Session,
+    replaced: &BTreeMap<String, String>,
+    changes: &[(String, bool)],
+) -> Result<()> {
     let before = read_selected(session).await?;
-    let after = with_changes(before.clone(), changes);
+    let after = with_changes(with_current_ids(replaced, &before), changes);
     if after != before {
         call(session, WRITE_VIEW_STATE, &write_payload(&after)).await?;
     }
@@ -730,7 +773,7 @@ async fn write_selected(session: &Session, changes: &[(String, bool)]) -> Result
 /// Adds people (name, address) to "People's calendars" and ticks them, as Teams does. Someone
 /// already in the list is only ticked.
 pub async fn add_people_calendars(session: &Session, people: &[(String, String)]) -> Result<()> {
-    let _turn = WRITING.lock().await;
+    let replaced = WRITING.lock().await;
     let list = listed(&call(session, LIST, &list_payload()).await?)?;
     let group = people_group_id(&list).ok_or_else(|| {
         Error::UnexpectedAnswer("Outlook calendar list: no people's calendars group".to_owned())
@@ -739,23 +782,43 @@ pub async fn add_people_calendars(session: &Session, people: &[(String, String)]
     read_selected(session).await?;
     let mut ticked = Vec::with_capacity(people.len());
     let mut failed = None;
+    let mut unnamed = Vec::new();
     for (name, email) in people {
-        if let Some(person) = list
-            .people
-            .iter()
-            .find(|person| person.email.eq_ignore_ascii_case(email))
-        {
-            ticked.push((person.id.clone(), true));
+        if let Some(id) = entry_of(&list, email) {
+            ticked.push((id, true));
             continue;
         }
         match call(session, CREATE, &create_payload(name, email, group)).await {
-            Ok(answer) => ticked.extend(new_entry_id(&answer).map(|id| (id, true))),
+            Ok(answer) => match new_entry_id(&answer) {
+                Some(id) => ticked.push((id, true)),
+                None => unnamed.push(email),
+            },
             // The others are still added.
             Err(error) => failed = Some(error),
         }
     }
-    write_selected(session, &ticked).await?;
+    // An answer without the new id: the list has it, or the person was not added.
+    if !unnamed.is_empty() {
+        let list = listed(&call(session, LIST, &list_payload()).await?)?;
+        for email in unnamed {
+            match entry_of(&list, email) {
+                Some(id) => ticked.push((id, true)),
+                None => {
+                    failed = Some(Error::UnexpectedAnswer(
+                        "Outlook calendar list: a new entry is missing".to_owned(),
+                    ));
+                }
+            }
+        }
+    }
+    write_selected(session, &replaced, &ticked).await?;
     failed.map_or(Ok(()), Err)
+}
+
+fn entry_of(list: &PeopleList, email: &str) -> Option<String> {
+    let mut people = list.people.iter();
+    let person = people.find(|person| person.email.eq_ignore_ascii_case(email))?;
+    Some(person.id.clone())
 }
 
 /// Takes a person off the list. Only the user's own list changes, not the person's calendar.
@@ -771,7 +834,7 @@ pub async fn remove_person_calendar(session: &Session, id: &str) -> Result<()> {
         return Ok(());
     };
     call(session, DELETE, &json!({"itemId": item})).await?;
-    write_selected(session, &[(id.to_owned(), false)]).await
+    write_selected(session, &replaced, &[(id.to_owned(), false)]).await
 }
 
 pub async fn color_person_calendar(session: &Session, id: &str, color: Option<u32>) -> Result<()> {
@@ -787,13 +850,10 @@ pub async fn color_person_calendar(session: &Session, id: &str, color: Option<u3
     let answer = call(session, action, &payload).await?;
     // The entry can come back under a new id, which the ticked list has to name.
     if let Some(new) = new_entry_id(&answer).filter(|new| new != id) {
-        replaced.insert(id.to_owned(), new.clone());
-        if read_selected(session)
-            .await?
-            .iter()
-            .any(|known| known == id)
-        {
-            write_selected(session, &[(id.to_owned(), false), (new, true)]).await?;
+        replaced.insert(id.to_owned(), new);
+        // Once more, as the tick would be lost with the app; the next change repairs it too.
+        if write_selected(session, &replaced, &[]).await.is_err() {
+            write_selected(session, &replaced, &[]).await?;
         }
     }
     Ok(())
@@ -948,6 +1008,37 @@ mod tests {
         let replaced = BTreeMap::from(replaced);
         assert_eq!(current_id(&replaced, "first"), "third");
         assert_eq!(current_id(&replaced, "other"), "other");
+        // The tick of the first id was never moved.
+        let ticked = ["own", "first", "third"].map(str::to_owned);
+        assert_eq!(with_current_ids(&replaced, &ticked), ["own", "third"]);
+    }
+
+    #[test]
+    fn show_this_only_unticks_everybody_else_and_no_own_calendar() {
+        let changes = only(&two_groups(), "mara");
+        let before = ["own", "priya", "lena"].map(str::to_owned).to_vec();
+        assert_eq!(with_changes(before, &changes), ["own", "mara"]);
+    }
+
+    #[test]
+    fn a_new_entry_is_found_by_its_address() {
+        let list = two_groups();
+        assert_eq!(entry_of(&list, "Mara@Example.com").as_deref(), Some("mara"));
+        assert_eq!(entry_of(&list, "nobody@example.com"), None);
+    }
+
+    #[test]
+    fn an_error_keeps_the_status_and_not_the_answer() {
+        let refused = || {
+            let body = json!({"error": {"message": "mara@example.com is unknown"}});
+            session::Error::api(403, "https://example.com", body)
+        };
+        let error = status_only(LIST, refused());
+        assert_eq!(
+            error_summary(&error),
+            "unexpected service answer: Outlook GetCalendarFoldersV2: HTTP 403"
+        );
+        assert_eq!(error_summary(&refused().into()), "HTTP 403");
     }
 
     fn two_groups() -> PeopleList {

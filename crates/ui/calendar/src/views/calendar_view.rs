@@ -33,6 +33,7 @@ use crate::call::week_grid::{
     calendar_index, event_look, hour_label, month_shown, week_days,
 };
 use crate::i18n::tr;
+use crate::people_calendars::PeopleCalendars;
 use crate::theme;
 use crate::views::widgets::icon;
 use crate::week::CalendarLoadFailure;
@@ -53,6 +54,7 @@ pub const CALENDAR_DAY_HEADERS_TAG: &str = "shell/islands/calendar/day-headers";
 pub const CALENDAR_NEW_MEETING_TAG: &str = "shell/islands/calendar/header/new-meeting";
 pub const CALENDAR_SPAN_BUTTON_TAG: &str = "shell/islands/calendar/header/span";
 pub const CALENDAR_MERGE_TAG: &str = "shell/islands/calendar/header/merge";
+pub const PEOPLE_NOTICE_TAG: &str = "shell/islands/calendar/people-notice";
 pub const CALENDAR_PANELS_TAG: &str = "shell/islands/calendar/panels";
 pub const COMPACT_HEADER_WIDTH: f32 = 960.;
 /// Header widths below which button labels give way to icons (German labels are longest).
@@ -320,7 +322,7 @@ impl CalendarView {
     ) {
         // Scrolling sideways to another person keeps the grid at the current time.
         let delta = event.delta.pixel_delta(window.line_height());
-        if delta.y.abs() >= delta.x.abs() {
+        if scrolls_time(delta) {
             self.follow_now.note_manual_scroll();
         }
         if self.slot_drag.is_some() {
@@ -1360,48 +1362,75 @@ fn load_notices(
         } else {
             tr("common.retry")
         };
-        rows.push(
-            h_flex()
-                .flex_none()
-                .mx(px(16.))
-                .mb(px(6.))
-                .px(px(12.))
-                .py(px(6.))
-                .gap(px(12.))
-                .items_center()
-                .rounded(px(6.))
-                .bg(theme::red_tint())
-                .text_size(px(13.))
-                .text_color(theme::text())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(crate::i18n::tr_args("calendar.view.source_failed", &args)),
-                )
-                .child(
-                    Button::new(SharedString::from(format!(
-                        "calendar-retry-{}",
-                        failure.source.label()
-                    )))
-                    .xsmall()
-                    .outline()
-                    .label(label)
-                    .tooltip(failure.message.clone())
-                    .on_click(move |_, _, cx| {
-                        action.update(cx, |state, cx| {
-                            if sign_in {
-                                state.connect_google_calendar(cx);
-                            } else {
-                                state.retry_calendar_week(cx);
-                            }
-                        })
-                    }),
-                ),
-        );
+        rows.push(failure_notice(
+            crate::i18n::tr_args("calendar.view.source_failed", &args),
+            Button::new(SharedString::from(format!(
+                "calendar-retry-{}",
+                failure.source.label()
+            )))
+            .label(label)
+            .tooltip(failure.message.clone())
+            .on_click(move |_, _, cx| {
+                action.update(cx, |state, cx| {
+                    if sign_in {
+                        state.connect_google_calendar(cx);
+                    } else {
+                        state.retry_calendar_week(cx);
+                    }
+                })
+            }),
+        ));
     }
     rows
+}
+
+fn failure_notice(message: String, button: Button) -> Div {
+    h_flex()
+        .flex_none()
+        .mx(px(16.))
+        .mb(px(6.))
+        .px(px(12.))
+        .py(px(6.))
+        .gap(px(12.))
+        .items_center()
+        .rounded(px(6.))
+        .bg(theme::red_tint())
+        .text_size(px(13.))
+        .text_color(theme::text())
+        .child(div().flex_1().min_w_0().truncate().child(message))
+        .child(button.xsmall().outline())
+}
+
+/// What did not load of the people's calendars. The list pane marks it; without the pane, a
+/// person whose entries are missing would look free.
+fn people_notice(calendar: &Entity<CalendarState>, people: &PeopleCalendars) -> Option<Div> {
+    let mut missing: Vec<String> = people
+        .selected()
+        .filter(|person| people.week(&person.id).is_some_and(|week| week.failed))
+        .map(|person| person.name.clone())
+        .collect();
+    if people.list_failed {
+        missing.insert(0, tr("calendar.view.people_calendars"));
+    }
+    if missing.is_empty() {
+        return None;
+    }
+    let source = std::collections::HashMap::from([("source".to_owned(), missing.join(", "))]);
+    let calendar = calendar.clone();
+    let notice = failure_notice(
+        crate::i18n::tr_args("calendar.view.source_failed", &source),
+        Button::new("calendar-retry-people")
+            .label(tr("common.retry"))
+            .on_click(move |_, _, cx| {
+                calendar.update(cx, |state, cx| state.retry_calendar_week(cx))
+            }),
+    );
+    Some(notice.debug_selector(|| PEOPLE_NOTICE_TAG.into()))
+}
+
+/// A sideways turn does not count, nor a touch that only stops a running scroll.
+fn scrolls_time(delta: Point<Pixels>) -> bool {
+    delta != Point::default() && delta.y.abs() >= delta.x.abs()
 }
 
 pub(super) fn event_menu(
@@ -1558,10 +1587,15 @@ impl Render for CalendarView {
         self.sync_follow_from_state(window, cx);
         let state = self.calendar.read(cx);
         let start = state.calendar_start();
-        let events = state.calendar_week.events.clone();
+        let own_hidden = state.calendar_prefs.own_hidden;
+        let (events, failures) = if own_hidden {
+            (Vec::new(), Vec::new())
+        } else {
+            let week = &state.calendar_week;
+            (week.events.clone(), week.failures.clone())
+        };
         let send_response = state.rsvp_send_response;
-        let failures = state.calendar_week.failures.clone();
-        let loading = state.calendar_week.loading && events.is_empty();
+        let loading = state.calendar_week.loading && events.is_empty() && !own_hidden;
         let span = state.calendar_week.span;
         let layout = state.calendar_layout();
         let dates = state.calendar_dates();
@@ -1643,6 +1677,9 @@ impl Render for CalendarView {
         let panels_width = panels_min_width(panels.len(), dates.len(), gutter_width());
         let work_minutes = state.calendar_prefs.work_hours.minute_range();
         let show_picker = !compact && !state.calendar_prefs.pane_hidden;
+        let people_notice = (!show_picker)
+            .then(|| people_notice(&self.calendar, &state.people_calendars))
+            .flatten();
         // Width left for the header: window minus rail, island gaps and the pane.
         let header_width = window_width
             - app_ui_kit::layout::rail_space(window_width)
@@ -1691,6 +1728,7 @@ impl Render for CalendarView {
                         (people_shown && span != CalendarSpan::Month).then_some(merged),
                     ))
                     .children(load_notices(&self.calendar, &failures, loading))
+                    .children(people_notice)
                     .children(meeting_proposal_cards(cx))
                     .map(|calendar| {
                         if span == CalendarSpan::Month {
@@ -1749,6 +1787,14 @@ mod tests {
     use super::{SlotSelection, header_labels, shortened_form, source_label};
     use chatsvc::outlook_cloud_settings::{ShortenEvents, ShortenScope};
     use chatsvc::{CalendarEvent, CalendarSource};
+
+    #[test]
+    fn only_a_turn_up_or_down_leaves_the_current_time() {
+        let turn =
+            |x: f32, y: f32| super::scrolls_time(gpui_kit::point(gpui_kit::px(x), gpui_kit::px(y)));
+        assert!(turn(0., 3.) && turn(-2., -3.));
+        assert!(!turn(4., 1.) && !turn(0., 0.));
+    }
 
     #[test]
     fn another_outlook_calendar_shows_its_name_unless_the_default_has_the_meeting() {

@@ -2,7 +2,7 @@
 //! ticked ones. Prints counts only, never a name, address or subject.
 
 use chatsvc::Calendar;
-use chatsvc::outlook_people_calendars::read_people_calendars;
+use chatsvc::outlook_people_calendars::{error_summary, read_people_calendars};
 use chrono::{Duration, Utc};
 use session::{DEFAULT_ENDPOINT, Session, SessionConfig};
 
@@ -18,7 +18,7 @@ async fn main() {
         .expect("browser");
     let people = read_people_calendars(&session)
         .await
-        .expect("people")
+        .unwrap_or_else(|error| panic!("people: {}", error_summary(&error)))
         .people;
     println!("# people: {}", people.len());
     println!(
@@ -36,7 +36,7 @@ async fn main() {
         let schedules = Calendar::new(&session)
             .schedules(chunk, start, start + Duration::days(7))
             .await
-            .expect("schedules");
+            .unwrap_or_else(|error| panic!("schedules: {}", error_summary(&error)));
         let items = || schedules.iter().flat_map(|schedule| &schedule.items);
         println!(
             "# schedules: {}, refused: {}, entries: {}, with a subject: {}",
