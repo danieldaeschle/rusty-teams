@@ -376,6 +376,69 @@ mod keys {
         typist
     }
 
+    #[gpui_kit::test]
+    fn chat_focus_skips_channel_mention_prefetch(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.app.update(cx, |state, _| {
+                    state.selection = Some(crate::app_state::Selection::Chat("chat".into()))
+                });
+                composer.set_conversation("chat", window, cx);
+                composer.focus(window, cx);
+                composer
+                    .input
+                    .update(cx, |_, cx| cx.emit(super::super::InputEvent::Focus));
+            });
+            window.render_frame(cx);
+        });
+        visual.run_until_parked();
+        assert!(composer.read_with(&visual, |composer, _| composer.prefetched_channel.is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn clicking_the_channel_editor_focuses_it_for_mentions(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.app.update(cx, |state, _| {
+                    state.selection = Some(crate::app_state::Selection::Channel(
+                        "demo-channel-1-1".into(),
+                    ))
+                });
+                composer.set_conversation("demo-channel-1-1", window, cx);
+                assert!(!composer.has_focus(window, cx));
+            });
+            window.render_frame(cx);
+        });
+        let input = visual
+            .debug_bounds(super::super::COMPOSER_INPUT_TAG)
+            .unwrap();
+        visual.simulate_click(input.center(), Default::default());
+        // GPUI's test window reports is_active() == false, so send the
+        // input event emitted by a focused textarea in an active window.
+        visual.update(|_, cx| {
+            composer
+                .read(cx)
+                .input
+                .clone()
+                .update(cx, |_, cx| cx.emit(super::super::InputEvent::Focus));
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert!(composer.read(cx).has_focus(window, cx));
+            assert_eq!(
+                composer.read(cx).prefetched_channel.as_deref(),
+                Some("demo-channel-1-1")
+            );
+            window.input("@", cx);
+        });
+        visual.run_until_parked();
+        assert!(composer.read_with(&visual, |composer, _| composer.popup.is_some()));
+    }
+
     fn png_bytes(side: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
         image::RgbaImage::new(side, side)
@@ -2664,6 +2727,40 @@ two https://c.d"
         typist.press("enter");
         assert!(dialog_open(&mut typist));
         assert_eq!(typist.value(), "@zzzz", "the typed text stays");
+    }
+
+    #[gpui_kit::test]
+    fn enter_after_a_late_roster_displaces_a_mention_neither_picks_nor_sends(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let channel = "demo-channel-1-1";
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some(channel.into())
+            })
+        });
+        typist.type_text("@Mar");
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                let popup = composer.popup.as_ref().unwrap();
+                assert_eq!(popup.highlighted, Some(0));
+                let query = popup.query.clone();
+                let replacement = teams_core::MentionCandidate::Channel {
+                    channel_id: "other".into(),
+                    name: "Marketing".into(),
+                };
+                composer.apply_candidates(&query, vec![replacement], true, cx);
+                assert!(composer.popup.as_ref().unwrap().highlighted.is_none());
+            })
+        });
+        typist.press("enter");
+        assert_eq!(typist.value(), "@Mar");
+        assert!(typist.cx.update(|cx| composer.read(cx).popup.is_some()));
+        typist.press("down");
+        typist.press("enter");
+        assert!(typist.value().contains("Marketing"));
     }
 
     #[gpui_kit::test]

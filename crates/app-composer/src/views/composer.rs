@@ -156,6 +156,7 @@ struct MentionPopup {
     add_someone: bool,
     /// `None` while nobody matches: Enter then sends the message, the arrow keys reach the row.
     highlighted: Option<usize>,
+    displaced: bool,
     scroll: ScrollHandle,
 }
 
@@ -224,6 +225,8 @@ pub struct Composer {
     app: Entity<AppState>,
     input: Entity<TextareaState>,
     conversation_id: Option<String>,
+    #[cfg(test)]
+    prefetched_channel: Option<String>,
     draft_thread: Option<String>,
     inline: bool,
     reply: Option<ReplyPreview>,
@@ -374,6 +377,8 @@ impl Composer {
             app,
             input,
             conversation_id: None,
+            #[cfg(test)]
+            prefetched_channel: None,
             draft_thread: None,
             inline: false,
             reply: None,
@@ -469,6 +474,9 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         cx.notify();
+        if matches!(event, InputEvent::Focus) {
+            self.prefetch_mentions(cx);
+        }
         if matches!(event, InputEvent::Focus | InputEvent::Change) {
             self.table_selection = None;
         }
@@ -1083,13 +1091,14 @@ impl Composer {
 
     /// No row is picked yet, but the lookup for the typed name is still running.
     fn mention_is_pending(&self) -> bool {
-        self.popup
-            .as_ref()
-            .is_some_and(|popup| popup.highlighted.is_none())
-            && self
-                .lookup
-                .as_ref()
-                .is_some_and(|lookup| !lookup.is_ready())
+        self.popup.as_ref().is_some_and(|popup| {
+            popup.highlighted.is_none()
+                && (popup.displaced
+                    || self
+                        .lookup
+                        .as_ref()
+                        .is_some_and(|lookup| !lookup.is_ready()))
+        })
     }
 
     fn popup_takes_enter(&self) -> bool {

@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::Instant;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chatsvc::{ChatApp, bot_guid};
@@ -17,7 +19,8 @@ const DIRECTORY_CACHE_TTL: Duration = Duration::from_secs(300);
 const DIRECTORY_CACHE_MAX_QUERIES: usize = 64;
 const DIRECTORY_MIN_QUERY_CHARS: usize = 2;
 const RECENT_SENDERS_SCANNED: usize = 200;
-const TAG_CACHE_TTL: Duration = Duration::from_secs(300);
+const MENTION_CACHE_TTL: Duration = Duration::from_secs(300);
+const MENTION_RETRY: Duration = Duration::from_secs(15);
 /// People must not wait long for the list of apps on a slow connection.
 const CHAT_APPS_TIMEOUT: Duration = Duration::from_secs(3);
 const CHAT_APPS_TTL: Duration = Duration::from_secs(300);
@@ -130,20 +133,72 @@ impl MentionCandidate {
 }
 
 #[derive(Default)]
-pub(crate) struct TagCache {
-    entries: std::collections::HashMap<String, (Instant, Vec<Tag>)>,
+pub(crate) struct MentionCache {
+    teams: Lookup<Vec<Tag>>,
+    channels: Lookup<Roster>,
 }
 
-impl TagCache {
-    fn get(&self, team_id: &str) -> Option<Vec<Tag>> {
-        let (stored_at, tags) = self.entries.get(team_id)?;
-        (stored_at.elapsed() < TAG_CACHE_TTL).then(|| tags.clone())
-    }
+#[derive(Default, Clone)]
+struct ChannelSources {
+    tags: Vec<Tag>,
+    roster: Option<Arc<Roster>>,
+    complete: bool,
+}
 
-    fn put(&mut self, team_id: &str, tags: Vec<Tag>) {
-        self.entries
-            .insert(team_id.to_owned(), (Instant::now(), tags));
+enum Roster {
+    Members(Vec<MentionCandidate>),
+    Offline,
+}
+
+type Lookup<T> = std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<LookupEntry<T>>>>>;
+
+struct LookupEntry<T> {
+    expires: Instant,
+    items: Option<Arc<T>>,
+}
+
+// Adjacent keystrokes can overlap. Share the in-flight request only within its team/channel.
+async fn lookup<T>(
+    cache: &Lookup<T>,
+    key: &str,
+    fetch: impl Future<Output = Result<(T, Duration)>>,
+) -> Result<Option<Arc<T>>> {
+    let entry = {
+        let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|_, item| {
+            Arc::strong_count(item) > 1
+                || item
+                    .try_lock()
+                    .is_ok_and(|item| item.expires > Instant::now())
+        });
+        cache
+            .entry(key.to_owned())
+            .or_insert_with(|| {
+                Arc::new(tokio::sync::Mutex::new(LookupEntry {
+                    expires: Instant::now(),
+                    items: None,
+                }))
+            })
+            .clone()
+    };
+    let mut entry = entry.lock().await;
+    if Instant::now() >= entry.expires {
+        match tokio::time::timeout(Duration::from_secs(120), fetch)
+            .await
+            .unwrap_or(Err(Error::Unsupported("mention lookup timed out")))
+        {
+            Ok((items, ttl)) => {
+                entry.items = Some(Arc::new(items));
+                entry.expires = Instant::now() + ttl;
+            }
+            Err(error) => {
+                entry.items = None;
+                entry.expires = Instant::now() + MENTION_RETRY;
+                return Err(error);
+            }
+        }
     }
+    Ok(entry.items.clone())
 }
 
 pub(crate) struct DirectoryCache {
@@ -187,15 +242,15 @@ impl<R: Remote> SyncEngine<R> {
         Ok(users)
     }
 
-    /// The team's tags, cached in memory for five minutes per team; a failed load is cached as no tags.
+    /// The team's tags, cached in memory for five minutes with a short retry after failures.
     pub async fn team_tags(&self, team_id: &str) -> Result<Vec<Tag>> {
-        if let Some(cached) = self.tag_lock().get(team_id) {
-            return Ok(cached);
-        }
-        let tags = self.load_team_tags(team_id).await;
-        self.tag_lock()
-            .put(team_id, tags.as_ref().cloned().unwrap_or_default());
-        tags
+        Ok(lookup(&self.mention_cache.teams, team_id, async {
+            Ok((self.load_team_tags(team_id).await?, MENTION_CACHE_TTL))
+        })
+        .await?
+        .as_deref()
+        .cloned()
+        .unwrap_or_default())
     }
 
     async fn load_team_tags(&self, team_id: &str) -> Result<Vec<Tag>> {
@@ -234,12 +289,59 @@ impl<R: Remote> SyncEngine<R> {
         query: &str,
         limit: usize,
     ) -> Result<Vec<MentionCandidate>> {
+        self.mention_candidates_with_preview(conversation_id, query, limit, None)
+            .await
+    }
+
+    /// Keep the final answer attached to the current query, even when a
+    /// previous keystroke owns a slow roster request. Send at most one preview.
+    pub async fn mention_candidates_with_preview(
+        &self,
+        conversation_id: &str,
+        query: &str,
+        limit: usize,
+        preview: Option<tokio::sync::oneshot::Sender<Vec<MentionCandidate>>>,
+    ) -> Result<Vec<MentionCandidate>> {
         let conversation = self.resolve(conversation_id).await?;
         let query = normalized(query);
         let my_user_id = self.store.meta(META_USER_ID)?.unwrap_or_default();
         if let Conversation::Channel { team_id } = &conversation {
+            let mut sources = ChannelSources::default();
+            let mut preview = preview;
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let tags = self.team_tags(team_id);
+            let roster = self.cached_channel_roster(team_id, conversation_id);
+            tokio::pin!(tags, roster);
+            let (mut have_tags, mut have_roster) = (false, false);
+            while !have_tags || !have_roster {
+                tokio::select! {
+                    biased;
+                    result = &mut tags, if !have_tags => {
+                        sources.tags = result.unwrap_or_default();
+                        have_tags = true;
+                    }
+                    result = &mut roster, if !have_roster => {
+                        sources.roster = result;
+                        have_roster = true;
+                    }
+                    _ = tokio::time::sleep_until(deadline), if preview.is_some() => {
+                        let rows = self.channel_candidates(team_id, conversation_id, &query, &my_user_id, limit, sources.clone()).await?;
+                        if let Some(sender) = preview.take() {
+                            let _ = sender.send(rows);
+                        }
+                    }
+                }
+            }
+            sources.complete = true;
             return self
-                .channel_candidates(team_id, conversation_id, &query, &my_user_id, limit)
+                .channel_candidates(
+                    team_id,
+                    conversation_id,
+                    &query,
+                    &my_user_id,
+                    limit,
+                    sources,
+                )
                 .await;
         }
         let mut seen: HashSet<String> = HashSet::from([my_user_id]);
@@ -291,11 +393,35 @@ impl<R: Remote> SyncEngine<R> {
         Ok(candidates)
     }
 
+    /// Warm the same in-flight lookups used by the picker without ranking
+    /// suggestions or scanning messages until the user actually types @.
+    pub async fn prefetch_channel_mentions(&self, channel: &str) {
+        if let Ok(Some(record)) = self.store.channel(channel) {
+            let _ = tokio::join!(
+                self.team_tags(&record.team_id),
+                self.cached_channel_roster(&record.team_id, channel)
+            );
+        }
+    }
+
+    async fn cached_channel_roster(&self, team: &str, channel: &str) -> Option<Arc<Roster>> {
+        lookup(&self.mention_cache.channels, channel, async {
+            match self.channel_roster_candidates(team, channel).await {
+                Err(error) if offline_roster(&error) => Ok((Roster::Offline, MENTION_RETRY)),
+                result => result,
+            }
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     async fn channel_roster_candidates(
         &self,
         team: &str,
         channel: &str,
-    ) -> Result<Vec<MentionCandidate>> {
+    ) -> Result<(Roster, Duration)> {
+        let mut ttl = MENTION_CACHE_TTL;
         let members = match self.remote.channel_members(team, channel).await {
             Err(error) if missing_graph_scope(&error) => {
                 // Standard threads may list only subscribers. Only a known
@@ -311,12 +437,16 @@ impl<R: Remote> SyncEngine<R> {
                 } else {
                     None
                 };
-                if let Some(parent) = parent.filter(|id| id != channel)
-                    && let Ok(members) = self.remote.channel_roster(&parent).await
+                if let Some(parent) = parent.as_deref().filter(|id| *id != channel)
+                    && let Ok(members) = self.remote.channel_roster(parent).await
                     && !members.is_empty()
                 {
                     members
                 } else {
+                    // A standard channel thread may only contain subscribers.
+                    if standard && parent.as_deref() != Some(channel) {
+                        ttl = MENTION_RETRY;
+                    }
                     self.remote.channel_roster(channel).await?
                 }
             }
@@ -331,11 +461,15 @@ impl<R: Remote> SyncEngine<R> {
             .filter_map(|member| member.user_id.clone())
             .collect();
         let names = self.store.display_names(&unnamed).unwrap_or_default();
+        let count = members.len();
         let people: Vec<_> = members
             .into_iter()
             .filter_map(|member| channel_person(member, &names))
             .collect();
-        Ok(people)
+        if people.len() < count {
+            ttl = MENTION_RETRY;
+        }
+        Ok((Roster::Members(people), ttl))
     }
 
     async fn channel_candidates(
@@ -345,12 +479,12 @@ impl<R: Remote> SyncEngine<R> {
         query: &str,
         me: &str,
         limit: usize,
+        ChannelSources {
+            tags,
+            roster,
+            complete,
+        }: ChannelSources,
     ) -> Result<Vec<MentionCandidate>> {
-        let (tags, roster) = tokio::join!(
-            self.team_tags(team),
-            self.channel_roster_candidates(team, channel)
-        );
-        let tags = tags.unwrap_or_default();
         let mut bots = Vec::new();
         let mut bot_ids = HashSet::new();
         let mut recent = Vec::new();
@@ -379,10 +513,10 @@ impl<R: Remote> SyncEngine<R> {
                 Some((person.user_id.as_str(), index))
             })
             .collect();
-        let people: &[_] = match &roster {
-            Ok(people) => people,
-            Err(error) if offline_roster(error) => &recent,
-            Err(_) => &[],
+        let people: &[_] = match roster.as_deref() {
+            Some(Roster::Members(people)) => people,
+            Some(Roster::Offline) => &recent,
+            None => &[],
         };
         let scope: Vec<_> = self
             .scope_entries(channel, team)?
@@ -418,10 +552,11 @@ impl<R: Remote> SyncEngine<R> {
             .collect();
         // Graph can match a mail nickname or UPN absent from the roster.
         // Use directory hits only as a filter on confirmed channel members.
-        if matches.is_empty()
+        if complete
+            && matches.is_empty()
             && limit > 0
             && query.chars().count() >= DIRECTORY_MIN_QUERY_CHARS
-            && let Ok(confirmed) = &roster
+            && let Some(Roster::Members(confirmed)) = roster.as_deref()
             && !confirmed.is_empty()
             && let Ok(users) = self.search_people(query).await
         {
@@ -622,12 +757,6 @@ impl<R: Remote> SyncEngine<R> {
                 name: team.name,
             });
         Ok(channel.into_iter().chain(team))
-    }
-
-    fn tag_lock(&self) -> std::sync::MutexGuard<'_, TagCache> {
-        self.tag_cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn directory_lock(&self) -> std::sync::MutexGuard<'_, DirectoryCache> {
@@ -867,6 +996,72 @@ mod tests {
             "",
         );
         assert_eq!(names(ranked), ["B", "A"]);
+    }
+
+    #[tokio::test]
+    async fn typing_while_channel_mentions_prefetch_shares_the_pending_lookup() {
+        let cache = Lookup::<Vec<u32>>::default();
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let prefetch = lookup(&cache, "channel", async {
+            Ok((vec![receive.await.unwrap()], MENTION_CACHE_TTL))
+        });
+        let typing = lookup(&cache, "channel", async {
+            panic!("duplicate roster request")
+        });
+        tokio::pin!(prefetch, typing);
+        tokio::select! {
+            biased;
+            _ = &mut prefetch => panic!("prefetch should wait for the roster"),
+            _ = &mut typing => panic!("typing should wait for prefetch"),
+            _ = std::future::ready(()) => {}
+        }
+        send.send(42).unwrap();
+        let (first, second) = tokio::join!(prefetch, typing);
+        let first = first.unwrap().unwrap();
+        assert_eq!(first.as_slice(), &[42]);
+        assert!(Arc::ptr_eq(&first, &second.unwrap().unwrap()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_mention_source_releases_waiters_and_partial_results_expire_early() {
+        let cache = Lookup::<u32>::default();
+        let (slow, ready) = tokio::join!(
+            lookup(&cache, "slow", std::future::pending()),
+            lookup(&cache, "ready", async { Ok((42, MENTION_RETRY)) }),
+        );
+        assert!(slow.is_err());
+        assert_eq!(ready.unwrap().as_deref(), Some(&42));
+        let entry = cache.lock().unwrap()["ready"].clone();
+        assert!(entry.lock().await.expires <= Instant::now() + MENTION_RETRY);
+    }
+
+    #[tokio::test]
+    async fn failed_mention_lookup_backs_off_then_retries_independently_of_other_teams() {
+        let cache = Lookup::<Vec<u32>>::default();
+        let unavailable = async { Err(crate::Error::Unsupported("tags")) };
+        assert!(lookup(&cache, "one", unavailable).await.is_err());
+        assert!(
+            lookup(&cache, "one", async { panic!("retried too soon") })
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            lookup(&cache, "two", async { Ok((vec![2], MENTION_CACHE_TTL)) })
+                .await
+                .unwrap()
+                .unwrap()[0],
+            2
+        );
+        let first = cache.lock().unwrap()["one"].clone();
+        first.lock().await.expires = Instant::now();
+        assert_eq!(
+            lookup(&cache, "one", async { Ok((vec![1], MENTION_CACHE_TTL)) })
+                .await
+                .unwrap()
+                .unwrap()[0],
+            1
+        );
     }
 
     #[test]

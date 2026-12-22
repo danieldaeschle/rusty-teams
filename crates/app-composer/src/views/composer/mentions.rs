@@ -117,15 +117,17 @@ fn symbol_avatar(symbol_name: &str, size: f32, radius: f32) -> AnyElement {
 }
 
 /// A background refresh of the same query keeps the row the user highlighted.
-fn kept_highlight(previous: Option<&MentionCandidate>, candidates: &[MentionCandidate]) -> usize {
-    previous
-        .and_then(|previous| {
-            candidates.iter().position(|candidate| {
-                std::mem::discriminant(candidate) == std::mem::discriminant(previous)
-                    && candidate_key(candidate) == candidate_key(previous)
-            })
-        })
-        .unwrap_or(0)
+fn kept_highlight(
+    previous: Option<&MentionCandidate>,
+    candidates: &[MentionCandidate],
+) -> Option<usize> {
+    match previous {
+        None => Some(0),
+        Some(previous) => candidates.iter().position(|candidate| {
+            std::mem::discriminant(candidate) == std::mem::discriminant(previous)
+                && candidate_key(candidate) == candidate_key(previous)
+        }),
+    }
 }
 
 fn candidate_key(candidate: &MentionCandidate) -> &str {
@@ -140,6 +142,27 @@ fn candidate_key(candidate: &MentionCandidate) -> &str {
 }
 
 impl Composer {
+    pub(super) fn prefetch_mentions(&mut self, cx: &mut Context<Self>) {
+        let state = self.app.read(cx);
+        // The channel feed takes focus while reading. Only warm the roster
+        // when the post or reply editor gains focus, never for a chat.
+        if let Some(crate::app_state::Selection::Channel(channel)) = &state.selection
+            && self.conversation_id.as_ref() == Some(channel)
+        {
+            #[cfg(test)]
+            {
+                self.prefetched_channel = Some(channel.clone());
+            }
+            let Some(engine) = state.engine.clone() else {
+                return;
+            };
+            let channel = channel.clone();
+            drop(runtime::spawn(async move {
+                engine.prefetch_channel_mentions(&channel).await;
+            }));
+        }
+    }
+
     pub(super) fn person_mention_ranges<'a>(
         &'a self,
         cx: &'a App,
@@ -336,6 +359,7 @@ impl Composer {
                 .then_some(0),
             candidates,
             add_someone,
+            displaced: false,
             scroll: ScrollHandle::new(),
         });
         self.request_candidates(query, false, cx);
@@ -392,11 +416,25 @@ impl Composer {
         self.lookup = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MENTION_DEBOUNCE).await;
             let task_query = query.clone();
+            let (sender, preview) = tokio::sync::oneshot::channel();
             let receiver = runtime::spawn(async move {
                 engine
-                    .mention_candidates(&conversation_id, &task_query, MENTION_LIMIT)
+                    .mention_candidates_with_preview(
+                        &conversation_id,
+                        &task_query,
+                        MENTION_LIMIT,
+                        Some(sender),
+                    )
                     .await
             });
+            let mut keep_selection = keep_selection;
+            if let Ok(rows) = preview.await {
+                this.update(cx, |this, cx| {
+                    this.apply_candidates(&query, rows, keep_selection, cx)
+                })
+                .ok();
+                keep_selection = true;
+            }
             if let Ok(Ok(candidates)) = receiver.await {
                 this.update(cx, |this, cx| {
                     this.apply_candidates(&query, candidates, keep_selection, cx)
@@ -429,16 +467,19 @@ impl Composer {
             .collect();
         // A late answer must not move the highlight off the row the user picked by key.
         let on_add_row = popup.highlighted == Some(popup.candidates.len());
+        let had_selection = popup.highlighted.is_some();
         popup.highlighted = if on_add_row && add_someone {
             Some(candidates.len())
         } else if candidates.is_empty() {
             None
         } else if keep_selection {
             let previous = popup.highlighted.and_then(|row| popup.candidates.get(row));
-            Some(kept_highlight(previous, &candidates))
+            kept_highlight(previous, &candidates)
         } else {
             Some(0)
         };
+        // A late result must not turn Enter into a different mention or a send.
+        popup.displaced = keep_selection && had_selection && popup.highlighted.is_none();
         popup.candidates = candidates;
         popup.add_someone = add_someone;
         popup.scroll_to_highlighted();
@@ -691,14 +732,14 @@ mod tests {
     fn a_refreshed_list_keeps_the_highlighted_row_where_it_moved() {
         let before = [bot("wiki"), everyone()];
         let after = [bot("helper"), bot("wiki"), everyone()];
-        assert_eq!(kept_highlight(before.get(1), &after), 2);
+        assert_eq!(kept_highlight(before.get(1), &after), Some(2));
     }
 
     #[test]
-    fn a_highlighted_row_gone_from_the_list_falls_back_to_the_first() {
+    fn a_displaced_mention_does_not_select_a_different_recipient() {
         let before = [bot("wiki"), bot("helper")];
         let after = [bot("wiki")];
-        assert_eq!(kept_highlight(before.get(1), &after), 0);
-        assert_eq!(kept_highlight(None, &after), 0);
+        assert_eq!(kept_highlight(before.get(1), &after), None);
+        assert_eq!(kept_highlight(None, &after), Some(0));
     }
 }
