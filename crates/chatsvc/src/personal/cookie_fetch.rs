@@ -54,6 +54,7 @@ impl MessageTransport for PersonalCookieTransport {
                 App::Personal,
                 PERSONAL_COOKIE_FETCH,
                 &skype_fetch_args(&request),
+                request.method != session::Method::Get,
             )
             .await?;
         Ok(skype_fetch_answer(answer))
