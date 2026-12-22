@@ -193,11 +193,13 @@ struct TextRun {
 }
 
 impl TextRun {
-    /// Takes a text or reference event into the run; `false` for any other event.
+    /// Takes a text or reference event into the run; `false` for any other event. A comment or
+    /// processing instruction inside a text is skipped without ending it.
     fn extend(&mut self, event: &quick_xml::Result<Event>) -> bool {
         match event {
             Ok(Event::Text(text)) => self.push_text(&text.decode().unwrap_or_default()),
             Ok(Event::GeneralRef(reference)) => self.push_reference(reference),
+            Ok(Event::Comment(_) | Event::PI(_)) => {}
             _ => return false,
         }
         true

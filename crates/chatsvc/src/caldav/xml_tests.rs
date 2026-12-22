@@ -130,6 +130,18 @@ SUMMARY:Q&amp;A &lt;team&gt;&#13;\nEND:VEVENT&#13;\nEND:VCALENDAR&#13;\n</c:cale
     }
 
     #[test]
+    fn a_comment_inside_a_text_keeps_the_whole_text() {
+        let xml = r#"<d:multistatus xmlns:d="DAV:">
+  <d:response><d:href>/calendars/<!-- x -->team/</d:href><d:propstat><d:prop>
+    <d:displayname>Team<!-- x --> A<?pi y?>B</d:displayname>
+  </d:prop></d:propstat></d:response>
+</d:multistatus>"#;
+        let responses = parse_multistatus(xml);
+        assert_eq!(responses[0].href, "/calendars/team/");
+        assert_eq!(responses[0].displayname.as_deref(), Some("Team AB"));
+    }
+
+    #[test]
     fn whitespace_written_as_a_reference_is_kept() {
         let xml = r#"<d:multistatus xmlns:d="DAV:">
   <d:response><d:href>/a/</d:href><d:propstat><d:prop>
