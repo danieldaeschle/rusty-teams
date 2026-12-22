@@ -1301,13 +1301,22 @@ async fn fetch_changed_messages(
                 continue;
             }
             let oldest = records.iter().map(|record| record.created_at).min();
-            let _ = store.update_sync_state(&chat_id, |state| {
-                if state.older_cursor.is_none() && state.oldest_loaded.is_none() {
+            if let Err(error) = store.update_sync_state(&chat_id, |state| {
+                let gap = matches!(
+                    (oldest, state.oldest_loaded),
+                    (Some(page_oldest), Some(cached_oldest)) if page_oldest > cached_oldest
+                );
+                if (state.older_cursor.is_none() && state.oldest_loaded.is_none()) || gap {
                     state.older_cursor = page.next_url.clone();
                     state.has_more = page.next_url.is_some();
-                    state.oldest_loaded = oldest;
+                    if state.oldest_loaded.is_none() {
+                        state.oldest_loaded = oldest;
+                    }
                 }
-            });
+            }) {
+                log::warn!("personal history cursor for {chat_id} not stored: {error}");
+                continue;
+            }
             let _ = events.send(BackendEvent::Core(CoreEvent::MessagesChanged {
                 conversation_id: chat_id.clone(),
             }));
@@ -1350,9 +1359,9 @@ pub async fn load_older_personal(
     if !records.is_empty() {
         store.upsert_messages(&records)?;
     }
-    let oldest = records.iter().map(|r| r.created_at).min();
+    let oldest = records.iter().map(|record| record.created_at).min();
     let has_more = page.next_url.is_some();
-    let _ = store.update_sync_state(&conversation_id, |state| {
+    store.update_sync_state(&conversation_id, |state| {
         state.older_cursor = page.next_url.clone();
         state.has_more = has_more;
         if let Some(oldest) = oldest {
@@ -1362,7 +1371,7 @@ pub async fn load_older_personal(
                     .map_or(oldest, |existing| existing.min(oldest)),
             );
         }
-    });
+    })?;
     // When seeding cursor for an already-cached chat, return only newly-discovered older records
     // (or the batch if we had no prior oldest timestamp) so the spinner stops immediately.
     if cursor.is_none()
