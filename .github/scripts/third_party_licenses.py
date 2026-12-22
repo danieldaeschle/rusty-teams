@@ -54,9 +54,9 @@ ASSETS = (
     ("Emojibase (emoji data)", "MIT", ["crates/app/assets/emoji/LICENSE-emojibase"]),
     ("Fluent Emoji (emoji pictures)", "MIT", ["crates/app/assets/fluent-emoji/LICENSE"]),
     (
-        "MODNet (model)",
+        "PP-HumanSegV2-Lite (model)",
         "Apache-2.0",
-        ["crates/calling/assets/MODNET_LICENSE.md", "packaging/licenses/Apache-2.0.txt"],
+        ["crates/calling/assets/PP_HUMANSEG_LICENSE.md", "packaging/licenses/Apache-2.0.txt"],
     ),
     (
         "MediaPipe Selfie Segmentation (model)",
