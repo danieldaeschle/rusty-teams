@@ -300,16 +300,20 @@ fn nightly_channel_file(paths: &UpdatePaths) -> std::path::PathBuf {
     paths.version_file.with_file_name(NIGHTLY_CHANNEL_FILE)
 }
 
-/// Shared nightly-channel preference stored beside the staging folder so all
-/// accounts running the same executable agree on which updates to keep.
-pub fn read_nightly_preference(paths: &UpdatePaths) -> Option<bool> {
-    let _guard = lock_staging();
+fn read_nightly_preference_unlocked(paths: &UpdatePaths) -> Option<bool> {
     let contents = fs::read_to_string(nightly_channel_file(paths)).ok()?;
     match contents.trim() {
         "1" | "true" => Some(true),
         "0" | "false" => Some(false),
         _ => None,
     }
+}
+
+/// Shared nightly-channel preference stored beside the staging folder so all
+/// accounts running the same executable agree on which updates to keep.
+pub fn read_nightly_preference(paths: &UpdatePaths) -> Option<bool> {
+    let _guard = lock_staging();
+    read_nightly_preference_unlocked(paths)
 }
 
 /// Persists the shared nightly-channel preference beside the staging folder.
@@ -358,12 +362,22 @@ pub fn discard_unallowed_staged(paths: &UpdatePaths, include_prereleases: bool) 
     true
 }
 
+fn staged_version_allowed(staged_tag: &str, running_tag: &str) -> bool {
+    let trimmed = staged_tag.trim();
+    if parse_version(trimmed).is_some() {
+        is_newer(trimmed, running_tag)
+    } else {
+        // Non-semver stamps (e.g. local Windows deploy script stamps) are validated by signature.
+        true
+    }
+}
+
 /// Validates channel policy and version ordering, then installs the staged update
 /// while holding `STAGING_LOCK`, preventing a pre-release staged concurrently from
 /// slipping past an opt-out check and refusing downgrades when `running_tag` is set.
 /// Returns `Ok(false)` when updates are disabled, the staged artifact is missing,
-/// a staged pre-release was discarded because `include_prereleases` is `false`, or
-/// the staged tag is not newer than `running_tag`.
+/// a staged pre-release was discarded because the effective preference opts out, or
+/// the staged semver tag is not newer than `running_tag`.
 pub fn install_allowed_staged(
     paths: &UpdatePaths,
     running_tag: Option<&str>,
@@ -374,7 +388,9 @@ pub fn install_allowed_staged(
     if crate::updater::updates_disabled() {
         return Ok(false);
     }
-    if !include_prereleases && staged_is_prerelease_unlocked(paths) {
+    let effective_prereleases =
+        read_nightly_preference_unlocked(paths).unwrap_or(include_prereleases);
+    if !effective_prereleases && staged_is_prerelease_unlocked(paths) {
         remove_staged_unlocked(paths);
         return Ok(false);
     }
@@ -383,7 +399,7 @@ pub fn install_allowed_staged(
     }
     if let Some(running) = running_tag {
         let staged_tag = fs::read_to_string(&paths.version_file).unwrap_or_default();
-        if !is_newer(staged_tag.trim(), running) {
+        if !staged_version_allowed(&staged_tag, running) {
             remove_staged_unlocked(paths);
             return Ok(false);
         }
@@ -418,6 +434,12 @@ fn stage(
     prerelease: bool,
 ) -> Result<(), String> {
     let _guard = lock_staging();
+    if (prerelease || is_prerelease_tag(tag.trim()))
+        && read_nightly_preference_unlocked(paths) == Some(false)
+    {
+        // Do not clobber a previously staged stable update with an opted-out pre-release.
+        return Ok(());
+    }
     let directory = paths
         .update_exe
         .parent()
@@ -954,5 +976,43 @@ mod tests {
         assert!(!install_allowed_staged(&paths, Some("v0.3.0"), true, None).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
+    }
+
+    #[test]
+    fn install_allowed_staged_respects_shared_opt_out_file_under_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = UpdatePaths::beside(&directory.path().join("teams"));
+        stage(&paths, "v0.3.0-nightly.1", EXECUTABLE_MAGIC, None, true).unwrap();
+        write_nightly_preference(&paths, false);
+
+        // Even if the caller captured `include_prereleases = true` earlier, the lock re-read rejects it.
+        assert!(!install_allowed_staged(&paths, Some("v0.2.0"), true, None).unwrap());
+        assert!(!paths.update_exe.exists());
+        assert!(!paths.version_file.exists());
+        assert!(!prerelease_marker(&paths).exists());
+    }
+
+    #[test]
+    fn stage_skips_prerelease_when_shared_preference_opted_out() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = UpdatePaths::beside(&directory.path().join("teams"));
+        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, None, false).unwrap();
+        write_nightly_preference(&paths, false);
+
+        stage(&paths, "v0.3.0-nightly.1", b"nightly-bytes", None, true).unwrap();
+        assert_eq!(
+            fs::read_to_string(&paths.version_file).unwrap().trim(),
+            "v0.2.0",
+            "opted-out pre-release must not replace a staged stable update"
+        );
+        assert_eq!(fs::read(&paths.update_exe).unwrap(), EXECUTABLE_MAGIC);
+    }
+
+    #[test]
+    fn staged_version_allowed_blocks_semver_downgrades_and_keeps_deploy_stamps() {
+        assert!(!staged_version_allowed("v0.10.0", "v0.11.0"));
+        assert!(!staged_version_allowed("v0.11.0", "v0.11.0"));
+        assert!(staged_version_allowed("v0.12.0", "v0.11.0"));
+        assert!(staged_version_allowed("20261222-abc1234", "v0.11.0"));
     }
 }
