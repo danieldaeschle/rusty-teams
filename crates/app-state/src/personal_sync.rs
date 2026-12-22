@@ -292,7 +292,10 @@ pub async fn supervise_personal(
                         ));
                     }
                     let _ = events.send(BackendEvent::Connection(ConnectionState::Online));
-                    let _ = events.send(BackendEvent::Synced(Utc::now()));
+                    let _ = events.send(BackendEvent::Synced {
+                        at: Utc::now(),
+                        full: false,
+                    });
                 }
                 Err(error) => {
                     crate::diagnostics::record(format!("personal sync: {error}"));

@@ -9,11 +9,11 @@ use crate::matte::{Matte, box_filter};
 pub(crate) const BACKGROUND_SCALE: usize = 4;
 const BLUR_RADIUS: usize = 3;
 const BLUR_PASSES: usize = 2;
-const ESTIMATE_REGULARISER: f32 = 0.005;
+pub(crate) const ESTIMATE_REGULARISER: f32 = 0.005;
 const DEBLEED_RADIUS: usize = 2;
 pub(crate) const MIN_FOREGROUND_ALPHA: f32 = 0.05;
-const WRAP_RADIUS: usize = 1;
-const WRAP_PASSES: usize = 2;
+pub(crate) const WRAP_RADIUS: usize = 1;
+pub(crate) const WRAP_PASSES: usize = 2;
 pub(crate) const WRAP_STRENGTH: f32 = 0.3;
 const MAX_BANDS: usize = 4;
 
