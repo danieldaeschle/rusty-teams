@@ -181,10 +181,11 @@ impl AppShell {
                     let mut history = std::mem::take(&mut self.history);
                     let place = history.step(direction, |place| self.place_exists(place, cx));
                     self.history = history;
+                    // The step may have dropped places that are gone: the arrows change too.
+                    cx.notify();
                     let Some(place) = place else {
                         return;
                     };
-                    cx.notify();
                     Some(place)
                 }
             };
