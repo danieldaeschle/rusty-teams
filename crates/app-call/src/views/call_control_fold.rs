@@ -118,7 +118,7 @@ pub fn folded_items(
     }
     for item in &folded.items {
         popup = match item {
-            Foldable::View => view_submenu(popup, window, cx, app, model, folded.fullscreen),
+            Foldable::View => view_submenu(popup, window, cx, app, folded.fullscreen),
             Foldable::Reactions => reactions_submenu(popup, window, cx, app, model),
             Foldable::RaiseHand => hand_item(popup, app, model),
             Foldable::People => people_item(popup, app, folded.people_open),
@@ -134,17 +134,21 @@ fn view_submenu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
     app: &Entity<AppState>,
-    model: &CallModel,
     fullscreen: bool,
 ) -> PopupMenu {
     let app = app.clone();
-    let model = model.clone();
     popup.submenu_with_icon(
         Some(Icon::new(IconName::LayoutGrid)),
         tr("calls.chrome.view"),
         window,
         cx,
-        move |menu, _, _| view_items(menu, &app, &model, fullscreen),
+        move |menu, _, cx| {
+            let state = app.read(cx);
+            let Some(call) = state.call.as_ref() else {
+                return menu;
+            };
+            view_items(menu, &app, &call.model, fullscreen)
+        },
     )
 }
 

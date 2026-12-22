@@ -212,7 +212,6 @@ fn has_people_menu(model: &CallModel) -> bool {
 
 fn panel_header(app: &Entity<AppState>, model: &CallModel, count: usize) -> Div {
     let (invite_app, menu_app, close_app) = (app.clone(), app.clone(), app.clone());
-    let menu_model = model.clone();
     h_flex()
         .w_full()
         .h(px(HEADER_HEIGHT))
@@ -249,8 +248,12 @@ fn panel_header(app: &Entity<AppState>, model: &CallModel, count: usize) -> Div 
                     .ghost()
                     .xsmall()
                     .tooltip(tr("calls.people.more"))
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-                        people_menu(popup, &menu_app, &menu_model)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, cx| {
+                        let state = menu_app.read(cx);
+                        let Some(call) = state.call.as_ref() else {
+                            return popup;
+                        };
+                        people_menu(popup, &menu_app, &call.model)
                     }),
             )
         })
@@ -327,7 +330,6 @@ fn camera_icon(row: &PersonRow) -> impl IntoElement {
 fn person_row(
     app: &Entity<AppState>,
     state: &AppState,
-    model: &CallModel,
     section: &'static str,
     row: &PersonRow,
 ) -> AnyElement {
@@ -344,12 +346,7 @@ fn person_row(
     } else {
         row.label.map(str::to_owned)
     };
-    let (more_app, more_model, more_mri, more_name) = (
-        app.clone(),
-        model.clone(),
-        row.mri.clone(),
-        row.name.clone(),
-    );
+    let (more_app, more_mri, more_name) = (app.clone(), row.mri.clone(), row.name.clone());
     h_flex()
         .id(SharedString::from(format!(
             "call-people-row-{section}-{}",
@@ -411,11 +408,15 @@ fn person_row(
                             .tooltip(tr("calls.people.more"))
                             .dropdown_menu_with_anchor(
                                 Anchor::TopRight,
-                                move |popup, _, _| {
+                                move |popup, _, cx| {
+                                    let state = more_app.read(cx);
+                                    let Some(call) = state.call.as_ref() else {
+                                        return popup;
+                                    };
                                     tile_menu(
                                         popup,
                                         &more_app,
-                                        &more_model,
+                                        &call.model,
                                         &more_mri,
                                         &more_name,
                                         false,
@@ -557,7 +558,7 @@ pub fn people_panel(
                 sections
                     .hands
                     .iter()
-                    .map(|row| person_row(app, state, model, "hands", row)),
+                    .map(|row| person_row(app, state, "hands", row)),
             )
         })
         .children(sections.groups.iter().map(|group| {
@@ -571,7 +572,7 @@ pub fn people_panel(
                     group
                         .rows
                         .iter()
-                        .map(|row| person_row(app, state, model, "group", row)),
+                        .map(|row| person_row(app, state, "group", row)),
                 )
         }));
     Some(

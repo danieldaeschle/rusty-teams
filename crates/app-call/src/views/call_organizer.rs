@@ -413,15 +413,13 @@ fn restriction_items(
 
 fn more_overlay(
     app: &Entity<AppState>,
-    model: &CallModel,
     mri: &str,
     name: &str,
     own: bool,
     beside_mute_badge: bool,
     group: SharedString,
 ) -> Div {
-    let (app, model, mri_owned, name) =
-        (app.clone(), model.clone(), mri.to_owned(), name.to_owned());
+    let (app, mri_owned, name) = (app.clone(), mri.to_owned(), name.to_owned());
     let (top, right) = if beside_mute_badge {
         (
             MUTE_BADGE_INSET - (MORE_SIZE - MUTE_BADGE_SIZE) / 2.,
@@ -447,8 +445,12 @@ fn more_overlay(
                 .toast_surface()
                 .text_color(theme::text())
                 .tooltip(tr("calls.organizer.more"))
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-                    tile_menu(popup, &app, &model, &mri_owned, &name, own)
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, cx| {
+                    let state = app.read(cx);
+                    let Some(call) = state.call.as_ref() else {
+                        return popup;
+                    };
+                    tile_menu(popup, &app, &call.model, &mri_owned, &name, own)
                 }),
         )
 }
@@ -457,31 +459,25 @@ fn more_overlay(
 pub fn attach_tile_menu(
     tile: Stateful<Div>,
     app: &Entity<AppState>,
-    model: &CallModel,
     mri: &str,
     name: &str,
     own: bool,
     beside_mute_badge: bool,
 ) -> AnyElement {
     let group = SharedString::from(format!("call-tile-group-{mri}"));
-    let (context_app, context_model, context_mri, context_name) =
-        (app.clone(), model.clone(), mri.to_owned(), name.to_owned());
+    let (context_app, context_mri, context_name) = (app.clone(), mri.to_owned(), name.to_owned());
     tile.group(group.clone())
         .relative()
-        .child(more_overlay(
-            app,
-            model,
-            mri,
-            name,
-            own,
-            beside_mute_badge,
-            group,
-        ))
-        .context_menu(move |popup, _, _| {
+        .child(more_overlay(app, mri, name, own, beside_mute_badge, group))
+        .context_menu(move |popup, _, cx| {
+            let state = context_app.read(cx);
+            let Some(call) = state.call.as_ref() else {
+                return popup;
+            };
             tile_menu(
                 popup,
                 &context_app,
-                &context_model,
+                &call.model,
                 &context_mri,
                 &context_name,
                 own,
@@ -492,7 +488,6 @@ pub fn attach_tile_menu(
 
 pub fn with_tile_menu(
     app: &Entity<AppState>,
-    model: &CallModel,
     mri: &str,
     name: &str,
     own: bool,
@@ -503,7 +498,7 @@ pub fn with_tile_menu(
         .id(SharedString::from(format!("call-tile-{mri}")))
         .flex_none()
         .child(tile);
-    attach_tile_menu(wrapper, app, model, mri, name, own, beside_mute_badge)
+    attach_tile_menu(wrapper, app, mri, name, own, beside_mute_badge)
 }
 
 pub fn more_button(
@@ -520,7 +515,6 @@ pub fn more_button(
         return None;
     }
     let app = app.clone();
-    let model = model.clone();
     let folded = folded.clone();
     let unread = folded.chat_unread;
     let chat_folded = folded.folds(Foldable::Chat);
@@ -539,6 +533,9 @@ pub fn more_button(
             }),
         )
         .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
+            let Some(model) = app.read(cx).call.as_ref().map(|call| call.model.clone()) else {
+                return popup;
+            };
             more_menu(popup, window, cx, &app, &model, &folded)
         })
         .into_any_element(),
@@ -659,15 +656,18 @@ pub fn camera_menu_button(
         return None;
     }
     let app = app.clone();
-    let model = model.clone();
     Some(
         split_chevron("call-camera-menu", "call-camera-menu-face")
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, _| {
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
+                let state = app.read(cx);
+                let Some(call) = state.call.as_ref() else {
+                    return popup;
+                };
                 let max_height = super::call_view::header_menu_max_height(
                     f32::from(window.viewport_size().height),
                     fullscreen,
                 );
-                camera_menu(popup, &app, &model, &backgrounds, max_height)
+                camera_menu(popup, &app, &call.model, &backgrounds, max_height)
             })
             .into_any_element(),
     )
@@ -895,7 +895,7 @@ pub fn render_focus_stage(
                 }),
         );
     // The stage shows the mute state in its name plate, not in the corner.
-    let stage = attach_tile_menu(stage, app, model, &focus.mri, &name, focus.own, false);
+    let stage = attach_tile_menu(stage, app, &focus.mri, &name, focus.own, false);
     Some(
         div()
             .w(px(size.0))
