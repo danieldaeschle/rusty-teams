@@ -302,7 +302,7 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
         .switchable_orgs()
         .iter()
         .map(|org| {
-            let label = if org.guest {
+            let label = if org.guest && !org.member {
                 tr("status_menu.guest_org").replace("%{name}", &org.name)
             } else {
                 org.name.clone()

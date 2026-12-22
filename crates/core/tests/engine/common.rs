@@ -90,6 +90,9 @@ pub(crate) struct Fake {
     pub(crate) failing_cards: Mutex<bool>,
     pub(crate) chat_calls: Mutex<usize>,
     pub(crate) chat_messages_fail: Mutex<bool>,
+    /// The chat service knows no thread for the chat: its newest page answers HTTP 404
+    /// `LocationLookupFailed`.
+    pub(crate) chat_thread_missing: Mutex<bool>,
     /// An older-page link the service answers once with HTTP 404, as for an expired link.
     pub(crate) expired_chat_link: Mutex<Option<String>>,
     /// Every older-page link is refused: with this HTTP status, or with 0 as a link the client
@@ -388,6 +391,13 @@ impl Remote for Handle {
         drop(lagging);
         if *self.chat_messages_fail.lock().unwrap() {
             return Err(Error::Unsupported("forced failure"));
+        }
+        if older_link.is_none() && *self.chat_thread_missing.lock().unwrap() {
+            return Err(Error::Graph(graph::Error::Session(session::Error::api(
+                404,
+                "https://chatsvc.invalid/messages",
+                json!({"errorCode": 404, "message": "{\"subCode\":\"LocationLookupFailed\"}"}),
+            ))));
         }
         if older_link.is_some()
             && let Some(status) = *self.refused_chat_links.lock().unwrap()

@@ -753,6 +753,7 @@ fn seed_orgs(state: &mut AppState) {
         id: id.to_owned(),
         name: name.to_owned(),
         guest,
+        member: false,
     };
     state.orgs.replace_list(vec![
         org(DEMO_HOME_ORG, "Contoso", false),

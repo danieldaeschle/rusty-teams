@@ -357,7 +357,10 @@ async fn channel_and_team_links_use_the_cached_tenant() {
     let fake = Arc::new(Fake::default());
     let engine = engine_with(&fake, SyncConfig::default());
     store_alpha_team(&engine);
-    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    engine
+        .store()
+        .set_meta("me_home_tenant_id", "tenant-1")
+        .unwrap();
 
     assert_eq!(
         engine.channel_link("19:secret@thread.tacv2").await.unwrap(),

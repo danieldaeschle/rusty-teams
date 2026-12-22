@@ -1764,3 +1764,53 @@ async fn a_sent_message_is_cached_with_its_link_preview_at_once() {
     assert_eq!(cached.links_json, links_json);
     assert!(teams_core::link_preview(&cached).is_some());
 }
+
+#[tokio::test]
+async fn a_notes_chat_without_a_thread_on_the_server_is_an_empty_history() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    *fake.chat_thread_missing.lock().unwrap() = true;
+
+    assert!(engine.load_older(NOTES_CHAT_ID).await.unwrap().is_empty());
+    let state = engine.store().sync_state(NOTES_CHAT_ID).unwrap().unwrap();
+    assert!(!state.has_more);
+    // Any other chat still reports the failed read.
+    assert!(engine.load_older(CHAT).await.is_err());
+}
+
+#[tokio::test]
+async fn a_notes_chat_with_stored_history_keeps_it_open_when_the_thread_is_not_located() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.set_chat_messages(numbered(25));
+    engine.fetch_newer(NOTES_CHAT_ID).await.unwrap();
+    let before = engine.store().sync_state(NOTES_CHAT_ID).unwrap().unwrap();
+    assert!(before.has_more);
+    *fake.chat_thread_missing.lock().unwrap() = true;
+    *fake.refused_chat_links.lock().unwrap() = Some(404);
+
+    // The stored link is refused and dropped, then the walk from the newest page fails too.
+    let _ = engine.load_older(NOTES_CHAT_ID).await;
+    assert!(engine.load_older(NOTES_CHAT_ID).await.is_err());
+    let after = engine.store().sync_state(NOTES_CHAT_ID).unwrap().unwrap();
+    assert!(after.has_more);
+}
+
+#[tokio::test]
+async fn a_cached_sent_note_keeps_a_failed_first_history_read_retryable() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine
+        .store()
+        .upsert_messages(&[store::MessageRecord {
+            conversation_id: NOTES_CHAT_ID.to_owned(),
+            message_id: "sent-note".to_owned(),
+            body_html: "<p>Saved note</p>".to_owned(),
+            created_at: base(),
+            ..store::MessageRecord::default()
+        }])
+        .unwrap();
+    assert!(engine.store().sync_state(NOTES_CHAT_ID).unwrap().is_none());
+    *fake.chat_thread_missing.lock().unwrap() = true;
+    assert!(engine.load_older(NOTES_CHAT_ID).await.is_err());
+}

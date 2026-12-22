@@ -612,7 +612,10 @@ async fn create_channel_sends_the_team_thread_and_own_mailbox_then_refreshes() {
     let source = FakeFolders::new();
     let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
     store_alpha_team(&engine);
-    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    engine
+        .store()
+        .set_meta("me_home_tenant_id", "tenant-1")
+        .unwrap();
     let mut events = engine.subscribe();
 
     engine
@@ -641,7 +644,10 @@ async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description()
     let source = FakeFolders::new();
     let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
     store_alpha_team(&engine);
-    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    engine
+        .store()
+        .set_meta("me_home_tenant_id", "tenant-1")
+        .unwrap();
 
     engine
         .edit_channel("19:secret@thread.tacv2", " Renamed ", None)
@@ -672,7 +678,10 @@ async fn a_deleted_channel_stays_gone_while_graph_still_lists_it() {
         vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
     let source = FakeFolders::new();
     let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
-    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    engine
+        .store()
+        .set_meta("me_home_tenant_id", "tenant-1")
+        .unwrap();
     engine.refresh_sidebar_full().await.unwrap();
     assert!(engine.store().channel(CHANNEL).unwrap().is_some());
 

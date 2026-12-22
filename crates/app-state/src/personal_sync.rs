@@ -48,7 +48,9 @@ pub(crate) const PERSONAL_CACHE_USER: &str = "personal.user";
 /// Teams user id the current personal session reported.
 pub(crate) const PERSONAL_CACHE_USER_LIVE: &str = "personal.user.live";
 const META_DISPLAY_NAME: &str = "me_display_name";
-const META_TENANT_ID: &str = "me_tenant_id";
+// "me_tenant_id" could hold another member tenant than the home one, before the home tenant
+// was told apart from them.
+const META_TENANT_ID: &str = "me_home_tenant_id";
 /// Chats whose newest messages still have to be read. Kept over a restart: the chat row already
 /// names the new message, so nothing else would tell that reading it failed.
 const META_TO_READ: &str = "personal.chats_to_read";
