@@ -52,6 +52,13 @@ impl App {
         }
     }
 
+    pub fn park_url(self, mcas: bool) -> &'static str {
+        match self {
+            App::Teams => session::App::Teams.park_url(mcas),
+            App::Personal => session::App::Personal.park_url(mcas),
+        }
+    }
+
     fn park_path(self) -> &'static str {
         match self {
             App::Teams | App::Personal => "/robots.txt",

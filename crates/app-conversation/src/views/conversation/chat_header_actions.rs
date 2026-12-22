@@ -250,7 +250,7 @@ pub fn group_title(directory: &Directory, faces: &[(Option<String>, String)]) ->
             let first = name.split_whitespace().next().unwrap_or(name).to_owned();
             let dot = user_id
                 .as_deref()
-                .and_then(|id| status_glyph(directory.presence_of(id).kind()))
+                .and_then(|id| status_glyph(directory.badge_presence_of(id).kind()))
                 .map(|(glyph, color)| symbol(glyph, NAME_DOT, color));
             h_flex()
                 .flex_none()

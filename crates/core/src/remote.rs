@@ -67,6 +67,9 @@ pub trait Remote {
     async fn chats_at(&self, next_link: &str) -> Result<ChatsPage>;
     async fn chat(&self, chat_id: &str) -> Result<Chat>;
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>>;
+    async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
+        Err(Error::Unsupported("channel roster"))
+    }
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
     /// The newest page of a chat, or with `older_link` the page behind a `next_link` of it.
@@ -204,6 +207,10 @@ pub trait Remote {
 
     async fn team_tags(&self, _team_id: &str) -> Result<Vec<Tag>> {
         Err(Error::Unsupported("team tags"))
+    }
+
+    async fn team_tag_cards(&self, _thread: &str) -> Result<Vec<chatsvc::pins::TagCard>> {
+        Err(Error::Unsupported("team tag cards"))
     }
 
     async fn channel_description(&self, _team_id: &str, _channel_id: &str) -> Result<String> {
@@ -720,6 +727,12 @@ impl Remote for Graph {
         NativeChats::new(self.session()).members(chat_id).await
     }
 
+    async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
+        NativeChats::new(self.session())
+            .channel_members(channel_id)
+            .await
+    }
+
     async fn joined_teams(&self) -> Result<Vec<Team>> {
         Ok(Graph::joined_teams(self).await?)
     }
@@ -1163,6 +1176,10 @@ impl Remote for Graph {
 
     async fn team_tags(&self, team_id: &str) -> Result<Vec<Tag>> {
         Ok(Graph::team_tags(self, team_id).await?)
+    }
+
+    async fn team_tag_cards(&self, thread: &str) -> Result<Vec<chatsvc::pins::TagCard>> {
+        Ok(Pins::new(self.session()).tag_cards(thread).await?)
     }
 
     async fn channel_description(&self, team_id: &str, channel_id: &str) -> Result<String> {

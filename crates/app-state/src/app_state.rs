@@ -1621,11 +1621,16 @@ impl AppState {
         if live {
             let mut updates = Vec::with_capacity(presences.len());
             for presence in presences {
+                let hide_offline_badge =
+                    presence.availability == "Offline" && presence.device_type.is_none();
                 detail_changed |= self.directory.set_presence_detail(
                     &presence.user_id,
                     presence.is_off_work(),
                     presence.last_active_at,
                 );
+                detail_changed |= self
+                    .directory
+                    .set_hide_offline_badge(&presence.user_id, hide_offline_badge);
                 updates.push(PresenceUpdate {
                     user_id: presence.user_id,
                     availability: presence.availability,

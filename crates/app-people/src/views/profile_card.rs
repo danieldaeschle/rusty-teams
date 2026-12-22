@@ -288,7 +288,7 @@ impl ProfileCard {
         let directory = &self.app.read(cx).directory;
         let photo = with_presence(
             person_avatar(directory, Some(&self.user_id), &name, PHOTO_SIZE),
-            presence,
+            directory.mask_offline_badge(&self.user_id, presence),
             PHOTO_SIZE,
             theme::surface_raised(),
         );
@@ -557,11 +557,12 @@ impl ProfileCard {
             })
     }
 
-    /// A contact detail; a click on an email or phone number copies it, with a check mark on the
+    /// A contact detail; a click on an address or phone number copies it, with a check mark on the
     /// row for a moment. This is our addition (#394): in Teams a click on a phone number calls it.
     fn contact_row(&self, index: usize, row: ContactRow, cx: &mut Context<Self>) -> Stateful<Div> {
         let glyph = match row.kind {
             ContactKind::Email => IconName::Mail,
+            ContactKind::Chat => IconName::MessageSquare,
             ContactKind::WorkPhone => IconName::Phone,
             ContactKind::MobilePhone => IconName::Smartphone,
             ContactKind::Office => IconName::MapPin,

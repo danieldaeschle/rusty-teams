@@ -940,7 +940,7 @@ fn left_row(
         match row.sender_id.as_deref() {
             Some(sender_id) => with_presence(
                 avatar,
-                directory.presence_of(sender_id),
+                directory.badge_presence_of(sender_id),
                 AVATAR_SIZE,
                 theme::surface(),
             )
