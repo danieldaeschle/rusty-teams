@@ -570,6 +570,7 @@ install:
   open_release: Sürümü aç
   up_to_date: Rusty Teams güncel
   update_failed: "Güncelleme denetimi başarısız oldu: %{detail}"
+  download_failed: "Güncelleme indirilemedi: %{detail}"
 calls:
   notice:
     not_connected: Henüz Teams'e bağlanılmadı

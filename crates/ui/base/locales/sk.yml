@@ -570,6 +570,7 @@ install:
   open_release: Otvoriť vydanie
   up_to_date: Rusty Teams je aktuálny
   update_failed: "Kontrola aktualizácií zlyhala: %{detail}"
+  download_failed: "Sťahovanie aktualizácie zlyhalo: %{detail}"
 calls:
   notice:
     not_connected: Zatiaľ nie ste pripojení k Teams

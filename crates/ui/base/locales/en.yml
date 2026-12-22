@@ -570,6 +570,7 @@ install:
   open_release: Open release
   up_to_date: Rusty Teams is up to date
   update_failed: "Update check failed: %{detail}"
+  download_failed: "Update download failed: %{detail}"
 calls:
   notice:
     not_connected: Not connected to Teams yet

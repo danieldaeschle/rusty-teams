@@ -403,6 +403,7 @@ install:
   open_release: Abrir release
   up_to_date: O Rusty Teams está atualizado
   update_failed: "Falha ao verificar atualizações: %{detail}"
+  download_failed: "Falha ao baixar a atualização: %{detail}"
 calls:
   notice:
     not_connected: Ainda não conectado ao Teams

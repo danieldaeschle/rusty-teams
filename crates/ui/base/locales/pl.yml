@@ -570,6 +570,7 @@ install:
   open_release: Otwórz wydanie
   up_to_date: Rusty Teams jest aktualny
   update_failed: "Sprawdzanie aktualizacji nie powiodło się: %{detail}"
+  download_failed: "Pobieranie aktualizacji nie powiodło się: %{detail}"
 calls:
   notice:
     not_connected: Jeszcze nie połączono z Teams

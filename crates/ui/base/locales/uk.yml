@@ -570,6 +570,7 @@ install:
   open_release: Відкрити випуск
   up_to_date: У вас найновіша версія Rusty Teams
   update_failed: "Не вдалося перевірити оновлення: %{detail}"
+  download_failed: "Не вдалося завантажити оновлення: %{detail}"
 calls:
   notice:
     not_connected: Ще немає з’єднання з Teams
