@@ -802,6 +802,14 @@ impl ConversationView {
         }
         app_base::diagnostics::record_if_slow("conversation rebuild", started.elapsed());
     }
+    /// Builds the rows again now. While the conversation opens, the build goes on and one more
+    /// follows it.
+    pub(super) fn rebuild_unless_opening(&mut self, cx: &mut Context<Self>) {
+        match self.current.as_mut() {
+            Some(current) if current.opening => current.changed_while_opening = true,
+            _ => self.rebuild(false, cx),
+        }
+    }
     pub(super) fn rebuild_in_background(&mut self, cx: &mut Context<Self>) {
         let Some(plan) = self.rebuild_plan(false, cx) else {
             return self.rebuild(false, cx);

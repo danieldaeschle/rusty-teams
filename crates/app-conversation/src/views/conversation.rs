@@ -1203,7 +1203,7 @@ impl ConversationView {
             AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
             AppEvent::Saved => cx.notify(),
             AppEvent::Downloads => cx.notify(),
-            AppEvent::Translation => self.rebuild(false, cx),
+            AppEvent::Translation => self.rebuild_unless_opening(cx),
             AppEvent::ChatSettings => {
                 let order = self.channel_post_order(cx);
                 let order_changed = order != self.last_channel_post_order;
@@ -1222,7 +1222,7 @@ impl ConversationView {
             }
             AppEvent::Pins(conversation_id) => self.on_pins_changed(conversation_id, cx),
             AppEvent::Typing => cx.notify(),
-            AppEvent::Scheduled => self.rebuild(false, cx),
+            AppEvent::Scheduled => self.rebuild_unless_opening(cx),
             AppEvent::Outbox(conversation_id) => {
                 let is_current = self
                     .current
@@ -1230,7 +1230,7 @@ impl ConversationView {
                     .is_some_and(|current| current.selection.conversation_id() == conversation_id);
                 if is_current {
                     self.reload_pending(cx);
-                    self.rebuild(false, cx);
+                    self.rebuild_unless_opening(cx);
                 }
             }
             AppEvent::Sidebar => {
@@ -2790,6 +2790,7 @@ mod tests {
             arrived.created_at += chrono::Duration::minutes(1);
             state.store.upsert_messages(&[arrived]).unwrap();
             cx.emit(crate::app_state::AppEvent::Messages(chat_id.clone()));
+            cx.emit(crate::app_state::AppEvent::Scheduled);
         });
         cx.update(|cx| {
             let this = view.read(cx);

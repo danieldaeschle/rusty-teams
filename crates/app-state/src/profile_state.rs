@@ -125,45 +125,45 @@ impl AppState {
                     }) else {
                         return;
                     };
-                    let _ = this.update(cx, |state, cx| {
-                        let email = person.email.clone();
-                        let company = person.organization.clone();
-                        if email.is_none() && company.is_none() {
-                            return;
-                        }
-                        let entry = state.profiles.entry(target_id.clone()).or_default();
-                        let mut profile = entry
-                            .profile
-                            .as_deref()
-                            .cloned()
-                            .unwrap_or_else(|| PersonProfile {
-                                user_id: target_id.clone(),
-                                display_name: Some(person.display_name.clone()),
-                                job_title: None,
-                                department: None,
-                                company: None,
-                                office_location: None,
-                                email: None,
-                                user_principal_name: None,
-                                work_phones: Vec::new(),
-                                mobile_phone: None,
-                                manager: None,
-                                direct_reports: Vec::new(),
-                                time_zone: None,
-                                availability: None,
-                                status_message: None,
-                                out_of_office: None,
-                                work_location: None,
-                            });
-                        if profile.email.is_none() {
-                            profile.email = email;
-                        }
-                        if profile.company.is_none() {
-                            profile.company = company;
-                        }
-                        entry.profile = Some(Arc::new(profile));
-                        state.changed(cx);
-                    });
+                    let _ =
+                        this.update(cx, |state, cx| {
+                            let email = person.email.clone();
+                            let company = person.organization.clone();
+                            if email.is_none() && company.is_none() {
+                                return;
+                            }
+                            let entry = state.profiles.entry(target_id.clone()).or_default();
+                            let mut profile =
+                                entry.profile.as_deref().cloned().unwrap_or_else(|| {
+                                    PersonProfile {
+                                        user_id: target_id.clone(),
+                                        display_name: Some(person.display_name.clone()),
+                                        job_title: None,
+                                        department: None,
+                                        company: None,
+                                        office_location: None,
+                                        email: None,
+                                        user_principal_name: None,
+                                        work_phones: Vec::new(),
+                                        mobile_phone: None,
+                                        manager: None,
+                                        direct_reports: Vec::new(),
+                                        time_zone: None,
+                                        availability: None,
+                                        status_message: None,
+                                        out_of_office: None,
+                                        work_location: None,
+                                    }
+                                });
+                            if profile.email.is_none() {
+                                profile.email = email;
+                            }
+                            if profile.company.is_none() {
+                                profile.company = company;
+                            }
+                            entry.profile = Some(Arc::new(profile));
+                            state.changed(cx);
+                        });
                 })
                 .detach();
             }
