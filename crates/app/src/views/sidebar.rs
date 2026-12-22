@@ -44,8 +44,8 @@ use crate::sidebar_model::{
     AvatarSpec, ChannelOrderInput, ChatItem, MentionBadge, NameStyle, NameWeight, Preview, Section,
     SectionInput, SectionKind, Step, build_sections, channel_badge, channel_name_style,
     channel_shown, channel_shows_unread, chat_name_style, deleted_chat_preview, empty_folder_hint,
-    older_chats_trigger_resets, step_id, team_badge, team_channel_rows, team_hoisted,
-    team_name_style, visible_channel_ids, visible_chat_ids, wants_older_chats,
+    older_chats_trigger_resets, step_id, step_id_from_removed, team_badge, team_channel_rows,
+    team_hoisted, team_name_style, visible_channel_ids, visible_chat_ids, wants_older_chats,
 };
 use crate::theme;
 use app_ui_kit::render::elements::{emoji_label, emoji_text};
@@ -737,6 +737,24 @@ impl SidebarView {
                     .into_iter()
                     .filter(|id| seen.insert(*id)),
             );
+            if filter.unread_only
+                && let Some(current) = current
+                && !ids.contains(&current)
+            {
+                let read_too = ChannelFilter {
+                    unread_only: false,
+                    ..filter
+                };
+                let teams = read_too.apply(&state.sidebar.teams);
+                let mut input = self.channel_order_input(state, Some(current));
+                input.pinned_ids = &[];
+                input.teams = &teams;
+                input.collapsed_teams = &expanded;
+                let mut order = visible_chat_ids(&sections);
+                order.extend(visible_channel_ids(&input));
+                return step_id_from_removed(&ids, &order, current, step)
+                    .and_then(|id| crate::app_state::selection_for(&state.sidebar, &id));
+            }
         }
         step_id(&ids, current, step)
             .and_then(|id| crate::app_state::selection_for(&state.sidebar, &id))

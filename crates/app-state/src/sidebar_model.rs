@@ -640,6 +640,22 @@ pub fn step_id(ids: &[&str], current: Option<&str>, step: Step) -> Option<String
     ids.get(target).map(|id| (*id).to_owned())
 }
 
+/// Steps in `shown` from a row the filter just removed, by its place in the `unfiltered` order.
+pub fn step_id_from_removed(
+    shown: &[&str],
+    unfiltered: &[&str],
+    current: &str,
+    step: Step,
+) -> Option<String> {
+    let position = unfiltered.iter().position(|id| *id == current)?;
+    let is_shown = |id: &&&str| shown.contains(*id);
+    let found = match step {
+        Step::Next => unfiltered[position + 1..].iter().find(is_shown),
+        Step::Previous => unfiltered[..position].iter().rev().find(is_shown),
+    };
+    found.map(|id| (*id).to_owned())
+}
+
 pub fn step_unread_id(sections: &[Section], current: Option<&str>, step: Step) -> Option<String> {
     let items: Vec<&ChatItem> = sections
         .iter()
@@ -945,6 +961,15 @@ mod tests {
         let single = [chat("a", "group", false)];
         let sections = build_sections(&input(&single, &directory, &collapsed));
         assert_eq!(next_chat_id(&sections, "a"), None);
+    }
+
+    #[test]
+    fn a_row_the_filter_removed_still_gives_the_place_to_step_from() {
+        let (shown, unfiltered) = (["a", "d"], ["a", "b", "c", "d"]);
+        let step = |current, step| step_id_from_removed(&shown, &unfiltered, current, step);
+        assert_eq!(step("b", Step::Next), Some("d".to_owned()));
+        assert_eq!(step("c", Step::Previous), Some("a".to_owned()));
+        assert_eq!(step("elsewhere", Step::Next), None);
     }
 
     #[test]
