@@ -352,6 +352,7 @@ pub fn open_edit_meeting(
             user_id: invitee.user_id.clone(),
             name: invitee.name.clone(),
             mail: invitee.mail.clone(),
+            aliases: Vec::new(),
             organization: None,
         })
         .collect();
