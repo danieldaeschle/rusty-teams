@@ -372,25 +372,34 @@ impl CalendarState {
         cx: &mut Context<Self>,
     ) -> ReplyShown {
         let agenda_loads = self.agenda_loads(cx);
-        let in_agenda: Answers = self
+        let agenda: Vec<CalendarEvent> = self
             .app
             .upgrade()
-            .map(|app| {
-                app.read(cx)
-                    .calendar_events
-                    .iter()
-                    .filter(|other| answered(other))
-                    .map(|other| (other.clone(), other.response))
-                    .collect()
-            })
+            .map(|app| app.read(cx).calendar_events.clone())
             .unwrap_or_default();
         let week = &self.calendar_week;
-        let in_grid: Answers = week
-            .events
+        let grid = || {
+            week.events
+                .iter()
+                .chain(&week.source_events)
+                .chain(&week.restored_events)
+        };
+        // The answer shows on every copy of a picked event, also one `answered` passed over (an
+        // agenda copy that lacks the series master): each side keeps all of its copies' answers.
+        let picked: Vec<&CalendarEvent> = agenda
             .iter()
-            .chain(&week.source_events)
-            .chain(&week.restored_events)
+            .chain(grid())
             .filter(|other| answered(other))
+            .collect();
+        let is_picked =
+            |other: &CalendarEvent| picked.iter().any(|event| same_source_event(event, other));
+        let in_agenda: Answers = agenda
+            .iter()
+            .filter(|other| is_picked(other))
+            .map(|other| (other.clone(), other.response))
+            .collect();
+        let in_grid: Answers = grid()
+            .filter(|other| is_picked(other))
             .map(|other| (other.clone(), other.response))
             .collect();
         let changes: Answers = in_agenda
@@ -1068,6 +1077,29 @@ mod tests {
             state.reply_failed(second, cx);
         });
         assert_eq!(monday(&app, &calendar, cx), (Accepted, Accepted));
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_series_reply_puts_back_a_copy_that_lacks_the_master(cx: &mut TestAppContext) {
+        use ResponseType::{Accepted, NotResponded, Tentative};
+        let (app, calendar) = reply_test_lists(cx);
+        // Only the grid's copies of Monday name the master, as from Outlook's own calendar.
+        calendar.update(cx, |state, _| {
+            let week = &mut state.calendar_week;
+            for event in week.events.iter_mut().chain(week.source_events.iter_mut()) {
+                if event.object_id == "monday" {
+                    event.series_master_id = Some("master".into());
+                }
+            }
+        });
+        calendar.update(cx, |state, cx| {
+            let of_series = |event: &CalendarEvent| event.series_master_id.is_some();
+            let shown = state.show_reply(of_series, Accepted, cx);
+            state.reply_failed(shown, cx);
+        });
+        let [agenda, grid, _] = shown_answers(&app, &calendar, cx);
+        assert_eq!(agenda[0], ("monday".to_owned(), Tentative));
+        assert_eq!(grid[0], ("monday".to_owned(), NotResponded));
     }
 
     #[gpui_kit::test]
