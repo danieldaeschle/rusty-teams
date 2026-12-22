@@ -74,6 +74,11 @@ ASSETS = (
         "MIT and others",
         ["packaging/licenses/onnxruntime.txt"],
     ),
+    (
+        "AppImage runtime and the libraries in it (AppImage)",
+        "MIT, LGPL-2.1 and others",
+        ["packaging/licenses/appimage-runtime.txt"],
+    ),
 )
 
 # The notices of a prebuilt library belong to one version of it. The first line of the notice
@@ -86,11 +91,15 @@ PINS = (
         r'name = "ort-sys"\nversion = "([^"]+)"',
         "ort-sys {}",
     ),
+    ("appimage-runtime.txt", "packaging/linux/package.sh", r"\bRUNTIME_VERSION=(\S+)", "type2-runtime {}"),
 )
 
-# Crates whose files leave out their own license: the first has only the notice of the icons in
-# it, the others hold a path to a file outside the crate. They get the standard text as well.
-WITHOUT_OWN_TEXT = {"gpui-kit-assets", "sval_nested"}
+# This crate's files have only the notice of the icons in it, so it gets the text of its license too.
+WITHOUT_OWN_TEXT = {"gpui-kit-assets"}
+# A file that is only the path of one outside the crate (a symlink packed as text).
+POINTER = re.compile(r"(\.{1,2}/)+\S+")
+# Every license text disclaims warranty. A file without that only names the license.
+TERMS = re.compile(r"warrant|\bas[- ]is\b", re.IGNORECASE)
 
 # PATENTS is the grant next to an AV1 license, FTL.TXT the license of FreeType.
 NOTICE_FILE = re.compile(
@@ -161,8 +170,8 @@ def notice_files(folder: Path) -> list[Path]:
         inside = path.relative_to(folder).parts
         if any(part in NOT_SHIPPED for part in inside[:-1]) or path.suffix.lower() in NOT_NOTICE:
             continue
-        # `LICENSES/MIT.txt`: the folder has the telling name, not the file.
-        in_license_folder = len(inside) > 1 and inside[-2].lower() in ("licenses", "license")
+        # `LICENSES/MIT.txt`, `.licenses/Ann-MIT`: the folder has the telling name, not the file.
+        in_license_folder = len(inside) > 1 and inside[-2].lower().lstrip(".") in ("licenses", "license")
         if (NOTICE_FILE.match(path.name) or in_license_folder) and path.is_file():
             found.append(path)
     return sorted(found, key=lambda path: path.relative_to(folder).as_posix())
@@ -174,7 +183,11 @@ def read(path: Path) -> str:
 
 
 def standard_texts(package: dict, texts: Path) -> list[str]:
-    """For a crate without a license file: the first license of its expression we have a text for."""
+    """For a crate without a license text: the one we keep under its name, else the first license of
+    its expression we have a text for."""
+    own = texts / f"{package['name']}.txt"
+    if own.is_file():
+        return [read(own)]
     expression = package["license"] or ""
     # `MIT/Apache-2.0` is the old spelling of OR. AND needs every text. Splitting a nested
     # expression could lose a license it needs, so that one fails below.
@@ -186,7 +199,7 @@ def standard_texts(package: dict, texts: Path) -> list[str]:
             holder = f"Copyright (c) {authors or 'the ' + package['name'] + ' authors'}"
             return [f"{holder}\n\n{read(path)}" for path in paths]
     raise LicenseError(
-        f"{package['name']} {package['version']} has no license file, and packaging/licenses/ "
+        f"{package['name']} {package['version']} has no license text, and packaging/licenses/ "
         f"has no text for its license ({expression or 'none given'})"
     )
 
@@ -228,8 +241,8 @@ def render(packages: list[dict], assets: list[tuple[str, str, list[str]]], texts
     lines += ["", RULE, "Rust crates", RULE, ""]
     for package in packages:
         folder = Path(package["manifest_path"]).parent
-        found = [text for path in notice_files(folder) if (text := read(path))]
-        if not found or package["name"] in WITHOUT_OWN_TEXT:
+        found = [text for path in notice_files(folder) if (text := read(path)) and not POINTER.fullmatch(text)]
+        if not any(map(TERMS.search, found)) or package["name"] in WITHOUT_OWN_TEXT:
             found += standard_texts(package, texts)
         license_name = package["license"] or "see text"
         lines.append(f"{package['name']} {package['version']}: {license_name} {references(found)}")

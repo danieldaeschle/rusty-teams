@@ -19,6 +19,7 @@ on:
       - packaging/licenses/**
       - vendor/**
       - tools/onnxruntime-dll/Cargo.lock
+      - packaging/linux/package.sh
       - crates/**/*LICENSE*
       - crates/app/assets/fonts/*.txt
   pull_request:
@@ -33,6 +34,7 @@ on:
       - packaging/licenses/**
       - vendor/**
       - tools/onnxruntime-dll/Cargo.lock
+      - packaging/linux/package.sh
       - crates/**/*LICENSE*
       - crates/app/assets/fonts/*.txt
   schedule:

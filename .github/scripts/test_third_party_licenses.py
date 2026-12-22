@@ -71,6 +71,7 @@ class NoticeFilesTests(TemporaryFolder):
 
     def test_finds_licenses_notices_and_those_of_bundled_code(self):
         expected = [
+            ".licenses/Ann-MIT",
             "COPYING",
             "LICENSE-APACHE",
             "LICENSES/MPL-2.0.txt",
@@ -98,8 +99,8 @@ class NoticeFilesTests(TemporaryFolder):
 
 class RenderTests(TemporaryFolder):
     def test_a_text_two_crates_share_is_printed_once(self):
-        self.write("a/LICENSE", "Do what\nyou want\n")
-        self.write("b/LICENSE", "Do what you\r\nwant")
+        self.write("a/LICENSE", "As is,\ndo what\nyou want\n")
+        self.write("b/LICENSE", "As is, do what you\r\nwant")
         text = render([package("a", self.root / "a"), package("b", self.root / "b")], [], self.root)
         self.assertIn("a 1.0.0: MIT [1]\nb 1.0.0: MIT [1]\n", text)
         self.assertNotIn("[2]", text)
@@ -113,7 +114,7 @@ class RenderTests(TemporaryFolder):
     def test_a_crate_that_needs_two_licenses_does_not_pass_with_one(self):
         self.write("MIT.txt")
         (self.root / "a").mkdir()
-        with self.assertRaisesRegex(LicenseError, "a 1.0.0 has no license file"):
+        with self.assertRaisesRegex(LicenseError, "a 1.0.0 has no license text"):
             render([package("a", self.root / "a", "MIT AND ISC")], [], self.root)
 
     def test_a_nested_expression_fails_instead_of_losing_a_license(self):
@@ -124,6 +125,24 @@ class RenderTests(TemporaryFolder):
             crate = package("a", self.root / "a", f"({choice}) AND Unicode-3.0")
             with self.subTest(choice), self.assertRaisesRegex(LicenseError, "Unicode-3.0"):
                 render([crate], [], self.root)
+
+    def test_a_license_file_that_only_points_elsewhere_does_not_count(self):
+        self.write("MIT.txt", "Permission is hereby granted")
+        self.write("a/LICENSE-MIT", "../LICENSE-MIT")
+        self.write("b/COPYING", "Copyright Bo\nMIT License: https://opensource.org/licenses/MIT")
+        text = render([package("a", self.root / "a"), package("b", self.root / "b")], [], self.root)
+        self.assertNotIn("../LICENSE-MIT", text)
+        self.assertIn("a 1.0.0: MIT [1]\nb 1.0.0: MIT [2] [3]\n", text)
+        self.assertIn("Copyright Bo", text)
+        self.assertIn("Copyright (c) the b authors\n\nPermission is hereby granted", text)
+
+    def test_a_crate_without_terms_gets_the_text_we_keep_for_it(self):
+        self.write("MIT.txt")
+        self.write("a.txt", "Copyright Ann, as is")
+        self.write("a/LICENSE", "./../LICENSE")
+        text = render([package("a", self.root / "a")], [], self.root)
+        self.assertIn("Copyright Ann, as is", text)
+        self.assertNotIn("the a authors", text)
 
     def test_a_crate_with_only_the_notice_of_its_icons_gets_its_own_license_too(self):
         self.write("Apache-2.0.txt", "Apache License")
@@ -139,6 +158,8 @@ class PinTests(TemporaryFolder):
     def test_notices_of_another_version_of_a_prebuilt_library_fail(self):
         self.write("vendor/webrtc-sys-build/src/lib.rs", 'pub const WEBRTC_TAG: &str = "webrtc-2";')
         self.write("tools/onnxruntime-dll/Cargo.lock", 'name = "ort-sys"\nversion = "2.0.0"\n')
+        self.write("packaging/linux/package.sh", "  RUNTIME_VERSION=20251108\n")
+        self.write("packaging/licenses/appimage-runtime.txt", "<!-- type2-runtime 20251108: notices -->")
         self.write("packaging/licenses/onnxruntime.txt", "<!-- ort-sys 2.0.0: notices -->")
         self.write("packaging/licenses/libwebrtc.md", "<!-- webrtc-2: notices -->")
         check_pins(self.root)
