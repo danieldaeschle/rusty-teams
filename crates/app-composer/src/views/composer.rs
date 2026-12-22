@@ -1494,6 +1494,9 @@ impl Composer {
     }
 
     pub fn restore(&mut self, outgoing: &Outgoing, window: &mut Window, cx: &mut Context<Self>) {
+        if outgoing.edit.is_some() && self.voice_recording.is_some() {
+            return;
+        }
         self.voice_recording = None;
         let image_ids = if outgoing.edit.is_none() {
             self.cancel_uploads();
