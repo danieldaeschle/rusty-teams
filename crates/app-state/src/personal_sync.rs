@@ -1332,16 +1332,21 @@ pub async fn load_older_personal(
     store: Arc<Store>,
     conversation_id: String,
 ) -> teams_core::Result<Vec<store::MessageRecord>> {
-    let cursor = store
-        .sync_state(&conversation_id)
-        .ok()
-        .flatten()
-        .and_then(|state| state.older_cursor);
-    let Some(cursor) = cursor else {
+    let existing_state = store.sync_state(&conversation_id).ok().flatten();
+    if let Some(state) = &existing_state
+        && !state.has_more
+        && state.older_cursor.is_none()
+    {
         return Ok(Vec::new());
-    };
+    }
+    let cursor = existing_state
+        .as_ref()
+        .and_then(|state| state.older_cursor.clone());
+    let previously_oldest = existing_state
+        .as_ref()
+        .and_then(|state| state.oldest_loaded);
     let transport = PersonalCookieTransport::new(&session);
-    let page = fetch_messages_page(&transport, &conversation_id, Some(&cursor)).await?;
+    let page = fetch_messages_page(&transport, &conversation_id, cursor.as_deref()).await?;
     let records: Vec<_> = page
         .messages
         .iter()
@@ -1354,9 +1359,10 @@ pub async fn load_older_personal(
         store.upsert_messages(&records)?;
     }
     let oldest = records.iter().map(|r| r.created_at).min();
+    let has_more = page.next_url.is_some();
     let _ = store.update_sync_state(&conversation_id, |state| {
         state.older_cursor = page.next_url.clone();
-        state.has_more = page.next_url.is_some();
+        state.has_more = has_more;
         if let Some(oldest) = oldest {
             state.oldest_loaded = Some(
                 state
@@ -1365,6 +1371,16 @@ pub async fn load_older_personal(
             );
         }
     });
+    // When seeding cursor for an already-cached chat, return only newly-discovered older records
+    // (or the batch if we had no prior oldest timestamp) so the spinner stops immediately.
+    if cursor.is_none()
+        && let Some(prev) = previously_oldest
+    {
+        return Ok(records
+            .into_iter()
+            .filter(|record| record.created_at < prev)
+            .collect());
+    }
     Ok(records)
 }
 
