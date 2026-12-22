@@ -925,7 +925,8 @@ impl ConversationView {
             self.rebuild(false, cx);
             if proposal_id.is_some() {
                 self.composer.update(cx, |composer, _| {
-                    composer.drop_pending_edits_for(&conversation_id, &edit.message_id);
+                    let approved_seq = composer.pending_restore_seq();
+                    composer.drop_pending_edits_for(&conversation_id, &edit.message_id, approved_seq);
                 });
             }
             if let Some(proposal_id) = &proposal_id {
@@ -951,6 +952,7 @@ impl ConversationView {
         let mentions = outgoing.mentions.clone();
         let edited_conversation = conversation_id.clone();
         let agent_edit = proposal_id.is_some();
+        let approved_seq = self.composer.read(cx).pending_restore_seq();
         let receiver = runtime::spawn(async move {
             if let Some(engine) = engine {
                 if agent_edit {
@@ -1005,7 +1007,11 @@ impl ConversationView {
             if !failed && agent_edit {
                 let _ = this.update(cx, |view, cx| {
                     view.composer.update(cx, |composer, _| {
-                        composer.drop_pending_edits_for(&edited_conversation, &message_id);
+                        composer.drop_pending_edits_for(
+                            &edited_conversation,
+                            &message_id,
+                            approved_seq,
+                        );
                     });
                 });
             }

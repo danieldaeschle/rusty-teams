@@ -373,7 +373,7 @@ impl<R: Remote> SyncEngine<R> {
             .ok()
             .flatten()
             .unwrap_or_default();
-        crate::stored::can_edit(record, &my_user_id)
+        crate::stored::can_delete(record, &my_user_id)
     }
 
     pub async fn post_to_channel(

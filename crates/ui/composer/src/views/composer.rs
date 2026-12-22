@@ -231,7 +231,8 @@ pub struct Composer {
     editing: Option<EditPreview>,
     voice_recording: Option<voice::VoiceRecording>,
     voice_sending: bool,
-    pending_restores: HashMap<Option<String>, std::collections::VecDeque<Outgoing>>,
+    pending_restores: HashMap<Option<String>, std::collections::VecDeque<(u64, Outgoing)>>,
+    next_restore_seq: u64,
     mention_inputs: HashMap<String, MentionInput>,
     mention_counter: usize,
     popup: Option<MentionPopup>,
@@ -387,6 +388,7 @@ impl Composer {
             voice_recording: None,
             voice_sending: false,
             pending_restores: HashMap::new(),
+            next_restore_seq: 0,
             mention_inputs: HashMap::new(),
             mention_counter: 0,
             popup: None,
@@ -1534,10 +1536,12 @@ impl Composer {
     pub fn restore(&mut self, outgoing: &Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_recording.is_some() {
             // Preserve the failed edit/message until recording ends so neither text nor audio is lost.
+            self.next_restore_seq += 1;
+            let seq = self.next_restore_seq;
             self.pending_restores
                 .entry(self.conversation_id.clone())
                 .or_default()
-                .push_back(outgoing.clone());
+                .push_back((seq, outgoing.clone()));
             return;
         }
         let image_ids = if outgoing.edit.is_none() {
@@ -1581,20 +1585,30 @@ impl Composer {
         cx.notify();
     }
 
+    pub fn pending_restore_seq(&self) -> u64 {
+        self.next_restore_seq
+    }
+
     fn drop_pending_edits_for_current(&mut self, message_id: &str) {
         if let Some(conversation_id) = self.conversation_id.clone() {
-            self.drop_pending_edits_for(&conversation_id, message_id);
+            self.drop_pending_edits_for(&conversation_id, message_id, u64::MAX);
         }
     }
 
-    pub fn drop_pending_edits_for(&mut self, conversation_id: &str, message_id: &str) {
+    pub fn drop_pending_edits_for(
+        &mut self,
+        conversation_id: &str,
+        message_id: &str,
+        max_seq: u64,
+    ) {
         let key = Some(conversation_id.to_owned());
         if let Some(queue) = self.pending_restores.get_mut(&key) {
-            queue.retain(|pending| {
-                pending
-                    .edit
-                    .as_ref()
-                    .is_none_or(|edit| edit.message_id != message_id)
+            queue.retain(|(seq, pending)| {
+                *seq > max_seq
+                    || pending
+                        .edit
+                        .as_ref()
+                        .is_none_or(|edit| edit.message_id != message_id)
             });
             if queue.is_empty() {
                 self.pending_restores.remove(&key);
@@ -1620,7 +1634,7 @@ impl Composer {
             return;
         }
         let key = self.conversation_id.clone();
-        let Some(pending) = self
+        let Some((_, pending)) = self
             .pending_restores
             .get_mut(&key)
             .and_then(|queue| queue.pop_front())
