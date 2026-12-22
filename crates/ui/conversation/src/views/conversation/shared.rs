@@ -1349,12 +1349,16 @@ impl ConversationView {
                 if running.load(Ordering::Relaxed) {
                     break;
                 }
-                if let Err(error) = engine.delete_library_item(&target, &entry).await {
-                    failed += 1;
-                    log::info!(
-                        "library action=delete result={}",
-                        library_error_status(&error)
-                    );
+                match engine.delete_library_item(&target, &entry, &running).await {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(error) => {
+                        failed += 1;
+                        log::info!(
+                            "library action=delete result={}",
+                            library_error_status(&error)
+                        );
+                    }
                 }
             }
             failed

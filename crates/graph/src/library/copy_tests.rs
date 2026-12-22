@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -82,7 +83,18 @@ fn destination_file(id: &str) -> Value {
     })
 }
 
-async fn copy_fixture(receipt: Value, follow_up: Vec<Step>) -> (Result<()>, Duration) {
+async fn copy_fixture(receipt: Value, follow_up: Vec<Step>) -> (Result<bool>, Duration) {
+    transfer_fixture(Some(LibraryTransfer::Copy), receipt, follow_up, None).await
+}
+
+// Cancel immediately before a scripted response reaches the adapter, after the GET
+// was dispatched. The fixture checks that no unexpected mutation is ever queued.
+async fn transfer_fixture(
+    action: Option<LibraryTransfer>,
+    receipt: Value,
+    follow_up: Vec<Step>,
+    cancel_at: Option<usize>,
+) -> (Result<bool>, Duration) {
     let source_file = json!({
         "id": "original", "name": "Report.docx", "file": {}, "eTag": "v1",
         "parentReference": {"driveId": "source", "id": "parent"}
@@ -91,8 +103,13 @@ async fn copy_fixture(receipt: Value, follow_up: Vec<Step>) -> (Result<()>, Dura
         drive_id: "source".into(),
         item_id: "parent".into(),
     };
+    let target_drive = if action == Some(LibraryTransfer::Move) {
+        "source"
+    } else {
+        "destination"
+    };
     let target = DriveFolder {
-        drive_id: "destination".into(),
+        drive_id: target_drive.into(),
         item_id: "folder".into(),
     };
     let entry: DriveEntry = serde_json::from_value(source_file.clone()).unwrap();
@@ -110,33 +127,59 @@ async fn copy_fixture(receipt: Value, follow_up: Vec<Step>) -> (Result<()>, Dura
     .await
     .unwrap();
     let graph = Graph::new(session);
-    let mut steps = vec![
-        Step::get(SOURCE, 200, source_file.clone()),
-        Step::get(
-            TARGET,
-            200,
-            json!({
-                "id": "folder", "name": "Destination", "folder": {},
-                "parentReference": {"driveId": "destination", "id": "root-folder"}
-            }),
-        ),
-        Step::get(TARGET_FILE, 404, Value::Null),
-        Step::get(SOURCE, 200, source_file),
-        Step {
-            method: "POST",
-            ..Step::get(COPY, 202, receipt)
-        },
-    ];
+    let mut steps = vec![Step::get(SOURCE, 200, source_file.clone())];
+    if let Some(action) = action {
+        let (target_url, target_file) = if action == LibraryTransfer::Move {
+            (
+                "https://graph.microsoft.com/v1.0/drives/source/items/folder",
+                "https://graph.microsoft.com/v1.0/drives/source/items/folder:/Report.docx",
+            )
+        } else {
+            (TARGET, TARGET_FILE)
+        };
+        steps.extend([
+            Step::get(
+                target_url,
+                200,
+                json!({
+                    "id": "folder", "name": "Destination", "folder": {},
+                    "parentReference": {"driveId": target_drive, "id": "root-folder"}
+                }),
+            ),
+            Step::get(target_file, 404, Value::Null),
+        ]);
+        if action == LibraryTransfer::Copy {
+            steps.extend([
+                Step::get(SOURCE, 200, source_file),
+                Step {
+                    method: "POST",
+                    ..Step::get(COPY, 202, receipt)
+                },
+            ]);
+        }
+    }
     steps.extend(follow_up);
+    // For pre-submission cancellation expect no further calls. For post-submission
+    // cancellation keep polling and verify the destination.
+    if let Some(index) = cancel_at
+        && (action != Some(LibraryTransfer::Copy) || index < 4)
+    {
+        steps.truncate(index + 1);
+    }
+    let cancelled = AtomicBool::new(false);
     let copy = async {
         let start = tokio::time::Instant::now();
-        let result = graph
-            .transfer_library_item(&parent, &entry, &target, LibraryTransfer::Copy)
-            .await;
+        let result = if let Some(action) = action {
+            graph
+                .transfer_library_item(&parent, &entry, &target, action, &cancelled)
+                .await
+        } else {
+            graph.delete_library_item(&parent, &entry, &cancelled).await
+        };
         (result, start.elapsed())
     };
     let serve = async {
-        for step in steps {
+        for (index, step) in steps.into_iter().enumerate() {
             let mut command = tab.commands.recv().await.expect("expected copy request");
             assert_eq!(command.method, "Runtime.evaluate");
             let expression = command.params["expression"].as_str().unwrap();
@@ -163,6 +206,9 @@ async fn copy_fixture(receipt: Value, follow_up: Vec<Step>) -> (Result<()>, Dura
             if !step.delay.is_zero() {
                 tokio::time::sleep(step.delay).await;
             }
+            if cancel_at == Some(index) {
+                cancelled.store(true, Ordering::Relaxed);
+            }
             command.respond(Ok(json!({
                 "result": {"value": {"results": [{
                     "status": step.status,
@@ -185,7 +231,7 @@ async fn copy_fixture(receipt: Value, follow_up: Vec<Step>) -> (Result<()>, Dura
     outcome
 }
 
-fn assert_copy_deadline((result, elapsed): (Result<()>, Duration)) {
+fn assert_copy_deadline((result, elapsed): (Result<bool>, Duration)) {
     assert!(
         matches!(result, Err(Error::LibraryOperation(ref message)) if message == "copy may still be running; refresh the destination before retrying"),
         "{result:?}"
@@ -248,7 +294,7 @@ async fn copy_flow_requires_a_confirmed_destination_after_a_queued_response() {
         )
         .await;
         if id == "copy-id" {
-            result.unwrap();
+            assert!(result.unwrap());
         } else {
             assert!(
                 matches!(result, Err(Error::LibraryOperation(ref message)) if message == "copy completion could not be verified at the destination"),
@@ -266,4 +312,93 @@ async fn copy_flow_missing_location_stays_unconfirmed_without_polling() {
         matches!(result, Err(Error::LibraryOperation(ref message)) if message == "copy was submitted but its completion cannot be verified; refresh the destination"),
         "{result:?}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn copy_flow_303_requires_completion_identity_and_destination_readback() {
+    for id in ["copy-id", "different-id"] {
+        let (result, _) = copy_fixture(
+            json!({"location": MONITOR}),
+            vec![
+                Step::monitor(303, json!({"status": "completed", "resourceId": "copy-id"})),
+                Step::get(TARGET_FILE, 200, destination_file(id)),
+            ],
+        )
+        .await;
+        if id == "copy-id" {
+            assert!(result.unwrap());
+        } else {
+            assert!(
+                matches!(result, Err(Error::LibraryOperation(ref message)) if message == "copy completion could not be verified at the destination"),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn copy_flow_redirect_without_identity_stays_unconfirmed() {
+    for (status, body) in [
+        (303, Value::Null),
+        (303, json!({"status": "inProgress", "resourceId": "copy-id"})),
+        (303, json!({"status": "completed", "resourceId": " "})),
+        (303, json!({"location": "https://example.invalid/never-follow"})),
+        (302, json!({"status": "completed", "resourceId": "copy-id"})),
+        (0, json!("redirect not exposed")),
+    ] {
+        let (result, _) = copy_fixture(
+            json!({"location": MONITOR}),
+            vec![Step::monitor(status, body)],
+        )
+        .await;
+        assert!(
+            matches!(result, Err(Error::LibraryOperation(ref message)) if message.contains("refresh the destination")),
+            "{result:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn copy_flow_cancellation_during_final_preflight_prevents_post() {
+    let (result, _) = transfer_fixture(
+        Some(LibraryTransfer::Copy),
+        json!({"location": MONITOR}),
+        Vec::new(),
+        Some(3),
+    )
+    .await;
+    assert!(!result.unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn copy_flow_cancellation_during_move_collision_lookup_prevents_patch() {
+    let (result, _) = transfer_fixture(
+        Some(LibraryTransfer::Move),
+        Value::Null,
+        Vec::new(),
+        Some(2),
+    )
+    .await;
+    assert!(!result.unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn copy_flow_cancellation_during_delete_identity_lookup_prevents_delete() {
+    let (result, _) = transfer_fixture(None, Value::Null, Vec::new(), Some(0)).await;
+    assert!(!result.unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn copy_flow_cancellation_after_copy_submission_preserves_confirmation() {
+    let (result, _) = transfer_fixture(
+        Some(LibraryTransfer::Copy),
+        json!({"location": MONITOR}),
+        vec![
+            Step::monitor(303, json!({"status": "completed", "resourceId": "copy-id"})),
+            Step::get(TARGET_FILE, 200, destination_file("copy-id")),
+        ],
+        Some(4),
+    )
+    .await;
+    assert!(result.unwrap());
 }

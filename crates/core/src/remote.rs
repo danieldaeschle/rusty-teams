@@ -284,7 +284,12 @@ pub trait Remote {
         Err(Error::Unsupported("renaming a library item"))
     }
 
-    async fn delete_library_item(&self, _parent: &DriveFolder, _entry: &DriveEntry) -> Result<()> {
+    async fn delete_library_item(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<bool> {
         Err(Error::Unsupported("deleting a library item"))
     }
 
@@ -306,7 +311,8 @@ pub trait Remote {
         _entry: &DriveEntry,
         _destination: &DriveFolder,
         _action: LibraryTransfer,
-    ) -> Result<()> {
+        _cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<bool> {
         Err(Error::Unsupported("transferring a library item"))
     }
 
@@ -1307,8 +1313,13 @@ impl Remote for Graph {
         Ok(Graph::rename_library_item(self, parent, entry, name).await?)
     }
 
-    async fn delete_library_item(&self, parent: &DriveFolder, entry: &DriveEntry) -> Result<()> {
-        Ok(Graph::delete_library_item(self, parent, entry).await?)
+    async fn delete_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<bool> {
+        Ok(Graph::delete_library_item(self, parent, entry, cancelled).await?)
     }
 
     async fn library_destination(&self, folder: &DriveFolder) -> Result<DriveFolder> {
@@ -1325,8 +1336,9 @@ impl Remote for Graph {
         entry: &DriveEntry,
         destination: &DriveFolder,
         action: LibraryTransfer,
-    ) -> Result<()> {
-        Ok(Graph::transfer_library_item(self, parent, entry, destination, action).await?)
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<bool> {
+        Ok(Graph::transfer_library_item(self, parent, entry, destination, action, cancelled).await?)
     }
 
     async fn upload_library_file(

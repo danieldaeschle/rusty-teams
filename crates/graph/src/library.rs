@@ -419,17 +419,25 @@ impl Graph {
         Ok(())
     }
 
+    /// Returns false if cancelled before handing the mutation to Session.
     pub async fn delete_library_item(
         &self,
         parent: &DriveFolder,
         entry: &DriveEntry,
-    ) -> Result<()> {
+        cancelled: &AtomicBool,
+    ) -> Result<bool> {
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
         let item = self.checked_library_item(parent, entry).await?;
         let request = guarded_item_request(parent, &item, Method::Delete, None)?;
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
         self.session()
             .send(request, &Scope::graph(FILES_SCOPE))
             .await?;
-        Ok(())
+        Ok(true)
     }
 
     pub async fn library_destination(&self, folder: &DriveFolder) -> Result<DriveFolder> {
@@ -503,14 +511,20 @@ impl Graph {
     }
 
     /// Server-side move in one drive or copy to another accessible drive. No copy-then-delete.
-    /// A collision fails closed. Copy completion is reported only from the service monitor.
+    /// A collision fails closed. Copy completion requires a monitor identity and destination readback.
+    /// Returns false if cancelled before handing the mutation to Session. After handoff,
+    /// allow the operation and its confirmation to finish, including an already queued copy.
     pub async fn transfer_library_item(
         &self,
         parent: &DriveFolder,
         entry: &DriveEntry,
         destination: &DriveFolder,
         action: LibraryTransfer,
-    ) -> Result<()> {
+        cancelled: &AtomicBool,
+    ) -> Result<bool> {
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
         let item = self.checked_library_item(parent, entry).await?;
         let target = self.library_destination(destination).await?;
         transfer_destination(parent, &item, &target, action)?;
@@ -571,6 +585,9 @@ impl Graph {
                         "parentReference": parent_ref,
                     })),
                 )?;
+                if cancelled.load(Ordering::Relaxed) {
+                    return Ok(false);
+                }
                 let answer = session.send(request, &scope).await?;
                 if child_version(answer.body, &target)?.id != item.id {
                     return Err(Error::LibraryOperation(
@@ -581,6 +598,9 @@ impl Graph {
             LibraryTransfer::Copy => {
                 if self.checked_library_item(parent, entry).await? != item {
                     return Err(Error::LibraryConflictChanged);
+                }
+                if cancelled.load(Ordering::Relaxed) {
+                    return Ok(false);
                 }
                 let answer = session
                     .request(
@@ -608,16 +628,48 @@ impl Graph {
                 tokio::time::timeout_at(deadline, async {
                     let copied_id = loop {
                         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        // OneDrive may return the completed monitor body with HTTP 303.
+                        // Read the response without following any redirect. A browser may
+                        // refuse the redirect without exposing its body; keep that unconfirmed.
                         let response = session
-                            .send(
-                                Request {
+                            .batch(
+                                &[Request {
                                     anonymous: true,
                                     no_redirects: true,
                                     ..Request::get(monitor.as_str())
-                                },
+                                }],
                                 &scope,
                             )
-                            .await?;
+                            .await?
+                            .into_iter()
+                            .next()
+                            .ok_or_else(|| {
+                                Error::LibraryOperation(
+                                    "copy completion could not be verified; refresh the destination before retrying".into(),
+                                )
+                            })?;
+                        if response.status == 303 {
+                            if response.body["status"].as_str() != Some("completed")
+                                || response.body["resourceId"]
+                                    .as_str()
+                                    .is_none_or(|id| id.trim().is_empty())
+                            {
+                                return Err(Error::LibraryOperation(
+                                    "copy completion could not be verified; refresh the destination before retrying".into(),
+                                ));
+                            }
+                        } else if response.status == 0 || (300..400).contains(&response.status) {
+                            return Err(Error::LibraryOperation(
+                                "copy completion could not be verified; refresh the destination before retrying".into(),
+                            ));
+                        } else if !response.is_success() {
+                            return Err(session::Error::api(
+                                response.status,
+                                monitor.as_str(),
+                                response.body,
+                            )
+                            .into());
+                        }
                         if response.status == 202 && response.body.is_null() {
                             continue;
                         }
@@ -645,7 +697,7 @@ impl Graph {
                 })??;
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     pub async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {

@@ -788,6 +788,18 @@ pub fn render_library(mut view: LibraryView, run: &SharedRun) -> AnyElement {
                 })
                 .when(view.writable && !view.busy, |toolbar| {
                     toolbar
+                        .when(view.selected.len() == 1, |toolbar| {
+                            let index = *view.selected.first().expect("one selected entry");
+                            toolbar.child(
+                                action_button(
+                                    "library-rename-selected",
+                                    tr("shared_tab.rename"),
+                                    SharedCommand::Rename(index, view.generation),
+                                    run,
+                                )
+                                .disabled(entries.get(index).is_none()),
+                            )
+                        })
                         .child(action_button(
                             "library-move-selected",
                             tr("shared_tab.move_to"),

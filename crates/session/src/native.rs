@@ -1036,8 +1036,10 @@ mod tests {
         let server = tokio::spawn(async move {
             let (mut original, _) = listener.accept().await.unwrap();
             let request = read_request(&mut original).await;
+            let body = r#"{"status":"completed","resourceId":"copy-id"}"#;
             let response = format!(
-                "HTTP/1.1 303 See Other\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                "HTTP/1.1 303 See Other\r\nLocation: {target}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
             );
             original.write_all(response.as_bytes()).await.unwrap();
             assert!(request.starts_with("GET /monitor"));
@@ -1058,6 +1060,10 @@ mod tests {
         let answer = http.exchange(&request, None, &mut answered).await.unwrap();
         assert!(answered);
         assert_eq!(answer.status, 303);
+        assert_eq!(
+            answer.body,
+            json!({"status": "completed", "resourceId": "copy-id"})
+        );
         server.await.unwrap();
     }
 

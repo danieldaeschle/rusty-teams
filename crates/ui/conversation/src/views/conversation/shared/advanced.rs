@@ -859,10 +859,11 @@ impl ConversationView {
                 }
                 let started = Instant::now();
                 match engine
-                    .transfer_library_item(&source, &entry, &destination, action)
+                    .transfer_library_item(&source, &entry, &destination, action, &running)
                     .await
                 {
-                    Ok(()) => {
+                    Ok(false) => break,
+                    Ok(true) => {
                         done += 1;
                         log::info!(
                             "library action={operation} result=ok elapsed_ms={}",
