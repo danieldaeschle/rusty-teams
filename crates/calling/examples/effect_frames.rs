@@ -36,7 +36,7 @@ use calling::effects::EffectsStage;
 use calling::gpu_effects::GpuEffects;
 use calling::mask::Mask;
 use calling::matte::{Planes, refine, tighten_edges};
-use calling::motion::{LumaGrid, propagate_for_display};
+use calling::motion::{LumaGrid, propagate};
 use calling::segmentation::FixedSegmenter;
 use calling::segmentation::model::{MEDIAPIPE, MODNET_LARGE, MODNET_SMALL, ModelSpec};
 use calling::segmentation::runtime::{Device, gpu_available};
@@ -550,12 +550,7 @@ fn replay_clip(
         saw_valid_mask = true;
 
         let prop_t0 = Instant::now();
-        let (shown, moved) =
-            propagate_for_display(masks.mask(), masks.reference(), &LumaGrid::of(frame));
-        let mut shown = Mask {
-            matte: shown.matte && !moved,
-            ..shown
-        };
+        let mut shown = propagate(masks.mask(), masks.reference(), &LumaGrid::of(frame));
         tighten_edges(&mut shown);
         let propagate_ms = prop_t0.elapsed().as_secs_f64() * 1000.0;
 

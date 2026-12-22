@@ -263,6 +263,44 @@ fn profile_browser_by_command_line(platform: Platform, profile: &str) -> Option<
     main_browser_of_profile(&listing, profile)
 }
 
+/// PIDs whose command line runs `profile`, Chromium or Firefox.
+fn pids_holding_profile(listing: &str, profile: &str) -> Vec<String> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let (pid, command) = line.trim_start().split_once(char::is_whitespace)?;
+            let holds = command_is_known_browser(command)
+                && ((command_runs_chromium_profile(command, profile)
+                    && !command
+                        .split(' ')
+                        .any(|argument| argument.starts_with("--type=")))
+                    || command_runs_firefox_profile(command, profile));
+            (holds && pid.parse::<u32>().is_ok()).then(|| pid.to_owned())
+        })
+        .collect()
+}
+
+/// Stops every browser of this user that still holds `profile`. Sign-out deletes profiles the
+/// current browser selection no longer names, so a leftover holder has to be stopped first.
+pub fn stop_browsers_holding(platform: Platform, profile: &str) -> Result<(), BrowserError> {
+    if !matches!(platform, Platform::Linux | Platform::Macos) {
+        return Ok(());
+    }
+    let listing = run_listing("ps", &["-x", "-ww", "-o", "pid=,command="], None)?;
+    let mut errors = Vec::new();
+    for pid in pids_holding_profile(&listing, profile) {
+        let now = Instant::now();
+        if let Err(error) = stop_pid(platform, &pid, now, now + EXIT_WAIT) {
+            errors.push(error.to_string());
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(BrowserError::Cdp(errors.join("; ")))
+    }
+}
+
 fn main_browser_of_profile(listing: &str, profile: &str) -> Option<String> {
     listing.lines().find_map(|line| {
         let (pid, command) = line.trim_start().split_once(char::is_whitespace)?;
@@ -347,9 +385,45 @@ fn process_command_line(platform: Platform, pid: &str) -> Option<String> {
     (!command.is_empty()).then(|| command.to_owned())
 }
 
+/// The process image, not an unrelated command that happens to name `--profile`.
+fn command_is_known_browser(command: &str) -> bool {
+    let first = command.split_whitespace().next().unwrap_or("");
+    if is_firefox_image(first) || is_chrome_image(first) {
+        return true;
+    }
+    let up_to_flag = command.split(" --").next().unwrap_or(command);
+    is_firefox_image(up_to_flag) || is_chrome_image(up_to_flag)
+}
+
 fn command_runs_firefox_profile(command: &str, profile: &str) -> bool {
-    let flag = format!("--profile {profile}");
-    command.ends_with(&flag) || command.contains(&format!("{flag} "))
+    // `ps` joins arguments with spaces and drops quotes. Match the full profile path, including
+    // spaces, and reject both a longer glued token (`P` in `P-work`) and a following path word
+    // (`P` in `P backup`).
+    for prefix in ["--profile ", "--profile="] {
+        let needle = format!("{prefix}{profile}");
+        let Some(index) = command.find(&needle) else {
+            continue;
+        };
+        let before_ok = command[..index]
+            .chars()
+            .next_back()
+            .is_none_or(|c| c.is_whitespace());
+        if before_ok && firefox_profile_argument_ends(&command[index + needle.len()..]) {
+            return true;
+        }
+    }
+    false
+}
+
+fn firefox_profile_argument_ends(rest: &str) -> bool {
+    match rest.chars().next() {
+        None => true,
+        Some(c) if c.is_whitespace() => {
+            let rest = rest.trim_start();
+            rest.is_empty() || rest.starts_with('-')
+        }
+        _ => false,
+    }
 }
 
 /// Whether `pid` was started with `--user-data-dir=<profile>`. A Flatpak browser writes the PID
@@ -585,6 +659,14 @@ mod tests {
             profile
         ));
         assert!(!command_runs_firefox_profile(
+            &format!("firefox --profile {profile} backup --no-remote"),
+            profile
+        ));
+        assert!(command_runs_firefox_profile(
+            &format!("firefox --profile={profile}"),
+            profile
+        ));
+        assert!(!command_runs_firefox_profile(
             "/Applications/Zen.app/Contents/MacOS/zen --remote-debugging-port=9222",
             profile
         ));
@@ -758,6 +840,18 @@ mod tests {
         let _ = std::process::Command::new("kill")
             .args(["-KILL", &pid])
             .status();
+    }
+
+    #[test]
+    fn a_listing_names_the_browser_that_holds_a_profile() {
+        let profile = "/home/joe/snap/firefox/common/rusty-teams-firefox";
+        let listing = format!(
+            "  11 /usr/bin/firefox --profile {profile} --no-remote\n  12 /usr/bin/firefox --profile {profile}-personal\n  13 sleep 30\n  14 sleep --profile {profile}\n"
+        );
+        assert_eq!(
+            pids_holding_profile(&listing, profile),
+            vec!["11".to_owned()]
+        );
     }
 
     #[test]

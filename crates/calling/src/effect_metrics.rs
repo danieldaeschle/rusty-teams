@@ -753,8 +753,14 @@ mod tests {
     fn gpu_parity_matches_assert_close_threshold() {
         let mut cpu = I420Buffer::new(16, 16);
         let mut gpu = I420Buffer::new(16, 16);
-        cpu.data_mut().0.fill(100);
-        gpu.data_mut().0.fill(100);
+        let (cy, cu, cv) = cpu.data_mut();
+        cy.fill(100);
+        cu.fill(128);
+        cv.fill(128);
+        let (gy, gu, gv) = gpu.data_mut();
+        gy.fill(100);
+        gu.fill(128);
+        gv.fill(128);
         assert_eq!(compare_i420_parity(&cpu, &gpu).0, 0);
 
         gpu.data_mut().0[0] = 103;

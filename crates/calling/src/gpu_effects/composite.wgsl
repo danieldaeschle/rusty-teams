@@ -20,7 +20,8 @@ struct CompositeParams {
     backdrop_pitch: u32,
     // 1 with a picture backdrop, 0 for the blurred estimate alone.
     picture: u32,
-    _pad: u32,
+    // 0 = luma, 1 = blue, 2 = red.
+    channel: u32,
     wrap_strength: f32,
     min_foreground_alpha: f32,
     _pad1: f32,
@@ -30,11 +31,10 @@ struct CompositeParams {
 @group(0) @binding(0) var<uniform> params: CompositeParams;
 @group(0) @binding(1) var<storage, read> plane: array<u32>;
 @group(0) @binding(2) var<storage, read> matte: array<u32>;
-@group(0) @binding(3) var<storage, read> estimate: array<f32>;
+@group(0) @binding(3) var<storage, read> estimates: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read> backdrop: array<u32>;
 @group(0) @binding(5) var<storage, read> soft: array<f32>;
-@group(0) @binding(6) var<storage, read> wide: array<f32>;
-@group(0) @binding(7) var<storage, read_write> output: array<u32>;
+@group(0) @binding(6) var<storage, read_write> output: array<u32>;
 
 fn matte_at(column: u32, row: u32) -> u32 {
     let index = row * params.matte_pitch + column;
@@ -69,14 +69,35 @@ fn blend(values: vec4<f32>, at: Bilinear) -> f32 {
     return upper * (1.0 - at.down) + lower * at.down;
 }
 
+fn component(value: vec4<f32>, channel: u32) -> f32 {
+    if (channel == 0u) {
+        return value.x;
+    }
+    if (channel == 1u) {
+        return value.y;
+    }
+    return value.z;
+}
+
 fn estimate_at(at: Bilinear) -> f32 {
     let c = at.corners;
-    return blend(vec4<f32>(estimate[c.x], estimate[c.y], estimate[c.z], estimate[c.w]), at);
+    return blend(
+        vec4<f32>(
+            component(estimates[c.x], params.channel),
+            component(estimates[c.y], params.channel),
+            component(estimates[c.z], params.channel),
+            component(estimates[c.w], params.channel),
+        ),
+        at,
+    );
 }
 
 fn wide_at(at: Bilinear) -> f32 {
     let c = at.corners;
-    return blend(vec4<f32>(wide[c.x], wide[c.y], wide[c.z], wide[c.w]), at);
+    return blend(
+        vec4<f32>(estimates[c.x].w, estimates[c.y].w, estimates[c.z].w, estimates[c.w].w),
+        at,
+    );
 }
 
 fn soft_at(at: Bilinear) -> f32 {
