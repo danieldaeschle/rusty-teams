@@ -185,6 +185,23 @@ impl Store {
         Ok(())
     }
 
+    /// Marks the chat unread when the message is its last one and newer than its last read. Returns
+    /// whether it changed.
+    pub fn mark_chat_unread_since_read(
+        &self,
+        chat_id: &str,
+        message_at: DateTime<Utc>,
+    ) -> Result<bool> {
+        let connection = self.lock()?;
+        let changed = connection.execute(
+            "UPDATE chats SET unread = 1
+             WHERE id = ?1 AND NOT unread AND last_message_at <= ?2
+               AND (last_read_at IS NULL OR last_read_at < ?2)",
+            params![chat_id, to_millis(message_at)],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub fn set_chat_muted(&self, chat_id: &str, muted: bool) -> Result<()> {
         let connection = self.lock()?;
         connection.execute(

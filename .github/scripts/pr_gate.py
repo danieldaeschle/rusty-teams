@@ -25,11 +25,11 @@ UI_DIRECTORIES = ("views", "settings", "agents")
 # notify/ holds both: these draw toasts and call cards, center.rs and the rest are logic only.
 UI_NOTIFY_FILES = ("toast", "agent_toast", "ring_view", "meeting_view")
 # Every app crate draws, except these; app-ui-kit counts as a whole below.
-LOGIC_CRATES = ("base", "call-model", "state")
+LOGIC_CRATES = ("agents-state", "base", "calendar-state", "call-model", "demo", "desktop", "state")
 UI_PATH_PATTERN = re.compile(
-    rf"^crates/app(?!-({'|'.join(LOGIC_CRATES)})/)(-[a-z-]+)?/src/({'|'.join(UI_DIRECTORIES)})/"
-    rf"|^crates/app-notify/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
-    r"|^crates/app/src/[^/]+_view\.rs$|^crates/app-ui-kit/src/|/locales/"
+    rf"^crates/(app|ui/(?!({'|'.join(LOGIC_CRATES)})/)[a-z-]+)/src/({'|'.join(UI_DIRECTORIES)})/"
+    rf"|^crates/ui/notify/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
+    r"|^crates/app/src/[^/]+_view\.rs$|^crates/ui/ui-kit/src/|/locales/"
 )
 IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\(|<img\s|<video\s|github\.com/user-attachments/|\.(png|jpe?g|gif|webp|mp4|webm)\b", re.IGNORECASE)
 ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rusty-teams/issues/|(?<![\w/&])#)(\d+)\b")
@@ -72,7 +72,8 @@ TESTED_SYSTEMS = (
 # Spaced names are matched across any run of whitespace, so "mac  os" counts.
 TESTED_NAMES = "|".join(re.escape(name).replace(r"\ ", r"\s+") for name in TESTED_SYSTEMS)
 TESTED_ON_PATTERN = re.compile(
-    rf"(?i)\btested:\s*(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)\s+on\s+(?:{TESTED_NAMES})\b"
+    rf"(?i)\btested:\s*(?:rusty\s+teams\s+)?(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)"
+    rf"(?:\s*\([^()\n]*\))?(?:\s+on\s+|[ \t]+)(?:{TESTED_NAMES})\b"
 )
 # Open pull requests from before this instant keep the old Tests rule.
 TESTED_ON_SINCE = datetime(2026, 11, 30, tzinfo=timezone.utc)

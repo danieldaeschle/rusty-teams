@@ -11,7 +11,7 @@ use crate::luma_effects::{
     apply_table, gamma_table, mean_luma, smooth_gamma, soften_luma, target_gamma,
 };
 use crate::mask::Mask;
-use crate::matte::{Planes, refine, tighten_edges};
+use crate::matte::{Matte, Planes, refine, tighten_edges};
 use crate::motion::{LumaGrid, propagate};
 use crate::send_control::fit_max_fs;
 use crate::standout::Cutout;
@@ -91,6 +91,7 @@ pub struct EffectsStage {
     blur: BlurStage,
     masks: Option<MaskSource>,
     shown: Mask,
+    outgoing_shown: Option<(Mask, f32)>,
     unavailable: bool,
     subject: Option<Subject>,
     planner: CropPlanner,
@@ -102,6 +103,23 @@ pub struct EffectsStage {
     gpu: GpuState,
     #[cfg(target_os = "linux")]
     gpu_timeouts: u32,
+}
+
+fn blend_mattes(outgoing: &Matte, incoming: &Matte, weight: f32) -> Matte {
+    let clamped = weight.clamp(0., 1.);
+    let alpha = outgoing
+        .alpha
+        .iter()
+        .zip(&incoming.alpha)
+        .map(|(&old, &new)| {
+            (f32::from(old) * (1. - clamped) + f32::from(new) * clamped + 0.5) as u8
+        })
+        .collect();
+    Matte {
+        width: incoming.width,
+        height: incoming.height,
+        alpha,
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -159,6 +177,7 @@ impl EffectsStage {
             settings,
             masks: None,
             shown: Mask::default(),
+            outgoing_shown: None,
             unavailable: false,
             subject: None,
             planner: CropPlanner::default(),
@@ -184,6 +203,7 @@ impl EffectsStage {
         if !needs_mask && let Some(masks) = &mut self.masks {
             masks.pause();
             self.shown = Mask::default();
+            self.outgoing_shown = None;
             self.subject = None;
         }
         if background != BackgroundMode::Enabled {
@@ -232,6 +252,9 @@ impl EffectsStage {
             buffer = self.compose_background(buffer, mask_time);
         }
         buffer = self.frame(buffer, effects.auto_framing, elapsed);
+        if let Some(masks) = &mut self.masks {
+            masks.note_rest(started.elapsed().saturating_sub(mask_time));
+        }
         self.record(started);
         buffer
     }
@@ -277,10 +300,22 @@ impl EffectsStage {
         let fresh = masks.refresh(|| copy_frame(buffer));
         if masks.mask().is_empty() {
             self.shown = Mask::default();
+            self.outgoing_shown = None;
             self.subject = None;
             return fresh;
         }
-        self.shown = propagate(masks.mask(), masks.reference(), &LumaGrid::of(buffer));
+        if masks.is_current() {
+            self.shown.clone_from(masks.mask());
+            self.outgoing_shown = masks
+                .outgoing()
+                .map(|(outgoing, weight)| (outgoing.clone(), weight));
+        } else {
+            let grid = LumaGrid::of(buffer);
+            self.shown = propagate(masks.mask(), masks.reference(), &grid);
+            self.outgoing_shown = masks
+                .outgoing()
+                .map(|(outgoing, weight)| (propagate(outgoing, masks.reference(), &grid), weight));
+        }
         if track_subject && fresh {
             self.subject = find_subject(&self.shown.values, self.shown.width, self.shown.height);
         }
@@ -308,6 +343,22 @@ impl EffectsStage {
     }
 
     fn compose_background(&mut self, mut buffer: I420Buffer, mask_time: Duration) -> I420Buffer {
+        if let Some((mut outgoing, weight)) = self.outgoing_shown.take() {
+            let started = Instant::now();
+            tighten_edges(&mut outgoing);
+            tighten_edges(&mut self.shown);
+            let planes = Planes::of(&buffer);
+            let outgoing_matte = refine(&outgoing, planes);
+            let incoming_matte = refine(&self.shown, planes);
+            let matte = blend_mattes(&outgoing_matte, &incoming_matte, weight);
+            let matte_time = started.elapsed();
+            self.blur.compose(&mut buffer, &matte);
+            let background_time = started.elapsed() - matte_time;
+            self.settings
+                .note_steps(mask_time, matte_time, background_time);
+            self.settings.set_composed_on_gpu(false);
+            return buffer;
+        }
         // Only shrink this frame's display copy, never the mask used for motion
         // tracking or smoothing across frames.
         tighten_edges(&mut self.shown);
@@ -946,5 +997,29 @@ mod tests {
         assert!(stage.shown.matte);
         stage.refresh_mask(&moved, false);
         assert!(stage.shown.matte);
+    }
+
+    #[test]
+    fn cross_mode_blend_preserves_outgoing_soft_matte_alpha() {
+        let outgoing_mask = Mask::filled(320, 192, 0.25).into_matte();
+        let incoming_mask = Mask::filled(256, 144, 0.);
+        let mut buffer = I420Buffer::new(320, 192);
+        let (plane_y, plane_u, plane_v) = buffer.data_mut();
+        plane_y.fill(120);
+        plane_u.fill(128);
+        plane_v.fill(128);
+        let mut outgoing = outgoing_mask;
+        let mut incoming = incoming_mask;
+        tighten_edges(&mut outgoing);
+        tighten_edges(&mut incoming);
+        let planes = Planes::of(&buffer);
+        let outgoing_matte = refine(&outgoing, planes);
+        let incoming_matte = refine(&incoming, planes);
+        let at_start = blend_mattes(&outgoing_matte, &incoming_matte, 0.);
+        let at_mid = blend_mattes(&outgoing_matte, &incoming_matte, 0.5);
+        let at_end = blend_mattes(&outgoing_matte, &incoming_matte, 1.);
+        assert_eq!(at_start.alpha[0], 64);
+        assert_eq!(at_mid.alpha[0], 32);
+        assert_eq!(at_end.alpha[0], 0);
     }
 }

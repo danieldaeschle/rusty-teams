@@ -10,7 +10,7 @@
 #
 # Usage: packaging/linux/package.sh [--skip-build] [--formats "appimage deb rpm archlinux tar"]
 #
-# Needs: cargo and the Linux build setup from the README (clang 21+, mold); nfpm for deb/rpm/Arch
+# Needs: cargo, python3 and the Linux build setup from the README (clang 21+, mold); nfpm for deb/rpm/Arch
 # (https://nfpm.goreleaser.com); objdump (binutils). AppImage tooling is downloaded at verified
 # pins into $CARGO_TARGET_DIR. Build on an old distro (CI: Ubuntu 22.04, glibc 2.35) so the
 # binary runs on newer ones. Optional: desktop-file-validate, appstreamcli, zsyncmake (the zsync
