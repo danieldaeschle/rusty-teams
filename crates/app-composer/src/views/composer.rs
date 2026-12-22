@@ -1258,7 +1258,7 @@ impl Composer {
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_recording.is_some() {
             if let Some(edit) = draft.edit.as_ref() {
-                self.drop_pending_edits_for(&edit.message_id);
+                self.drop_pending_edits_for_current(&edit.message_id);
             }
             self.restore(&draft, window, cx);
             self.app.update(cx, |state, cx| {
@@ -1273,7 +1273,7 @@ impl Composer {
             self.draft_before_edit = Some((self.compose(cx), image_ids, loading));
         }
         if let Some(edit) = draft.edit.as_ref() {
-            self.drop_pending_edits_for(&edit.message_id);
+            self.drop_pending_edits_for_current(&edit.message_id);
         }
         self.restore(&draft, window, cx);
         if draft.edit.as_ref().is_some_and(|edit| edit.post) {
@@ -1489,7 +1489,7 @@ impl Composer {
         self.close_announcement(window, cx);
         if was_editing {
             if let Some(edit) = outgoing.edit.as_ref() {
-                self.drop_pending_edits_for(&edit.message_id);
+                self.drop_pending_edits_for_current(&edit.message_id);
             }
             self.restore_draft_before_edit(window, cx);
         } else {
@@ -1581,8 +1581,14 @@ impl Composer {
         cx.notify();
     }
 
-    pub fn drop_pending_edits_for(&mut self, message_id: &str) {
-        let key = self.conversation_id.clone();
+    fn drop_pending_edits_for_current(&mut self, message_id: &str) {
+        if let Some(conversation_id) = self.conversation_id.clone() {
+            self.drop_pending_edits_for(&conversation_id, message_id);
+        }
+    }
+
+    pub fn drop_pending_edits_for(&mut self, conversation_id: &str, message_id: &str) {
+        let key = Some(conversation_id.to_owned());
         if let Some(queue) = self.pending_restores.get_mut(&key) {
             queue.retain(|pending| {
                 pending

@@ -442,17 +442,52 @@ impl Composer {
                                     return None;
                                 };
                                 if recording.started_at.elapsed() >= MAX_VOICE_DURATION {
-                                    let path = recording.path.display().to_string();
-                                    composer.voice_recording = None;
+                                    let Some(mut finished) = composer.voice_recording.take() else {
+                                        return None;
+                                    };
+                                    let path = std::mem::take(&mut finished.path);
+                                    let child = finished.child.take();
+                                    drop(finished);
+                                    let path_text = path.display().to_string();
+                                    let notice = crate::i18n::tr_with(
+                                        "composer.voice_stopped_early",
+                                        &[("detail", &format!("15m limit ({path_text})"))],
+                                    );
+                                    app_base::runtime::spawn(async move {
+                                        if let Some(mut child) = child {
+                                            let _ = tokio::task::spawn_blocking(move || {
+                                                if let Some(mut stdin) = child.stdin.take() {
+                                                    let _ = stdin.write_all(b"q\n");
+                                                    let _ = stdin.flush();
+                                                }
+                                                let deadline = std::time::Instant::now()
+                                                    + std::time::Duration::from_secs(5);
+                                                loop {
+                                                    match child.try_wait() {
+                                                        Ok(Some(_)) | Err(_) => break,
+                                                        Ok(None)
+                                                            if std::time::Instant::now()
+                                                                >= deadline =>
+                                                        {
+                                                            let _ = child.kill();
+                                                            let _ = child.wait();
+                                                            break;
+                                                        }
+                                                        Ok(None) => {
+                                                            std::thread::sleep(
+                                                                std::time::Duration::from_millis(
+                                                                    25,
+                                                                ),
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            })
+                                            .await;
+                                        }
+                                    });
                                     composer.app.update(cx, |state, cx| {
-                                        state.raise_notice(
-                                            crate::i18n::tr_with(
-                                                "composer.voice_stopped_early",
-                                                &[("detail", &format!("15m limit ({path})"))],
-                                            ),
-                                            None,
-                                            cx,
-                                        );
+                                        state.raise_notice(notice, None, cx);
                                     });
                                     composer.flush_pending_restore(window, cx);
                                     cx.notify();

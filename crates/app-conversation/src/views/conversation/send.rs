@@ -743,6 +743,9 @@ impl ConversationView {
         let Some(record) = self.own_record(message_id, cx) else {
             return;
         };
+        if !teams_core::audio_notes(&record).is_empty() {
+            return;
+        }
         let in_chat = matches!(
             self.current.as_ref().map(|current| &current.selection),
             Some(Selection::Chat(_))
@@ -922,7 +925,7 @@ impl ConversationView {
             self.rebuild(false, cx);
             if proposal_id.is_some() {
                 self.composer.update(cx, |composer, _| {
-                    composer.drop_pending_edits_for(&edit.message_id);
+                    composer.drop_pending_edits_for(&conversation_id, &edit.message_id);
                 });
             }
             if let Some(proposal_id) = &proposal_id {
@@ -1002,7 +1005,7 @@ impl ConversationView {
             if !failed && agent_edit {
                 let _ = this.update(cx, |view, cx| {
                     view.composer.update(cx, |composer, _| {
-                        composer.drop_pending_edits_for(&message_id);
+                        composer.drop_pending_edits_for(&edited_conversation, &message_id);
                     });
                 });
             }
