@@ -64,6 +64,11 @@ impl ChatPaging {
         }
     }
 
+    /// Ends a failed read but keeps the link, so the next read asks for the same page again.
+    pub fn keep_for_retry(&mut self) {
+        self.loading = false;
+    }
+
     pub fn cancel(&mut self) {
         self.loading = false;
     }

@@ -170,6 +170,10 @@ pub struct SyncEngine<R: Remote = Graph> {
     older_links_dropped: Mutex<HashMap<String, String>>,
     /// One chat list line fill at a time ([`Self::fill_unknown_lines`]).
     pub(crate) line_fill_running: AtomicBool,
+    /// Folder conversation ids that could not be fetched individually or from a fallback page.
+    pub(crate) folder_chat_misses: Mutex<HashSet<String>>,
+    /// History read for missing folder chats alone never changes the scroll cursor.
+    pub(crate) folder_chat_paging: Mutex<ChatPaging>,
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -178,7 +182,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub fn with_config(remote: R, store: Arc<Store>, config: SyncConfig) -> Self {
-        let chat_paging = Mutex::new(crate::sidebar_sync::stored_chat_paging(&store));
+        let chat_paging = crate::sidebar_sync::stored_chat_paging(&store);
         SyncEngine {
             remote,
             store,
@@ -214,12 +218,14 @@ impl<R: Remote> SyncEngine<R> {
             app_channel_horizon_ms: Mutex::new(0),
             mark_all_channels_lock: tokio::sync::Mutex::new(()),
             activity: Mutex::new(crate::activity_sync::ActivityState::default()),
-            chat_paging,
+            folder_chat_paging: Mutex::new(chat_paging.clone()),
+            chat_paging: Mutex::new(chat_paging),
             locally_hidden_lock: Mutex::new(()),
             bot_partners: Mutex::default(),
             older_links_read: Mutex::default(),
             older_links_dropped: Mutex::default(),
             line_fill_running: AtomicBool::new(false),
+            folder_chat_misses: Mutex::default(),
         }
     }
 
@@ -961,7 +967,7 @@ impl<R: Remote> SyncEngine<R> {
 /// The service no longer answers an older-page link, so asking again cannot help: a link this
 /// client no longer follows, a page without messages, or 400, 404 or 410. Not other client errors
 /// (a 403 can pass, and must not throw a good link away), nor a network failure.
-fn is_stale_link(error: &Error) -> bool {
+pub(crate) fn is_stale_link(error: &Error) -> bool {
     matches!(error, Error::StaleOlderLink)
         || error_status(error).is_some_and(|status| matches!(status, 400 | 404 | 410))
 }
