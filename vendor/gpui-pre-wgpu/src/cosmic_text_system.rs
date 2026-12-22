@@ -768,7 +768,9 @@ impl CosmicTextSystemState {
             &mut self.scratch,
             f32::from(font_size),
             None, // We do our own wrapping
-            cosmic_text::Wrap::None,
+            // Not `Wrap::None`: with it cosmic-text 0.19 drops a number at the start of a
+            // right-to-left line. Without a width this does not wrap either.
+            cosmic_text::Wrap::Word,
             Ellipsize::None,
             None,
             &mut layout_lines,
