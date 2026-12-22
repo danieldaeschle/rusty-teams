@@ -3392,11 +3392,20 @@ mod tests {
     #[gpui_kit::test]
     fn missing_one_on_one_ends_older_paging_without_a_retry(cx: &mut TestAppContext) {
         with_empty_one_on_one(cx, |view, cx| {
-            view.finish_older(PAIR, Ok(Err(teams_core::Error::Unsupported("offline"))), cx);
+            let request_id = view
+                .current
+                .as_ref()
+                .map_or(0, |current| current.older_request_id);
+            view.finish_older(
+                PAIR,
+                request_id,
+                Ok(Err(teams_core::Error::Unsupported("offline"))),
+                cx,
+            );
             assert!(view.notice.is_some());
             assert!(matches!(view.rows.borrow().as_slice(), [Row::LoadOlder]));
 
-            view.finish_older(PAIR, Ok(Err(missing_thread())), cx);
+            view.finish_older(PAIR, request_id, Ok(Err(missing_thread())), cx);
             let current = view.current.as_ref().unwrap();
             assert!(!current.has_older);
             assert!(current.older_retry_at.is_none());
@@ -3404,7 +3413,12 @@ mod tests {
             assert!(matches!(view.rows.borrow().as_slice(), [Row::Start(_)]));
             assert!(view.app.read(cx).store.sync_state(PAIR).unwrap().is_none());
 
-            view.finish_older(PAIR, Ok(Err(teams_core::Error::Unsupported("offline"))), cx);
+            view.finish_older(
+                PAIR,
+                request_id,
+                Ok(Err(teams_core::Error::Unsupported("offline"))),
+                cx,
+            );
             assert!(view.notice.is_none());
             assert!(view.current.as_ref().unwrap().older_retry_at.is_none());
 
@@ -3420,7 +3434,7 @@ mod tests {
                 .unwrap();
             view.rebuild(false, cx);
             assert!(matches!(view.rows.borrow().first(), Some(Row::LoadOlder)));
-            view.finish_older(PAIR, Ok(Err(missing_thread())), cx);
+            view.finish_older(PAIR, request_id, Ok(Err(missing_thread())), cx);
             assert!(view.notice.is_some());
             assert!(view.current.as_ref().unwrap().older_retry_at.is_some());
         });
