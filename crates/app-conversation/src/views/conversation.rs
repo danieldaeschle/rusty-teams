@@ -1222,7 +1222,9 @@ impl ConversationView {
             }
             AppEvent::Pins(conversation_id) => self.on_pins_changed(conversation_id, cx),
             AppEvent::Typing => cx.notify(),
-            AppEvent::Scheduled => self.rebuild_unless_opening(cx),
+            // The opening build reads the scheduled messages when it lands.
+            AppEvent::Scheduled if self.is_opening() => {}
+            AppEvent::Scheduled => self.rebuild(false, cx),
             AppEvent::Outbox(conversation_id) => {
                 let is_current = self
                     .current
