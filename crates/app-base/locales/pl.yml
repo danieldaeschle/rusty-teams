@@ -333,6 +333,11 @@ settings:
       detail: "Od tego dnia zaczynają się tygodnie i miesiące w kalendarzu oraz w wyborze daty"
       auto: "Automatycznie (%{day})"
   chats:
+    customize_view: "Dostosuj widok"
+    viewing_chats_channels: "Wyświetlanie czatów i kanałów"
+    viewing_chats_channels_detail: "Wybierz sposób wyświetlania czatów, zespołów i kanałów na pasku bocznym."
+    combined: "Połączone"
+    separate: "Oddzielne"
     channel_newest_first: "Najpierw najnowsze"
     channel_oldest_first: "Najpierw najstarsze"
     channel_posts: "Wpisy w kanale"

@@ -64,7 +64,11 @@ fn rail_items(
             label: tr("rail.chat"),
             shortcut_label: "Show Chats",
             icon: IconName::MessageSquare,
-            badge: count_badge_for(unread_chats),
+            badge: if !show_channels && channel_dot && unread_chats == 0 {
+                RailBadge::Dot
+            } else {
+                count_badge_for(unread_chats)
+            },
         },
         RailItem {
             tab: SidebarTab::Channels,
@@ -270,7 +274,7 @@ impl Render for RailView {
                 unread_chat_count(&state.sidebar.chats),
                 any_unread_channel(&state.sidebar),
                 state.calendar_available(),
-                caps.teams_and_channels,
+                caps.teams_and_channels && !state.combined_chat_view(),
                 caps.calls(),
                 caps.mcp_agents,
             )

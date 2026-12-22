@@ -201,8 +201,10 @@ impl SidebarView {
     }
 
     fn filter_pills(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let combined = self.state.read(cx).combined_chat_view();
         let pills: Vec<AnyElement> = ChatFilterPill::PRIMARY
             .into_iter()
+            .chain(combined.then_some(ChatFilterPill::Channels))
             .chain(
                 ChatFilterPill::OVERFLOW
                     .into_iter()

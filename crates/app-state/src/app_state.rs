@@ -846,6 +846,14 @@ impl AppState {
         }
     }
 
+    pub fn combined_chat_view(&self) -> bool {
+        self.mode.capabilities().teams_and_channels
+            && self
+                .directory
+                .section_settings
+                .enabled(ChatSection::CombinedView)
+    }
+
     pub fn set_chat_section(
         &mut self,
         section: ChatSection,
@@ -855,7 +863,8 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
-        let mut updated = self.directory.section_settings;
+        let previous = self.directory.section_settings;
+        let mut updated = previous;
         updated.set(section, enabled);
         self.apply_section_settings(updated, cx);
         let Some(engine) = engine_or_demo else {
@@ -865,9 +874,12 @@ impl AppState {
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.chat_list_setting"),
             async move { engine.set_section_enabled(section, enabled).await },
-            |state, cx| {
-                let stored = teams_core::stored_section_settings(&state.store);
-                state.apply_section_settings(stored, cx);
+            move |state, cx| {
+                if let Ok(stored) = teams_core::stored_section_settings(&state.store) {
+                    state.apply_section_settings(stored, cx);
+                } else if state.directory.section_settings == updated {
+                    state.apply_section_settings(previous, cx);
+                }
             },
             |_, _| {},
             cx,
@@ -916,7 +928,9 @@ impl AppState {
             .into_iter()
             .collect();
         self.reapply_section_changes();
-        self.directory.section_settings = teams_core::stored_section_settings(&self.store);
+        if let Ok(settings) = teams_core::stored_section_settings(&self.store) {
+            self.directory.section_settings = settings;
+        }
         self.adopt_folder_expanded();
         self.directory.pinned_channels = data::pinned_channels(&self.store);
         self.resolve_pending_avatars(&[]);
@@ -2001,39 +2015,16 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
-        let previous_unread: Vec<store::ChannelReadState> = self
-            .sidebar
-            .teams
-            .iter()
-            .flat_map(|team| team.channels.iter())
-            .map(|channel| store::ChannelReadState {
-                channel_id: channel.id.clone(),
-                unread: channel.unread,
-                last_message_at: None,
-                read_until: None,
-            })
-            .collect();
-        let previous_mentions: Vec<(String, store::ChannelMentions)> = self
-            .sidebar
-            .teams
-            .iter()
-            .flat_map(|team| team.mentions.iter())
-            .map(|(channel_id, mentions)| (channel_id.clone(), *mentions))
-            .collect();
-        let _ = self.store.mark_all_channels_read();
-        self.reload_sidebar(cx);
         let Some(engine) = engine_or_demo else {
+            let _ = self.store.mark_all_channels_read();
+            self.reload_sidebar(cx);
             return;
         };
         self.run_chat_action(
             app_base::ui_locale::tr("sidebar.mark_all_read"),
             async move { engine.mark_all_channels_read().await },
-            move |state, cx| {
-                let _ = state.store.apply_channel_read_states(&previous_unread);
-                let _ = state.store.replace_channel_mentions(&previous_mentions);
-                state.reload_sidebar(cx);
-            },
             |_, _| {},
+            |state, cx| state.reload_sidebar(cx),
             cx,
         );
     }
