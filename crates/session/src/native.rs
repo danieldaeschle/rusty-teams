@@ -829,7 +829,8 @@ mod tests {
 
     /// What a POST answers when the server is at `address`, and if the page may send it again.
     async fn post_to(address: std::net::SocketAddr) -> (ApiResponse, bool) {
-        let http = NativeHttp::new(Duration::from_secs(2), 1024).unwrap();
+        // Windows takes about 2 s to refuse a connection to a closed port.
+        let http = NativeHttp::new(Duration::from_secs(10), 1024).unwrap();
         let mut request = Request::get(format!("http://{address}/"));
         request.method = Method::Post;
         let answer = http.execute(&request, None).await;
