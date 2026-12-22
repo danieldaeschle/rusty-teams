@@ -146,6 +146,10 @@ impl Store {
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
         transaction.execute("DELETE FROM team_layout", [])?;
+        transaction.execute(
+            "DELETE FROM meta WHERE key GLOB 'verified_team_thread:*'",
+            [],
+        )?;
         transaction.execute("DELETE FROM channel_layout", [])?;
         transaction.execute("DELETE FROM channel_tabs", [])?;
         {
@@ -153,6 +157,11 @@ impl Store {
                 "INSERT OR REPLACE INTO team_layout
                     (team_id, position, hidden, owner, add_channel, add_private_channel, edit_channel, delete_channel)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            let mut thread_insert = transaction.prepare_cached(
+                // Reject ambiguous layouts. A second General designation invalidates the mapping.
+                "INSERT INTO meta (key, value) VALUES ('verified_team_thread:' || ?1, ?2)
+                 ON CONFLICT (key) DO UPDATE SET value = ''",
             )?;
             let mut channel_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_layout
@@ -175,6 +184,9 @@ impl Store {
                     team.rights.delete_channel
                 ])?;
                 for channel in &team.channels {
+                    if channel.general {
+                        thread_insert.execute(params![team.team_id, channel.channel_id])?;
+                    }
                     channel_insert.execute(params![
                         channel.channel_id,
                         channel.general,
@@ -265,6 +277,21 @@ impl Store {
                  ORDER BY channels.id LIMIT 1",
             )?
             .query_map(params![team_id, GENERAL_FALLBACK_NAME], |row| row.get(0))?
+            .next()
+            .transpose()?)
+    }
+
+    /// Mention rosters and tags require one service-confirmed General channel
+    /// that still belongs to this team. Never infer its identity from a name.
+    pub fn verified_team_thread_id(&self, team_id: &str) -> Result<Option<String>> {
+        let connection = self.read()?;
+        Ok(connection
+            .prepare_cached(
+                "SELECT channels.id FROM channels JOIN meta ON channels.id = meta.value
+                 WHERE channels.team_id = ?1 AND meta.key = 'verified_team_thread:' || ?1
+                   AND meta.value <> ''",
+            )?
+            .query_map([team_id], |row| row.get(0))?
             .next()
             .transpose()?)
     }

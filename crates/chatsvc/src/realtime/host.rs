@@ -29,11 +29,22 @@ pub(super) fn ic3_scope() -> Scope {
 pub(super) async fn resolve(session: &Session, config: &RealtimeConfig) -> (String, String) {
     let mut registrar = crate::endpoints::ServiceEndpoints::default().registrar;
     if let Some(host) = config.host.as_deref().filter(|host| is_trouter_host(host)) {
+        if config.discover_host {
+            registrar = crate::endpoints::resolve(session).await.registrar;
+        }
         return (host.to_owned(), registrar);
     }
     if config.discover_host {
         let endpoints = crate::endpoints::resolve(session).await;
         registrar = endpoints.registrar;
+        log::info!(
+            "realtime: trouter host {}, registrar host {}",
+            endpoints
+                .trouter_host
+                .as_deref()
+                .unwrap_or(config.default_host.as_str()),
+            crate::endpoints::registrar_host(&registrar)
+        );
         if let Some(host) = endpoints.trouter_host {
             return (host, registrar);
         }

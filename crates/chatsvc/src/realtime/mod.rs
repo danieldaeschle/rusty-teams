@@ -87,6 +87,7 @@ impl Default for RealtimeConfig {
 
 pub struct Realtime {
     host: String,
+    registrar: String,
     events: mpsc::UnboundedReceiver<RealtimeEvent>,
     callbacks: Option<mpsc::UnboundedReceiver<TrouterCallback>>,
     replier: CallbackReplier,
@@ -137,6 +138,10 @@ impl Realtime {
             replies,
         };
         // Personal must never touch the work IC3 token, even when TEAMS_PAGE_TROUTER is unset.
+        log::info!(
+            "realtime: starting trouter host {host}, registrar host {}",
+            crate::endpoints::registrar_host(&registrar)
+        );
         let native = config.native && config.app != App::Personal;
         let liveness = if native {
             Liveness::checked()
@@ -148,7 +153,7 @@ impl Realtime {
                 session,
                 config,
                 host.clone(),
-                registrar,
+                registrar.clone(),
                 output,
                 pipes,
                 activity_receiver,
@@ -165,6 +170,7 @@ impl Realtime {
                 config,
                 script,
                 host.clone(),
+                registrar.clone(),
                 output,
                 pipes,
                 activity_receiver,
@@ -178,6 +184,7 @@ impl Realtime {
         };
         Ok(Realtime {
             host,
+            registrar,
             events,
             callbacks: Some(callbacks),
             replier: CallbackReplier {
@@ -199,6 +206,10 @@ impl Realtime {
 
     pub fn host(&self) -> &str {
         &self.host
+    }
+
+    pub fn registrar(&self) -> &str {
+        &self.registrar
     }
 
     pub async fn recv(&mut self) -> Option<RealtimeEvent> {
@@ -277,6 +288,7 @@ mod tests {
         });
         let realtime = Realtime {
             host: String::new(),
+            registrar: String::new(),
             events,
             callbacks: Some(callbacks),
             replier: CallbackReplier {

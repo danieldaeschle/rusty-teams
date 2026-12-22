@@ -179,7 +179,17 @@ impl<'a> NativeChats<'a> {
     pub async fn members(&self, chat_id: &str) -> Result<Vec<Member>> {
         let listing = ChatListing::new(self.session);
         let thread = listing.thread(chat_id).await?;
-        let members = thread_members(&thread);
+        self.named_members(thread_members(&thread)).await
+    }
+
+    pub async fn channel_members(&self, channel_id: &str) -> Result<Vec<Member>> {
+        let rows = ChatListing::new(self.session)
+            .channel_members(channel_id)
+            .await?;
+        self.named_members(super::chat::roster_members(&rows)).await
+    }
+
+    async fn named_members(&self, members: Vec<NativeMember>) -> Result<Vec<Member>> {
         let user_ids: Vec<String> = members
             .iter()
             .map(|member| member.user_id.clone())

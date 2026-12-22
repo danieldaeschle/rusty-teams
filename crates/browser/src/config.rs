@@ -1257,6 +1257,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn automatic_snap_firefox_uses_the_snap_common_folder() {
         let to_local = |path: &str| path.to_owned();
         let inputs = ConfigInputs {

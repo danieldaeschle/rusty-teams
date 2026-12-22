@@ -17,6 +17,7 @@ flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 futures-util.workspace = true
 libwebrtc = { version = "=0.3.51", features = ["glib-main-loop"] }
+log = "0.4"
 deep_filter = { path = "../../vendor/deep_filter" }
 ndarray = "0.17"
 realfft = "3.5"
@@ -35,7 +36,6 @@ uuid.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
-log = "0.4"
 # Ubuntu ships ONNX Runtime 1.23. Newer libraries also support this API.
 # Execution provider features only enable dynamic registration hooks; no GPU SDKs are linked.
 ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-23", "openvino", "cuda", "rocm", "webgpu"] }

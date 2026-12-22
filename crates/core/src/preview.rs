@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use chatsvc::substrate_search::{HighlightedText, SearchMessage, split_highlights};
 use graph::Message;
 use serde_json::Value;
 use store::{ChatPreview, MessageRecord};
@@ -12,6 +13,39 @@ use crate::spans::{Span, html_to_spans};
 use crate::stored::{AttachmentInfo, LOOP_CARD_TYPE, attachments};
 
 const MAX_PREVIEW_CHARS: usize = 200;
+const HIT_START: char = '\u{E000}';
+const HIT_END: char = '\u{E001}';
+const OTHER_TAGS: [&str; 29] = [
+    "b",
+    "strong",
+    "i",
+    "em",
+    "s",
+    "strike",
+    "del",
+    "sup",
+    "sub",
+    "u",
+    "ins",
+    "span",
+    "font",
+    "mark",
+    "code",
+    "a",
+    "at",
+    "br",
+    "li",
+    "emoji",
+    "customemoji",
+    "img",
+    "input",
+    "video",
+    "thead",
+    "tbody",
+    "td",
+    "th",
+    "systemeventmessage",
+];
 
 pub const IMAGE_PREVIEW: &str = "Sent an image";
 pub const GIF_PREVIEW: &str = "\u{1F4F7} GIF";
@@ -66,6 +100,107 @@ pub struct PreviewEmoji {
 pub struct TextPreview {
     pub text: String,
     pub emoji: Vec<PreviewEmoji>,
+}
+
+/// Text and highlights for a search result, falling back to `Preview` when the summary has no text.
+pub fn search_message_preview(message: &SearchMessage) -> HighlightedText {
+    if let Some(summary) = message.highlighted_summary.as_deref() {
+        let highlighted = search_summary(summary);
+        if highlighted
+            .text
+            .split("...")
+            .any(|part| !part.trim().is_empty())
+        {
+            return highlighted;
+        }
+    }
+    search_summary(&message.preview)
+}
+
+/// HTML-to-text for a Substrate summary, keeping `<c0>` highlights and `<ddd/>` gaps.
+fn search_summary(summary: &str) -> HighlightedText {
+    let segments: Vec<&str> = summary.split("<ddd/>").collect();
+    let mut marked = String::new();
+    for (index, segment) in segments.iter().enumerate() {
+        let sanitized = segment
+            .replace(HIT_START, "")
+            .replace(HIT_END, "")
+            .replace("<c0>", "\u{E000}")
+            .replace("</c0>", "\u{E001}");
+        let mut segment = sanitized.as_str();
+        if index > 0
+            && let Some(end) = leading_fragment_end(segment)
+        {
+            segment = &segment[end + 1..];
+        }
+        let leading_space = segment.chars().next().is_some_and(char::is_whitespace);
+        let trailing_space = segment.chars().next_back().is_some_and(char::is_whitespace);
+        let mut parts = BodyParts::default();
+        collect(&html_to_spans(&escape_unknown_tags(segment)), &mut parts);
+        let (text, _) = collapse_at_with_limit(&parts.text, &[], usize::MAX);
+        let text = text.replace(HIT_START, "<c0>").replace(HIT_END, "</c0>");
+        if index > 0 && leading_space && !text.is_empty() {
+            marked.push(' ');
+        }
+        marked.push_str(&text);
+        if index + 1 < segments.len() {
+            if trailing_space && !text.is_empty() {
+                marked.push(' ');
+            }
+            marked.push_str("<ddd/>");
+        }
+    }
+    split_highlights(&marked)
+}
+
+fn leading_fragment_end(segment: &str) -> Option<usize> {
+    let end = segment.find('>')?;
+    if end == 0 || segment[..end].contains('<') {
+        return None;
+    }
+    let quote = match segment.as_bytes()[end - 1] {
+        b'"' => b'"',
+        b'\'' => b'\'',
+        _ => return None,
+    };
+    let prefix = &segment[..end];
+    let assignment = prefix.contains("=\"") || prefix.contains("='");
+    let odd_quotes = prefix.bytes().filter(|byte| *byte == quote).count() % 2 == 1;
+    (assignment || odd_quotes).then_some(end)
+}
+
+fn escape_unknown_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut start = 0;
+    for (index, _) in input.match_indices('<') {
+        out.push_str(&input[start..index]);
+        let after = &input[index + 1..];
+        let after = after.strip_prefix('/').unwrap_or(after);
+        let len = after
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+            .count();
+        let name = after[..len].to_ascii_lowercase();
+        // Markers count as tags so a truncated marker at the end is dropped by the parser.
+        let known = after[len..]
+            .chars()
+            .next()
+            .is_none_or(|next| next.is_whitespace() || matches!(next, '>' | '/'))
+            && name.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+            && (name == "c0"
+                || name == "ddd"
+                || crate::spans::BLOCK_ELEMENTS.contains(&name.as_str())
+                || crate::spans::SKIPPED_ELEMENTS.contains(&name.as_str())
+                || OTHER_TAGS.contains(&name.as_str()));
+        if known {
+            out.push('<');
+        } else {
+            out.push_str("&lt;");
+        }
+        start = index + 1;
+    }
+    out.push_str(&input[start..]);
+    out
 }
 
 /// Plain text of a message body as the chat list shows it: emoji as glyphs, mentions by name, reply quotes and images dropped.
@@ -246,6 +381,10 @@ fn collapse(text: &str) -> Option<String> {
 /// `text` with each run of white space as one space, cut at the preview length, and where each of
 /// `edges` (ascending, at character edges) lands in it. Edges past the cut are left out.
 fn collapse_at(text: &str, edges: &[usize]) -> (String, Vec<usize>) {
+    collapse_at_with_limit(text, edges, MAX_PREVIEW_CHARS)
+}
+
+fn collapse_at_with_limit(text: &str, edges: &[usize], max_chars: usize) -> (String, Vec<usize>) {
     let mut collapsed = String::new();
     let mut characters = 0;
     let mut after_space = false;
@@ -262,8 +401,8 @@ fn collapse_at(text: &str, edges: &[usize]) -> (String, Vec<usize>) {
             continue;
         }
         let needed = 1 + space_before(&collapsed, after_space);
-        if characters + needed > MAX_PREVIEW_CHARS {
-            if characters < MAX_PREVIEW_CHARS {
+        if characters + needed > max_chars {
+            if characters < max_chars {
                 collapsed.push(' ');
             }
             return (collapsed, moved);
@@ -459,6 +598,41 @@ mod tests {
             preview_text("<p>Hello <b>big</b>\n  world</p><p>second</p>").as_deref(),
             Some("Hello big world second")
         );
+    }
+
+    #[test]
+    fn search_summary_does_not_guess_a_leading_fragment_without_ddd() {
+        let summary = r#"href="https://example.test/x">See docs"#;
+        assert_eq!(search_summary(summary).text, summary);
+    }
+
+    #[test]
+    fn search_summary_keeps_less_than_and_generic_text() {
+        let highlighted = search_summary("a < b, <3, Vec<String>");
+        assert_eq!(highlighted.text, "a < b, <3, Vec<String>");
+        assert!(highlighted.hits.is_empty());
+    }
+
+    #[test]
+    fn search_summary_needs_tag_boundary_after_known_tag_name() {
+        let highlighted = search_summary("if (a<b) <c0>return</c0> 1");
+        assert_eq!(highlighted.text, "if (a<b) return 1");
+        assert_eq!(highlighted.hits, [9..15]);
+    }
+
+    #[test]
+    fn search_summary_only_drops_leading_fragment_with_quote_evidence() {
+        let quoted_text = search_summary(r#"<ddd/>echo "<c0>ok</c0>">out.txt"#);
+        assert_eq!(quoted_text.text, "...echo \"ok\">out.txt");
+        assert_eq!(quoted_text.hits, [9..11]);
+
+        let odd_quote = search_summary(r#"<ddd/>.example/a.js">docs"#);
+        assert_eq!(odd_quote.text, "...docs");
+        assert!(odd_quote.hits.is_empty());
+
+        let attribute = search_summary(r#"<ddd/> rel="noreferrer">docs"#);
+        assert_eq!(attribute.text, "...docs");
+        assert!(attribute.hits.is_empty());
     }
 
     #[test]
