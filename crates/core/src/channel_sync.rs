@@ -31,16 +31,11 @@ impl<R: Remote> SyncEngine<R> {
                     return Ok(delta);
                 }
                 Err(error) if is_invalid_delta(&error) => {
-                    let latest = self.store.sync_state(channel_id)?.unwrap_or_default();
-                    if latest.delta_link == previous.delta_link {
-                        self.store.set_sync_state(
-                            channel_id,
-                            &SyncState {
-                                delta_link: None,
-                                ..latest
-                            },
-                        )?;
-                    }
+                    self.store.update_sync_state(channel_id, |latest| {
+                        if latest.delta_link == previous.delta_link {
+                            latest.delta_link = None;
+                        }
+                    })?;
                 }
                 // Keep the link for the next sync, but still refresh the first page now so a
                 // delta that keeps failing (5xx, 429) does not freeze the channel.
@@ -62,19 +57,17 @@ impl<R: Remote> SyncEngine<R> {
         let oldest_fetched = records.iter().map(|record| record.created_at).min();
         self.apply_chat_emotions(channel_id, &mut records).await;
         let mut delta = self.ingest(channel_id, records)?;
-        // Re-read after the network calls so concurrent `load_older_channel` updates stay intact.
-        let latest = self.store.sync_state(channel_id)?.unwrap_or_default();
-        let since = bootstrap_start(latest.newest_seen, started_at);
-        if latest.newest_seen.is_none() {
-            let state = SyncState {
-                newest_seen: newest_fetched,
-                oldest_loaded: oldest_fetched,
-                has_more: next_link.is_some(),
-                older_cursor: next_link,
-                delta_link: None,
-            };
-            self.store.set_sync_state(channel_id, &state)?;
-        }
+        let since = self.store.update_sync_state(channel_id, |latest| {
+            let since = bootstrap_start(latest.newest_seen, started_at);
+            if latest.newest_seen.is_none() {
+                latest.newest_seen = newest_fetched;
+                latest.oldest_loaded = oldest_fetched;
+                latest.has_more = next_link.is_some();
+                latest.older_cursor = next_link;
+                latest.delta_link = None;
+            }
+            since
+        })?;
         self.announce(channel_id, !delta.is_empty());
         if let Ok(extra) = self
             .fetch_channel_delta(team_id, channel_id, DeltaStart::Since(since))
@@ -98,19 +91,13 @@ impl<R: Remote> SyncEngine<R> {
         let newest = records.iter().map(|record| record.created_at).max();
         let delta = self.ingest(channel_id, records)?;
         let newest = newest.filter(|_| run.complete);
-        let latest = self.store.sync_state(channel_id)?.unwrap_or_default();
-        let newest_seen = match (latest.newest_seen, newest) {
-            (Some(known), Some(found)) => Some(known.max(found)),
-            (known, found) => known.or(found),
-        };
-        self.store.set_sync_state(
-            channel_id,
-            &SyncState {
-                newest_seen,
-                delta_link: run.link,
-                ..latest
-            },
-        )?;
+        self.store.update_sync_state(channel_id, |latest| {
+            latest.newest_seen = match (latest.newest_seen, newest) {
+                (Some(known), Some(found)) => Some(known.max(found)),
+                (known, found) => known.or(found),
+            };
+            latest.delta_link = run.link;
+        })?;
         Ok(delta)
     }
 
@@ -228,13 +215,11 @@ impl<R: Remote> SyncEngine<R> {
         state: SyncState,
     ) -> Result<Vec<MessageRecord>> {
         let Some(cursor) = state.older_cursor.as_deref() else {
-            self.store.set_sync_state(
-                channel_id,
-                &SyncState {
-                    has_more: false,
-                    ..state
-                },
-            )?;
+            self.store.update_sync_state(channel_id, |latest| {
+                if latest.older_cursor.is_none() && latest.oldest_loaded == state.oldest_loaded {
+                    latest.has_more = false;
+                }
+            })?;
             return Ok(Vec::new());
         };
         let page = self.remote.channel_messages_at(cursor).await?;
@@ -245,21 +230,16 @@ impl<R: Remote> SyncEngine<R> {
         // A link back to the same page would be asked for again and again.
         let next_link = page.next_link.filter(|link| link != cursor);
         // A sync that ran meanwhile may have written newer fields; it wins if it moved the cursor.
-        let latest = self.store.sync_state(channel_id)?.unwrap_or_default();
-        if latest.older_cursor == state.older_cursor {
-            self.store.set_sync_state(
-                channel_id,
-                &SyncState {
-                    oldest_loaded: [page_oldest, state.oldest_loaded]
-                        .into_iter()
-                        .flatten()
-                        .min(),
-                    has_more: next_link.is_some(),
-                    older_cursor: next_link,
-                    ..latest
-                },
-            )?;
-        }
+        self.store.update_sync_state(channel_id, |latest| {
+            if latest.older_cursor == state.older_cursor {
+                latest.oldest_loaded = [page_oldest, state.oldest_loaded]
+                    .into_iter()
+                    .flatten()
+                    .min();
+                latest.has_more = next_link.is_some();
+                latest.older_cursor = next_link;
+            }
+        })?;
         Ok(sorted(records))
     }
 }

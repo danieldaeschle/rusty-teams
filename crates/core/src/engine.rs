@@ -591,36 +591,26 @@ impl<R: Remote> SyncEngine<R> {
         );
         collected.extend(activities);
         let delta = self.ingest_with(conversation_id, collected, false, true)?;
-        // Re-read after the network calls so a concurrent `load_older_chat` updating
-        // `oldest_loaded`, `has_more` or `older_cursor` is not clobbered with pre-network state.
-        let latest = self.store.sync_state(conversation_id)?.unwrap_or_default();
-        let overlaps_latest = latest.newest_seen.is_some_and(|latest_known| {
-            (previous.newest_seen.is_some() && reached_known)
-                || ends
-                || covered_fetched.is_some_and(|covered| covered <= latest_known)
-        });
-        let newest_seen = [latest.newest_seen, previous.newest_seen, newest_fetched]
-            .into_iter()
-            .flatten()
-            .max();
-        let state = if overlaps_latest {
-            SyncState {
-                newest_seen,
-                ..latest
-            }
-        } else {
-            SyncState {
-                newest_seen,
+        // Merge with committed paging progress under the same store transaction.
+        self.store.update_sync_state(conversation_id, |latest| {
+            let overlaps_latest = latest.newest_seen.is_some_and(|latest_known| {
+                (previous.newest_seen.is_some() && reached_known)
+                    || ends
+                    || covered_fetched.is_some_and(|covered| covered <= latest_known)
+            });
+            latest.newest_seen = [latest.newest_seen, previous.newest_seen, newest_fetched]
+                .into_iter()
+                .flatten()
+                .max();
+            if !overlaps_latest {
                 // Stored messages before the gap are islands until older pages reach them. With
-                // no boundary read at all, keep the previous one: hiding every stored message
-                // would leave the chat looking empty when no older load can move it.
-                oldest_loaded: covered_fetched.or(latest.oldest_loaded),
-                has_more: has_next,
-                older_cursor: link,
-                delta_link: None,
+                // no boundary read at all, keep the previous one.
+                latest.oldest_loaded = covered_fetched.or(latest.oldest_loaded);
+                latest.has_more = has_next;
+                latest.older_cursor = link;
+                latest.delta_link = None;
             }
-        };
-        self.store.set_sync_state(conversation_id, &state)?;
+        })?;
         // The timeline can read the cached messages while link previews are still loading.
         self.announce(conversation_id, !delta.is_empty());
         Ok(delta)
@@ -714,23 +704,19 @@ impl<R: Remote> SyncEngine<R> {
         );
         // An older page must not replace a newer version stored from a newer page.
         let delta = self.ingest_with(conversation_id, records.clone(), true, false)?;
-        // A sync that ran meanwhile may have written newer fields; it wins if it moved the boundary.
-        let latest = self.store.sync_state(conversation_id)?.unwrap_or_default();
-        if latest.oldest_loaded == state.oldest_loaded && latest.older_cursor == state.older_cursor
-        {
-            self.store.set_sync_state(
-                conversation_id,
-                &SyncState {
-                    oldest_loaded: [page_covered, state.oldest_loaded]
-                        .into_iter()
-                        .flatten()
-                        .min(),
-                    has_more,
-                    older_cursor,
-                    ..latest
-                },
-            )?;
-        }
+        // A sync that ran meanwhile wins if it moved the boundary.
+        self.store.update_sync_state(conversation_id, |latest| {
+            if latest.oldest_loaded == state.oldest_loaded
+                && latest.older_cursor == state.older_cursor
+            {
+                latest.oldest_loaded = [page_covered, state.oldest_loaded]
+                    .into_iter()
+                    .flatten()
+                    .min();
+                latest.has_more = has_more;
+                latest.older_cursor = older_cursor;
+            }
+        })?;
         // The view already shows every stored message (it reads the cache before asking for a
         // page): return only what this load added. Pages walked from the newest, rows kept as
         // newer and rows a catch-up stored before are not new to it.
@@ -758,17 +744,12 @@ impl<R: Remote> SyncEngine<R> {
         log::debug!(
             "chat history: stored older-page link refused, walking from the newest page ({reason})"
         );
-        let latest = self.store.sync_state(conversation_id)?.unwrap_or_default();
-        if latest.older_cursor == state.older_cursor {
-            self.store.set_sync_state(
-                conversation_id,
-                &SyncState {
-                    older_cursor: None,
-                    has_more: true,
-                    ..latest
-                },
-            )?;
-        }
+        self.store.update_sync_state(conversation_id, |latest| {
+            if latest.older_cursor == state.older_cursor {
+                latest.older_cursor = None;
+                latest.has_more = true;
+            }
+        })?;
         Ok(())
     }
 
