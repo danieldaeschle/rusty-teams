@@ -11,13 +11,13 @@ superseded-by:
 The calendar grid's rows are the wall clock: a 10:00 meeting sits in the 10:00 row on every date, each date with its own offset (#1409). On the day of a daylight saving switch the wall clock skips an hour or repeats one, so some rows have no instant and some instants have two rows. A block picked on the grid (ADR 0023) and a meeting drawn on it need an answer for those times. The options were:
 
 - a time the switch skips: read it with the offset before the gap, as RFC 5545 reads a DATE-TIME (02:30 in Rome on 28 March 2027 becomes 03:30), or move it to the minute the clock resumes (03:00);
-- a meeting across the repeated hour, whose end reads earlier than its start: draw it by its wall-clock rows, or by its real length;
+- a meeting across the repeated hour: draw it by its wall-clock rows, or by its real length, which can be longer than its rows and, when its end reads earlier than its start, the only length it has;
 - a day whose midnight the switch skips: start it at UTC midnight, at the first quarter hour that exists, or at the instant the clock jumps.
 
 ## Decision
 
 - A grid time the switch skips moves to the minute the clock resumes, never later. A block that starts there keeps its length from that minute; a block that ends there ends when the clock resumes. A shortened end (Outlook's "end meetings early") in the skipped hour therefore never passes the end that was picked.
-- A meeting across the repeated hour keeps its real length, starting at its wall-clock start.
+- A meeting covers its wall-clock rows, as the hour labels read, also across the repeated hour: 01:30 summer time to 02:30 winter time covers 01:30 to 02:30, though two hours pass. Only a meeting whose end reads earlier than its start (02:45 summer time to 02:15 winter time) takes its real length from its wall-clock start, as it has no rows of its own. Drawing every such meeting by its real length would run it into the rows of the meetings after it.
 - A day whose midnight the switch skips starts at the instant the clock jumps: midnight read with the offset before the switch, however long the skipped stretch.
 
 ## Consequences
