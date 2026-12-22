@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use calling::{
     AttendeeLimits, CallCommand, CallState, CallUpdate, CameraDevice, CaptionEntry, CaptionState,
     ContentShare, DeviceChoice, DeviceLists, EndKind, EndReason, HoldState, MeetingCapability,
-    MeetingRole, MeetingTarget, Progress, Reaction, Replacement, RosterEntry, ShareKind,
+    MeetingRole, MeetingTarget, MicStatus, Progress, Reaction, Replacement, RosterEntry, ShareKind,
     SharePicker, ShareSource, SpeakingDetector, StatsSample, VideoHub, VideoWant,
 };
 use teams_core::RecordingPolicy;
@@ -62,7 +62,10 @@ pub struct ActiveCall {
     pub people_scroll: gpui_kit::ScrollHandle,
     pub options_dialog: Option<OptionsDialog>,
     pub meeting_target: Option<MeetingTarget>,
+    /// Address of the running group call this call joins.
+    pub running_url: Option<String>,
     pub pending_move: Option<PendingMove>,
+    pub pending_leave: bool,
     pub consult: Option<ConsultCall>,
     pub push_to_talk: PushToTalk,
     pub report: Option<SharedRecorder>,
@@ -153,7 +156,9 @@ impl ActiveCall {
             people_scroll: gpui_kit::ScrollHandle::new(),
             options_dialog: None,
             meeting_target: None,
+            running_url: None,
             pending_move: None,
+            pending_leave: false,
             consult: None,
             push_to_talk: PushToTalk::default(),
             report: None,
@@ -202,6 +207,7 @@ pub struct Tile {
     pub user_id: Option<String>,
     pub name: String,
     pub muted: bool,
+    pub on_hold: bool,
     pub state: TileState,
     pub invited: bool,
     pub has_video: bool,
@@ -218,6 +224,7 @@ impl Tile {
             user_id: mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
             name: name.to_owned(),
             muted: false,
+            on_hold: false,
             state: TileState::Invited,
             invited: true,
             has_video: false,
@@ -287,6 +294,7 @@ pub struct CallModel {
     pub progress: Option<Progress>,
     pub muted: bool,
     pub listen_only: bool,
+    pub mic_status: MicStatus,
     pub audio_off: bool,
     pub lobby: bool,
     pub can_end_meeting: bool,
@@ -327,6 +335,7 @@ pub struct CallModel {
     pub caption_language: Option<String>,
     language_pending: bool,
     pub background: BackgroundPick,
+    pub video_quality: calling::VideoQuality,
     pub recording: bool,
     pub recording_audio_only: bool,
     pub transcribing: bool,
@@ -362,6 +371,7 @@ impl CallModel {
             progress: None,
             muted: false,
             listen_only: false,
+            mic_status: MicStatus::Ready,
             audio_off: false,
             lobby: false,
             can_end_meeting: false,
@@ -400,6 +410,7 @@ impl CallModel {
             caption_language: None,
             language_pending: false,
             background: BackgroundPick::None,
+            video_quality: calling::VideoQuality::default(),
             recording: false,
             recording_audio_only: false,
             transcribing: false,
@@ -517,6 +528,7 @@ impl CallModel {
                 self.output = output;
             }
             CallUpdate::ListenOnly(listen_only) => self.listen_only = listen_only,
+            CallUpdate::Microphone(status) => self.mic_status = status,
             CallUpdate::Stats { .. } => {}
             CallUpdate::Progress(progress) => self.progress = Some(progress),
             CallUpdate::Roster(entries) => {
@@ -585,6 +597,7 @@ impl CallModel {
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
             CallUpdate::BlurTiming(_)
+            | CallUpdate::HeldForSwitch
             | CallUpdate::Diagnostics(_)
             | CallUpdate::Organizer { .. }
             | CallUpdate::MeetingOptions(_)
@@ -890,6 +903,7 @@ impl CallModel {
                 Some(tile) => {
                     tile.state = state;
                     tile.muted = entry.muted;
+                    tile.on_hold = entry.on_hold;
                     tile.has_video = entry.has_video;
                     tile.hand = entry.hand.as_ref().map(|hand| hand.rank);
                     tile.spotlight = entry.spotlight.as_ref().map(|spotlight| spotlight.rank);
@@ -905,6 +919,7 @@ impl CallModel {
                     user_id: entry.mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
                     name: entry.display_name.clone(),
                     muted: entry.muted,
+                    on_hold: entry.on_hold,
                     state,
                     invited: false,
                     has_video: entry.has_video,
@@ -1154,14 +1169,45 @@ impl CallModel {
                 || app_base::ui_locale::tr("calls.model.someone"),
                 str::to_owned,
             );
+        let key = if share.whiteboard {
+            "calls.model.is_sharing_whiteboard"
+        } else {
+            "calls.model.is_sharing_document"
+        };
         Some(app_base::ui_locale::tr_with(
-            "calls.model.is_sharing_whiteboard",
+            key,
             &[("name", name.as_str())],
         ))
     }
 
+    pub fn content_share_is_whiteboard(&self) -> bool {
+        self.whiteboard
+            .as_ref()
+            .is_some_and(|share| share.whiteboard)
+    }
+
+    pub fn content_share_subject(&self) -> Option<&str> {
+        let share = self.whiteboard.as_ref()?;
+        (!share.whiteboard)
+            .then_some(share.subject.trim())
+            .filter(|subject| !subject.is_empty())
+    }
+
+    pub fn content_share_url(&self) -> Option<&str> {
+        self.whiteboard
+            .as_ref()?
+            .url
+            .as_deref()
+            .filter(|url| is_web_share_url(url))
+    }
+
     pub fn whiteboard_url(&self) -> Option<&str> {
-        self.whiteboard.as_ref()?.url.as_deref()
+        self.whiteboard
+            .as_ref()
+            .filter(|share| share.whiteboard)?
+            .url
+            .as_deref()
+            .filter(|url| is_web_share_url(url))
     }
 
     pub fn health_banner(&self) -> Option<HealthBanner> {
@@ -1185,6 +1231,9 @@ impl CallModel {
     }
 
     pub fn tile_speaking(&self, tile: &Tile) -> bool {
+        if tile.on_hold {
+            return false;
+        }
         if self.speaking_mris.contains(&tile.mri) {
             return true;
         }
@@ -1200,6 +1249,7 @@ impl CallModel {
                 _ => tr_static("calls.model.calling"),
             }),
             TileState::Left => Some(tr_static("calls.model.left")),
+            TileState::Present if tile.on_hold => Some(tr_static("calls.chrome.on_hold")),
             TileState::Present | TileState::InLobby => None,
         }
     }
@@ -1313,6 +1363,16 @@ impl CallModel {
             .collect()
     }
 
+    /// The user is not muted, but the others cannot hear them: the microphone still starts or
+    /// did not start.
+    pub fn unheard(&self) -> Option<MicStatus> {
+        (!self.muted
+            && self.hold == HoldState::Active
+            && self.can_unmute()
+            && self.mic_status != MicStatus::Ready)
+            .then_some(self.mic_status)
+    }
+
     pub fn can_unmute(&self) -> bool {
         !self.listen_only && !self.audio_off
     }
@@ -1341,7 +1401,12 @@ pub fn ended_notice(reason: &EndReason, elapsed: Option<Duration>, peer_name: &s
         EndReason::Cancelled => tr("calls.model.call_cancelled"),
         EndReason::Dropped => tr("calls.model.end_dropped"),
         EndReason::Failed(message) => {
-            tr_with("calls.model.call_failed", &[("message", message.as_str())])
+            let text = if message == "The call stopped unexpectedly" {
+                tr("calls.model.unexpected_stop")
+            } else {
+                message.clone()
+            };
+            tr_with("calls.model.call_failed", &[("message", &text)])
         }
         EndReason::LocalHangup => ended(),
         EndReason::Remote(EndKind::Declined) => {
@@ -1355,6 +1420,11 @@ pub fn ended_notice(reason: &EndReason, elapsed: Option<Duration>, peer_name: &s
     }
 }
 
+fn is_web_share_url(raw: &str) -> bool {
+    app_base::open_link::openable_url(raw)
+        .is_some_and(|url| url.starts_with("https://") || url.starts_with("http://"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1366,6 +1436,7 @@ mod tests {
         model.apply(CallUpdate::Cameras(vec![CameraDevice {
             key: "0x8020000005ac8514".into(),
             name: "Camera".into(),
+            dshow_alias: None,
         }]));
         assert_eq!(model.camera_in_use(), DeviceChoice::SystemDefault);
         model.camera = DeviceChoice::Device("0x8020000005ac8514".into());
@@ -1432,6 +1503,7 @@ mod tests {
             mri: mri.into(),
             display_name: name.into(),
             muted,
+            on_hold: false,
             in_lobby,
             has_video: false,
             sharing: false,
@@ -1646,6 +1718,23 @@ mod tests {
         );
         assert_eq!(CallModel::running("Crew").connecting_text(), "Joining...");
         assert_eq!(CallModel::test().connecting_text(), "Calling...");
+    }
+
+    #[test]
+    fn an_unmuted_user_is_unheard_until_the_microphone_records() {
+        let mut model = CallModel::incoming("Ada", "8:ada", "Ada");
+        assert_eq!(model.unheard(), None);
+        model.apply(CallUpdate::Microphone(MicStatus::Starting));
+        assert_eq!(model.unheard(), Some(MicStatus::Starting));
+        assert!(
+            model.can_unmute(),
+            "the user can still mute while it starts"
+        );
+        model.apply(CallUpdate::Muted(true));
+        assert_eq!(model.unheard(), None);
+        model.apply(CallUpdate::Muted(false));
+        model.apply(CallUpdate::Microphone(MicStatus::Ready));
+        assert_eq!(model.unheard(), None);
     }
 
     #[test]
@@ -2585,6 +2674,69 @@ mod tests {
         assert_eq!(model.whiteboard_url(), None);
         model.apply(CallUpdate::Whiteboard(None));
         assert_eq!(model.whiteboard_label(), None);
+    }
+
+    #[test]
+    fn a_document_share_exposes_its_label_subject_and_link_without_impersonating_a_whiteboard() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Roster(vec![entry(
+            "8:orgid:ana",
+            "Ana",
+            false,
+            false,
+        )]));
+        model.apply(CallUpdate::Whiteboard(Some(calling::ContentShare {
+            session_id: "s-ppt".into(),
+            presenter: Some("8:orgid:ana".into()),
+            subject: "Quarterly slides.pptx".into(),
+            url: Some("https://contoso.sharepoint.com/sites/team/slides.pptx".into()),
+            whiteboard: false,
+        })));
+        assert!(model.has_content());
+        assert!(!model.content_share_is_whiteboard());
+        assert_eq!(
+            model.whiteboard_label().as_deref(),
+            Some("Ana is sharing a document")
+        );
+        assert_eq!(model.content_share_subject(), Some("Quarterly slides.pptx"));
+        assert_eq!(
+            model.content_share_url(),
+            Some("https://contoso.sharepoint.com/sites/team/slides.pptx")
+        );
+        assert_eq!(model.whiteboard_url(), None);
+
+        model.apply(CallUpdate::Whiteboard(Some(calling::ContentShare {
+            session_id: "s-bad".into(),
+            presenter: None,
+            subject: "   ".into(),
+            url: Some("javascript:alert(1)".into()),
+            whiteboard: false,
+        })));
+        assert_eq!(
+            model.whiteboard_label().as_deref(),
+            Some("Someone is sharing a document")
+        );
+        assert_eq!(model.content_share_subject(), None);
+        assert_eq!(model.content_share_url(), None);
+
+        for non_web in [
+            "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx",
+            "mailto:someone@example.com",
+            "tel:+491234",
+            "msteams:/l/chat/0/0",
+            "onenote:https://contoso.sharepoint.com/n.one",
+            "file:///etc/passwd",
+        ] {
+            model.apply(CallUpdate::Whiteboard(Some(calling::ContentShare {
+                session_id: "s-wb-unsafe".into(),
+                presenter: None,
+                subject: "Whiteboard".into(),
+                url: Some(non_web.into()),
+                whiteboard: true,
+            })));
+            assert_eq!(model.content_share_url(), None, "{non_web}");
+            assert_eq!(model.whiteboard_url(), None, "{non_web}");
+        }
     }
 
     #[test]

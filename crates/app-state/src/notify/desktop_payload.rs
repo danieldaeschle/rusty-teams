@@ -117,13 +117,14 @@ pub fn message_payload(
         Urgency::Normal
     };
     let mut actions = Vec::new();
-    if model.org.is_none() {
+    // A status change has no buttons, as on its in-app card: its chat holds no message to read.
+    if !model.status_change && !model.watched() {
         actions.push(DesktopAction {
             id: action::MARK_READ,
             label: labels.mark_read.clone(),
         });
     }
-    if model.agent.is_none() && !model.status_change && model.org.is_none() {
+    if model.agent.is_none() && !model.status_change && !model.watched() {
         actions.push(DesktopAction {
             id: action::REPLY,
             label: labels.reply.clone(),
@@ -293,6 +294,7 @@ mod tests {
             status_change: false,
             urgent,
             org: None,
+            source: None,
         }
     }
 
@@ -390,6 +392,7 @@ mod tests {
             id: "guest".into(),
             name: "Guest Org".into(),
             guest: true,
+            member: false,
         });
         assert!(
             message_payload(&model, true, &message_labels())
@@ -404,6 +407,17 @@ mod tests {
         let payload = message_payload(&model, true, &message_labels());
         let ids: Vec<_> = payload.actions.iter().map(|a| a.id).collect();
         assert_eq!(ids, vec![action::MARK_READ, action::REPLY]);
+    }
+
+    #[test]
+    fn a_status_change_offers_no_actions() {
+        let mut model = toast(false, false, Preview::Text("is available".into()));
+        model.status_change = true;
+        assert!(
+            message_payload(&model, true, &message_labels())
+                .actions
+                .is_empty()
+        );
     }
 
     #[test]

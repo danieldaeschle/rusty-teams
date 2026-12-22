@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Português (Brasil)
 common:
+  copied: Copiado
   cancel: Cancelar
   save: Salvar
   upload: Carregar
@@ -67,6 +68,7 @@ settings:
     preview_truncated: Mostrando os primeiros 256 KB
     preview_binary: Este arquivo não é texto simples e não pode ser visualizado aqui.
     preview_error: Não foi possível ler este arquivo.
+    open_folder_failed: Não foi possível abrir esta pasta.
     version: Versão
     platform: Plataforma
     locale: Idioma e fuso horário
@@ -222,6 +224,15 @@ settings:
     behavior_never: Nunca traduzir
     never_translate: Nunca traduzir mensagens nestes idiomas
   notifications:
+    weekly_pause: "Pausa semanal"
+    pause_detail: "Pausar notificações neste dispositivo nos horários locais selecionados."
+    pause_days: "Dias em que a pausa começa"
+    pause_start: "Hora de início"
+    pause_end: "Hora de término"
+    next_day: "Termina no dia seguinte"
+    scheduled_now: "Pausa agendada ativa"
+    end_manual: "Encerrar pausa manual"
+    schedule_error: "Não foi possível salvar a pausa semanal."
     flash_taskbar: Piscar a barra de tarefas ao receber notificações
     flash_taskbar_detail: "Em novas mensagens, até você abrir a janela"
     play_sounds: Reproduzir sons com notificações
@@ -270,6 +281,11 @@ settings:
       detail: "Semanas, meses e seletores de data do calendário começam neste dia"
       auto: "Automático (%{day})"
   chats:
+    customize_view: "Personalizar exibição"
+    viewing_chats_channels: "Exibição de chats e canais"
+    viewing_chats_channels_detail: "Escolha como chats, equipes e canais aparecem na barra lateral."
+    combined: "Combinada"
+    separate: "Separada"
     density: Densidade das mensagens
     read_receipts: Confirmações de leitura
     message_actions: Mostrar ações da mensagem ao clicar com o botão direito
@@ -282,8 +298,10 @@ settings:
 rail:
   activity: Atividade
   chat: Chat
+  chat_short: Chat
   teams: Equipes
   calendar: Calendário
+  calendar_short: Calendário
   calls: Chamadas
   agents: Agentes
   shortcut_activity: Abrir Atividade
@@ -334,6 +352,7 @@ quit:
   always_ask: Sempre perguntar antes de sair
   hang_up_and_quit: Desligar e sair
 tray:
+  back_to_meeting: Voltar à reunião
   open: Abrir
   quit: Sair
   do_not_disturb: Não perturbe
@@ -387,8 +406,10 @@ install:
 calls:
   notice:
     not_connected: Ainda não conectado ao Teams
+    call_elsewhere: "Você já está em uma chamada em outra organização"
     read_only: Chamadas desativadas no modo somente leitura
     not_callable: Não é possível ligar para este chat
+    live_state_unknown: "Não foi possível verificar se há uma chamada em andamento. Tente novamente."
     meeting_unavailable: Não é possível entrar nesta reunião
     answer_failed: Não foi possível atender a chamada
     consult_ended: A consulta terminou
@@ -441,8 +462,10 @@ calls:
     hold_change_failed: A espera não foi concluída
     recording_stop_failed: Não foi possível parar a gravação
     background_image_failed: Não foi possível usar essa imagem de fundo
+    camera_effects_failed: Não foi possível iniciar os efeitos da câmera. Seu vídeo ficará oculto enquanto um plano de fundo estiver selecionado.
     camera_stopped: "Câmera parou: %{detail}"
     screen_share_stopped: "Compartilhamento de tela parou: %{detail}"
+    share_stopped_group_call: "O compartilhamento de tela parou quando a chamada passou a ser em grupo"
     admit_failed: Não foi possível admitir essa pessoa
     admit_all_failed: Não foi possível admitir todos
     deny_failed: Não foi possível recusar essa pessoa
@@ -487,6 +510,7 @@ calls:
     audio_off_meeting: O áudio está desativado para esta reunião
     no_camera: Nenhuma câmera encontrada
     sharing_when_connected: O compartilhamento começa quando a chamada estiver conectada
+    no_share_sources: Não há telas ou janelas disponíveis para compartilhar
     no_windows: Nenhuma janela encontrada
     lobby_waiting: Aguardando na sala de espera...
     include_computer_sound: Incluir som do computador
@@ -496,7 +520,7 @@ calls:
     noise_suppression: Supressão de ruído
     music_mode: Modo música
     mic_level: Nível do microfone
-    push_to_talk: Com som - solte Ctrl+Space para silenciar
+    push_to_talk: Com som - solte %{keys} para silenciar
     hand_raised: Mão levantada
     hand_position: "Mão %{position}"
     reconnecting: Reconectando...
@@ -616,6 +640,8 @@ calendar:
     next_month_short: Próximo mês
     add_calendar: Adicionar calendário
     my_calendars: Meus calendários
+    outlook_groups: Grupos
+    outlook_no_access: Sem acesso
     show_all: Mostrar todos
     show_fewer: Mostrar menos
     series: Série
@@ -723,6 +749,7 @@ auth:
     checking: Verificando…
 shell:
   settings_and_more: Configurações e mais
+  show_apps: Mostrar aplicativos
 status_menu:
   guest_org: "%{name} (Convidado)"
   view_account: Ver conta
@@ -800,6 +827,8 @@ sidebar:
     drafts_empty: Nenhum rascunho. Mensagens que você começar e não enviar aparecerão aqui.
     saved_empty: Nenhuma mensagem salva. Use Salvar mensagem no menu ... de uma mensagem.
 shortcuts:
+  search: "Pesquisar por ação ou teclas"
+  empty: "Nenhum atalho encontrado"
   title: Atalhos de teclado
   group:
     general: Geral
@@ -836,6 +865,7 @@ regional:
     "no": Noruega
     pl: Polônia
     se: Suécia
+    tw: Taiwan
     us: Estados Unidos
 text_viewer:
   too_large: "Este arquivo é muito grande para visualizar (mais de %{size})."
@@ -843,3 +873,7 @@ text_viewer:
   open_in_browser: Abrir no navegador
   cant_preview: Não é possível visualizar este arquivo.
   failed: "Não foi possível carregar o arquivo: %{detail}"
+shared_tab:
+  copy_links: "Copiar links (%{count})"
+attachments:
+  files_external: Não é possível enviar arquivos em chats com pessoas de fora da sua organização.

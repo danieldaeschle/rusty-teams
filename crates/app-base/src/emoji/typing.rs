@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 const MIN_QUERY_CHARS: usize = 2;
-const MAX_CODE_CHARS: usize = 40;
+const MAX_CODE_CHARS: usize = 50;
 /// Teams' own shortcuts for these (the emoticon catalog's `shortcuts`): `:D` is
 /// "Grinning face with smiling eyes", not 😀, which Teams has no picture for.
 const SMILEYS: [(&str, &str); 6] = [
@@ -43,9 +43,7 @@ pub fn active_query(text: &str, cursor: usize) -> Option<(Range<usize>, String)>
     let before = text.get(..cursor)?;
     let colon = before.rfind(':')?;
     let query = &before[colon + 1..];
-    let first = query.chars().next()?;
     let opens = opens_word(&before[..colon])
-        && (first.is_alphabetic() || matches!(first, '+' | '-'))
         && query.chars().count() >= MIN_QUERY_CHARS
         && is_code(query)
         && query.chars().any(char::is_alphabetic);
@@ -102,6 +100,8 @@ mod tests {
         assert_eq!(active_query("Danke :th", 9), Some((6..9, "th".into())));
         assert_eq!(query(":dau"), Some("dau".into()));
         assert_eq!(query("(:herz"), Some("herz".into()));
+        assert_eq!(query(":2fast"), Some("2fast".into()));
+        assert_eq!(query(":_wave"), Some("_wave".into()));
         assert_eq!(query("Danke :t"), None);
     }
 

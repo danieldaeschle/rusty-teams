@@ -24,7 +24,9 @@ const VERSION_FILE_NAME: &str = "version.txt";
 pub const RELAUNCH_ENV: &str = "RUSTY_TEAMS_RELAUNCH";
 const CLEANUP_ATTEMPTS: u32 = 30;
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(1);
-const QUIT_GRACE: Duration = Duration::from_secs(3);
+/// Long enough for the Linux stop after `run` to SIGTERM a hung Firefox (about 5.5 s) and
+/// finish within `STOP_TIMEOUT` (6 s). The kill is only the backstop if stop hangs.
+const QUIT_GRACE: Duration = Duration::from_secs(8);
 const PREVIOUS_EXIT_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn running_version() -> &'static str {
@@ -202,12 +204,15 @@ pub fn current_paths() -> Option<UpdatePaths> {
         .map(|exe| UpdatePaths::beside(&exe))
 }
 
-pub fn install_and_relaunch(paths: &UpdatePaths) -> Result<(), String> {
+/// `open_link` is a message link still waiting for its chat; the new version opens it.
+pub fn install_and_relaunch(paths: &UpdatePaths, open_link: Option<&str>) -> Result<(), String> {
     crate::release_signature::verify_file(&paths.update_exe)?;
     let files = RealFileSystem;
     let completed = apply_plan(&files, &swap_plan(paths))?;
+    // A message link still waiting for its chat opens in the new version.
+    let arguments = crate::start_flags::restart_arguments_with_link(open_link);
     match Command::new(&paths.exe)
-        .args(crate::start_flags::current_restart_arguments(None))
+        .args(arguments)
         .env(RELAUNCH_ENV, std::process::id().to_string())
         .spawn()
     {
@@ -410,7 +415,7 @@ mod tests {
         fs::write(&paths.update_exe, "#!/bin/sh\nexit 0\n").unwrap();
         fs::set_permissions(&paths.update_exe, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(check(&paths));
-        install_and_relaunch(&paths).unwrap();
+        install_and_relaunch(&paths, None).unwrap();
         assert_eq!(
             fs::read_to_string(&paths.exe).unwrap(),
             "#!/bin/sh\nexit 0\n"

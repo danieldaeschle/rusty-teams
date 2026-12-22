@@ -1,6 +1,5 @@
 pub mod actions;
 pub mod calendar;
-pub mod calendar_settings;
 pub mod consult;
 pub mod end_actions;
 pub mod features;
@@ -9,6 +8,7 @@ pub mod join;
 pub mod launcher;
 pub mod list;
 pub mod meeting_create;
+pub(crate) mod meeting_switch;
 pub mod outlook_reminders;
 pub mod overlay_layout;
 pub mod people_actions;
@@ -23,7 +23,6 @@ pub mod speed_dial;
 pub mod system_mic;
 pub mod target;
 pub mod view_actions;
-pub mod week;
 
 pub use app_call_model::{
     agenda, background, bubbles, calendar_list, calendar_now, calendar_prefs, caption_style, demo,
@@ -57,7 +56,7 @@ pub use model::{
     TileState,
 };
 pub use options_dialog::OptionsDialog;
-pub use people::{PeopleSections, PersonRow, people_sections};
+pub use people::{PeopleSections, PersonRow, people_count, people_sections};
 pub use prejoin::{AudioChoice, JoinOptions, PendingJoin, load_join_options};
 pub use preview::CameraPreview;
 pub use record_rights::{RecordBlock, RecordFeature};
@@ -65,8 +64,8 @@ pub use recording_menu::{RecordAction, RecordingChip, record_actions, recording_
 pub use reminder::{MeetingToasts, ReminderPhase, subtitle as meeting_subtitle};
 pub use report::load_enabled as load_report_enabled;
 pub use ring::{MissedCall, RingEntry, Rings};
-pub use schedule::{FormValues, Invitee, default_window, draft_from_form};
-pub use share_actions::ZoomStep;
+pub use schedule::{FormValues, Invitee, can_forward, default_window, draft_from_form};
+pub use share_actions::{PanStep, ZoomStep};
 pub use share_view::{SHARE_MOTION_META_KEY, SHARE_STANDOUT_META_KEY, ShareStage, load_flag};
 pub use speed_dial::SpeedDialEntry;
 pub use stage_layout::{contain_size, focus_stage_size, gallery_grid};

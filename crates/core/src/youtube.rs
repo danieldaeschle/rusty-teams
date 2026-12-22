@@ -1,7 +1,6 @@
 use url::Url;
 
-const POSTER_FILE: &str = "maxresdefault.jpg";
-const FALLBACK_POSTER_FILE: &str = "hqdefault.jpg";
+const POSTER_FILE: &str = "hqdefault.jpg";
 
 pub fn video_id(link: &str) -> Option<String> {
     let parsed = Url::parse(link).ok()?;
@@ -32,13 +31,6 @@ pub fn video_id(link: &str) -> Option<String> {
 
 pub fn poster_url(link: &str) -> Option<String> {
     video_id(link).map(|id| format!("https://img.youtube.com/vi/{id}/{POSTER_FILE}"))
-}
-
-pub fn fallback_poster_url(poster: &str) -> Option<String> {
-    poster
-        .strip_suffix(POSTER_FILE)
-        .filter(|base| base.starts_with("https://img.youtube.com/vi/"))
-        .map(|base| format!("{base}{FALLBACK_POSTER_FILE}"))
 }
 
 #[cfg(test)]
@@ -72,16 +64,10 @@ mod tests {
     }
 
     #[test]
-    fn the_poster_falls_back_to_the_smaller_still() {
-        let poster = poster_url("https://youtu.be/abc").unwrap();
-        assert_eq!(poster, "https://img.youtube.com/vi/abc/maxresdefault.jpg");
+    fn the_poster_uses_the_available_standard_still() {
         assert_eq!(
-            fallback_poster_url(&poster).as_deref(),
+            poster_url("https://youtu.be/abc").as_deref(),
             Some("https://img.youtube.com/vi/abc/hqdefault.jpg")
-        );
-        assert_eq!(
-            fallback_poster_url("https://example.com/maxresdefault.jpg"),
-            None
         );
     }
 }

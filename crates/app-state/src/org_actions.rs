@@ -1,16 +1,61 @@
-use app_base::orgs::{OPEN_CONVERSATION_FLAG, Org, Orgs, REFUSED_ORG_FLAG};
+use app_base::orgs::{Org, Orgs};
 use gpui_kit::Context;
 
-use crate::app_state::AppState;
+use crate::app_state::{AppEvent, AppState};
+
+/// What the window does for an org: show it, or leave it after Microsoft refused its sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OrgRequest {
+    /// Show `org`, then open `open_conversation` once that org knows it.
+    Show {
+        org: Org,
+        open_conversation: Option<String>,
+    },
+    /// Go back to the home org, stop the refused guest org and say so.
+    Refused(String),
+    /// The guest org removed the account: close it if it is open, and drop it from the list.
+    Gone(String),
+    /// An org answers a ring: the call another org holds ends first, as an answer ends the
+    /// running call within one org.
+    HangUpElsewhere,
+}
 
 impl AppState {
-    pub(crate) fn take_org_list(&mut self, list: Vec<Org>) -> bool {
+    pub fn take_org_list(&mut self, mut list: Vec<Org>) -> bool {
+        list.retain(|org| !self.gone_orgs.contains(&org.id));
         if self.orgs.list == list {
             return false;
         }
         self.orgs.replace_list(list);
-        self.save_orgs(&self.orgs);
+        if self.shown {
+            self.save_orgs(&self.orgs);
+        }
         true
+    }
+
+    /// Drops a guest org that removed the account, now and from every later org list.
+    pub fn drop_gone_org(&mut self, org_id: &str, cx: &mut Context<Self>) {
+        self.gone_orgs.insert(org_id.to_owned());
+        self.org_sign_in.remove(org_id);
+        self.org_unread.remove(org_id);
+        if self.take_org_list(self.orgs.list.clone()) {
+            self.apply_recording_rights();
+            cx.emit(AppEvent::Status);
+        }
+    }
+
+    /// The guest org removed the account. The window closes the org if it is open first, so its
+    /// own state never loses its org while it is still shown.
+    pub(crate) fn org_gone(&mut self, org_id: &str, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::Org(OrgRequest::Gone(org_id.to_owned())));
+        if !self.orgs.active_guest().is_some_and(|org| org.id == org_id) {
+            self.drop_gone_org(org_id, cx);
+        }
+    }
+
+    /// The org this state holds: its guest org, else the home org.
+    pub fn org(&self) -> Option<&Org> {
+        self.orgs.current()
     }
 
     /// A guest org has no calendar for the account, like in Teams.
@@ -27,15 +72,25 @@ impl AppState {
         }
     }
 
-    /// Chats with new messages in `org` since this window opened; zero for the open org.
+    /// Chats with new messages in `org`, for the account menu; zero for this state's own org.
     pub fn org_unread_count(&self, org: &Org) -> usize {
+        if self.orgs.is_active(org) {
+            return 0;
+        }
         self.org_unread.get(&org.id).map_or(0, |chats| chats.len())
     }
 
     /// Teams marks an org that needs the user to sign in again with a warning sign.
     pub fn org_needs_sign_in(&self, org: &Org) -> bool {
+        !self.orgs.is_active(org) && self.org_sign_in.contains(&org.id)
+    }
+
+    /// No live updates and so no notifications come from `org`: the proxy in front of the browser
+    /// blocks them. A sign-in warning says more, so this one only counts without it.
+    pub fn org_live_blocked(&self, org: &Org) -> bool {
         !self.orgs.is_active(org)
-            && (self.org_sign_in.contains(&org.id) || self.refused_org.as_deref() == Some(&org.id))
+            && !self.org_needs_sign_in(org)
+            && self.org_live_blocked.contains(&org.id)
     }
 
     /// Whether any org in the switcher needs the user to sign in again.
@@ -45,24 +100,20 @@ impl AppState {
             .any(|org| self.org_needs_sign_in(org))
     }
 
-    /// Restarts the app on `org`: its own cache opens at once and the backend signs in to its tenant.
-    /// `open_conversation` opens that chat once the org has loaded.
+    /// Switches the window to `org` in place. `open_conversation` opens that chat once the org has loaded.
     pub fn switch_org(
         &mut self,
         org: &Org,
         open_conversation: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        if self.orgs.is_active(org) {
+        if self.orgs.is_active(org) && open_conversation.is_none() {
             return;
         }
-        // A switch the user asks for reports its own failure.
-        self.org_restart_failure_shown = false;
-        let mut next = self.orgs.clone();
-        next.activate(org);
-        let added =
-            open_conversation.map(|conversation_id| (OPEN_CONVERSATION_FLAG, conversation_id));
-        self.restart_on(next, added, cx);
+        cx.emit(AppEvent::Org(OrgRequest::Show {
+            org: org.clone(),
+            open_conversation: open_conversation.map(str::to_owned),
+        }));
     }
 
     /// The banner's way out of a guest org that cannot connect, e.g. a sign-in the user cannot finish.
@@ -70,29 +121,27 @@ impl AppState {
         if self.orgs.active_guest().is_none() {
             return;
         }
-        self.org_restart_failure_shown = false;
-        let mut next = self.orgs.clone();
-        next.active = None;
-        self.restart_on(next, None, cx);
+        if let Some(home) = self.orgs.list.iter().find(|org| !org.guest).cloned() {
+            self.switch_org(&home, None, cx);
+        }
     }
 
     /// Microsoft refused the open guest org's tokens (e.g. MFA there) and its sign-in did not bring new ones,
     /// or cannot be shown, so the window goes back to the home org and says so.
-    /// A running call is not cut: the backend repeats the event, and the restart waits for the call to end.
+    /// A running call is not cut: the backend repeats the event, and the window leaves once the call ended.
     pub(crate) fn leave_refused_guest_org(&mut self, tenant_id: &str, cx: &mut Context<Self>) {
-        if self.call.is_some() {
+        if self.in_call() {
             return;
         }
-        let mut next = self.orgs.clone();
-        next.active = None;
-        self.restart_on(next, Some((REFUSED_ORG_FLAG, tenant_id)), cx);
+        cx.emit(AppEvent::Org(OrgRequest::Refused(tenant_id.to_owned())));
     }
 
-    /// Shown after the restart from [`AppState::leave_refused_guest_org`].
-    /// `false` while the org list does not know the org yet.
-    pub(crate) fn announce_refused_org(&mut self, tenant_id: &str, cx: &mut Context<Self>) -> bool {
+    /// Told by the home org once it shows again after [`AppState::leave_refused_guest_org`]; the
+    /// org stays marked until it works again.
+    pub fn announce_refused_org(&mut self, tenant_id: &str, cx: &mut Context<Self>) {
+        self.org_sign_in.insert(tenant_id.to_owned());
         let Some(org) = self.orgs.list.iter().find(|org| org.id == tenant_id) else {
-            return false;
+            return;
         };
         // Only Linux and macOS open the guest org's own sign-in before leaving it.
         let key = if cfg!(any(target_os = "linux", target_os = "macos")) {
@@ -102,49 +151,18 @@ impl AppState {
         };
         let text = app_base::ui_locale::tr(key).replace("%{name}", &org.name);
         self.raise_notice(text, None, cx);
-        true
+        cx.emit(AppEvent::Status);
     }
 
-    fn restart_on(&mut self, next: Orgs, added: Option<(&str, &str)>, cx: &mut Context<Self>) {
-        if !self.save_orgs(&next) {
-            if !self.mode.demo {
-                self.raise_restart_failure(
-                    &app_base::ui_locale::tr_with(
-                        "state.org.not_saved",
-                        &[("file", app_base::orgs::ORGS_FILE)],
-                    ),
-                    cx,
-                );
-            }
-            return;
+    /// Marks this state as the one the window shows, and remembers its org for the next start.
+    pub fn set_shown(&mut self, shown: bool) {
+        self.shown = shown;
+        if shown {
+            // Another org may have changed the shared pauses while this one was hidden.
+            self.weekly_pause = crate::notify::pause::WeeklyPause::load(&self.store);
+            self.notifications_paused_until = crate::notify::pause::load(&self.store);
+            self.save_orgs(&self.orgs);
         }
-        match std::env::current_exe().and_then(|exe| {
-            std::process::Command::new(exe)
-                .args(app_base::start_flags::current_restart_arguments(added))
-                .env(
-                    app_base::updater::RELAUNCH_ENV,
-                    std::process::id().to_string(),
-                )
-                .spawn()
-        }) {
-            Ok(_) => {
-                self.orgs = next;
-                cx.quit()
-            }
-            // The window still shows the old org, so the in-memory state keeps it too.
-            Err(error) => {
-                crate::diagnostics::record(format!("orgs: restart for the switch failed: {error}"));
-                self.raise_restart_failure(&crate::notice::short_error(&error), cx);
-            }
-        }
-    }
-
-    fn raise_restart_failure(&mut self, detail: &str, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.org_restart_failure_shown, true) {
-            return;
-        }
-        let text = app_base::ui_locale::tr("notice.generic_detail").replace("%{detail}", detail);
-        self.raise_notice(text, None, cx);
     }
 
     fn save_orgs(&self, orgs: &Orgs) -> bool {
@@ -171,9 +189,52 @@ mod tests {
 
     use crate::app_state::{AppState, Mode};
     use crate::backend::BackendEvent;
-    use crate::backend::ConnectionState;
 
     const GUEST: &str = "11111111-2222-3333-4444-555555555555";
+
+    #[gpui_kit::test]
+    fn a_guest_org_that_removed_the_account_leaves_the_list_for_good(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        // Demo mode: the state must not save the org list over the developer's own.
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let org = |id: &str, guest| app_base::orgs::Org {
+                    id: id.into(),
+                    name: id.into(),
+                    guest,
+                    member: false,
+                };
+                let list = vec![org("home", false), org(GUEST, true)];
+                state.orgs.list = list.clone();
+                state.org_sign_in.insert(GUEST.into());
+                state
+                    .org_unread
+                    .entry(GUEST.into())
+                    .or_default()
+                    .insert("chat".into());
+                state.apply(BackendEvent::OrgGone(GUEST.into()), cx);
+                assert_eq!(state.orgs.list, [org("home", false)]);
+                assert!(state.org_sign_in.is_empty());
+                assert!(state.org_unread.is_empty());
+                // The next org list of a start still names it, as Teams does.
+                assert!(!state.take_org_list(list.clone()));
+                assert_eq!(state.orgs.list, [org("home", false)]);
+                // The open guest org keeps its own org until the window has closed it.
+                state.gone_orgs.clear();
+                state.take_org_list(list.clone());
+                state.orgs.activate(&list[1]);
+                state.apply(BackendEvent::OrgGone(GUEST.into()), cx);
+                assert_eq!(state.orgs.list, list);
+                assert_eq!(state.org().map(|org| org.id.as_str()), Some(GUEST));
+            })
+        });
+    }
 
     #[gpui_kit::test]
     fn an_org_that_refuses_its_session_is_marked_until_it_works_again(cx: &mut TestAppContext) {
@@ -186,6 +247,7 @@ mod tests {
                     id: id.into(),
                     name: id.into(),
                     guest,
+                    member: false,
                 };
                 state.orgs.list = vec![org("home", false), org(GUEST, true)];
                 let guest = state.orgs.list[1].clone();
@@ -207,16 +269,47 @@ mod tests {
                     cx,
                 );
                 assert!(!state.any_org_needs_sign_in());
-                // The guest org this start left because its sign-in was refused counts too,
-                // and still does once the notice about it has been shown.
-                state.refused_org = Some(GUEST.into());
-                assert!(state.org_needs_sign_in(&guest));
-                state.apply(BackendEvent::Connection(ConnectionState::Online), cx);
-                assert!(state.refused_org.is_none());
+                // A guest org left because its sign-in was refused counts too.
+                state.announce_refused_org(GUEST, cx);
                 assert!(state.org_needs_sign_in(&guest));
                 // The open org is never marked.
                 state.orgs.active = Some(GUEST.into());
                 assert!(!state.org_needs_sign_in(&guest));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_org_the_proxy_blocks_is_marked_until_it_works_again(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let org = |id: &str, guest| app_base::orgs::Org {
+                    id: id.into(),
+                    name: id.into(),
+                    guest,
+                    member: false,
+                };
+                state.orgs.list = vec![org("home", false), org(GUEST, true)];
+                let guest = state.orgs.list[1].clone();
+                let blocked = |blocked| BackendEvent::OrgLiveBlocked {
+                    org_id: GUEST.into(),
+                    blocked,
+                };
+                state.apply(blocked(true), cx);
+                assert!(state.org_live_blocked(&guest));
+                // a sign-in warning wins, two signs on one org says nothing more
+                state.announce_refused_org(GUEST, cx);
+                assert!(!state.org_live_blocked(&guest));
+                state.org_sign_in.clear();
+                assert!(state.org_live_blocked(&guest));
+                state.orgs.active = Some(GUEST.into());
+                assert!(!state.org_live_blocked(&guest));
+                state.orgs.active = None;
+                state.apply(blocked(false), cx);
+                assert!(!state.org_live_blocked(&guest));
             })
         });
     }

@@ -92,6 +92,7 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         without_last_message: chat.last_message_preview.is_none(),
         picture_url: chat.picture_url.clone(),
         picture_known: chat.picture_known,
+        read_from_server: true,
     }
 }
 
@@ -224,7 +225,7 @@ pub(crate) fn body_html(message: &Message) -> String {
 /// Only that exact form stays raw; all other text is escaped.
 fn text_body_to_html(text: &str) -> String {
     static MARKER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"<attachment id="[A-Za-z0-9_.:-]{1,200}"></attachment>"#).unwrap()
+        Regex::new(r#"<attachment id="[A-Za-z0-9_.:!-]{1,200}"></attachment>"#).unwrap()
     });
     let mut html = String::with_capacity(text.len());
     let mut position = 0;
@@ -296,6 +297,7 @@ fn quote_info(content: &str) -> Option<QuoteInfo> {
             .to_owned(),
         sender_name: value
             .pointer("/messageSender/user/displayName")
+            .or_else(|| value.pointer("/messageSender/application/displayName"))
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned),
     })
@@ -779,6 +781,14 @@ mod tests {
         );
         assert!(!nested.body_html.contains("<attachment"));
         assert!(!nested.body_html.contains("<script"));
+    }
+
+    #[test]
+    fn text_body_keeps_onedrive_bang_attachment_marker_raw() {
+        let marker = r#"<attachment id="0000000000000000!s1234567890abcdef"></attachment>"#;
+        let record = text_message_record(marker, json!([]));
+        assert_eq!(record.body_html, marker);
+        assert!(!record.body_html.contains("&lt;"));
     }
 
     #[test]

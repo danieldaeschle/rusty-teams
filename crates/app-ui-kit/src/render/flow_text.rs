@@ -11,9 +11,12 @@ use super::blocks::CODE_PADDING;
 use super::hooks::open_profile_link;
 use super::link_menu::LinkContextMenu;
 use super::link_tooltip::LinkTooltip;
-use super::selectable::{HIT_SLOP, PILL_INSET_Y, PILL_OUTSET, Participant, Pill, TIME_ROOM};
+use super::selectable::{
+    HIT_SLOP, PILL_INSET_Y, PILL_OUTSET, Participant, Pill, TIME_ROOM, horizontal_stretches,
+};
 
 const WRAP_TOLERANCE: f32 = 0.5;
+const TEXT_EDGE_TOLERANCE: f32 = 1.;
 
 #[derive(Clone)]
 pub struct FlowSegment {
@@ -419,13 +422,13 @@ fn layout_key(
     pixel_bits(typography.line_height).hash(&mut hasher);
     pixel_bits(typography.rem_size).hash(&mut hasher);
     typography.style.font_weight.0.to_bits().hash(&mut hasher);
-    format!("{:?}", typography.style.font_family).hash(&mut hasher);
+    typography.style.font_family.hash(&mut hasher);
     for segment in segments {
         segment.range.hash(&mut hasher);
         segment.scale.to_bits().hash(&mut hasher);
         segment.raise.to_bits().hash(&mut hasher);
         segment.family.hash(&mut hasher);
-        format!("{:?}", segment.highlight).hash(&mut hasher);
+        segment.highlight.hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -606,40 +609,49 @@ impl FlowText {
                     continue;
                 }
                 let offset = painted.fragment.range.start;
-                let (Some(from), Some(to)) = (
-                    painted.layout.position_for_index(start - offset),
-                    painted.layout.position_for_index(end - offset),
-                ) else {
-                    continue;
-                };
-                let left = if start == pill.range.start {
-                    from.x - px(PILL_OUTSET)
-                } else {
-                    from.x
-                };
-                let right = if end == pill.range.end {
-                    to.x + px(PILL_OUTSET)
-                } else {
-                    to.x
-                };
-                let area = Bounds::from_corners(
-                    point(left, painted.bounds.top() + px(PILL_INSET_Y)),
-                    point(right, painted.bounds.bottom() - px(PILL_INSET_Y)),
-                );
+                let stretches = horizontal_stretches(start - offset..end - offset, &painted.layout);
+                let last = stretches.len().saturating_sub(1);
                 let (border_width, border_color) = match pill.border {
                     Some(color) => (px(1.), color),
                     None => (px(0.), transparent_black()),
                 };
-                window.paint_quad(quad(
-                    area,
-                    pill.radius,
-                    pill.fill,
-                    border_width,
-                    border_color,
-                    BorderStyle::Solid,
-                ));
+                for (index, (from, to)) in stretches.into_iter().enumerate() {
+                    let left = if index == 0 && start == pill.range.start {
+                        from - px(PILL_OUTSET)
+                    } else {
+                        from
+                    };
+                    let right = if index == last && end == pill.range.end {
+                        to + px(PILL_OUTSET)
+                    } else {
+                        to
+                    };
+                    let area = Bounds::from_corners(
+                        point(left, painted.bounds.top() + px(PILL_INSET_Y)),
+                        point(right, painted.bounds.bottom() - px(PILL_INSET_Y)),
+                    );
+                    window.paint_quad(quad(
+                        area,
+                        pill.radius,
+                        pill.fill,
+                        border_width,
+                        border_color,
+                        BorderStyle::Solid,
+                    ));
+                }
             }
         }
+    }
+}
+
+fn extend_to_line_end(
+    stretches: &mut Vec<(Pixels, Pixels)>,
+    text_right: Pixels,
+    line_right: Pixels,
+) {
+    match stretches.last_mut() {
+        Some((_, right)) if *right + px(TEXT_EDGE_TOLERANCE) >= text_right => *right = line_right,
+        _ => stretches.push((text_right, line_right)),
     }
 }
 
@@ -729,8 +741,14 @@ impl Element for FlowText {
             );
             let origin = bounds.origin + fragment.origin;
             let glyphs = Bounds::new(origin, fragment.size);
-            let (element, _) = self.lay_out_fragment(fragment, glyphs, &typography, window, cx);
-            let (_, layout) = self.lay_out_fragment(fragment, band, &typography, window, cx);
+            let (element, glyphs_layout) =
+                self.lay_out_fragment(fragment, glyphs, &typography, window, cx);
+            let layout = if glyphs == band {
+                glyphs_layout
+            } else {
+                self.lay_out_fragment(fragment, band, &typography, window, cx)
+                    .1
+            };
             fragments.push(PaintedFragment {
                 element,
                 layout,
@@ -775,7 +793,6 @@ impl Element for FlowText {
         cx: &mut App,
     ) {
         let participant = &request.participant;
-        let selected_before = TextSelection::selected_text(window, cx);
         let runs: Vec<TextSelectionRun> = prepaint
             .fragments
             .iter()
@@ -790,9 +807,6 @@ impl Element for FlowText {
             })
             .collect();
         let projection = participant.handle.update_runs(&runs, cx);
-        if selected_before != TextSelection::selected_text(window, cx) {
-            window.refresh();
-        }
         self.paint_pills(&prepaint.fragments, window);
 
         let color = Theme::global(cx).tokens.colors.selection;
@@ -817,12 +831,8 @@ impl Element for FlowText {
             }
             previous_end = Some(end_index);
             copied.push_str(&self.text[start_index..end_index].replace(CODE_PADDING, ""));
-            let (Some(from), Some(to)) = (
-                painted.layout.position_for_index(range.start),
-                painted.layout.position_for_index(end_index - offset),
-            ) else {
-                continue;
-            };
+            let mut stretches =
+                horizontal_stretches(range.start..end_index - offset, &painted.layout);
             let line = &prepaint.lines[painted.fragment.line];
             let top = bounds.top() + line.top;
             let reaches_line_end = end_index >= painted.fragment.range.end
@@ -831,15 +841,15 @@ impl Element for FlowText {
                     .get(index + 1)
                     .is_some_and(|next| next.fragment.line != painted.fragment.line)
                 && ranges.iter().skip(index + 1).any(Option::is_some);
-            let right = if reaches_line_end {
-                bounds.right()
-            } else {
-                to.x
-            };
-            window.paint_quad(fill(
-                Bounds::from_corners(point(from.x, top), point(right, top + line.height)),
-                color,
-            ));
+            if reaches_line_end {
+                extend_to_line_end(&mut stretches, painted.bounds.right(), bounds.right());
+            }
+            for (left, right) in stretches {
+                window.paint_quad(fill(
+                    Bounds::from_corners(point(left, top), point(right, top + line.height)),
+                    color,
+                ));
+            }
         }
         *participant.copied.borrow_mut() = copied;
 
@@ -948,7 +958,9 @@ mod tests {
         VisualTestContext, Window, WindowBounds, WindowOptions, div, point, px, size,
     };
 
-    use super::{FlowLayout, FlowSegment, FlowText, Measured, build_lines, place};
+    use super::{
+        FlowLayout, FlowSegment, FlowText, Measured, build_lines, extend_to_line_end, place,
+    };
 
     const BASE_HEIGHT: f32 = 20.;
 
@@ -982,6 +994,20 @@ mod tests {
             px(14.),
             wrap_width,
         )
+    }
+
+    #[test]
+    fn a_highlight_to_the_line_end_skips_unselected_letters() {
+        let mut up_to_the_edge = vec![(px(0.), px(69.5))];
+        extend_to_line_end(&mut up_to_the_edge, px(70.), px(200.));
+        assert_eq!(up_to_the_edge, [(px(0.), px(200.))]);
+
+        let mut before_other_letters = vec![(px(40.), px(50.))];
+        extend_to_line_end(&mut before_other_letters, px(70.), px(200.));
+        assert_eq!(
+            before_other_letters,
+            [(px(40.), px(50.)), (px(70.), px(200.))]
+        );
     }
 
     #[test]
@@ -1217,12 +1243,18 @@ mod tests {
         });
     }
 
-    /// Without glue before it, a slash or a question mark is still a place to break, so
-    /// paths and URLs keep wrapping.
+    /// Without glue before it, a slash is still a place to break, so paths and URLs keep
+    /// wrapping.
     #[gpui_kit::test]
-    fn a_mark_without_glue_before_it_still_breaks(cx: &mut TestAppContext) {
+    fn a_slash_without_glue_before_it_still_breaks(cx: &mut TestAppContext) {
         assert_eq!(breaks_when_a_hair_too_narrow(cx, "aa bbbb/c"), [7]);
-        assert_eq!(breaks_when_a_hair_too_narrow(cx, "aa bbbb?c"), [7]);
+    }
+
+    /// A question mark never starts a line (UAX #14 LB13), also right after a word.
+    #[gpui_kit::test]
+    fn a_question_mark_wraps_with_its_word(cx: &mut TestAppContext) {
+        assert_eq!(breaks_when_a_hair_too_narrow(cx, "aa bbbb?"), [3]);
+        assert_eq!(breaks_when_a_hair_too_narrow(cx, "aa bbbb?c"), [3]);
     }
 
     /// The same rule in the layout path that shapes wrapped text on screen.
@@ -1412,5 +1444,36 @@ mod tests {
     fn a_mention_profile_link_has_no_tooltip(cx: &mut TestAppContext) {
         let mut hover = Hover::open(cx, "@Ada Lovelace", &[(0..13, "teams-profile:8:orgid:x")]);
         assert_eq!(hover.first_tooltip_x(0), None);
+    }
+
+    #[test]
+    fn layout_key_distinguishes_font_and_highlight_changes() {
+        let base_typography = super::Typography {
+            style: gpui_kit::TextStyle::default(),
+            font_size: px(14.),
+            line_height: px(20.),
+            rem_size: px(16.),
+        };
+        let mut other_font = base_typography.clone();
+        other_font.style.font_family = "Monospace".into();
+
+        let plain = [segment(0..4, 1., 0.)];
+        let bold = [FlowSegment {
+            highlight: HighlightStyle {
+                font_weight: Some(gpui_kit::FontWeight::BOLD),
+                ..Default::default()
+            },
+            ..segment(0..4, 1., 0.)
+        }];
+
+        let k_plain = super::layout_key("test", &plain, &base_typography, Some(px(200.)));
+        let k_bold = super::layout_key("test", &bold, &base_typography, Some(px(200.)));
+        let k_font = super::layout_key("test", &plain, &other_font, Some(px(200.)));
+        assert_ne!(k_plain, k_bold);
+        assert_ne!(k_plain, k_font);
+        assert_eq!(
+            k_plain,
+            super::layout_key("test", &plain, &base_typography, Some(px(200.)))
+        );
     }
 }

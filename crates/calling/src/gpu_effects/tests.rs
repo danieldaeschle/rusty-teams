@@ -210,3 +210,88 @@ fn odd_widths_match_cpu() {
         );
     }
 }
+
+#[test]
+fn streaming_readback_copy_handles_all_alignments_and_lengths() {
+    let mut empty = [];
+    copy_from_readback(&[], &mut empty);
+    let source_backing: Vec<u8> = (0..512)
+        .map(|index| ((index * 37 + 11) % 251) as u8)
+        .collect();
+    for source_offset in 0..16 {
+        for destination_offset in [0usize, 1, 7, 15] {
+            for length in [0, 1, 7, 15, 16, 17, 31, 32, 63, 64, 65, 127, 128, 129, 255] {
+                let source = &source_backing[source_offset..source_offset + length];
+                let mut destination_backing = vec![0xFFu8; destination_offset + length + 16];
+                let destination =
+                    &mut destination_backing[destination_offset..destination_offset + length];
+                copy_from_readback(source, destination);
+                assert_eq!(
+                    destination, source,
+                    "mismatch for source_offset={source_offset} destination_offset={destination_offset} length={length}"
+                );
+                assert!(
+                    destination_backing[..destination_offset]
+                        .iter()
+                        .all(|&byte| byte == 0xFF),
+                    "overwrote before destination slice"
+                );
+                assert!(
+                    destination_backing[destination_offset + length..]
+                        .iter()
+                        .all(|&byte| byte == 0xFF),
+                    "overwrote past destination slice"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[should_panic]
+fn streaming_readback_copy_rejects_mismatched_lengths() {
+    let mut destination = [0u8; 15];
+    copy_from_readback(&[1u8; 16], &mut destination);
+}
+
+#[test]
+fn transient_timeout_does_not_poison_device_and_recovers_on_next_frame() {
+    let Some(mut effects) = gpu() else {
+        return;
+    };
+    let size = 4 * 1024 * 1024usize;
+    let src = effects.upload(
+        "timeout src",
+        &vec![0x5Au8; size],
+        UPLOAD.union(wgpu::BufferUsages::COPY_SRC),
+    );
+    let readback = effects
+        .pool
+        .get(&effects.gpu.device, "cells readback", size, READBACK);
+    let mut encoder = effects
+        .gpu
+        .device
+        .create_command_encoder(&Default::default());
+    encoder.copy_buffer_to_buffer(&src, 0, &readback, 0, size as u64);
+    let timeout_res =
+        effects
+            .gpu
+            .finish_with_wait(encoder, &readback, size, Duration::ZERO, |_| {});
+    if matches!(timeout_res, Err(GpuError::Timeout)) {
+        assert!(
+            effects.gpu.check().is_ok(),
+            "transient timeout must not poison the shared GPU device"
+        );
+        effects.pool.discard("cells readback");
+    }
+
+    let mut cpu = frame();
+    let matte = refine(&mask(), Planes::of(&cpu));
+    composite(&mut cpu, &matte, Backdrop::Blur);
+
+    let mut gpu_buf = frame();
+    effects
+        .compose(&mut gpu_buf, &mask(), None)
+        .expect("GPU compose recovers after transient timeout");
+    assert_close(&cpu, &gpu_buf);
+}

@@ -2,14 +2,14 @@ use std::collections::{HashMap, HashSet};
 
 use app_base::ui_locale::tr_with;
 use chrono::{DateTime, Utc};
-use mcp::ReactionProposal;
+use mcp::{MessageAction, ReactionProposal};
 use store::{Sidebar, Store};
 
 use super::{ProposalEntry, ProposalStatus, agent_label};
 use crate::activity::preview_label;
 use crate::app_state::chat_title;
 use crate::notify::preview_of;
-use crate::rows::reaction_glyph;
+use crate::rows::{reaction_glyph, reaction_text};
 
 const EXCERPT_CHARACTERS: usize = 120;
 
@@ -20,6 +20,12 @@ pub enum PendingKind {
     },
     Reaction {
         glyph: String,
+        message_id: String,
+        excerpt: Option<String>,
+    },
+    /// Edit, delete or take back a reaction on one of the user's own messages.
+    Change {
+        action: MessageAction,
         message_id: String,
         excerpt: Option<String>,
     },
@@ -37,9 +43,16 @@ pub struct PendingProposal {
 
 impl PendingProposal {
     pub fn title(&self) -> String {
-        let key = match self.kind {
+        let key = match &self.kind {
             PendingKind::Reply { .. } => "agent_api.proposes_reply",
             PendingKind::Reaction { .. } => "agent_api.proposes_reaction",
+            PendingKind::Change { action, .. } => match action {
+                MessageAction::Edit { .. } => "agent_api.proposes_edit",
+                MessageAction::Delete => "agent_api.proposes_delete",
+                MessageAction::React { .. } | MessageAction::Unreact { .. } => {
+                    "agent_api.proposes_unreact"
+                }
+            },
         };
         tr_with(key, &[("agent", self.agent)])
     }
@@ -63,16 +76,39 @@ impl PendingProposal {
                 ..
             } => tr_with(
                 "agent_api.reaction_to",
-                &[("glyph", glyph.as_str()), ("excerpt", excerpt.as_str())],
+                &[
+                    ("glyph", &reaction_text(glyph)),
+                    ("excerpt", excerpt.as_str()),
+                ],
             ),
-            PendingKind::Reaction { glyph, .. } => glyph.clone(),
+            PendingKind::Reaction { glyph, .. } => reaction_text(glyph),
+            PendingKind::Change {
+                action, excerpt, ..
+            } => match action {
+                MessageAction::Edit { text, .. } => single_line(text),
+                MessageAction::React { emoji } | MessageAction::Unreact { emoji } => {
+                    match excerpt {
+                        Some(excerpt) => tr_with(
+                            "agent_api.reaction_to",
+                            &[
+                                ("glyph", &reaction_text(&reaction_glyph(emoji))),
+                                ("excerpt", excerpt.as_str()),
+                            ],
+                        ),
+                        None => reaction_text(&reaction_glyph(emoji)),
+                    }
+                }
+                MessageAction::Delete => excerpt.clone().unwrap_or_default(),
+            },
         }
     }
 
     pub fn jump_message_id(&self) -> &str {
         match &self.kind {
             PendingKind::Reply { .. } => "",
-            PendingKind::Reaction { message_id, .. } => message_id,
+            PendingKind::Reaction { message_id, .. } | PendingKind::Change { message_id, .. } => {
+                message_id
+            }
         }
     }
 }
@@ -109,10 +145,17 @@ pub fn collect(
             id: reaction.id.clone(),
             conversation_id: reaction.conversation_id.clone(),
             agent: agent_label(reaction.agent.as_deref()),
-            kind: PendingKind::Reaction {
-                glyph: reaction_glyph(&reaction.emoji),
-                message_id: reaction.message_id.clone(),
-                excerpt: excerpts.get(&reaction.id).cloned(),
+            kind: match &reaction.action {
+                MessageAction::React { emoji } => PendingKind::Reaction {
+                    glyph: reaction_glyph(emoji),
+                    message_id: reaction.message_id.clone(),
+                    excerpt: excerpts.get(&reaction.id).cloned(),
+                },
+                action => PendingKind::Change {
+                    action: action.clone(),
+                    message_id: reaction.message_id.clone(),
+                    excerpt: excerpts.get(&reaction.id).cloned(),
+                },
             },
             created_at: reaction.created_at,
             seen: seen.contains(&reaction.id),
@@ -190,6 +233,7 @@ mod tests {
                 images: Vec::new(),
                 free_writing_ask: None,
                 agent: Some("claude".into()),
+                writer: None,
                 session_id: None,
                 created_at: Utc.with_ymd_and_hms(2026, 10, 18, 9, minute, 0).unwrap(),
                 direct: false,
@@ -206,8 +250,11 @@ mod tests {
             id: id.into(),
             conversation_id: "chat-b".into(),
             message_id: "m7".into(),
-            emoji: "like".into(),
+            action: MessageAction::React {
+                emoji: "like".into(),
+            },
             agent: Some("copilot".into()),
+            writer: None,
             session_id: None,
             created_at: Utc.with_ymd_and_hms(2026, 10, 18, 9, minute, 0).unwrap(),
             direct: false,

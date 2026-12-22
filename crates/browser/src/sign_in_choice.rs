@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::config::{
     Engine, FLATPAK_BROWSERS, LINUX_CHROME_NAMES, LINUX_FIREFOX_NAMES, MACOS_CHROME_APP_PATHS,
-    MACOS_FIREFOX_APP_PATHS, Platform, application_roots, flatpak_browser, flatpak_export_dirs,
+    MACOS_FIREFOX_APP_PATHS, Platform, application_roots, flatpak_export_dirs,
 };
 
 const CHOICE_FILE: &str = "rusty-teams-sign-in-browser";
@@ -70,7 +70,7 @@ pub fn installed_browsers() -> Vec<InstalledBrowser> {
     installed_in(
         Platform::detect(),
         home,
-        &flatpak_export_dirs(base.as_ref().map(|dirs| dirs.data_dir())),
+        &flatpak_export_dirs(crate::host::data_dir().as_deref()),
         &crate::host::path_variable(),
         &crate::host::is_file,
     )
@@ -90,21 +90,15 @@ pub(crate) fn chosen_executable(platform: Platform, home: Option<&Path>) -> Opti
     if !platform.uses_unix_paths() {
         return None;
     }
-    let exports = flatpak_export_dirs(
-        directories::BaseDirs::new()
-            .as_ref()
-            .map(|dirs| dirs.data_dir()),
-    );
     if let SignInBrowser::Program(path) = SignInBrowser::load()
         && crate::host::is_file(&path)
-        && (flatpak_browser(&path).is_none() || !exports.is_empty())
     {
         return Some(path);
     }
     let installed = installed_in(
         platform,
         home,
-        &exports,
+        &flatpak_export_dirs(crate::host::data_dir().as_deref()),
         &crate::host::path_variable(),
         &crate::host::is_file,
     );
@@ -231,7 +225,10 @@ fn bundle_id(executable: &Path) -> Option<String> {
 /// Edge Stable's desktop file is `microsoft-edge.desktop` while the executable is
 /// `microsoft-edge-stable`. Brave's desktop file is `brave-browser.desktop` while the
 /// executable on some distributions is `brave`. Vivaldi's desktop file is `vivaldi-stable.desktop`
-/// while `vivaldi` and `vivaldi-stable` are the same program, listed as `vivaldi`.
+/// while `vivaldi` and `vivaldi-stable` are the same program, listed as `vivaldi`. Fedora's
+/// `firefox` RPM ships the Flathub id, `org.mozilla.firefox.desktop`. Helium's desktop file is
+/// `helium.desktop` while the Arch package `helium-browser-bin` installs the executable as
+/// `helium-browser`.
 fn desktop_entry_match<'a>(
     entry: &str,
     installed: &'a [InstalledBrowser],
@@ -242,6 +239,8 @@ fn desktop_entry_match<'a>(
         "brave-browser" => &["brave", "brave-browser", "brave-browser-stable"],
         "brave-origin" => &["brave-origin", "brave-origin-stable"],
         "vivaldi-stable" => &["vivaldi", "vivaldi-stable"],
+        "org.mozilla.firefox" => &["org.mozilla.firefox", "firefox"],
+        "helium" => &["helium", "helium-browser"],
         other => return installed.iter().find(|browser| browser.name == other),
     };
     names
@@ -355,6 +354,18 @@ mod tests {
             Some("vivaldi")
         );
 
+        let helium = installed_in(
+            Platform::Linux,
+            None,
+            &[],
+            &std::env::join_paths([root]).unwrap(),
+            &|path| path == root.join("helium-browser"),
+        );
+        let found = desktop_entry_match("helium.desktop\n", &helium)
+            .expect("Arch's helium-browser must be found and match helium.desktop");
+        assert_eq!(found.path, root.join("helium-browser"));
+        assert_eq!(found.engine, Engine::Chromium);
+
         let channels = installed_in(
             Platform::Linux,
             None,
@@ -427,6 +438,22 @@ mod tests {
                 .map(|browser| browser.name.as_str()),
             Some("org.mozilla.firefox")
         );
+    }
+
+    #[test]
+    fn matches_the_packaged_firefox_by_its_reverse_dns_desktop_entry() {
+        let root = Path::new("/usr/bin");
+        let system = Path::new("/var/lib/flatpak/exports/bin");
+        let installed = installed_in(
+            Platform::Linux,
+            None,
+            &[system.to_path_buf()],
+            &std::env::join_paths([root]).unwrap(),
+            &|path| path == root.join("firefox") || path == system.join("com.google.Chrome"),
+        );
+        let found = desktop_entry_match("org.mozilla.firefox.desktop\n", &installed)
+            .expect("Fedora's firefox package must match org.mozilla.firefox.desktop");
+        assert_eq!(found.path, root.join("firefox"));
     }
 
     #[test]
