@@ -507,7 +507,8 @@ impl<R: Remote> SyncEngine<R> {
         Ok(user.id)
     }
 
-    pub(crate) async fn my_tenant_id(&self) -> Result<String> {
+    /// The tenant of the signed-in account, cached after the first lookup.
+    pub async fn my_tenant_id(&self) -> Result<String> {
         let tenant = self
             .my_tenant_id
             .get_or_try_init(|| async {
@@ -943,6 +944,18 @@ impl<R: Remote> SyncEngine<R> {
                 &preview.as_store(),
                 fill_unknown,
             )?;
+            // The chat listing confirms it later; a live arrival must not wait for it.
+            if fill_unknown
+                && !preview.system
+                && self
+                    .store
+                    .meta(META_USER_ID)?
+                    .is_some_and(|me| preview.sender_id.as_ref() != Some(&me))
+            {
+                changed |= self
+                    .store
+                    .mark_chat_unread_since_read(&newest.conversation_id, newest.created_at)?;
+            }
         }
         if let Some(call) = calls.into_iter().max_by_key(|record| record.created_at) {
             changed |= self

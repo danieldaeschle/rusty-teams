@@ -553,10 +553,13 @@ impl AdaptiveCard {
         if items.is_empty() && actions.is_empty() {
             return None;
         }
-        let full_width = object
-            .get("msTeams")
-            .and_then(|settings| string_field(settings, "width"))
-            .is_some_and(|width| width.eq_ignore_ascii_case("full"));
+        // Teams documents the setting as `msteams` ("Full width Adaptive Card"); `msTeams` is
+        // also seen.
+        let full_width = [TEAMS_SETTINGS_KEY, "msTeams"]
+            .iter()
+            .filter_map(|key| object.get(*key))
+            .filter_map(|settings| string_field(settings, "width"))
+            .any(|width| width.eq_ignore_ascii_case("full"));
         Some(AdaptiveCard {
             teams_app_id: None,
             full_width,

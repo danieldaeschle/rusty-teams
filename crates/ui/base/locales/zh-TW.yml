@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "保留回音消除，停用其他效果"
     report: "每次通話結束後儲存測試報告"
     report_detail: "已去識別化，僅儲存在這台電腦上"
+    no_second_ringer: "無"
+    second_ringer: "次要響鈴裝置"
+    second_ringer_detail: "有來電時也在此裝置上響鈴"
+    second_ringer_missing: "%{device}（未連線）"
     soft_focus_high: "高"
     soft_focus_low: "低"
     soft_focus_medium: "中"
@@ -570,6 +574,7 @@ install:
   open_release: 開啟發佈頁面
   up_to_date: Rusty Teams 已是最新版本
   update_failed: "檢查更新失敗：%{detail}"
+  download_failed: "下載更新失敗：%{detail}"
 calls:
   notice:
     not_connected: 尚未連線至 Teams
@@ -769,6 +774,18 @@ calls:
     repeat: 重複
     details: 詳細資料
     details_placeholder: 新增詳細資料
+    location: "位置"
+    location_placeholder: "新增會議室或位置"
+    rooms: "會議室"
+    rooms_suggested: "建議"
+    rooms_browse: "瀏覽所有會議室"
+    rooms_loading: "正在載入會議室…"
+    rooms_failed: "無法載入會議室。您仍可輸入位置。"
+    rooms_none: "找不到會議室。您仍可輸入位置。"
+    room_available: "可用"
+    room_unavailable: "無法使用"
+    rooms_series_hint: "可用性僅針對第一次會議。會議室可能會拒絕沒有結束日期的系列會議。"
+    rooms_not_booked: "會議已建立,但未儲存到任何 Outlook 行事曆,因此會議室可能未預訂。%{url}"
     teams_link_added: 已加入 Teams 會議連結
     show_as: 顯示為
     show_as_free: 空閒
@@ -806,12 +823,11 @@ calls:
     layout_speaker: "演講者"
     layout_content: "專注於內容"
     in_this_call: "在通話中"
+    in_this_meeting: "在此會議中"
     group_organizers: "主辦人"
     group_presenters: "簡報者"
     group_attendees: "出席者"
     role_organizer: "主辦人"
-    role_presenter: "簡報者"
-    role_attendee: "出席者"
     level_good: "良好"
     level_poor: "欠佳"
     level_bad: "不良"
@@ -1449,6 +1465,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "只顯示聊天以篩選聊天清單"
     filter_chat_list_by_meeting_chats_only: "只顯示會議聊天以篩選聊天清單"
     filter_chat_list_by_muted_chats_only: "只顯示已靜音聊天以篩選聊天清單"
+    mark_all_as_read: 全部標示為已讀
+    collapse_all_sections: 摺疊所有區段
     filter_chat_list_by_unread_chats_only: "只顯示未讀聊天以篩選聊天清單"
     find_in_chat: "在聊天中尋找"
     full_screen: "全螢幕"

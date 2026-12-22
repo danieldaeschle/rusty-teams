@@ -219,9 +219,13 @@ install_linux_binary() {
   tarball="$1"
   folder="${prefix:-${XDG_DATA_HOME:-$HOME/.local/share}/rusty-teams}"
   mkdir -p "$folder"
-  tar --no-same-owner -xzf "$tarball" -C "$work" teams
+  tar --no-same-owner -xzf "$tarball" -C "$work"
   mv -f "$work/teams" "$folder/teams"
   chmod 755 "$folder/teams"
+  # Named after the app, because --prefix can be a shared folder. Releases up to 0.11.0 have none.
+  for notice in LICENSE THIRD_PARTY_LICENSES; do
+    [ ! -f "$work/$notice" ] || mv -f "$work/$notice" "$folder/teams-$notice"
+  done
   write_desktop_entry "$folder/teams"
   say "Installed to $folder/teams. Start Rusty Teams from your app menu or run that file."
 }
