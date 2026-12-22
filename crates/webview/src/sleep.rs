@@ -397,11 +397,11 @@ mod tests {
         assert_eq!(sleep.loaded(App::Teams), vec![1]);
         sleep.note_background_call_started();
 
-        let gen = sleep
+        let armed = sleep
             .note_background_call_finished(true, now)
             .expect("grace timer armed after last lookup");
-        assert!(!sleep.background_sleep_ready(gen, now + BACKGROUND_SLEEP_AFTER - Duration::from_secs(1)));
-        assert!(sleep.background_sleep_ready(gen, now + BACKGROUND_SLEEP_AFTER));
+        assert!(!sleep.background_sleep_ready(armed, now + BACKGROUND_SLEEP_AFTER - Duration::from_secs(1)));
+        assert!(sleep.background_sleep_ready(armed, now + BACKGROUND_SLEEP_AFTER));
         assert!(blocker(idle()).is_none());
     }
 
@@ -417,11 +417,11 @@ mod tests {
         assert_eq!(sleep.loaded(App::Teams), Vec::<u32>::new());
 
         assert_eq!(sleep.note_background_call_finished(true, now), None);
-        let gen = sleep
+        let armed = sleep
             .note_background_call_finished(true, now + Duration::from_secs(2))
             .expect("arms only when burst finishes");
-        assert!(!sleep.background_sleep_ready(gen, now + BACKGROUND_SLEEP_AFTER));
-        assert!(sleep.background_sleep_ready(gen, now + Duration::from_secs(2) + BACKGROUND_SLEEP_AFTER));
+        assert!(!sleep.background_sleep_ready(armed, now + BACKGROUND_SLEEP_AFTER));
+        assert!(sleep.background_sleep_ready(armed, now + Duration::from_secs(2) + BACKGROUND_SLEEP_AFTER));
     }
 
     #[test]
@@ -433,13 +433,13 @@ mod tests {
         assert!(sleep.wake_for_background_token(&App::ALL));
         sleep.note_background_call_started();
         assert_eq!(sleep.loaded(App::Teams), Vec::<u32>::new());
-        let stale_gen = sleep
+        let stale_generation = sleep
             .note_background_call_finished(true, now)
             .expect("grace timer armed");
 
         // Intervening normal request cancels fast-sleep.
         sleep.cancel_background_sleep();
-        assert!(!sleep.background_sleep_ready(stale_gen, now + BACKGROUND_SLEEP_AFTER));
+        assert!(!sleep.background_sleep_ready(stale_generation, now + BACKGROUND_SLEEP_AFTER));
         assert!(!sleep.should_sleep(idle(), now + BACKGROUND_SLEEP_AFTER));
     }
 

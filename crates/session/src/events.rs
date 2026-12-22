@@ -43,10 +43,19 @@ pub struct TabCommand {
     pub method: String,
     pub params: Value,
     pub reason: CallReason,
+    dispatch: Option<oneshot::Sender<()>>,
     reply: oneshot::Sender<Result<Value>>,
 }
 
 impl TabCommand {
+    /// Call immediately before sending. Skip a write if its caller already timed out.
+    #[must_use]
+    pub fn begin_dispatch(&mut self) -> bool {
+        self.dispatch
+            .take()
+            .is_none_or(|started| started.send(()).is_ok())
+    }
+
     pub fn respond(self, outcome: Result<Value>) {
         let _ = self.reply.send(outcome);
     }
@@ -105,26 +114,31 @@ impl Stream for TabEvents {
 
 impl TabControl {
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
-        self.call_with_reason(method, params, CallReason::Normal)
-            .await
+        Self::answer(self.enqueue(method, params, CallReason::Normal, None)?).await
     }
 
-    pub async fn call_with_reason(
+    fn enqueue(
         &self,
         method: &str,
         params: Value,
         reason: CallReason,
-    ) -> Result<Value> {
+        dispatch: Option<oneshot::Sender<()>>,
+    ) -> Result<oneshot::Receiver<Result<Value>>> {
         let (reply, answer) = oneshot::channel();
         let command = TabCommand {
             method: method.to_owned(),
             params,
             reason,
+            dispatch,
             reply,
         };
         self.commands
             .send(command)
             .map_err(|_| Error::Cdp("tab connection closed".into()))?;
+        Ok(answer)
+    }
+
+    async fn answer(answer: oneshot::Receiver<Result<Value>>) -> Result<Value> {
         answer
             .await
             .map_err(|_| Error::Cdp("tab connection closed".into()))?
@@ -147,7 +161,54 @@ impl TabControl {
     }
 
     pub async fn evaluate_within(&self, expression: &str, timeout: Duration) -> Result<Value> {
-        self.evaluate_within_with_reason(expression, timeout, CallReason::Normal)
+        self.evaluate_request(expression, timeout, false).await
+    }
+
+    pub(crate) async fn evaluate_request(
+        &self,
+        expression: &str,
+        timeout: Duration,
+        has_write: bool,
+    ) -> Result<Value> {
+        self.evaluate_request_with_reason(expression, timeout, has_write, CallReason::Normal)
+            .await
+    }
+
+    pub(crate) async fn evaluate_request_with_reason(
+        &self,
+        expression: &str,
+        timeout: Duration,
+        has_write: bool,
+        reason: CallReason,
+    ) -> Result<Value> {
+        let params = json!({"expression": expression, "awaitPromise": true, "returnByValue": true});
+        let (dispatch, started) = has_write.then(oneshot::channel).unzip();
+        let answer = self.enqueue("Runtime.evaluate", params, reason, dispatch)?;
+        Self::evaluation_result(answer, timeout)
+            .await
+            .map_err(|error| {
+                // A loading document can refuse storage before the script body runs. That is
+                // not an ambiguous write: the wrappers retry this denial once.
+                if error.is_loading_document_denial() {
+                    return error;
+                }
+                if started.is_some_and(|mut started| {
+                    // Close before checking so a queued write cannot start after a timeout.
+                    started.close();
+                    started.try_recv().is_ok()
+                }) {
+                    Error::WriteInterrupted(error.to_string())
+                } else {
+                    error
+                }
+            })
+    }
+
+    async fn evaluation_result(
+        answer: oneshot::Receiver<Result<Value>>,
+        timeout: Duration,
+    ) -> Result<Value> {
+        let result = tokio::time::timeout(timeout, Self::answer(answer))
             .await
     }
 
@@ -248,7 +309,7 @@ async fn pump<S>(
     loop {
         tokio::select! {
             command = commands.recv(), if commands_open => {
-                let Some(command) = command else {
+                let Some(mut command) = command else {
                     if events.is_none() {
                         break;
                     }
@@ -258,6 +319,9 @@ async fn pump<S>(
                 let call_id = next_id;
                 next_id += 1;
                 let frame = json!({"id": call_id, "method": command.method, "params": command.params});
+                if !command.begin_dispatch() {
+                    continue;
+                }
                 if stream.send(Message::text(frame.to_string())).await.is_err() {
                     let _ = command.reply.send(Err(Error::Cdp("websocket send failed".into())));
                     break;
@@ -311,6 +375,101 @@ fn answer_of(frame: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn closing_the_queue_only_interrupts_dispatched_writes() {
+        let mut tab = TabChannel::new(false);
+        let first = tab
+            .control
+            .evaluate_request("hold()", EVALUATE_TIMEOUT, true);
+        let second = tab
+            .control
+            .evaluate_request("resume()", EVALUATE_TIMEOUT, true);
+        let close = async move {
+            let mut command = tab.commands.recv().await.unwrap();
+            assert!(command.begin_dispatch());
+            assert_eq!(tab.commands.len(), 1);
+            drop(tab.commands);
+            drop(command);
+        };
+        let (sent, queued, ()) = tokio::join!(biased; first, second, close);
+        assert!(matches!(sent, Err(Error::WriteInterrupted(_))));
+        assert!(matches!(queued, Err(Error::Cdp(_))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_timed_out_queued_write_cannot_dispatch_later() {
+        let mut tab = TabChannel::new(false);
+        let outcome = tab
+            .control
+            .evaluate_request("resume()", EVALUATE_TIMEOUT, true)
+            .await;
+        assert!(matches!(outcome, Err(Error::Cdp(_))));
+        assert!(!tab.commands.recv().await.unwrap().begin_dispatch());
+    }
+
+    #[tokio::test]
+    async fn a_write_keeps_the_loading_document_denial() {
+        let mut tab = TabChannel::new(false);
+        let eval = tab
+            .control
+            .evaluate_request("write()", EVALUATE_TIMEOUT, true);
+        let answer = async {
+            let mut command = tab.commands.recv().await.unwrap();
+            assert!(command.begin_dispatch());
+            command.respond(Err(Error::Cdp(
+                crate::error::LOADING_DOCUMENT_DENIAL.to_owned(),
+            )));
+        };
+        let (outcome, ()) = tokio::join!(eval, answer);
+        let error = outcome.expect_err("cold document refuses the write");
+        assert!(error.is_loading_document_denial(), "{error:?}");
+        assert!(matches!(error, Error::Cdp(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_write_keeps_the_page_exception_for_a_loading_document() {
+        let mut tab = TabChannel::new(false);
+        let eval = tab
+            .control
+            .evaluate_request("write()", EVALUATE_TIMEOUT, true);
+        let answer = async {
+            let mut command = tab.commands.recv().await.unwrap();
+            assert!(command.begin_dispatch());
+            command.respond(Ok(json!({
+                "exceptionDetails": {
+                    "exception": {
+                        "description": format!(
+                            "SecurityError: {}",
+                            crate::error::LOADING_DOCUMENT_DENIAL
+                        )
+                    }
+                }
+            })));
+        };
+        let (outcome, ()) = tokio::join!(eval, answer);
+        let error = outcome.expect_err("cold document throws before the write body");
+        assert!(error.is_loading_document_denial(), "{error:?}");
+        assert!(matches!(error, Error::Cdp(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_dispatched_write_still_marks_other_protocol_errors_interrupted() {
+        let mut tab = TabChannel::new(false);
+        let eval = tab
+            .control
+            .evaluate_request("write()", EVALUATE_TIMEOUT, true);
+        let answer = async {
+            let mut command = tab.commands.recv().await.unwrap();
+            assert!(command.begin_dispatch());
+            command.respond(Err(Error::Cdp("websocket closed".into())));
+        };
+        let (outcome, ()) = tokio::join!(eval, answer);
+        assert!(
+            matches!(outcome, Err(Error::WriteInterrupted(_))),
+            "{outcome:?}"
+        );
+    }
 
     #[tokio::test]
     async fn an_answer_larger_than_sixteen_megabytes_arrives() {

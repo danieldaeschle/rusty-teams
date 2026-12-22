@@ -13,6 +13,9 @@ pub const CHATSVC_THREADS: &str = "https://teams.live.com/api/chatsvc/consumer/v
 
 const CHATSVC_VIEW: &str = "view=msnp24Equivalent";
 
+/// Conversation folders / Favorites (CSA v1 on `teams.live.com`, no region segment).
+pub const CSA_FOLDERS_URL: &str = "https://teams.live.com/api/csa/api/v1/teams/users/me/conversationFolders?supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true";
+
 /// Conversation list / delta feed (CSA updates).
 /// Initial sync uses `syncToken=0`; an empty syncToken is rejected by the service.
 pub const CSA_UPDATES_BASE: &str = "https://teams.live.com/api/csa/api/v3/teams/users/me/updates";
@@ -85,6 +88,14 @@ mod tests {
             messages_url("48:notes"),
             "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/48%3Anotes/messages"
         );
+    }
+
+    #[test]
+    fn csa_folders_url_is_on_teams_live() {
+        assert!(CSA_FOLDERS_URL.starts_with(PERSONAL_ORIGIN));
+        assert!(CSA_FOLDERS_URL.contains("/api/csa/api/v1/teams/users/me/conversationFolders?"));
+        assert!(CSA_FOLDERS_URL.contains("supportsAdditionalSystemGeneratedFolders=true"));
+        assert!(CSA_FOLDERS_URL.contains("supportsSliceItems=true"));
     }
 
     #[test]

@@ -3,6 +3,11 @@ use chatsvc::PresenceStatus;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreEvent {
     SidebarChanged,
+    ChatRekeyed {
+        old_id: String,
+        new_id: String,
+        kept_target_draft: bool,
+    },
     ActivityChanged,
     MessagesChanged {
         conversation_id: String,
