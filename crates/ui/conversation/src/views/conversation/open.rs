@@ -153,8 +153,8 @@ impl ConversationView {
     /// The part of `open` that needs the conversation's rows on screen.
     fn finish_open(&mut self, cx: &mut Context<Self>) {
         self.start_fetch(cx);
-        // A meeting panel must not consume navigation meant for the main window.
-        if self.pinned_thread.is_none() {
+        // A pinned or meeting panel must not consume navigation meant for the main window.
+        if !self.pinned && self.pinned_thread.is_none() {
             self.apply_pending_jump(cx);
         }
     }
@@ -391,22 +391,12 @@ impl ConversationView {
             .is_none_or(|current| current.selection != selection)
         {
             self.open(selection.clone(), window, cx);
-        }
-        let conversation_id = selection.conversation_id();
-        if matches!(selection, Selection::Channel(_))
-            && !root_id.is_empty()
-            && root_id != message_id
-        {
-            self.jump_to_post(
-                conversation_id,
-                root_id,
-                Some(message_id.to_owned()),
-                true,
-                cx,
-            );
         } else {
-            self.jump_to_message(conversation_id, message_id, cx);
+            self.pane = ChannelPane::Posts;
+            self.channel_details_open = false;
         }
+        let root = (!root_id.is_empty()).then_some(root_id);
+        self.jump_to_target(&selection, message_id, root, cx);
     }
 
     pub(super) fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
@@ -424,14 +414,35 @@ impl ConversationView {
         }) else {
             return;
         };
-        let conversation_id = jump.selection.conversation_id();
-        if let (Selection::Channel(_), Some(root_id)) = (&jump.selection, jump.root_message_id)
+        self.jump_to_target(
+            &jump.selection,
+            &jump.message_id,
+            jump.root_message_id.as_deref(),
+            cx,
+        );
+    }
+
+    fn jump_to_target(
+        &mut self,
+        selection: &Selection,
+        message_id: &str,
+        root_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let conversation_id = selection.conversation_id();
+        if let (Selection::Channel(_), Some(root_id)) = (selection, root_id)
             && !root_id.is_empty()
-            && root_id != jump.message_id
+            && root_id != message_id
         {
-            self.jump_to_post(conversation_id, &root_id, Some(jump.message_id), true, cx);
+            self.jump_to_post(
+                conversation_id,
+                root_id,
+                Some(message_id.to_owned()),
+                true,
+                cx,
+            );
         } else {
-            self.jump_to_message(conversation_id, &jump.message_id, cx);
+            self.jump_to_message(conversation_id, message_id, cx);
         }
     }
     pub(super) fn jump_to_message(

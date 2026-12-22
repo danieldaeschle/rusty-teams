@@ -1211,7 +1211,7 @@ impl ConversationView {
             }
             AppEvent::Images(keys) => self.remeasure_images(keys, cx),
             AppEvent::Cards(conversation_id) => self.refresh_cards(conversation_id, cx),
-            AppEvent::Jump if self.pinned_thread.is_some() => {}
+            AppEvent::Jump if self.pinned || self.pinned_thread.is_some() => {}
             AppEvent::Jump => self.apply_pending_jump(cx),
             AppEvent::Status => {
                 self.load_after_connect(cx);

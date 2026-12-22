@@ -40,7 +40,6 @@ const BUTTON_SIZE: f32 = 24.;
 const PREVIEW_LINES: usize = 2;
 const LIST_MAX_WIDTH: f32 = 860.;
 const SAVED_LIST_WIDTH: f32 = 500.;
-const SAVED_LIST_MIN_WIDTH: f32 = 260.;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickRow {
@@ -156,10 +155,19 @@ pub fn saved_rows(
             });
             let author = item
                 .author_name
-                .clone()
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
                 .unwrap_or_else(|| tr("quick_view.unknown_author"));
             let place = place_of(sidebar, &item.conversation_id)
-                .or_else(|| item.topic.clone())
+                .or_else(|| {
+                    item.topic
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|topic| !topic.is_empty())
+                        .map(str::to_owned)
+                })
                 .unwrap_or_else(|| author.clone());
             QuickRow {
                 conversation_id: item.conversation_id.clone(),
@@ -227,12 +235,10 @@ impl QuickViewPane {
                 if state.quick_view != Some(QuickView::Saved) {
                     this.selected_saved = None;
                     this.detail_conversation = None;
-                } else if let Some((cid, mid)) = &this.selected_saved {
-                    let still_saved = state
-                        .saved
-                        .items()
-                        .iter()
-                        .any(|item| &item.conversation_id == cid && &item.message_id == mid);
+                } else if let Some((conversation_id, message_id)) = &this.selected_saved {
+                    let still_saved = state.saved.items().iter().any(|item| {
+                        &item.conversation_id == conversation_id && &item.message_id == message_id
+                    });
                     if !still_saved {
                         this.selected_saved = None;
                         this.detail_conversation = None;
@@ -458,80 +464,91 @@ impl QuickViewPane {
             .into_any_element()
     }
 
-    fn saved_row(&self, row: &QuickRow, index: usize, cx: &Context<Self>) -> AnyElement {
-        let group = SharedString::from(format!("quick-saved-group-{index}"));
-        let selected = self.selected_saved.as_ref().is_some_and(|(cid, mid)| {
-            cid == &row.conversation_id && Some(mid.as_str()) == row.message_id.as_deref()
-        });
-        let ring = if selected {
-            theme::surface_raised()
-        } else {
-            theme::surface()
-        };
+    fn saved_avatar(&self, row: &QuickRow, ring: Hsla, cx: &App) -> AnyElement {
         let directory = &self.app.read(cx).directory;
-        let avatar = if let Some(spec) = &row.avatar {
+        if let Some(spec) = &row.avatar {
             let base = spec_avatar(directory, spec, AVATAR_SIZE, ring);
-            if let Some(user_id) = row.presence_user.as_deref() {
+            return if let Some(user_id) = row.presence_user.as_deref() {
                 with_presence(base, directory.presence_of(user_id), AVATAR_SIZE, ring)
                     .into_any_element()
             } else {
                 base
-            }
-        } else if let Some((team_id, team_name)) = &row.team_avatar {
-            team_avatar(
+            };
+        }
+        if let Some((team_id, team_name)) = &row.team_avatar {
+            return team_avatar(
                 directory.avatar(&team_avatar_key(team_id)),
                 team_name,
                 team_id,
                 AVATAR_SIZE,
                 6.,
             )
-            .into_any_element()
-        } else {
-            person_avatar(
-                directory,
-                row.author_id.as_deref(),
-                &row.author,
-                AVATAR_SIZE,
-            )
-        };
-        let message_line = if row.is_group {
-            h_flex()
-                .gap(px(6.))
-                .items_start()
-                .child(
-                    div()
-                        .flex_none()
-                        .mt(px(2.))
-                        .size(px(SENDER_AVATAR_SIZE))
-                        .child(person_avatar(
-                            directory,
-                            row.author_id.as_deref(),
-                            &row.author,
-                            SENDER_AVATAR_SIZE,
-                        )),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .line_clamp(PREVIEW_LINES)
-                        .text_ellipsis()
-                        .text_size(px(13.))
-                        .line_height(relative(1.4))
-                        .text_color(theme::text_soft())
-                        .child(emoji_text(format!("{}: {}", row.author, row.preview))),
-                )
-                .into_any_element()
-        } else {
+            .into_any_element();
+        }
+        person_avatar(
+            directory,
+            row.author_id.as_deref(),
+            &row.author,
+            AVATAR_SIZE,
+        )
+    }
+
+    fn saved_message_line(&self, row: &QuickRow, cx: &App) -> AnyElement {
+        let preview_text = |text: String| {
             div()
+                .flex_1()
+                .min_w_0()
                 .line_clamp(PREVIEW_LINES)
                 .text_ellipsis()
                 .text_size(px(13.))
                 .line_height(relative(1.4))
                 .text_color(theme::text_soft())
-                .child(emoji_text(row.preview.clone()))
-                .into_any_element()
+                .child(emoji_text(text))
         };
+        if !row.is_group {
+            return preview_text(row.preview.clone()).into_any_element();
+        }
+        let directory = &self.app.read(cx).directory;
+        let line_text = if row.preview.is_empty() {
+            row.author.clone()
+        } else {
+            format!("{}: {}", row.author, row.preview)
+        };
+        h_flex()
+            .gap(px(6.))
+            .items_start()
+            .child(
+                div()
+                    .flex_none()
+                    .mt(px(2.))
+                    .size(px(SENDER_AVATAR_SIZE))
+                    .child(person_avatar(
+                        directory,
+                        row.author_id.as_deref(),
+                        &row.author,
+                        SENDER_AVATAR_SIZE,
+                    )),
+            )
+            .child(preview_text(line_text))
+            .into_any_element()
+    }
+
+    fn saved_row(&self, row: &QuickRow, index: usize, cx: &Context<Self>) -> AnyElement {
+        let group = SharedString::from(format!("quick-saved-group-{index}"));
+        let selected = self
+            .selected_saved
+            .as_ref()
+            .is_some_and(|(conversation_id, message_id)| {
+                conversation_id == &row.conversation_id
+                    && Some(message_id.as_str()) == row.message_id.as_deref()
+            });
+        let ring = if selected {
+            theme::surface_raised()
+        } else {
+            theme::surface()
+        };
+        let avatar = self.saved_avatar(row, ring, cx);
+        let message_line = self.saved_message_line(row, cx);
         let unsave = row
             .saved
             .clone()
@@ -629,6 +646,50 @@ impl QuickViewPane {
             )
             .into_any_element()
     }
+
+    fn list_column(
+        &self,
+        view: QuickView,
+        mut list: Vec<AnyElement>,
+        count: usize,
+        max_row_width: Option<f32>,
+    ) -> Div {
+        if list.is_empty() {
+            list.push(
+                div()
+                    .py(px(32.))
+                    .px(px(24.))
+                    .flex()
+                    .justify_center()
+                    .text_center()
+                    .text_size(px(13.))
+                    .text_color(theme::text_muted())
+                    .child(view.empty_text())
+                    .into_any_element(),
+            );
+        }
+        v_flex()
+            .child(self.header(view, count))
+            .child(div().w_full().h(px(1.)).flex_none().bg(theme::border()))
+            .child(with_top_edge(
+                v_flex()
+                    .id("quick-view-list")
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(HEADER_PADDING - 12.))
+                    .py(px(8.))
+                    .overflow_y_scrollbar()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .when_some(max_row_width, |column, max_w| column.max_w(px(max_w)))
+                            .children(list),
+                    ),
+                &self.scroll,
+                QUICK_VIEW_SCROLL_DIVIDER,
+            ))
+    }
 }
 
 impl Render for QuickViewPane {
@@ -671,25 +732,11 @@ impl Render for QuickViewPane {
             }
             self.request_lazy_data(faces, presence_users, cx);
 
-            let mut list: Vec<AnyElement> = rows
+            let list: Vec<AnyElement> = rows
                 .iter()
                 .enumerate()
                 .map(|(index, row)| self.saved_row(row, index, cx))
                 .collect();
-            if list.is_empty() {
-                list.push(
-                    div()
-                        .py(px(32.))
-                        .px(px(24.))
-                        .flex()
-                        .justify_center()
-                        .text_center()
-                        .text_size(px(13.))
-                        .text_color(theme::text_muted())
-                        .child(view.empty_text())
-                        .into_any_element(),
-                );
-            }
             return h_flex()
                 .debug_selector(|| "shell/islands/main".into())
                 .flex_1()
@@ -700,27 +747,11 @@ impl Render for QuickViewPane {
                 .bg(theme::surface())
                 .overflow_hidden()
                 .child(
-                    v_flex()
+                    self.list_column(view, list, rows.len(), None)
                         .w(px(SAVED_LIST_WIDTH))
                         .max_w(relative(0.55))
-                        .min_w(px(SAVED_LIST_MIN_WIDTH))
                         .flex_none()
-                        .h_full()
-                        .child(self.header(view, rows.len()))
-                        .child(div().w_full().h(px(1.)).flex_none().bg(theme::border()))
-                        .child(with_top_edge(
-                            v_flex()
-                                .id("quick-view-list")
-                                .flex_1()
-                                .min_h_0()
-                                .px(px(HEADER_PADDING - 12.))
-                                .py(px(8.))
-                                .overflow_y_scrollbar()
-                                .track_scroll(&self.scroll)
-                                .child(v_flex().w_full().children(list)),
-                            &self.scroll,
-                            QUICK_VIEW_SCROLL_DIVIDER,
-                        )),
+                        .h_full(),
                 )
                 .child(div().w(px(1.)).h_full().flex_none().bg(theme::border()))
                 .child(
@@ -732,26 +763,12 @@ impl Render for QuickViewPane {
                 )
                 .into_any_element();
         }
-        let mut list: Vec<AnyElement> = rows
+        let list: Vec<AnyElement> = rows
             .iter()
             .enumerate()
             .map(|(index, row)| self.row(row, index, cx))
             .collect();
-        if list.is_empty() {
-            list.push(
-                div()
-                    .py(px(32.))
-                    .px(px(24.))
-                    .flex()
-                    .justify_center()
-                    .text_center()
-                    .text_size(px(13.))
-                    .text_color(theme::text_muted())
-                    .child(view.empty_text())
-                    .into_any_element(),
-            );
-        }
-        v_flex()
+        self.list_column(view, list, rows.len(), Some(LIST_MAX_WIDTH))
             .debug_selector(|| "shell/islands/main".into())
             .flex_1()
             .w_full()
@@ -760,21 +777,6 @@ impl Render for QuickViewPane {
             .rounded(px(10.))
             .bg(theme::surface())
             .overflow_hidden()
-            .child(self.header(view, rows.len()))
-            .child(div().w_full().h(px(1.)).flex_none().bg(theme::border()))
-            .child(with_top_edge(
-                v_flex()
-                    .id("quick-view-list")
-                    .flex_1()
-                    .min_h_0()
-                    .px(px(HEADER_PADDING - 12.))
-                    .py(px(8.))
-                    .overflow_y_scrollbar()
-                    .track_scroll(&self.scroll)
-                    .child(v_flex().w_full().max_w(px(LIST_MAX_WIDTH)).children(list)),
-                &self.scroll,
-                QUICK_VIEW_SCROLL_DIVIDER,
-            ))
             .into_any_element()
     }
 }
