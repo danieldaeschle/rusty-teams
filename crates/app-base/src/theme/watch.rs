@@ -31,7 +31,11 @@ impl ThemeWatcher {
     /// folder that was deleted and made again is a new folder to the file system, and a target
     /// that could not be watched is tried again.
     pub fn retarget(&mut self, targets: Vec<PathBuf>) {
-        let sender = self.sender.clone();
+        // A stopped filesystem watcher can still deliver a queued callback.
+        // Only the new watcher may send to the receiver we read after this call.
+        let (sender, changes) = unbounded();
+        self.sender = sender.clone();
+        self.changes = changes;
         let handler = move |event: notify::Result<notify::Event>| {
             if event.is_ok_and(|event| !event.kind.is_access()) {
                 let _ = sender.unbounded_send(());
@@ -77,7 +81,7 @@ mod tests {
     fn wait_for_change(watcher: &mut ThemeWatcher) -> bool {
         for _ in 0..50 {
             std::thread::sleep(Duration::from_millis(100));
-            if watcher.changed().now_or_never().is_some() {
+            if watcher.changed().now_or_never() == Some(true) {
                 return true;
             }
         }
@@ -110,6 +114,19 @@ mod tests {
         std::fs::remove_dir_all(dir.path().join("theme")).unwrap();
         std::fs::rename(dir.path().join("next"), dir.path().join("theme")).unwrap();
         assert!(wait_for_change(&mut watcher));
+    }
+
+    #[test]
+    fn retarget_ignores_queued_notifications_from_the_previous_watcher() {
+        let mut watcher = ThemeWatcher::new();
+        let old_sender = watcher.sender.clone();
+        old_sender.unbounded_send(()).unwrap();
+        watcher.retarget(Vec::new());
+
+        assert!(old_sender.unbounded_send(()).is_err());
+        assert_eq!(watcher.changed().now_or_never(), None);
+        watcher.sender.unbounded_send(()).unwrap();
+        assert_eq!(watcher.changed().now_or_never(), Some(true));
     }
 
     #[test]
