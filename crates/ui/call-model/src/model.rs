@@ -1250,6 +1250,10 @@ impl CallModel {
     pub fn connecting_text(&self) -> &'static str {
         match (self.kind, self.progress) {
             (CallKind::Meeting, _) => crate::i18n::tr_static("calls.model.joining"),
+            // A group chat's room rings nobody: no tile and no ringback, it is just joined.
+            (CallKind::Group, None) if !self.incoming && self.tiles.is_empty() => {
+                crate::i18n::tr_static("calls.model.joining")
+            }
             (_, _) if self.incoming => crate::i18n::tr_static("calls.model.connecting"),
             (_, Some(Progress::Ringing)) => crate::i18n::tr_static("calls.model.ringing"),
             _ => crate::i18n::tr_static("calls.model.calling"),
@@ -1704,6 +1708,19 @@ mod tests {
             "Connecting..."
         );
         assert_eq!(CallModel::test().connecting_text(), "Calling...");
+        let group_ring = CallModel::people(
+            "Team",
+            &[
+                ("8:orgid:a".into(), "Ada".into()),
+                ("8:orgid:b".into(), "Bea".into()),
+            ],
+        );
+        assert_eq!(group_ring.connecting_text(), "Calling...");
+        // A group chat's room invites nobody, so it is joined, not called.
+        assert_eq!(
+            CallModel::people("Team", &[]).connecting_text(),
+            "Joining..."
+        );
     }
 
     #[test]

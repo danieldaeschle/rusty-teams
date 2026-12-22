@@ -40,6 +40,7 @@ const TIMER_REFRESH: Duration = Duration::from_millis(500);
 const SHARE_SOURCES_EVERY_TICKS: u32 = 10;
 const DEMO_CONSULT_TARGET: (&str, &str) = ("8:orgid:demo-guest-1", "Jonas Ortega");
 const MEETING_KIND: &str = "meeting";
+const GROUP_CHAT_KIND: &str = "group";
 const DEMO_LOBBY_MEETING: &str = "demo-chat-meeting-retro";
 const DEMO_CROWD: usize = 11;
 const DEMO_SMALL_MEETING: usize = 4;
@@ -391,6 +392,22 @@ impl AppState {
             .iter()
             .find(|chat| chat.id == conversation_id);
         let group_chat = chat.is_some_and(|chat| chat.kind.eq_ignore_ascii_case("group"));
+        // Teams' Meet now in a group chat joins the room the chat already has; it only rings
+        // the members when nobody is in it. Ringing people who are already in this very
+        // call makes them "unavailable".
+        if group_chat && self.running_meeting(conversation_id).is_some() {
+            self.join_meeting_call(conversation_id, cx);
+            return;
+        }
+        // The group's Meet now button (the video start) opens the chat's room: it rings nobody
+        // and follows the camera choice saved from the prejoin (off by default), like every
+        // other join. "Audio call" from the same menu still rings the members.
+        let room = group_chat && with_video;
+        let with_video = if room {
+            self.join_options.camera_on
+        } else {
+            with_video
+        };
         let plan = chat.and_then(|chat| plan_for_chat(chat, self.directory.me.as_ref()));
         let Some(plan) = plan else {
             self.raise_notice(
@@ -400,15 +417,20 @@ impl AppState {
             );
             return;
         };
+        // A group chat's Meet now opens the chat's room and rings nobody, as in Teams: the
+        // others see the call in the chat and join it themselves.
         let spec = CallSpec::People {
-            callees: plan
-                .callees
-                .iter()
-                .map(|(mri, name)| Callee {
-                    mri: mri.clone(),
-                    display_name: name.clone(),
-                })
-                .collect(),
+            callees: if room {
+                Vec::new()
+            } else {
+                plan.callees
+                    .iter()
+                    .map(|(mri, name)| Callee {
+                        mri: mri.clone(),
+                        display_name: name.clone(),
+                    })
+                    .collect()
+            },
             thread_id: conversation_id.to_owned(),
         };
         let Some(handle) = self.place_call(
@@ -429,7 +451,12 @@ impl AppState {
             .filter_map(|(mri, _)| mri.strip_prefix(ORGID_PREFIX).map(str::to_owned))
             .collect();
         self.request_avatars(user_ids, cx);
-        let mut model = CallModel::people(&plan.title, &plan.callees);
+        let mut model = if room {
+            // Nobody is invited, so nobody is shown as ringing; people appear as they join.
+            CallModel::people(&plan.title, &[])
+        } else {
+            CallModel::people(&plan.title, &plan.callees)
+        };
         // A group chat stays a group call even when only one other person is left, matching
         // the invitation Teams receives and the incoming-ring path.
         if group_chat {
@@ -2078,12 +2105,22 @@ impl AppState {
         }
     }
 
+    /// Meeting chats and channels are always watched. A group chat is watched only while it is
+    /// the open one: its Join pill matters there, and every message in every group would
+    /// otherwise cost a request.
     pub fn watches_live_meeting(&self, conversation_id: &str) -> bool {
         let meeting_chat =
             self.sidebar.chats.iter().any(|chat| {
                 chat.id == conversation_id && chat.kind.eq_ignore_ascii_case(MEETING_KIND)
             });
+        let open_group = self.sidebar.chats.iter().any(|chat| {
+            chat.id == conversation_id && chat.kind.eq_ignore_ascii_case(GROUP_CHAT_KIND)
+        }) && self
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.conversation_id() == conversation_id);
         meeting_chat
+            || open_group
             || matches!(
                 selection_for(&self.sidebar, conversation_id),
                 Some(Selection::Channel(_))
@@ -4154,6 +4191,118 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn meet_now_in_a_group_with_a_running_call_joins_it_instead_of_ringing(
+        cx: &mut TestAppContext,
+    ) {
+        let app = app_with_chats(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let group = "19:group@thread.v2";
+                state.sidebar.chats.push(ChatRecord {
+                    id: group.into(),
+                    kind: "group".into(),
+                    members: vec![
+                        MemberRecord {
+                            user_id: Some("me-id".into()),
+                            display_name: "Me".into(),
+                        },
+                        MemberRecord {
+                            user_id: Some("bea-id".into()),
+                            display_name: "Bea".into(),
+                        },
+                        MemberRecord {
+                            user_id: Some("cy-id".into()),
+                            display_name: "Cy".into(),
+                        },
+                    ],
+                    ..Default::default()
+                });
+                assert!(
+                    !state.watches_live_meeting(group),
+                    "a closed group is not watched"
+                );
+                state.selection = Some(Selection::Chat(group.into()));
+                assert!(state.watches_live_meeting(group));
+                state.demo_live_meetings();
+                let mut live = state.live_meetings["demo-chat-meeting-standup"].clone();
+                live.thread_id = group.into();
+                state.live_meetings.insert(group.into(), live);
+                state.start_chat_video_call(group, cx);
+                assert!(state.call.is_none(), "no ringing call is placed");
+                let pending = state.prejoin.as_ref().expect("the prejoin opens");
+                assert_eq!(pending.join.target.thread_id, group);
+            })
+        });
+    }
+
+    fn app_with_group(cx: &mut TestAppContext, group: &str) -> Entity<AppState> {
+        let app = app_with_chats(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                state.mode.demo = true;
+                state.sidebar.chats.push(ChatRecord {
+                    id: group.into(),
+                    kind: "group".into(),
+                    members: ["me-id", "bea-id", "cy-id"]
+                        .into_iter()
+                        .map(|id| MemberRecord {
+                            user_id: Some(id.into()),
+                            display_name: id.into(),
+                        })
+                        .collect(),
+                    ..Default::default()
+                });
+            })
+        });
+        app
+    }
+
+    fn camera_commands(control: &mut CallControl) -> Vec<bool> {
+        let mut seen = Vec::new();
+        while let Some(command) = control.try_recv_command() {
+            if let CallCommand::SetCamera(on) = command {
+                seen.push(on);
+            }
+        }
+        seen
+    }
+
+    #[gpui_kit::test]
+    fn meet_now_in_a_group_follows_the_saved_camera_choice(cx: &mut TestAppContext) {
+        let group = "19:group@thread.v2";
+        let app = app_with_group(cx, group);
+        for (saved, expected) in [(false, Vec::new()), (true, vec![true])] {
+            let (handle, mut control) = call_channel();
+            cx.update(|cx| {
+                app.update(cx, |state, cx| {
+                    state.call = None;
+                    state.join_options.camera_on = saved;
+                    state.next_demo_call = Some(handle);
+                    state.start_chat_video_call(group, cx);
+                    assert!(state.call.is_some(), "the room opens");
+                })
+            });
+            assert_eq!(camera_commands(&mut control), expected, "saved={saved}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_group_audio_call_keeps_the_camera_off_whatever_was_saved(cx: &mut TestAppContext) {
+        let group = "19:group@thread.v2";
+        let app = app_with_group(cx, group);
+        let (handle, mut control) = call_channel();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.join_options.camera_on = true;
+                state.next_demo_call = Some(handle);
+                state.start_chat_call(group, cx);
+                assert!(state.call.is_some());
+            })
+        });
+        assert!(camera_commands(&mut control).is_empty());
+    }
+
+    #[gpui_kit::test]
     fn a_missed_call_finds_the_one_on_one_chat_of_the_caller(cx: &mut TestAppContext) {
         let app = app_with_chats(cx);
         cx.update(|cx| {
@@ -4207,13 +4356,31 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn only_meeting_chats_and_channels_watch_for_a_running_meeting(cx: &mut TestAppContext) {
+    fn meeting_chats_channels_and_the_open_group_watch_for_a_running_meeting(
+        cx: &mut TestAppContext,
+    ) {
         let app = app_with_chats(cx);
         cx.update(|cx| {
             app.update(cx, |state, _| {
                 assert!(state.watches_live_meeting("19:meeting@thread.v2"));
                 assert!(!state.watches_live_meeting("19:dm@unq.gbl.spaces"));
                 assert!(!state.watches_live_meeting("19:unknown"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_group_is_watched_only_while_it_is_the_open_chat(cx: &mut TestAppContext) {
+        let group = "19:group@thread.v2";
+        let other = "19:other@thread.v2";
+        let app = app_with_group(cx, group);
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                assert!(!state.watches_live_meeting(group));
+                state.selection = Some(Selection::Chat(group.into()));
+                assert!(state.watches_live_meeting(group));
+                state.selection = Some(Selection::Chat(other.into()));
+                assert!(!state.watches_live_meeting(group));
             })
         });
     }
