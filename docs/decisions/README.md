@@ -72,6 +72,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0056](0056-agents-change-own-messages-through-review.md) | Agents change the user's own messages through the same review as reactions |
 | [0057](0057-personal-handoff-carries-the-live-session.md) | The personal handoff carries the Teams Free session |
 | [0058](0058-snap-profile-and-leftover-sign-out.md) | Snap Firefox keeps its profile under ~/snap; leftover holders defer only that profile |
-| [0059](0059-partial-meeting-join-answer.md) | A meeting join answer that lists only the joiner is partial |
+| [0059](0059-linux-macos-sleep-the-idle-browser.md) | Linux and macOS stop the idle managed browser |
+| [0060](0060-partial-meeting-join-answer.md) | A meeting join answer that lists only the joiner is partial |
 
-Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).
+Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

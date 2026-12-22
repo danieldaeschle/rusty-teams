@@ -415,6 +415,7 @@ impl BrowserHost {
         browser: browser::Browser,
         headless_notify: Arc<Notify>,
         expected_personal_account: Option<String>,
+        park: Arc<ParkClock>,
     ) {
         let mut tracker = HideAfterLogin::default();
         let mut follow = PersonalFollow::default();
@@ -507,10 +508,14 @@ impl BrowserHost {
                 }
                 log::info!("Teams sign-in finished: moving Chrome to the background");
                 self.publish_sign_in(BrowserSignInState::Finishing);
-                let hidden = if let Some(realm) = guest.as_deref() {
-                    browser.headless_on_tenant(realm).await
-                } else {
-                    browser.headless().await
+                let hidden = match hide_headless(
+                    guest.as_deref(),
+                    self.0.context == TeamsContext::Personal,
+                    browser.behind_mcas(),
+                ) {
+                    HideHeadless::Guest(realm) => browser.headless_on_tenant(realm).await,
+                    HideHeadless::Parked => browser.headless_parked().await,
+                    HideHeadless::Teams => browser.headless().await,
                 };
                 if let Err(error) = hidden {
                     log::error!("Failed to switch Chrome to headless: {error}");
@@ -521,6 +526,7 @@ impl BrowserHost {
                     if let Some(realm) = guest {
                         self.set_guest_session_tenant(Some(realm));
                     }
+                    park.touch();
                     headless_notify.notify_waiters();
                     self.trigger_live_retry();
                 }
@@ -595,6 +601,8 @@ impl BrowserHost {
         let _ = meta;
         let (init_done_tx, init_done_rx) = watch::channel(false);
         let headless_notify = Arc::new(Notify::new());
+        let park = ParkClock::new();
+        let hide_park = park.clone();
         let supervisor_browser = browser.clone();
         let supervisor_notify = headless_notify.clone();
         let supervisor_expected_account = expected_personal_account.clone();
@@ -641,6 +649,7 @@ impl BrowserHost {
                         supervisor_browser.clone(),
                         supervisor_notify.clone(),
                         supervisor_expected_account,
+                        hide_park.clone(),
                     ),
             );
             let mut watchdog = browser::Watchdog::spawn(
@@ -708,12 +717,16 @@ impl BrowserHost {
                 }
             }
         });
-        let park = ParkClock::new();
         // Parking navigates over a raw CDP transport, so Chromium Work browsers only.
         if browser.bidi().is_none() && !personal {
             let host = self.clone();
             let on_guest_tenant = move || host.guest_session_tenant().is_some();
             linux_park::spawn(park.clone(), browser.clone(), endpoint, on_guest_tenant);
+        }
+        if !personal {
+            let host = self.clone();
+            let on_guest_tenant = move || host.guest_session_tenant().is_some();
+            linux_park::spawn_sleep(park.clone(), browser.clone(), personal, on_guest_tenant);
         }
         Arc::new(LinuxTransport::new(
             endpoint,
@@ -1179,6 +1192,24 @@ impl TypedEmail {
     }
 }
 
+/// Where the hidden browser opens after the sign-in window closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HideHeadless<'a> {
+    Guest(&'a str),
+    Parked,
+    Teams,
+}
+
+fn hide_headless(guest: Option<&str>, personal: bool, behind_mcas: bool) -> HideHeadless<'_> {
+    if let Some(realm) = guest {
+        HideHeadless::Guest(realm)
+    } else if personal || behind_mcas {
+        HideHeadless::Teams
+    } else {
+        HideHeadless::Parked
+    }
+}
+
 /// One look at the visible sign-in window: whether it may hide now. A ready session has signed
 /// in, so the typed email goes at the first one. The window may be closed, or the app quit,
 /// before the session has been ready long enough to hide the window.
@@ -1524,6 +1555,19 @@ impl LinuxTransport {
             reason: browser::BrowserError::PortTaken(port).to_string(),
         })
     }
+
+    async fn wake_if_asleep(&self, parked: bool) -> session::Result<()> {
+        if !self.browser.is_asleep() {
+            return Ok(());
+        }
+        self.browser
+            .wake_from_sleep(parked)
+            .await
+            .map_err(|error| session::Error::NoBrowser {
+                endpoint: format!("127.0.0.1:{}", self.browser.config().port),
+                reason: error.to_string(),
+            })
+    }
 }
 
 impl session::Transport for LinuxTransport {
@@ -1543,6 +1587,16 @@ impl session::Transport for LinuxTransport {
         Box::pin(async move {
             let mut init_done = self.init_done.clone();
             let _ = tokio::time::timeout(STARTUP_WAIT, init_done.wait_for(|done| *done)).await;
+            if self.browser.is_asleep() {
+                let profile = std::path::Path::new(&self.browser.config().profile);
+                if profile.exists() {
+                    return Ok(());
+                }
+                return Err(session::Error::NoBrowser {
+                    endpoint: format!("127.0.0.1:{}", self.browser.config().port),
+                    reason: "the sleeping browser profile is missing".into(),
+                });
+            }
             let mut down_since: Option<tokio::time::Instant> = None;
             let mut unverified_since: Option<tokio::time::Instant> = None;
             let mut logged_unverified = false;
@@ -1612,6 +1666,8 @@ impl session::Transport for LinuxTransport {
             if self.browser.is_visible_managed() {
                 return Ok(None);
             }
+            // Parked wake: token lookup on robots.txt. MCAS cannot use the park page.
+            self.wake_if_asleep(!self.browser.behind_mcas()).await?;
             self.park.touch();
             self.inner.open(app, with_events).await
         })
@@ -1624,6 +1680,7 @@ impl session::Transport for LinuxTransport {
             if self.browser.is_visible_managed() {
                 return Ok(());
             }
+            self.wake_if_asleep(false).await?;
             self.park.touch();
             self.inner.wake(app).await
         })
@@ -1640,6 +1697,12 @@ impl session::Transport for LinuxTransport {
                 return Ok(session::Diagnosis {
                     login_pending: true,
                     app_tab_open: false,
+                });
+            }
+            if self.browser.is_asleep() {
+                return Ok(session::Diagnosis {
+                    login_pending: false,
+                    app_tab_open: true,
                 });
             }
             let diagnosis = self.inner.diagnose(apps).await?;
@@ -1661,6 +1724,10 @@ impl session::Transport for LinuxTransport {
     fn hold(&self, app: session::App, held: bool) {
         self.park.hold(held);
         self.inner.hold(app, held)
+    }
+
+    fn resting(&self) -> bool {
+        self.browser.is_asleep()
     }
 }
 
@@ -2215,6 +2282,17 @@ mod tests {
         for _ in 0..HIDE_STABLE_CHECKS + 2 {
             assert!(!tracker.step(Some(&teams), false));
         }
+    }
+
+    #[test]
+    fn hide_after_login_parks_work_and_keeps_guest_and_mcas_on_teams() {
+        assert_eq!(hide_headless(None, false, false), HideHeadless::Parked);
+        assert_eq!(hide_headless(None, true, false), HideHeadless::Teams);
+        assert_eq!(hide_headless(None, false, true), HideHeadless::Teams);
+        assert_eq!(
+            hide_headless(Some("guest-tenant"), false, false),
+            HideHeadless::Guest("guest-tenant")
+        );
     }
 
     #[test]

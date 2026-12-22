@@ -4,7 +4,7 @@ date: 2026-12-20
 superseded-by:
 ---
 
-# ADR 0059: A meeting join answer that lists only the joiner is partial
+# ADR 0060: A meeting join answer that lists only the joiner is partial
 
 ## Context
 

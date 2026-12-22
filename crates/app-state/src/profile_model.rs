@@ -8,6 +8,7 @@ pub const PROFILE_MAX_AGE: Duration = Duration::from_secs(10 * 60);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContactKind {
     Email,
+    Chat,
     WorkPhone,
     MobilePhone,
     Office,
@@ -77,6 +78,7 @@ pub fn contact_rows(profile: &PersonProfile) -> Vec<ContactRow> {
         }
     };
     push(ContactKind::Email, present(&profile.email));
+    push(ContactKind::Chat, present(&profile.user_principal_name));
     for phone in &profile.work_phones {
         push(ContactKind::WorkPhone, present(&Some(phone.clone())));
     }
@@ -113,6 +115,7 @@ mod tests {
             company: None,
             office_location: None,
             email: None,
+            user_principal_name: None,
             work_phones: Vec::new(),
             mobile_phone: None,
             manager: None,
@@ -215,6 +218,26 @@ mod tests {
             ]
         );
         assert!(contact_rows(&profile()).is_empty());
+    }
+
+    #[test]
+    fn the_chat_address_follows_the_email() {
+        let mut person = profile();
+        person.email = Some("ada@example.com".into());
+        person.user_principal_name = Some("1001@corp.example.com".into());
+        person.mobile_phone = Some("+49 2".into());
+        let row = |kind, value: &str| ContactRow {
+            kind,
+            value: value.into(),
+        };
+        assert_eq!(
+            contact_rows(&person),
+            [
+                row(ContactKind::Email, "ada@example.com"),
+                row(ContactKind::Chat, "1001@corp.example.com"),
+                row(ContactKind::MobilePhone, "+49 2"),
+            ]
+        );
     }
 
     #[test]
