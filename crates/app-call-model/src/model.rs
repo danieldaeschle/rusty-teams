@@ -935,7 +935,13 @@ impl CallModel {
             self.kind = CallKind::Group;
         }
         let own_mri = self.own_mri.clone();
-        let listed = |mri: &str| entries.iter().any(|entry| entry.mri == mri);
+        let listed = |mri: &str| {
+            let mri_user = user_id_from_mri(mri);
+            entries.iter().any(|entry| {
+                entry.mri == mri
+                    || (mri_user.is_some() && user_id_from_mri(&entry.mri) == mri_user)
+            })
+        };
         if self
             .pinned
             .as_deref()

@@ -1675,14 +1675,21 @@ impl AppState {
         );
         launcher.set_default_camera(self.call_camera.clone());
         launcher.set_default_mic(self.call_mic);
+        let generation = self.personal_realtime_generation;
         self.call_launcher = Some(launcher);
         cx.spawn(async move |this, cx| {
             while let Some(event) = ring_rx.recv().await {
                 let updated = this.update(cx, |state, cx| {
+                    if state.personal_session.is_none()
+                        || state.personal_realtime_generation != generation
+                    {
+                        return false;
+                    }
                     state.on_engine_event(event, cx);
                     cx.notify();
+                    true
                 });
-                if updated.is_err() {
+                if !matches!(updated, Ok(true)) {
                     break;
                 }
             }
@@ -2357,6 +2364,7 @@ impl AppState {
                     if let Some(session) = self.personal_session.take() {
                         session.revoke();
                         self.call_launcher = None;
+                        self.rings = Rings::default();
                     }
                     self.personal_realtime_started = false;
                     self.personal_realtime_generation =
@@ -2676,6 +2684,7 @@ impl AppState {
                 self.resend_pending_receipts(&session);
                 self.start_personal_realtime(session.clone(), cx);
                 self.call_launcher = None;
+                self.rings = Rings::default();
                 self.ensure_personal_call_launcher(cx);
                 self.resend_outbox(cx);
                 cx.emit(AppEvent::Directory);
