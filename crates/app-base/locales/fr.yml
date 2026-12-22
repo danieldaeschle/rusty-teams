@@ -1941,6 +1941,11 @@ composer:
     delete_column: "Supprimer la colonne"
     delete_table: "Supprimer le tableau"
   code_plain_text: "Texte brut"
+  voice_record: "Enregistrer un message vocal"
+  voice_stop: "Arrêter et envoyer le message vocal"
+  voice_sending: "Envoi…"
+  voice_sending_tooltip: "Envoi du message vocal…"
+  voice_sent: "Message vocal envoyé"
 fun_picker:
   popular: Populaires
   recent: Récemment utilisés

@@ -1941,6 +1941,11 @@ composer:
     delete_column: "Видалити стовпець"
     delete_table: "Видалити таблицю"
   code_plain_text: "Звичайний текст"
+  voice_record: "Записати голосове повідомлення"
+  voice_stop: "Зупинити й надіслати голосове повідомлення"
+  voice_sending: "Надсилання…"
+  voice_sending_tooltip: "Надсилання голосового повідомлення…"
+  voice_sent: "Голосове повідомлення надіслано"
 fun_picker:
   popular: Популярні
   recent: Нещодавно використані

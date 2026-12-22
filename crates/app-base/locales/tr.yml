@@ -1941,6 +1941,11 @@ composer:
     delete_column: Sütunu sil
     delete_table: Tabloyu sil
   code_plain_text: Düz metin
+  voice_record: "Sesli mesaj kaydet"
+  voice_stop: "Durdur ve sesli mesajı gönder"
+  voice_sending: "Gönderiliyor…"
+  voice_sending_tooltip: "Sesli mesaj gönderiliyor…"
+  voice_sent: "Sesli mesaj gönderildi"
 fun_picker:
   popular: Popüler
   recent: Son kullanılanlar

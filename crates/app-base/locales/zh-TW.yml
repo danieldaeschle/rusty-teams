@@ -1941,6 +1941,11 @@ composer:
     delete_column: "刪除欄"
     delete_table: "刪除表格"
   code_plain_text: "純文字"
+  voice_record: "錄製語音訊息"
+  voice_stop: "停止並傳送語音訊息"
+  voice_sending: "正在傳送…"
+  voice_sending_tooltip: "正在傳送語音訊息…"
+  voice_sent: "已傳送語音訊息"
 fun_picker:
   popular: 熱門
   recent: 最近使用

@@ -1229,6 +1229,7 @@ impl Composer {
         self.reply = reply;
         if self.reply.is_some() {
             self.editing = None;
+            self.voice_recording = None;
         }
         self.schedule_draft_save(cx);
         cx.notify();

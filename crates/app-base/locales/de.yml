@@ -1941,6 +1941,11 @@ composer:
     delete_column: "Spalte löschen"
     delete_table: "Tabelle löschen"
   code_plain_text: "Nur Text"
+  voice_record: "Sprachnachricht aufnehmen"
+  voice_stop: "Aufnahme stoppen und Sprachnachricht senden"
+  voice_sending: "Wird gesendet…"
+  voice_sending_tooltip: "Sprachnachricht wird gesendet…"
+  voice_sent: "Sprachnachricht gesendet"
 fun_picker:
   popular: Beliebt
   recent: Zuletzt verwendet
