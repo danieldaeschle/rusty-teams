@@ -486,6 +486,33 @@ pub fn message_body(
     open_image: Option<&ImageActions>,
     cx: &App,
 ) -> Vec<AnyElement> {
+    message_body_with_trailing_room(
+        blocks,
+        images,
+        local_images,
+        sent_previews,
+        id,
+        own,
+        None,
+        directory,
+        open_image,
+        cx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn message_body_with_trailing_room(
+    blocks: &[Block],
+    images: &[ImageRef],
+    local_images: &[LocalImage],
+    sent_previews: &[LocalImage],
+    id: &str,
+    own: bool,
+    trailing_room: Option<usize>,
+    directory: &Directory,
+    open_image: Option<&ImageActions>,
+    cx: &App,
+) -> Vec<AnyElement> {
     let placed_view = |url: &str, key: &str| -> Option<AnyElement> {
         match placement(url, images, local_images.len())? {
             Placement::Remote(position) => Some(image_view(
@@ -502,17 +529,25 @@ pub fn message_body(
         }
     };
     if !blocks.iter().any(draws_images) {
-        return vec![render_blocks_with_images(blocks, id, own, cx, &placed_view)];
+        return vec![render_blocks_with_images(
+            blocks,
+            id,
+            own,
+            trailing_room,
+            cx,
+            &placed_view,
+        )];
     }
     let mut elements = Vec::new();
     let mut run_start = 0;
-    let render_run = |start: usize, end: usize, elements: &mut Vec<AnyElement>| {
+    let render_run = |start: usize, end: usize, room: Option<usize>, elements: &mut Vec<_>| {
         if end > start {
             let part_id = format!("{id}-part-{start}");
             elements.push(render_blocks_with_images(
                 &blocks[start..end],
                 &part_id,
                 own,
+                room,
                 cx,
                 &placed_view,
             ));
@@ -522,7 +557,7 @@ pub fn message_body(
         if !draws_images(block) {
             continue;
         }
-        render_run(run_start, index, &mut elements);
+        render_run(run_start, index, None, &mut elements);
         run_start = index + 1;
         match block {
             Block::Image { url } => elements.extend(placed_view(url, id)),
@@ -537,7 +572,7 @@ pub fn message_body(
             _ => {}
         }
     }
-    render_run(run_start, blocks.len(), &mut elements);
+    render_run(run_start, blocks.len(), trailing_room, &mut elements);
     elements
 }
 

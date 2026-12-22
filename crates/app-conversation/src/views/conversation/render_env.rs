@@ -58,73 +58,80 @@ impl RenderEnv {
 
     fn request_missing_media(&self, message: &MessageRow, cx: &mut App) {
         let show_own = self.show_own_sender(cx);
-        let senders: Vec<String> = ((!message.own || show_own) && !message.series.has_prev)
-            .then(|| message.avatar_id())
-            .flatten()
-            .into_iter()
-            .chain(
-                message
-                    .reactions
-                    .iter()
-                    .flat_map(|chip| chip.reactors.iter())
-                    .filter_map(|reactor| reactor.user_id.clone()),
-            )
-            .filter(|sender| self.app.read(cx).directory.avatar(sender).is_none())
-            .collect();
+        let (senders, missing_images, public_missing) = {
+            let app = self.app.read(cx);
+            let senders: Vec<String> = ((!message.own || show_own) && !message.series.has_prev)
+                .then(|| message.avatar_id())
+                .flatten()
+                .into_iter()
+                .chain(
+                    message
+                        .reactions
+                        .iter()
+                        .flat_map(|chip| chip.reactors.iter())
+                        .filter_map(|reactor| reactor.user_id.clone()),
+                )
+                .filter(|sender| app.directory.avatar(sender).is_none())
+                .collect();
+            let missing_images: Vec<ImageRef> = message
+                .images
+                .iter()
+                .cloned()
+                .chain(message.link_preview.as_ref().and_then(LinkPreview::image))
+                .chain(
+                    message
+                        .call
+                        .as_ref()
+                        .and_then(|call| call.recap.as_ref()?.recording.thumbnail.clone()),
+                )
+                .chain(message.files.iter().filter_map(FileCard::preview))
+                .chain(message.banner.as_ref().and_then(AnnouncementBanner::image))
+                .chain(account_card_images(&message.adaptive_cards))
+                .chain(
+                    message
+                        .reactions
+                        .iter()
+                        .filter_map(ReactionChip::custom_emoji_image),
+                )
+                .chain(message.jumbo.iter().flatten().filter_map(|emoji| {
+                    let key = emoji.id.as_deref()?;
+                    chatsvc::custom_emoji(key)?;
+                    crate::rows::custom_emoji_image(key)
+                }))
+                .chain(
+                    // A jumbo row draws its emoji big and animated, not its text blocks.
+                    (message.jumbo.is_none())
+                        .then(|| app_ui_kit::render::blocks::emoji_urls(&message.blocks))
+                        .into_iter()
+                        .flatten()
+                        .map(inline_emoji_image),
+                )
+                .filter(|image| {
+                    app.directory.image(&image.url).is_none()
+                        && !app.directory.images_requested.contains(&image.url)
+                        && !app.directory.image_in_cooldown(&image.url)
+                })
+                .collect();
+            let public_missing = app.loads_public_images()
+                && public_card_images(&message.adaptive_cards).any(|image| {
+                    app.directory.image(&image.url).is_none()
+                        && !app.directory.images_requested.contains(&image.url)
+                        && !app.directory.image_in_cooldown(&image.url)
+                });
+            (senders, missing_images, public_missing)
+        };
         if !senders.is_empty() {
             let app = self.app.clone();
             cx.defer(move |cx| {
                 app.update(cx, |state, cx| state.request_avatars(senders, cx));
             });
         }
-        let missing_images: Vec<ImageRef> = message
-            .images
-            .iter()
-            .cloned()
-            .chain(message.link_preview.as_ref().and_then(LinkPreview::image))
-            .chain(
-                message
-                    .call
-                    .as_ref()
-                    .and_then(|call| call.recap.as_ref()?.recording.thumbnail.clone()),
-            )
-            .chain(message.files.iter().filter_map(FileCard::preview))
-            .chain(message.banner.as_ref().and_then(AnnouncementBanner::image))
-            .chain(account_card_images(&message.adaptive_cards))
-            .chain(
-                message
-                    .reactions
-                    .iter()
-                    .filter_map(ReactionChip::custom_emoji_image),
-            )
-            .chain(message.jumbo.iter().flatten().filter_map(|emoji| {
-                let key = emoji.id.as_deref()?;
-                chatsvc::custom_emoji(key)?;
-                crate::rows::custom_emoji_image(key)
-            }))
-            .chain(
-                // A jumbo row draws its emoji big and animated, not its text blocks.
-                (message.jumbo.is_none())
-                    .then(|| app_ui_kit::render::blocks::emoji_urls(&message.blocks))
-                    .into_iter()
-                    .flatten()
-                    .map(inline_emoji_image),
-            )
-            .filter(|image| self.app.read(cx).directory.image(&image.url).is_none())
-            .collect();
         if !missing_images.is_empty() {
             let app = self.app.clone();
             cx.defer(move |cx| {
                 app.update(cx, |state, cx| state.request_images(missing_images, cx));
             });
         }
-        let app = self.app.read(cx);
-        let public_missing = app.loads_public_images()
-            && public_card_images(&message.adaptive_cards).any(|image| {
-                app.directory.image(&image.url).is_none()
-                    && !app.directory.images_requested.contains(&image.url)
-                    && !app.directory.image_in_cooldown(&image.url)
-            });
         if public_missing {
             let app = self.app.clone();
             let cards = message.adaptive_cards.clone();
@@ -575,11 +582,15 @@ impl RenderEnv {
         let show_own = self.show_own_sender(cx);
         let Some(sender_id) = message
             .sender_id
-            .clone()
+            .as_deref()
             .filter(|_| !message.own || show_own)
         else {
             return;
         };
+        if !self.app.read(cx).needs_presence_request(sender_id) {
+            return;
+        }
+        let sender_id = sender_id.to_owned();
         let app = self.app.clone();
         cx.defer(move |cx| {
             app.update(cx, |state, cx| state.request_presence(vec![sender_id], cx));
