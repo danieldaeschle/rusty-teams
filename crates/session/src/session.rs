@@ -814,8 +814,11 @@ impl Session {
             // A write that already left must not run twice. A read can reopen: after sleep the
             // old tab connection is dead, and the reopen wakes the browser on the park page.
             if !has_write {
+                // A revoke during the first read must stay LoginRequired, not retry on a new tab.
+                self.ensure_live()?;
                 match self.transport.open(app, false).await {
                     Ok(Some((control, _))) => {
+                        self.ensure_live()?;
                         outcome = control
                             .evaluate_request(
                                 expression,
@@ -827,8 +830,13 @@ impl Session {
                             *slot = Some(control);
                         }
                     }
-                    Ok(None) => {}
-                    Err(error) => return Err(error),
+                    Ok(None) => {
+                        self.ensure_live()?;
+                    }
+                    Err(error) => {
+                        self.ensure_live()?;
+                        return Err(error);
+                    }
                 }
             }
         }
@@ -1729,5 +1737,97 @@ mod tests {
         let outcome = pending.await.unwrap();
         assert!(outcome.is_err(), "{outcome:?}");
         assert_eq!(tab.expressions(), ["write"]);
+    }
+
+    struct FailFirstRead {
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+        opens: Arc<AtomicUsize>,
+        evaluates: Arc<AtomicUsize>,
+    }
+
+    impl Transport for FailFirstRead {
+        fn check(&self) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(&self, app: App, _with_events: bool) -> BoxFuture<'_, Result<Option<OpenedTab>>> {
+            let entered = self.entered.clone();
+            let release = self.release.clone();
+            let opens = self.opens.clone();
+            let evaluates = self.evaluates.clone();
+            Box::pin(async move {
+                if app != App::Teams {
+                    return Ok(None);
+                }
+                opens.fetch_add(1, Ordering::SeqCst);
+                let crate::events::TabChannel {
+                    control,
+                    mut commands,
+                    ..
+                } = crate::events::TabChannel::new(false);
+                tokio::spawn(async move {
+                    while let Some(mut command) = commands.recv().await {
+                        if !command.begin_dispatch() {
+                            continue;
+                        }
+                        if command.method != "Runtime.evaluate" {
+                            command.respond(Ok(json!({})));
+                            continue;
+                        }
+                        let n = evaluates.fetch_add(1, Ordering::SeqCst) + 1;
+                        if n == 1 {
+                            entered.notify_one();
+                            release.notified().await;
+                            command.respond(Err(Error::Cdp("tab closed".into())));
+                        } else {
+                            command.respond(Ok(json!({"result": {"value": 1}})));
+                        }
+                    }
+                });
+                Ok(Some((control, None)))
+            })
+        }
+
+        fn wake(&self, _app: App) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
+            Box::pin(async { Ok(Diagnosis::default()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_revoked_read_does_not_retry_on_a_new_tab() {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let transport = Arc::new(FailFirstRead {
+            entered: entered.clone(),
+            release: release.clone(),
+            opens: Arc::new(AtomicUsize::new(0)),
+            evaluates: Arc::new(AtomicUsize::new(0)),
+        });
+        let session = Session::with_transport(transport.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let pending = {
+            let session = session.clone();
+            tokio::spawn(async move {
+                session
+                    .evaluate_in_allowing(App::Teams, "read", Duration::ZERO, false)
+                    .await
+            })
+        };
+        entered.notified().await;
+        session.revoke();
+        release.notify_one();
+        let outcome = pending.await.unwrap();
+        assert!(
+            matches!(&outcome, Err(Error::LoginRequired(detail)) if detail == PERSONAL_SESSION_WITHDRAWN),
+            "{outcome:?}"
+        );
+        assert_eq!(transport.evaluates.load(Ordering::SeqCst), 1);
+        assert_eq!(transport.opens.load(Ordering::SeqCst), 1);
     }
 }
