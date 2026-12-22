@@ -203,40 +203,44 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
         .as_ref()
         .and_then(|path| std::fs::read_to_string(path).ok())
         .unwrap_or_default();
-    let leftover_text = leftover_file
+    let leftover_read = leftover_file
         .as_ref()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .unwrap_or_default();
+        .map(|path| std::fs::read_to_string(path));
+    let (leftover_text, leftover_read_error) = match leftover_read {
+        Some(Ok(text)) => (text, None),
+        Some(Err(error)) => (String::new(), Some(error.to_string())),
+        None => (String::new(), None),
+    };
     let parsed = parse_marker(&marker_text);
     let leftover = leftover_profiles(&leftover_text, &parsed.remaining, data_dir);
     let attempt = parsed.attempts.max(parse_marker(&leftover_text).attempts) + 1;
     app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
+    let successor = successor_session_present(data_dir);
 
-    let outcome = if !leftover.is_empty() && successor_session_present(data_dir) {
-        // A later sign-in reused the same profile path; do not stop or erase that session.
+    if leftover_file.is_some() && leftover.is_empty() && marker.is_none() {
+        let failed =
+            leftover_read_error.unwrap_or_else(|| "leftover profile list unreadable".to_owned());
+        app_base::diagnostics::record(format!("sign-out: {failed}"));
+        if attempt < MAX_ATTEMPTS {
+            return Some("sign_out.incomplete");
+        }
+        if let Some(path) = leftover_path(account) {
+            let _ = std::fs::remove_file(path);
+        }
+        return Some("sign_out.given_up");
+    }
+
+    let outcome = if successor {
         app_base::diagnostics::record(
             "sign-out: leftover profiles skipped, a later sign-in is using this account",
         );
-        if marker.is_some() {
-            remove_account(account, data_dir, false)
-        } else {
-            RemovalOutcome {
-                errors: Vec::new(),
-                remaining: Vec::new(),
-                aborted: false,
-            }
+        RemovalOutcome {
+            errors: Vec::new(),
+            remaining: Vec::new(),
+            aborted: false,
         }
-    } else if marker.is_some()
-        && parsed
-            .remaining
-            .iter()
-            .all(|path| !path.starts_with(data_dir))
-    {
-        remove_account(account, data_dir, true)
-    } else if !leftover.is_empty() && marker.is_none() {
+    } else if marker.is_none() {
         remove_remaining(&leftover)
-    } else if !parsed.remaining.is_empty() {
-        remove_remaining(&parsed.remaining)
     } else {
         remove_account(account, data_dir, true)
     };
@@ -244,6 +248,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
     let mut remaining = outcome.remaining;
     let mut errors = outcome.errors;
     if !outcome.aborted
+        && !successor
         && parsed.remaining.is_empty()
         && leftover.is_empty()
         && let Some(path) = app_base::account_context::AccountContext::path(account)
@@ -255,24 +260,37 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
         }
     }
 
-    let (account_remaining, leftover_remaining) = split_outside_data_dir(remaining, data_dir);
-    let needs_account_retry = outcome.aborted || !account_remaining.is_empty();
-    let needs_leftover_retry = !leftover_remaining.is_empty();
+    let (account_remaining, mut leftover_remaining) = split_outside_data_dir(remaining, data_dir);
+    if outcome.aborted {
+        leftover_remaining.extend(leftover);
+        leftover_remaining.sort();
+        leftover_remaining.dedup();
+    }
+    let needs_account_retry = !successor && (outcome.aborted || !account_remaining.is_empty());
+    let needs_leftover_retry = !successor && !leftover_remaining.is_empty();
 
     if !needs_account_retry && !needs_leftover_retry {
-        if let Some(path) = &marker {
-            let _ = std::fs::remove_file(path);
-        }
         if let Some(path) = leftover_path(account) {
             let _ = std::fs::remove_file(path);
         }
-        app_base::account_context::clear_and_skip_profile_detection(account);
-        app_base::diagnostics::record("sign-out: account removed from this device");
+        if let Some(path) = &marker {
+            let _ = std::fs::remove_file(path);
+        }
+        if !successor {
+            app_base::account_context::clear_and_skip_profile_detection(account);
+            app_base::diagnostics::record("sign-out: account removed from this device");
+        }
         return None;
     }
 
     let failed = errors.join("; ");
     if attempt < MAX_ATTEMPTS {
+        if !write_leftover(account, attempt, &leftover_remaining) {
+            app_base::diagnostics::record(format!(
+                "sign-out: leftover list not saved, marker kept: {failed}"
+            ));
+            return Some("sign_out.incomplete");
+        }
         let marker_ok = match (needs_account_retry, marker_path(account)) {
             (true, Some(path)) => std::fs::write(&path, attempt.to_string()).is_ok(),
             (false, Some(path)) => {
@@ -281,18 +299,17 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
             }
             _ => true,
         };
-        let leftover_ok = write_leftover(account, attempt, &leftover_remaining);
-        if marker_ok && leftover_ok {
+        if marker_ok {
             app_base::diagnostics::record(format!(
                 "sign-out: tries again on the next start: {failed}"
             ));
             return Some("sign_out.incomplete");
         }
     }
-    if let Some(path) = &marker {
+    if let Some(path) = leftover_path(account) {
         let _ = std::fs::remove_file(path);
     }
-    if let Some(path) = leftover_path(account) {
+    if let Some(path) = &marker {
         let _ = std::fs::remove_file(path);
     }
     app_base::diagnostics::record(format!("sign-out: given up: {failed}"));
@@ -364,7 +381,9 @@ fn split_outside_data_dir(
 }
 
 fn successor_session_present(data_dir: &Path) -> bool {
-    !account_paths(data_dir).is_empty()
+    data_dir
+        .join(app_base::account_context::CONTEXT_FILE)
+        .exists()
 }
 
 fn write_leftover(account: &Account, attempts: u32, remaining: &[PathBuf]) -> bool {
@@ -777,10 +796,12 @@ mod tests {
     }
 
     #[test]
-    fn a_data_folder_with_caches_counts_as_a_successor_session() {
+    fn a_saved_account_context_counts_as_a_successor_session() {
         let root = tempfile::tempdir().unwrap();
         assert!(!successor_session_present(root.path()));
         std::fs::write(root.path().join("cache.sqlite3"), b"x").unwrap();
+        assert!(!successor_session_present(root.path()));
+        std::fs::write(root.path().join("account-context.json"), b"{}").unwrap();
         assert!(successor_session_present(root.path()));
     }
 
