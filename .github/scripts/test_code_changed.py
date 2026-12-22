@@ -18,7 +18,7 @@ class NeedsTestsTests(unittest.TestCase):
 
     def test_any_code_path_runs_the_tests(self):
         for path in (
-            "crates/app/src/views/sidebar.rs",
+            "crates/app-sidebar/src/views/sidebar.rs",
             "vendor/gpui-pre/src/gpui.rs",
             "Cargo.lock",
             ".cargo/config.toml",
@@ -42,7 +42,7 @@ class NeedsTestsTests(unittest.TestCase):
 
 
 FILES = {
-    "crates/app/src/views/sidebar.rs": "fn draw() {}\n",
+    "crates/app-sidebar/src/views/sidebar.rs": "fn draw() {}\n",
     "crates/app/src/main.rs": '#[cfg(target_os = "macos")]\nmod app_menu;\n',
     "crates/app-base/src/notify/center.rs": "// Notification Center on macOS\n",
     "crates/core/src/macros.rs": "macro_rules! m { () => {} }\n",
@@ -55,12 +55,12 @@ class NeedsMacosTests(unittest.TestCase):
         return needs_macos(list(paths), FILES.get)
 
     def test_code_without_macos_skips_the_macos_check(self):
-        self.assertFalse(self.needs("crates/app/src/views/sidebar.rs", "docs/a.md"))
+        self.assertFalse(self.needs("crates/app-sidebar/src/views/sidebar.rs", "docs/a.md"))
         # "macros" is not "mac".
         self.assertFalse(self.needs("crates/core/src/macros.rs"))
 
     def test_macos_text_in_a_changed_file_runs_the_check(self):
-        self.assertTrue(self.needs("crates/app/src/views/sidebar.rs", "crates/app/src/main.rs"))
+        self.assertTrue(self.needs("crates/app-sidebar/src/views/sidebar.rs", "crates/app/src/main.rs"))
         self.assertTrue(self.needs("crates/app-base/src/notify/center.rs"))
         # Neither Windows nor Linux: only macOS compiles it.
         self.assertTrue(self.needs("crates/calling/src/segmentation/runtime.rs"))
