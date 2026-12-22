@@ -489,7 +489,7 @@ impl ConversationView {
     }
 
     /// Shows the posts of the open channel, or one of its threads, for Back and Forward.
-    pub(in crate::views) fn show_thread(
+    pub fn show_thread(
         &mut self,
         channel_id: &str,
         root_id: Option<&str>,

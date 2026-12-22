@@ -20,7 +20,6 @@ mod linux_park;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
-mod nav_history;
 mod quit;
 mod sign_out;
 mod views;
@@ -36,7 +35,8 @@ use app_settings::{linux_update, quit_confirm, reopen_view, settings};
 use app_sidebar::chat_filter;
 use app_viewers::{mermaid, video_player};
 use app_widgets::{
-    active_appearance, active_locale, i18n, keyboard_layout, main_window, window_corners,
+    active_appearance, active_locale, i18n, keyboard_layout, main_window, nav_history,
+    window_corners,
 };
 pub use state::*;
 

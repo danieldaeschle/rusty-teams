@@ -214,18 +214,17 @@ struct TitleBarRow {
     on_close: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 }
 
+/// What a click on Back or Forward does.
+pub type NavStep = Rc<dyn Fn(Direction, &mut Window, &mut App)>;
+
 /// The Back and Forward arrows: which of them has a place to go, and what a click does.
 pub struct TitleNav {
     pub can_go_back: bool,
     pub can_go_forward: bool,
-    pub on_step: Rc<dyn Fn(Direction, &mut Window, &mut App)>,
+    pub on_step: NavStep,
 }
 
-fn nav_button(
-    direction: Direction,
-    enabled: bool,
-    on_step: Rc<dyn Fn(Direction, &mut Window, &mut App)>,
-) -> AnyElement {
+fn nav_button(direction: Direction, enabled: bool, on_step: NavStep) -> AnyElement {
     let (id, selector, glyph, tooltip) = match direction {
         Direction::Back => (
             "title-back",
@@ -291,6 +290,7 @@ fn nav_buttons(navigation: TitleNav, left: f32) -> AnyElement {
 /// decorations. Every other close (the window manager's button, and on Windows the drawn button,
 /// which is a native caption control) goes through `on_window_should_close`.
 /// `menu` leads the row, left of the app icon: the button that opens the folded rail.
+#[allow(clippy::too_many_arguments)]
 pub fn render_title_bar(
     menu: Option<AnyElement>,
     app_icon: AppIcon,
