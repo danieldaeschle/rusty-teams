@@ -19,11 +19,12 @@ use crate::segmentation::LadderSegmenter;
 use crate::standout::Cutout;
 
 const CHANNELS: usize = 4;
-const MASK_SMOOTHING: f32 = 0.35;
-const STILL_SMOOTHING: f32 = 0.8;
+const GAIN_TIME_CONSTANT: Duration = Duration::from_millis(20);
+const LOSS_TIME_CONSTANT: Duration = Duration::from_millis(250);
+const STILL_FLIP_TIME_CONSTANT: Duration = Duration::from_millis(200);
+const LOSS_HOLD_CAP: Duration = Duration::from_secs(1);
 const STILL_LUMA: f32 = 3.;
 const FLIP: f32 = 0.25;
-const MOTION_GAIN: f32 = 2.;
 const SLOW_INFERENCE: Duration = Duration::from_millis(22);
 const VERY_SLOW_INFERENCE: Duration = Duration::from_millis(45);
 
@@ -393,7 +394,7 @@ struct Outbox {
 }
 
 struct WorkerShared {
-    inbox: Latest<(u64, u64, Frame)>,
+    inbox: Latest<(u64, u64, Duration, Frame)>,
     outbox: Mutex<Outbox>,
     stride: AtomicU64,
     inference_micros: AtomicU64,
@@ -447,21 +448,52 @@ fn still_cells(before: &LumaGrid, now: &LumaGrid, width: usize, height: usize) -
         .collect()
 }
 
-fn smooth_into(current: &mut Mask, fresh: &Mask, previous: &Mask, still: &[bool]) {
+fn follow_fraction(elapsed: Duration, time_constant: Duration) -> f32 {
+    let elapsed_seconds = elapsed.as_secs_f32();
+    if elapsed_seconds <= 0. {
+        return 0.;
+    }
+    1. - (-elapsed_seconds / time_constant.as_secs_f32()).exp()
+}
+
+fn smooth_into(
+    current: &mut Mask,
+    fresh: &Mask,
+    previous: &Mask,
+    still: &[bool],
+    elapsed: Duration,
+    hold_elapsed: &mut Vec<Duration>,
+) {
     if (current.width, current.height, current.matte) != (fresh.width, fresh.height, fresh.matte) {
         current.clone_from(fresh);
+        hold_elapsed.clear();
+        hold_elapsed.resize(fresh.values.len(), Duration::ZERO);
         return;
     }
+    hold_elapsed.resize(fresh.values.len(), Duration::ZERO);
+    let gain_step = follow_fraction(elapsed, GAIN_TIME_CONSTANT);
+    let loss_step = follow_fraction(elapsed, LOSS_TIME_CONSTANT);
+    let still_flip_step = follow_fraction(elapsed, STILL_FLIP_TIME_CONSTANT);
     let same_size = (previous.width, previous.height) == (fresh.width, fresh.height);
     for (index, (value, &new)) in current.values.iter_mut().zip(&fresh.values).enumerate() {
         let change = new - *value;
-        let flipped = same_size && (new - previous.values[index]).abs() > FLIP;
-        let smoothing = if still[index] && flipped {
-            STILL_SMOOTHING
+        if change >= 0. {
+            hold_elapsed[index] = Duration::ZERO;
+            let flipped = same_size && (new - previous.values[index]).abs() > FLIP;
+            let step = if still[index] && flipped {
+                still_flip_step
+            } else {
+                gain_step
+            };
+            *value += change * step;
         } else {
-            MASK_SMOOTHING * (1. - change.abs() * MOTION_GAIN).max(0.)
-        };
-        *value += change * (1. - smoothing);
+            hold_elapsed[index] = hold_elapsed[index].saturating_add(elapsed);
+            if hold_elapsed[index] >= LOSS_HOLD_CAP {
+                *value = new;
+            } else {
+                *value += change * loss_step;
+            }
+        }
     }
 }
 
@@ -469,8 +501,10 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
     let mut smoothed = Mask::default();
     let mut smoothed_reference = LumaGrid::default();
     let mut previous_fresh = Mask::default();
+    let mut hold_elapsed: Vec<Duration> = Vec::new();
+    let mut last_timestamp: Option<Duration> = None;
     let mut history_start = 0;
-    while let Some((source_frame, resume_at, frame)) = shared.inbox.take() {
+    while let Some((source_frame, resume_at, timestamp, frame)) = shared.inbox.take() {
         let reference = LumaGrid::of(&frame);
         let started = Instant::now();
         let result = inference.infer(frame);
@@ -479,6 +513,8 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
             smoothed = Mask::default();
             smoothed_reference = LumaGrid::default();
             previous_fresh = Mask::default();
+            hold_elapsed.clear();
+            last_timestamp = None;
         }
         let Ok(mut fresh) = result else {
             // Publish the loss of the mask just like a new result. Keep trying,
@@ -502,10 +538,21 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
         };
         shared.stride.store(stride, Ordering::Relaxed);
         *shared.model.lock().expect("model lock") = inference.model();
+        let elapsed = last_timestamp.map_or(Duration::ZERO, |previous| {
+            timestamp.saturating_sub(previous)
+        });
         fresh.clean_shape();
         smoothed = propagate(&smoothed, &smoothed_reference, &reference);
         let still = still_cells(&smoothed_reference, &reference, fresh.width, fresh.height);
-        smooth_into(&mut smoothed, &fresh, &previous_fresh, &still);
+        smooth_into(
+            &mut smoothed,
+            &fresh,
+            &previous_fresh,
+            &still,
+            elapsed,
+            &mut hold_elapsed,
+        );
+        last_timestamp = Some(timestamp);
         previous_fresh = fresh;
         smoothed_reference.clone_from(&reference);
         let mut outbox = shared.outbox.lock().expect("outbox lock");
@@ -526,6 +573,7 @@ pub struct MaskSource {
     seen_version: u64,
     frames: u64,
     resume_at: u64,
+    started: Instant,
 }
 
 impl MaskSource {
@@ -566,6 +614,7 @@ impl MaskSource {
             seen_version: 0,
             frames: 0,
             resume_at: 0,
+            started: Instant::now(),
         }
     }
 
@@ -611,13 +660,13 @@ impl MaskSource {
         self.reference = LumaGrid::default();
     }
 
-    /// Call once per frame; `frame` is only read when `due`. A newer result
-    /// can also be an empty mask if inference failed.
-    pub fn refresh(&mut self, frame: impl FnOnce() -> Frame) -> bool {
+    /// Call once per frame with a monotonic frame `timestamp`; `frame` is only
+    /// read when `due`. A newer result can also be an empty mask if inference failed.
+    pub fn refresh_at(&mut self, timestamp: Duration, frame: impl FnOnce() -> Frame) -> bool {
         if self.due() {
             self.shared
                 .inbox
-                .put((self.frames, self.resume_at, frame()));
+                .put((self.frames, self.resume_at, timestamp, frame()));
         }
         self.frames += 1;
         let outbox = self.shared.outbox.lock().expect("outbox lock");
@@ -629,6 +678,12 @@ impl MaskSource {
         self.reference.clone_from(&outbox.reference);
         self.source_frame = outbox.source_frame;
         true
+    }
+
+    /// Call once per frame; `frame` is only read when `due`. A newer result
+    /// can also be an empty mask if inference failed.
+    pub fn refresh(&mut self, frame: impl FnOnce() -> Frame) -> bool {
+        self.refresh_at(self.started.elapsed(), frame)
     }
 }
 
@@ -727,11 +782,19 @@ mod tests {
     fn flicker_after(before: &LumaGrid, now: &LumaGrid) -> f32 {
         let mut smoothed = Mask::filled(32, 18, 1.);
         let mut previous = Mask::filled(32, 18, 1.);
+        let mut hold_elapsed = Vec::new();
         let (mut lowest, mut highest) = (1f32, 0f32);
         for round in 0..30 {
             let fresh = Mask::filled(32, 18, if round % 2 == 0 { 0. } else { 1. });
             let still = still_cells(before, now, 32, 18);
-            smooth_into(&mut smoothed, &fresh, &previous, &still);
+            smooth_into(
+                &mut smoothed,
+                &fresh,
+                &previous,
+                &still,
+                Duration::from_millis(33),
+                &mut hold_elapsed,
+            );
             previous = fresh;
             if round >= 10 {
                 lowest = lowest.min(smoothed.values[0]);
@@ -747,21 +810,86 @@ mod tests {
     }
 
     #[test]
-    fn a_mask_on_a_moving_picture_follows_the_model() {
+    fn gaining_the_person_follows_quickly() {
         let mut now = grid(100.);
         now.values[..4].fill(160.);
-        assert!(flicker_after(&grid(100.), &now) > 0.9);
+        let still = still_cells(&grid(100.), &now, 32, 18);
+        let mut smoothed = Mask::filled(32, 18, 0.);
+        let mut hold_elapsed = Vec::new();
+        let fresh = Mask::filled(32, 18, 1.);
+        smooth_into(
+            &mut smoothed,
+            &fresh,
+            &Mask::filled(32, 18, 0.),
+            &still,
+            Duration::from_millis(33),
+            &mut hold_elapsed,
+        );
+        assert!(smoothed.values[0] > 0.75);
     }
 
     #[test]
-    fn a_change_the_model_repeats_on_a_still_picture_is_followed() {
+    fn losing_the_person_decays_in_time_independent_of_stride() {
         let picture = grid(100.);
         let still = still_cells(&picture, &picture, 32, 18);
+        let fresh = Mask::filled(32, 18, 0.);
+        let mut stride_one = Mask::filled(32, 18, 1.);
+        let mut hold_one = Vec::new();
+        for _ in 0..3 {
+            smooth_into(
+                &mut stride_one,
+                &fresh,
+                &fresh,
+                &still,
+                Duration::from_millis(33),
+                &mut hold_one,
+            );
+        }
+        let mut stride_three = Mask::filled(32, 18, 1.);
+        let mut hold_three = Vec::new();
+        smooth_into(
+            &mut stride_three,
+            &fresh,
+            &fresh,
+            &still,
+            Duration::from_millis(99),
+            &mut hold_three,
+        );
+        assert!((stride_one.values[0] - stride_three.values[0]).abs() < 1e-4);
+
+        let mut repeated_mistake = Mask::filled(32, 18, 1.);
+        let mut hold_mistake = Vec::new();
+        for _ in 0..2 {
+            smooth_into(
+                &mut repeated_mistake,
+                &fresh,
+                &fresh,
+                &still,
+                Duration::from_millis(33),
+                &mut hold_mistake,
+            );
+        }
+        assert!(repeated_mistake.values[0] > 0.60);
+    }
+
+    #[test]
+    fn sustained_departure_clears_at_the_hold_cap() {
+        let picture = grid(100.);
+        let still = still_cells(&picture, &picture, 32, 18);
+        let fresh = Mask::filled(32, 18, 0.);
         let mut smoothed = Mask::filled(32, 18, 1.);
-        let (first, second) = (Mask::filled(32, 18, 0.), Mask::filled(32, 18, 0.));
-        smooth_into(&mut smoothed, &first, &Mask::filled(32, 18, 1.), &still);
-        smooth_into(&mut smoothed, &second, &first, &still);
-        assert!(smoothed.values[0] < 0.1);
+        let mut hold_elapsed = Vec::new();
+        for _ in 0..10 {
+            smooth_into(
+                &mut smoothed,
+                &fresh,
+                &fresh,
+                &still,
+                Duration::from_millis(100),
+                &mut hold_elapsed,
+            );
+        }
+        assert_eq!(smoothed.values[0], 0.);
     }
 
     #[test]

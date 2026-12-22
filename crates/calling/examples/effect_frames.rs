@@ -532,13 +532,13 @@ fn replay_clip(
                 std::thread::sleep(wait);
             }
         }
-        let fresh = masks.refresh(|| copy_of(frame));
+        let fresh = masks.refresh_at(Duration::from_millis(ts), || copy_of(frame));
         // Wait briefly for the very first mask so offline replay measures steady-state frames.
         if !saw_valid_mask && masks.mask().is_empty() {
             let deadline = Instant::now() + Duration::from_secs(5);
             while masks.mask().is_empty() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(5));
-                let _ = masks.refresh(|| copy_of(frame));
+                let _ = masks.refresh_at(Duration::from_millis(ts), || copy_of(frame));
             }
         }
         if masks.mask().is_empty() {

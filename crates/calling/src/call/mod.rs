@@ -2317,6 +2317,7 @@ mod tests {
         CameraDevice {
             key: key.into(),
             name: "Camera".into(),
+            dshow_alias: None,
         }
     }
 
