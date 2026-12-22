@@ -484,7 +484,26 @@ async fn sync_once(
     )
     .await;
 
-    let chats = merge_chats(csa_chats, chatsvc_chats);
+    let mut chats = merge_chats(csa_chats, chatsvc_chats);
+    let hidden_until = collect_hidden_until(updates.as_ref(), &conversations);
+    let mut hidden_ids = Vec::new();
+    chats.retain(|chat| {
+        let is_hidden = hidden_until.get(&chat.id).is_some_and(|&until_ms| {
+            chat.last_message_at
+                .is_none_or(|last| last.timestamp_millis() <= until_ms)
+        });
+        if is_hidden {
+            hidden_ids.push(chat.id.clone());
+            false
+        } else {
+            true
+        }
+    });
+    let removed_hidden = if hidden_ids.is_empty() {
+        0
+    } else {
+        store.remove_chats(&hidden_ids).unwrap_or(0)
+    };
     if cache
         .read_up_to_since
         .is_none_or(|since| since.elapsed() >= REREAD_INTERVAL)
@@ -519,7 +538,7 @@ async fn sync_once(
     if !changed_chats.is_empty() {
         let _ = store.upsert_chats(&changed_chats);
     }
-    if !changed_chats.is_empty() || folders_changed {
+    if !changed_chats.is_empty() || folders_changed || removed_hidden > 0 {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
 
@@ -576,6 +595,51 @@ async fn fetch_all_conversations(
         next_url = page.next_url;
     }
     Ok(all)
+}
+
+fn timestamp_ms_field(value: &Value, key: &str) -> Option<i64> {
+    let field = value.get(key)?;
+    let ms = field
+        .as_i64()
+        .or_else(|| field.as_str().and_then(|text| text.trim().parse().ok()))?;
+    (ms > 0).then_some(ms)
+}
+
+fn hidden_until_from_chat(chat: &Value) -> Option<i64> {
+    let props = chat.get("properties");
+    [
+        timestamp_ms_field(chat, "historyHiddenTime"),
+        timestamp_ms_field(chat, "clearHistoryTime"),
+        props.and_then(|p| timestamp_ms_field(p, "historyHiddenTime")),
+        props.and_then(|p| timestamp_ms_field(p, "clearHistoryTime")),
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+}
+
+/// Collects `historyHiddenTime` / `clearHistoryTime` (epoch ms) from CSA updates and chatsvc
+/// conversations so hidden/cleared personal chats stay out of the list until a newer message
+/// arrives (matching `hidden_chats.rs` for work accounts).
+fn collect_hidden_until(updates: Option<&Value>, conversations: &[Value]) -> HashMap<String, i64> {
+    let mut hidden: HashMap<String, i64> = HashMap::new();
+    let csa_chats = updates
+        .and_then(|u| u.get("chats"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    for chat in csa_chats.chain(conversations.iter()) {
+        let Some(id) = chat.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(until_ms) = hidden_until_from_chat(chat) {
+            hidden
+                .entry(id.to_owned())
+                .and_modify(|existing| *existing = (*existing).max(until_ms))
+                .or_insert(until_ms);
+        }
+    }
+    hidden
 }
 
 /// Turns the CSA `chats` array into store rows.
@@ -2469,5 +2533,39 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(updated.title, "Ada Example (You)");
+    }
+
+    #[test]
+    fn collect_hidden_until_reads_history_hidden_and_clear_history_times() {
+        let updates = json!({
+            "chats": [
+                {
+                    "id": "19:hidden@thread.v2",
+                    "historyHiddenTime": "1700000005000"
+                },
+                {
+                    "id": "19:visible@thread.v2"
+                }
+            ]
+        });
+        let conversations = vec![
+            json!({
+                "id": "19:cleared@thread.v2",
+                "properties": {
+                    "clearHistoryTime": "1700000009000"
+                }
+            }),
+            json!({
+                "id": "19:hidden@thread.v2",
+                "properties": {
+                    "historyHiddenTime": 1_700_000_004_000_i64,
+                    "clearHistoryTime": 0
+                }
+            }),
+        ];
+        let hidden = collect_hidden_until(Some(&updates), &conversations);
+        assert_eq!(hidden.get("19:hidden@thread.v2"), Some(&1_700_000_005_000));
+        assert_eq!(hidden.get("19:cleared@thread.v2"), Some(&1_700_000_009_000));
+        assert!(!hidden.contains_key("19:visible@thread.v2"));
     }
 }
