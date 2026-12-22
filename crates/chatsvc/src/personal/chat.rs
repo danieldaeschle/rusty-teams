@@ -6,7 +6,7 @@ use session::{Request, Session};
 use super::cookie_fetch::PersonalCookieTransport;
 use super::hosts::{
     CSA_FOLDERS_URL, conversations_backward_url, csa_updates_url, messages_backward_url,
-    messages_page_url, messages_url, thread_url,
+    messages_page_url, thread_url,
 };
 use super::protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
 use crate::chat_listing::ConversationPage;

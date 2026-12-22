@@ -1523,7 +1523,7 @@ impl ConversationView {
         } else {
             let session = personal_session.unwrap();
             runtime::spawn(async move {
-                crate::personal_sync::load_older_personal(session, store, task_id).await
+                state::personal_sync::load_older_personal(session, store, task_id).await
             })
         };
         cx.spawn(async move |this, cx| {

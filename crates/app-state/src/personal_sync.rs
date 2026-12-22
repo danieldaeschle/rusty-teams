@@ -1341,9 +1341,7 @@ pub async fn load_older_personal(
         return Ok(Vec::new());
     };
     let transport = PersonalCookieTransport::new(&session);
-    let page = fetch_messages_page(&transport, &conversation_id, Some(&cursor))
-        .await
-        .map_err(|error| teams_core::Error::Chatsvc(error))?;
+    let page = fetch_messages_page(&transport, &conversation_id, Some(&cursor)).await?;
     let records: Vec<_> = page
         .messages
         .iter()
