@@ -2811,8 +2811,7 @@ two https://c.d"
         typist.type_text("@");
         let mut people = crate::demo::mention_candidates("demo-chat-release", "");
         people.extend(people.clone());
-        let answer = |typist: &mut Typist<'_>| {
-            let people = people.clone();
+        let answer = |typist: &mut Typist<'_>, people: Vec<_>| {
             typist.act(|_, cx| {
                 composer.update(cx, |composer, cx| {
                     composer.apply_candidates("", people, false, cx)
@@ -2826,7 +2825,7 @@ two https://c.d"
             })
         };
 
-        answer(&mut typist);
+        answer(&mut typist, people.clone());
         for _ in 1..people.len() {
             typist.press("down");
         }
@@ -2837,7 +2836,8 @@ two https://c.d"
             "the arrow keys scrolled the list"
         );
 
-        answer(&mut typist);
+        // The row picked by key comes first now, and the list follows it.
+        answer(&mut typist, people.iter().rev().cloned().collect());
         assert_eq!(popup(&mut typist), (Some(0), gpui_kit::px(0.)));
     }
 
