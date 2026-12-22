@@ -881,13 +881,17 @@ impl<R: Remote> SyncEngine<R> {
         self.store_folder_answer(folders, toggles)
     }
 
-    /// Marks an expand or collapse of `folder_id` starting or finishing; returns its number.
+    /// Marks an expand or collapse of `folder_id` starting or finishing; returns its number. The
+    /// section keeps its newest number: a touch that took its number before another but stores it
+    /// after does not move it back.
     fn touch_folder_toggle(&self, folder_id: &str) -> u64 {
         let seq = self.folder_toggle_seq.fetch_add(1, Ordering::SeqCst) + 1;
-        self.folder_toggles_touched
+        let mut touched = self
+            .folder_toggles_touched
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(folder_id.to_owned(), seq);
+            .unwrap_or_else(|e| e.into_inner());
+        let newest = touched.entry(folder_id.to_owned()).or_insert(seq);
+        *newest = (*newest).max(seq);
         seq
     }
 
