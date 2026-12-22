@@ -125,8 +125,12 @@ struct PanelSessionRegistry {
     left_unmarked: HashMap<String, PanelProcesses>,
     /// `unconfirmed` holds something its last save did not store.
     unconfirmed_unsaved: bool,
-    /// Where `unconfirmed`, `actors` and `recovering` are kept.
-    store: Option<Arc<store::Store>>,
+    /// Every store a pane of this run used. Each org keeps its own, and `unconfirmed` is saved
+    /// to all of them.
+    stores: Vec<Arc<store::Store>>,
+    /// The store of the org each actor of `actors`, `recovering` and `left_unmarked` runs for:
+    /// its processes are kept there, where the next start of that org looks.
+    homes: HashMap<String, Arc<store::Store>>,
     /// The session each live actor of any pane runs (one entry per actor), so a handoff can stop
     /// every process that holds the session.
     live: Vec<(String, String, agents::PanelInterruptHandle)>,
@@ -256,23 +260,41 @@ impl PanelSessionRegistry {
             || self.unconfirmed.contains(&key)
     }
 
-    /// Keeps the registry's lasting part in `store` from now on, together with what an earlier
-    /// start of the app left there. Returns the processes of that one, which must be stopped.
+    /// Keeps the lasting part of the actors of `store`'s org there from now on, together with what
+    /// an earlier start of the app left there. Returns the processes of that one, which must be
+    /// stopped.
     fn follow_store(&mut self, store: &Arc<store::Store>) -> HashMap<String, PanelProcesses> {
-        if self
-            .store
-            .as_ref()
-            .is_some_and(|known| Arc::ptr_eq(known, store))
-        {
+        if self.stores.iter().any(|known| Arc::ptr_eq(known, store)) {
             return HashMap::new();
         }
         self.unconfirmed
             .extend(load_unconfirmed_panel_sessions(store));
-        self.store = Some(Arc::clone(store));
+        self.stores.push(Arc::clone(store));
         let mut left = load_panel_processes(store);
         left.retain(|actor, _| !self.actors.contains_key(actor));
+        for actor in left.keys() {
+            self.homes.insert(actor.clone(), Arc::clone(store));
+        }
         self.recovering.extend(left.clone());
         left
+    }
+
+    /// `actor` runs for a pane of the org that keeps `store`.
+    fn set_home(&mut self, actor: &str, store: &Arc<store::Store>) {
+        self.homes.insert(actor.to_owned(), Arc::clone(store));
+    }
+
+    fn home_of(&self, actor: &str) -> Option<&Arc<store::Store>> {
+        self.homes.get(actor).or_else(|| self.stores.first())
+    }
+
+    fn forget_home(&mut self, actor: &str) {
+        if !self.actors.contains_key(actor)
+            && !self.recovering.contains_key(actor)
+            && !self.left_unmarked.contains_key(actor)
+        {
+            self.homes.remove(actor);
+        }
     }
 
     /// The processes `actor` left behind were stopped, or (`confirmed` is false) may still run.
@@ -291,6 +313,7 @@ impl PanelSessionRegistry {
             }
         }
         self.save_processes();
+        self.forget_home(actor);
     }
 
     fn is_recovering(&self, agent_id: &str, session_id: &str) -> bool {
@@ -326,13 +349,19 @@ impl PanelSessionRegistry {
     }
 
     fn save_processes(&self) {
-        if let Some(store) = &self.store {
+        for store in &self.stores {
             let lasting = self
                 .actors
                 .iter()
                 .chain(&self.recovering)
                 .chain(&self.left_unmarked)
-                .filter(|(_, known)| !known.processes.is_empty() && !known.session_ids.is_empty())
+                .filter(|(actor, known)| {
+                    !known.processes.is_empty()
+                        && !known.session_ids.is_empty()
+                        && self
+                            .home_of(actor)
+                            .is_some_and(|home| Arc::ptr_eq(home, store))
+                })
                 .collect();
             save_panel_processes(store, &lasting);
         }
@@ -343,10 +372,14 @@ impl PanelSessionRegistry {
     fn record_unconfirmed(&mut self, found: impl IntoIterator<Item = (String, String)>) -> bool {
         let known = self.unconfirmed.len();
         self.unconfirmed.extend(found);
-        if (self.unconfirmed.len() != known || self.unconfirmed_unsaved)
-            && let Some(store) = &self.store
+        if (self.unconfirmed.len() != known || self.unconfirmed_unsaved) && !self.stores.is_empty()
         {
-            self.unconfirmed_unsaved = !save_unconfirmed_panel_sessions(store, &self.unconfirmed);
+            // Each store keeps only the sessions it has transcripts of when it is read again.
+            let mut saved = true;
+            for store in &self.stores {
+                saved &= save_unconfirmed_panel_sessions(store, &self.unconfirmed);
+            }
+            self.unconfirmed_unsaved = !saved;
         }
         !self.unconfirmed_unsaved
     }
@@ -3365,13 +3398,15 @@ impl ConversationView {
             let interrupt = session.interrupt_handle();
             let stateful = session.is_stateful();
             let actor = agents::new_session_id();
-            cx.default_global::<PanelSessionRegistry>()
-                .note_actor(&actor, |known| {
-                    known.agent_id = agent_id.clone();
-                    known
-                        .session_ids
-                        .extend(self.agents_chat.session_id.clone());
-                });
+            let home = self.app.read(cx).store.clone();
+            let registry = cx.default_global::<PanelSessionRegistry>();
+            registry.set_home(&actor, &home);
+            registry.note_actor(&actor, |known| {
+                known.agent_id = agent_id.clone();
+                known
+                    .session_ids
+                    .extend(self.agents_chat.session_id.clone());
+            });
             // Whether it could be stopped is known only when it has closed, which may be long
             // after this pane last looked, or after the pane itself.
             let closing = interrupt.clone();
@@ -3395,6 +3430,7 @@ impl ConversationView {
                             registry.actors.retain(|actor, known| {
                                 *actor != watched || !known.processes.is_empty()
                             });
+                            registry.forget_home(&watched);
                         });
                         break;
                     }
@@ -5413,6 +5449,30 @@ mod tests {
             assert_eq!(pane.loaded_key.as_ref(), Some(&key));
             assert!(pane.turns.is_empty());
         });
+    }
+
+    #[test]
+    fn an_actor_is_remembered_in_the_store_of_its_own_org() {
+        use crate::agents::store::load_panel_processes;
+        let home = Arc::new(Store::open_in_memory().unwrap());
+        let guest = Arc::new(Store::open_in_memory().unwrap());
+        let mut registry = PanelSessionRegistry::default();
+        registry.follow_store(&home);
+        registry.set_home("actor", &home);
+        registry.note_actor("actor", |known| {
+            known.agent_id = "mine".to_owned();
+            known.session_ids = vec!["sid".to_owned()];
+        });
+        // A pane of the guest org opens: the home actor's process starts after that.
+        registry.follow_store(&guest);
+        registry.note_actor("actor", |known| {
+            known.processes = vec![agents::PanelProcess::default()];
+        });
+        assert!(load_panel_processes(&home).contains_key("actor"));
+        assert!(load_panel_processes(&guest).is_empty());
+        // The home pane again: its own record is not taken for one an earlier start left.
+        assert!(registry.follow_store(&home).is_empty());
+        assert!(!registry.is_recovering("mine", "sid"));
     }
 
     #[test]

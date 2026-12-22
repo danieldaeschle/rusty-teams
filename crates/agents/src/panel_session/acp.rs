@@ -492,17 +492,22 @@ fn find_model_config_option_id(session_result: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The model option comes first: it is what [`maybe_select_model`] sets, and a mode switch
+/// answers with new options but leaves the older `models` field as it was.
 fn current_session_model(session_result: &Value) -> Option<&str> {
     session_result
-        .pointer("/models/currentModelId")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            session_result
-                .get("configOptions")
-                .and_then(Value::as_array)?
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .and_then(|options| {
+            options
                 .iter()
                 .find(|entry| entry.get("category").and_then(Value::as_str) == Some("model"))
-                .and_then(|entry| entry.get("currentValue").and_then(Value::as_str))
+        })
+        .and_then(|entry| entry.get("currentValue").and_then(Value::as_str))
+        .or_else(|| {
+            session_result
+                .pointer("/models/currentModelId")
+                .and_then(Value::as_str)
         })
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -2280,7 +2285,7 @@ mod tests {
             ("gemini --approval-mode=yolo --acp --yolo", "--acp"),
             (
                 "npx -y @github/copilot --acp --allow-all-tools --allow-tool shell",
-                "-y @github/copilot --acp --stdio --disable-builtin-mcps --deny-tool=write --deny-tool=shell --deny-tool=url --deny-tool=teams(write_message) --deny-tool=teams(add_reaction) --deny-tool=teams(create_meeting) --deny-tool=teams(wait_for_event) --deny-tool=teams(schedule_wakeup)",
+                "-y @github/copilot --acp --stdio --disable-builtin-mcps --deny-tool=write --deny-tool=shell --deny-tool=url --deny-tool=teams(write_message) --deny-tool=teams(add_reaction) --deny-tool=teams(create_meeting) --deny-tool=teams(wait_for_event) --deny-tool=teams(schedule_wakeup) --deny-tool=teams(edit_message) --deny-tool=teams(delete_message) --deny-tool=teams(remove_reaction)",
             ),
             ("kiro-cli acp --trust-all-tools", "acp"),
             ("kiro-cli acp -a --agent x", "acp --agent x"),
@@ -2521,6 +2526,17 @@ mod tests {
         assert!(!supports_close(&json!({
             "agentCapabilities": { "sessionCapabilities": { "close": null } }
         })));
+    }
+
+    #[test]
+    fn the_model_option_a_mode_switch_changed_wins_over_the_older_models_field() {
+        let after_mode = json!({
+            "models": { "currentModelId": "picked" },
+            "configOptions": [{ "id": "model", "category": "model", "currentValue": "of-mode" }]
+        });
+        assert_eq!(current_session_model(&after_mode), Some("of-mode"));
+        let only_models = json!({ "models": { "currentModelId": "picked" } });
+        assert_eq!(current_session_model(&only_models), Some("picked"));
     }
 
     #[test]
