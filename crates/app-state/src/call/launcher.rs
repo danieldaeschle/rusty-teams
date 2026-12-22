@@ -109,11 +109,15 @@ pub struct CallLauncher {
     default_camera: Mutex<DeviceChoice>,
     default_mic: Mutex<MicSettings>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Signals `true` once any predecessor launcher's teardown has finished, shared with
+    /// `shutdown()` so aborting a waiting launcher never drops the predecessor chain.
+    predecessor_done: watch::Receiver<bool>,
 }
 
 impl CallLauncher {
     /// Stops the startup/event loop, cancels any in-flight start attempt, and stops the engine.
-    /// Returns a handle that completes when the old engine's realtime runner finishes cleanup.
+    /// Returns a handle that completes once both any predecessor teardown and this launcher's
+    /// engine cleanup have finished.
     pub fn shutdown(&self) -> Option<tokio::task::JoinHandle<()>> {
         let previous = {
             let mut attempt = self.starts.attempt.lock().expect("attempt lock");
@@ -129,11 +133,19 @@ impl CallLauncher {
         if let Some(task) = self.task.lock().expect("launcher task lock").take() {
             task.abort();
         }
-        previous.map(|engine| {
-            crate::runtime::handle().spawn(async move {
+        let mut predecessor_done = self.predecessor_done.clone();
+        let predecessor_pending = !*predecessor_done.borrow();
+        if !predecessor_pending && previous.is_none() {
+            return None;
+        }
+        Some(crate::runtime::handle().spawn(async move {
+            if predecessor_pending {
+                let _ = predecessor_done.wait_for(|done| *done).await;
+            }
+            if let Some(engine) = previous {
                 engine.stop().await;
-            })
-        })
+            }
+        }))
     }
 
     fn publish_started_engine(&self, engine: &CallEngine) -> bool {
@@ -141,6 +153,10 @@ impl CallLauncher {
         if self.starts.cancelled.load(Ordering::SeqCst) {
             return false;
         }
+        // Apply saved device preferences before publishing so calls started right at
+        // readiness never observe engine defaults.
+        engine.set_default_camera(self.default_camera.lock().expect("camera lock").clone());
+        engine.set_default_mic(*self.default_mic.lock().expect("mic lock"));
         self.engine.send_replace(Some(engine.clone()));
         true
     }
@@ -159,6 +175,7 @@ impl CallLauncher {
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
             task: Mutex::new(None),
+            predecessor_done: watch::channel(true).1,
         });
         let running = launcher.clone();
         // Kept across retries: a fresh session would forget the token cooldown and reload the tabs each try.
@@ -214,6 +231,7 @@ impl CallLauncher {
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
             task: Mutex::new(None),
+            predecessor_done: watch::channel(true).1,
         });
         let running = launcher.clone();
         let sessions = Arc::new(OnceCell::new());
@@ -275,19 +293,26 @@ impl CallLauncher {
         after: Option<tokio::task::JoinHandle<()>>,
         on_event: impl Fn(EngineEvent) + Send + 'static,
     ) -> Arc<CallLauncher> {
+        let (after_tx, after_rx) = watch::channel(after.is_none());
+        if let Some(previous_stop) = after {
+            crate::runtime::handle().spawn(async move {
+                let _ = previous_stop.await;
+                let _ = after_tx.send(true);
+            });
+        }
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
             starts: Arc::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
             task: Mutex::new(None),
+            predecessor_done: after_rx.clone(),
         });
         let running = launcher.clone();
         let poll_session = session.with_independent_page_queue();
         let handle = crate::runtime::handle().spawn(async move {
-            if let Some(previous_stop) = after {
-                let _ = previous_stop.await;
-            }
+            let mut predecessor_done = after_rx;
+            let _ = predecessor_done.wait_for(|done| *done).await;
             if running.starts.cancelled.load(Ordering::SeqCst) {
                 return;
             }
