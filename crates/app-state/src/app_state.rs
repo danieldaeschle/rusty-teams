@@ -2356,8 +2356,8 @@ impl AppState {
                     // realtime receiver share this revoke.
                     if let Some(session) = self.personal_session.take() {
                         session.revoke();
+                        self.call_launcher = None;
                     }
-                    self.call_launcher = None;
                     self.personal_realtime_started = false;
                     self.personal_realtime_generation =
                         self.personal_realtime_generation.wrapping_add(1);
