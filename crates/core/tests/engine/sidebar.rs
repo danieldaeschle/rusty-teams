@@ -1376,6 +1376,161 @@ async fn a_departure_check_reads_on_past_an_edited_older_message() {
     );
 }
 #[tokio::test]
+async fn a_departure_check_reads_on_to_the_line_it_writes() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    // A call at minute 30 moved the chat and kept the line of minute 5.
+    engine
+        .store()
+        .touch_chat_time(CHAT, base() + Duration::minutes(30))
+        .unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // By last change: the departure, a message from minute 10 edited at 45 and the call cover
+    // the chat's time, but the message from minute 20 waits on the second page.
+    let mut edited = message(6, 10, "<p>edited</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(45));
+    let page = |items, next_link: Option<&str>, oldest_minute| RemotePage {
+        items,
+        next_link: next_link.map(str::to_owned),
+        older_unfollowed: false,
+        oldest_at: Some(base() + Duration::minutes(oldest_minute)),
+    };
+    fake.chat_pages.lock().unwrap().extend([
+        page(
+            vec![
+                departure(8, 50),
+                edited,
+                serde_json::from_value(ended_call(30)).unwrap(),
+            ],
+            Some("older"),
+            30,
+        ),
+        page(
+            vec![message(7, 20, "<p>before the call</p>")],
+            Some("oldest"),
+            20,
+        ),
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(30)));
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before the call")
+    );
+}
+#[tokio::test]
+async fn a_departure_check_keeps_what_it_covered_past_a_page_without_times() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .store()
+        .touch_chat_time(CHAT, base() + Duration::minutes(30))
+        .unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // The first page covers the chat's time and finds a missed call; the line is older, and the
+    // pages after it carry no times.
+    let mut edited = message(6, 10, "<p>edited</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(45));
+    let page = |items, next_link: &str, oldest_minute: Option<i64>| RemotePage {
+        items,
+        next_link: Some(next_link.to_owned()),
+        older_unfollowed: false,
+        oldest_at: oldest_minute.map(|minute| base() + Duration::minutes(minute)),
+    };
+    fake.chat_pages.lock().unwrap().extend([
+        page(
+            vec![
+                departure(8, 50),
+                serde_json::from_value(ended_call(40)).unwrap(),
+                edited,
+            ],
+            "older",
+            Some(30),
+        ),
+        page(vec![], "more", None),
+        page(vec![], "most", None),
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    // The call raises the time; the line the read did not reach stays.
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(record.preview_at, Some(base() + Duration::minutes(5)));
+}
+#[tokio::test]
+async fn a_departure_check_keeps_the_time_when_a_page_read_for_the_line_fails() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .store()
+        .touch_chat_time(CHAT, base() + Duration::minutes(30))
+        .unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    let mut edited = message(6, 10, "<p>edited</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(45));
+    fake.chat_pages.lock().unwrap().push_back(RemotePage {
+        items: vec![
+            departure(8, 50),
+            serde_json::from_value(ended_call(40)).unwrap(),
+            edited,
+        ],
+        next_link: Some("older".to_owned()),
+        older_unfollowed: false,
+        oldest_at: Some(base() + Duration::minutes(30)),
+    });
+    // The second page, read only for the line, is refused.
+    *fake.refused_chat_links.lock().unwrap() = Some(429);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(record.preview_at, Some(base() + Duration::minutes(5)));
+}
+#[tokio::test]
+async fn a_departure_check_stops_at_the_stored_line() {
+    let fake = Arc::new(Fake::default());
+    let mut messages = numbered(5);
+    messages.push(message(6, 25, "<p>kept</p>"));
+    fake.set_chat_messages(messages);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .store()
+        .touch_chat_time(CHAT, base() + Duration::minutes(30))
+        .unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // The first page reaches the stored line of minute 25: nothing older replaces it.
+    let mut edited = message(7, 10, "<p>edited</p>");
+    edited.last_edited_date_time = Some(base() + Duration::minutes(45));
+    fake.chat_pages.lock().unwrap().extend([
+        RemotePage {
+            items: vec![departure(8, 50), edited],
+            next_link: Some("older".to_owned()),
+            older_unfollowed: false,
+            oldest_at: Some(base() + Duration::minutes(25)),
+        },
+        RemotePage {
+            items: vec![message(9, 20, "<p>older</p>")],
+            next_link: None,
+            older_unfollowed: false,
+            oldest_at: Some(base() + Duration::minutes(20)),
+        },
+    ]);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_preview.as_deref(), Some("kept"));
+    assert_eq!(*fake.chat_links.lock().unwrap().last().unwrap(), None);
+}
+#[tokio::test]
 async fn a_departure_check_reads_the_server_when_a_sync_cached_only_the_departures() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;

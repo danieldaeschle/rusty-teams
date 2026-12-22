@@ -102,7 +102,7 @@ impl<R: Remote> SyncEngine<R> {
     /// A listed departure or rename keeps the chat at its stored time, but a message sent before
     /// it while the app was not listening is not stored: the listing names only the event. Each
     /// such chat's newest messages are read once from the server, and the newest message that
-    /// moves the chat sets its time and line. At most
+    /// moves the chat sets its time, and its line once the read reaches it. At most
     /// [`MAX_CHATS_PER_RUN`] per run; a check is stored once done, so a restart does not ask
     /// again, and a failed read is tried once more on a later run. False when the session is gone.
     async fn check_departed_chats(&self, pause: Duration, live: &impl Fn() -> bool) -> bool {
@@ -190,12 +190,22 @@ impl<R: Remote> SyncEngine<R> {
         }
         let mut records = Vec::new();
         let mut older = None;
+        // A stored line stands against any older one (`Store::fill_chat_line`).
+        let stored_line = self.store.chat(chat_id)?.and_then(|chat| chat.preview_at);
+        let mut reached: Option<DateTime<Utc>> = None;
         let mut covered = false;
+        let mut line_covered = false;
         for _ in 0..DEPARTURE_PAGES {
-            let page = self
+            let page = match self
                 .remote
                 .chat_messages(chat_id, older.as_deref(), self.config.page_size)
-                .await?;
+                .await
+            {
+                Ok(page) => page,
+                // A page read only for the line: what the pages before it covered stands.
+                Err(_) if covered && live() => break,
+                Err(error) => return Err(error),
+            };
             // Signed out or switched while the page loaded: nothing is written.
             if !live() {
                 return Ok(unchanged(true));
@@ -209,15 +219,26 @@ impl<R: Remote> SyncEngine<R> {
                 .oldest_at
                 .or_else(|| read.iter().map(|record| record.created_at).min());
             records.extend(read);
+            // A page without times keeps what the pages before it covered.
+            if let Some(from) = covered_from {
+                reached = Some(reached.map_or(from, |at| at.min(from)));
+            }
             // Every message that arrived at or after `covered_from` is read. Pages list by last
             // change, so an edited older message can come before a newer one: the read goes on
             // until it covers the newest line after the stored time, or the stored time itself.
             let needed = newest_line(&records, stored_at, listed_at).unwrap_or(stored_at);
             // The last page, unless older history waits behind a link this client does not follow.
             let last = page.next_link.is_none() && !page.older_unfollowed;
-            covered = covered_from.is_some_and(|at| at <= needed) || last;
+            let reaches = |at: DateTime<Utc>| last || reached.is_some_and(|from| from <= at);
+            covered = reaches(needed);
+            // The line is the newest message up to the chat's time, which can be older than the
+            // time: a newer one waits on the next page until the read reaches the line itself,
+            // or the stored line, which nothing older replaces.
+            line_covered = line_at(&records, stored_at, listed_at)
+                .max(stored_line)
+                .is_some_and(reaches);
             match page.next_link {
-                Some(link) if !covered => older = Some(link),
+                Some(link) if !(covered && line_covered) => older = Some(link),
                 _ => break,
             }
         }
@@ -232,8 +253,9 @@ impl<R: Remote> SyncEngine<R> {
             None => false,
         };
         // Written also when the time is not raised: when an earlier try raised it and failed
-        // before the line, the retry writes it.
-        let line = self.store_line(chat_id, &records, None)?;
+        // before the line, the retry writes it. A read that did not reach the line within its
+        // pages leaves the stored line, as a departure does, until the chat is opened.
+        let line = line_covered && self.store_line(chat_id, &records, None)?;
         Ok(Filled {
             asked_server: true,
             changed: raised || line,
@@ -399,6 +421,23 @@ fn newest_line(
 ) -> Option<DateTime<Utc>> {
     missed(records, stored_at, listed_at)
         .filter(|record| !keeps_previous_line(record))
+        .map(|record| record.created_at)
+        .max()
+}
+
+/// The time of the message that gives the chat its line once `records` raised its time: the
+/// newest one up to that time that moves the chat and is no call.
+fn line_at(
+    records: &[MessageRecord],
+    stored_at: DateTime<Utc>,
+    listed_at: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    let time = newest_missed(records, stored_at, listed_at)
+        .map_or(stored_at, |missed| missed.max(stored_at));
+    records
+        .iter()
+        .filter(|record| record.created_at <= time)
+        .filter(|record| moves_the_chat(record) && !keeps_previous_line(record))
         .map(|record| record.created_at)
         .max()
 }
