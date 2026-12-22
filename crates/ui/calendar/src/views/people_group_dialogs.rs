@@ -100,6 +100,8 @@ pub fn open_group_name(
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
             .footer(footer)
+            // The field's Enter submits, and an empty name keeps the dialog open.
+            .on_ok(|_, _, _| false)
     });
     window.defer(cx, move |window, cx| {
         field.update(cx, |input, cx| {

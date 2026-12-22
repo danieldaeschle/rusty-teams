@@ -314,11 +314,15 @@ impl CalendarView {
 
     fn on_grid_scroll_wheel(
         &mut self,
-        _event: &ScrollWheelEvent,
+        event: &ScrollWheelEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.follow_now.note_manual_scroll();
+        // Scrolling sideways to another person keeps the grid at the current time.
+        let delta = event.delta.pixel_delta(window.line_height());
+        if delta.y.abs() >= delta.x.abs() {
+            self.follow_now.note_manual_scroll();
+        }
         if self.slot_drag.is_some() {
             // A wheel turn moves the grid under a still pointer; follow it once the
             // new offset is in.
@@ -654,7 +658,8 @@ impl CalendarView {
                     }))
                     .on_click(move |_, _, cx| {
                         merge_state.update(cx, |state, cx| {
-                            state.update_calendar_prefs(|prefs| prefs.merge_people = !merged, cx)
+                            state
+                                .update_calendar_behaviour(|prefs| prefs.merge_people = !merged, cx)
                         })
                     })
             }))
@@ -791,8 +796,9 @@ impl CalendarView {
             .child(self.pinned_gutter())
     }
 
-    /// Name of each calendar in its colour, with the X that hides it.
-    fn panel_titles(&self, panels: &[Panel]) -> impl IntoElement {
+    /// Name of each calendar in its colour, with the X that hides it. A narrow window has no
+    /// calendar list to bring one back, so no X either.
+    fn panel_titles(&self, panels: &[Panel], compact: bool) -> impl IntoElement {
         h_flex()
             .relative()
             .h(px(PANEL_TITLE_HEIGHT))
@@ -819,22 +825,24 @@ impl CalendarView {
                             .text_color(panel.color)
                             .child(panel.title.clone()),
                     )
-                    .child(
-                        Button::new(SharedString::from(format!(
-                            "calendar-panel-close-{}",
-                            panel.person.as_deref().unwrap_or("own")
-                        )))
-                        .xsmall()
-                        .ghost()
-                        .icon(IconName::Close)
-                        .tooltip(tr("calendar.view.hide_calendar"))
-                        .on_click(move |_, _, cx| {
-                            state.update(cx, |state, cx| match &person {
-                                Some(id) => state.toggle_person_calendar(id, cx),
-                                None => state.hide_own_calendars(cx),
-                            })
-                        }),
-                    )
+                    .when(!compact, |title| {
+                        title.child(
+                            Button::new(SharedString::from(format!(
+                                "calendar-panel-close-{}",
+                                panel.person.as_deref().unwrap_or("own")
+                            )))
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::Close)
+                            .tooltip(tr("calendar.view.hide_calendar"))
+                            .on_click(move |_, _, cx| {
+                                state.update(cx, |state, cx| match &person {
+                                    Some(id) => state.toggle_person_calendar(id, cx),
+                                    None => state.hide_own_calendars(cx),
+                                })
+                            }),
+                        )
+                    })
             }))
             .child(self.pinned_gutter())
     }
@@ -1645,6 +1653,16 @@ impl Render for CalendarView {
                 0.
             };
         let labels = header_labels(header_width);
+        // Fewer or wider calendars shorten the sideways scroll only after this frame is laid
+        // out. The hour labels were placed for the old offset, so draw them again.
+        let drawn_offset = self.panel_offset();
+        if drawn_offset != 0. {
+            cx.on_next_frame(window, move |view, _, cx| {
+                if view.panel_offset() != drawn_offset {
+                    cx.notify();
+                }
+            });
+        }
         h_flex()
             .debug_selector(|| "shell/islands/calendar".into())
             .flex_1()
@@ -1693,7 +1711,7 @@ impl Render for CalendarView {
                                 .when(side_by_side, |rows| {
                                     rows.flex_none()
                                         .min_w(px(panels_width))
-                                        .child(self.panel_titles(&panels))
+                                        .child(self.panel_titles(&panels, compact))
                                 })
                                 .child(self.day_headers(&panels, today))
                                 .children(self.all_day_row(&panels, send_response))

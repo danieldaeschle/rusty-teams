@@ -131,6 +131,16 @@ impl PeopleCalendars {
                 .is_none_or(|listed| listed.elapsed() >= LIST_REFRESH)
     }
 
+    /// Ends the saving of a change. True when the list must be read again to show what the
+    /// account has; while another change is saving, that one's end asks for it.
+    fn saved(&mut self, list_again: bool) -> bool {
+        self.saving -= 1;
+        if list_again {
+            self.listed = None;
+        }
+        self.saving == 0 && self.listed.is_none()
+    }
+
     /// Sets the ticks and returns what changed, for the account.
     fn select(&mut self, on: impl Fn(&PersonCalendar) -> bool) -> Vec<(String, bool)> {
         let mut changed = Vec::new();
@@ -485,7 +495,6 @@ impl CalendarState {
         cx.spawn(async move |this, cx| {
             let saved = saving.await;
             this.update(cx, |state, cx| {
-                state.people_calendars.saving -= 1;
                 let failed = match saved {
                     Ok(Err(error)) => {
                         crate::diagnostics::record(format!(
@@ -499,9 +508,7 @@ impl CalendarState {
                     }
                     _ => false,
                 };
-                if failed || list_again {
-                    // Show what the account has.
-                    state.people_calendars.listed = None;
+                if state.people_calendars.saved(failed || list_again) {
                     state.load_calendar_week(cx);
                 }
             })
@@ -739,6 +746,20 @@ mod tests {
         assert!(people.list_due());
         people.saving = 1;
         assert!(!people.list_due());
+    }
+
+    #[test]
+    fn a_failed_change_is_read_again_after_the_last_one_is_saved() {
+        let mut people = PeopleCalendars {
+            listed: Some(Instant::now()),
+            saving: 2,
+            ..PeopleCalendars::default()
+        };
+        assert!(!people.saved(true));
+        assert!(people.saved(false));
+        people.listed = Some(Instant::now());
+        people.saving = 1;
+        assert!(!people.saved(false));
     }
 
     #[test]

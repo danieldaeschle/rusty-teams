@@ -1762,11 +1762,21 @@ impl Render for EventPeek {
 
 pub fn open_calendar_event(
     state: Entity<CalendarState>,
-    event: CalendarEvent,
+    mut event: CalendarEvent,
     _: &mut Window,
     cx: &mut App,
 ) {
-    state.update(cx, |state, cx| state.request_calendar_event_peek(event, cx));
+    state.update(cx, |state, cx| {
+        // Side by side a colleague's entry carries no name; its card has to say whose it is.
+        if event.calendar_name.is_none() {
+            let people = &state.people_calendars.list.people;
+            event.calendar_name = people
+                .iter()
+                .find(|person| event.calendar_id.as_deref() == Some(&person.id))
+                .map(|person| person.name.clone());
+        }
+        state.request_calendar_event_peek(event, cx)
+    });
 }
 
 #[cfg(test)]

@@ -113,6 +113,7 @@ pub fn open_custom_color(
     });
     window.open_dialog(cx, move |dialog: Dialog, _, _| {
         let submit = form.clone();
+        let enter = form.clone();
         let footer = DialogFooter::new()
             .child(
                 Button::new("person-color-cancel")
@@ -133,6 +134,10 @@ pub fn open_custom_color(
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
             .footer(footer)
+            .on_ok(move |_, _, cx| {
+                enter.update(cx, |form, cx| form.submit(cx));
+                true
+            })
     });
 }
 

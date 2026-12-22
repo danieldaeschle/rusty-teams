@@ -2,7 +2,7 @@
 //! ticked. Read from `outlook.office.com/owa/service.svc`, the service the Outlook calendar
 //! inside Teams web uses. Graph lists the "People's Calendars" group without its people.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
@@ -33,7 +33,17 @@ const PEOPLE_GROUP: i64 = 2;
 const CUSTOM_GROUP: i64 = 3;
 
 /// The ticked list is one value: two changes at once would drop one of them.
-static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Holds the new id of every entry a colour change replaced: a change made meanwhile still
+/// names the old one.
+static WRITING: tokio::sync::Mutex<BTreeMap<String, String>> =
+    tokio::sync::Mutex::const_new(BTreeMap::new());
+
+fn current_id<'a>(replaced: &'a BTreeMap<String, String>, mut id: &'a str) -> &'a str {
+    while let Some(new) = replaced.get(id) {
+        id = new;
+    }
+    id
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PersonCalendar {
@@ -263,6 +273,10 @@ fn text(entry: &Value, name: &str) -> Option<String> {
 }
 
 fn parse_person(entry: &Value, group: &str) -> Option<PersonCalendar> {
+    // A calendar of the user's own can sit in a group too, and removing that would delete it.
+    if !text(entry, "__type")?.starts_with("LinkedCalendarEntry:") {
+        return None;
+    }
     if entry.get("IsOwnerEmailAddressInvalid") == Some(&Value::Bool(true)) {
         return None;
     }
@@ -553,7 +567,8 @@ fn listed(body: &Value) -> Result<PeopleList> {
 /// Moves a person one step. The neighbours come from the list as it is now, so quick clicks add
 /// up; at the end of the list nothing happens.
 pub async fn step_person_calendar(session: &Session, id: &str, up: bool) -> Result<()> {
-    let _turn = WRITING.lock().await;
+    let replaced = WRITING.lock().await;
+    let id = current_id(&replaced, id);
     let list = listed(&call(session, LIST, &list_payload()).await?)?;
     let Some((previous, next)) = list.person_step(id, up) else {
         return Ok(());
@@ -585,7 +600,8 @@ pub async fn step_people_group(session: &Session, guid: &str, up: bool) -> Resul
 
 /// "Move to": puts a person into another group.
 pub async fn move_person_calendar(session: &Session, id: &str, guid: &str) -> Result<()> {
-    let _turn = WRITING.lock().await;
+    let replaced = WRITING.lock().await;
+    let id = current_id(&replaced, id);
     let list = listed(&call(session, LIST, &list_payload()).await?)?;
     let person = list.people.iter().find(|person| person.id == id);
     let group = list.groups.iter().find(|group| group.guid == guid);
@@ -677,9 +693,14 @@ fn group_is_empty(group: &Value) -> bool {
 
 pub async fn read_people_calendars(session: &Session) -> Result<PeopleList> {
     let list = list_payload();
-    let (list, selected) = tokio::join!(call(session, LIST, &list), read_selected(session));
+    let view_state = read_payload();
+    let (list, view_state) = tokio::join!(
+        call(session, LIST, &list),
+        call(session, READ_VIEW_STATE, &view_state)
+    );
     let mut list = listed(&list?)?;
-    let selected = selected?;
+    // An account without a ticked list still has its people.
+    let selected = parse_selected(&view_state?).unwrap_or_default();
     for person in &mut list.people {
         person.selected = selected.contains(&person.id);
     }
@@ -689,8 +710,12 @@ pub async fn read_people_calendars(session: &Session) -> Result<PeopleList> {
 /// Ticks or unticks people in the account. The list is read again first, so a change made in
 /// Teams web meanwhile, and the user's own calendars in it, stay.
 pub async fn select_people_calendars(session: &Session, changes: &[(String, bool)]) -> Result<()> {
-    let _turn = WRITING.lock().await;
-    write_selected(session, changes).await
+    let replaced = WRITING.lock().await;
+    let changes: Vec<(String, bool)> = changes
+        .iter()
+        .map(|(id, on)| (current_id(&replaced, id).to_owned(), *on))
+        .collect();
+    write_selected(session, &changes).await
 }
 
 async fn write_selected(session: &Session, changes: &[(String, bool)]) -> Result<()> {
@@ -710,6 +735,8 @@ pub async fn add_people_calendars(session: &Session, people: &[(String, String)]
     let group = people_group_id(&list).ok_or_else(|| {
         Error::UnexpectedAnswer("Outlook calendar list: no people's calendars group".to_owned())
     })?;
+    // Nobody is added when they could not be ticked afterwards.
+    read_selected(session).await?;
     let mut ticked = Vec::with_capacity(people.len());
     let mut failed = None;
     for (name, email) in people {
@@ -733,7 +760,8 @@ pub async fn add_people_calendars(session: &Session, people: &[(String, String)]
 
 /// Takes a person off the list. Only the user's own list changes, not the person's calendar.
 pub async fn remove_person_calendar(session: &Session, id: &str) -> Result<()> {
-    let _turn = WRITING.lock().await;
+    let replaced = WRITING.lock().await;
+    let id = current_id(&replaced, id);
     let list = call(session, LIST, &list_payload()).await?;
     // Already removed in Teams web.
     if !is_person(&list, id) {
@@ -747,7 +775,9 @@ pub async fn remove_person_calendar(session: &Session, id: &str) -> Result<()> {
 }
 
 pub async fn color_person_calendar(session: &Session, id: &str, color: Option<u32>) -> Result<()> {
-    let _turn = WRITING.lock().await;
+    let mut replaced = WRITING.lock().await;
+    let id = current_id(&replaced, id).to_owned();
+    let id = id.as_str();
     let list = call(session, LIST, &list_payload()).await?;
     let item = item_id(&list, id).filter(|_| is_person(&list, id));
     let item = item.ok_or_else(|| {
@@ -756,13 +786,15 @@ pub async fn color_person_calendar(session: &Session, id: &str, color: Option<u3
     let (action, payload) = color_change(item, color);
     let answer = call(session, action, &payload).await?;
     // The entry can come back under a new id, which the ticked list has to name.
-    if let Some(new) = new_entry_id(&answer).filter(|new| new != id)
-        && read_selected(session)
+    if let Some(new) = new_entry_id(&answer).filter(|new| new != id) {
+        replaced.insert(id.to_owned(), new.clone());
+        if read_selected(session)
             .await?
             .iter()
             .any(|known| known == id)
-    {
-        write_selected(session, &[(id.to_owned(), false), (new, true)]).await?;
+        {
+            write_selected(session, &[(id.to_owned(), false), (new, true)]).await?;
+        }
     }
     Ok(())
 }
@@ -895,6 +927,27 @@ mod tests {
         ]});
         assert!(is_person(&body, "mara"));
         assert!(!is_person(&body, "own"));
+    }
+
+    #[test]
+    fn an_own_calendar_in_a_group_is_not_a_person_even_with_an_owner() {
+        let mut own = entry("own", "7F", 0);
+        own["__type"] = json!("LocalCalendarEntry:#Exchange");
+        let body = json!({"CalendarGroups": [
+            {"GroupType": 3, "GroupId": "team", "Calendars": [entry("lena", "BF", 0), own]},
+        ]});
+        assert!(is_person(&body, "lena"));
+        assert!(!is_person(&body, "own"));
+        assert_eq!(parse_people(&body).unwrap().groups[0].others, 1);
+    }
+
+    #[test]
+    fn a_change_follows_an_entry_to_its_newest_id() {
+        let ids = [("first", "second"), ("second", "third")];
+        let replaced = ids.map(|(old, new)| (old.to_owned(), new.to_owned()));
+        let replaced = BTreeMap::from(replaced);
+        assert_eq!(current_id(&replaced, "first"), "third");
+        assert_eq!(current_id(&replaced, "other"), "other");
     }
 
     fn two_groups() -> PeopleList {
