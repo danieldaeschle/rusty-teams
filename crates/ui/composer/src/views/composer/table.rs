@@ -53,7 +53,7 @@ pub(super) struct CellFormat {
 }
 
 impl TableView {
-    fn shape(&self) -> (usize, usize) {
+    pub(super) fn shape(&self) -> (usize, usize) {
         (self.cells.len(), self.cells.first().map_or(0, Vec::len))
     }
 }
@@ -522,7 +522,7 @@ impl Composer {
         cx.notify();
     }
 
-    fn cell_input(&self, token_id: &str, cell: Cell) -> Option<Entity<TextareaState>> {
+    pub(super) fn cell_input(&self, token_id: &str, cell: Cell) -> Option<Entity<TextareaState>> {
         self.tables
             .get(token_id)?
             .cells

@@ -3261,6 +3261,117 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn undoing_a_column_insert_keeps_the_keyboard_in_the_table(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        insert_table(&mut typist, 1, 3);
+        typist.type_text("a");
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.edit_table(teams_core::TableEdit::InsertColumnRight, window, cx);
+            });
+        });
+        typist.press("secondary-z");
+        typist.type_text("b");
+        let html = typist.outgoing().html();
+        assert!(
+            html.contains("<tr><td>ab</td><td>&nbsp;</td><td>&nbsp;</td></tr></tbody>"),
+            "typing goes on in the cell the column was inserted from: {html}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn undoing_a_table_insert_from_its_cell_keeps_the_keyboard_in_the_composer(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        typist.type_text("hi ");
+        insert_table(&mut typist, 1, 1);
+        typist.press("secondary-z");
+        assert!(
+            typist.draft().lines().iter().all(|kind| !kind.is_table()),
+            "the table is undone"
+        );
+        typist.type_text("there");
+        assert_eq!(typist.value(), "hi there");
+    }
+
+    #[gpui_kit::test]
+    fn undoing_a_table_insert_does_not_send_the_keyboard_to_an_older_table(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        insert_table(&mut typist, 1, 1);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| composer.update(cx, |composer, cx| composer.focus(window, cx)));
+        typist.type_text("hi ");
+        insert_table(&mut typist, 1, 1);
+        typist.press("secondary-z");
+        typist.type_text("there");
+        let html = typist.outgoing().html();
+        assert!(
+            html.contains("there") && !html.contains("there</td>"),
+            "typing goes on in the composer text: {html}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn undo_in_a_table_brought_back_by_redo_keeps_the_keyboard_in_its_cell(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        insert_table(&mut typist, 1, 3);
+        typist.press("secondary-z");
+        typist.press(REDO);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let id = composer.tables.keys().next().cloned().expect("table");
+                composer.focus_cell(&id, teams_core::Cell::new(0, 0), window, cx);
+            });
+        });
+        typist.type_text("a");
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.edit_table(teams_core::TableEdit::InsertColumnRight, window, cx);
+            });
+        });
+        typist.press("secondary-z");
+        typist.type_text("b");
+        let html = typist.outgoing().html();
+        assert!(
+            html.contains("<tr><td>ab</td><td>&nbsp;</td><td>&nbsp;</td></tr></tbody>"),
+            "typing goes on in the cell the column was inserted from: {html}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn undoing_a_last_row_delete_gives_the_keyboard_back_to_that_row(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        insert_table(&mut typist, 2, 1);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let (id, _) = composer.focused_cell(window, cx).expect("focused cell");
+                composer.focus_cell(&id, teams_core::Cell::new(1, 0), window, cx);
+            });
+        });
+        typist.type_text("x");
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.edit_table(teams_core::TableEdit::DeleteRow, window, cx);
+            });
+        });
+        typist.press("secondary-z");
+        typist.type_text("y");
+        let html = typist.outgoing().html();
+        assert!(
+            html.contains("<tbody><tr><td>&nbsp;</td></tr><tr><td>xy</td></tr></tbody>"),
+            "typing goes on in the restored row: {html}"
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_format_switched_in_a_cell_does_not_follow_a_row_insert(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         insert_table(&mut typist, 1, 2);
