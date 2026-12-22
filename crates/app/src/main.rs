@@ -26,6 +26,12 @@ mod views;
 mod window_placement;
 
 pub use app_agents::agents;
+use app_base::{
+    appearance, autostart, crash_log, diagnostics, frame_log, single_instance, theme, updater,
+    user_activity, zoom,
+};
+#[cfg(test)]
+use app_base::{channel_files, downloads, format};
 pub use app_call::call;
 use app_conversation::{agent_direct, inline_video};
 pub use app_notify::notify;
@@ -33,11 +39,21 @@ pub use app_notify::notify;
 use app_settings::linux_install;
 use app_settings::{linux_update, quit_confirm, reopen_view, settings};
 use app_sidebar::chat_filter;
+#[cfg(test)]
+use app_ui_kit::render;
 use app_viewers::{mermaid, video_player};
 use app_widgets::{
     active_appearance, active_locale, i18n, keyboard_layout, main_window, window_corners,
 };
-pub use state::*;
+#[cfg(windows)]
+use state::webview_sign_in;
+use state::{
+    activity, agent_api, app_state, backend, browser_control, browser_sign_in, caldav_credentials,
+    chat_list_width, connection_banner, data, demo, external_browser, manage_team, notice,
+    org_actions, settings_section, sidebar_model,
+};
+#[cfg(test)]
+use state::{chat_settings_actions, demo_profiles};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,7 +67,6 @@ use crate::call::remote_command::{
     ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
 };
 use account_session::AccountSession;
-pub use app_base::updater;
 use views::shell::{OpenTarget, Startup, bind_keys};
 
 const LINUX_APP_ID: &str = "rusty-teams";

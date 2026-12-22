@@ -3,5 +3,9 @@
 pub mod notify;
 pub mod views;
 
+use app_base::{app_name, appearance, autostart, format, runtime, single_instance, theme};
 use app_widgets::{active_appearance, active_locale, i18n, main_window};
-pub use state::*;
+use state::{
+    activity, agent_api, agents, app_state, call, data, org_watch, own_status, settings_section,
+    sidebar_model,
+};

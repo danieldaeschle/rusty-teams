@@ -21,7 +21,13 @@ pub mod settings;
 mod test_support;
 pub mod week;
 
-pub use state::*;
+#[cfg(test)]
+use app_base::regional;
+use app_base::{diagnostics, runtime};
+use state::{
+    app_state, backend, caldav_credentials, caldav_sync, call, demo, external_browser,
+    google_calendar_sync, google_oauth_client, notice,
+};
 
 use crate::app_state::{AppEvent, AppState, CalendarRequest, Mode};
 use crate::backend::Engine;
