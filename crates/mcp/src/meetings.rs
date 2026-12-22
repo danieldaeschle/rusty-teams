@@ -38,8 +38,6 @@ pub struct CreateMeetingParams {
     pub description: Option<String>,
     /// Your session id, so the user can tell meetings of different sessions apart.
     pub session_id: Option<String>,
-    /// Your name, shown to the user next to the meeting.
-    pub agent: Option<String>,
 }
 
 fn valid_email(address: &str) -> bool {
@@ -148,7 +146,6 @@ mod tests {
                 .collect(),
             description: Some("Agenda".to_owned()),
             session_id: None,
-            agent: None,
         }
     }
 

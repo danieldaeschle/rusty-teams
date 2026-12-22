@@ -470,7 +470,12 @@ async fn link_task<S>(
     loop {
         tokio::select! {
             command = commands.recv() => {
-                let Some(command) = command else { break };
+                let Some(mut command) = command else { break };
+                if let LinkCommand::Call { command, .. } = &mut command
+                    && !command.begin_dispatch()
+                {
+                    continue;
+                }
                 let call_id = next_id;
                 next_id += 1;
                 let frame = match &command {

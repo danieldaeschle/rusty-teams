@@ -21,6 +21,7 @@ pub(super) struct Live {
     pub(super) skip_leave: bool,
     pub(super) cancel_leave: bool,
     pub(super) video_tasks: Vec<JoinHandle<()>>,
+    pub(super) record_tasks: Vec<JoinHandle<()>>,
     pub(super) video_counters: Arc<VideoCounters>,
 }
 
@@ -92,7 +93,6 @@ pub(super) async fn tear_down(
     if crate::noise_stage::overloaded() {
         timeline.record("noise suppression", "DeepFilterNet too slow, WebRTC only");
     }
-    crate::noise_stage::clear();
     // Stop keep-alive / broker first so Teams does not see us as still present.
     live.broker_running.store(false, Ordering::SeqCst);
     if let Some(broker) = live.broker.take() {
@@ -144,6 +144,9 @@ pub(super) async fn tear_down(
         peer.close();
     }
     for task in live.video_tasks.drain(..) {
+        task.abort();
+    }
+    for task in live.record_tasks.drain(..) {
         task.abort();
     }
     if let Some(route_id) = &live.route_id {

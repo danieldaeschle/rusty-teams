@@ -3,9 +3,25 @@ use super::*;
 use super::lines::overlaps;
 use super::shortcuts::autolink_prefix;
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 impl Draft {
+    pub fn replace_with_custom_emoji(&mut self, range: Range<usize>, key: &str) -> usize {
+        let start = range.start;
+        let end = start + CUSTOM_EMOJI_MARK.len_utf8();
+        self.replace(range, &CUSTOM_EMOJI_MARK.to_string());
+        self.add_mark(start..end, MarkKind::CustomEmoji(key.to_owned()));
+        end
+    }
+
+    pub fn custom_emojis(&self) -> impl Iterator<Item = (Range<usize>, &str)> {
+        self.marks.iter().filter_map(|mark| match &mark.kind {
+            MarkKind::CustomEmoji(key) => Some((mark.range.clone(), key.as_str())),
+            _ => None,
+        })
+    }
+
     /// Formats that text typed at `offset` takes on.
     pub fn style_at(&self, offset: usize) -> Vec<MarkKind> {
         self.style_for_insertion(offset, offset)
@@ -107,7 +123,10 @@ impl Draft {
         let kinds: Vec<MarkKind> = self
             .marks
             .iter()
-            .filter(|mark| !matches!(mark.kind, MarkKind::Link(_)) && overlaps(&mark.range, &range))
+            .filter(|mark| {
+                !matches!(mark.kind, MarkKind::Link(_) | MarkKind::CustomEmoji(_))
+                    && overlaps(&mark.range, &range)
+            })
             .map(|mark| mark.kind.clone())
             .collect();
         for kind in kinds {
@@ -165,6 +184,9 @@ impl Draft {
             .marks
             .iter()
             .filter(|mark| {
+                if matches!(mark.kind, MarkKind::CustomEmoji(_)) {
+                    return false;
+                }
                 let range = &mark.range;
                 if old_end > start {
                     range.start <= start && start < range.end
@@ -230,15 +252,25 @@ impl Draft {
     }
     /// Links with a scheme other than http, https or mailto stay plain text.
     pub(super) fn add_mark(&mut self, range: Range<usize>, kind: MarkKind) {
-        let kind = match kind {
-            MarkKind::Link(url) => match link_url(&url) {
-                Some(url) => MarkKind::Link(url),
-                None => return,
-            },
-            other => other,
-        };
-        if !range.is_empty() {
-            self.marks.push(Mark { range, kind });
+        self.add_marks([Mark { range, kind }]);
+    }
+    /// `add_mark` for many marks with one normalization, so a paste with many formats stays
+    /// linear.
+    pub(super) fn add_marks(&mut self, marks: impl IntoIterator<Item = Mark>) {
+        let before = self.marks.len();
+        for Mark { range, kind } in marks {
+            let kind = match kind {
+                MarkKind::Link(url) => match link_url(&url) {
+                    Some(url) => MarkKind::Link(url),
+                    None => continue,
+                },
+                other => other,
+            };
+            if !range.is_empty() {
+                self.marks.push(Mark { range, kind });
+            }
+        }
+        if self.marks.len() > before {
             self.normalize_marks();
         }
     }
@@ -267,6 +299,9 @@ impl Draft {
     }
     pub(super) fn normalize_marks(&mut self) {
         let length = self.text.len();
+        let mut emoji_starts = HashSet::new();
+        let placeholder = CUSTOM_EMOJI_MARK.to_string();
+        let text = &self.text;
         let mut marks: Vec<Mark> = std::mem::take(&mut self.marks)
             .into_iter()
             .map(|mark| Mark {
@@ -274,6 +309,13 @@ impl Draft {
                 kind: mark.kind,
             })
             .filter(|mark| !mark.range.is_empty())
+            // A custom emoji covers exactly one placeholder, once: pasted metadata can say
+            // otherwise, and its plain text replaces each emoji's range in turn.
+            .filter(|mark| {
+                !matches!(mark.kind, MarkKind::CustomEmoji(_))
+                    || (text.get(mark.range.clone()) == Some(placeholder.as_str())
+                        && emoji_starts.insert(mark.range.start))
+            })
             .collect();
         marks.sort_by(|left, right| {
             left.kind
@@ -283,7 +325,11 @@ impl Draft {
         let mut merged: Vec<Mark> = Vec::with_capacity(marks.len());
         for mark in marks {
             match merged.last_mut() {
-                Some(last) if last.kind == mark.kind && mark.range.start <= last.range.end => {
+                Some(last)
+                    if last.kind == mark.kind
+                        && mark.range.start <= last.range.end
+                        && !matches!(mark.kind, MarkKind::CustomEmoji(_)) =>
+                {
                     last.range.end = last.range.end.max(mark.range.end);
                 }
                 _ => merged.push(mark),
@@ -291,4 +337,21 @@ impl Draft {
         }
         self.marks = merged;
     }
+}
+
+/// A mark range from outside the draft (clipboard metadata, a stored message) fitted to the
+/// text it belongs to: inside it and on whole characters, or `None` when nothing is left.
+pub(crate) fn range_within(text: &str, range: &Range<usize>) -> Option<Range<usize>> {
+    if range.is_empty() {
+        return None;
+    }
+    let mut start = range.start.min(text.len());
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = range.end.min(text.len());
+    while !text.is_char_boundary(end) {
+        end += 1;
+    }
+    (start < end).then_some(start..end)
 }

@@ -1,17 +1,23 @@
-use std::collections::HashMap;
-use std::sync::LazyLock;
-use std::time::{Duration, Instant};
-
-use serde_json::{Value, json};
-use session::{App, Scope, Session};
-use tokio::sync::Mutex;
+use serde_json::Value;
+use session::Session;
 use url::Url;
 
 pub const DEFAULT_RESOURCE: &str = "https://presence.teams.microsoft.com";
-const DISCOVER_BODY: &str = include_str!("../../assets/presence_base.js");
-const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(5 * 60);
-const PROXY_HOSTS: [&str; 2] = ["teams.cloud.microsoft", "teams.cloud.microsoft.mcas.ms"];
-const DIRECT_DOMAIN: &str = "presence.teams.microsoft.com";
+const PROXY_HOSTS: [&str; 6] = [
+    "teams.cloud.microsoft",
+    "teams.cloud.microsoft.mcas.ms",
+    "teams.microsoft.com",
+    "teams.microsoft.com.mcas.ms",
+    "gov.teams.microsoft.us",
+    "dod.teams.microsoft.us",
+];
+const DIRECT_DOMAINS: [&str; 5] = [
+    "presence.teams.microsoft.com",
+    "presence.gcc.teams.microsoft.com",
+    "presence.teams.microsoft.us",
+    "presence.gov.teams.microsoft.us",
+    "presence.dod.teams.microsoft.us",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresenceEndpoint {
@@ -28,43 +34,36 @@ impl Default for PresenceEndpoint {
     }
 }
 
-struct Known {
-    endpoint: PresenceEndpoint,
-    retry_at: Option<Instant>,
-}
-
-static ENDPOINTS: LazyLock<Mutex<HashMap<Option<String>, Known>>> = LazyLock::new(Mutex::default);
-
 /// As Teams with `enableAfdPresenceEndpoint`: requests go to `regionGtms.presenceUPS` (the
 /// `/ups/<region>/` proxy) with a token for `regionGtms.unifiedPresence`.
 pub async fn resolve(session: &Session) -> PresenceEndpoint {
-    let tenant = session.tenant().map(str::to_owned);
-    if let Some(known) = ENDPOINTS.lock().await.get(&tenant)
-        && known
-            .retry_at
-            .is_none_or(|retry_at| Instant::now() < retry_at)
-    {
-        return known.endpoint.clone();
-    }
-    let discovered = discover(session).await;
-    let known = Known {
-        retry_at: discovered
-            .is_none()
-            .then(|| Instant::now() + RETRY_AFTER_FAILURE),
-        endpoint: discovered.unwrap_or_default(),
-    };
-    let endpoint = known.endpoint.clone();
-    ENDPOINTS.lock().await.insert(tenant, known);
-    endpoint
+    crate::endpoints::resolve(session).await.presence
 }
 
-async fn discover(session: &Session) -> Option<PresenceEndpoint> {
-    let scope = Scope::new("https://api.spaces.skype.com", "authorization.readwrite");
-    let answer = session
-        .run_with_token(App::Teams, &scope, DISCOVER_BODY, &json!({}), false)
-        .await
-        .ok()?;
-    endpoint_from_answer(&answer)
+/// The ups proxy can answer 401 (40102) on reads where the presence host itself takes the
+/// same token, seen on ups/emea even with teams own token. The host to try then, `None` when it
+/// already went direct.
+pub fn direct_after_refusal(refused: &PresenceEndpoint) -> Option<PresenceEndpoint> {
+    direct(refused)
+}
+
+/// The host answered where the proxy refused: this tenant goes straight to the host, as before
+/// the proxy, until the app restarts. Only after a answer, a dead login must not move the route
+pub async fn keep_direct(session: &Session, refused: &PresenceEndpoint, direct: PresenceEndpoint) {
+    log::warn!(
+        "presence: proxy {} answers 401, going to {} directly",
+        refused.base,
+        direct.base
+    );
+    crate::endpoints::pin_presence(session, direct).await;
+}
+
+fn direct(endpoint: &PresenceEndpoint) -> Option<PresenceEndpoint> {
+    let base = format!("{}/v1", endpoint.resource);
+    (endpoint.base != base).then(|| PresenceEndpoint {
+        base,
+        resource: endpoint.resource.clone(),
+    })
 }
 
 pub fn endpoint_from_answer(answer: &Value) -> Option<PresenceEndpoint> {
@@ -103,7 +102,7 @@ fn parse(gtm: &str) -> Option<Gtm> {
     let path = url.path().trim_end_matches('/');
     if PROXY_HOSTS.contains(&host) && is_proxy_path(path) {
         Some(Gtm::Proxy(format!("https://{host}{path}")))
-    } else if (host == DIRECT_DOMAIN || is_region_host(host)) && path.is_empty() {
+    } else if is_direct_host(host) && path.is_empty() {
         Some(Gtm::Direct(format!("https://{host}")))
     } else {
         None
@@ -114,10 +113,14 @@ fn is_proxy_path(path: &str) -> bool {
     path.strip_prefix("/ups/").is_some_and(is_label)
 }
 
-fn is_region_host(host: &str) -> bool {
-    host.strip_suffix(DIRECT_DOMAIN)
-        .and_then(|prefix| prefix.strip_suffix('.'))
-        .is_some_and(is_label)
+fn is_direct_host(host: &str) -> bool {
+    DIRECT_DOMAINS.iter().any(|domain| {
+        host == *domain
+            || host
+                .strip_suffix(domain)
+                .and_then(|prefix| prefix.strip_suffix('.'))
+                .is_some_and(is_label)
+    })
 }
 
 fn is_label(text: &str) -> bool {
@@ -129,6 +132,8 @@ fn is_label(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn endpoint(base: &str, resource: &str) -> Option<PresenceEndpoint> {
@@ -154,6 +159,34 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_proxy_falls_back_to_the_token_host() {
+        let proxy = endpoint(
+            "https://teams.cloud.microsoft/ups/emea/v1",
+            "https://presence.teams.microsoft.com",
+        )
+        .unwrap();
+        assert_eq!(
+            direct(&proxy),
+            endpoint(
+                "https://presence.teams.microsoft.com/v1",
+                "https://presence.teams.microsoft.com"
+            )
+        );
+        let regional = endpoint(
+            "https://teams.cloud.microsoft/ups/noam/v1",
+            "https://noam.presence.teams.microsoft.com",
+        )
+        .unwrap();
+        assert_eq!(
+            direct(&regional).unwrap().base,
+            "https://noam.presence.teams.microsoft.com/v1"
+        );
+        // already direct: nothing to fall back to, so no loop
+        assert_eq!(direct(&direct(&proxy).unwrap()), None);
+        assert_eq!(direct(&PresenceEndpoint::default()), None);
+    }
+
+    #[test]
     fn without_a_proxy_the_regional_host_is_called_directly() {
         let answer = json!({"afd": null, "direct": "https://presence.teams.microsoft.com/"});
         assert_eq!(
@@ -161,6 +194,32 @@ mod tests {
             endpoint(
                 "https://presence.teams.microsoft.com/v1",
                 "https://presence.teams.microsoft.com"
+            )
+        );
+    }
+
+    #[test]
+    fn accepts_gcc_and_us_gov_presence_endpoints() {
+        let gcc = json!({
+            "afd": "https://teams.microsoft.com/ups/gcc/",
+            "direct": "https://presence.gcc.teams.microsoft.com/",
+        });
+        assert_eq!(
+            endpoint_from_answer(&gcc),
+            endpoint(
+                "https://teams.microsoft.com/ups/gcc/v1",
+                "https://presence.gcc.teams.microsoft.com"
+            )
+        );
+        let gcc_high = json!({
+            "afd": "https://gov.teams.microsoft.us/ups/usgov/",
+            "direct": "https://presence.teams.microsoft.us/",
+        });
+        assert_eq!(
+            endpoint_from_answer(&gcc_high),
+            endpoint(
+                "https://gov.teams.microsoft.us/ups/usgov/v1",
+                "https://presence.teams.microsoft.us"
             )
         );
     }

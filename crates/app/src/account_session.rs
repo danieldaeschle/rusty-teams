@@ -4,11 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use app_base::account_context::{AccountContext, TeamsContext};
 use app_base::orgs::Orgs;
-use app_base::presence_link;
 use app_base::user_activity;
 use gpui_kit::*;
+use state::presence_link;
+use state::{account_context::AccountContext, account_context::TeamsContext};
 use store::Store;
 use store::account::Account;
 use tokio::sync::mpsc;
@@ -32,6 +32,11 @@ pub struct AccountSession {
     pub store: Arc<Store>,
     context: TeamsContext,
     orgs: Orgs,
+    /// The guest org the window showed when the app last ran; the home org is always loaded first.
+    start_org: Option<app_base::orgs::Org>,
+    /// The account an automatic handoff expects the personal profile to be signed in with.
+    personal_account: Option<String>,
+    database: Option<PathBuf>,
     #[cfg(windows)]
     os_sso: bool,
     presence: presence_link::Unregister,
@@ -47,6 +52,12 @@ pub struct SessionEvents {
     receiver: mpsc::UnboundedReceiver<BackendEvent>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     browser: Option<crate::linux_browser::BrowserHost>,
+    #[cfg(windows)]
+    browser: Option<Arc<dyn crate::browser_control::BrowserControl>>,
+    /// A guest org's events: the sign-in browser follows the home org, and only opens the
+    /// guest org's own sign-in when Microsoft refuses it.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    guest: bool,
 }
 
 impl AccountSession {
@@ -64,16 +75,17 @@ impl AccountSession {
                     TeamsContext::Work
                 },
                 account_key: String::new(),
+                personal_account: None,
             }
         } else if arguments.personal {
-            app_base::account_context::adopt_personal(&account, "")
+            state::account_context::adopt_personal(&account, "")
         } else if arguments.external_browser() {
             // `--endpoint` and `--chrome-approval` drive a browser the app does not manage, so
             // there is no profile of ours to migrate from: assume work rather than ask for an
             // email an upgrade cannot answer (ADR 0031).
-            app_base::account_context::load_or_assume_work_for_external_endpoint(&account)
+            state::account_context::load_or_assume_work_for_external_endpoint(&account)
         } else {
-            match app_base::account_context::load_or_detect_existing(&account) {
+            match state::account_context::load_or_detect_existing(&account) {
                 Some(account_context) => account_context,
                 None => {
                     needs_email_prompt = true;
@@ -82,6 +94,9 @@ impl AccountSession {
             }
         };
         let context = account_context.context;
+        let personal_account = (context == TeamsContext::Personal)
+            .then(|| account_context.personal_account.clone())
+            .flatten();
         // A refused consumer token on the work path left the Windows account signed in the work
         // profile. Start without OS single sign-on and drop that profile once, so Microsoft's
         // account picker shows instead of the same silent sign-in (issue #350). The personal path
@@ -89,14 +104,14 @@ impl AccountSession {
         #[cfg(windows)]
         let os_sso = arguments.demo
             || context == TeamsContext::Personal
-            || !app_base::account_context::os_sso_refused(&account);
+            || !state::account_context::os_sso_refused(&account);
         #[cfg(windows)]
         if !arguments.demo
             && arguments.database.is_none()
             && !arguments.external_browser()
             && !os_sso
             && context == TeamsContext::Work
-            && !app_base::account_context::os_sso_profile_dropped(&account)
+            && !state::account_context::os_sso_profile_dropped(&account)
         {
             drop_work_profile(&account);
         }
@@ -115,13 +130,15 @@ impl AccountSession {
                 true,
             );
         }
-        let orgs = if arguments.demo || context == TeamsContext::Personal {
+        let mut orgs = if arguments.demo || context == TeamsContext::Personal {
             Orgs::default()
         } else {
             Orgs::path(&account)
                 .map(|path| Orgs::load(&path))
                 .unwrap_or_default()
         };
+        let start_org = orgs.active_guest().cloned();
+        orgs.active = None;
         let store = if arguments.demo {
             let store = Store::open_in_memory().expect("in-memory store");
             if arguments.demo_personal {
@@ -134,7 +151,7 @@ impl AccountSession {
             let path = arguments.database.clone().unwrap_or_else(|| {
                 let file = match context {
                     TeamsContext::Personal => account_context.database_file_name(),
-                    TeamsContext::Work => orgs.database_file(),
+                    TeamsContext::Work => app_base::orgs::HOME_DATABASE.to_owned(),
                 };
                 data_path(&account, &file)
             });
@@ -146,6 +163,9 @@ impl AccountSession {
             store: Arc::new(store),
             context,
             orgs,
+            start_org,
+            personal_account,
+            database: arguments.database.clone(),
             #[cfg(windows)]
             os_sso,
             presence: presence_link::Unregister::default(),
@@ -172,7 +192,7 @@ impl AccountSession {
         let (ui_events, receiver) = mpsc::unbounded_channel();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if !arguments.external_browser() {
-            let stale_guest_logins = match self.orgs.active_guest() {
+            let stale_guest_logins = match &self.start_org {
                 Some(_) => Vec::new(),
                 None => self
                     .orgs
@@ -200,9 +220,8 @@ impl AccountSession {
             transport,
             !arguments.read_only && self.mode.capabilities().work_presence,
             user_activity::track(user_input.clone()),
-            self.orgs.active_guest().map(|org| org.id.clone()),
-            arguments.refused_org.clone(),
             self.context,
+            self.personal_account.clone(),
             self.presence.clone(),
         );
         app_base::runtime::handle().spawn(async move {
@@ -243,6 +262,7 @@ impl AccountSession {
                     TeamsContext::Work => &session::App::ALL,
                     TeamsContext::Personal => &session::App::PERSONAL,
                 },
+                runtime: app_base::runtime::handle(),
             });
             self.task_dialog_host = Some(transport.clone());
             return transport;
@@ -277,10 +297,25 @@ impl AccountSession {
         self.browser.clone()
     }
 
+    /// What the window needs to open the account's guest orgs beside the home org.
+    pub fn guests(&self) -> crate::loaded_orgs::GuestSetup {
+        crate::loaded_orgs::GuestSetup {
+            account: self.account.clone(),
+            mode: self.mode,
+            database: self.database.clone(),
+            start_org: self.start_org.clone(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            browser: self.browser.clone(),
+            #[cfg(windows)]
+            task_dialog_host: self.task_dialog_host.clone(),
+        }
+    }
+
     /// Hands the session's account, orgs and sign-in browser to the window's state. The
     /// events, when the backend runs, follow with [`SessionEvents::forward`].
     pub fn connect(self, state: &mut AppState) -> Option<SessionEvents> {
         state.account = self.account;
+        state.database = self.database;
         state.orgs = self.orgs;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
@@ -290,35 +325,89 @@ impl AccountSession {
         }
         #[cfg(windows)]
         {
+            state.browser = self
+                .task_dialog_host
+                .clone()
+                .map(crate::webview_sign_in::WebViewSignIn::control);
             state.task_dialog_host = self.task_dialog_host;
         }
         Some(SessionEvents {
             receiver: self.events?,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: self.browser,
+            #[cfg(windows)]
+            browser: state.browser.clone(),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            guest: false,
         })
     }
 }
 
 impl SessionEvents {
+    pub fn new(
+        receiver: Option<mpsc::UnboundedReceiver<BackendEvent>>,
+        #[cfg(any(target_os = "linux", target_os = "macos"))] browser: Option<
+            crate::linux_browser::BrowserHost,
+        >,
+        #[cfg(windows)] browser: Option<Arc<dyn crate::browser_control::BrowserControl>>,
+    ) -> Option<SessionEvents> {
+        Some(SessionEvents {
+            receiver: receiver?,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            browser,
+            #[cfg(windows)]
+            browser,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            guest: true,
+        })
+    }
+
     pub fn forward(self, state: Entity<AppState>, cx: &mut App) {
         let SessionEvents {
             mut receiver,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             browser,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            guest,
         } = self;
         cx.spawn(async move |cx| {
             while let Some(event) = receiver.recv().await {
                 let kind = event.kind();
                 let started = std::time::Instant::now();
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
-                if let Some(browser) = &browser {
+                if let Some(browser) = &browser
+                    && !guest
+                {
                     browser.note_backend_event(&event);
+                }
+                #[cfg(windows)]
+                if let Some(browser) = &browser
+                    && !guest
+                {
+                    match &event {
+                        BackendEvent::Connection(
+                            crate::backend::ConnectionState::LoginRequired,
+                        ) => {
+                            let refused = state.read_with(cx, |state, _| {
+                                matches!(
+                                    state.connection,
+                                    crate::backend::ConnectionState::UnsupportedAccount
+                                )
+                            });
+                            if !refused {
+                                browser.open_login_window(false);
+                            }
+                        }
+                        BackendEvent::Connection(crate::backend::ConnectionState::Online) => {
+                            browser.login_settled();
+                        }
+                        _ => {}
+                    }
                 }
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if let BackendEvent::GuestOrgRefused(tenant_id) = &event
                     && let Some(browser) = &browser
-                    && !state.read_with(cx, |state, _| state.call.is_some())
+                    && !state.read_with(cx, |state, _| state.in_call())
                     && browser.request_guest_sign_in(tenant_id)
                 {
                     continue;
@@ -331,14 +420,14 @@ impl SessionEvents {
     }
 }
 
-fn data_path(account: &Account, name: &str) -> PathBuf {
+pub(crate) fn data_path(account: &Account, name: &str) -> PathBuf {
     account
         .data_local_dir()
         .map(|folder| folder.join(name))
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-fn open_store(path: &Path) -> Store {
+pub(crate) fn open_store(path: &Path) -> Store {
     for _ in 1..STORE_OPEN_ATTEMPTS {
         match Store::open(path) {
             Ok(store) => return store,
@@ -364,7 +453,7 @@ fn drop_work_profile(account: &Account) {
         app_base::diagnostics::record("os sso: the work profile could not be removed");
     } else {
         // Keep OS SSO off, but do not drop a fresh sign-in on every later start.
-        app_base::account_context::mark_os_sso_profile_dropped(account);
+        state::account_context::mark_os_sso_profile_dropped(account);
     }
 }
 
@@ -415,5 +504,9 @@ mod tests {
         assert!(!session.mode.needs_email_prompt);
         assert!(database.is_file());
         assert!(!account.data_local_dir().unwrap().exists());
+
+        let mut state = AppState::new(session.store.clone(), session.mode);
+        session.connect(&mut state);
+        assert_eq!(state.database, Some(database));
     }
 }

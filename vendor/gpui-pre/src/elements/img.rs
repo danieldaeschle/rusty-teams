@@ -679,11 +679,16 @@ impl Asset for ImageAssetLoader {
                 let data = match format {
                     ImageFormat::Gif => {
                         let decoder = GifDecoder::new(Cursor::new(&bytes))?;
+                        check_canvas(image::ImageDecoder::dimensions(&decoder), &source)?;
                         let mut frames = SmallVec::new();
+                        let mut decoded_bytes = 0;
 
                         for frame in decoder.into_frames() {
                             match frame {
                                 Ok(mut frame) => {
+                                    if !fits_animation(&mut decoded_bytes, &frame) {
+                                        break;
+                                    }
                                     // Convert from RGBA to BGRA.
                                     for pixel in frame.buffer_mut().chunks_exact_mut(4) {
                                         pixel.swap(0, 2);
@@ -710,12 +715,17 @@ impl Asset for ImageAssetLoader {
                         let mut decoder = WebPDecoder::new(Cursor::new(&bytes))?;
 
                         if decoder.has_animation() {
+                            check_canvas(image::ImageDecoder::dimensions(&decoder), &source)?;
                             let _ = decoder.set_background_color(Rgba([0, 0, 0, 0]));
                             let mut frames = SmallVec::new();
+                            let mut decoded_bytes = 0;
 
                             for frame in decoder.into_frames() {
                                 match frame {
                                     Ok(mut frame) => {
+                                        if !fits_animation(&mut decoded_bytes, &frame) {
+                                            break;
+                                        }
                                         // Convert from RGBA to BGRA.
                                         for pixel in frame.buffer_mut().chunks_exact_mut(4) {
                                             pixel.swap(0, 2);
@@ -996,4 +1006,26 @@ mod tests {
                 .into_any_element()
         });
     }
+}
+
+/// Every frame of an animation is a full canvas, kept for the whole animation: a small file with a
+/// huge canvas or thousands of frames would take gigabytes. Past this the animation stops early.
+const MAX_ANIMATION_BYTES: usize = 256 << 20;
+
+fn check_canvas((width, height): (u32, u32), source: &Resource) -> Result<(), ImageCacheError> {
+    if (width as usize)
+        .saturating_mul(height as usize)
+        .saturating_mul(4)
+        > MAX_ANIMATION_BYTES
+    {
+        return Err(ImageCacheError::Other(Arc::new(anyhow::anyhow!(
+            "animation canvas {width}x{height} too large ({source:?})"
+        ))));
+    }
+    Ok(())
+}
+
+fn fits_animation(decoded_bytes: &mut usize, frame: &image::Frame) -> bool {
+    *decoded_bytes = decoded_bytes.saturating_add(frame.buffer().len());
+    *decoded_bytes <= MAX_ANIMATION_BYTES
 }
