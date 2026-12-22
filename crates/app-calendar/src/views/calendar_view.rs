@@ -30,7 +30,7 @@ use crate::call::schedule::DEFAULT_LENGTH_MINUTES;
 use crate::call::slot_select::{FormTimes, SlotSelection, minute_at};
 use crate::call::week_grid::{
     CalendarSpan, EventLook, WeekBlock, WeekDay, WeekLayout, all_day_bars, all_day_lanes,
-    bar_start_time, calendar_index, event_look, hour_label, month_shown, week_days,
+    calendar_index, event_look, hour_label, month_shown, week_days,
 };
 use crate::i18n::tr;
 use crate::theme;
@@ -734,9 +734,8 @@ impl CalendarView {
         send_response: bool,
     ) -> Option<Div> {
         // Each all-day event, and each timed one of a day or longer, is one bar over the days it
-        // covers, as Outlook draws it.
+        // covers. As in Teams, the bar shows no start time here; the month view's bar does.
         let bars = all_day_bars(days);
-        let offset = grid_offset();
         let lanes = all_day_lanes(&bars);
         if lanes == 0 {
             return None;
@@ -769,8 +768,6 @@ impl CalendarView {
                             let event = events.get(bar.event_index)?.clone();
                             let color = *colors.get(bar.event_index)?;
                             let look = event_look(&event);
-                            let first_day = days.get(bar.first)?.date;
-                            let start = bar_start_time(&event, first_day, offset, &Local);
                             let open_state = self.calendar.clone();
                             let (menu_state, menu_event) = (self.calendar.clone(), event.clone());
                             // Day-qualified id: a multi-day event has one bar per week.
@@ -799,14 +796,6 @@ impl CalendarView {
                                             .when(look == EventLook::OutOfOffice, |chip| {
                                                 chip.child(hatched_bar(theme::out_of_office()))
                                             })
-                                            .children(start.map(|start| {
-                                                div()
-                                                    .flex_none()
-                                                    .pl(px(6.))
-                                                    .text_size(px(12.))
-                                                    .text_color(theme::text_soft())
-                                                    .child(format::clock_label(&start))
-                                            }))
                                             .child(
                                                 div()
                                                     .flex_1()

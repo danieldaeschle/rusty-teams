@@ -366,7 +366,7 @@ pub fn is_effective_all_day(event: &CalendarEvent, offset: FixedOffset) -> bool 
 }
 
 /// A timed event of 24 hours or more. The week and month grids draw it as one bar across its
-/// days in the all-day row, as Outlook does, instead of a block per day. It keeps its times:
+/// days in the all-day row, as Teams does, instead of a block per day. It keeps its times:
 /// unlike [`is_effective_all_day`], the event dialog and the agenda still show them.
 /// The length is elapsed time, so a 09:00 → 09:00 meeting across a daylight saving change
 /// (23 or 25 hours) is a bar only in autumn.
@@ -374,8 +374,8 @@ fn lasts_a_day_or_longer(event: &CalendarEvent) -> bool {
     event.end - event.start >= Duration::hours(24)
 }
 
-/// The start time a bar shows when it is a timed event and this part of the bar begins on the
-/// day the event starts. `None` for all-day events and for the parts that continue it on later
+/// The start time a month view bar shows when it is a timed event and this part of the bar
+/// begins on the day the event starts. `None` for all-day events and for the parts that continue it on later
 /// rows, which would otherwise repeat a start time that is not theirs.
 /// The day is checked with the grid's `offset`, as [`week_days`] places the bar. The time shown
 /// is the one in `zone` at the event's start, so it is right across a daylight saving change.
