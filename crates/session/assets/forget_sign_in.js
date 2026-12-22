@@ -1,5 +1,5 @@
 (() => {
-  if (!/^teams\.(cloud\.microsoft|microsoft\.com)(\.mcas\.ms)?$/.test(location.hostname)) return false;
+  if (!/^(teams\.(cloud\.microsoft|microsoft\.com)|(gov|dod)\.teams\.microsoft\.us)(\.mcas\.ms)?$/.test(location.hostname)) return false;
   // the active account only, a old record of a other user must not wipe a healthy login
   const asks = (__ASKS_FOR_SIGN_IN__)();
   if (!asks) return false;

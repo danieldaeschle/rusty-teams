@@ -491,7 +491,7 @@ impl Session {
         scope: &Scope,
     ) -> Result<(Vec<ApiResponse>, Path)> {
         if let Some(native) = &self.native
-            && !native.is_down()
+            && !requests.iter().any(|request| native.is_down(&request.url))
             && let Some(mut results) = native
                 .run(
                     self,

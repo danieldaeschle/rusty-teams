@@ -380,6 +380,10 @@ pub(crate) fn live_start_refused(error: &chatsvc::Error) -> bool {
     matches!(error, chatsvc::Error::Session(inner) if inner.refresh_refused())
 }
 
+fn live_session_expired(error: &chatsvc::Error) -> bool {
+    matches!(error, chatsvc::Error::Session(inner) if inner.teams_session_expired())
+}
+
 pub(crate) fn live_start_blocked_by_proxy(error: &chatsvc::Error) -> bool {
     matches!(error, chatsvc::Error::Session(inner) if inner.proxy_blocks_tokens())
 }
@@ -1297,7 +1301,9 @@ async fn realtime_loop(
                     0
                 };
                 let refused = session.tenant().is_none()
-                    && (live_start_refused(&error) || pending_starts >= SIGN_IN_PENDING_STARTS);
+                    && (live_start_refused(&error)
+                        || live_session_expired(&error)
+                        || pending_starts >= SIGN_IN_PENDING_STARTS);
                 failed_starts = failures_after_error(failed_starts, awaits_sign_in(&error));
                 // waiting on a sign-in gives the same line every few seconds, once is enough
                 let failure = error.to_string();
@@ -1415,6 +1421,7 @@ fn start_worked(proven: bool, up_for: Duration) -> bool {
 /// The session was refused, or its tab shows the sign-in page after that.
 fn awaits_sign_in(error: &chatsvc::Error) -> bool {
     live_start_refused(error)
+        || live_session_expired(error)
         || matches!(
             error,
             chatsvc::Error::Session(session::Error::LoginRequired(_))
@@ -1960,6 +1967,13 @@ mod tests {
         assert!(!live_start_refused(&chatsvc::Error::UnexpectedAnswer(
             "x".into()
         )));
+        let renewing = chatsvc::Error::Session(session::Error::NoFreshToken {
+            scope: "s".into(),
+            detail: " (token refresh failed in teams: Teams web renews its tokens itself)".into(),
+        });
+        assert!(live_session_expired(&renewing));
+        assert!(awaits_sign_in(&renewing));
+        assert!(!live_session_expired(&waiting));
         let renewal = RenewalWait::default();
         assert_eq!(
             connection_after_sync(true, &renewal),

@@ -89,8 +89,8 @@ pub(crate) struct NativeHttp {
     failed: Mutex<HashMap<TokenKey, FailedLookup>>,
     max_bytes: u64,
     timeout: Duration,
-    /// Set when a direct request did not reach the server, the page sends until then.
-    down_until: Mutex<Option<Instant>>,
+    /// Hosts a direct request did not reach: the page sends to them until then.
+    down_until: Mutex<HashMap<String, Instant>>,
 }
 
 /// How long the page path sends alone after a direct request could not connect.
@@ -117,6 +117,13 @@ pub(crate) fn page_may_retry(request: &Request, answer: &ApiResponse) -> bool {
     matches!(request.method, Method::Get) || reason.starts_with(NOT_CONNECTED)
 }
 
+fn host_of(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
 impl NativeHttp {
     pub(crate) fn new(timeout: Duration, max_bytes: u64) -> Option<Self> {
         ensure_crypto_provider();
@@ -137,33 +144,35 @@ impl NativeHttp {
             failed: Mutex::new(HashMap::new()),
             max_bytes,
             timeout,
-            down_until: Mutex::new(None),
+            down_until: Mutex::new(HashMap::new()),
         })
     }
 
-    /// The direct route failed to connect short ago, so the page sends for now.
-    pub(crate) fn is_down(&self) -> bool {
+    /// The direct route to this host failed to connect short ago, so the page sends for now.
+    pub(crate) fn is_down(&self, url: &str) -> bool {
+        let host = host_of(url);
         let mut down = self.down_until.lock().unwrap_or_else(|p| p.into_inner());
-        match *down {
-            Some(until) if Instant::now() < until => true,
+        match down.get(&host) {
+            Some(until) if Instant::now() < *until => true,
             Some(_) => {
-                *down = None;
-                log::info!("session: trying direct requests again");
+                down.remove(&host);
+                log::info!("session: trying direct requests to {host} again");
                 false
             }
             None => false,
         }
     }
 
-    fn mark_down(&self) {
+    fn mark_down(&self, url: &str) {
+        let host = host_of(url);
         let mut down = self.down_until.lock().unwrap_or_else(|p| p.into_inner());
-        if down.is_none() {
+        if !down.contains_key(&host) {
             log::warn!(
-                "session: direct requests do not reach the server, the page sends for {} s",
+                "session: direct requests do not reach {host}, the page sends for {} s",
                 DIRECT_DOWN_FOR.as_secs()
             );
         }
-        *down = Some(Instant::now() + DIRECT_DOWN_FOR);
+        down.insert(host, Instant::now() + DIRECT_DOWN_FOR);
     }
 
     pub(crate) fn forget(&self, scope: &Scope) {
@@ -427,7 +436,7 @@ impl NativeHttp {
                 // big upload that times out does not
                 let never_sent = error.is_connect() && !answered;
                 if never_sent {
-                    self.mark_down();
+                    self.mark_down(&request.url);
                 }
                 // the source chain says what failed (reset, timeout, tls), the top line only "error sending request"
                 let error = error.without_url();
@@ -442,10 +451,7 @@ impl NativeHttp {
                     reason.push_str(&inner.to_string());
                     source = inner.source();
                 }
-                let host = reqwest::Url::parse(&request.url)
-                    .ok()
-                    .and_then(|url| url.host_str().map(str::to_owned))
-                    .unwrap_or_default();
+                let host = host_of(&request.url);
                 log::warn!("session: direct request to {host} failed: {reason}");
                 ApiResponse {
                     status: 0,
@@ -1064,7 +1070,22 @@ mod tests {
             .await;
         assert_eq!(answer.status, 0);
         assert!(!page_may_retry(&request, &answer), "{:?}", answer.body);
-        assert!(!http.is_down(), "the first host did answer");
+        assert!(!http.is_down(&url), "the first host did answer");
+    }
+
+    #[tokio::test]
+    async fn a_host_that_can_not_be_reached_leaves_the_other_hosts_direct() {
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let blocked = format!("http://{}/presence", closed.local_addr().unwrap());
+        drop(closed);
+        let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
+        let request = Request::get(&blocked);
+        let answer = http
+            .execute(&request, Some(&(App::Teams, "token".to_owned())))
+            .await;
+        assert!(page_may_retry(&request, &answer), "{:?}", answer.body);
+        assert!(http.is_down(&blocked));
+        assert!(!http.is_down("https://teams.cloud.microsoft/api/chatsvc/emea/v1/messages"));
     }
 
     #[tokio::test]
