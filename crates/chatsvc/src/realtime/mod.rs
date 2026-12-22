@@ -288,6 +288,7 @@ mod tests {
         });
         let realtime = Realtime {
             host: String::new(),
+            registrar: String::new(),
             events,
             callbacks: Some(callbacks),
             replier: CallbackReplier {
