@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Writes THIRD_PARTY_LICENSES, the notices for the third-party code and assets in a release.
 
-    python3 .github/scripts/third_party_licenses.py          write the file
-    python3 .github/scripts/third_party_licenses.py --check  exit 1 when the file is out of date
+    python3 .github/scripts/third_party_licenses.py FILE     write the notices to FILE
+    python3 .github/scripts/third_party_licenses.py --check  only check that they are complete
 
-Every package ships the file next to LICENSE. It holds:
+The packaging scripts write it for the source they package, so it is not in git. Every package
+ships it next to LICENSE. It holds:
 
 - every crate the app links on a platform we release for, with the license and notice files
   in the crate. Build and dev dependencies are not in the binary and are left out.
@@ -15,7 +16,7 @@ A crate published without a license file gets the standard text of its license f
 packaging/licenses/ and the authors its Cargo.toml names. The script fails when that folder
 lacks the text. Which licenses are allowed at all is deny.toml's job.
 
-Run it after a change to Cargo.lock. It needs cargo and the crates' sources, no build.
+It needs cargo and the crates' sources, no build.
 """
 
 from __future__ import annotations
@@ -28,7 +29,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OUTPUT = ROOT / "THIRD_PARTY_LICENSES"
 TEXTS = ROOT / "packaging" / "licenses"
 APP = "app"
 
@@ -267,26 +267,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument(
-        "--check", action="store_true", help="change nothing, exit 1 when the file is out of date"
-    )
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("output", nargs="?", type=Path, metavar="FILE", help="where to write the notices")
+    target.add_argument("--check", action="store_true", help="write nothing, exit 1 when a notice is missing")
     arguments = parser.parse_args()
     try:
         text = generate(ROOT)
     except LicenseError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    if not arguments.check:
-        OUTPUT.write_text(text, encoding="utf-8", newline="\n")
-        return 0
-    if OUTPUT.is_file() and OUTPUT.read_text(encoding="utf-8") == text:
-        return 0
-    print(
-        "THIRD_PARTY_LICENSES is out of date. Run `python3 .github/scripts/third_party_licenses.py` "
-        "and commit the file.",
-        file=sys.stderr,
-    )
-    return 1
+    if arguments.output:
+        # Not write_text: its newline needs Python 3.10, the Xcode tools bring 3.9.
+        with arguments.output.open("w", encoding="utf-8", newline="\n") as file:
+            file.write(text)
+    return 0
 
 
 if __name__ == "__main__":

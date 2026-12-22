@@ -2,6 +2,3 @@
 # checkouts default to core.autocrlf=true, which rewrote them to CRLF and made
 # every hunk fail to match. Keep patch files LF everywhere.
 *.patch text eol=lf
-
-# Generated, and compared byte for byte in CI.
-THIRD_PARTY_LICENSES text eol=lf linguist-generated

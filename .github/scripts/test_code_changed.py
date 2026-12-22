@@ -13,7 +13,6 @@ class NeedsTestsTests(unittest.TestCase):
             ".github/workflows/build.yml",
             "Casks/rusty-teams.rb",
             "site/index.html",
-            "THIRD_PARTY_LICENSES",
         ]
         self.assertFalse(needs_tests(paths))
 

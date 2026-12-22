@@ -46,7 +46,7 @@ copy_docs() {
     if [[ -f "$ROOT/$f" ]]; then cp "$ROOT/$f" "$dest/"; fi
   done
   # Required: a package without the notices of its third-party code must not ship.
-  cp "$ROOT/THIRD_PARTY_LICENSES" "$dest/"
+  python3 "$ROOT/.github/scripts/third_party_licenses.py" "$dest/THIRD_PARTY_LICENSES"
   # The Fluent Emoji pictures built into the binary are MIT; their notice ships with it.
   cp "$ROOT/crates/app/assets/fluent-emoji/LICENSE" "$dest/LICENSE-fluent-emoji"
 }

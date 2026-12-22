@@ -270,6 +270,11 @@ jobs:
           fi
           cat "$RUNNER_TEMP/notes.md"
 
+      - name: Third-party licenses
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" python3 .github/scripts/third_party_licenses.py "$RUNNER_TEMP/THIRD_PARTY_LICENSES"
+
       # Artifacts drop the executable bit, the tarball restores it.
       # Asset names use the version without the leading v (rusty-teams-0.5.0-…).
       - name: Package
@@ -293,7 +298,7 @@ jobs:
           if [[ -f dist/teams-linux-amd64/teams ]]; then
             chmod +x dist/teams-linux-amd64/teams
             tar -czf "release/rusty-teams-$ver-linux-amd64.tar.gz" \
-              -C dist/teams-linux-amd64 teams -C "$PWD" LICENSE THIRD_PARTY_LICENSES
+              -C dist/teams-linux-amd64 teams -C "$PWD" LICENSE -C "$RUNNER_TEMP" THIRD_PARTY_LICENSES
             # The bare binary is what the Linux self-update downloads (release_feed.rs).
             cp dist/teams-linux-amd64/teams "release/rusty-teams-$ver-linux-amd64"
           else
@@ -306,7 +311,7 @@ jobs:
           # The Windows .exe and the bare Linux binary come alone: their notices are an asset.
           bare=(release/*-windows-*.exe release/*-linux-amd64)
           if (( ${#bare[@]} )); then
-            cp THIRD_PARTY_LICENSES "release/rusty-teams-$ver-THIRD_PARTY_LICENSES.txt"
+            cp "$RUNNER_TEMP/THIRD_PARTY_LICENSES" "release/rusty-teams-$ver-THIRD_PARTY_LICENSES.txt"
           fi
           packages=(dist/teams-linux-packages/*)
           if (( ${#packages[@]} )); then

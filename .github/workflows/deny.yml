@@ -1,5 +1,5 @@
 # Checks every dependency against deny.toml: RustSec advisories, licenses and crate sources,
-# and that THIRD_PARTY_LICENSES lists what a release contains.
+# and that every notice for THIRD_PARTY_LICENSES, which the release build writes, is there.
 # Runs when the dependency files change, and weekly, because new advisories appear
 # without a change on our side. On a pull request a failing advisories check shows, but does
 # not block: a new advisory is not the PR's fault. The weekly run reports it.
@@ -14,7 +14,6 @@ on:
       - deny.toml
       - .github/workflows/deny.yml
       # What THIRD_PARTY_LICENSES is made from.
-      - THIRD_PARTY_LICENSES
       - .github/scripts/third_party_licenses.py
       - packaging/licenses/**
       - vendor/**
@@ -29,7 +28,6 @@ on:
       - deny.toml
       - .github/workflows/deny.yml
       # What THIRD_PARTY_LICENSES is made from.
-      - THIRD_PARTY_LICENSES
       - .github/scripts/third_party_licenses.py
       - packaging/licenses/**
       - vendor/**
@@ -90,8 +88,6 @@ jobs:
   notices:
     name: Third-party licenses
     runs-on: ubuntu-latest
-    # Dependabot cannot run the script. The run on main stays red until someone does.
-    continue-on-error: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
