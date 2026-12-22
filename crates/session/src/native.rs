@@ -397,7 +397,7 @@ impl NativeHttp {
                 && redirects < MAX_REDIRECTS
                 && let Some(next) = redirect_url(&url, &response)
             {
-                let trusted = redirect_carries_credentials(&url, &next);
+                let trusted = redirect_keeps_credentials(request, &url, &next);
                 // Keep payload-bearing methods on the same origin or in the chatsvc host family.
                 let safe = verb == Method::Get || status == 303;
                 if !trusted && !safe {
@@ -584,6 +584,21 @@ fn redirect_url(current: &str, response: &reqwest::Response) -> Option<String> {
         return None;
     }
     Some(next.to_string())
+}
+
+/// Credentials the caller attached itself (a Skype token, an authz bearer) stay on their origin,
+/// as the browser's fetch does it; only the session's own bearer may go to the chatsvc family.
+fn redirect_keeps_credentials(request: &Request, current: &str, next: &str) -> bool {
+    let attached = request.anonymous
+        && request
+            .headers
+            .iter()
+            .any(|(name, _)| is_credential_header(name));
+    if attached {
+        same_origin(current, next)
+    } else {
+        redirect_carries_credentials(current, next)
+    }
 }
 
 fn redirect_carries_credentials(current: &str, next: &str) -> bool {
@@ -974,6 +989,24 @@ mod tests {
         assert_eq!(answer.status, 200);
         s1.await.unwrap();
         s2.await.unwrap();
+    }
+
+    #[test]
+    fn attached_credentials_stay_on_their_origin() {
+        let current = "https://teams.cloud.microsoft/a";
+        let family = "https://teams.microsoft.com/b";
+        let mut request = Request::get(current);
+        assert!(redirect_keeps_credentials(&request, current, family));
+        request.anonymous = true;
+        request
+            .headers
+            .push(("Authorization".into(), "skype_token secret".into()));
+        assert!(!redirect_keeps_credentials(&request, current, family));
+        assert!(redirect_keeps_credentials(
+            &request,
+            current,
+            "https://teams.cloud.microsoft/b"
+        ));
     }
 
     #[test]
