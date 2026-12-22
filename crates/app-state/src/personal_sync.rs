@@ -1315,7 +1315,7 @@ async fn fetch_changed_messages(
 /// for personal chats whose list row arrived with no preview (such as voice notes or deleted
 /// messages). Returns `true` when any chat row changed.
 fn backfill_missing_previews(store: &Store) -> bool {
-    let Ok(chats) = store.chats() else {
+    let Ok(chats) = store.recent_chats(TRACKED_CHATS) else {
         return false;
     };
     let mut updated = Vec::new();
