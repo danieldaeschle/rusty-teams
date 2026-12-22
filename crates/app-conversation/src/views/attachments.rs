@@ -466,14 +466,18 @@ fn file_view(
         Some(DownloadState::Saved(path)) => Some(path.clone()),
         _ => None,
     };
+    let voice_key = saved_path
+        .as_ref()
+        .map(|path| format!("{}|{}", path.display(), card.open_url))
+        .unwrap_or_else(|| format!("unsaved|{}", card.open_url));
     let voice_progress = is_voice
-        .then(|| voice_playback_progress(&id))
+        .then(|| voice_playback_progress(&voice_key))
         .flatten();
     let is_playing = voice_progress.is_some();
     let known_duration = parse_voice_duration_secs(&card.name);
     let total_secs = known_duration.unwrap_or(0.0);
     let badge: AnyElement = if is_voice {
-        let play_key = id.clone();
+        let play_key = voice_key.clone();
         let play_path = saved_path.clone();
         let activate = actions.map(|actions| actions.activate.clone());
         h_flex()
@@ -549,7 +553,7 @@ fn file_view(
                 let filled = is_playing && frac >= seg_frac;
                 let seek_secs = total_secs * (seg as f32 / segments as f32);
                 let seek_path = saved_path.clone();
-                let seek_key = id.clone();
+                let seek_key = voice_key.clone();
                 div()
                     .id(ElementId::Name(format!("{id}-voice-seg-{seg}").into()))
                     .flex_1()

@@ -167,16 +167,19 @@ impl Composer {
                         })),
                 )
                 .when(!sending, |button| {
-                    button.on_click(cx.listener(|this, _, _, cx| this.toggle_voice_recording(cx)))
+                    button.on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_voice_recording(window, cx)
+                    }))
                 }),
         )
     }
 
-    pub(super) fn toggle_voice_recording(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_voice_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_sending {
             return;
         }
         if let Some(mut recording) = self.voice_recording.take() {
+            self.flush_pending_restore(window, cx);
             let duration_seconds = recording.started_at.elapsed().as_secs().max(1) as u32;
             let conversation_id = recording.conversation_id.clone();
             let path = std::mem::take(&mut recording.path);

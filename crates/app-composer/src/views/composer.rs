@@ -231,6 +231,7 @@ pub struct Composer {
     editing: Option<EditPreview>,
     voice_recording: Option<voice::VoiceRecording>,
     voice_sending: bool,
+    pending_restore: Option<Outgoing>,
     mention_inputs: HashMap<String, MentionInput>,
     mention_counter: usize,
     popup: Option<MentionPopup>,
@@ -383,6 +384,7 @@ impl Composer {
             editing: None,
             voice_recording: None,
             voice_sending: false,
+            pending_restore: None,
             mention_inputs: HashMap::new(),
             mention_counter: 0,
             popup: None,
@@ -1196,6 +1198,7 @@ impl Composer {
             self.close_attach_menu(window, cx);
             self.cancel_uploads();
             self.voice_recording = None;
+            self.pending_restore = None;
             let dropped = if carry {
                 self.tray.keep_images_only()
             } else {
@@ -1495,6 +1498,8 @@ impl Composer {
 
     pub fn restore(&mut self, outgoing: &Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_recording.is_some() {
+            // Preserve the failed edit/message until recording ends so neither text nor audio is lost.
+            self.pending_restore = Some(outgoing.clone());
             return;
         }
         let image_ids = if outgoing.edit.is_none() {
@@ -1536,6 +1541,19 @@ impl Composer {
         self.close_popup();
         self.schedule_draft_save(cx);
         cx.notify();
+    }
+
+    pub(super) fn flush_pending_restore(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.voice_recording.is_some() {
+            return;
+        }
+        if let Some(pending) = self.pending_restore.take() {
+            self.restore(&pending, window, cx);
+        }
     }
 
     /// Text and mentions replace the draft; images join the tray, where oversized ones upload as files.
