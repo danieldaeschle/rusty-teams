@@ -6,6 +6,7 @@ try {
   const signal = args.timeoutMs ? AbortSignal.timeout(args.timeoutMs) : undefined;
   const cache = (window.__rustyTeamsPersonalSkype = window.__rustyTeamsPersonalSkype || {});
   const activeHomeAccountId = () => {
+    const now = Date.now();
     let activeHome = null;
     const homes = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -20,8 +21,15 @@ try {
       if (key.endsWith("active-account-filters") && entry.homeAccountId) {
         activeHome = entry.homeAccountId;
       }
+      const expires = Number(entry.expiresOn) * 1000;
       if (
         entry.credentialType === "AccessToken" &&
+        (!entry.tokenType || entry.tokenType === "Bearer") &&
+        typeof entry.secret === "string" &&
+        entry.secret &&
+        Number.isFinite(expires) &&
+        expires > now &&
+        /auth\.fl\.teams\.microsoft\.com/i.test(entry.target || "") &&
         entry.homeAccountId &&
         !homes.includes(entry.homeAccountId)
       ) {
@@ -143,10 +151,15 @@ try {
     if (typeof skype !== "string" || !skype) {
       return { error: { status: 0, body: "authz_no_skypetoken" } };
     }
-    cache.token = skype;
-    cache.homeAccountId = identity.home;
-    cache.ams = answer.regionGtms && answer.regionGtms.ams;
-    cache.expires = now + Number((answer.skypeToken && answer.skypeToken.expiresIn) || 3600) * 1000;
+    // Only publish into the shared cache if this identity is still active, so a late
+    // overlapping acquisition from a previous account cannot clobber the active token.
+    const latest = activeHomeAccountId();
+    if (!latest.ambiguous && latest.home === identity.home) {
+      cache.token = skype;
+      cache.homeAccountId = identity.home;
+      cache.ams = answer.regionGtms && answer.regionGtms.ams;
+      cache.expires = now + Number((answer.skypeToken && answer.skypeToken.expiresIn) || 3600) * 1000;
+    }
     return { token: skype, fresh: true };
   };
 

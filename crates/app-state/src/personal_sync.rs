@@ -258,6 +258,7 @@ pub async fn supervise_personal(
             .await;
         // Lets the outbox send through the same page-fetch session once it is connected.
         let _ = events.send(BackendEvent::PersonalSession(session.clone()));
+        let mut live_user_notified = meta_text(&store, PERSONAL_CACHE_USER_LIVE).is_some();
         let lanes = lanes(&session);
         let connected_at = Instant::now();
         let mut first_pass = true;
@@ -268,16 +269,33 @@ pub async fn supervise_personal(
             ) {
                 SyncPersonalCheck::Continue => {
                     logged_sync_unverified = false;
-                    if meta_text(&store, PERSONAL_CACHE_USER_LIVE).is_none() {
-                        remember_personal_cache_account(
-                            &store,
-                            &session,
-                            expected_personal_account.as_deref(),
-                        )
-                        .await;
-                        if meta_text(&store, PERSONAL_CACHE_USER_LIVE).is_some() {
-                            // Resume queued sends and receipts once the live user is verified.
-                            let _ = events.send(BackendEvent::PersonalSession(session.clone()));
+                    if !live_user_notified {
+                        if meta_text(&store, PERSONAL_CACHE_USER_LIVE).is_none() {
+                            remember_personal_cache_account(
+                                &store,
+                                &session,
+                                expected_personal_account.as_deref(),
+                            )
+                            .await;
+                        }
+                        if let Some(live_user) = meta_text(&store, PERSONAL_CACHE_USER_LIVE) {
+                            let stored_account = meta_text(&store, PERSONAL_CACHE_ACCOUNT);
+                            let stored_user = meta_text(&store, PERSONAL_CACHE_USER);
+                            let cached_user = meta_text(&store, META_USER_ID);
+                            let live_account = meta_text(&store, PERSONAL_CACHE_ACCOUNT_LIVE);
+                            if personal_cache_belongs_to_session(
+                                stored_account.as_deref(),
+                                stored_user.as_deref(),
+                                cached_user.as_deref(),
+                                expected_personal_account.as_deref(),
+                                live_account.as_deref(),
+                                Some(live_user.as_str()),
+                            ) {
+                                // Resume queued sends and receipts only when the discovered user
+                                // owns this cache.
+                                let _ = events.send(BackendEvent::PersonalSession(session.clone()));
+                            }
+                            live_user_notified = true;
                         }
                     }
                 }
