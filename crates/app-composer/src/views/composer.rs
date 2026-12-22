@@ -1460,6 +1460,7 @@ impl Composer {
         self.link.reset();
         self.close_popup();
         self.reset_importance();
+        self.flush_pending_restore(window, cx);
         self.close_announcement(window, cx);
         if was_editing {
             self.restore_draft_before_edit(window, cx);
