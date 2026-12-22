@@ -104,7 +104,8 @@ impl<R: Remote> SyncEngine<R> {
     /// such chat's newest messages are read once from the server, and the newest message that
     /// moves the chat sets its time, and its line once the read reaches it. At most
     /// [`MAX_CHATS_PER_RUN`] per run; a check is stored once done, so a restart does not ask
-    /// again, and a failed read is tried once more on a later run. False when the session is gone.
+    /// again, and a failed read, also one only for the line, is tried once more on a later run.
+    /// False when the session is gone.
     async fn check_departed_chats(&self, pause: Duration, live: &impl Fn() -> bool) -> bool {
         let pending = match self.store.chats_with_unchecked_departure(MAX_CHATS_PER_RUN) {
             Ok(pending) => pending,
@@ -122,47 +123,61 @@ impl<R: Remote> SyncEngine<R> {
                 return false;
             }
             match checked {
-                Ok(Filled {
-                    asked_server,
-                    changed,
+                Ok(DepartureChecked {
+                    filled:
+                        Filled {
+                            asked_server,
+                            changed,
+                        },
+                    line_failed,
                 }) => {
+                    if changed {
+                        let _ = self.events.send(CoreEvent::SidebarChanged);
+                    }
+                    // The time is written, the line is read again on a later run.
+                    if let Some(error) = line_failed {
+                        self.report(format!("chat list line not checked: {error}"));
+                        self.departure_failed(&chat_id, listed_at);
+                        return true;
+                    }
                     self.departure_tries.lock().unwrap().remove(&chat_id);
                     if let Err(error) = self.store.set_departure_checked(&chat_id, listed_at) {
                         self.report(format!("chat list departure check not saved: {error}"));
-                    }
-                    if changed {
-                        let _ = self.events.send(CoreEvent::SidebarChanged);
                     }
                     if asked_server {
                         tokio::time::sleep(pause).await;
                     }
                 }
                 Err(error) => {
-                    // Tried once more on a later run, then given up, so a chat that cannot be
-                    // read holds up the others for two runs at most. The departure checks stop
-                    // for this run, as the line fill stops at a failed read; the unknown lines
-                    // still get their turn, so they may ask the same server.
                     self.report(format!("chat list time not checked: {error}"));
-                    let tries = {
-                        let mut tries = self.departure_tries.lock().unwrap();
-                        let entry = tries.entry(chat_id.clone()).or_insert((listed_at, 0));
-                        if entry.0 != listed_at {
-                            *entry = (listed_at, 0);
-                        }
-                        entry.1 += 1;
-                        entry.1
-                    };
-                    if tries >= MAX_TRIES {
-                        self.departure_tries.lock().unwrap().remove(&chat_id);
-                        if let Err(error) = self.store.set_departure_checked(&chat_id, listed_at) {
-                            self.report(format!("chat list departure check not saved: {error}"));
-                        }
-                    }
+                    self.departure_failed(&chat_id, listed_at);
                     return true;
                 }
             }
         }
         true
+    }
+
+    /// A failed check of the departure listed at `listed_at`: tried once more on a later run,
+    /// then given up, so a chat that cannot be read holds up the others for two runs at most. The
+    /// departure checks stop for this run, as the line fill stops at a failed read; the unknown
+    /// lines still get their turn, so they may ask the same server.
+    fn departure_failed(&self, chat_id: &str, listed_at: DateTime<Utc>) {
+        let tries = {
+            let mut tries = self.departure_tries.lock().unwrap();
+            let entry = tries.entry(chat_id.to_owned()).or_insert((listed_at, 0));
+            if entry.0 != listed_at {
+                *entry = (listed_at, 0);
+            }
+            entry.1 += 1;
+            entry.1
+        };
+        if tries >= MAX_TRIES {
+            self.departure_tries.lock().unwrap().remove(chat_id);
+            if let Err(error) = self.store.set_departure_checked(chat_id, listed_at) {
+                self.report(format!("chat list departure check not saved: {error}"));
+            }
+        }
     }
 
     /// Read only, as a line fill: the chat's own sync starts from its stored state. The server,
@@ -173,10 +188,13 @@ impl<R: Remote> SyncEngine<R> {
         chat_id: &str,
         listed_at: DateTime<Utc>,
         live: &impl Fn() -> bool,
-    ) -> crate::error::Result<Filled> {
-        let unchanged = |asked_server| Filled {
-            asked_server,
-            changed: false,
+    ) -> crate::error::Result<DepartureChecked> {
+        let unchanged = |asked_server| DepartureChecked {
+            filled: Filled {
+                asked_server,
+                changed: false,
+            },
+            line_failed: None,
         };
         let Some(stored_at) = self
             .store
@@ -195,6 +213,7 @@ impl<R: Remote> SyncEngine<R> {
         let mut reached: Option<DateTime<Utc>> = None;
         let mut covered = false;
         let mut line_covered = false;
+        let mut line_failed = None;
         for _ in 0..DEPARTURE_PAGES {
             let page = match self
                 .remote
@@ -202,8 +221,12 @@ impl<R: Remote> SyncEngine<R> {
                 .await
             {
                 Ok(page) => page,
-                // A page read only for the line: what the pages before it covered stands.
-                Err(_) if covered && live() => break,
+                // A page read only for the line: what the pages before it covered stands, and the
+                // line is read again on a later run.
+                Err(error) if covered && live() => {
+                    line_failed = Some(error);
+                    break;
+                }
                 Err(error) => return Err(error),
             };
             // Signed out or switched while the page loaded: nothing is written.
@@ -248,6 +271,18 @@ impl<R: Remote> SyncEngine<R> {
         if !covered {
             return Ok(unchanged(true));
         }
+        // Cleared, removed or listed anew while the pages loaded: the read is of a chat that is no
+        // longer there as it was, and a row made again since must not get its old messages.
+        let still_listed = self
+            .store
+            .chat_listed_departures(&[chat_id.to_owned()])?
+            .get(chat_id)
+            .copied()
+            .flatten()
+            == Some(listed_at);
+        if !still_listed {
+            return Ok(unchanged(true));
+        }
         let raised = match newest_missed(&records, stored_at, listed_at) {
             Some(missed) => self.store.touch_chat_time(chat_id, missed)?,
             None => false,
@@ -256,9 +291,12 @@ impl<R: Remote> SyncEngine<R> {
         // before the line, the retry writes it. A read that did not reach the line within its
         // pages leaves the stored line, as a departure does, until the chat is opened.
         let line = line_covered && self.store_line(chat_id, &records, None)?;
-        Ok(Filled {
-            asked_server: true,
-            changed: raised || line,
+        Ok(DepartureChecked {
+            filled: Filled {
+                asked_server: true,
+                changed: raised || line,
+            },
+            line_failed,
         })
     }
 
@@ -385,6 +423,15 @@ impl<R: Remote> SyncEngine<R> {
         let Some(line) = line else {
             return Ok(false);
         };
+        // A sync can store an edit or a deletion of the message while the read waits for the
+        // server: the newer copy gives the line, which `fill_chat_line` takes at an equal time.
+        let stored = self
+            .store
+            .messages_by_id(chat_id, std::slice::from_ref(&line.message_id))?;
+        let line = stored
+            .get(&line.message_id)
+            .filter(|stored| stored.newer_than(line))
+            .unwrap_or(line);
         let preview = OwnedPreview::from_record(line);
         Ok(self
             .store
@@ -492,6 +539,13 @@ fn next_ask(before: Option<&LineAsked>, listed_at: DateTime<Utc>) -> Option<Line
 struct Filled {
     asked_server: bool,
     changed: bool,
+}
+
+/// What a departure check did. `line_failed`: the time is written, but a page read only for the
+/// line failed, so the check is tried again.
+struct DepartureChecked {
+    filled: Filled,
+    line_failed: Option<crate::error::Error>,
 }
 
 /// Lets the next sync start a run however this one ends (done, stopped, or a panic).

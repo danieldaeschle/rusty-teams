@@ -127,6 +127,14 @@ pub struct MessageRecord {
     pub importance: MessageImportance,
 }
 
+impl MessageRecord {
+    /// Whether this copy is a later version of the same message than `other`: edited later, or
+    /// deleted while `other` is not. As the store's upsert orders them (`keep_newer`).
+    pub fn newer_than(&self, other: &MessageRecord) -> bool {
+        (self.deleted && !other.deleted) || self.edited_at > other.edited_at
+    }
+}
+
 /// Graph `chatMessage.importance`; chatsvc keeps the same value in the message property `importance`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum MessageImportance {
