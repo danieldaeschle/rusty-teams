@@ -1221,7 +1221,7 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+        fn diagnose(&self, _: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
             Box::pin(async { Ok(Diagnosis::default()) })
         }
 
