@@ -4,7 +4,6 @@ pub mod model;
 pub mod runtime;
 
 use std::collections::VecDeque;
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use libwebrtc::video_frame::I420Buffer;
@@ -18,7 +17,6 @@ use runtime::{Device, Runner};
 const BUDGET: Duration = Duration::from_millis(35);
 const GPU_BUDGET: Duration = Duration::from_millis(50);
 const BEHIND: Duration = Duration::from_millis(70);
-const PROBE_AFTER: u32 = 15;
 const PROBE_RUNS: usize = 5;
 const TIMING_WINDOW: usize = 20;
 const MODNET_CPU_THREADS: usize = 4;
@@ -73,20 +71,21 @@ fn median(timings: impl Iterator<Item = Duration>) -> Duration {
     sorted.get(sorted.len() / 2).copied().unwrap_or_default()
 }
 
-type Probe = JoinHandle<Option<(Box<dyn Runner>, Duration)>>;
-
-fn probe(rung: Rung, input: Vec<f32>) -> Probe {
-    std::thread::spawn(move || {
-        let mut runner = runtime::runner(&rung.spec, rung.device).ok()?;
+fn probe_runner(rung: Rung, runner: &mut dyn Runner) -> Option<Duration> {
+    let mut buffer = I420Buffer::new(64, 36);
+    let (plane_y, plane_u, plane_v) = buffer.data_mut();
+    plane_y.fill(128);
+    plane_u.fill(128);
+    plane_v.fill(128);
+    let input = rung.spec.input(&mut buffer);
+    runner.run(input.clone()).ok()?;
+    let mut timings = Vec::with_capacity(PROBE_RUNS);
+    for _ in 0..PROBE_RUNS {
+        let started = Instant::now();
         runner.run(input.clone()).ok()?;
-        let mut timings = Vec::with_capacity(PROBE_RUNS);
-        for _ in 0..PROBE_RUNS {
-            let started = Instant::now();
-            runner.run(input.clone()).ok()?;
-            timings.push(started.elapsed());
-        }
-        Some((runner, median(timings.into_iter())))
-    })
+        timings.push(started.elapsed());
+    }
+    Some(median(timings.into_iter()))
 }
 
 pub struct FixedSegmenter {
@@ -118,9 +117,7 @@ pub struct LadderSegmenter {
     rungs: Vec<Rung>,
     runners: Vec<Option<Box<dyn Runner>>>,
     active: usize,
-    next_probe: usize,
-    probe: Option<(usize, Probe)>,
-    served: u32,
+    demoted: bool,
     timings: VecDeque<Duration>,
 }
 
@@ -134,20 +131,49 @@ impl LadderSegmenter {
     }
 
     pub fn with_rungs(rungs: Vec<Rung>) -> Result<Self> {
-        let first = rungs
-            .first()
-            .ok_or_else(|| Error::Webrtc("segmentation: no model".into()))?;
-        let runner = runtime::runner(&first.spec, first.device)
+        Self::select_initial_rung(
+            rungs,
+            |rung| runtime::runner(&rung.spec, rung.device),
+            probe_runner,
+        )
+    }
+
+    fn select_initial_rung<Build, Measure>(
+        rungs: Vec<Rung>,
+        mut build_runner: Build,
+        mut measure_rung: Measure,
+    ) -> Result<Self>
+    where
+        Build: FnMut(Rung) -> std::result::Result<Box<dyn Runner>, String>,
+        Measure: FnMut(Rung, &mut dyn Runner) -> Option<Duration>,
+    {
+        if rungs.is_empty() {
+            return Err(Error::Webrtc("segmentation: no model".into()));
+        }
+        let mut runners: Vec<Option<Box<dyn Runner>>> = (0..rungs.len()).map(|_| None).collect();
+        for index in (1..rungs.len()).rev() {
+            if let Ok(mut candidate) = build_runner(rungs[index])
+                && let Some(typical) = measure_rung(rungs[index], &mut *candidate)
+                && typical <= budget(rungs[index].device)
+            {
+                runners[index] = Some(candidate);
+                return Ok(LadderSegmenter {
+                    rungs,
+                    runners,
+                    active: index,
+                    demoted: false,
+                    timings: VecDeque::new(),
+                });
+            }
+        }
+        let runner = build_runner(rungs[0])
             .map_err(|error| Error::Webrtc(format!("segmentation model: {error}")))?;
-        let mut runners: Vec<Option<Box<dyn Runner>>> = rungs.iter().map(|_| None).collect();
         runners[0] = Some(runner);
         Ok(LadderSegmenter {
-            next_probe: 1,
             rungs,
             runners,
             active: 0,
-            probe: None,
-            served: 0,
+            demoted: false,
             timings: VecDeque::new(),
         })
     }
@@ -156,42 +182,36 @@ impl LadderSegmenter {
         self.rungs[self.active].spec
     }
 
-    fn adopt_probe(&mut self) {
-        let Some((rung, handle)) = self.probe.take_if(|(_, handle)| handle.is_finished()) else {
-            return;
-        };
-        match handle.join().ok().flatten() {
-            Some((runner, typical)) if typical <= budget(self.rungs[rung].device) => {
-                self.runners[rung] = Some(runner);
-                self.active = rung;
-                self.timings.clear();
-                self.served = 0;
-                self.next_probe = rung + 1;
-            }
-            _ => self.next_probe = self.rungs.len(),
-        }
-    }
-
-    fn start_probe(&mut self, frame: &mut I420Buffer) {
-        if self.probe.is_some() || self.served < PROBE_AFTER || self.next_probe >= self.rungs.len()
-        {
-            return;
-        }
-        let rung = self.rungs[self.next_probe];
-        self.probe = Some((self.next_probe, probe(rung, rung.spec.input(frame))));
-    }
-
     fn record(&mut self, elapsed: Duration) {
+        if self.demoted || self.active == 0 {
+            return;
+        }
         self.timings.push_back(elapsed);
         if self.timings.len() > TIMING_WINDOW {
             self.timings.pop_front();
         }
         let behind =
             self.timings.len() == TIMING_WINDOW && median(self.timings.iter().copied()) > BEHIND;
-        if behind && self.active > 0 {
+        if behind {
+            let fallback_index = self.active - 1;
+            if self.runners[fallback_index].is_none() {
+                let fallback = self.rungs[fallback_index];
+                match runtime::runner(&fallback.spec, fallback.device) {
+                    Ok(runner) => self.runners[fallback_index] = Some(runner),
+                    Err(error) => {
+                        log::warn!(
+                            "segmentation demotion to {} failed: {error}",
+                            fallback.spec.name
+                        );
+                        self.demoted = true;
+                        self.timings.clear();
+                        return;
+                    }
+                }
+            }
             self.runners[self.active] = None;
-            self.active -= 1;
-            self.next_probe = self.rungs.len();
+            self.active = fallback_index;
+            self.demoted = true;
             self.timings.clear();
         }
     }
@@ -207,8 +227,6 @@ impl MaskInference for LadderSegmenter {
     }
 
     fn infer(&mut self, mut frame: I420Buffer) -> Result<Mask> {
-        self.adopt_probe();
-        self.start_probe(&mut frame);
         let spec = self.rungs[self.active].spec;
         let input = spec.input(&mut frame);
         let runner = self.runners[self.active]
@@ -219,8 +237,7 @@ impl MaskInference for LadderSegmenter {
             .run(input)
             .map_err(|error| Error::Webrtc(format!("segmentation: {error}")))?;
         let elapsed = started.elapsed();
-        self.served += 1;
-        if self.active > 0 {
+        if self.active > 0 && !self.demoted {
             self.record(elapsed);
         }
         spec.mask(&output).ok_or_else(|| {
@@ -272,27 +289,8 @@ mod tests {
         }
     }
 
-    fn ladder(times: [Duration; 2]) -> LadderSegmenter {
-        let rungs = vec![
-            Rung {
-                spec: MEDIAPIPE,
-                device: Device::Cpu { threads: 1 },
-            },
-            Rung {
-                spec: MODNET_SMALL,
-                device: Device::Cpu { threads: 1 },
-            },
-        ];
-        let mut ladder = LadderSegmenter::with_rungs(rungs.clone()).expect("mediapipe loads");
-        ladder.runners[0] = Some(Box::new(Fixed(
-            times[0],
-            MEDIAPIPE.width * MEDIAPIPE.height,
-        )));
-        ladder.runners[1] = Some(Box::new(Fixed(
-            times[1],
-            MODNET_SMALL.width * MODNET_SMALL.height,
-        )));
-        ladder
+    fn mock_runner(delay: Duration, spec: ModelSpec) -> Box<dyn Runner> {
+        Box::new(Fixed(delay, spec.width * spec.height))
     }
 
     fn frame() -> I420Buffer {
@@ -300,58 +298,106 @@ mod tests {
     }
 
     #[test]
-    fn the_ladder_starts_small_and_steps_down_when_the_big_model_falls_behind() {
-        let mut ladder = ladder([Duration::ZERO, BEHIND + Duration::from_millis(5)]);
-        assert_eq!(ladder.infer(frame()).unwrap().width, MEDIAPIPE.width);
-        ladder.active = 1;
-        ladder.next_probe = 2;
-        assert_eq!(ladder.infer(frame()).unwrap().width, MODNET_SMALL.width);
-        for _ in 1..TIMING_WINDOW {
-            ladder.infer(frame()).unwrap();
+    fn chooses_highest_rung_within_budget_before_first_frame_and_never_climbs() {
+        let test_rungs = vec![
+            Rung {
+                spec: MEDIAPIPE,
+                device: Device::Cpu { threads: 1 },
+            },
+            Rung {
+                spec: MODNET_SMALL,
+                device: Device::Cpu { threads: 4 },
+            },
+        ];
+        let mut fast = LadderSegmenter::select_initial_rung(
+            test_rungs.clone(),
+            |rung| Ok(mock_runner(Duration::ZERO, rung.spec)),
+            |_, _| Some(BUDGET / 2),
+        )
+        .unwrap();
+        assert_eq!(fast.active(), MODNET_SMALL);
+        for _ in 0..25 {
+            assert_eq!(fast.infer(frame()).unwrap().width, MODNET_SMALL.width);
         }
-        assert_eq!(ladder.active(), MEDIAPIPE);
-        assert!(ladder.runners[1].is_none());
-    }
 
-    fn finished_probe(ladder: &mut LadderSegmenter, typical: Duration) {
-        ladder.runners[1] = None;
-        let handle = std::thread::spawn(move || {
-            Some((
-                Box::new(Fixed(
-                    Duration::ZERO,
-                    MODNET_SMALL.width * MODNET_SMALL.height,
-                )) as Box<dyn Runner>,
-                typical,
-            ))
-        });
-        while !handle.is_finished() {
-            std::thread::yield_now();
+        let mut slow = LadderSegmenter::select_initial_rung(
+            test_rungs,
+            |rung| Ok(mock_runner(Duration::ZERO, rung.spec)),
+            |_, _| Some(BUDGET * 2),
+        )
+        .unwrap();
+        assert_eq!(slow.active(), MEDIAPIPE);
+        for _ in 0..25 {
+            assert_eq!(slow.infer(frame()).unwrap().width, MEDIAPIPE.width);
         }
-        ladder.probe = Some((1, handle));
-    }
-
-    #[test]
-    fn a_probe_within_budget_takes_over_and_a_slow_one_ends_the_climb() {
-        for (typical, climbs) in [(BUDGET / 2, true), (BUDGET * 2, false)] {
-            let mut ladder = ladder([Duration::ZERO, Duration::ZERO]);
-            finished_probe(&mut ladder, typical);
-            let mask = ladder.infer(frame()).unwrap();
-            assert_eq!(mask.width == MODNET_SMALL.width, climbs);
-            assert_eq!(ladder.next_probe, 2);
-        }
+        assert_eq!(slow.active(), MEDIAPIPE);
     }
 
     #[test]
-    fn a_gpu_rung_gets_a_longer_budget_and_segments_every_frame() {
+    fn gpu_rung_gets_longer_budget_and_segments_every_frame() {
         let typical = Duration::from_millis(45);
-        for (device, climbs) in [(Device::Gpu, true), (Device::Cpu { threads: 4 }, false)] {
-            let mut ladder = ladder([Duration::ZERO, Duration::ZERO]);
-            ladder.rungs[1].device = device;
-            finished_probe(&mut ladder, typical);
-            ladder.infer(frame()).unwrap();
-            assert_eq!(ladder.active() == MODNET_SMALL, climbs);
-            assert_eq!(ladder.accelerated(), climbs);
+        for (device, selects) in [(Device::Gpu, true), (Device::Cpu { threads: 4 }, false)] {
+            let test_rungs = vec![
+                Rung {
+                    spec: MEDIAPIPE,
+                    device: Device::Cpu { threads: 1 },
+                },
+                Rung {
+                    spec: MODNET_SMALL,
+                    device,
+                },
+            ];
+            let ladder = LadderSegmenter::select_initial_rung(
+                test_rungs,
+                |rung| Ok(mock_runner(Duration::ZERO, rung.spec)),
+                |_, _| Some(typical),
+            )
+            .unwrap();
+            assert_eq!(ladder.active() == MODNET_SMALL, selects);
+            assert_eq!(ladder.accelerated(), selects);
         }
+    }
+
+    #[test]
+    fn demotes_at_most_once_on_sustained_overload() {
+        let test_rungs = vec![
+            Rung {
+                spec: MEDIAPIPE,
+                device: Device::Cpu { threads: 1 },
+            },
+            Rung {
+                spec: MODNET_SMALL,
+                device: Device::Gpu,
+            },
+            Rung {
+                spec: MODNET_LARGE,
+                device: Device::Gpu,
+            },
+        ];
+        let mut ladder = LadderSegmenter {
+            rungs: test_rungs,
+            runners: vec![
+                Some(mock_runner(Duration::ZERO, MEDIAPIPE)),
+                Some(mock_runner(Duration::ZERO, MODNET_SMALL)),
+                Some(mock_runner(Duration::ZERO, MODNET_LARGE)),
+            ],
+            active: 2,
+            demoted: false,
+            timings: VecDeque::new(),
+        };
+        let slow = BEHIND + Duration::from_millis(5);
+        for _ in 0..TIMING_WINDOW {
+            ladder.record(slow);
+        }
+        assert_eq!(ladder.active(), MODNET_SMALL);
+        assert!(ladder.runners[2].is_none());
+        assert!(ladder.demoted);
+
+        for _ in 0..TIMING_WINDOW {
+            ladder.record(slow);
+        }
+        assert_eq!(ladder.active(), MODNET_SMALL);
+        assert!(ladder.runners[1].is_some());
     }
 
     #[test]
