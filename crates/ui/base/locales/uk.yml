@@ -1462,6 +1462,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Показати в списку лише чати"
     filter_chat_list_by_meeting_chats_only: "Показати в списку лише чати нарад"
     filter_chat_list_by_muted_chats_only: "Показати в списку лише чати без звуку"
+    mark_all_as_read: Позначити все як прочитане
+    collapse_all_sections: Згорнути всі розділи
     filter_chat_list_by_unread_chats_only: "Показати в списку лише непрочитані чати"
     find_in_chat: "Знайти в чаті"
     full_screen: "На весь екран"

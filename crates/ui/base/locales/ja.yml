@@ -1397,6 +1397,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "チャット リストをチャットのみでフィルター"
     filter_chat_list_by_meeting_chats_only: "チャット リストを会議チャットのみでフィルター"
     filter_chat_list_by_muted_chats_only: "チャット リストをミュートしたチャットのみでフィルター"
+    mark_all_as_read: すべて既読にする
+    collapse_all_sections: すべてのセクションを折りたたむ
     filter_chat_list_by_unread_chats_only: "チャット リストを未読のチャットのみでフィルター"
     find_in_chat: "チャット内を検索"
     full_screen: "全画面表示"

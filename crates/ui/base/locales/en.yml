@@ -1462,6 +1462,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filter chat list by chats only"
     filter_chat_list_by_meeting_chats_only: "Filter chat list by meeting chats only"
     filter_chat_list_by_muted_chats_only: "Filter chat list by muted chats only"
+    mark_all_as_read: Mark all as read
+    collapse_all_sections: Collapse all sections
     filter_chat_list_by_unread_chats_only: "Filter chat list by unread chats only"
     find_in_chat: "Find in chat"
     full_screen: "Full screen"

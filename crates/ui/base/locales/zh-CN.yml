@@ -1462,6 +1462,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "在聊天列表中仅显示聊天"
     filter_chat_list_by_meeting_chats_only: "在聊天列表中仅显示会议聊天"
     filter_chat_list_by_muted_chats_only: "在聊天列表中仅显示已静音的聊天"
+    mark_all_as_read: 全部标记为已读
+    collapse_all_sections: 折叠所有分区
     filter_chat_list_by_unread_chats_only: "在聊天列表中仅显示未读聊天"
     find_in_chat: "在聊天中查找"
     full_screen: "全屏"

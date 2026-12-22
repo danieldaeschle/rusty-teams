@@ -365,6 +365,7 @@ pub struct AppState {
     pub markdown_mode: bool,
     pub actions_on_right_click: bool,
     pub channel_post_order: crate::chat_settings_actions::ChannelPostOrder,
+    marking_channels_read: bool,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
@@ -658,6 +659,7 @@ impl AppState {
             markdown_mode,
             actions_on_right_click,
             channel_post_order,
+            marking_channels_read: false,
             demo_chat_desktop: HashMap::new(),
             call_share_motion: false,
             call_share_standout: false,
@@ -2116,7 +2118,28 @@ impl AppState {
         self.reload_sidebar(cx);
     }
 
+    /// Reads the channels that sit in a chat folder, such as the favorite ones.
+    pub fn mark_folder_channels_read(&mut self, cx: &mut Context<Self>) {
+        let folders = &self.directory.folders;
+        let channels = self.sidebar.teams.iter().flat_map(|team| &team.channels);
+        let unread: Vec<String> = channels
+            .filter(|channel| channel.unread)
+            .filter(|channel| {
+                folders
+                    .iter()
+                    .any(|folder| folder.conversation_ids.contains(&channel.id))
+            })
+            .map(|channel| channel.id.clone())
+            .collect();
+        for channel_id in unread {
+            self.mark_channel_read(&channel_id, cx);
+        }
+    }
+
     pub fn mark_all_channels_read(&mut self, cx: &mut Context<Self>) {
+        if self.marking_channels_read {
+            return;
+        }
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
@@ -2125,11 +2148,15 @@ impl AppState {
             self.reload_sidebar(cx);
             return;
         };
+        self.marking_channels_read = true;
         self.run_chat_action(
             app_base::ui_locale::tr("sidebar.mark_all_read"),
             async move { engine.mark_all_channels_read().await },
-            |_, _| {},
-            |state, cx| state.reload_sidebar(cx),
+            |state, _| state.marking_channels_read = false,
+            |state, cx| {
+                state.marking_channels_read = false;
+                state.reload_sidebar(cx);
+            },
             cx,
         );
     }

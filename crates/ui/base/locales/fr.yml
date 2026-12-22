@@ -1462,6 +1462,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filtrer la liste des conversations : conversations uniquement"
     filter_chat_list_by_meeting_chats_only: "Filtrer la liste des conversations : conversations de réunion uniquement"
     filter_chat_list_by_muted_chats_only: "Filtrer la liste des conversations : conversations en sourdine uniquement"
+    mark_all_as_read: Tout marquer comme lu
+    collapse_all_sections: Réduire toutes les sections
     filter_chat_list_by_unread_chats_only: "Filtrer la liste des conversations : non lues uniquement"
     find_in_chat: "Rechercher dans la conversation"
     full_screen: "Plein écran"

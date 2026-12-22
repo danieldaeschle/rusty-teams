@@ -1450,6 +1450,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "تصفية قائمة المحادثات بالمحادثات فقط"
     filter_chat_list_by_meeting_chats_only: "تصفية قائمة المحادثات بمحادثات الاجتماعات فقط"
     filter_chat_list_by_muted_chats_only: "تصفية قائمة المحادثات بالمحادثات المكتومة فقط"
+    mark_all_as_read: "تحديد الكل كمقروء"
+    collapse_all_sections: "طي جميع الأقسام"
     filter_chat_list_by_unread_chats_only: "تصفية قائمة المحادثات بالمحادثات غير المقروءة فقط"
     find_in_chat: "البحث في الدردشة"
     full_screen: "ملء الشاشة"
