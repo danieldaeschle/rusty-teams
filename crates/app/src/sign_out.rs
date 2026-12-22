@@ -199,10 +199,21 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
         .as_ref()
         .or(leftover_file.as_ref())
         .and_then(|path| path.parent())?;
-    let marker_text = marker
+    let marker_read = marker
         .as_ref()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .unwrap_or_default();
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    // No start has tried yet, so the saved context is the one of the account to sign out. It goes
+    // first: a start that cannot finish then asks for an email, and a context there on the next
+    // start is a later sign-in.
+    let first_start = marker_read
+        .as_deref()
+        .is_some_and(|text| attempts(text) == 0);
+    if first_start && let Some(path) = &marker {
+        state::account_context::clear_and_skip_profile_detection(account);
+        // Counted before anything is removed: a marker that stays must not look new again.
+        let _ = std::fs::write(path, "1");
+    }
+    let marker_text = marker_read.unwrap_or_default();
     let leftover_read = leftover_file
         .as_ref()
         .map(|path| std::fs::read_to_string(path));
@@ -213,9 +224,14 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
     };
     let parsed = parse_marker(&marker_text);
     let leftover = leftover_profiles(&leftover_text, &parsed.remaining, data_dir);
-    let attempt = parsed.attempts.max(parse_marker(&leftover_text).attempts) + 1;
+    // A new sign-out does not inherit the count of an older list of leftover profiles.
+    let attempt = if first_start {
+        1
+    } else {
+        parsed.attempts.max(parse_marker(&leftover_text).attempts) + 1
+    };
     app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
-    let successor = successor_session_present(data_dir);
+    let successor = !first_start && successor_session_present(data_dir);
 
     if leftover_file.is_some() && leftover.is_empty() && marker.is_none() {
         let failed =
@@ -801,6 +817,42 @@ mod tests {
         assert!(!successor_session_present(root.path()));
         std::fs::write(root.path().join("account-context.json"), b"{}").unwrap();
         assert!(successor_session_present(root.path()));
+    }
+
+    /// A signed-in work account of its own with the sign-out marker `marker`. True when the start
+    /// left its files.
+    fn stays_after_a_start(name: &str, marker: &str) -> bool {
+        use state::account_context::{AccountContext, try_adopt_work};
+        let name = format!("{name}-{}", std::process::id());
+        let account = store::account::Account::named(&name).unwrap();
+        let folder = account.data_local_dir().unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        try_adopt_work(&account, "").unwrap();
+        std::fs::write(folder.join("orgs.json"), b"{}").unwrap();
+        std::fs::write(folder.join("sign-out-pending"), marker).unwrap();
+        let notice = super::finish_pending(&account);
+        let files = [
+            folder.join("orgs.json").exists(),
+            AccountContext::path(&account).unwrap().exists(),
+        ];
+        let marker_left = folder.join("sign-out-pending").exists();
+        std::fs::remove_dir_all(&folder).unwrap();
+        if cfg!(windows) {
+            let _ = std::fs::remove_dir(folder.parent().unwrap());
+        }
+        assert_eq!((notice, marker_left), (None, false));
+        assert_eq!(files[0], files[1], "both go or both stay");
+        files[0]
+    }
+
+    #[test]
+    fn a_sign_out_removes_the_signed_in_account() {
+        assert!(!stays_after_a_start("sign-out-now", ""));
+    }
+
+    #[test]
+    fn a_retried_sign_out_leaves_a_later_sign_in() {
+        assert!(stays_after_a_start("sign-out-later", "1"));
     }
 
     #[test]

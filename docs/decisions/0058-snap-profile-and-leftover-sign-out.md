@@ -16,7 +16,7 @@ Stopping that leftover process must not block deleting account caches (or a late
 
 - A Firefox-family snap keeps the managed profile in `~/snap/<name>/common`, which the snap can write. Sign-out lists those folders as well as the app-data profiles.
 - When `stop_leftover_profile_browsers` cannot stop a holder, only that profile is deferred. Account caches, calendar credentials and the current selection still go.
-- The count-only `sign-out-pending` marker retries account files. Leftover profile paths live in `sign-out-pending-profiles`, which older builds ignore. A later sign-in that has already replaced the caches skips leftover stop and delete.
+- The count-only `sign-out-pending` marker retries account files. Leftover profile paths live in `sign-out-pending-profiles`, which older builds ignore. A later sign-in that has already replaced the caches skips leftover stop and delete. The first start after "Sign out" never skips the removal: the context saved then is its own, so it is cleared before anything else, and only a context saved after that is a later sign-in.
 
 ## Consequences
 
