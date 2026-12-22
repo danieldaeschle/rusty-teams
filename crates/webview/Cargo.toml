@@ -13,7 +13,6 @@ doctest = false
 serde_json.workspace = true
 session.workspace = true
 tokio.workspace = true
-url.workspace = true
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
@@ -31,4 +30,3 @@ windows-core = "0.62"
 serde_json.workspace = true
 session.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-url.workspace = true

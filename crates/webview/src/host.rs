@@ -6,7 +6,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use serde_json::Value;
-use session::{App, Error, TabCommand, TabEvent};
+use session::{App, Error, TabCommand, TabEvent, is_login_url};
 use tokio::sync::watch;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
@@ -25,7 +25,7 @@ use crate::cdp_failure::{CallContext, failure_reason, tab_state};
 use crate::fanout::Subscribers;
 use crate::host_dialog::{self, Dialog};
 use crate::park::{ParkDecision, ParkGate};
-use crate::sign_in::{SignInGate, SourceAction, WakeAction, is_sign_in_url};
+use crate::sign_in::{SignInGate, SourceAction, WakeAction};
 use crate::sleep::{Activity, CallTally, Sleep, blocker, call_label};
 use crate::transport::{HostState, UiRequest, WebViewTransport};
 use crate::{BROWSER_ARGUMENTS, FORWARDED_EVENTS};
@@ -480,14 +480,25 @@ fn source_of(webview: &ICoreWebView2) -> String {
 fn on_source_changed(shared: &Shared, app: App, url: String) {
     let window = shared.windows[&app];
     let visible = unsafe { IsWindowVisible(window) }.as_bool();
-    let action = shared
-        .sign_in
-        .borrow_mut()
-        .entry(app)
-        .or_default()
-        .on_source_changed(app, &url, visible, Instant::now());
+    let (action, sign_in_pending) = {
+        let mut gates = shared.sign_in.borrow_mut();
+        let gate = gates.entry(app).or_default();
+        let action = gate.on_source_changed(
+            app,
+            &url,
+            visible,
+            shared.login_prompted.get(),
+            Instant::now(),
+        );
+        (action, gate.is_sign_in_page(&url))
+    };
     shared.state.send_modify(|state| {
         state.urls.insert(app, url);
+        if sign_in_pending {
+            state.sign_in_pending.insert(app);
+        } else {
+            state.sign_in_pending.remove(&app);
+        }
     });
     unsafe {
         match action {
@@ -499,9 +510,7 @@ fn on_source_changed(shared: &Shared, app: App, url: String) {
             }
             SourceAction::Hide => {
                 let _ = KillTimer(Some(window), LOGIN_TIMER);
-                if !shared.login_prompted.get() {
-                    let _ = ShowWindow(window, SW_HIDE);
-                }
+                let _ = ShowWindow(window, SW_HIDE);
             }
             SourceAction::Keep => {}
         }
@@ -622,10 +631,19 @@ fn describe_failure(
     json: &str,
 ) -> String {
     let (tab, in_flight) = match shared() {
-        Some(shared) => (
-            tab_state(app, &current_url(&shared, app)),
-            shared.park_gate.borrow().in_flight(app),
-        ),
+        Some(shared) => {
+            let (url, sign_in_pending) = {
+                let state = shared.state.borrow();
+                (
+                    state.urls.get(&app).cloned().unwrap_or_default(),
+                    state.sign_in_pending.contains(&app),
+                )
+            };
+            (
+                tab_state(app, &url, sign_in_pending),
+                shared.park_gate.borrow().in_flight(app),
+            )
+        }
         None => ("unknown", 0),
     };
     let context = CallContext {
@@ -651,7 +669,7 @@ fn wake(shared: &Rc<Shared>, app: App) {
         .borrow_mut()
         .entry(app)
         .or_default()
-        .wake_action(app, &url, is_running_app(app, &url), Instant::now());
+        .wake_action(&url, is_running_app(app, &url), Instant::now());
     match action {
         WakeAction::PromptLogin => prompt_login(shared, app),
         WakeAction::Reload => {
@@ -663,8 +681,14 @@ fn wake(shared: &Rc<Shared>, app: App) {
         WakeAction::NavigateStart => {
             set_memory_level(&webview, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
             unsafe {
-                let _ = webview.Navigate(&HSTRING::from(app.start_url(false)));
+                let _ = webview.Navigate(&HSTRING::from(app.start_url_like(&url)));
             }
+            shared
+                .sign_in
+                .borrow_mut()
+                .entry(app)
+                .or_default()
+                .note_navigation_started(Instant::now());
         }
         WakeAction::Wait => {}
     }
@@ -742,13 +766,18 @@ fn settle_login_windows(shared: &Shared) {
             let _ = KillTimer(Some(window), LOGIN_TIMER);
         }
         let url = current_url(shared, app);
-        if !is_sign_in_url(app, &url) {
-            shared
-                .sign_in
-                .borrow_mut()
-                .entry(app)
-                .or_default()
-                .on_hide();
+        let is_sign_in = {
+            let mut gates = shared.sign_in.borrow_mut();
+            let gate = gates.entry(app).or_default();
+            if gate.is_sign_in_page(&url) {
+                gate.disarm_timer();
+                true
+            } else {
+                gate.on_hide();
+                false
+            }
+        };
+        if !is_sign_in {
             unsafe {
                 let _ = ShowWindow(window, SW_HIDE);
             }
@@ -787,6 +816,7 @@ fn restart(shared: &Rc<Shared>) {
         state.ready = false;
         state.failure = None;
         state.urls.clear();
+        state.sign_in_pending.clear();
     });
     for &window in shared.windows.values() {
         unsafe {
@@ -827,14 +857,18 @@ fn maybe_sleep(shared: &Rc<Shared>) {
             .iter()
             .zip(&urls)
             .all(|(app, url)| app.is_park_url(url)),
-        login_pending: shared
-            .windows
-            .values()
-            .any(|&window| window_visible(window))
-            || apps
-                .iter()
-                .zip(&urls)
-                .any(|(&app, url)| is_sign_in_url(app, url)),
+        login_pending: {
+            let gates = shared.sign_in.borrow();
+            shared
+                .windows
+                .values()
+                .any(|&window| window_visible(window))
+                || apps.iter().zip(&urls).any(|(&app, url)| {
+                    gates
+                        .get(&app)
+                        .map_or_else(|| is_login_url(url), |gate| gate.is_sign_in_page(url))
+                })
+        },
         held: apps.iter().any(|&app| shared.park_gate.borrow().held(app)),
         in_flight: apps
             .iter()
@@ -874,6 +908,9 @@ fn maybe_sleep(shared: &Rc<Shared>) {
     for gate in shared.sign_in.borrow_mut().values_mut() {
         gate.reset_for_sleep();
     }
+    shared.state.send_modify(|state| {
+        state.sign_in_pending.clear();
+    });
     let views: Vec<View> = shared
         .views
         .borrow_mut()
@@ -977,7 +1014,7 @@ extern "system" fn window_procedure(
                     .borrow_mut()
                     .entry(app)
                     .or_default()
-                    .on_login_timer(app, &url, visible, Instant::now());
+                    .on_login_timer(&url, visible, Instant::now());
                 if show_now {
                     show(&shared, app);
                 }
