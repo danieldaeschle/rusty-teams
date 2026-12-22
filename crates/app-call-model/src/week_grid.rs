@@ -2,7 +2,7 @@ use chatsvc::{CalendarEvent, ResponseType, ShowAs};
 
 pub use crate::calendar_prefs::WeekendWorkWeek;
 use chrono::{
-    DateTime, Datelike, Duration, FixedOffset, Months, NaiveDate, NaiveTime, Utc, Weekday,
+    DateTime, Datelike, Duration, FixedOffset, Months, NaiveDate, NaiveTime, TimeZone, Utc, Weekday,
 };
 
 pub const MINUTES_PER_DAY: i64 = 24 * 60;
@@ -377,13 +377,17 @@ fn lasts_a_day_or_longer(event: &CalendarEvent) -> bool {
 /// The start time a bar shows when it is a timed event and this part of the bar begins on the
 /// day the event starts. `None` for all-day events and for the parts that continue it on later
 /// rows, which would otherwise repeat a start time that is not theirs.
-pub fn bar_start_time(
+/// The day is checked with the grid's `offset`, as [`week_days`] places the bar. The time shown
+/// is the one in `zone` at the event's start, so it is right across a daylight saving change.
+pub fn bar_start_time<Tz: TimeZone>(
     event: &CalendarEvent,
     first_day: NaiveDate,
     offset: FixedOffset,
+    zone: &Tz,
 ) -> Option<DateTime<FixedOffset>> {
-    let start = event.start.with_timezone(&offset);
-    (!is_effective_all_day(event, offset) && start.date_naive() == first_day).then_some(start)
+    let grid_day = event.start.with_timezone(&offset).date_naive();
+    (!is_effective_all_day(event, offset) && grid_day == first_day)
+        .then(|| event.start.with_timezone(zone).fixed_offset())
 }
 
 pub fn all_day_dates(event: &CalendarEvent, offset: FixedOffset) -> (NaiveDate, NaiveDate) {
@@ -583,8 +587,6 @@ pub fn all_day_lanes(bars: &[AllDayBar]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
-
     use super::*;
 
     fn event(start_hour: u32, start_minute: u32, minutes: i64) -> CalendarEvent {
@@ -912,11 +914,27 @@ mod tests {
         let spans: Vec<_> = bars.iter().map(|bar| (bar.first, bar.last)).collect();
         assert_eq!(spans, [(0, 2)]);
         // Only the part that begins on the start day shows the start time.
-        assert_eq!(bar_start_time(&trip, nov(10), utc()), None);
+        assert_eq!(bar_start_time(&trip, nov(10), utc(), &Utc), None);
         assert_eq!(
-            bar_start_time(&trip, nov(9), utc()).map(|start| start.time()),
+            bar_start_time(&trip, nov(9), utc(), &Utc).map(|start| start.time()),
             NaiveTime::from_hms_opt(14, 0, 0)
         );
+    }
+
+    #[test]
+    fn a_bar_shows_the_start_time_of_its_own_season() {
+        // The grid is laid out in summer time (UTC+2), the meeting is in winter time (UTC+1).
+        let summer = FixedOffset::east_opt(2 * 3600).unwrap();
+        let winter = FixedOffset::east_opt(3600).unwrap();
+        let shown = |event: &CalendarEvent, day| {
+            bar_start_time(event, day, summer, &winter).map(|start| start.time())
+        };
+        let trip = event(13, 0, 44 * 60);
+        assert_eq!(shown(&trip, nov(9)), NaiveTime::from_hms_opt(14, 0, 0));
+        // 23:30 in winter time is on the next day in the grid; the time is on that bar.
+        let late = event(22, 30, 44 * 60);
+        assert_eq!(shown(&late, nov(9)), None);
+        assert_eq!(shown(&late, nov(10)), NaiveTime::from_hms_opt(23, 30, 0));
     }
 
     #[test]
@@ -935,8 +953,8 @@ mod tests {
         let mut holiday = event(0, 0, 24 * 60);
         holiday.all_day = true;
         let conference = event(0, 0, 3 * 24 * 60 - 1);
-        assert_eq!(bar_start_time(&holiday, nov(9), utc()), None);
-        assert_eq!(bar_start_time(&conference, nov(9), utc()), None);
+        assert_eq!(bar_start_time(&holiday, nov(9), utc(), &Utc), None);
+        assert_eq!(bar_start_time(&conference, nov(9), utc(), &Utc), None);
     }
 
     #[test]

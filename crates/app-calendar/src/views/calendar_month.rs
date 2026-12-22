@@ -1,7 +1,7 @@
 use app_base::format::clock_label;
 use app_base::format::{WeekdayWidth, weekday_name};
 use chatsvc::CalendarEvent;
-use chrono::{Datelike, FixedOffset, NaiveDate, Weekday};
+use chrono::{Datelike, FixedOffset, Local, NaiveDate, Weekday};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -62,7 +62,7 @@ fn event_chip(
     let menu_state = state.clone();
     let menu_event = event.clone();
     let (all_day, start) = match bar {
-        Some(first_day) => (true, bar_start_time(event, first_day, offset)),
+        Some(first_day) => (true, bar_start_time(event, first_day, offset, &Local)),
         None => {
             let all_day = is_effective_all_day(event, offset);
             (

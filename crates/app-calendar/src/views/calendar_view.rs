@@ -769,7 +769,8 @@ impl CalendarView {
                             let event = events.get(bar.event_index)?.clone();
                             let color = *colors.get(bar.event_index)?;
                             let look = event_look(&event);
-                            let start = bar_start_time(&event, days.get(bar.first)?.date, offset);
+                            let first_day = days.get(bar.first)?.date;
+                            let start = bar_start_time(&event, first_day, offset, &Local);
                             let open_state = self.calendar.clone();
                             let (menu_state, menu_event) = (self.calendar.clone(), event.clone());
                             // Day-qualified id: a multi-day event has one bar per week.
