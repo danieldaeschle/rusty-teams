@@ -66,15 +66,18 @@ impl CalendarState {
         cx.notify();
     }
 
-    /// Notes that a delete of `event` is under way, which took out the grid's copy `grid`, and
-    /// returns its number.
-    fn delete_started(
-        &mut self,
-        event: CalendarEvent,
-        grid: Option<CalendarEvent>,
-        cx: &gpui_kit::App,
-    ) -> u64 {
+    /// Takes `event` out of the agenda and the grid for a delete under way, and returns the
+    /// delete's number.
+    fn delete_started(&mut self, event: CalendarEvent, cx: &mut Context<Self>) -> u64 {
         let agenda_loads = self.agenda_loads(cx);
+        let grid = self.grid_copy(&event);
+        let agenda_held = self.app.upgrade().is_some_and(|app| {
+            app.read(cx)
+                .calendar_events
+                .iter()
+                .any(|existing| same_source_event(existing, &event))
+        });
+        self.remove_calendar_event(&event, cx);
         self.deletes_started += 1;
         let number = self.deletes_started;
         // The copies take along what they go back to when replies under way on them fail, where
@@ -83,10 +86,15 @@ impl CalendarState {
         let grid_back = pending
             .and_then(|pending| pending.grid_back)
             .filter(|_| grid.is_some());
-        let agenda_back = pending
-            .and_then(|pending| pending.agenda_back)
-            .filter(|(_, loads)| *loads == agenda_loads)
-            .map(|(back, _)| back);
+        // Without an agenda copy, `event` is the grid's, and goes back as the grid's does.
+        let agenda_back = if agenda_held {
+            pending
+                .and_then(|pending| pending.agenda_back)
+                .filter(|(_, loads)| *loads == agenda_loads)
+                .map(|(back, _)| back)
+        } else {
+            grid_back
+        };
         self.deletes_under_way.push(DeleteUnderWay {
             number,
             event,
@@ -209,13 +217,12 @@ impl CalendarState {
         let calendar_id = event.calendar_id.clone();
         let series = event.series;
         let occurrence_start = event.start;
-        let grid = self.grid_copy(&snapshot);
-        self.remove_calendar_event(&snapshot, cx);
         let launcher = self.launcher(cx);
         let Some(launcher) = launcher else {
+            self.remove_calendar_event(&snapshot, cx);
             return;
         };
-        let number = self.delete_started(snapshot, grid, cx);
+        let number = self.delete_started(snapshot, cx);
         let send_updates = self.rsvp_send_response;
         let store = self.store.clone();
         let teams_account = self.account.clone();
@@ -1536,9 +1543,7 @@ mod tests {
                 response: ResponseType::Declined,
                 ..monday.clone()
             };
-            let grid = state.grid_copy(&declined);
-            state.remove_calendar_event(&declined, cx);
-            let delete = state.delete_started(declined, grid, cx);
+            let delete = state.delete_started(declined, cx);
             state.delete_failed(delete, cx);
             shown
         });
@@ -1587,10 +1592,8 @@ mod tests {
                 response: Accepted,
                 ..single.clone()
             };
-            let grid = state.grid_copy(&accepted);
-            assert_eq!(grid, None);
-            state.remove_calendar_event(&accepted, cx);
-            let delete = state.delete_started(accepted.clone(), grid, cx);
+            assert_eq!(state.grid_copy(&accepted), None);
+            let delete = state.delete_started(accepted.clone(), cx);
             state.delete_failed(delete, cx);
             assert_eq!(state.confirmed_answer(&accepted), Some(Declined));
             shown
@@ -1619,10 +1622,11 @@ mod tests {
         app.update(cx, |state, cx| state.apply_calendar(loaded.clone(), cx));
         // Monday is deleted from the agenda; the reply fails, then the delete.
         calendar.update(cx, |state, cx| {
-            let grid = state.grid_copy(&loaded[0]);
-            assert_eq!(grid.as_ref().map(|copy| copy.response), Some(Declined));
-            state.remove_calendar_event(&loaded[0], cx);
-            let delete = state.delete_started(loaded[0].clone(), grid, cx);
+            assert_eq!(
+                state.grid_copy(&loaded[0]).map(|copy| copy.response),
+                Some(Declined)
+            );
+            let delete = state.delete_started(loaded[0].clone(), cx);
             state.reply_failed(shown, cx);
             state.delete_failed(delete, cx);
         });
@@ -1643,9 +1647,7 @@ mod tests {
                 response: Declined,
                 ..monday.clone()
             };
-            let grid = state.grid_copy(&declined);
-            state.remove_calendar_event(&declined, cx);
-            let delete = state.delete_started(declined, grid, cx);
+            let delete = state.delete_started(declined, cx);
             state.reply_failed(shown, cx);
             state.delete_failed(delete, cx);
         });
@@ -1661,11 +1663,7 @@ mod tests {
         let (app, calendar) = reply_test_lists(cx);
         let agenda = app.read_with(cx, |state, _| state.calendar_events.clone());
         let monday = agenda[0].clone();
-        let delete = calendar.update(cx, |state, cx| {
-            let grid = state.grid_copy(&monday);
-            state.remove_calendar_event(&monday, cx);
-            state.delete_started(monday.clone(), grid, cx)
-        });
+        let delete = calendar.update(cx, |state, cx| state.delete_started(monday.clone(), cx));
         // An agenda poll brings Monday back before the delete reached the server; the grid still
         // lacks it. Monday is declined from the agenda, the reply fails, then the delete.
         app.update(cx, |state, cx| state.apply_calendar(agenda.clone(), cx));
@@ -1687,9 +1685,7 @@ mod tests {
         let agenda = app.read_with(cx, |state, _| state.calendar_events.clone());
         let monday = agenda[0].clone();
         calendar.update(cx, |state, cx| {
-            let grid = state.grid_copy(&monday);
-            state.remove_calendar_event(&monday, cx);
-            let delete = state.delete_started(monday.clone(), grid, cx);
+            let delete = state.delete_started(monday.clone(), cx);
             // A series reply from Tuesday answers the deleted Monday too.
             let shown = state.show_reply(
                 |event| ["monday", "tuesday"].contains(&event.object_id.as_str()),
@@ -1712,9 +1708,7 @@ mod tests {
         // Tuesday is only in the grid, outside the agenda's days.
         let tuesday = calendar.read_with(cx, |state, _| state.calendar_week.events[1].clone());
         let shown = calendar.update(cx, |state, cx| {
-            let grid = state.grid_copy(&tuesday);
-            state.remove_calendar_event(&tuesday, cx);
-            let delete = state.delete_started(tuesday.clone(), grid, cx);
+            let delete = state.delete_started(tuesday.clone(), cx);
             // The series is declined from Monday, which answers the deleted Tuesday too.
             let shown = state.show_reply(
                 |event| ["monday", "tuesday"].contains(&event.object_id.as_str()),
@@ -1754,9 +1748,7 @@ mod tests {
         });
         let monday = app.read_with(cx, |state, _| state.calendar_events[0].clone());
         calendar.update(cx, |state, cx| {
-            let grid = state.grid_copy(&monday);
-            state.remove_calendar_event(&monday, cx);
-            let delete = state.delete_started(monday.clone(), grid, cx);
+            let delete = state.delete_started(monday.clone(), cx);
             // The series is declined from Tuesday, and the reply goes through; the delete fails.
             let shown = state.show_reply(
                 |event| event.series_master_id.as_deref() == Some("master"),
@@ -1770,6 +1762,44 @@ mod tests {
             monday_answers(&app, &calendar, cx),
             [Some(Declined), Some(Declined), Some(Declined)]
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_meeting_only_the_grid_held_comes_back_to_the_agenda_with_its_way_back(
+        cx: &mut TestAppContext,
+    ) {
+        use ResponseType::{Declined, NotResponded};
+        for reply_fails_first in [true, false] {
+            let (app, calendar) = reply_test_lists(cx);
+            // Tuesday is only in the grid; it is declined, then deleted.
+            let tuesday = calendar.read_with(cx, |state, _| state.calendar_week.events[1].clone());
+            calendar.update(cx, |state, cx| {
+                let shown = state.show_reply(|event| event.object_id == "tuesday", Declined, cx);
+                let declined = CalendarEvent {
+                    response: Declined,
+                    ..tuesday.clone()
+                };
+                let delete = state.delete_started(declined, cx);
+                if reply_fails_first {
+                    state.reply_failed(shown, cx);
+                    state.delete_failed(delete, cx);
+                } else {
+                    state.delete_failed(delete, cx);
+                    state.reply_failed(shown, cx);
+                }
+            });
+            let tuesday_in = |list: Vec<(String, ResponseType)>| {
+                list.into_iter()
+                    .find(|(id, _)| id == "tuesday")
+                    .map(|(_, response)| response)
+            };
+            let [agenda, grid, _] = shown_answers(&app, &calendar, cx);
+            assert_eq!(
+                (tuesday_in(agenda), tuesday_in(grid)),
+                (Some(NotResponded), Some(NotResponded)),
+                "reply fails first: {reply_fails_first}"
+            );
+        }
     }
 
     #[gpui_kit::test]
