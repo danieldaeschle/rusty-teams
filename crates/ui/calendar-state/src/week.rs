@@ -846,23 +846,16 @@ pub(crate) fn put_back_cached_answer(
     from: ResponseType,
     answer: ResponseType,
 ) {
-    let key = cache_key(event);
-    let row = match store.cached_calendar_event(&key) {
-        Ok(Some(payload)) => serde_json::from_str::<CachedSourceEvent>(&payload).ok(),
-        Ok(None) => None,
-        Err(error) => {
-            log::warn!("calendar cache not read: {error}");
-            None
+    // Read and written in one go: a save in between would otherwise be overwritten.
+    let changed = store.change_cached_calendar_event(&cache_key(event), |payload| {
+        let mut row = serde_json::from_str::<CachedSourceEvent>(payload).ok()?;
+        if row.event.response != from {
+            return None;
         }
-    };
-    let Some(mut row) = row.filter(|row| row.event.response == from) else {
-        return;
-    };
-    row.event.response = answer;
-    let Ok(payload) = serde_json::to_string(&row) else {
-        return;
-    };
-    if let Err(error) = store.update_cached_calendar_event(&key, &payload) {
+        row.event.response = answer;
+        serde_json::to_string(&row).ok()
+    });
+    if let Err(error) = changed {
         log::warn!("calendar cache not saved: {error}");
     }
 }

@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use crate::error::Result;
 use crate::store::Store;
@@ -79,13 +79,30 @@ impl Store {
         })
     }
 
-    /// Rewrites the payload of a cached event; one no longer cached stays out.
-    pub fn update_cached_calendar_event(&self, key: &str, payload: &str) -> Result<()> {
-        let connection = self.lock()?;
-        connection.execute(
-            "UPDATE calendar_events SET payload = ?2 WHERE event_key = ?1",
-            params![key, payload],
-        )?;
+    /// Rewrites the payload of a cached event with what `change` makes of it. The row is read and
+    /// written under the write lock, so no save comes between. `None` from `change`, or an event
+    /// no longer cached, writes nothing.
+    pub fn change_cached_calendar_event(
+        &self,
+        key: &str,
+        change: impl FnOnce(&str) -> Option<String>,
+    ) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        let payload: Option<String> = transaction
+            .query_row(
+                "SELECT payload FROM calendar_events WHERE event_key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(changed) = payload.as_deref().and_then(change) {
+            transaction.execute(
+                "UPDATE calendar_events SET payload = ?2 WHERE event_key = ?1",
+                params![key, changed],
+            )?;
+        }
+        transaction.commit()?;
         Ok(())
     }
 
@@ -154,10 +171,14 @@ mod tests {
             store.cached_calendar_event("a").unwrap().as_deref(),
             Some("first")
         );
-        store.update_cached_calendar_event("a", "changed").unwrap();
+        store
+            .change_cached_calendar_event("a", |payload| Some(format!("{payload}, changed")))
+            .unwrap();
+        // Nothing to change leaves the row.
+        store.change_cached_calendar_event("b", |_| None).unwrap();
         assert_eq!(
             store.cached_calendar_events(from, to).unwrap(),
-            vec!["changed".to_owned(), "second".to_owned()]
+            vec!["first, changed".to_owned(), "second".to_owned()]
         );
     }
 
@@ -228,7 +249,7 @@ mod tests {
         assert_eq!(store.cached_calendar_event("anything").unwrap(), None);
         // A row no longer cached stays out.
         store
-            .update_cached_calendar_event("anything", "{}")
+            .change_cached_calendar_event("anything", |_| Some("{}".to_owned()))
             .unwrap();
         assert_eq!(store.cached_calendar_event("anything").unwrap(), None);
         assert!(store.cached_calendar_events(from, to).unwrap().is_empty());
