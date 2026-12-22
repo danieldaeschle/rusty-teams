@@ -44,6 +44,10 @@ pub struct ChatRecord {
     pub picture_url: Option<String>,
     /// Not stored: whether `picture_url` came from a source that says so, so `None` clears the stored picture.
     pub picture_known: bool,
+    /// Not stored: `last_read_at` and `unread` are the server's read state, so they replace the
+    /// stored ones; no `last_read_at` then means never read. Without it the later of the stored
+    /// and the given read time counts.
+    pub read_from_server: bool,
 }
 
 impl ChatRecord {
@@ -447,6 +451,7 @@ pub struct AgentProposalRecord {
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub state: String,
@@ -474,6 +479,7 @@ pub struct AgentReactionRecord {
     /// Empty for an edit or a delete.
     pub emoji: String,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub state: String,

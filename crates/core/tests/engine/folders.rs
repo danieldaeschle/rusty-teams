@@ -357,7 +357,10 @@ async fn channel_and_team_links_use_the_cached_tenant() {
     let fake = Arc::new(Fake::default());
     let engine = engine_with(&fake, SyncConfig::default());
     store_alpha_team(&engine);
-    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    engine
+        .store()
+        .set_meta("me_home_tenant_id", "tenant-1")
+        .unwrap();
 
     assert_eq!(
         engine.channel_link("19:secret@thread.tacv2").await.unwrap(),
@@ -496,6 +499,7 @@ async fn collapse_and_section_settings_go_through_the_source() {
         meeting: Some(true),
         message_previews: Some(false),
         adaptive_rail: Some(true),
+        combined_view: Some(false),
     };
     let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
     let mut events = engine.subscribe();
@@ -503,12 +507,13 @@ async fn collapse_and_section_settings_go_through_the_source() {
     assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
     assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
     assert_eq!(
-        teams_core::stored_section_settings(engine.store()),
+        teams_core::stored_section_settings(engine.store()).unwrap(),
         ChatSectionSettings {
             muted: Some(false),
             meeting: Some(true),
             message_previews: Some(false),
             adaptive_rail: Some(true),
+            combined_view: Some(false),
         }
     );
 
@@ -520,6 +525,16 @@ async fn collapse_and_section_settings_go_through_the_source() {
     assert_eq!(
         *source.calls.lock().unwrap(),
         ["expanded work false", "section Meeting false"]
+    );
+    assert_eq!(
+        teams_core::stored_section_settings(engine.store()).unwrap(),
+        ChatSectionSettings {
+            muted: Some(false),
+            meeting: Some(false),
+            message_previews: Some(false),
+            adaptive_rail: Some(true),
+            combined_view: Some(false),
+        }
     );
 }
 #[tokio::test]

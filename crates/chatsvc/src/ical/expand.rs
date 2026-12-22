@@ -1,13 +1,42 @@
+use std::time::{Duration as Elapsed, Instant};
+
 use chrono::{DateTime, Duration, NaiveDateTime, Offset, TimeZone, Utc};
 use rrule::{RRuleSet, Tz};
 
 use super::parse::{OccurrenceSlot, ParsedEvent, zoned_instant};
 
+/// Occurrences one series may step through from its DTSTART. The rrule crate walks every
+/// occurrence before the window, so `FREQ=SECONDLY` from 1970 would take minutes per load. An
+/// hourly series of 110 years and one every minute for almost two years still fit.
+const MAX_SERIES_STEPS: usize = 1_000_000;
+
+/// Time that expanding all series of one calendar or feed may take together. Counting occurrences
+/// is not enough: a rule that matches no date, such as February 30, searches long without one.
+pub struct ExpansionBudget {
+    time_left: Elapsed,
+}
+
+impl Default for ExpansionBudget {
+    fn default() -> Self {
+        Self {
+            time_left: Elapsed::from_secs(1),
+        }
+    }
+}
+
+impl ExpansionBudget {
+    fn is_spent(&self) -> bool {
+        self.time_left.is_zero()
+    }
+}
+
 /// Expand masters with RRULE into the window; apply EXDATE and RECURRENCE-ID overrides.
+/// All calls for one calendar share one `budget`.
 pub fn expand_events(
     events: Vec<ParsedEvent>,
     window_start: DateTime<Utc>,
     window_end: DateTime<Utc>,
+    budget: &mut ExpansionBudget,
 ) -> Vec<ParsedEvent> {
     let mut overrides: Vec<ParsedEvent> = Vec::new();
     let mut masters: Vec<ParsedEvent> = Vec::new();
@@ -28,11 +57,11 @@ pub fn expand_events(
             continue;
         }
         let duration = master.end - master.start;
-        let occurrences = occurrence_starts(&master, &overrides, window_start, window_end);
+        let occurrences = occurrence_starts(&master, &overrides, window_start, window_end, budget);
         for start in occurrences {
             let mut occurrence = master.clone();
             occurrence.start = start;
-            occurrence.end = start + duration;
+            occurrence.end = start.checked_add_signed(duration).unwrap_or(start);
             occurrence.rrule = None;
             occurrence.rdates.clear();
             occurrence.exdates.clear();
@@ -53,6 +82,7 @@ fn occurrence_starts(
     overrides: &[ParsedEvent],
     window_start: DateTime<Utc>,
     window_end: DateTime<Utc>,
+    budget: &mut ExpansionBudget,
 ) -> Vec<DateTime<Utc>> {
     let included = |slot: &OccurrenceSlot| {
         !master.exdates.iter().any(|ex| slot.is_targeted_by(*ex))
@@ -64,8 +94,8 @@ fn occurrence_starts(
 
     let mut starts = if let Some(rrule) = &master.rrule {
         let slots = match master.start_zone {
-            Some(zone) => zoned_rule_starts(master, zone, rrule, window_start, window_end),
-            None => utc_rule_starts(master.start, rrule, window_start, window_end)
+            Some(zone) => zoned_rule_starts(master, zone, rrule, window_start, window_end, budget),
+            None => utc_rule_starts(master.start, rrule, window_start, window_end, budget)
                 .into_iter()
                 .map(OccurrenceSlot::absolute)
                 .collect(),
@@ -108,8 +138,16 @@ fn utc_rule_starts(
     rrule: &str,
     window_start: DateTime<Utc>,
     window_end: DateTime<Utc>,
+    budget: &mut ExpansionBudget,
 ) -> Vec<DateTime<Utc>> {
-    rule_dates(start, rrule, window_start, window_end, MAX_OCCURRENCES)
+    rule_dates(
+        start,
+        rrule,
+        window_start,
+        window_end,
+        MAX_OCCURRENCES,
+        budget,
+    )
 }
 
 /// Most occurrences of one series in a window.
@@ -122,22 +160,37 @@ fn rule_dates(
     window_start: DateTime<Utc>,
     window_end: DateTime<Utc>,
     limit: u16,
+    budget: &mut ExpansionBudget,
 ) -> Vec<DateTime<Utc>> {
     let text = format!("DTSTART:{}\nRRULE:{rrule}", start.format("%Y%m%dT%H%M%SZ"));
     let Ok(set) = text.parse::<RRuleSet>() else {
         return Vec::new();
     };
+    if budget.is_spent() {
+        return Vec::new();
+    }
+    let began = Instant::now();
     // rrule's bounds are inclusive and the window is half-open, so the upper bound is the last
     // nanosecond before its end (a whole second earlier would drop a date in a fractional end).
     let after = Tz::UTC.from_utc_datetime(&window_start.naive_utc());
     let before = Tz::UTC.from_utc_datetime(&(window_end - Duration::nanoseconds(1)).naive_utc());
-    set.after(after)
-        .before(before)
-        .all(limit)
-        .dates
-        .into_iter()
-        .map(|date| Utc.from_utc_datetime(&date.naive_utc()))
-        .collect()
+    // rrule steps through every occurrence before the window even with after(): walk it here
+    // so a series stops after MAX_SERIES_STEPS and a calendar after its time.
+    let mut dates = Vec::new();
+    for (steps, date) in set.limit().into_iter().enumerate() {
+        if date > before || dates.len() == usize::from(limit) {
+            break;
+        }
+        if steps == MAX_SERIES_STEPS || began.elapsed() >= budget.time_left {
+            log::warn!("a recurring event stopped expanding after {steps} occurrences");
+            break;
+        }
+        if date >= after {
+            dates.push(Utc.from_utc_datetime(&date.naive_utc()));
+        }
+    }
+    budget.time_left = budget.time_left.saturating_sub(began.elapsed());
+    dates
 }
 
 /// Starts of a series with a DTSTART zone, which repeats on that zone's wall clock across DST
@@ -149,6 +202,7 @@ fn zoned_rule_starts(
     rrule: &str,
     window_start: DateTime<Utc>,
     window_end: DateTime<Utc>,
+    budget: &mut ExpansionBudget,
 ) -> Vec<OccurrenceSlot> {
     let local_start = master
         .start_wall_time
@@ -181,6 +235,7 @@ fn zoned_rule_starts(
         window_start + earliest,
         window_end + latest + Duration::seconds(1),
         MAX_OCCURRENCES * 4,
+        budget,
     )
     .into_iter()
     .filter_map(|local| {
@@ -236,6 +291,34 @@ fn utc_until(part: &str) -> Option<(&str, DateTime<Utc>)> {
 mod tests {
     use super::*;
     use crate::ical::parse_calendar;
+
+    fn expand_events(
+        events: Vec<ParsedEvent>,
+        window_start: DateTime<Utc>,
+        window_end: DateTime<Utc>,
+    ) -> Vec<ParsedEvent> {
+        super::expand_events(
+            events,
+            window_start,
+            window_end,
+            &mut ExpansionBudget::default(),
+        )
+    }
+
+    fn occurrence_starts(
+        master: &ParsedEvent,
+        overrides: &[ParsedEvent],
+        window_start: DateTime<Utc>,
+        window_end: DateTime<Utc>,
+    ) -> Vec<DateTime<Utc>> {
+        super::occurrence_starts(
+            master,
+            overrides,
+            window_start,
+            window_end,
+            &mut ExpansionBudget::default(),
+        )
+    }
 
     #[test]
     fn series_that_starts_in_a_dst_gap_keeps_its_wall_clock_time() {
@@ -574,5 +657,59 @@ mod tests {
         assert_eq!(starts[1], utc(2026, 2, 15, 12, 0));
         assert_eq!(starts[35], utc(2026, 3, 21, 12, 0));
         assert_eq!(starts[36], utc(2026, 3, 22, 11, 0));
+    }
+
+    fn series(rrule: &str, start_year: i32) -> ParsedEvent {
+        let start = Utc.with_ymd_and_hms(start_year, 1, 1, 0, 0, 0).unwrap();
+        ParsedEvent {
+            rrule: Some(rrule.into()),
+            start,
+            end: start + chrono::Duration::seconds(1),
+            exdates: Vec::new(),
+            ..master_weekly()
+        }
+    }
+
+    #[test]
+    fn a_series_that_would_step_for_hours_before_the_window_is_cut_off() {
+        let window_start = Utc.with_ymd_and_hms(2026, 1, 5, 0, 0, 0).unwrap();
+        let window_end = Utc.with_ymd_and_hms(2026, 1, 19, 0, 0, 0).unwrap();
+        let flood = vec![series("FREQ=SECONDLY", 1970)];
+        let mut budget = ExpansionBudget {
+            time_left: Elapsed::MAX,
+        };
+        assert!(super::expand_events(flood, window_start, window_end, &mut budget).is_empty());
+    }
+
+    #[test]
+    fn rules_that_match_no_date_use_up_the_time_of_the_calendar() {
+        let window_start = Utc.with_ymd_and_hms(2026, 1, 5, 0, 0, 0).unwrap();
+        let window_end = Utc.with_ymd_and_hms(2026, 1, 19, 0, 0, 0).unwrap();
+        let mut budget = ExpansionBudget {
+            time_left: Elapsed::from_millis(20),
+        };
+        let february_30 = "FREQ=HOURLY;BYMONTH=2;BYMONTHDAY=30";
+        // One call per event, as for the resources of a CalDAV calendar.
+        for _ in 0..10_000 {
+            if budget.is_spent() {
+                break;
+            }
+            let flood = vec![series(february_30, 1970)];
+            assert!(super::expand_events(flood, window_start, window_end, &mut budget).is_empty());
+        }
+        assert!(budget.is_spent());
+        let weekly = vec![master_weekly()];
+        assert!(super::expand_events(weekly, window_start, window_end, &mut budget).is_empty());
+    }
+
+    #[test]
+    fn long_running_real_series_still_reach_the_window() {
+        let window_start = Utc.with_ymd_and_hms(2026, 1, 5, 0, 0, 0).unwrap();
+        let window_end = Utc.with_ymd_and_hms(2026, 1, 6, 0, 0, 0).unwrap();
+        for (rrule, start_year, expected) in [("FREQ=DAILY", 1970, 1), ("FREQ=HOURLY", 2016, 24)] {
+            let expanded = expand_events(vec![series(rrule, start_year)], window_start, window_end);
+            assert_eq!(expanded.len(), expected, "{rrule}");
+            assert_eq!(expanded[0].start, window_start);
+        }
     }
 }

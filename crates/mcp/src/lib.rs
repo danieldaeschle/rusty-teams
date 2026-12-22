@@ -2,6 +2,7 @@ mod auth;
 mod hub;
 pub mod install;
 mod meetings;
+mod outcomes;
 mod policy;
 mod remote;
 mod server;
@@ -15,6 +16,7 @@ pub use hub::{
     MeetingProposal, MessageAction, NewProposal, NewReactionProposal, Outcome, Proposal,
     ProposalImage, ProposalMention, ReactionOutcome, ReactionProposal, Revision, UiEvent, Wakeup,
 };
+pub use outcomes::{LISTEN_WINDOW, UnseenOutcome};
 pub use policy::{Access, AgentPolicy, ConversationKind, DEFAULT_PORT};
 pub use remote::{ListedTool, ToolSession};
 pub use server::{ServerError, ServerHandle, start};

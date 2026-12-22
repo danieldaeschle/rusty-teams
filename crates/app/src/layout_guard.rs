@@ -12,13 +12,10 @@ const SCAN_ALLOWLIST: &[(&str, &str)] = &[
 
 fn source_roots() -> Vec<PathBuf> {
     let crates_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut roots: Vec<PathBuf> = fs::read_dir(&crates_directory)
-        .expect("read crates directory")
+    let mut roots: Vec<PathBuf> = fs::read_dir(crates_directory.join("ui"))
+        .expect("read ui directory")
         .map(|entry| entry.expect("directory entry").path())
-        .filter(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with("app"))
-        })
+        .chain([crates_directory.join("app")])
         .map(|path| path.join("src"))
         .filter(|path| path.is_dir())
         .collect();
@@ -159,16 +156,16 @@ pub(crate) mod frames {
     use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ISLAND_GAP, RAIL_WIDTH, ROW_PADDING};
     use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
     use gpui_kit::{
-        App, AppContext as _, Bounds, FocusHandle, Pixels, Role, ScrollDelta, ScrollWheelEvent,
-        TestAppContext, VisualTestContext, WindowOptions, point, px, size,
+        App, AppContext as _, Bounds, FocusHandle, Pixels, Point, Role, ScrollDelta,
+        ScrollWheelEvent, TestAppContext, VisualTestContext, WindowOptions, point, px, size,
     };
     use store::Store;
 
     use std::time::Instant;
 
     use calling::{
-        CallState, CallUpdate, CaptionEntry, CaptionState, RosterEntry, VideoKey, VideoPicture,
-        call_channel,
+        CallCommand, CallState, CallUpdate, CaptionEntry, CaptionState, MuteCommand, RosterEntry,
+        VideoKey, VideoPicture, call_channel,
     };
     use gpui_kit::Entity;
 
@@ -181,7 +178,6 @@ pub(crate) mod frames {
         CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG, TABLE_SCROLL_TAG, TABLE_TAG,
     };
     use crate::reopen_view::{self, LastView};
-    use crate::settings::select_selector;
     use crate::settings::{item_selector, label, label_selector, metrics};
     use crate::settings_section::SettingsSection;
     use crate::user_activity::UserInput;
@@ -237,6 +233,7 @@ pub(crate) mod frames {
     use crate::views::proposal_card::{PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_THUMBNAILS};
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
+    use crate::views::settings_rows::select_selector;
     use crate::views::shell::chat_list_resize::CHAT_LIST_HANDLE_TAG;
     use crate::views::shell::{AppShell, LastViewWaits, Startup, bind_keys, install_globals};
     use crate::views::shortcuts::{
@@ -1735,6 +1732,47 @@ pub(crate) mod frames {
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
+    #[gpui_kit::test]
+    fn the_update_pill_sits_on_the_title_bar_middle_line(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        let shell = visual.update(|window, cx| {
+            window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast::<AppShell>().ok())
+                .expect("app shell is the root view")
+        });
+        let mut found = Vec::new();
+        for status in [
+            crate::updater::UpdateStatus::Ready,
+            crate::updater::UpdateStatus::Installing,
+        ] {
+            visual.update(|_, cx| {
+                shell.update(cx, |shell, cx| shell.set_update_status(status.clone(), cx))
+            });
+            collect(&mut visual, Some("shell/title-bar/update"));
+            let pill = visual
+                .debug_bounds("shell/title-bar/update")
+                .expect("update pill rendered");
+            let more = visual
+                .debug_bounds("shell/title-bar/settings-more")
+                .expect("settings and more rendered");
+            let middle = crate::views::title_bar::TITLE_BAR_HEIGHT / 2.;
+            for (name, bounds) in [("update pill", pill), ("settings and more", more)] {
+                let center = f32::from(bounds.center().y);
+                if (center - middle).abs() > 0.5 {
+                    found.push(format!(
+                        "{status:?}: {name} {} centers at {center:.1}, title bar middle {middle:.1}",
+                        describe(bounds)
+                    ));
+                }
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
     /// The sizes Teams desktop uses: a 48 px title bar with a 470 x 32 px search field.
     #[gpui_kit::test]
     fn the_title_bar_and_its_search_have_the_sizes_of_teams(cx: &mut TestAppContext) {
@@ -2850,6 +2888,19 @@ pub(crate) mod frames {
         });
     }
 
+    /// Someone shares a 1920x1080 screen, shown unzoomed.
+    fn start_full_hd_share(visual: &mut VisualTestContext, app: &Entity<AppState>) {
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let mut call = sharing_call();
+                call.share_stage.view.reset();
+                state.call = Some(call);
+                cx.notify();
+            });
+        });
+        publish_screen_frame(visual, app, 1920, 1080);
+    }
+
     fn assert_shared_frame_fits(
         visual: &mut VisualTestContext,
         source: (u32, u32),
@@ -2887,25 +2938,48 @@ pub(crate) mod frames {
         (stage, frame)
     }
 
+    fn share_frame_origin(window: &mut VisualTestContext) -> Point<Pixels> {
+        collect(window, Some("call-stage-share-frame"));
+        window
+            .debug_bounds("call-stage-share-frame")
+            .expect("share frame rendered")
+            .origin
+    }
+
+    /// Alt+Shift+arrows pan zoomed shared content, as in Teams.
+    #[gpui_kit::test]
+    fn pan_keys_move_zoomed_shared_content(cx: &mut TestAppContext) {
+        let (main_window, app) = mount(cx);
+        let mut main_visual = VisualTestContext::from_window(main_window, cx);
+        start_full_hd_share(&mut main_visual, &app);
+        let mut call_visual = call_window_context(&mut main_visual);
+        collect(&mut call_visual, Some("call-stage-share-frame"));
+        call_visual.simulate_keystrokes("alt-shift-= alt-shift-=");
+        let zoomed = share_frame_origin(&mut call_visual);
+        call_visual.simulate_keystrokes("alt-shift-left");
+        let left = share_frame_origin(&mut call_visual);
+        assert!(
+            left.x > zoomed.x,
+            "panning left shows the content's left side"
+        );
+        call_visual.simulate_keystrokes("alt-shift-up");
+        let up = share_frame_origin(&mut call_visual);
+        assert!(up.y > left.y, "panning up shows the content's top");
+        call_visual.simulate_keystrokes("alt-shift-right alt-shift-down");
+        let back = share_frame_origin(&mut call_visual);
+        assert!(
+            (back - zoomed).x.abs() < px(0.5) && (back - zoomed).y.abs() < px(0.5),
+            "opposite steps return to {zoomed:?}, got {back:?}"
+        );
+    }
+
     #[gpui_kit::test]
     fn shared_render_image_stays_centered_and_fitted_through_wide_and_tall_resizes(
         cx: &mut TestAppContext,
     ) {
         let (main_window, app) = mount(cx);
         let mut main_visual = VisualTestContext::from_window(main_window, cx);
-        main_visual.update(|_, cx| {
-            app.update(cx, |state, cx| {
-                let mut call = sharing_call();
-                call.share_stage.view.reset();
-                call.video.publish(
-                    VideoKey::Screen,
-                    VideoPicture::solid(1920, 1080, 17, 31, 53),
-                );
-                call.pictures.apply(&call.video, cx);
-                state.call = Some(call);
-                cx.notify();
-            });
-        });
+        start_full_hd_share(&mut main_visual, &app);
 
         let mut call_visual = call_window_context(&mut main_visual);
         call_visual.simulate_resize(size(px(3440.), px(1440.)));
@@ -3735,9 +3809,27 @@ pub(crate) mod frames {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1280.), px(800.)));
-        open_downloads_popover(&mut visual);
+        collect(&mut visual, Some("shell/title-bar/settings-more"));
+        assert!(
+            visual
+                .debug_bounds(crate::views::downloads_dialog::DOWNLOADS_BUTTON_TAG)
+                .is_none(),
+            "the title bar shows Downloads before anything was downloaded"
+        );
+        open_downloads_popover(&mut visual, &state);
         visual.update(|window, cx| window.render_frame(cx));
-        assert!(visual.debug_bounds(DOWNLOADS_DIALOG_TAG).is_some());
+        let dialog = visual
+            .debug_bounds(DOWNLOADS_DIALOG_TAG)
+            .expect("downloads dialog");
+        let more = visual
+            .debug_bounds("shell/title-bar/settings-more")
+            .expect("settings and more rendered");
+        assert!(
+            dialog.top() >= more.bottom() && (dialog.right() - more.right()).abs() <= px(1.),
+            "downloads {} does not hang below settings and more {}",
+            describe(dialog),
+            describe(more)
+        );
         let empty = visual
             .debug_bounds(DOWNLOADS_EMPTY_TAG)
             .expect("empty downloads hint");
@@ -3780,6 +3872,166 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn title_bar_downloads_button_leaves_ten_seconds_after_the_last_download(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::downloads::DownloadKey;
+        use crate::views::downloads_dialog::DOWNLOADS_BUTTON_TAG;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        let key = DownloadKey::new("chat-1", "m1", "https://example.invalid/a.pdf");
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.begin_download(key.clone(), "a.pdf", "Design", cx);
+            })
+        });
+        collect(&mut visual, Some(DOWNLOADS_BUTTON_TAG));
+        assert!(visual.debug_bounds(DOWNLOADS_BUTTON_TAG).is_some());
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.finish_download(&key, Ok(std::path::PathBuf::from("/tmp/a.pdf")), cx);
+            })
+        });
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(9));
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            visual.debug_bounds(DOWNLOADS_BUTTON_TAG).is_some(),
+            "Downloads left the title bar before 10 s"
+        );
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            visual.debug_bounds(DOWNLOADS_BUTTON_TAG).is_none(),
+            "Downloads stayed in the title bar after 10 s"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_starting_download_shows_the_list_for_three_seconds_without_focus(cx: &mut TestAppContext) {
+        use crate::downloads::DownloadKey;
+        use crate::views::downloads_dialog::{DOWNLOADS_BUTTON_TAG, DOWNLOADS_PEEK_TAG};
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.run_until_parked();
+        let focused_before = visual.update(|window, cx| window.focused(cx));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                let key = DownloadKey::new("chat-1", "m1", "https://example.invalid/a.pdf");
+                state.begin_download(key, "a.pdf", "Design", cx);
+            })
+        });
+        collect(&mut visual, Some(DOWNLOADS_PEEK_TAG));
+        let button = visual
+            .debug_bounds(DOWNLOADS_BUTTON_TAG)
+            .expect("Downloads in the title bar");
+        let peek = visual
+            .debug_bounds(DOWNLOADS_PEEK_TAG)
+            .expect("the list shows when a download starts");
+        assert!(
+            peek.top() >= button.bottom() && (peek.right() - button.right()).abs() <= px(1.),
+            "list {} does not hang below Downloads {}",
+            describe(peek),
+            describe(button)
+        );
+        assert_eq!(
+            visual.update(|window, cx| window.focused(cx)),
+            focused_before,
+            "the list took focus"
+        );
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(DOWNLOADS_PEEK_TAG).is_none());
+        assert!(visual.debug_bounds(DOWNLOADS_BUTTON_TAG).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn downloads_opens_from_the_menu_and_from_the_title_bar_button(cx: &mut TestAppContext) {
+        use crate::downloads::DownloadKey;
+        use crate::views::downloads_dialog::DOWNLOADS_BUTTON_TAG;
+
+        const MORE: &str = "shell/title-bar/settings-more";
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(MORE));
+        let more = visual.debug_bounds(MORE).expect("settings and more");
+        click_at(&mut visual, more.center());
+        let downloads_item: &'static str = Box::leak(menu_item_selector(1).into_boxed_str());
+        collect(&mut visual, Some(downloads_item));
+        let item = visual
+            .debug_bounds(downloads_item)
+            .expect("Downloads in the ... menu");
+        click_at(&mut visual, item.center());
+        visual.update(|window, cx| window.render_frame(cx));
+        let dialog = visual
+            .debug_bounds(DOWNLOADS_DIALOG_TAG)
+            .expect("the menu item opens the list");
+        assert!(dialog.top() >= more.bottom());
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                let key = DownloadKey::new("chat-1", "m1", "https://example.invalid/a.pdf");
+                state.begin_download(key, "a.pdf", "Design", cx);
+            })
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        let still = visual
+            .debug_bounds(DOWNLOADS_DIALOG_TAG)
+            .expect("the list stays open");
+        assert!(
+            still.origin == dialog.origin && still.right() == dialog.right(),
+            "a starting download moved the open list from {} to {}",
+            describe(dialog),
+            describe(still)
+        );
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        collect(&mut visual, Some(DOWNLOADS_BUTTON_TAG));
+        let button = visual
+            .debug_bounds(DOWNLOADS_BUTTON_TAG)
+            .expect("Downloads in the title bar once the list closed");
+        click_at(&mut visual, button.center());
+        visual.update(|window, cx| window.render_frame(cx));
+        let dialog = visual
+            .debug_bounds(DOWNLOADS_DIALOG_TAG)
+            .expect("the title bar button opens the list");
+        assert!(dialog.top() >= button.bottom());
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(60));
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        let after = visual
+            .debug_bounds(DOWNLOADS_DIALOG_TAG)
+            .expect("the list stays open");
+        assert!(
+            after.origin == dialog.origin,
+            "the open list moved from {} to {} when its button's time ran out",
+            describe(dialog),
+            describe(after)
+        );
+    }
+
+    fn click_at(visual: &mut VisualTestContext, position: gpui_kit::Point<Pixels>) {
+        visual.simulate_mouse_down(position, MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(position, MouseButton::Left, Default::default());
+        visual.run_until_parked();
+    }
+
+    #[gpui_kit::test]
     fn downloads_dialog_fits_minimum_window_with_long_history(cx: &mut TestAppContext) {
         use crate::downloads::DownloadKey;
 
@@ -3803,7 +4055,7 @@ pub(crate) mod frames {
                 }
             });
         });
-        open_downloads_popover(&mut visual);
+        open_downloads_popover(&mut visual, &state);
         visual.update(|window, cx| window.render_frame(cx));
         let dialog = visual
             .debug_bounds(DOWNLOADS_DIALOG_TAG)
@@ -3820,16 +4072,8 @@ pub(crate) mod frames {
         assert!(f32::from(close.bottom()) <= 480.);
     }
 
-    fn open_downloads_popover(visual: &mut VisualTestContext) {
-        collect(
-            visual,
-            Some(crate::views::downloads_dialog::DOWNLOADS_BUTTON_TAG),
-        );
-        let trigger = visual
-            .debug_bounds(crate::views::downloads_dialog::DOWNLOADS_BUTTON_TAG)
-            .expect("downloads button rendered");
-        visual.simulate_mouse_down(trigger.center(), MouseButton::Left, Default::default());
-        visual.simulate_mouse_up(trigger.center(), MouseButton::Left, Default::default());
+    fn open_downloads_popover(visual: &mut VisualTestContext, state: &Entity<AppState>) {
+        visual.update(|_, cx| state.update(cx, |state, cx| state.set_downloads_open(true, cx)));
         visual.run_until_parked();
     }
 
@@ -4562,6 +4806,56 @@ pub(crate) mod frames {
                 "popup-menu:check-inset",
             ]
         );
+    }
+
+    #[gpui_kit::test]
+    fn combined_view_lists_chats_and_team_channels_in_the_chat_sidebar(cx: &mut TestAppContext) {
+        use crate::views::shortcuts::{FilterUnreadChats, NextConversation, PreviousConversation};
+        use crate::views::sidebar::CHANNEL_ROW_TAG;
+
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(2400.)));
+        let chat: &'static str = Box::leak(chat_row_selector(MENU_CHAT).into_boxed_str());
+        collect(&mut visual, Some(chat));
+        assert!(visual.debug_bounds(CHANNEL_ROW_TAG).is_none());
+
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.set_chat_section(ChatSection::CombinedView, true, cx)
+            })
+        });
+        collect(&mut visual, Some(CHANNEL_ROW_TAG));
+        let chat_bounds = visual.debug_bounds(chat).expect("chat remains visible");
+        let channel = visual
+            .debug_bounds(CHANNEL_ROW_TAG)
+            .expect("team channel in Chat");
+        assert!(channel.top() >= chat_bounds.bottom());
+        visual.simulate_click(channel.center(), Default::default());
+        let selected = visual.update(|_, cx| app.read(cx).selection.clone());
+        assert!(matches!(selected, Some(Selection::Channel(_))));
+        visual.update(|window, cx| window.dispatch_action(Box::new(NextConversation), cx));
+        let mut adjacent = visual.update(|_, cx| app.read(cx).selection.clone());
+        // The selector can resolve to the last rendered channel in the list.
+        if adjacent == selected {
+            visual.update(|window, cx| window.dispatch_action(Box::new(PreviousConversation), cx));
+            adjacent = visual.update(|_, cx| app.read(cx).selection.clone());
+        }
+        assert!(matches!(adjacent, Some(Selection::Channel(_))));
+        assert_ne!(adjacent, selected);
+
+        visual.update(|window, cx| window.dispatch_action(Box::new(FilterUnreadChats), cx));
+        collect(&mut visual, Some(CHANNEL_ROW_TAG));
+        assert!(visual.debug_bounds(CHANNEL_ROW_TAG).is_some());
+        visual.update(|window, cx| window.dispatch_action(Box::new(FilterUnreadChats), cx));
+
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.set_chat_section(ChatSection::CombinedView, false, cx)
+            })
+        });
+        collect(&mut visual, Some(chat));
+        assert!(visual.debug_bounds(CHANNEL_ROW_TAG).is_none());
     }
 
     /// The demo keeps a favorite channel in Favorites between two chats. Its row takes the chat
@@ -6250,6 +6544,102 @@ pub(crate) mod frames {
         collect(window, None);
     }
 
+    /// A call with its commands kept, and the mic tool clicked.
+    fn call_with_clicked_mic(
+        cx: &mut TestAppContext,
+    ) -> (
+        VisualTestContext,
+        Entity<AppState>,
+        tokio::sync::mpsc::UnboundedReceiver<CallCommand>,
+    ) {
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        let (commands, sent) = tokio::sync::mpsc::unbounded_channel();
+        call_window.update(|_, cx| {
+            app.update(cx, |state, _| {
+                state.call.as_mut().unwrap().commands = commands
+            });
+        });
+        let mic_group = call_window
+            .debug_bounds("shell/islands/main/call-header/controls/mic")
+            .expect("mic control rendered");
+        // The mic tool sits left of its menu chevron.
+        let mic = point(mic_group.left() + px(20.), mic_group.center().y);
+        call_window.simulate_click(mic, Default::default());
+        collect(&mut call_window, None);
+        (call_window, app, sent)
+    }
+
+    fn mute_toggles(sent: &mut tokio::sync::mpsc::UnboundedReceiver<CallCommand>) -> usize {
+        std::iter::from_fn(|| sent.try_recv().ok())
+            .filter(|command| *command == CallCommand::Mute(MuteCommand::Toggle))
+            .count()
+    }
+
+    fn dispatch_key(window: &mut VisualTestContext, event: impl gpui_kit::InputEvent) {
+        let event = event.to_platform_input();
+        window.update(|window, cx| {
+            window.dispatch_event(event, cx);
+        });
+        collect(window, None);
+    }
+
+    /// As in Teams, Space presses the call control that was clicked last.
+    #[gpui_kit::test]
+    fn space_presses_the_last_clicked_call_control(cx: &mut TestAppContext) {
+        let (mut call_window, _app, mut sent) = call_with_clicked_mic(cx);
+        for _ in 0..2 {
+            call_window.update(|window, cx| window.press("space", cx));
+            collect(&mut call_window, None);
+        }
+        assert_eq!(
+            mute_toggles(&mut sent),
+            3,
+            "one click and two presses of Space"
+        );
+    }
+
+    /// Ctrl+Space held on a focused mic, with Ctrl let go first, must not flip it.
+    #[gpui_kit::test]
+    fn a_push_to_talk_hold_does_not_press_the_focused_mic(cx: &mut TestAppContext) {
+        let (mut call_window, _app, mut sent) = call_with_clicked_mic(cx);
+        let key = |text: &str| gpui_kit::Keystroke::parse(text).unwrap();
+        let down = |keystroke, is_held| gpui_kit::KeyDownEvent {
+            keystroke,
+            is_held,
+            prefer_character_input: false,
+        };
+        dispatch_key(&mut call_window, down(key("ctrl-space"), false));
+        dispatch_key(&mut call_window, down(key("space"), true));
+        dispatch_key(
+            &mut call_window,
+            gpui_kit::KeyUpEvent {
+                keystroke: key("space"),
+            },
+        );
+        assert_eq!(mute_toggles(&mut sent), 1, "only the click toggles");
+    }
+
+    /// When the focused mic stops taking focus, the call shortcuts keep working.
+    #[gpui_kit::test]
+    fn focus_returns_to_the_call_window_when_the_focused_tool_goes(cx: &mut TestAppContext) {
+        let (mut call_window, app, _sent) = call_with_clicked_mic(cx);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.call.as_mut().unwrap().model.audio_off = true;
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        collect(&mut call_window, None);
+        call_window.simulate_keystrokes("ctrl-shift-k");
+        let hand_raised = call_window
+            .update(|_, cx| app.read(cx).call.as_ref().unwrap().model.own_hand.is_some());
+        assert!(
+            hand_raised,
+            "Ctrl+Shift+K no longer reaches the call window"
+        );
+    }
+
     #[gpui_kit::test]
     fn share_menu_switch_rows_have_accessible_names(cx: &mut TestAppContext) {
         let _english = english_ui();
@@ -6326,6 +6716,7 @@ pub(crate) mod frames {
                         .apply(CallUpdate::Cameras(vec![calling::CameraDevice {
                             key: "0".into(),
                             name: "Guard Camera".into(),
+                            dshow_alias: None,
                         }]));
                 }
                 cx.notify();
@@ -6342,6 +6733,143 @@ pub(crate) mod frames {
                 tr("calls.chrome.soft_focus"),
             ],
         );
+    }
+
+    /// More devices than fit, as on a laptop whose camera driver lists every
+    /// capture node of its image processor.
+    const MANY_DEVICES: u16 = 30;
+
+    fn many_audio_devices(kind: &str) -> Vec<calling::AudioDevice> {
+        (0..MANY_DEVICES)
+            .map(|index| calling::AudioDevice {
+                index,
+                guid: format!("guard-{kind}-{index}"),
+                name: format!("Guard {kind} {index}"),
+            })
+            .collect()
+    }
+
+    /// Asserts that the open device menu ends inside the call window and that
+    /// scrolling it brings `last_row`, the bottom row of the device list, into
+    /// view.
+    fn assert_device_menu_scrolls_to(call_window: &mut VisualTestContext, last_row: &str) {
+        collect(call_window, Some(MENU));
+        let menu = call_window
+            .debug_bounds(MENU)
+            .expect("device menu rendered");
+        let viewport = call_window.update(|window, _| window.viewport_size());
+        assert!(
+            menu.bottom() <= viewport.height,
+            "device menu {menu:?} runs past the {viewport:?} call window"
+        );
+        call_window.simulate_event(ScrollWheelEvent {
+            position: menu.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), -viewport.height * 4.)),
+            ..Default::default()
+        });
+        collect(call_window, None);
+        let row = menu_item(call_window, last_row)
+            .unwrap_or_else(|| panic!("{last_row} missing from the device menu"))
+            .bounds();
+        assert!(
+            menu.top() <= row.top() && row.bottom() <= menu.bottom(),
+            "{last_row} at {row:?} stays outside the device menu {menu:?} after scrolling"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn camera_menu_with_many_cameras_scrolls_inside_the_call_window(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                if let Some(call) = state.call.as_mut() {
+                    call.model.apply(CallUpdate::Cameras(
+                        (0..MANY_DEVICES)
+                            .map(|index| calling::CameraDevice {
+                                key: index.to_string(),
+                                name: format!("Guard Camera {index}"),
+                                dshow_alias: None,
+                            })
+                            .collect(),
+                    ));
+                }
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        click_control(&mut call_window, "call-camera-menu");
+        assert_device_menu_scrolls_to(&mut call_window, "Guard Camera 29");
+    }
+
+    /// With one camera the whole camera menu, down to its last row, shows
+    /// without scrolling in the default call window: the header menu height
+    /// cap does not cut off an ordinary menu.
+    #[gpui_kit::test]
+    fn camera_menu_with_one_camera_shows_every_row(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                if let Some(call) = state.call.as_mut() {
+                    call.model
+                        .apply(CallUpdate::Cameras(vec![calling::CameraDevice {
+                            key: "0".into(),
+                            name: "Guard Camera".into(),
+                            dshow_alias: None,
+                        }]));
+                }
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        click_control(&mut call_window, "call-camera-menu");
+        collect(&mut call_window, Some(MENU));
+        let menu = call_window
+            .debug_bounds(MENU)
+            .expect("camera menu rendered");
+        let lowest = call_window
+            .update(|window, cx| {
+                window.render_frame(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .filter(|item| {
+                        matches!(item.role(), Some(Role::MenuItem | Role::MenuItemCheckBox))
+                    })
+                    .map(|item| item.bounds())
+                    .max_by(|a, b| a.bottom().partial_cmp(&b.bottom()).expect("finite"))
+            })
+            .expect("camera menu has rows");
+        assert!(
+            lowest.bottom() <= menu.bottom(),
+            "the last camera menu row {lowest:?} is cut off by the menu {menu:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn mic_menu_with_many_devices_scrolls_inside_the_call_window(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                if let Some(call) = state.call.as_mut() {
+                    call.model.apply(CallUpdate::Devices(calling::DeviceLists {
+                        inputs: many_audio_devices("Microphone"),
+                        outputs: many_audio_devices("Speaker"),
+                    }));
+                }
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        let mic = call_window
+            .debug_bounds(MIC_CONTROLS)
+            .expect("mic controls rendered");
+        call_window.simulate_click(
+            point(mic.right() - px(8.), mic.center().y),
+            Default::default(),
+        );
+        assert_device_menu_scrolls_to(&mut call_window, "Guard Speaker 29");
     }
 
     /// A blocked noise switch gets no highlight under the pointer and reads
@@ -6599,7 +7127,7 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
         "outlined button, not a surface",
     ),
     (
-        "settings/rows.rs",
+        "settings_rows.rs",
         "theme::border_strong()",
         "outlined button, not a surface",
     ),

@@ -6,7 +6,7 @@ mod parse;
 mod timezone;
 mod write;
 
-pub use expand::expand_events;
+pub use expand::{ExpansionBudget, expand_events};
 pub use join::teams_join_url;
 pub use parse::{OccurrenceSlot, ParsedEvent, parse_calendar};
 pub use timezone::resolve_tzid;

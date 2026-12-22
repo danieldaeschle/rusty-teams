@@ -146,9 +146,8 @@ async fn profile_image_uri(session: &Session, mri: &str) -> Result<Option<String
         "headers": {},
     });
     let answer = session
-        .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args)
-        .await
-        .map_err(|error| Error::UnexpectedAnswer(error.to_string()))?;
+        .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args, false)
+        .await?;
     let answer = skype_fetch_answer(answer);
     if matches!(answer.status, 400 | 404) {
         return Ok(None);
@@ -179,9 +178,8 @@ async fn download_avatar_mri(
     });
     fetch_image_view(&target, || async {
         let answer = session
-            .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args)
-            .await
-            .map_err(|error| Error::UnexpectedAnswer(error.to_string()))?;
+            .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args, false)
+            .await?;
         Ok(skype_fetch_answer(answer))
     })
     .await
@@ -204,9 +202,8 @@ pub async fn download_image(session: &Session, url: &str) -> Result<LinkImage> {
     });
     fetch_image_view(&target, || async {
         let answer = session
-            .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args)
-            .await
-            .map_err(|error| Error::UnexpectedAnswer(error.to_string()))?;
+            .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args, false)
+            .await?;
         Ok(skype_fetch_answer(answer))
     })
     .await
@@ -237,6 +234,7 @@ pub async fn download_file(session: &Session, url: &str) -> Result<Vec<u8>> {
             PERSONAL_COOKIE_FETCH,
             &args,
             FILE_DOWNLOAD_ALLOWANCE,
+            false,
         )
         .await?;
     let answer = skype_fetch_answer(answer);
@@ -278,6 +276,7 @@ pub async fn upload_image(
             PERSONAL_COOKIE_FETCH,
             &args,
             upload_allowance(bytes),
+            true,
         )
         .await?;
     let answer = skype_fetch_answer(answer);
@@ -461,7 +460,7 @@ mod tests {
                 Box::pin(async { Ok(()) })
             }
 
-            fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+            fn diagnose(&self, _: &'static [App]) -> BoxFuture<'_, session::Result<Diagnosis>> {
                 Box::pin(async { Ok(Diagnosis::default()) })
             }
         }
@@ -558,7 +557,7 @@ mod tests {
                 Box::pin(async { Ok(()) })
             }
 
-            fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+            fn diagnose(&self, _: &'static [App]) -> BoxFuture<'_, session::Result<Diagnosis>> {
                 Box::pin(async { Ok(Diagnosis::default()) })
             }
         }
