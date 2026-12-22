@@ -268,9 +268,33 @@ impl Composer {
         }
     }
 
-    /// Reloads the stored draft for the current conversation, replacing the in-memory buffer.
+    /// Returns whether a debounced draft save is still pending or failed to land.
+    pub fn has_unsaved_draft(&self) -> bool {
+        self.draft_save.is_some()
+    }
+
+    /// Reloads the stored draft for the current conversation if an external writer changed it.
     pub fn reload_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.load_stored_draft(window, cx);
+        if self.draft_save.is_some() {
+            return;
+        }
+        let Some(key) = self.draft_key() else {
+            return;
+        };
+        let stored = self.app.read(cx).store.draft(&key).ok().flatten();
+        let current = self
+            .storable_draft(cx)
+            .and_then(|outgoing| encode(&outgoing));
+        let matches = match (stored, current) {
+            (Some(record), Some(local)) => {
+                record.payload == local.payload && record.images == local.images
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if !matches {
+            self.load_stored_draft(window, cx);
+        }
     }
 
     pub(super) fn load_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {

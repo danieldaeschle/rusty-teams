@@ -960,7 +960,7 @@ impl ConversationView {
             cx.subscribe_in(&recap_search, window, Self::on_recap_search_event),
             cx.observe_window_activation(window, Self::on_window_activation),
             cx.on_app_quit(|this, cx| {
-                if !this.covered {
+                if !this.covered || this.composer.read(cx).has_unsaved_draft() {
                     this.composer
                         .update(cx, |composer, cx| composer.save_draft_now(cx));
                 }
