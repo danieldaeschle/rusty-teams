@@ -1449,6 +1449,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "채팅으로만 채팅 목록 필터링"
     filter_chat_list_by_meeting_chats_only: "모임 채팅으로만 채팅 목록 필터링"
     filter_chat_list_by_muted_chats_only: "음소거된 채팅으로만 채팅 목록 필터링"
+    mark_all_as_read: "모두 읽음으로 표시"
+    collapse_all_sections: "모든 섹션 축소"
     filter_chat_list_by_unread_chats_only: "읽지 않은 채팅으로만 채팅 목록 필터링"
     find_in_chat: "채팅에서 찾기"
     full_screen: "전체 화면"

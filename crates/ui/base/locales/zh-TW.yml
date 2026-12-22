@@ -1449,6 +1449,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "只顯示聊天以篩選聊天清單"
     filter_chat_list_by_meeting_chats_only: "只顯示會議聊天以篩選聊天清單"
     filter_chat_list_by_muted_chats_only: "只顯示已靜音聊天以篩選聊天清單"
+    mark_all_as_read: 全部標示為已讀
+    collapse_all_sections: 摺疊所有區段
     filter_chat_list_by_unread_chats_only: "只顯示未讀聊天以篩選聊天清單"
     find_in_chat: "在聊天中尋找"
     full_screen: "全螢幕"

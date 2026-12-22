@@ -1449,6 +1449,8 @@ shortcuts:
     filter_chat_list_by_chats_only: Sohbet listesini yalnızca sohbetlere göre filtrele
     filter_chat_list_by_meeting_chats_only: Sohbet listesini yalnızca toplantı sohbetlerine göre filtrele
     filter_chat_list_by_muted_chats_only: Sohbet listesini yalnızca sessize alınan sohbetlere göre filtrele
+    mark_all_as_read: Tümünü okundu olarak işaretle
+    collapse_all_sections: Tüm bölümleri daralt
     filter_chat_list_by_unread_chats_only: Sohbet listesini yalnızca okunmamış sohbetlere göre filtrele
     find_in_chat: Sohbette bul
     full_screen: Tam ekran

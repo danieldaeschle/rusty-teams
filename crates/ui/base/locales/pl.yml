@@ -1449,6 +1449,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filtruj listę czatów: tylko czaty"
     filter_chat_list_by_meeting_chats_only: "Filtruj listę czatów: tylko czaty spotkań"
     filter_chat_list_by_muted_chats_only: "Filtruj listę czatów: tylko wyciszone"
+    mark_all_as_read: Oznacz wszystkie jako przeczytane
+    collapse_all_sections: Zwiń wszystkie sekcje
     filter_chat_list_by_unread_chats_only: "Filtruj listę czatów: tylko nieprzeczytane"
     find_in_chat: "Znajdź w czacie"
     full_screen: "Pełny ekran"

@@ -1449,6 +1449,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filtrovať zoznam iba na chaty"
     filter_chat_list_by_meeting_chats_only: "Filtrovať zoznam iba na chaty schôdzí"
     filter_chat_list_by_muted_chats_only: "Filtrovať zoznam iba na stlmené chaty"
+    mark_all_as_read: Označiť všetko ako prečítané
+    collapse_all_sections: Zbaliť všetky sekcie
     filter_chat_list_by_unread_chats_only: "Filtrovať zoznam iba na neprečítané chaty"
     find_in_chat: "Hľadať v chate"
     full_screen: "Celá obrazovka"

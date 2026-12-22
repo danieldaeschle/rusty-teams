@@ -1449,6 +1449,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filtra elenco chat: solo chat"
     filter_chat_list_by_meeting_chats_only: "Filtra elenco chat: solo chat delle riunioni"
     filter_chat_list_by_muted_chats_only: "Filtra elenco chat: solo chat con notifiche disattivate"
+    mark_all_as_read: Segna tutto come letto
+    collapse_all_sections: Comprimi tutte le sezioni
     filter_chat_list_by_unread_chats_only: "Filtra elenco chat: solo chat non lette"
     find_in_chat: Trova nella chat
     full_screen: Schermo intero
