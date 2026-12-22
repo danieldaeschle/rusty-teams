@@ -2368,6 +2368,8 @@ announcement:
   periwinkle: "Барвінковий"
   rose: "Рожевий"
 attachments:
+  voice_seek_hint: "%{time} · Натисніть на смугу для перемотування"
+  voice_download_hint: "%{time} · Натисніть відтворити для завантаження"
   empty_file: "Файл %{name} порожній."
   kind_archive: "Архів"
   kind_excel: "Таблиця Excel"

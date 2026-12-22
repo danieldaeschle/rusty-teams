@@ -2368,6 +2368,8 @@ announcement:
   periwinkle: Pervinca
   rose: Rosa
 attachments:
+  voice_seek_hint: "%{time} · Fai clic sulla barra per cercare"
+  voice_download_hint: "%{time} · Fai clic su riproduci per scaricare"
   empty_file: "%{name} è vuoto."
   kind_archive: Archivio
   kind_excel: Foglio di calcolo Excel

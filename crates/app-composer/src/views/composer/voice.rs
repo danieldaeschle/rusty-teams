@@ -270,11 +270,11 @@ impl Composer {
                             .replace("%{path}", &path.display().to_string())
                             .replace("%{detail}", &error.to_string())
                     })?;
-                    let attachments_json = properties
-                        .get("cards")
-                        .and_then(|value| value.as_str())
-                        .unwrap_or("[]")
-                        .to_owned();
+                    let attachments_json = chatsvc::personal::voice_note_attachments_json(
+                        &card_id,
+                        &uploaded.url,
+                        duration_seconds,
+                    );
                     let record = store::MessageRecord {
                         conversation_id: conversation_id.clone(),
                         message_id,

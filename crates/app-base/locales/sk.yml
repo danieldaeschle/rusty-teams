@@ -2368,6 +2368,8 @@ announcement:
   periwinkle: "Barvínková"
   rose: "Ružová"
 attachments:
+  voice_seek_hint: "%{time} · Kliknutím na lištu preskočíte"
+  voice_download_hint: "%{time} · Kliknutím na prehrať stiahnete"
   empty_file: "%{name} je prázdny."
   kind_archive: "Archív"
   kind_excel: "Tabuľka Excel"

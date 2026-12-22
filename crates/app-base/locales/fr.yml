@@ -2368,6 +2368,8 @@ announcement:
   periwinkle: "Pervenche"
   rose: "Rose"
 attachments:
+  voice_seek_hint: "%{time} · Cliquez sur la barre pour avancer"
+  voice_download_hint: "%{time} · Cliquez sur lire pour télécharger"
   empty_file: "%{name} est vide."
   kind_archive: "Archive"
   kind_excel: "Feuille de calcul Excel"

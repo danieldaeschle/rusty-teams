@@ -356,6 +356,20 @@ pub fn voice_note_properties(card_id: &str, audio_url: &str, duration_seconds: u
     })
 }
 
+/// Stored `AttachmentInfo` JSON array for a locally saved sent voice note.
+pub fn voice_note_attachments_json(card_id: &str, audio_url: &str, duration_seconds: u32) -> String {
+    let content = json!({
+        "duration": format!("PT{duration_seconds}S"),
+        "media": [{ "url": audio_url }],
+    });
+    json!([{
+        "id": card_id,
+        "content_type": "application/vnd.microsoft.card.audio",
+        "content": content.to_string(),
+    }])
+    .to_string()
+}
+
 /// Personal messages point at the `imgo` view on the account's own AMS host.
 fn uploaded_image(body: &Value) -> Result<AmsImage> {
     let object_id = uploaded_object_id(body)?;

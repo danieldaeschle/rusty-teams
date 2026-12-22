@@ -467,13 +467,13 @@ fn file_view(
         _ => None,
     };
     let voice_progress = is_voice
-        .then(|| voice_playback_progress(&card.open_url))
+        .then(|| voice_playback_progress(&id))
         .flatten();
     let is_playing = voice_progress.is_some();
     let known_duration = parse_voice_duration_secs(&card.name);
     let total_secs = known_duration.unwrap_or(0.0);
     let badge: AnyElement = if is_voice {
-        let play_key = card.open_url.clone();
+        let play_key = id.clone();
         let play_path = saved_path.clone();
         let activate = actions.map(|actions| actions.activate.clone());
         h_flex()
@@ -527,9 +527,15 @@ fn file_view(
                 format_voice_time(total)
             )
         } else if saved_path.is_some() {
-            format!("{} · Click bar to seek", format_voice_time(total))
+            app_base::ui_locale::tr_with(
+                "attachments.voice_seek_hint",
+                &[("time", &format_voice_time(total))],
+            )
         } else {
-            format!("{} · Click play to download", format_voice_time(total))
+            app_base::ui_locale::tr_with(
+                "attachments.voice_download_hint",
+                &[("time", &format_voice_time(total))],
+            )
         };
         let segments = 10usize;
         let bar = h_flex()
@@ -543,7 +549,7 @@ fn file_view(
                 let filled = is_playing && frac >= seg_frac;
                 let seek_secs = total_secs * (seg as f32 / segments as f32);
                 let seek_path = saved_path.clone();
-                let seek_key = card.open_url.clone();
+                let seek_key = id.clone();
                 div()
                     .id(ElementId::Name(format!("{id}-voice-seg-{seg}").into()))
                     .flex_1()

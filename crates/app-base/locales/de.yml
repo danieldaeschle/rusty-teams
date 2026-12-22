@@ -2368,6 +2368,8 @@ announcement:
   periwinkle: "Immergrün"
   rose: "Rosa"
 attachments:
+  voice_seek_hint: "%{time} · Zum Springen Leiste klicken"
+  voice_download_hint: "%{time} · Zum Herunterladen auf Wiedergabe klicken"
   empty_file: "%{name} ist leer."
   kind_archive: "Archiv"
   kind_excel: "Excel-Tabelle"

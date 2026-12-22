@@ -2368,6 +2368,8 @@ announcement:
   periwinkle: "Barwinek"
   rose: "Róża"
 attachments:
+  voice_seek_hint: "%{time} · Kliknij pasek, aby przewinąć"
+  voice_download_hint: "%{time} · Kliknij odtwórz, aby pobrać"
   empty_file: "%{name} jest pusty."
   kind_archive: "Archiwum"
   kind_excel: "Arkusz Excel"

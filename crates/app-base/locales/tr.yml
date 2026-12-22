@@ -2368,6 +2368,8 @@ announcement:
   periwinkle: Lavanta mavisi
   rose: Gül
 attachments:
+  voice_seek_hint: "%{time} · Atlamak için çubuğa tıklayın"
+  voice_download_hint: "%{time} · İndirmek için oynat düğmesine tıklayın"
   empty_file: "%{name} boş."
   kind_archive: Arşiv
   kind_excel: Excel elektronik tablosu

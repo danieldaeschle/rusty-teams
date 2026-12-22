@@ -2368,6 +2368,8 @@ announcement:
   periwinkle: "페리윙클 청색"
   rose: "다홍"
 attachments:
+  voice_seek_hint: "%{time} · 막대를 클릭하여 이동"
+  voice_download_hint: "%{time} · 재생을 클릭하여 다운로드"
   empty_file: "%{name} 파일이 비어 있습니다."
   kind_archive: "압축 파일"
   kind_excel: "Excel 스프레드시트"

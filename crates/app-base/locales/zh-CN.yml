@@ -2368,6 +2368,8 @@ announcement:
   periwinkle: "长春花蓝"
   rose: "玫瑰色"
 attachments:
+  voice_seek_hint: "%{time} · 点击进度条跳转"
+  voice_download_hint: "%{time} · 点击播放下载"
   empty_file: "%{name} 为空。"
   kind_archive: "压缩文件"
   kind_excel: "Excel 电子表格"
