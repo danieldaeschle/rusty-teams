@@ -9,7 +9,7 @@ use store::account::Account;
 use store::{ChatRecord, Sidebar, Store};
 use teams_core::{
     Activity, Availability, ChatApp, ChatSection, ChatSectionSettings, CoreEvent, ImageRef,
-    PinnedMessage, PresenceStatus, ScheduledDraft,
+    PinnedMessage, PresenceStatus, ScheduledDraft, is_notes_chat,
 };
 
 use crate::backend::{BackendEvent, ConnectionState, Engine, LiveState};
@@ -358,6 +358,8 @@ pub struct AppState {
     pub shorten_events: chatsvc::outlook_cloud_settings::ShortenEvents,
     /// Outlook category name to color preset, from the mailbox's master categories.
     pub category_presets: HashMap<String, u8>,
+    /// A mailbox setting (work hours, shorten events, categories) failed to load; read them again once online.
+    pub(crate) mailbox_settings_failed: bool,
     /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
     pub calendar_scroll_to_now: u64,
     pub call_backgrounds: crate::call::BackgroundLibrary,
@@ -416,7 +418,19 @@ pub fn chat_title(chat: &ChatRecord) -> String {
     if chat.title.trim().is_empty() && chat.member_summary.trim().is_empty() {
         return app_base::ui_locale::tr("common.chat");
     }
-    localized_title(chat.display_title())
+    let title = chat.display_title();
+    if is_notes_chat(&chat.id) {
+        return localized_notes_title(title);
+    }
+    localized_title(title)
+}
+
+/// The notes chat is stored as "Name (You)"; "You" is shown in the UI language.
+fn localized_notes_title(title: String) -> String {
+    match title.strip_suffix(" (You)") {
+        Some(name) => format!("{name} ({})", app_base::ui_locale::tr("common.you")),
+        None => title,
+    }
 }
 
 /// Chat titles are stored with the English placeholders of the services ("(only you)",
@@ -650,6 +664,7 @@ impl AppState {
             } else {
                 HashMap::new()
             },
+            mailbox_settings_failed: false,
             calendar_scroll_to_now: 0,
             call_backgrounds: if mode.demo {
                 crate::call::demo_library()
@@ -2214,6 +2229,11 @@ impl AppState {
                 if self.connection == ConnectionState::Online {
                     // The account that signed in works: the next refusal may retry SSO off again.
                     app_base::account_context::clear_os_sso_refused(&self.account);
+                    if std::mem::take(&mut self.mailbox_settings_failed) {
+                        self.load_work_hours(cx);
+                        self.load_shorten_events(cx);
+                        self.load_categories(cx);
+                    }
                 }
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
@@ -2386,9 +2406,20 @@ impl AppState {
                 cx.emit(AppEvent::OrgMessage(message));
                 cx.notify();
             }
-            BackendEvent::Synced(time) => {
+            BackendEvent::Synced { at, full } => {
+                if full
+                    && !self.mode.demo
+                    && !self.mode.read_only
+                    && let Some(engine) = self.engine.clone()
+                {
+                    crate::runtime::handle().spawn(async move {
+                        if engine.retry_discarded_attachments().await.is_err() {
+                            crate::diagnostics::record("attachments: discard retry interrupted");
+                        }
+                    });
+                }
                 let first = self.last_sync.is_none();
-                self.last_sync = Some(time);
+                self.last_sync = Some(at);
                 if !first {
                     return;
                 }

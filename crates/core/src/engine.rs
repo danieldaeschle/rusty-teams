@@ -12,7 +12,7 @@ use crate::chat_paging::ChatPaging;
 use crate::error::{Error, Result};
 use crate::events::CoreEvent;
 use crate::folders::FolderSource;
-use crate::links::{LinkPreview, has_stored_links};
+use crate::links::LinkPreview;
 use crate::mapping::{flatten_thread, message_record};
 use crate::people::{DirectoryCache, TagCache};
 use crate::presence::Presence;
@@ -143,6 +143,9 @@ pub struct SyncEngine<R: Remote = Graph> {
     preview_changed: AtomicBool,
     pub(crate) receipts: ReceiptCache,
     pub(crate) channel_folders: Mutex<HashMap<String, DriveFolder>>,
+    pub(crate) home_engine: Option<Arc<Self>>,
+    /// Reattaching an upload from the cloud picker must not race a queued delete.
+    pub(crate) discard_lock: tokio::sync::Mutex<()>,
     pub(crate) chat_apps: Mutex<HashMap<String, Vec<ChatApp>>>,
     pub(crate) user_apps: OnceCell<Vec<ChatApp>>,
     pub(crate) link_previews: Mutex<HashMap<String, Option<LinkPreview>>>,
@@ -198,6 +201,8 @@ impl<R: Remote> SyncEngine<R> {
             preview_changed: AtomicBool::new(false),
             receipts: ReceiptCache::default(),
             channel_folders: Mutex::new(HashMap::new()),
+            home_engine: None,
+            discard_lock: tokio::sync::Mutex::new(()),
             chat_apps: Mutex::new(HashMap::new()),
             user_apps: OnceCell::new(),
             link_previews: Mutex::new(HashMap::new()),
@@ -214,6 +219,12 @@ impl<R: Remote> SyncEngine<R> {
             older_links_dropped: Mutex::default(),
             line_fill_running: AtomicBool::new(false),
         }
+    }
+
+    /// Guest chats upload to the home OneDrive. Its engine owns cleanup even after the guest closes.
+    pub fn with_home_engine(mut self, home: Arc<Self>) -> Self {
+        self.home_engine = Some(home);
+        self
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<CoreEvent> {
@@ -849,34 +860,21 @@ impl<R: Remote> SyncEngine<R> {
         keep_newer: bool,
         fill_unknown: bool,
     ) -> Result<Delta> {
-        let ids: Vec<String> = records
-            .iter()
-            .map(|record| record.message_id.clone())
-            .collect();
-        let existing = self.store.messages_by_id(conversation_id, &ids)?;
-        for record in &mut records {
-            if let Some(cached) = existing.get(&record.message_id)
-                && !has_stored_links(&record.links_json)
-            {
-                record.links_json.clone_from(&cached.links_json);
-            }
+        if records.is_empty() {
+            return Ok(Delta::default());
         }
-        if keep_newer {
-            let kept = self.store.upsert_older_messages(&records)?;
-            records.retain(|record| !kept.contains(&record.message_id));
-        } else {
-            self.store.upsert_messages(&records)?;
-        }
+        debug_assert!(
+            records
+                .iter()
+                .all(|record| record.conversation_id == conversation_id)
+        );
+        let changes = self.store.upsert_message_changes(&records, keep_newer)?;
+        records.retain(|record| !changes.kept.contains(&record.message_id));
         self.update_chat_preview(&records, fill_unknown)?;
-        let mut delta = Delta::default();
-        for record in sorted(records) {
-            match existing.get(&record.message_id) {
-                None => delta.added.push(record),
-                Some(cached) if *cached != record => delta.updated.push(record),
-                Some(_) => {}
-            }
-        }
-        Ok(delta)
+        Ok(Delta {
+            added: sorted(changes.added),
+            updated: sorted(changes.updated),
+        })
     }
 
     /// A call keeps the older line but moves the chat time to the call, like Teams.
