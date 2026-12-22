@@ -2786,6 +2786,14 @@ fn a_listed_departure_is_checked_once_for_an_earlier_message() {
         store.chat_listed_departures(&ids).unwrap()["group"],
         Some(at(11))
     );
+    // Nor does one listed without a time.
+    let mut untimed = left.clone();
+    untimed.last_message_at = None;
+    store.upsert_chats(&[untimed]).unwrap();
+    assert_eq!(
+        store.chat_listed_departures(&ids).unwrap()["group"],
+        Some(at(11))
+    );
 
     // A newer departure is checked again.
     left.last_message_at = Some(at(12));

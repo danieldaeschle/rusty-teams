@@ -72,7 +72,7 @@ impl Store {
                     preview_at = CASE WHEN ?13 OR {keeps_line} THEN chats.preview_at ELSE excluded.preview_at END,
                     picture_url = CASE WHEN ?17 THEN excluded.picture_url ELSE chats.picture_url END,
                     listed_departure_at = CASE WHEN ?19
-                        THEN MAX(excluded.listed_departure_at, COALESCE(chats.listed_departure_at, excluded.listed_departure_at))
+                        THEN COALESCE(MAX(excluded.listed_departure_at, chats.listed_departure_at), chats.listed_departure_at, excluded.listed_departure_at)
                         WHEN excluded.last_message_at >= chats.listed_departure_at THEN NULL
                         ELSE chats.listed_departure_at END",
                 older_listing = OLDER_LISTING,
