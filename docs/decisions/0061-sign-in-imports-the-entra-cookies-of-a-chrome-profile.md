@@ -4,7 +4,7 @@ date: 2026-12-18
 superseded-by:
 ---
 
-# ADR 0051: The sign-in can start from the Entra cookies of a Chrome profile
+# ADR 0061: The sign-in can start from the Entra cookies of a Chrome profile
 
 ## Context
 

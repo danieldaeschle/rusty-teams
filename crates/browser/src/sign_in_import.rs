@@ -4,7 +4,7 @@
 //! Only the rows of the Entra sign-in hosts are copied, as stored: Chromium encrypts cookie values
 //! with a key per browser brand (the "Chrome Safe Storage" secret on Linux and macOS), so they
 //! decrypt in the sign-in browser only when both profiles belong to the same browser. A session
-//! the sign-in browser cannot use ends in the normal sign-in. See ADR 0051.
+//! the sign-in browser cannot use ends in the normal sign-in. See ADR 0061.
 
 use std::path::{Path, PathBuf};
 
