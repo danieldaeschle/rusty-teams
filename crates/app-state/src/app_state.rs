@@ -3046,7 +3046,10 @@ pub fn test_engine(store: Arc<Store>) -> Arc<Engine> {
             Box::pin(async { Ok(()) })
         }
 
-        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
             Box::pin(async { Ok(session::Diagnosis::default()) })
         }
     }
@@ -3270,7 +3273,7 @@ mod tests {
     fn personal_presence_completion_clears_pending_when_details_change(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let session = offline_engine(store.clone()).remote().session().clone();
+        let session = super::test_engine(store.clone()).remote().session().clone();
         let app = cx.new(|_| AppState::new(store, Mode::default()));
         app.update(cx, |state, cx| {
             state.personal_session = Some(session);
@@ -3409,7 +3412,7 @@ mod tests {
         let mut unread = chat("c1", "First", true);
         unread.last_message_at = Some(Utc::now());
         store.upsert_chats(&[unread]).unwrap();
-        let engine = offline_engine(store.clone());
+        let engine = super::test_engine(store.clone());
         let app = cx.update(|cx| {
             cx.new(|_| {
                 let mut state = AppState::new(store.clone(), Mode::default());
