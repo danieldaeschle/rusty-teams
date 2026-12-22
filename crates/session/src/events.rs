@@ -198,25 +198,19 @@ impl TabControl {
             .unwrap_or(Value::Null))
     }
 
-    /// Registers `source` for future documents without evaluating it in the current one.
-    pub async fn preload_script(&self, source: &str) -> Result<String> {
+    /// Runs `source` in every future document of the tab and once in the current one.
+    pub async fn inject_script(&self, source: &str) -> Result<String> {
         let added = self
             .call(
                 "Page.addScriptToEvaluateOnNewDocument",
                 json!({"source": source}),
             )
             .await?;
-        added
+        let identifier = added
             .get("identifier")
             .and_then(Value::as_str)
-            .filter(|identifier| !identifier.is_empty())
-            .map(str::to_owned)
-            .ok_or_else(|| Error::Cdp("missing injected script identifier".into()))
-    }
-
-    /// Runs `source` in every future document of the tab and once in the current one.
-    pub async fn inject_script(&self, source: &str) -> Result<String> {
-        let identifier = self.preload_script(source).await?;
+            .unwrap_or_default()
+            .to_owned();
         self.evaluate(source).await?;
         Ok(identifier)
     }

@@ -189,16 +189,12 @@ async fn stop_unregisters_in_the_page_and_removes_the_injected_script() {
     let recorded = calls.lock().unwrap().clone();
     let stop_call = recorded.iter().rposition(|(method, params)| {
         method == "Runtime.evaluate"
-            && params["expression"].as_str().is_some_and(|expression| {
-                expression.contains("window.__chatsvcTrouterOwner = null;")
-                    && expression.contains("window.__chatsvcTrouter.stop()")
-            })
+            && params["expression"].as_str()
+                == Some("window.__chatsvcTrouter ? window.__chatsvcTrouter.stop() : null")
     });
     let remove_call = recorded.iter().rposition(|(method, params)| {
         method == "Page.removeScriptToEvaluateOnNewDocument" && params["identifier"] == "9"
     });
     assert!(stop_call.is_some() && remove_call.is_some());
-    // Remove the preload first, so a navigation cannot resurrect the worker
-    // between clearing its owner and removing the injected script.
-    assert!(remove_call < stop_call);
+    assert!(stop_call < remove_call);
 }

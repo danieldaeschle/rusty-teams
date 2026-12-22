@@ -95,6 +95,7 @@ pub struct Realtime {
     stop: Option<oneshot::Sender<oneshot::Sender<()>>>,
     task: JoinHandle<()>,
     liveness: Liveness,
+    native: bool,
 }
 
 impl RealtimeConfig {
@@ -187,6 +188,7 @@ impl Realtime {
             stop: Some(stop),
             task,
             liveness,
+            native,
         })
     }
 
@@ -220,8 +222,9 @@ impl Realtime {
         self.resend.notify_one();
     }
 
-    /// Requests socket closure and registration cleanup. If the wait expires, the
-    /// runner keeps ownership of its endpoint/page cleanup and finishes asynchronously.
+    /// Requests socket closure and registration cleanup. Native cleanup may
+    /// finish asynchronously after the wait expires. The page runner must finish
+    /// before a replacement can safely install its browser binding.
     pub async fn stop(self) {
         self.stop_within(STOP_TIMEOUT).await;
     }
@@ -231,9 +234,13 @@ impl Realtime {
             let (done, _finished) = oneshot::channel();
             let _ = stop.send(done);
         }
-        // On timeout, dropping the JoinHandle detaches the task so its runner
-        // can finish bounded teardown instead of abandoning remote cleanup.
-        let _ = tokio::time::timeout(limit, &mut self.task).await;
+        if self.native {
+            // The native runner owns its endpoint and can finish teardown after stop returns.
+            let _ = tokio::time::timeout(limit, &mut self.task).await;
+        } else {
+            // Do not release a page attachment while it can still mutate the shared binding.
+            let _ = self.task.await;
+        }
     }
 }
 
@@ -280,6 +287,7 @@ mod tests {
             stop: Some(stop),
             task,
             liveness: Liveness::default(),
+            native: true,
         };
         tokio::time::timeout(
             Duration::from_secs(2),

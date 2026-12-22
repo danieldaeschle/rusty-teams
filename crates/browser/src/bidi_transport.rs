@@ -144,8 +144,6 @@ struct ChannelState {
     /// BiDi channel id to the CDP binding name.
     bindings: HashMap<String, String>,
     scripts: HashSet<String>,
-    /// The channel cleaned up; a script that registers later is removed at once.
-    closed: bool,
 }
 
 type Shared = Arc<Mutex<ChannelState>>;
@@ -192,11 +190,7 @@ async fn serve(
             _ = sink_closed(&sink) => break,
         }
     }
-    let scripts = {
-        let mut state = state.lock().expect("channel state");
-        state.closed = true;
-        std::mem::take(&mut state.scripts)
-    };
+    let scripts = std::mem::take(&mut state.lock().expect("channel state").scripts);
     for script in scripts {
         let _ = bidi
             .call("script.removePreloadScript", json!({"script": script}))
@@ -492,19 +486,11 @@ async fn add_preload(bidi: &Bidi, state: &Shared, params: Value) -> Result<Strin
         .await
         .map_err(protocol)?;
     let script = added["script"].as_str().unwrap_or_default().to_owned();
-    let closed = {
-        let mut state = state.lock().expect("channel state");
-        if !state.closed {
-            state.scripts.insert(script.clone());
-        }
-        state.closed
-    };
-    if closed {
-        let _ = bidi
-            .call("script.removePreloadScript", json!({"script": script}))
-            .await;
-        return Err(Error::Cdp("the tab channel closed".into()));
-    }
+    state
+        .lock()
+        .expect("channel state")
+        .scripts
+        .insert(script.clone());
     Ok(script)
 }
 

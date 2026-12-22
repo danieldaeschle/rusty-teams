@@ -346,6 +346,7 @@ pub(super) struct NativeTrouter {
     ack_counter: u64,
     surl: String,
     registered_at: Option<tokio::time::Instant>,
+    registration_may_exist: bool,
     liveness: Liveness,
 }
 
@@ -395,6 +396,7 @@ impl NativeTrouter {
             ack_counter: 0,
             surl: String::new(),
             registered_at: None,
+            registration_may_exist: false,
             liveness,
         }
     }
@@ -422,7 +424,10 @@ impl NativeTrouter {
             let ended = match connected {
                 Ok(connection) => self.drive(connection, &mut stop).await,
                 Err(ConnectStop::Stopped(done)) => Ended::Stopped(done),
-                Err(ConnectStop::AuthRefused) => return,
+                Err(ConnectStop::AuthRefused) => {
+                    self.unregister().await;
+                    return;
+                }
                 Err(ConnectStop::Retry) => Ended::Lost {
                     was_ready: false,
                     reason: "not_connected",
@@ -475,7 +480,7 @@ impl NativeTrouter {
     }
 
     async fn connect(&mut self) -> Result<Connection, ConnectStop> {
-        if self.registered_at.is_none()
+        if !self.registration_may_exist
             && self.retry > 0
             && self.config.discover_host
             && let Ok((host, registrar)) = timeout(
@@ -832,6 +837,9 @@ impl NativeTrouter {
     ) -> Result<(), &'static str> {
         connection.activity_due = None;
         connection.activity_resend_due = None;
+        if self.output.is_closed() {
+            return Err("stopped");
+        }
         if !connection.ready {
             return Ok(());
         }
@@ -870,10 +878,13 @@ impl NativeTrouter {
         ]);
         let Ok(answer) = timeout(REGISTER_TIMEOUT, self.session.send(request, &ic3_scope())).await
         else {
+            // A timed-out POST may have been accepted; do not change registrar before cleanup.
+            self.registration_may_exist = true;
             return Err("registrar_timed_out".to_owned());
         };
         match answer {
             Ok(_) => {
+                self.registration_may_exist = true;
                 self.registered_at = Some(tokio::time::Instant::now());
                 Ok(())
             }
@@ -881,14 +892,20 @@ impl NativeTrouter {
                 if matches!(status, 401 | 403) {
                     self.force_refresh = true;
                 }
+                if status >= 500 || status == 408 {
+                    self.registration_may_exist = true;
+                }
                 Err(format!("registrar_http_{status}"))
             }
-            Err(_) => Err("registrar_failed".to_owned()),
+            Err(_) => {
+                self.registration_may_exist = true;
+                Err("registrar_failed".to_owned())
+            }
         }
     }
 
     async fn unregister(&self) {
-        if self.registered_at.is_none() {
+        if !self.registration_may_exist {
             return;
         }
         let mut request = Request::get(format!("{}/{}", self.registrar, self.endpoint_id));
@@ -1259,6 +1276,40 @@ mod tests {
                 .await
                 .expect("run exited promptly");
             assert!(joined.is_ok(), "run must not panic: {joined:?}");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_timed_out_registration_keeps_its_cleanup_obligation() {
+            let mut rig = rig(Duration::ZERO).await;
+            rig.trouter.session = Session::with_transport(
+                Arc::new(StuckBrowser {
+                    entered: Arc::new(Notify::new()),
+                }),
+                SessionConfig::default(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                rig.trouter.register("https://example.test/").await,
+                Err("registrar_timed_out".to_owned())
+            );
+            assert!(rig.trouter.registration_may_exist);
+            assert!(rig.trouter.registered_at.is_none());
+        }
+
+        #[tokio::test]
+        async fn a_stopped_receiver_prevents_an_activity_send() {
+            let Rig {
+                mut trouter,
+                mut connection,
+                _events,
+                ..
+            } = rig(Duration::ZERO).await;
+            drop(_events);
+            assert_eq!(
+                trouter.transmit_activity(&mut connection, false).await,
+                Err("stopped")
+            );
         }
 
         #[tokio::test]

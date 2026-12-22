@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = 9;
+  const VERSION = 8;
   const GLOBAL_NAME = '__chatsvcTrouter';
   const BINDING_NAME = '__chatsvcRealtime';
   const EPID_KEY = '__chatsvcEpid';
@@ -330,20 +330,18 @@
     resendActivity: () => transmitActivity(false),
     reply: (id, status, body) => answer(id, status, body),
     stop: async () => {
-      // Close local resources synchronously, before waiting for deregistration.
-      // A replacement worker must be free to create its own endpoint immediately.
-      shutdown();
-      try {
-        if (sessionStorage.getItem(EPID_KEY) === state.epid) sessionStorage.removeItem(EPID_KEY);
-      } catch (error) {}
       let unregistered = null;
       if (state.token) {
         try {
           const response = await fetch(`${REGISTRAR}/${state.epid}`, {
-            method: 'DELETE', headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'},
-            signal: AbortSignal.timeout(10000)});
+            method: 'DELETE', headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'}});
           unregistered = response.status;
         } catch (error) {}
+      }
+      const ownsGlobal = window[GLOBAL_NAME] === api;
+      shutdown();
+      if (ownsGlobal) {
+        try { sessionStorage.removeItem(EPID_KEY); } catch (error) {}
       }
       return {unregistered};
     },
