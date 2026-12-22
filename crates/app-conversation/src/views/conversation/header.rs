@@ -136,7 +136,8 @@ impl ConversationView {
                         let user_id = first.as_ref().and_then(|face| face.user_id.as_deref());
                         let avatar = person_avatar(directory, user_id, name, 36.);
                         let presence = user_id.map(|id| directory.presence_of(id));
-                        let avatar = match presence {
+                        let badge = user_id.map(|id| directory.badge_presence_of(id));
+                        let avatar = match badge {
                             Some(kind) => with_presence(avatar, kind, 36., theme::surface())
                                 .into_any_element(),
                             None => avatar,

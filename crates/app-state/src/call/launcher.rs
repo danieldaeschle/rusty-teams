@@ -136,7 +136,15 @@ impl CallLauncher {
                 on_consumer_refusal.await;
                 return;
             };
-            crate::diagnostics::record("calls: engine ready, registered with the registrar");
+            let endpoints = chatsvc::endpoints::resolve(&engine.session()).await;
+            crate::diagnostics::record(format!(
+                "calls: engine ready, registered with the registrar (host {}, registrar {})",
+                endpoints
+                    .trouter_host
+                    .as_deref()
+                    .unwrap_or(chatsvc::realtime::DEFAULT_TROUTER_HOST),
+                chatsvc::endpoints::registrar_host(&endpoints.registrar)
+            ));
             engine.set_default_camera(running.default_camera.lock().expect("camera lock").clone());
             engine.set_default_mic(*running.default_mic.lock().expect("mic lock"));
             running.engine.send_replace(Some(engine));

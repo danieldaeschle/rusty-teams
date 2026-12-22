@@ -54,6 +54,19 @@ const CALLBACK_SOCKET_WAIT: Duration = Duration::from_secs(12);
 /// The new address reaches the engine through the event pump, just after the proof.
 const ENDPOINT_SWITCH_WAIT: Duration = Duration::from_secs(2);
 
+fn log_calling_endpoints(endpoints: &chatsvc::endpoints::ServiceEndpoints) {
+    let line = format!(
+        "calling: trouter host {}, registrar host {}, conversation {}",
+        endpoints
+            .trouter_host
+            .as_deref()
+            .unwrap_or(chatsvc::realtime::DEFAULT_TROUTER_HOST),
+        chatsvc::endpoints::registrar_host(&endpoints.registrar),
+        endpoints.conversation_service_url
+    );
+    log::info!("{line}");
+}
+
 pub fn calling_realtime_config(ringable: bool, instance: InstanceNames) -> RealtimeConfig {
     RealtimeConfig {
         instance,
@@ -191,6 +204,7 @@ pub(crate) struct Inner {
     pub(crate) identity: SelfIdentity,
     pub(crate) gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) relay: RelayCache,
+    conversation_service_url: String,
     endpoint: CallbackEndpoint,
     liveness: Liveness,
     routes: Mutex<HashMap<String, Route>>,
@@ -291,11 +305,12 @@ impl Inner {
     }
 
     pub(crate) fn signaling(&self, timeline: Timeline) -> Signaling {
-        Signaling::new(
+        Signaling::with_epconv(
             self.session.clone(),
             self.poll_session.clone(),
             self.config.routing.clone(),
             timeline,
+            self.conversation_service_url.clone(),
         )
     }
 
@@ -375,6 +390,8 @@ impl CallEngine {
         poll_session: Session,
         config: EngineConfig,
     ) -> Result<(CallEngine, mpsc::UnboundedReceiver<EngineEvent>)> {
+        let endpoints = chatsvc::endpoints::resolve(&session).await;
+        log_calling_endpoints(&endpoints);
         let mut realtime = Realtime::start_with(
             &session,
             calling_realtime_config(config.ringable, config.instance.clone()),
@@ -385,6 +402,8 @@ impl CallEngine {
             .ok_or_else(|| Error::Callback("callback stream already taken".into()))?;
         let replier = realtime.callback_replier();
         let mut last_status = None;
+        let trouter_host = realtime.host().to_owned();
+        let registrar_host = chatsvc::endpoints::registrar_host(realtime.registrar());
         let endpoint = timeout(ENDPOINT_WAIT, async {
             while let Some(event) = realtime.recv().await {
                 match event {
@@ -407,7 +426,7 @@ impl CallEngine {
                 |status| format!("last status: {status}"),
             );
             return Err(Error::Callback(format!(
-                "Trouter socket never announced its endpoint ({seen})"
+                "Trouter socket never announced its endpoint ({seen}; host {trouter_host}; registrar {registrar_host})"
             )));
         };
         let identity = match fetch_self(&session).await {
@@ -424,6 +443,7 @@ impl CallEngine {
             identity,
             endpoint,
             realtime.liveness(),
+            endpoints.conversation_service_url,
         );
         let inner = &engine.inner;
         let pump = tokio::spawn(pump_realtime(realtime, inner.clone(), stop_receiver));
@@ -444,6 +464,7 @@ impl CallEngine {
         identity: SelfIdentity,
         endpoint: TrouterEndpoint,
         liveness: Liveness,
+        conversation_service_url: impl Into<String>,
     ) -> (
         Self,
         mpsc::UnboundedReceiver<EngineEvent>,
@@ -457,6 +478,7 @@ impl CallEngine {
             config,
             identity,
             gate: Arc::new(tokio::sync::Mutex::new(())),
+            conversation_service_url: conversation_service_url.into(),
             endpoint: CallbackEndpoint::new(endpoint),
             liveness,
             routes: Mutex::default(),
@@ -975,6 +997,7 @@ mod tests {
                 display_name: "Test User".into(),
             },
             gate: Arc::new(tokio::sync::Mutex::new(())),
+            conversation_service_url: chatsvc::endpoints::DEFAULT_CONVERSATION_SERVICE.to_owned(),
             endpoint: CallbackEndpoint::new(endpoint_at("test")),
             liveness: Liveness::default(),
             routes: Mutex::default(),

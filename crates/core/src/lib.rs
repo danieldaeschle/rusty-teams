@@ -202,6 +202,7 @@ pub use preview::{
     LOOP_PREVIEW, PreviewEmoji, RECORDING_READY_PREVIEW, RECORDING_STARTED_PREVIEW,
     RECORDING_STOPPED_PREVIEW, TRANSCRIPT_PREVIEW, TextPreview, USER_ADDED_PREVIEW,
     USER_JOINED_PREVIEW, VIDEO_PREVIEW, is_event_preview, preview_text, preview_with_emoji,
+    search_message_preview,
 };
 pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};

@@ -35,6 +35,7 @@ fn base(id: &str, name: &str, title: &str, department: &str) -> PersonProfile {
         company: Some("Example Corp".to_owned()),
         office_location: Some("Berlin, Building A".to_owned()),
         email: Some(format!("{address}@example.com")),
+        user_principal_name: None,
         work_phones: vec!["+49 30 5550 1000".to_owned()],
         mobile_phone: Some("+49 151 5550 2000".to_owned()),
         manager: None,
@@ -69,6 +70,7 @@ pub fn profile(user_id: &str) -> Option<PersonProfile> {
         },
         JONAS_ID => PersonProfile {
             manager: Some(priya()),
+            user_principal_name: Some("1001@corp.example.com".to_owned()),
             work_phones: Vec::new(),
             ..base(JONAS_ID, "Jonas Ortega", "Backend Engineer", "Engineering")
         },

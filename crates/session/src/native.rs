@@ -277,7 +277,7 @@ impl NativeHttp {
         let margin = session.config.refresh_margin;
         let lookup = move || async move {
             let value = session
-                .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh)
+                .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh, false)
                 .await?;
             match value {
                 Value::String(token) => Ok((app, token)),
@@ -359,7 +359,7 @@ impl NativeHttp {
             let mut failure: Option<SharedFailure> = None;
             for app in session.config.apps.iter().copied() {
                 match session
-                    .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh)
+                    .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh, false)
                     .await
                 {
                     Ok(Value::String(token)) => {
