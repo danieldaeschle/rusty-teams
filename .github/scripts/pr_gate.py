@@ -25,7 +25,7 @@ UI_DIRECTORIES = ("views", "settings", "agents")
 # notify/ holds both: these draw toasts and call cards, center.rs and the rest are logic only.
 UI_NOTIFY_FILES = ("toast", "agent_toast", "ring_view", "meeting_view")
 # Every app crate draws, except these; app-ui-kit counts as a whole below.
-LOGIC_CRATES = ("base", "call-model", "state")
+LOGIC_CRATES = ("agents-state", "base", "calendar-state", "call-model", "demo", "desktop", "state")
 UI_PATH_PATTERN = re.compile(
     rf"^crates/app(?!-({'|'.join(LOGIC_CRATES)})/)(-[a-z-]+)?/src/({'|'.join(UI_DIRECTORIES)})/"
     rf"|^crates/app-notify/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
