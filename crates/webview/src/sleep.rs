@@ -400,7 +400,12 @@ mod tests {
         let armed = sleep
             .note_background_call_finished(true, now)
             .expect("grace timer armed after last lookup");
-        assert!(!sleep.background_sleep_ready(armed, now + BACKGROUND_SLEEP_AFTER - Duration::from_secs(1)));
+        assert!(
+            !sleep.background_sleep_ready(
+                armed,
+                now + BACKGROUND_SLEEP_AFTER - Duration::from_secs(1)
+            )
+        );
         assert!(sleep.background_sleep_ready(armed, now + BACKGROUND_SLEEP_AFTER));
         assert!(blocker(idle()).is_none());
     }
@@ -421,7 +426,12 @@ mod tests {
             .note_background_call_finished(true, now + Duration::from_secs(2))
             .expect("arms only when burst finishes");
         assert!(!sleep.background_sleep_ready(armed, now + BACKGROUND_SLEEP_AFTER));
-        assert!(sleep.background_sleep_ready(armed, now + Duration::from_secs(2) + BACKGROUND_SLEEP_AFTER));
+        assert!(
+            sleep.background_sleep_ready(
+                armed,
+                now + Duration::from_secs(2) + BACKGROUND_SLEEP_AFTER
+            )
+        );
     }
 
     #[test]

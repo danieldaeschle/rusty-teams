@@ -210,21 +210,7 @@ impl TabControl {
     ) -> Result<Value> {
         let result = tokio::time::timeout(timeout, Self::answer(answer))
             .await
-    }
-
-    pub async fn evaluate_within_with_reason(
-        &self,
-        expression: &str,
-        timeout: Duration,
-        reason: CallReason,
-    ) -> Result<Value> {
-        let params = json!({"expression": expression, "awaitPromise": true, "returnByValue": true});
-        let result = tokio::time::timeout(
-            timeout,
-            self.call_with_reason("Runtime.evaluate", params, reason),
-        )
-        .await
-        .map_err(|_| Error::Cdp("Runtime.evaluate timed out".into()))??;
+            .map_err(|_| Error::Cdp("Runtime.evaluate timed out".into()))??;
         if let Some(details) = result.get("exceptionDetails") {
             let text = details
                 .pointer("/exception/description")
