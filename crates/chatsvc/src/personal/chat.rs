@@ -5,7 +5,8 @@ use session::{Request, Session};
 
 use super::cookie_fetch::PersonalCookieTransport;
 use super::hosts::{
-    CSA_FOLDERS_URL, conversations_backward_url, csa_updates_url, messages_url, thread_url,
+    CSA_FOLDERS_URL, conversations_backward_url, csa_updates_url, messages_backward_url,
+    messages_page_url, messages_url, thread_url,
 };
 use super::protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
 use crate::chat_listing::ConversationPage;
@@ -116,15 +117,53 @@ pub async fn fetch_updates<T: MessageTransport>(
     Ok(answer.body)
 }
 
+const MESSAGES_PAGE_SIZE: usize = 200;
+const MAX_MESSAGE_PAGES: usize = 10;
+
 pub async fn fetch_messages<T: MessageTransport>(
     transport: &T,
     conversation_id: &str,
 ) -> ChatResult<Vec<Value>> {
-    let answer = transport
-        .send(Request::get(&messages_url(conversation_id)))
-        .await?;
-    ensure_success(&answer)?;
-    Ok(native_messages_from_list(&answer.body))
+    let mut all = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut next_url = Some(messages_page_url(conversation_id, MESSAGES_PAGE_SIZE));
+    for _ in 0..MAX_MESSAGE_PAGES {
+        let Some(url) = next_url.take() else {
+            break;
+        };
+        let answer = transport.send(Request::get(&url)).await?;
+        ensure_success(&answer)?;
+        let page = native_messages_from_list(&answer.body);
+        if page.is_empty() {
+            break;
+        }
+        let mut added = 0usize;
+        for msg in page {
+            let id = msg
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            if let Some(id) = id {
+                if seen.insert(id) {
+                    all.push(msg);
+                    added += 1;
+                }
+            } else {
+                all.push(msg);
+                added += 1;
+            }
+        }
+        if added == 0 {
+            break;
+        }
+        next_url = answer
+            .body
+            .pointer("/_metadata/backwardLink")
+            .and_then(Value::as_str)
+            .and_then(|link| messages_backward_url(conversation_id, link))
+            .filter(|link| link != &url);
+    }
+    Ok(all)
 }
 
 /// One page of personal chatsvc conversations, with `_metadata.backwardLink` kept on `teams.live.com`.
