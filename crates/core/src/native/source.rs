@@ -407,10 +407,10 @@ async fn channel_profiles<T: chatsvc::pins::CsaTransport>(
             profiles.insert(profile.user_id.clone(), profile);
         }
         missing.retain(|id| !profiles.contains_key(id));
-        if let Ok(external) = lookup.fetch_federated(&missing).await {
-            for profile in external {
-                profiles.insert(profile.user_id.clone(), profile);
-            }
+    }
+    if let Ok(external) = lookup.fetch_federated(&missing).await {
+        for profile in external {
+            profiles.insert(profile.user_id.clone(), profile);
         }
     }
     members

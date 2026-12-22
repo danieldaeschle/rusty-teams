@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-use app_base::account_context::{AccountContext, TeamsContext};
+use state::{account_context::AccountContext, account_context::TeamsContext};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use store::account::Account;
@@ -698,6 +698,11 @@ impl BrowserHost {
                         log::info!(
                             "Chrome process closed, watchdog will restart headless if needed"
                         );
+                        // the sign-in window is gone with it, else the next sign-in never
+                        // opens a window again and waits for one that is not there
+                        if host.login_launch() == LoginLaunch::Shown {
+                            host.set_login_launch(LoginLaunch::Idle);
+                        }
                     }
                     browser::BrowserEvent::Started | browser::BrowserEvent::Restarted => {
                         if supervisor_browser.port_taken().await {
@@ -1471,6 +1476,9 @@ fn with_own_port(
         // On the debugging pipe each account's browser is reached through its own pipe: no
         // port to share out, and none to probe. A port a developer asked for stays theirs.
         return config;
+    }
+    if let Some(port) = browser::firefox_port(&config) {
+        return config.with_port(port);
     }
     let launcher = browser::SystemLauncher::new(config.clone());
     let fallbacks = account.fallback_ports(browser::DEFAULT_PORT);

@@ -111,6 +111,32 @@ pub fn own_port_with_fallbacks(
         .or_else(|| fallbacks.iter().copied().find(|port| !listening(*port)))
 }
 
+/// Below the range Linux and macOS take the ports of outgoing connections from, so the port is
+/// still free when the browser restarts hours later.
+const PRIVATE_PORTS: std::ops::Range<u16> = 10_000..32_768;
+const PRIVATE_PORT_TRIES: usize = 32;
+
+/// The port for a Firefox of this profile: the one a Firefox left running on it serves, else a
+/// random free one. Until the app opens the only session Firefox allows, any program that
+/// knows the port could take it. `None` for every other browser.
+pub fn firefox_port(config: &Config) -> Option<u16> {
+    let platform = config.platform;
+    if config.engine != Engine::Firefox || !matches!(platform, Platform::Linux | Platform::Macos) {
+        return None;
+    }
+    crate::process::firefox_profile_holder(platform, &config.profile)
+        .filter(|pid| firefox_holder_still_serving(platform, pid))
+        .and_then(|pid| crate::process::firefox_debug_port(platform, &pid))
+        .or_else(random_free_port)
+}
+
+fn random_free_port() -> Option<u16> {
+    let span = u64::from(PRIVATE_PORTS.end - PRIVATE_PORTS.start);
+    (0..PRIVATE_PORT_TRIES)
+        .map(|_| PRIVATE_PORTS.start + (crate::browser::random_u64() % span) as u16)
+        .find(|port| std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, *port)).is_ok())
+}
+
 pub(crate) fn listening(port: u16) -> bool {
     TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), LISTEN_PROBE).is_ok()
 }
@@ -1006,6 +1032,49 @@ mod tests {
             own_port_with_fallbacks(&launcher, &[free], &[own]),
             Some(own)
         );
+    }
+
+    #[test]
+    fn a_random_port_is_free_and_changes_between_starts() {
+        let ports: std::collections::HashSet<u16> =
+            (0..8).filter_map(|_| random_free_port()).collect();
+        assert!(ports.len() > 1, "{ports:?}");
+        assert!(ports.iter().all(|port| PRIVATE_PORTS.contains(port)));
+    }
+
+    /// `FIREFOX=/path/to/firefox cargo t a_real_firefox -- --ignored`. Opens no web page.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "starts the Firefox named in FIREFOX"]
+    async fn a_real_firefox_is_found_again_on_its_random_port() {
+        let folder = tempfile::tempdir().unwrap();
+        let inputs = crate::ConfigInputs {
+            windows_variables: Default::default(),
+            linux_data_dir: Some(folder.path().to_path_buf()),
+            home_dir: None,
+            to_local: &str::to_owned,
+        };
+        let mut config = Config::resolve(Platform::Linux, 9222, &inputs).unwrap();
+        config.engine = Engine::Firefox;
+        config.search =
+            crate::config::BrowserSearch::Files(vec![std::env::var_os("FIREFOX").unwrap().into()]);
+        let port = firefox_port(&config).unwrap();
+        let config = config.with_port(port);
+
+        let browser = crate::Browser::with_apps(config.clone(), &[]);
+        browser.ensure_running().await.unwrap();
+        assert!(matches!(
+            crate::bidi::Bidi::new(port).connect().await,
+            Err(BrowserError::SessionTaken(_))
+        ));
+        drop(browser);
+
+        assert_eq!(firefox_port(&config), Some(port));
+        let next_start = crate::Browser::with_apps(config.clone(), &[]);
+        next_start.ensure_running().await.unwrap();
+        next_start.stop_or_kill().await.unwrap();
+        assert!(!listening(port));
+        assert_ne!(firefox_port(&config), Some(port));
     }
 
     #[test]
