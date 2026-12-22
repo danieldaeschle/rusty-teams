@@ -1148,10 +1148,14 @@ impl CallModel {
 
     pub fn sharing_label(&self) -> Option<String> {
         let sharer = self.screen_sharer.as_ref()?;
+        let sharer_user = user_id_from_mri(sharer);
         let name = self
             .tiles
             .iter()
-            .find(|tile| &tile.mri == sharer)
+            .find(|tile| {
+                tile.mri == *sharer
+                    || (sharer_user.is_some() && user_id_from_mri(&tile.mri) == sharer_user)
+            })
             .map(|tile| tile.name.as_str())
             .filter(|name| !name.is_empty())
             .map_or_else(

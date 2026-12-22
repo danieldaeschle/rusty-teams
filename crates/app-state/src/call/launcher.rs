@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use std::time::Duration;
@@ -72,6 +73,10 @@ struct Starts {
     state: watch::Sender<StartState>,
     /// Cuts the pause before the next start short.
     wake: Notify,
+    /// Set by `CallLauncher::shutdown` so in-flight attempts stop or drop their engine.
+    cancelled: AtomicBool,
+    /// Handle to the currently running `start_with_retry` attempt.
+    attempt: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 impl Starts {
@@ -107,12 +112,23 @@ pub struct CallLauncher {
 }
 
 impl CallLauncher {
-    /// Stops the startup/event loop and drops the launcher's handle to any running engine.
+    /// Stops the startup/event loop, cancels any in-flight start attempt, and stops the engine.
     pub fn shutdown(&self) {
+        self.starts.cancelled.store(true, Ordering::SeqCst);
+        self.starts.wake.notify_waiters();
+        if let Some(attempt) = self.starts.attempt.lock().expect("attempt lock").take() {
+            attempt.abort();
+        }
         if let Some(task) = self.task.lock().expect("launcher task lock").take() {
             task.abort();
         }
+        let previous = self.engine.borrow().clone();
         self.engine.send_replace(None);
+        if let Some(engine) = previous {
+            crate::runtime::handle().spawn(async move {
+                engine.stop().await;
+            });
+        }
     }
 
     /// `on_consumer_refusal` runs when Microsoft refuses the account as a personal one: the
@@ -146,6 +162,10 @@ impl CallLauncher {
                 on_consumer_refusal.await;
                 return;
             };
+            if running.starts.cancelled.load(Ordering::SeqCst) {
+                engine.stop().await;
+                return;
+            }
             let endpoints = chatsvc::endpoints::resolve(&engine.session()).await;
             crate::diagnostics::record(format!(
                 "calls: engine ready, registered with the registrar (host {}, registrar {})",
@@ -202,6 +222,10 @@ impl CallLauncher {
             else {
                 return;
             };
+            if running.starts.cancelled.load(Ordering::SeqCst) {
+                engine.stop().await;
+                return;
+            }
             crate::diagnostics::record(
                 "calls: personal engine ready (personal trouter / cpconv)",
             );
@@ -253,6 +277,10 @@ impl CallLauncher {
             else {
                 return;
             };
+            if running.starts.cancelled.load(Ordering::SeqCst) {
+                engine.stop().await;
+                return;
+            }
             crate::diagnostics::record(
                 "calls: personal engine ready (personal trouter / cpconv)",
             );
@@ -606,12 +634,22 @@ where
     let mut last_failure = String::new();
     let mut failures = 0usize;
     loop {
+        if starts.cancelled.load(Ordering::SeqCst) {
+            return None;
+        }
         starts.begin();
-        let (failure, refusal) = match tokio::spawn(start()).await {
+        let handle = tokio::spawn(start());
+        *starts.attempt.lock().expect("attempt lock") = Some(handle.abort_handle());
+        let outcome = handle.await;
+        *starts.attempt.lock().expect("attempt lock") = None;
+        let (failure, refusal) = match outcome {
             Ok(Ok(started)) => return Some(started),
             Ok(Err(error)) => (error.to_string(), refused(&error)),
             Err(join_error) => (format!("start task panicked: {join_error}"), None),
         };
+        if starts.cancelled.load(Ordering::SeqCst) {
+            return None;
+        }
         starts.failed(refusal);
         if session::is_consumer_token_refused(&failure) {
             crate::diagnostics::record("calls: engine not started: personal account");
