@@ -1,6 +1,7 @@
 use std::ffi::OsStr;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(all(embedded_onnxruntime, windows))]
 const COMPRESSED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/onnxruntime.dll.deflate"));
@@ -19,6 +20,8 @@ const LIBRARY_PREFIX: &str = "libonnxruntime-";
 #[cfg(target_os = "linux")]
 const LIBRARY_SUFFIX: &str = ".so";
 
+static PARTIAL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
 pub fn onnxruntime_path() -> Option<PathBuf> {
     if COMPRESSED.is_empty() {
         return None;
@@ -26,16 +29,15 @@ pub fn onnxruntime_path() -> Option<PathBuf> {
     #[cfg(windows)]
     let directory = std::env::current_exe().ok()?.parent()?.to_path_buf();
     #[cfg(target_os = "linux")]
-    let directory = linux_cache_directory();
+    let directory = linux_cache_directory()?;
     extract_into(&directory, COMPRESSED, LIBRARY_PREFIX, LIBRARY_SUFFIX)
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn linux_cache_directory() -> PathBuf {
+fn linux_cache_directory() -> Option<PathBuf> {
     linux_cache_directory_from(
         std::env::var_os("XDG_CACHE_HOME").as_deref(),
         std::env::var_os("HOME").as_deref(),
-        &std::env::temp_dir(),
     )
 }
 
@@ -43,21 +45,95 @@ fn linux_cache_directory() -> PathBuf {
 fn linux_cache_directory_from(
     xdg_cache_home: Option<&OsStr>,
     home: Option<&OsStr>,
-    temp_directory: &Path,
-) -> PathBuf {
+) -> Option<PathBuf> {
     if let Some(cache_home) = xdg_cache_home
         .map(Path::new)
         .filter(|path| path.is_absolute())
     {
-        return cache_home.join("rusty-teams").join("onnxruntime");
+        return Some(cache_home.join("rusty-teams").join("onnxruntime"));
     }
-    if let Some(home_directory) = home.filter(|value| !value.is_empty()).map(Path::new) {
-        return home_directory
-            .join(".cache")
-            .join("rusty-teams")
-            .join("onnxruntime");
+    if let Some(home_directory) = home.map(Path::new).filter(|path| path.is_absolute()) {
+        return Some(
+            home_directory
+                .join(".cache")
+                .join("rusty-teams")
+                .join("onnxruntime"),
+        );
     }
-    temp_directory.join("rusty-teams-onnxruntime")
+    None
+}
+
+#[cfg(unix)]
+fn is_private_owned_metadata(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let current_uid = unsafe { libc::geteuid() };
+    metadata.uid() == current_uid && metadata.mode() & 0o022 == 0
+}
+
+fn ensure_private_directory(directory: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
+        if !directory.exists()
+            && std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(directory)
+                .is_err()
+        {
+            return false;
+        }
+        let Ok(metadata) = std::fs::symlink_metadata(directory) else {
+            return false;
+        };
+        let current_uid = unsafe { libc::geteuid() };
+        if !metadata.file_type().is_dir() || metadata.uid() != current_uid {
+            return false;
+        }
+        if metadata.mode() & 0o022 != 0 {
+            if std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).is_err()
+            {
+                return false;
+            }
+            let Ok(updated) = std::fs::symlink_metadata(directory) else {
+                return false;
+            };
+            return updated.file_type().is_dir() && is_private_owned_metadata(&updated);
+        }
+        true
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(directory).is_ok()
+    }
+}
+
+fn is_trusted_existing_library(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !metadata.file_type().is_file() || metadata.len() == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        is_private_owned_metadata(&metadata)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn create_partial_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o700).custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(path)
 }
 
 fn extract_into(
@@ -69,10 +145,12 @@ fn extract_into(
     if compressed.is_empty() {
         return None;
     }
-    std::fs::create_dir_all(directory).ok()?;
+    if !ensure_private_directory(directory) {
+        return None;
+    }
     let name = format!("{prefix}{:08x}{suffix}", fingerprint(compressed));
     let path = directory.join(&name);
-    if path.is_file() && path.metadata().is_ok_and(|metadata| metadata.len() > 0) {
+    if is_trusted_existing_library(&path) {
         return Some(path);
     }
     remove_older(directory, &name, prefix, suffix);
@@ -80,19 +158,18 @@ fn extract_into(
     flate2::read::DeflateDecoder::new(compressed)
         .read_to_end(&mut library)
         .ok()?;
-    let partial = directory.join(format!(".{name}.{}.partial", std::process::id()));
-    std::fs::write(&partial, &library).ok()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        if std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o755)).is_err() {
-            let _ = std::fs::remove_file(&partial);
-            return None;
-        }
+    let sequence = PARTIAL_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let partial = directory.join(format!(".{name}.{}.{sequence}.partial", std::process::id()));
+    let mut file = create_partial_file(&partial).ok()?;
+    if file.write_all(&library).is_err() || file.sync_all().is_err() {
+        drop(file);
+        let _ = std::fs::remove_file(&partial);
+        return None;
     }
+    drop(file);
     if let Err(error) = std::fs::rename(&partial, &path) {
         let _ = std::fs::remove_file(&partial);
-        if path.is_file() && path.metadata().is_ok_and(|metadata| metadata.len() > 0) {
+        if is_trusted_existing_library(&path) {
             return Some(path);
         }
         log::debug!("failed to place embedded onnxruntime library: {error}");
@@ -119,7 +196,6 @@ fn fingerprint(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write as _;
 
     fn deflate(bytes: &[u8]) -> Vec<u8> {
         let mut encoder =
@@ -131,60 +207,84 @@ mod tests {
     #[test]
     fn extract_into_inflates_reuses_and_prunes_older_versions() {
         let tempdir = tempfile::tempdir().unwrap();
-        let stale = tempdir.path().join("libonnxruntime-00000000.so");
-        let unrelated = tempdir.path().join("keep-me.txt");
+        let target_directory = tempdir.path().join("private");
+        let compressed = deflate(b"onnxruntime test payload");
+        let first = extract_into(&target_directory, &compressed, "libonnxruntime-", ".so")
+            .expect("extracted");
+        let stale = target_directory.join("libonnxruntime-00000000.so");
+        let unrelated = target_directory.join("keep-me.txt");
         std::fs::write(&stale, b"old").unwrap();
         std::fs::write(&unrelated, b"keep").unwrap();
+        // Force re-extraction to verify pruning of older versions.
+        std::fs::remove_file(&first).unwrap();
 
-        let payload = b"onnxruntime test payload";
-        let compressed = deflate(payload);
-        let first =
-            extract_into(tempdir.path(), &compressed, "libonnxruntime-", ".so").expect("extracted");
-        assert_eq!(std::fs::read(&first).unwrap(), payload);
+        let extracted = extract_into(&target_directory, &compressed, "libonnxruntime-", ".so")
+            .expect("re-extracted");
+        assert_eq!(
+            std::fs::read(&extracted).unwrap(),
+            b"onnxruntime test payload"
+        );
         assert!(!stale.exists(), "older library should be removed");
         assert!(unrelated.exists(), "unrelated files must stay");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(&first).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o755);
+            let dir_mode = std::fs::metadata(&target_directory)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            let file_mode = std::fs::metadata(&extracted).unwrap().permissions().mode() & 0o777;
+            assert_eq!(file_mode, 0o700);
         }
 
         let second =
-            extract_into(tempdir.path(), &compressed, "libonnxruntime-", ".so").expect("reused");
-        assert_eq!(first, second);
+            extract_into(&target_directory, &compressed, "libonnxruntime-", ".so").expect("reused");
+        assert_eq!(extracted, second);
         assert!(
-            extract_into(tempdir.path(), &[], "libonnxruntime-", ".so").is_none(),
+            extract_into(&target_directory, &[], "libonnxruntime-", ".so").is_none(),
             "empty payload extracts nothing"
         );
     }
 
+    #[cfg(unix)]
     #[test]
-    fn linux_cache_directory_prefers_absolute_xdg_cache_then_home_then_temp() {
-        let temp = Path::new("/tmp/fallback");
+    fn extract_into_refuses_symlink_directory() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let real_directory = tempdir.path().join("real");
+        std::fs::create_dir(&real_directory).unwrap();
+        let symlink_directory = tempdir.path().join("link");
+        std::os::unix::fs::symlink(&real_directory, &symlink_directory).unwrap();
+
+        let compressed = deflate(b"onnxruntime test payload");
+        assert!(
+            extract_into(&symlink_directory, &compressed, "libonnxruntime-", ".so").is_none(),
+            "symlink cache directory must be refused"
+        );
+    }
+
+    #[test]
+    fn linux_cache_directory_prefers_absolute_xdg_cache_then_home_and_skips_shared_temp() {
         assert_eq!(
             linux_cache_directory_from(
                 Some(OsStr::new("/custom/cache")),
                 Some(OsStr::new("/home/alice")),
-                temp
             ),
-            PathBuf::from("/custom/cache/rusty-teams/onnxruntime")
+            Some(PathBuf::from("/custom/cache/rusty-teams/onnxruntime"))
         );
         assert_eq!(
             linux_cache_directory_from(
                 Some(OsStr::new("relative/cache")),
                 Some(OsStr::new("/home/alice")),
-                temp
             ),
-            PathBuf::from("/home/alice/.cache/rusty-teams/onnxruntime")
+            Some(PathBuf::from("/home/alice/.cache/rusty-teams/onnxruntime"))
         );
         assert_eq!(
-            linux_cache_directory_from(None, Some(OsStr::new("")), temp),
-            PathBuf::from("/tmp/fallback/rusty-teams-onnxruntime")
+            linux_cache_directory_from(None, Some(OsStr::new("relative/home"))),
+            None
         );
-        assert_eq!(
-            linux_cache_directory_from(None, None, temp),
-            PathBuf::from("/tmp/fallback/rusty-teams-onnxruntime")
-        );
+        assert_eq!(linux_cache_directory_from(None, Some(OsStr::new(""))), None);
+        assert_eq!(linux_cache_directory_from(None, None), None);
     }
 }

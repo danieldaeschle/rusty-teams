@@ -465,6 +465,14 @@ mod tests {
     #[test]
     #[cfg(embedded_onnxruntime)]
     fn embedded_onnx_runtime_loads_and_offers_modnet() {
+        let path = embedded::onnxruntime_path().expect("embedded onnxruntime extracts");
+        assert!(path.is_file());
+        assert!(
+            ort::util::probe(&path).is_some_and(|version| version >= ort::MINOR_VERSION),
+            "embedded library {} should satisfy API {}",
+            path.display(),
+            ort::MINOR_VERSION
+        );
         assert!(runtime::environment().is_some());
         let available = rungs(true, runtime::gpu_available(), false);
         assert!(available.iter().any(|rung| rung.spec == MODNET_SMALL));

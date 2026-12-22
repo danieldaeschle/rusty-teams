@@ -10,7 +10,9 @@ VERSION="1.31.1"
 BASE_URL="https://github.com/microsoft/onnxruntime/releases/download/v${VERSION}"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cache_root="${CARGO_TARGET_DIR:-$repo_root/target}/onnxruntime"
+raw_target_dir="${CARGO_TARGET_DIR:-$repo_root/target}"
+mkdir -p "$raw_target_dir"
+cache_root="$(cd "$raw_target_dir" && pwd)/onnxruntime"
 
 resolve_target() {
   if [[ $# -ge 1 && -n "$1" ]]; then

@@ -60,7 +60,9 @@ jobs:
           save-if: false
 
       - name: Fetch the embedded libonnxruntime.so
-        run: echo "CALLING_ONNXRUNTIME_SO=$(scripts/fetch-onnxruntime.sh)" >> "$GITHUB_ENV"
+        run: |
+          so="$(scripts/fetch-onnxruntime.sh)"
+          echo "CALLING_ONNXRUNTIME_SO=$so" >> "$GITHUB_ENV"
 
       - name: Build
         run: cargo build -p app --release --locked
