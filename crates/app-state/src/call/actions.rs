@@ -625,7 +625,18 @@ impl AppState {
         let call = self.call.as_ref().filter(|_| self.call_report_enabled)?;
         let me = self.directory.me.as_ref();
         let own = OwnIdentity {
-            mri: me.map_or_else(String::new, |me| format!("{ORGID_PREFIX}{}", me.user_id)),
+            mri: me.map_or_else(String::new, |me| {
+                let id = me.user_id.as_str();
+                if id.starts_with("8:") {
+                    id.to_owned()
+                } else if id.starts_with("live:") {
+                    format!("8:{id}")
+                } else if id.starts_with(".cid.") {
+                    format!("8:live:{id}")
+                } else {
+                    format!("{ORGID_PREFIX}{id}")
+                }
+            }),
             display_name: me.map_or_else(String::new, |me| me.display_name.clone()),
             email: self.own_email.clone(),
         };
@@ -1214,10 +1225,12 @@ impl AppState {
     }
 
     pub fn start_portal_share(&mut self, kind: ShareKind, _cx: &mut Context<Self>) {
+        crate::diagnostics::record(format!("calls: start_portal_share {kind:?}"));
         self.send_call_command(CallCommand::StartPortalShare(kind));
     }
 
     pub fn stop_call_share(&mut self, _cx: &mut Context<Self>) {
+        crate::diagnostics::record("calls: stop_call_share");
         self.send_call_command(CallCommand::StopShare);
     }
 
@@ -1248,6 +1261,7 @@ impl AppState {
     }
 
     pub fn leave_call(&mut self, _cx: &mut Context<Self>) {
+        crate::diagnostics::record("calls: leave_call");
         self.meeting_switch = None;
         self.send_call_command(CallCommand::Hangup);
     }

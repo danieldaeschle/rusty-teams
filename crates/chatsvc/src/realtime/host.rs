@@ -5,9 +5,10 @@ use super::RealtimeConfig;
 pub const DEFAULT_TROUTER_HOST: &str = "go-eu.trouter.teams.microsoft.com";
 /// Live-captured Teams Free bootstrap host (2026-12-03).
 pub const PERSONAL_TROUTER_HOST: &str = "go.trouter.teams.microsoft.com";
-const TROUTER_DOMAINS: [&str; 2] = [
+const TROUTER_DOMAINS: [&str; 3] = [
     ".trouter.teams.microsoft.com",
     ".trouter.teams.microsoft.us",
+    ".trouter.skype.com",
 ];
 
 /// The bearer is sent to this host, so only Microsoft Trouter names pass.
@@ -67,6 +68,7 @@ mod tests {
         assert!(is_trouter_host("go-eu2.trouter.teams.microsoft.com"));
         assert!(is_trouter_host("go-gcc.trouter.teams.microsoft.com"));
         assert!(is_trouter_host("go.trouter.teams.microsoft.us"));
+        assert!(is_trouter_host("go.trouter.skype.com"));
     }
 
     #[test]

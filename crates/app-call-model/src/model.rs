@@ -31,6 +31,13 @@ use super::view_settings::{CallLayout, ViewSettings};
 pub const ECHO_NAME: &str = "Teams echo";
 pub const ECHO_MRI: &str = calling::signaling::ECHO_BOT_MRI;
 const ORGID_PREFIX: &str = "8:orgid:";
+const LIVE_PREFIX: &str = "8:live:";
+
+pub(crate) fn user_id_from_mri(mri: &str) -> Option<String> {
+    mri.strip_prefix(ORGID_PREFIX)
+        .or_else(|| mri.strip_prefix(LIVE_PREFIX))
+        .map(str::to_owned)
+}
 const BOT_PREFIX: &str = "28:";
 const AVATAR_SHARE: f32 = 0.42;
 const MIN_AVATAR: f32 = 32.;
@@ -218,7 +225,7 @@ impl Tile {
     pub fn invited(mri: &str, name: &str) -> Tile {
         Tile {
             mri: mri.to_owned(),
-            user_id: mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
+            user_id: user_id_from_mri(mri),
             name: name.to_owned(),
             muted: false,
             on_hold: false,
@@ -887,8 +894,25 @@ impl CallModel {
             } else {
                 TileState::Present
             };
-            match self.tiles.iter_mut().find(|tile| tile.mri == entry.mri) {
-                Some(tile) => {
+            let matched_index = self
+                .tiles
+                .iter()
+                .position(|tile| tile.mri == entry.mri)
+                .or_else(|| {
+                    (self.kind == CallKind::Direct
+                        && !entry.mri.starts_with(BOT_PREFIX)
+                        && self.tiles.len() == 1
+                        && self.tiles[0].invited
+                        && !entries.iter().any(|other| other.mri == self.tiles[0].mri))
+                    .then_some(0)
+                });
+            match matched_index {
+                Some(index) => {
+                    let tile = &mut self.tiles[index];
+                    if tile.mri != entry.mri {
+                        tile.mri = entry.mri.clone();
+                        tile.user_id = user_id_from_mri(&entry.mri);
+                    }
                     tile.state = state;
                     tile.muted = entry.muted;
                     tile.on_hold = entry.on_hold;
@@ -904,7 +928,7 @@ impl CallModel {
                 None if entry.mri.starts_with(BOT_PREFIX) => {}
                 None => self.tiles.push(Tile {
                     mri: entry.mri.clone(),
-                    user_id: entry.mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
+                    user_id: user_id_from_mri(&entry.mri),
                     name: entry.display_name.clone(),
                     muted: entry.muted,
                     on_hold: entry.on_hold,

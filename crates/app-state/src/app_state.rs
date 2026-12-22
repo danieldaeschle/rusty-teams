@@ -2628,7 +2628,46 @@ impl AppState {
                     cx.emit(AppEvent::CustomEmoji);
                 }
                 self.resend_pending_receipts(&session);
-                self.start_personal_realtime(session, cx);
+                self.start_personal_realtime(session.clone(), cx);
+                if self.call_launcher.is_none() {
+                    let identity = match self.directory.me.as_ref() {
+                        Some(me) => calling::signaling::SelfIdentity {
+                            object_id: me.user_id.clone(),
+                            display_name: me.display_name.clone(),
+                        },
+                        None => calling::signaling::SelfIdentity {
+                            object_id: String::new(),
+                            display_name: String::new(),
+                        },
+                    };
+                    if !identity.object_id.is_empty() {
+                        let (ring_tx, mut ring_rx) =
+                            tokio::sync::mpsc::unbounded_channel::<calling::EngineEvent>();
+                        let launcher = crate::call::launcher::CallLauncher::start_personal_from_session(
+                            session.clone(),
+                            true,
+                            identity,
+                            move |event| {
+                                let _ = ring_tx.send(event);
+                            },
+                        );
+                        launcher.set_default_camera(self.call_camera.clone());
+                        launcher.set_default_mic(self.call_mic);
+                        self.call_launcher = Some(launcher);
+                        cx.spawn(async move |this, cx| {
+                            while let Some(event) = ring_rx.recv().await {
+                                let updated = this.update(cx, |state, cx| {
+                                    state.on_engine_event(event, cx);
+                                    cx.notify();
+                                });
+                                if updated.is_err() {
+                                    break;
+                                }
+                            }
+                        })
+                        .detach();
+                    }
+                }
                 self.resend_outbox(cx);
                 cx.emit(AppEvent::Directory);
             }

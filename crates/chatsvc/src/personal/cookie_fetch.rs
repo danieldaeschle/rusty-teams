@@ -18,6 +18,9 @@ const PERSONAL_FETCH_HOSTS: &[HostRule] = &[
     HostRule::Exact("noam.presence.teams.live.com"),
     HostRule::Exact("emea.presence.teams.live.com"),
     HostRule::Exact("apac.presence.teams.live.com"),
+    HostRule::Exact("api.flightproxy.skype.com"),
+    HostRule::Exact("edge.skype.com"),
+    HostRule::Exact("go.trouter.skype.com"),
 ];
 
 pub(super) const PERSONAL_COOKIE_FETCH: &str =
