@@ -2303,7 +2303,7 @@ impl SidebarView {
             }
         }
         self.request_lazy_data(team_keys, Vec::new(), cx);
-        !sidebar.teams.is_empty()
+        !teams.is_empty()
     }
 }
 
