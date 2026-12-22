@@ -7,20 +7,23 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState},
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::Gif;
 
+use super::emoji_popup::custom_image;
 use super::skin_tone_choices::{tone_badge, tone_choices};
 use crate::active_locale::ActiveLocale;
-use crate::app_state::AppState;
+use crate::app_state::{AppEvent, AppState};
 use crate::emoji;
 use crate::emoticons;
 use crate::gifs::{self, GifError};
 use crate::i18n::{tr, tr_with};
 use crate::remote_image::{RemoteImage, image_source};
+use crate::rows::custom_emoji_image;
 use crate::stickers::{self, Sticker};
 use crate::theme;
 
@@ -47,16 +50,18 @@ const TILE_RADIUS: f32 = 6.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Emoji,
+    Custom,
     Gif,
     Sticker,
 }
 
 impl Tab {
-    const ALL: [Tab; 3] = [Tab::Emoji, Tab::Gif, Tab::Sticker];
+    const ALL: [Tab; 4] = [Tab::Emoji, Tab::Custom, Tab::Gif, Tab::Sticker];
 
     fn key(self) -> &'static str {
         match self {
             Tab::Emoji => "emoji",
+            Tab::Custom => "custom",
             Tab::Gif => "gif",
             Tab::Sticker => "sticker",
         }
@@ -69,6 +74,7 @@ impl Tab {
     fn label(self) -> String {
         match self {
             Tab::Emoji => tr("fun_picker.tab_emoji"),
+            Tab::Custom => tr("fun_picker.custom"),
             Tab::Gif => tr("fun_picker.tab_gif"),
             Tab::Sticker => tr("fun_picker.tab_sticker"),
         }
@@ -76,7 +82,7 @@ impl Tab {
 
     fn placeholder(self) -> String {
         match self {
-            Tab::Emoji => tr("fun_picker.search_emoji"),
+            Tab::Emoji | Tab::Custom => tr("fun_picker.search_emoji"),
             Tab::Gif => tr("fun_picker.search_gifs"),
             Tab::Sticker => tr("fun_picker.search_stickers"),
         }
@@ -124,22 +130,40 @@ pub struct FunPicker {
     chip: StickerChip,
     sticker_rows: Vec<Vec<&'static Sticker>>,
     sticker_scroll: UniformListScrollHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<FunPickerEvent> for FunPicker {}
 
-fn emoji_rows(query: &str, recent: &[String]) -> Vec<EmojiRow> {
-    let chunked = |glyphs: Vec<String>| -> Vec<EmojiRow> {
-        glyphs
-            .chunks(EMOJI_COLUMNS)
-            .map(|chunk| EmojiRow::Cells(chunk.to_vec()))
-            .collect()
-    };
+fn chunked(glyphs: Vec<String>) -> Vec<EmojiRow> {
+    glyphs
+        .chunks(EMOJI_COLUMNS)
+        .map(|chunk| EmojiRow::Cells(chunk.to_vec()))
+        .collect()
+}
+
+/// Org emoji are not in the catalog: match their name, with or without the colons.
+fn matching_custom(query: &str, custom: &[String]) -> Vec<String> {
+    let name = query.trim_matches(':').to_lowercase();
+    custom
+        .iter()
+        .filter(|key| {
+            chatsvc::custom_emoji(key)
+                .is_some_and(|emoji| emoji.name.to_lowercase().contains(&name))
+        })
+        .cloned()
+        .collect()
+}
+
+fn emoji_rows(query: &str, recent: &[String], custom: &[String]) -> Vec<EmojiRow> {
     if !query.is_empty() {
-        let found = emoji::search(query, recent, EMOJI_SEARCH_LIMIT)
+        let found = matching_custom(query, custom)
             .into_iter()
-            .map(|found| found.glyph.to_owned())
+            .chain(
+                emoji::search(query, recent, EMOJI_SEARCH_LIMIT)
+                    .into_iter()
+                    .map(|found| found.glyph.to_owned()),
+            )
             .collect();
         return chunked(found);
     }
@@ -201,12 +225,13 @@ impl FunPicker {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(Tab::Emoji.placeholder()));
         let subscriptions = [
+            cx.subscribe(&app, Self::on_app_event),
             cx.subscribe_in(&input, window, Self::on_input_event),
             cx.observe_global_in::<ActiveLocale>(window, |this, window, cx| {
                 this.input.update(cx, |input, cx| {
                     input.set_placeholder(this.tab.placeholder(), window, cx);
                 });
-                if this.tab == Tab::Emoji && !this.query.is_empty() {
+                if matches!(this.tab, Tab::Emoji | Tab::Custom) && !this.query.is_empty() {
                     this.refresh(false, cx);
                 }
             }),
@@ -218,7 +243,7 @@ impl FunPicker {
             input,
             tab: Tab::Emoji,
             query: String::new(),
-            emoji_rows: emoji_rows("", &recent.glyphs()),
+            emoji_rows: emoji_rows("", &recent.glyphs(), &[]),
             recent,
             popover: None,
             skin_tone,
@@ -242,13 +267,21 @@ impl FunPicker {
         let store = self.app.read(cx).store.clone();
         self.recent.reload(&store);
         self.skin_tone = teams_core::skin_tone(&store);
+        self.app.update(cx, AppState::load_custom_emoji);
         self.tab = store
             .meta(TAB_KEY)
             .ok()
             .flatten()
             .and_then(|key| Tab::from_key(&key))
+            .filter(|&tab| tab != Tab::Custom || self.has_custom_tab(cx))
             .unwrap_or(Tab::Emoji);
         self.show_tab(window, cx);
+    }
+
+    /// An account without org emoji has no tab for them.
+    fn has_custom_tab(&self, cx: &App) -> bool {
+        let app = self.app.read(cx);
+        !app.custom_emoji.is_empty() || app.custom_emoji_loading()
     }
 
     fn set_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
@@ -274,8 +307,8 @@ impl FunPicker {
     fn refresh(&mut self, debounce: bool, cx: &mut Context<Self>) {
         self.tone_menu = None;
         match self.tab {
-            Tab::Emoji => {
-                self.emoji_rows = emoji_rows(&self.query, &self.recent.glyphs());
+            Tab::Emoji | Tab::Custom => {
+                self.rebuild_emoji_rows(cx);
                 self.emoji_scroll.scroll_to_item(0, ScrollStrategy::Top);
             }
             Tab::Gif => self.search_gifs(debounce, cx),
@@ -285,6 +318,46 @@ impl FunPicker {
             }
         }
         cx.notify();
+    }
+
+    fn rebuild_emoji_rows(&mut self, cx: &App) {
+        let custom = &self.app.read(cx).custom_emoji;
+        self.emoji_rows = if self.tab == Tab::Custom {
+            chunked(matching_custom(&self.query, custom))
+        } else {
+            emoji_rows(&self.query, &self.recent.reaction_glyphs(custom), custom)
+        };
+    }
+
+    fn on_app_event(&mut self, _: Entity<AppState>, event: &AppEvent, cx: &mut Context<Self>) {
+        match event {
+            // Keeps the scroll position: the catalog can arrive while browsing.
+            AppEvent::CustomEmoji => {
+                self.rebuild_emoji_rows(cx);
+                cx.notify();
+            }
+            AppEvent::Images(_) if !self.app.read(cx).custom_emoji.is_empty() => cx.notify(),
+            _ => {}
+        }
+    }
+
+    fn request_visible_images(&self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        let directory = &self.app.read(cx).directory;
+        let images: Vec<_> = self.emoji_rows[range]
+            .iter()
+            .filter_map(|row| match row {
+                EmojiRow::Cells(glyphs) => Some(glyphs),
+                EmojiRow::Header(_) => None,
+            })
+            .flatten()
+            .filter(|glyph| chatsvc::custom_emoji(glyph).is_some())
+            .filter_map(|glyph| custom_emoji_image(glyph))
+            .filter(|image| directory.image(&image.url).is_none())
+            .collect();
+        if !images.is_empty() {
+            let app = self.app.clone();
+            cx.defer(move |cx| app.update(cx, |state, cx| state.request_images(images, cx)));
+        }
     }
 
     fn on_input_event(
@@ -302,7 +375,7 @@ impl FunPicker {
                     self.refresh(true, cx);
                 }
             }
-            InputEvent::PressEnter { .. } if self.tab == Tab::Emoji => {
+            InputEvent::PressEnter { .. } if matches!(self.tab, Tab::Emoji | Tab::Custom) => {
                 let first = self.emoji_rows.iter().find_map(|row| match row {
                     EmojiRow::Cells(glyphs) => glyphs.first().cloned(),
                     EmojiRow::Header(_) => None,
@@ -402,7 +475,7 @@ impl FunPicker {
         div()
             .id(("fun-picker-tab", tab as usize))
             .h(px(32.))
-            .px(px(14.))
+            .px(px(10.))
             .flex()
             .items_center()
             .cursor_pointer()
@@ -469,6 +542,7 @@ impl FunPicker {
             let toneable = emoticons::is_toneable(glyph);
             let shown = emoticons::with_tone(glyph, self.skin_tone);
             let picked = shown.clone();
+            let custom_name = chatsvc::custom_emoji(glyph).map(|emoji| format!(":{}:", emoji.name));
             div()
                 .id(("fun-picker-emoji", cell_id))
                 .relative()
@@ -482,7 +556,12 @@ impl FunPicker {
                 .font_family(theme::EMOJI_FONT_FAMILY)
                 .cursor_pointer()
                 .hover(|cell| cell.bg(theme::popup_hover()))
-                .child(emoticons::emoji_presentation(&shown))
+                .map(|cell| match custom_name {
+                    Some(name) => cell
+                        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+                        .child(custom_image(glyph, &self.app.read(cx).directory, 22.)),
+                    None => cell.child(emoticons::emoji_presentation(&shown)),
+                })
                 .when(toneable, |cell| {
                     let base = glyph.clone();
                     cell.child(tone_badge()).on_mouse_down(
@@ -505,16 +584,20 @@ impl FunPicker {
 
     fn render_emoji(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.emoji_rows.is_empty() {
-            return Self::message(tr_with(
-                "fun_picker.no_emoji_results",
-                &[("query", &self.query)],
-            ))
-            .into_any_element();
+            let text = if !self.query.is_empty() {
+                tr_with("fun_picker.no_emoji_results", &[("query", &self.query)])
+            } else if self.app.read(cx).custom_emoji_loading() {
+                tr("new_chat.searching")
+            } else {
+                tr("fun_picker.no_emoji_found")
+            };
+            return Self::message(text).into_any_element();
         }
         uniform_list(
             "fun-picker-emoji-list",
             self.emoji_rows.len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                this.request_visible_images(range.clone(), cx);
                 range
                     .map(|index| this.emoji_row(index, cx))
                     .collect::<Vec<_>>()
@@ -751,9 +834,14 @@ impl FunPicker {
 
 impl Render for FunPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = Tab::ALL.map(|tab| self.tab_button(tab, cx));
+        let has_custom = self.has_custom_tab(cx) || self.tab == Tab::Custom;
+        let tabs = Tab::ALL
+            .into_iter()
+            .filter(|&tab| tab != Tab::Custom || has_custom)
+            .map(|tab| self.tab_button(tab, cx))
+            .collect::<Vec<_>>();
         let body = match self.tab {
-            Tab::Emoji => self.render_emoji(cx),
+            Tab::Emoji | Tab::Custom => self.render_emoji(cx),
             Tab::Gif => self.render_gifs(cx),
             Tab::Sticker => self.render_stickers(cx),
         };
@@ -782,7 +870,10 @@ impl Render for FunPicker {
 
 #[cfg(test)]
 mod tests {
-    use super::{EmojiRow, STICKER_COLUMNS, StickerChip, Tab, emoji_rows, masonry, sticker_rows};
+    use super::{
+        EmojiRow, STICKER_COLUMNS, StickerChip, Tab, emoji_rows, masonry, matching_custom,
+        sticker_rows,
+    };
 
     #[test]
     fn tabs_round_trip_through_their_keys() {
@@ -801,12 +892,22 @@ mod tests {
     #[test]
     fn emoji_rows_lead_with_recent_and_filter_by_query() {
         let recent = vec!["\u{1F44D}".to_owned()];
-        let rows = emoji_rows("", &recent);
+        let rows = emoji_rows("", &recent, &[]);
         assert!(matches!(rows[0], EmojiRow::Header("fun_picker.recent")));
         assert!(matches!(&rows[1], EmojiRow::Cells(cells) if cells == &recent));
-        let found = emoji_rows("thumbs", &recent);
+        let found = emoji_rows("thumbs", &recent, &[]);
         assert!(!found.is_empty());
         assert!(found.iter().all(|row| matches!(row, EmojiRow::Cells(_))));
+    }
+
+    #[test]
+    fn org_emoji_are_found_by_name() {
+        let custom = vec!["team-party;0-demo-d2-abc".to_owned()];
+        assert_eq!(matching_custom("", &custom), custom);
+        assert_eq!(matching_custom(":Team-Par", &custom), custom);
+        assert!(matching_custom("coffee", &custom).is_empty());
+        let found = emoji_rows("team-par", &[], &custom);
+        assert!(matches!(&found[0], EmojiRow::Cells(cells) if cells[0] == custom[0]));
     }
 
     #[test]

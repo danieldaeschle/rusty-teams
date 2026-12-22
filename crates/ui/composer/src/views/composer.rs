@@ -1458,7 +1458,24 @@ impl Composer {
     fn insert_emoji(&mut self, glyph: &str, window: &mut Window, cx: &mut Context<Self>) {
         let range = self.selection(cx);
         let cursor = range.end;
-        self.replace_text(range, glyph, cursor, window, cx);
+        match chatsvc::custom_emoji(glyph) {
+            Some(_) if !self.draft.in_code(range.start) => {
+                let before = self.draft.clone();
+                let end = self.draft.replace_with_custom_emoji(range, glyph);
+                self.finish_conversion(before, end, window, cx);
+                // Backspace removes the emoji, there is no typed text to bring back.
+                self.conversion = None;
+                self.schedule_draft_save(cx);
+            }
+            // Code keeps plain text.
+            Some(emoji) => {
+                let name = format!(":{}:", emoji.name);
+                self.replace_text(range, &name, cursor, window, cx);
+            }
+            None => {
+                self.replace_text(range, glyph, cursor, window, cx);
+            }
+        }
         self.remember_emoji(glyph, cx);
         cx.notify();
     }
