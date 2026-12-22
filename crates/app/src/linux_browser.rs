@@ -1634,7 +1634,10 @@ impl session::Transport for LinuxTransport {
         })
     }
 
-    fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+    fn diagnose(
+        &self,
+        apps: &'static [session::App],
+    ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
         Box::pin(async move {
             self.wait_if_busy().await;
             self.refuse_another_browser().await?;
@@ -1644,7 +1647,7 @@ impl session::Transport for LinuxTransport {
                     app_tab_open: false,
                 });
             }
-            let diagnosis = self.inner.diagnose().await?;
+            let diagnosis = self.inner.diagnose(apps).await?;
             if diagnosis.login_pending || diagnosis.app_tab_open {
                 return Ok(diagnosis);
             }

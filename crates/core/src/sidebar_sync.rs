@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use chatsvc::{ConversationState, MentionActivity};
 use chrono::{DateTime, Duration, Utc};
 use store::{ChannelReadState, ChatRecord, Store};
+use tokio::sync::broadcast;
 
 use crate::bot_partners::BotPartners;
 use crate::channel_mentions::channel_mentions;
@@ -115,11 +117,17 @@ impl<R: Remote> SyncEngine<R> {
             self.refresh_notes_chat(states.as_deref(), &my_user_id)
                 .await,
         );
-        self.apply_channel_read_states(states.as_deref(), &my_user_id, app_horizon_ms);
-        self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, app_horizon_ms);
+        {
+            // A mark-all response can arrive while the sidebar's requests are in flight.
+            let known = self.app_channel_horizon_ms.lock().unwrap();
+            let horizon = app_horizon_ms.max(*known);
+            self.apply_channel_read_states(states.as_deref(), &my_user_id, horizon);
+            self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, horizon);
+        }
         self.apply_muted_chats(states);
         if full {
             if complete {
+                kept_ids.extend(self.folder_chat_ids()?);
                 self.store.remove_chats_except(&kept_ids)?;
             }
             self.store.set_meta_time(META_CHATS_FULL_AT, Utc::now())?;
@@ -145,16 +153,39 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     fn drop_chats_hidden_by_chatsvc(&self, states: Option<&[ConversationState]>) -> Result<()> {
+        let states = states.unwrap_or_default();
         let reported: Vec<&str> = states
-            .unwrap_or_default()
             .iter()
             .filter(|state| state.hidden == Some(true))
             .map(|state| state.id.as_str())
             .collect();
-        let hidden_by_time: Vec<&str> = states
-            .unwrap_or_default()
+        let timed_ids: Vec<String> = states
             .iter()
-            .filter(|state| self.cached_chat_hidden_by_time(state))
+            .filter(|state| state.hidden_at_ms.is_some())
+            .map(|state| state.id.clone())
+            .collect();
+        let cached_times = self
+            .store
+            .chat_last_message_times(&timed_ids)
+            .unwrap_or_else(|_| {
+                // Preserve the best-effort per-chat lookup on a bulk read failure.
+                // Explicit server hide flags must still be applied.
+                timed_ids
+                    .iter()
+                    .filter_map(|id| self.store.chat(id).ok().flatten())
+                    .map(|chat| (chat.id, chat.last_message_at))
+                    .collect()
+            });
+        let hidden_by_time: Vec<&str> = states
+            .iter()
+            .filter(|state| {
+                let Some(hidden_at_ms) = state.hidden_at_ms else {
+                    return false;
+                };
+                cached_times.get(&state.id).is_some_and(|last_message_at| {
+                    last_message_at.is_none_or(|last| last.timestamp_millis() <= hidden_at_ms)
+                })
+            })
             .map(|state| state.id.as_str())
             .collect();
         let now = Utc::now();
@@ -176,18 +207,6 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
-    fn cached_chat_hidden_by_time(&self, state: &ConversationState) -> bool {
-        let Some(hidden_at_ms) = state.hidden_at_ms else {
-            return false;
-        };
-        match self.store.chat(&state.id) {
-            Ok(Some(chat)) => chat
-                .last_message_at
-                .is_none_or(|last| last.timestamp_millis() <= hidden_at_ms),
-            _ => false,
-        }
-    }
-
     async fn refresh_app_channel_horizon(&self) -> i64 {
         match self.remote.app_consumption_horizon().await {
             Ok(horizon) => {
@@ -200,6 +219,17 @@ impl<R: Remote> SyncEngine<R> {
                 *self.app_channel_horizon_ms.lock().unwrap()
             }
         }
+    }
+
+    pub(crate) async fn refresh_marked_channel_mentions(&self) {
+        let Ok(my_user_id) = self.my_user_id().await else {
+            return;
+        };
+        let (states, mentions) =
+            tokio::join!(self.refresh_chat_states(), self.refresh_activity_feed());
+        let known = self.app_channel_horizon_ms.lock().unwrap();
+        self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, *known);
+        let _ = self.events.send(CoreEvent::SidebarChanged);
     }
 
     fn apply_channel_mentions(
@@ -271,9 +301,143 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     fn remember_chat_continuation(&self, continuation: Option<String>) -> Result<()> {
+        self.folder_chat_paging
+            .lock()
+            .unwrap()
+            .adopt_continuation(continuation.clone());
         let mut paging = self.chat_paging.lock().unwrap();
         paging.adopt_continuation(continuation);
         store_chat_paging(&self.store, &paging)
+    }
+
+    fn folder_chat_ids(&self) -> Result<std::collections::BTreeSet<String>> {
+        let mut candidates = std::collections::BTreeSet::new();
+        for folder in self.store.folders()? {
+            if !matches!(folder.kind.as_str(), "Favorites" | "UserCreated") {
+                continue;
+            }
+            for id in folder.conversation_ids {
+                if is_folder_chat(&id) {
+                    candidates.insert(id);
+                }
+            }
+        }
+        Ok(candidates)
+    }
+
+    /// Folder membership is independent of the recent-chat paging cursor.
+    /// Returns false while an older history page still has to be searched for a missing chat.
+    pub async fn fill_folder_chats(&self) -> Result<bool> {
+        use futures_util::{StreamExt, stream};
+        let candidates = self.folder_chat_ids()?;
+        if candidates.is_empty() {
+            return Ok(true);
+        }
+        let candidate_list: Vec<String> = candidates.iter().cloned().collect();
+        let existing = self.store.existing_chat_ids(&candidate_list)?;
+        let misses = self.folder_chat_misses.lock().unwrap().clone();
+        let missing: Vec<String> = candidates
+            .into_iter()
+            .filter(|id| !existing.contains(id) && !misses.contains(id))
+            .collect();
+        if missing.is_empty() {
+            return Ok(true);
+        }
+        let me = self.my_user_id().await?;
+        let mut requests = stream::iter(missing)
+            .map(|id: String| async move {
+                let result = self.remote.chat(&id).await;
+                (id, result)
+            })
+            .buffer_unordered(3);
+        let mut items = Vec::new();
+        let mut unresolved = Vec::new();
+        let mut permanent_misses = Vec::new();
+        let mut first_error = None;
+        while let Some((id, result)) = requests.next().await {
+            match result {
+                Ok(chat) if chat.id == id => items.push(chat),
+                Ok(_) => permanent_misses.push(id),
+                Err(Error::Graph(graph::Error::Session(session::Error::Api {
+                    status: 404,
+                    ..
+                }))) => unresolved.push(id),
+                // A confirmed roster denial stays missed. A plain 403 can clear once
+                // authorization recovers, so it is retried with the other transient errors.
+                Err(
+                    Error::Graph(graph::Error::NotAMember)
+                    | Error::UnknownConversation(_)
+                    | Error::Unsupported(_)
+                    | Error::Graph(graph::Error::Session(session::Error::Api {
+                        status: 400, ..
+                    })),
+                ) => permanent_misses.push(id),
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+        }
+        // Live messages or normal pagination may have filled a row during the fetch.
+        if !items.is_empty() {
+            let fetched_ids: Vec<String> = items.iter().map(|chat| chat.id.clone()).collect();
+            let now_existing = self.store.existing_chat_ids(&fetched_ids)?;
+            let page = ChatsPage {
+                items: items
+                    .into_iter()
+                    .filter(|chat| !now_existing.contains(&chat.id))
+                    .collect(),
+                next_link: None,
+            };
+            if !page.items.is_empty() {
+                self.resolve_bot_partners(&page.items, &me).await;
+                self.store_external_people().await?;
+                self.store_older_page(&me, &page)?;
+                let _ = self.events.send(CoreEvent::SidebarChanged);
+            }
+            // A chat hidden in Teams is dropped on store; asking again gives the same answer.
+            let stored = self.store.existing_chat_ids(&fetched_ids)?;
+            permanent_misses.extend(fetched_ids.into_iter().filter(|id| !stored.contains(id)));
+        }
+        // A 404 may sit on a later history page. Read one page per pass, and remember
+        // the id only once that walk is finished. A page already in flight has not
+        // been checked, so those ids stay eligible.
+        let mut fallback_error = None;
+        let mut searched = true;
+        if !unresolved.is_empty() {
+            let now_existing = self.store.existing_chat_ids(&unresolved)?;
+            let mut still_missing: Vec<String> = unresolved
+                .into_iter()
+                .filter(|id| !now_existing.contains(id))
+                .collect();
+            if !still_missing.is_empty() && !self.is_loading_older_chats() {
+                match self.load_folder_history_page().await {
+                    Ok(()) => {
+                        let after_page = self.store.existing_chat_ids(&still_missing)?;
+                        still_missing.retain(|id| !after_page.contains(id));
+                    }
+                    Err(error) => fallback_error = Some(error),
+                }
+            }
+            if self.history_search_finished() {
+                let stored = self.store.existing_chat_ids(&still_missing)?;
+                still_missing.retain(|id| !stored.contains(id));
+                permanent_misses.extend(still_missing);
+            } else {
+                searched = still_missing.is_empty() || !self.history_search_can_continue();
+            }
+        }
+        if !permanent_misses.is_empty() {
+            self.folder_chat_misses
+                .lock()
+                .unwrap()
+                .extend(permanent_misses);
+        }
+        if let Some(error) = first_error.or(fallback_error) {
+            return Err(error);
+        }
+        Ok(searched)
     }
 
     pub fn has_older_chats(&self) -> bool {
@@ -284,13 +448,61 @@ impl<R: Remote> SyncEngine<R> {
         self.chat_paging.lock().unwrap().is_loading()
     }
 
+    /// One of the history readers has walked every page.
+    fn history_search_finished(&self) -> bool {
+        [&self.chat_paging, &self.folder_chat_paging]
+            .into_iter()
+            .any(|paging| {
+                let paging = paging.lock().unwrap();
+                paging.is_exhausted() && !paging.is_loading()
+            })
+    }
+
+    fn history_search_can_continue(&self) -> bool {
+        [&self.chat_paging, &self.folder_chat_paging]
+            .into_iter()
+            .any(|paging| paging.lock().unwrap().is_loading())
+            || self.folder_chat_paging.lock().unwrap().has_more()
+    }
+
+    async fn load_folder_history_page(&self) -> Result<()> {
+        let Some((link, epoch)) = self.folder_chat_paging.lock().unwrap().begin() else {
+            return Ok(());
+        };
+        let fetched = self.fetch_older_chats(&link).await;
+        let mut paging = self.folder_chat_paging.lock().unwrap();
+        if !paging.is_current(epoch) {
+            paging.finish(epoch, None);
+            return Ok(());
+        }
+        let result = fetched.and_then(|(user_id, page)| {
+            self.store_older_page(&user_id, &page)?;
+            paging.finish(epoch, page.next_link);
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+            Ok(())
+        });
+        match &result {
+            // An expired link never works again; the next full refresh brings a new one.
+            Err(error) if crate::engine::is_stale_link(error) => paging.fail(epoch),
+            Err(_) => paging.keep_for_retry(),
+            Ok(()) => {}
+        }
+        result
+    }
+
     pub async fn load_older_chats(&self) -> Result<usize> {
         let Some((link, epoch)) = self.chat_paging.lock().unwrap().begin() else {
             return Ok(0);
         };
+        let mut guard = ChatPagingLoadGuard {
+            paging: &self.chat_paging,
+            events: &self.events,
+            finished: false,
+        };
         let _ = self.events.send(CoreEvent::SidebarChanged);
         let fetched = self.fetch_older_chats(&link).await;
         let loaded = self.apply_older_chats(fetched, epoch);
+        guard.finished = true;
         let _ = self.events.send(CoreEvent::SidebarChanged);
         loaded
     }
@@ -395,7 +607,15 @@ impl<R: Remote> SyncEngine<R> {
             )
         })?;
         self.name_departed_partners(&page.items, &mut records, my_user_id);
+        self.keep_confirmed_reads(&mut records);
         Ok((records, hidden))
+    }
+
+    pub(crate) fn keep_confirmed_reads(&self, records: &mut [ChatRecord]) {
+        self.confirmed_reads
+            .lock()
+            .unwrap()
+            .apply(records, std::time::Instant::now());
     }
 
     fn any_chat_changed(&self, records: &[ChatRecord]) -> Result<bool> {
@@ -510,6 +730,12 @@ impl<R: Remote> SyncEngine<R> {
     }
 }
 
+/// Chats a folder can hold. Channels (`@thread.tacv2`) and message links stay on the team list.
+/// Work 1:1 chats use `@unq.gbl.spaces`; group and meeting chats use `@thread.v2`.
+fn is_folder_chat(id: &str) -> bool {
+    id.ends_with("@unq.gbl.spaces") || id.ends_with("@thread.v2")
+}
+
 /// Graph refuses `/me/joinedTeams` for a guest of an org that does not let guests read its groups
 /// (`GetUserGroupsRequest` … Forbidden), while Teams itself still lists the teams.
 fn is_forbidden(error: &Error) -> bool {
@@ -568,4 +794,22 @@ fn store_chat_paging(store: &Store, paging: &ChatPaging) -> Result<()> {
     store.set_meta(META_CHATS_NEXT_LINK, paging.next_link().unwrap_or_default())?;
     store.set_meta(META_CHATS_EXHAUSTED, &paging.is_exhausted().to_string())?;
     Ok(())
+}
+
+struct ChatPagingLoadGuard<'a> {
+    paging: &'a Mutex<ChatPaging>,
+    events: &'a broadcast::Sender<CoreEvent>,
+    finished: bool,
+}
+
+impl Drop for ChatPagingLoadGuard<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.paging
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .cancel();
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+    }
 }

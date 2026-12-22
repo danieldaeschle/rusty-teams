@@ -324,6 +324,10 @@ impl Ams {
         let mut stored = None;
         for attempt in 0..2 {
             if attempt > 0 {
+                // The page path's image retry runs the CSA token lookup again before a new
+                // create. Reuse of the object is fine; a content PUT after 401 still needs
+                // that same sign-in gate, including after reconnect advanced the Skype cache.
+                let _ = self.session.access_token(App::Teams, &scope, false).await?;
                 let (fresh, _) = crate::authz::skype_token(&self.session, authz_urls).await?;
                 skype_token = fresh;
             }

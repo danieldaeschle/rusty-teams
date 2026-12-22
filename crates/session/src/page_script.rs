@@ -245,6 +245,7 @@ mod tests {
 
         fn diagnose(
             &self,
+            _: &'static [App],
         ) -> crate::transport::BoxFuture<'_, crate::error::Result<crate::transport::Diagnosis>>
         {
             Box::pin(async { Ok(crate::transport::Diagnosis::default()) })

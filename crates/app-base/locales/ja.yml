@@ -307,6 +307,11 @@ settings:
       detail: "予定表の週・月と日付の選択はこの曜日から始まります"
       auto: "自動 (%{day})"
   chats:
+    customize_view: "ビューのカスタマイズ"
+    viewing_chats_channels: "チャットとチャネルの表示"
+    viewing_chats_channels_detail: "チャット、チーム、チャネルをサイドバーに表示する方法を選択します。"
+    combined: "結合"
+    separate: "個別"
     channel_newest_first: "新しいアクティビティ順"
     channel_oldest_first: "古い順"
     channel_posts: "チャネルの投稿"
@@ -2249,6 +2254,9 @@ attachments:
   upload_failed: "アップロードに失敗しました。"
   uploading: "アップロード中 %{percent} %"
 card:
+  image_unavailable: "画像を表示できません"
+  unknown_app: "不明なアプリ"
+  via_app: "%{app} 経由"
   collapse: "折りたたむ"
   copy_code: "コードをコピー"
   expand_lines: "展開 (残り %{hidden} 行)"

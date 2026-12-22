@@ -333,6 +333,11 @@ settings:
       detail: Les semaines, les mois et les sélecteurs de date du calendrier commencent ce jour-là
       auto: "Automatique (%{day})"
   chats:
+    customize_view: "Personnaliser l’affichage"
+    viewing_chats_channels: "Affichage des conversations et des canaux"
+    viewing_chats_channels_detail: "Choisissez comment afficher les conversations, équipes et canaux dans la barre latérale."
+    combined: "Combiné"
+    separate: "Séparé"
     channel_newest_first: "Activité la plus récente d'abord"
     channel_oldest_first: "Plus anciens d'abord"
     channel_posts: "Publications des canaux"
@@ -2374,6 +2379,9 @@ attachments:
   upload_failed: "Échec de l'importation."
   uploading: "Importation %{percent} %"
 card:
+  image_unavailable: "Image indisponible"
+  unknown_app: "Application inconnue"
+  via_app: "Via %{app}"
   collapse: "Réduire"
   copy_code: "Copier le code"
   expand_lines: "Développer (%{hidden} lignes de plus)"

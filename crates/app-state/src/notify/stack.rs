@@ -586,6 +586,7 @@ mod tests {
                 id: "bbbb-02".into(),
                 name: "Fabrikam".into(),
                 guest: true,
+                member: false,
             },
             conversation_id: "b".into(),
             message_id: "m".into(),

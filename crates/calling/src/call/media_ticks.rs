@@ -900,7 +900,7 @@ pub(super) async fn restart_ice(
 /// Only a replacement initiated by this recovery can trigger a retry. A planned
 /// mixer switch keeps its own failure handling and timeout.
 pub(super) fn close_failed_peer(s: &mut DriveState, pending: &NextPeer) {
-    pending.session.peer.close();
+    close_pending_peer(&pending.session.peer);
     if pending.recovery {
         s.restart_at = retry_restart_at(s.reconnect_deadline, Instant::now());
     }

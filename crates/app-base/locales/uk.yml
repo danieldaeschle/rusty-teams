@@ -333,6 +333,11 @@ settings:
       detail: "Тижні й місяці календаря та вибір дати починаються з цього дня"
       auto: "Автоматично (%{day})"
   chats:
+    customize_view: "Налаштувати подання"
+    viewing_chats_channels: "Перегляд чатів і каналів"
+    viewing_chats_channels_detail: "Виберіть, як чати, команди та канали відображатимуться на бічній панелі."
+    combined: "Об’єднане"
+    separate: "Окреме"
     channel_newest_first: "Спершу нещодавно активні"
     channel_oldest_first: "Спершу давні"
     channel_posts: "Дописи каналу"
@@ -2374,6 +2379,9 @@ attachments:
   upload_failed: "Не вдалося вивантажити."
   uploading: "Вивантаження %{percent} %"
 card:
+  image_unavailable: "Зображення недоступне"
+  unknown_app: "Невідомий застосунок"
+  via_app: "Через %{app}"
   collapse: "Згорнути"
   copy_code: "Копіювати код"
   expand_lines: "Розгорнути (ще рядків: %{hidden})"

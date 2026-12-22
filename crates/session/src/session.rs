@@ -620,7 +620,7 @@ impl Session {
                     refusals = if refused { refusals + 1 } else { 0 };
                     let login_pending = self
                         .transport
-                        .diagnose()
+                        .diagnose(self.config.apps)
                         .await
                         .is_ok_and(|diagnosis| diagnosis.login_pending);
                     on_login_page_since = if login_pending {
@@ -640,7 +640,7 @@ impl Session {
                 );
             }
         }
-        let diagnosis = self.transport.diagnose().await?;
+        let diagnosis = self.transport.diagnose(self.config.apps).await?;
         if diagnosis.login_pending {
             return Err(Error::LoginRequired(crate::error::SIGN_IN_PENDING.into()));
         }
@@ -742,7 +742,10 @@ impl Session {
         method: &str,
         params: Value,
     ) -> Result<Option<Value>> {
-        let mut slot = self.tabs[&app].lock().await;
+        let Some(tab) = self.tabs.get(&app) else {
+            return Ok(None);
+        };
+        let mut slot = tab.lock().await;
         if slot.is_none() {
             let Some((control, _)) = self.transport.open(app, false).await? else {
                 return Ok(None);
@@ -772,22 +775,22 @@ impl Session {
         let now_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs());
-        let Some(cookies) = self
-            .cdp_in(App::Teams, "Storage.getCookies", json!({}))
-            .await?
-        else {
-            return Ok(false);
-        };
-        let Some(params) = crate::msal_key::persisted_key_cookies(&cookies, now_secs) else {
-            return Ok(false);
-        };
-        let Some(_) = self
-            .cdp_in(App::Teams, "Storage.setCookies", params)
-            .await?
-        else {
-            return Ok(false);
-        };
-        Ok(true)
+        for app in self.config.apps.iter().copied() {
+            let Some(cookies) = self.cdp_in(app, "Storage.getCookies", json!({})).await? else {
+                continue;
+            };
+            let Some(params) = crate::msal_key::persisted_key_cookies(&cookies, now_secs) else {
+                continue;
+            };
+            if self
+                .cdp_in(app, "Storage.setCookies", params)
+                .await?
+                .is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Removes a login that Teams web says is dead and loads Teams again, so the page itself
@@ -823,7 +826,10 @@ impl Session {
         extra: Duration,
         has_write: bool,
     ) -> Result<Option<Value>> {
-        let mut slot = self.tabs[&app].lock().await;
+        let Some(tab) = self.tabs.get(&app) else {
+            return Ok(None);
+        };
+        let mut slot = tab.lock().await;
         // Recheck after the queue wait: a revoke can land while this call is blocked.
         self.ensure_live()?;
         if slot.is_none() {
@@ -846,7 +852,9 @@ impl Session {
     }
 
     async fn drop_connection(&self, app: App) {
-        *self.tabs[&app].lock().await = None;
+        if let Some(tab) = self.tabs.get(&app) {
+            *tab.lock().await = None;
+        }
     }
 
     async fn drop_all(&self) {
@@ -1023,7 +1031,7 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+        fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
             let login_pending = self.on_sign_in;
             Box::pin(async move {
                 Ok(Diagnosis {
@@ -1257,7 +1265,7 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+        fn diagnose(&self, _: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
             Box::pin(async { Ok(Diagnosis::default()) })
         }
 
@@ -1727,5 +1735,41 @@ mod tests {
         );
         assert_eq!(retry_wait(Some("-3"), default), default);
         assert_eq!(retry_wait(Some("1e20"), default), default);
+    }
+
+    #[tokio::test]
+    async fn personal_session_does_not_panic_on_teams_lookups_or_persist_msal_key() {
+        let session = Session::with_transport(
+            Arc::new(HoldRecorder::default()),
+            SessionConfig::for_personal(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(session.persist_msal_key().await.unwrap(), false);
+        assert_eq!(
+            session
+                .cdp_in(App::Teams, "Storage.getCookies", json!({}))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            session
+                .evaluate_in_allowing(App::Teams, "1", Duration::ZERO)
+                .await
+                .unwrap(),
+            None
+        );
+        session.drop_connection(App::Teams).await;
+        let token_err = session
+            .run_with_token(
+                App::Teams,
+                &Scope::graph("User.Read"),
+                "return token;",
+                &json!({}),
+                false,
+            )
+            .await;
+        assert!(matches!(token_err, Err(Error::NoAppTab)), "{token_err:?}");
     }
 }

@@ -333,6 +333,11 @@ settings:
       detail: "Calendar weeks, months and date pickers start on this day"
       auto: "Automatic (%{day})"
   chats:
+    customize_view: "Customize view"
+    viewing_chats_channels: "Viewing chats and channels"
+    viewing_chats_channels_detail: "Choose how chats, teams, and channels appear in the sidebar."
+    combined: "Combined"
+    separate: "Separate"
     channel_newest_first: "Newest activity first"
     channel_oldest_first: "Oldest first"
     channel_posts: "Channel posts"
@@ -2374,6 +2379,9 @@ attachments:
   upload_failed: "Upload failed."
   uploading: "Uploading %{percent} %"
 card:
+  image_unavailable: "Image unavailable"
+  unknown_app: "Unknown app"
+  via_app: "Via %{app}"
   collapse: "Collapse"
   copy_code: "Copy code"
   expand_lines: "Expand (%{hidden} more lines)"

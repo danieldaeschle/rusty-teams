@@ -128,29 +128,20 @@ async fn fetch_authz(session: &Session, authz_urls: &[String]) -> Result<AuthzIn
     // Attach the bearer on an anonymous request so a 401 stays visible here. A
     // non-anonymous 401 makes Session reload the browser before the commercial
     // fallback (`teams.microsoft.com`) can run.
-    let bearer = session.access_token(App::Teams, &scope, false).await?;
-    let mut response = walk_authz_urls(authz_urls, |url| {
-        let url = url.to_owned();
-        let bearer = bearer.clone();
-        let scope = scope.clone();
-        async move { post_authz(session, &url, &scope, &bearer).await }
-    })
+    let response = with_fresh_bearer_after_401(
+        |force_refresh| session.access_token(App::Teams, &scope, force_refresh),
+        |bearer| {
+            let scope = &scope;
+            async move {
+                walk_authz_urls(authz_urls, |url| {
+                    let (url, bearer) = (url.to_owned(), bearer.clone());
+                    async move { post_authz(session, &url, scope, &bearer).await }
+                })
+                .await
+            }
+        },
+    )
     .await?;
-    if response.status == 401 {
-        let mut recovery = Request::get(&authz_urls[0]);
-        recovery.method = Method::Post;
-        response = session.batch(&[recovery], &scope).await?.remove(0);
-        if matches!(response.status, 0 | 401) && authz_urls.len() > 1 {
-            let fresh = session.access_token(App::Teams, &scope, false).await?;
-            response = walk_authz_urls(&authz_urls[1..], |url| {
-                let url = url.to_owned();
-                let fresh = fresh.clone();
-                let scope = scope.clone();
-                async move { post_authz(session, &url, &scope, &fresh).await }
-            })
-            .await?;
-        }
-    }
     if !(200..300).contains(&response.status) {
         return Err(Error::UnexpectedAnswer(format!(
             "authz failed with HTTP {}",
@@ -175,24 +166,51 @@ async fn post_authz(
     Ok(session.batch(&[request], scope).await?.remove(0))
 }
 
+/// Runs the walk again with a replaced bearer when one of its hosts refused the first one and
+/// none gave tokens, whichever host that was.
+async fn with_fresh_bearer_after_401<T, TokenFut, W, WalkFut>(
+    token: T,
+    walk: W,
+) -> Result<ApiResponse>
+where
+    T: Fn(bool) -> TokenFut,
+    TokenFut: Future<Output = session::Result<String>>,
+    W: Fn(String) -> WalkFut,
+    WalkFut: Future<Output = Result<Walked>>,
+{
+    let first = walk(token(false).await?).await?;
+    if (200..300).contains(&first.response.status) || !first.refused {
+        return Ok(first.response);
+    }
+    Ok(walk(token(true).await?).await?.response)
+}
+
+struct Walked {
+    response: ApiResponse,
+    /// A host answered 401, even if a later one did not answer at all.
+    refused: bool,
+}
+
 /// Posts each permitted authz URL until one succeeds or the status is not a fallback case.
 /// Every fallback answer replaces the previous one, so a later 500 is what the caller reports.
-async fn walk_authz_urls<F, Fut>(urls: &[String], mut post: F) -> Result<ApiResponse>
+async fn walk_authz_urls<F, Fut>(urls: &[String], mut post: F) -> Result<Walked>
 where
     F: FnMut(&str) -> Fut,
-    Fut: std::future::Future<Output = Result<ApiResponse>>,
+    Fut: Future<Output = Result<ApiResponse>>,
 {
     let Some((first, fallbacks)) = urls.split_first() else {
         return Err(Error::UnexpectedAnswer("no validated authz origin".into()));
     };
     let mut response = post(first).await?;
+    let mut refused = response.status == 401;
     for url in fallbacks {
         if !matches!(response.status, 0 | 401) {
             break;
         }
         response = post(url).await?;
+        refused |= response.status == 401;
     }
-    Ok(response)
+    Ok(Walked { response, refused })
 }
 
 fn parse_authz(body: &Value, now: Instant) -> Result<AuthzInfo> {
@@ -421,7 +439,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(ok.status, 200);
+        assert_eq!(ok.response.status, 200);
         assert_eq!(calls.load(Ordering::SeqCst), 2);
 
         let failed = walk_authz_urls(&urls, |url| {
@@ -436,6 +454,50 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(failed.status, 500);
+        assert_eq!(failed.response.status, 500);
+    }
+
+    #[tokio::test]
+    async fn a_refused_bearer_is_replaced_once_whichever_host_refused_it() {
+        let urls = [
+            "https://primary/authz".to_owned(),
+            "https://fallback/authz".to_owned(),
+        ];
+        for (primary, fallback, asks) in [
+            (401, 0, vec![false, true]),
+            (0, 401, vec![false, true]),
+            (401, 401, vec![false, true]),
+            (0, 0, vec![false]),
+            (500, 200, vec![false]),
+            (401, 200, vec![false]),
+        ] {
+            let asked = std::sync::Mutex::new(Vec::new());
+            let urls = &urls;
+            let answered = with_fresh_bearer_after_401(
+                |force_refresh| {
+                    asked.lock().unwrap().push(force_refresh);
+                    let bearer = if force_refresh { "fresh" } else { "old" };
+                    async move { Ok(bearer.to_owned()) }
+                },
+                |bearer| async move {
+                    walk_authz_urls(urls, |url| {
+                        let status = match (bearer.as_str(), url.contains("primary")) {
+                            ("fresh", _) => 200,
+                            (_, true) => primary,
+                            (_, false) => fallback,
+                        };
+                        async move { Ok(answer(status)) }
+                    })
+                    .await
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(*asked.lock().unwrap(), asks, "{primary} {fallback}");
+            assert_eq!(
+                answered.status == 200,
+                asks.len() == 2 || (primary, fallback) == (401, 200)
+            );
+        }
     }
 }

@@ -11,6 +11,7 @@ use super::week_grid::{
     CalendarSpan, WeekLayout, dates_range, local_midnight, visible_dates, week_start,
 };
 use crate::app_state::AppState;
+use crate::google_calendar_sync::FailedCalendar;
 
 const CACHE_KEEP_DAYS: i64 = 90;
 const CACHE_KEEP_AHEAD_DAYS: i64 = 365;
@@ -140,6 +141,9 @@ pub struct CalendarWeek {
     pub start: Option<NaiveDate>,
     pub span: CalendarSpan,
     pub events: Vec<CalendarEvent>,
+    /// Unmerged source events retain calendar provenance for partial refreshes.
+    pub(crate) source_events: Vec<CalendarEvent>,
+    pub(crate) restored_events: Vec<CalendarEvent>,
     pub loading: bool,
     /// Sources that failed on the last load; cleared by the next load.
     pub failures: Vec<CalendarLoadFailure>,
@@ -503,7 +507,12 @@ impl AppState {
         }
         if self.calendar_week.range != Some((from, to)) {
             self.calendar_week.range = Some((from, to));
-            self.calendar_week.events = cached_events(&self.store, from, to);
+            let (sources, restored) = cached_source_events(&self.store, from, to);
+            let accounts = store::load_calendar_accounts(&self.store);
+            self.calendar_week.events =
+                merge_fresh_and_restored(&sources, &restored, home_calendar(&accounts.home));
+            self.calendar_week.source_events = sources;
+            self.calendar_week.restored_events = restored;
             self.calendar_week.from_cache = true;
             self.calendar_week.failures.clear();
             self.calendar_changed(cx);
@@ -543,12 +552,14 @@ impl AppState {
                     return None;
                 }
                 let mut fetched_accounts = accounts.clone();
+                let mut failed = Vec::new();
                 let result = crate::google_calendar_sync::fetch_google_events(
                     &teams_account,
                     &store,
                     &mut fetched_accounts,
                     from,
                     to,
+                    &mut failed,
                 )
                 .await;
                 if result.is_ok() {
@@ -560,7 +571,7 @@ impl AppState {
                     })
                     .await;
                 }
-                Some(result)
+                Some((result, failed))
             };
             let caldav = async {
                 if !accounts.has_caldav() {
@@ -597,6 +608,7 @@ impl AppState {
             };
             let (outlook, google, caldav, ics, other_outlook) =
                 tokio::join!(outlook, google, caldav, ics, other_outlook);
+            let (google, failed_google) = google.unzip();
             // The two store merges above hold the keyring turn, so they never interleave.
             // Results go in a fixed source order, whichever finished first.
             let mut combined = Vec::new();
@@ -651,8 +663,12 @@ impl AppState {
                 started.elapsed().as_millis(),
                 &failures,
             ));
-            let home = home_calendar(&accounts);
-            (chatsvc::merge_calendar_events(combined, home), failures)
+            (
+                combined,
+                failures,
+                failed_google.unwrap_or_default(),
+                accounts.home,
+            )
         });
         cx.spawn(async move |this, cx| {
             let loaded = receiver.await.unwrap_or_else(|_| {
@@ -663,6 +679,8 @@ impl AppState {
                         message: app_base::ui_locale::tr("calls.notice.calendar_load_failed"),
                         sign_in: false,
                     }],
+                    Vec::new(),
+                    store::CalendarAccounts::default().home,
                 )
             });
             this.update(cx, |state, cx| {
@@ -670,10 +688,17 @@ impl AppState {
                     return;
                 }
                 state.calendar_week.loading = false;
-                let (events, failures) = loaded;
+                let (mut fresh, failures, failed_google, home) = loaded;
                 let previous = std::mem::take(&mut state.calendar_week.events);
-                let mut events = keep_failed_sources(&previous, events, &failures);
+                retain_peek_details(&previous, &mut fresh);
+                let mut previous_sources = std::mem::take(&mut state.calendar_week.source_events);
+                previous_sources.append(&mut state.calendar_week.restored_events);
+                let restored =
+                    failed_source_events(&previous_sources, &fresh, &failures, &failed_google);
+                let mut events = merge_fresh_and_restored(&fresh, &restored, home_calendar(&home));
                 retain_peek_details(&previous, &mut events);
+                state.calendar_week.source_events = fresh;
+                state.calendar_week.restored_events = restored;
                 state.calendar_week.events = events;
                 state.calendar_week.failures = failures;
                 state.calendar_week.from_cache = false;
@@ -692,30 +717,58 @@ impl AppState {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CachedSourceEvent {
+    #[serde(flatten)]
+    event: CalendarEvent,
+    // Legacy calendar rows are still readable as fresh, without a migration.
+    #[serde(default)]
+    restored: bool,
+}
+
+fn cached_source_events(
+    store: &store::Store,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> (Vec<CalendarEvent>, Vec<CalendarEvent>) {
+    let payloads = match store.cached_calendar_events(from, to) {
+        Ok(payloads) => payloads,
+        Err(error) => {
+            log::warn!("calendar cache not read: {error}");
+            return (Vec::new(), Vec::new());
+        }
+    };
+    let mut fresh = Vec::new();
+    let mut restored = Vec::new();
+    for row in payloads
+        .iter()
+        .filter_map(|payload| serde_json::from_str::<CachedSourceEvent>(payload).ok())
+    {
+        if row.restored {
+            restored.push(row.event);
+        } else {
+            fresh.push(row.event);
+        }
+    }
+    let count = fresh.len() + restored.len();
+    if count < payloads.len() {
+        log::warn!(
+            "calendar cache: {} of {} events unreadable",
+            payloads.len() - count,
+            payloads.len()
+        );
+    }
+    (fresh, restored)
+}
+
+#[cfg(test)]
 fn cached_events(
     store: &store::Store,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> Vec<CalendarEvent> {
-    let payloads = match store.cached_calendar_events(from, to) {
-        Ok(payloads) => payloads,
-        Err(error) => {
-            log::warn!("calendar cache not read: {error}");
-            return Vec::new();
-        }
-    };
-    let events: Vec<CalendarEvent> = payloads
-        .iter()
-        .filter_map(|payload| serde_json::from_str(payload).ok())
-        .collect();
-    if events.len() < payloads.len() {
-        log::warn!(
-            "calendar cache: {} of {} events unreadable",
-            payloads.len() - events.len(),
-            payloads.len()
-        );
-    }
-    events
+    let (fresh, restored) = cached_source_events(store, from, to);
+    fresh.into_iter().chain(restored).collect()
 }
 
 impl AppState {
@@ -727,9 +780,10 @@ impl AppState {
             return;
         }
         let store = self.store.clone();
-        let events = self.calendar_week.events.clone();
+        let events = self.calendar_week.source_events.clone();
+        let restored = self.calendar_week.restored_events.clone();
         drop(crate::runtime::spawn(async move {
-            save_cached_events(&store, from, to, &events);
+            save_cached_events(&store, from, to, &events, &restored);
         }));
     }
 
@@ -745,15 +799,22 @@ fn save_cached_events(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
     events: &[CalendarEvent],
+    restored: &[CalendarEvent],
 ) {
     let rows: Vec<store::CachedCalendarEvent> = events
         .iter()
-        .filter_map(|event| {
+        .map(|event| (event, false))
+        .chain(restored.iter().map(|event| (event, true)))
+        .filter_map(|(event, restored)| {
             Some(store::CachedCalendarEvent {
                 key: cache_key(event),
                 start: event.start,
                 end: event.end,
-                payload: serde_json::to_string(event).ok()?,
+                payload: serde_json::to_string(&CachedSourceEvent {
+                    event: event.clone(),
+                    restored,
+                })
+                .ok()?,
             })
         })
         .collect();
@@ -769,35 +830,86 @@ fn save_cached_events(
 
 fn cache_key(event: &CalendarEvent) -> String {
     format!(
-        "{}:{}:{}@{}",
+        "{}:{}:{}:{}@{}",
         event.source.label(),
         event.account_id.as_deref().unwrap_or_default(),
+        event.calendar_id.as_deref().unwrap_or_default(),
         event.object_id,
         event.start.timestamp()
     )
 }
 
+/// A provider event occurrence before cross-calendar merging.
+pub(super) fn same_source_event(left: &CalendarEvent, right: &CalendarEvent) -> bool {
+    left.source == right.source
+        && left.account_id == right.account_id
+        && left.calendar_id == right.calendar_id
+        && left.object_id == right.object_id
+        && left.start == right.start
+}
+
 /// A source that failed keeps its previous events on screen instead of blanking the week.
 /// When the round already returned some events for that source (partial calendar failure),
-/// previous events are left out so successful calendars are not duplicated.
-pub(crate) fn keep_failed_sources(
+/// previous events are left out so successful calendars are not duplicated. For Google the
+/// calendars that failed are known, so exactly their previous events stay.
+fn failed_source_events(
     previous: &[CalendarEvent],
-    mut events: Vec<CalendarEvent>,
+    events: &[CalendarEvent],
     failures: &[CalendarLoadFailure],
+    failed_google: &[FailedCalendar],
 ) -> Vec<CalendarEvent> {
-    for failure in failures {
-        if events.iter().any(|event| event.source == failure.source) {
-            continue;
-        }
-        events.extend(
-            previous
+    let calendar_failed = |event: &CalendarEvent| {
+        failed_google.iter().any(|(account, calendar)| {
+            event.account_id.as_ref() == Some(account)
+                && event.calendar_id.as_ref() == Some(calendar)
+        })
+    };
+    previous
+        .iter()
+        .filter(|event| {
+            failures.iter().any(|failure| {
+                event.source == failure.source
+                    && if failure.source == CalendarSource::Google && !failed_google.is_empty() {
+                        calendar_failed(event)
+                    } else {
+                        !events.iter().any(|fresh| fresh.source == failure.source)
+                    }
+            })
+        })
+        .filter(|old| !events.iter().any(|fresh| same_source_event(fresh, old)))
+        .cloned()
+        .collect()
+}
+
+fn merge_fresh_and_restored(
+    fresh: &[CalendarEvent],
+    restored: &[CalendarEvent],
+    home: Option<chatsvc::HomeCalendar<'_>>,
+) -> Vec<CalendarEvent> {
+    let mut events = chatsvc::merge_calendar_events(fresh.to_vec(), home);
+    let restored = chatsvc::merge_calendar_events(restored.to_vec(), home);
+    let restored: Vec<_> = restored
+        .into_iter()
+        .filter(|old| {
+            !events
                 .iter()
-                .filter(|event| event.source == failure.source)
-                .cloned(),
-        );
-    }
+                .any(|current| chatsvc::same_meeting(current, old))
+        })
+        .collect();
+    events.extend(restored);
     events.sort_by_key(|event| (event.start, event.end));
     events
+}
+
+#[cfg(test)]
+fn keep_failed_sources(
+    previous: &[CalendarEvent],
+    events: Vec<CalendarEvent>,
+    failures: &[CalendarLoadFailure],
+    failed_google: &[FailedCalendar],
+) -> Vec<CalendarEvent> {
+    let restored = failed_source_events(previous, &events, failures, failed_google);
+    merge_fresh_and_restored(&events, &restored, None)
 }
 
 /// One source's fetch result: events plus partial failures, or the error that stopped it.
@@ -859,17 +971,17 @@ pub(crate) fn load_summary(
     line
 }
 
-fn home_calendar(accounts: &store::CalendarAccounts) -> Option<chatsvc::HomeCalendar<'_>> {
+fn home_calendar(home: &store::CalendarRef) -> Option<chatsvc::HomeCalendar<'_>> {
     use store::CalendarProvider;
-    let source = match accounts.home.provider {
+    let source = match home.provider {
         CalendarProvider::Outlook => CalendarSource::Outlook,
         CalendarProvider::Google => CalendarSource::Google,
         CalendarProvider::CalDav => CalendarSource::CalDav,
     };
     Some(chatsvc::HomeCalendar {
         source,
-        account_id: accounts.home.account_id.as_str(),
-        calendar_id: accounts.home.calendar_id.as_str(),
+        account_id: home.account_id.as_str(),
+        calendar_id: home.calendar_id.as_str(),
     })
 }
 
@@ -877,7 +989,7 @@ fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent])
     for event in events {
         let Some(old) = previous
             .iter()
-            .find(|candidate| candidate.object_id == event.object_id)
+            .find(|candidate| same_source_event(candidate, event))
         else {
             continue;
         };
@@ -1250,7 +1362,7 @@ mod tests {
                 let mut cached = event("review", CalendarSource::Outlook, 9);
                 cached.start = from + chrono::Duration::hours(30);
                 cached.end = cached.start + chrono::Duration::minutes(30);
-                save_cached_events(&store, from, to, std::slice::from_ref(&cached));
+                save_cached_events(&store, from, to, std::slice::from_ref(&cached), &[]);
                 state.show_calendar_event(cached.start, vec![cached.subject.clone()], cx);
                 state.open_calendar(cx);
                 assert!(state.calendar_week.from_cache);
@@ -1558,7 +1670,7 @@ mod tests {
                 let mut cached = event("standup", CalendarSource::Outlook, 9);
                 cached.start = from + chrono::Duration::hours(9);
                 cached.end = cached.start + chrono::Duration::minutes(15);
-                save_cached_events(&store, from, to, std::slice::from_ref(&cached));
+                save_cached_events(&store, from, to, std::slice::from_ref(&cached), &[]);
                 state.open_calendar(cx);
                 assert_eq!(state.calendar_week.events, vec![cached]);
                 assert!(state.calendar_week.from_cache);
@@ -1573,8 +1685,8 @@ mod tests {
         let to = from + chrono::Duration::days(7);
         let outlook = event("outlook", CalendarSource::Outlook, 9);
         let google = event("google", CalendarSource::Google, 10);
-        save_cached_events(&store, from, to, &[outlook, google.clone()]);
-        save_cached_events(&store, from, to, std::slice::from_ref(&google));
+        save_cached_events(&store, from, to, &[outlook, google.clone()], &[]);
+        save_cached_events(&store, from, to, std::slice::from_ref(&google), &[]);
         assert_eq!(cached_events(&store, from, to), vec![google]);
     }
 
@@ -1591,6 +1703,7 @@ mod tests {
                     id: guest.into(),
                     name: "Contoso".into(),
                     guest: true,
+                    member: false,
                 });
                 state.open_calendar(cx);
                 state.retry_calendar_week(cx);
@@ -1699,12 +1812,12 @@ mod tests {
             message: "HTTP 503".into(),
             sign_in: false,
         }];
-        let ids: Vec<_> = keep_failed_sources(&previous, fresh.clone(), &failures)
+        let ids: Vec<_> = keep_failed_sources(&previous, fresh.clone(), &failures, &[])
             .into_iter()
             .map(|event| event.object_id)
             .collect();
         assert_eq!(ids, ["google-new", "outlook-old"]);
-        let ids: Vec<_> = keep_failed_sources(&previous, fresh, &[])
+        let ids: Vec<_> = keep_failed_sources(&previous, fresh, &[], &[])
             .into_iter()
             .map(|event| event.object_id)
             .collect();
@@ -1723,11 +1836,108 @@ mod tests {
             message: "CalDAV Work: timeout".into(),
             sign_in: false,
         }];
-        let ids: Vec<_> = keep_failed_sources(&previous, fresh, &failures)
+        let ids: Vec<_> = keep_failed_sources(&previous, fresh, &failures, &[])
             .into_iter()
             .map(|event| event.object_id)
             .collect();
         assert_eq!(ids, ["caldav-new"]);
+    }
+
+    #[test]
+    fn a_failed_google_calendar_keeps_only_its_own_events() {
+        let in_calendar = |id: &str, calendar: &str, hour| CalendarEvent {
+            account_id: Some("account".into()),
+            calendar_id: Some(calendar.into()),
+            ..event(id, CalendarSource::Google, hour)
+        };
+        let previous = vec![
+            in_calendar("deleted", "loaded", 9),
+            in_calendar("kept", "failed", 10),
+        ];
+        let failures = [CalendarLoadFailure {
+            source: CalendarSource::Google,
+            message: "HTTP 503".into(),
+            sign_in: false,
+        }];
+        let failed = [("account".to_owned(), "failed".to_owned())];
+        let ids = |fresh| -> Vec<String> {
+            keep_failed_sources(&previous, fresh, &failures, &failed)
+                .into_iter()
+                .map(|event| event.object_id)
+                .collect()
+        };
+        assert_eq!(ids(Vec::new()), ["kept"]);
+        assert_eq!(ids(vec![in_calendar("new", "loaded", 8)]), ["new", "kept"]);
+    }
+
+    #[test]
+    fn failed_google_contributor_stays_available_after_a_deduplicated_refresh() {
+        let copy = |id: &str, account: &str| CalendarEvent {
+            account_id: Some(account.into()),
+            calendar_id: Some("calendar".into()),
+            ical_uid: Some("shared-meeting".into()),
+            ..event(id, CalendarSource::Google, 9)
+        };
+        let a = copy("a", "account-a");
+        let b = copy("b", "account-b");
+        let previous = vec![a.clone(), b.clone()];
+        let home = chatsvc::HomeCalendar {
+            source: CalendarSource::Google,
+            account_id: "account-b",
+            calendar_id: "calendar",
+        };
+        let merged = chatsvc::merge_calendar_events(previous.clone(), Some(home));
+        assert_eq!(merged[0].object_id, "b");
+        let failure = CalendarLoadFailure {
+            source: CalendarSource::Google,
+            message: "HTTP 503".into(),
+            sign_in: false,
+        };
+        let failed = [("account-a".to_owned(), "calendar".to_owned())];
+        let restored = super::failed_source_events(&previous, &[], &[failure.clone()], &failed);
+        assert_eq!(restored, [a.clone()]);
+        let visible = super::merge_fresh_and_restored(&[b.clone()], &restored, Some(home));
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].object_id, "b");
+        // Even when the failed calendar was the configured home, the fresh copy wins.
+        let failed_home = chatsvc::HomeCalendar {
+            account_id: "account-a",
+            ..home
+        };
+        let visible = super::merge_fresh_and_restored(&[b], &restored, Some(failed_home));
+        assert_eq!(visible[0].object_id, "b");
+        let visible = super::merge_fresh_and_restored(&[], &restored, Some(home));
+        assert_eq!(visible, [a]);
+    }
+
+    #[test]
+    fn cached_week_preserves_distinct_calendar_copies() {
+        let store = Store::open_in_memory().unwrap();
+        let event_a = CalendarEvent {
+            account_id: Some("account".into()),
+            calendar_id: Some("calendar-a".into()),
+            ical_uid: Some("shared-meeting".into()),
+            ..event("event", CalendarSource::Google, 9)
+        };
+        let event_b = CalendarEvent {
+            calendar_id: Some("calendar-b".into()),
+            ..event_a.clone()
+        };
+        let from = event_a.start - chrono::Duration::hours(1);
+        let to = event_a.end + chrono::Duration::hours(1);
+        save_cached_events(&store, from, to, &[event_b.clone()], &[event_a.clone()]);
+        let (fresh, restored) = super::cached_source_events(&store, from, to);
+        assert_eq!(fresh, [event_b.clone()]);
+        assert_eq!(restored, [event_a]);
+        let home = chatsvc::HomeCalendar {
+            source: CalendarSource::Google,
+            account_id: "account",
+            calendar_id: "calendar-a",
+        };
+        assert_eq!(
+            super::merge_fresh_and_restored(&fresh, &restored, Some(home)),
+            [event_b]
+        );
     }
 
     #[test]
