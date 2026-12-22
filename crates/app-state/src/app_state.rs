@@ -1559,10 +1559,10 @@ impl AppState {
 
     fn sync_presence(&mut self) -> Vec<String> {
         let user_ids = self.directory.requested_presence_ids();
-        self.sync_presence_for(&user_ids)
+        self.sync_presence_for(&user_ids, true)
     }
 
-    fn sync_presence_for(&mut self, user_ids: &[String]) -> Vec<String> {
+    fn sync_presence_for(&mut self, user_ids: &[String], stamp_fresh: bool) -> Vec<String> {
         let Some(engine) = self.engine.clone() else {
             return Vec::new();
         };
@@ -1577,7 +1577,11 @@ impl AppState {
                     .directory
                     .set_activity(user_id, data::presence_activity(&engine, user_id));
                 let previous = self.directory.presence_of(user_id);
-                let changed = self.directory.set_presence(user_id, kind);
+                let changed = if stamp_fresh {
+                    self.directory.set_presence(user_id, kind)
+                } else {
+                    self.directory.set_presence_keeping_time(user_id, kind)
+                };
                 if changed {
                     self.note_followed_change(user_id, previous, kind);
                 }
@@ -1769,16 +1773,23 @@ impl AppState {
             drop(data::watch_presence(&engine, wanted.clone()));
             let done = data::refresh_presence(&engine, wanted.clone());
             let requested = wanted.clone();
-            self.on_done(done, cx, move |state, cx| {
-                let changed = state.sync_presence_for(&requested);
-                state.announce_followed_changes(cx);
-                state.directory.save_presence(&state.store, &changed);
-                let loading_cleared = state.directory.settle_presence(&requested);
-                if loading_cleared || !changed.is_empty() {
-                    cx.emit(AppEvent::Directory);
-                    cx.notify();
-                }
-            });
+            cx.spawn(async move |this, cx| {
+                let failed = !matches!(done.await, Ok(Ok(())));
+                let _ = this.update(cx, |state, cx| {
+                    let changed = state.sync_presence_for(&requested, !failed);
+                    if failed {
+                        state.directory.clear_presence_requested(&requested);
+                    }
+                    state.announce_followed_changes(cx);
+                    state.directory.save_presence(&state.store, &changed);
+                    let loading_cleared = state.directory.settle_presence(&requested);
+                    if loading_cleared || !changed.is_empty() {
+                        cx.emit(AppEvent::Directory);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         } else if let Some(session) = self.personal_session.clone() {
             // Personal Teams Free has no Graph engine, so presence is read through the same
             // page-fetch session the personal chats use.
@@ -1872,12 +1883,43 @@ impl AppState {
         if stale.is_empty() {
             return;
         }
-        let batch_size = if self.personal_session.is_some() {
-            chatsvc::presence::MAX_PRESENCE_IDS / 3
-        } else {
-            chatsvc::presence::MAX_PRESENCE_IDS
-        };
-        for batch in stale.chunks(batch_size) {
+        if self.engine.is_none()
+            && let Some(session) = self.personal_session.clone()
+        {
+            let expected = match self
+                .store
+                .meta(crate::personal_sync::PERSONAL_CACHE_ACCOUNT)
+            {
+                Ok(value) => value,
+                Err(_) => return,
+            };
+            if let Some(expected) = expected {
+                let generation = self.personal_realtime_generation;
+                cx.spawn(async move |this, cx| {
+                    let check =
+                        crate::personal_sync::check_personal_session(&session, Some(&expected))
+                            .await;
+                    if check != session::PersonalAccountCheck::Match {
+                        return;
+                    }
+                    let _ = this.update(cx, |state, cx| {
+                        if state.personal_realtime_generation != generation {
+                            return;
+                        }
+                        for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
+                            state.request_presence(batch.to_vec(), cx);
+                        }
+                    });
+                })
+                .detach();
+                return;
+            }
+            for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
+                self.request_presence(batch.to_vec(), cx);
+            }
+            return;
+        }
+        for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS) {
             self.request_presence(batch.to_vec(), cx);
         }
     }

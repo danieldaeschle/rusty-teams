@@ -493,6 +493,18 @@ impl Directory {
             .is_none_or(|(previous, _)| previous != kind)
     }
 
+    /// Updates presence kind without advancing an existing observation timestamp (used after
+    /// failed reads so stale cached engine values are not marked fresh).
+    pub fn set_presence_keeping_time(&mut self, user_id: &str, kind: PresenceKind) -> bool {
+        let observed = self
+            .presence
+            .get(user_id)
+            .map_or_else(Instant::now, |(_, at)| *at);
+        self.presence
+            .insert(user_id.to_owned(), (kind, observed))
+            .is_none_or(|(previous, _)| previous != kind)
+    }
+
     pub fn needs_presence(&self, user_id: &str, now: Instant, pushed: bool) -> bool {
         let max_age = if pushed {
             PUSHED_PRESENCE_MAX_AGE
@@ -531,6 +543,12 @@ impl Directory {
     pub fn mark_presence_requested(&mut self, user_ids: &[String], now: Instant) {
         for user_id in user_ids {
             self.presence_requested.insert(user_id.clone(), now);
+        }
+    }
+
+    pub fn clear_presence_requested(&mut self, user_ids: &[String]) {
+        for user_id in user_ids {
+            self.presence_requested.remove(user_id);
         }
     }
 
