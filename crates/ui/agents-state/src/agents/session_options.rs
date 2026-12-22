@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use agents::{DesktopSession, Environment, RunningSession};
 use app_base::ui_locale::{tr, tr_with};
@@ -200,6 +200,15 @@ fn registry_dirs(
         .map(|folder| folder.trim())
         .filter(|folder| !folder.is_empty());
     for folder in folders {
+        // A Windows path would lead out of the distro that delivery reaches the session through.
+        if matches!(environment, Environment::Wsl { .. })
+            && matches!(
+                Path::new(folder).components().next(),
+                Some(Component::Prefix(_))
+            )
+        {
+            continue;
+        }
         let folder = match folder.strip_prefix('~') {
             Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
                 home.join(rest.trim_start_matches(['/', '\\']))
@@ -305,8 +314,6 @@ pub fn default_wsl_distro(demo: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use chrono::TimeZone;
 
     use super::*;
@@ -529,6 +536,11 @@ mod tests {
             registry_dirs(&wsl, &homes, &["/home/x/.claude-work".to_owned()])[1],
             PathBuf::from(r"\\wsl.localhost\Ubuntu\home\x\.claude-work\sessions")
         );
+        let windows_folders = [
+            r"\\wsl.localhost\Debian\home\x\.claude".to_owned(),
+            r"C:\Users\x\.claude-work".to_owned(),
+        ];
+        assert_eq!(registry_dirs(&wsl, &homes, &windows_folders).len(), 1);
     }
 
     #[test]

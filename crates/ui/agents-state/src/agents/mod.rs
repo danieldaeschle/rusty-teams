@@ -199,6 +199,11 @@ pub fn open_session(session_id: &str, cx: &mut App) {
 /// `settings` are the ones `AgentRuns` holds, as `can_open_session` reads them, so the button
 /// and the click agree. They are passed in: `AgentRuns` may be updating when this runs.
 fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
+    // The open command would look for a session of a session folder in the default Claude folder.
+    if run.session_folder_inbox().is_some() {
+        raise_notice(tr("agent_run.not_from_app"), cx);
+        return;
+    }
     let Some(profile) = settings
         .agents
         .iter()
