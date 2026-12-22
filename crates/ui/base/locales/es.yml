@@ -275,6 +275,10 @@ settings:
     separate: "Separada"
     density: Densidad de los mensajes
     read_receipts: Confirmaciones de lectura
+    status_icons: "Iconos de estado de los mensajes"
+    status_icons_detail: "Cómo muestran tus propios mensajes que se han enviado y visto"
+    status_icons_teams: "Teams (círculo y ojo)"
+    status_icons_ticks: "Marcas de verificación"
     message_actions: Mostrar acciones del mensaje con el clic derecho
     muted_section: Mostrar los elementos silenciados en su propia sección
     enter_to: Al escribir un mensaje, pulsa Entrar para

@@ -382,6 +382,7 @@ pub struct AppState {
     pub actions_on_right_click: bool,
     pub channel_post_order: crate::chat_settings_actions::ChannelPostOrder,
     marking_channels_read: bool,
+    pub status_icons: crate::chat_settings_actions::StatusIcons,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
@@ -538,6 +539,7 @@ impl AppState {
         let actions_on_right_click =
             crate::chat_settings_actions::stored_actions_on_right_click(&store);
         let channel_post_order = crate::chat_settings_actions::stored_channel_post_order(&store);
+        let status_icons = crate::chat_settings_actions::stored_status_icons(&store);
         let mailbox_locale =
             crate::call::calendar_prefs::load_calendar_prefs(&store).mailbox_locale;
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
@@ -681,6 +683,7 @@ impl AppState {
             actions_on_right_click,
             channel_post_order,
             marking_channels_read: false,
+            status_icons,
             demo_chat_desktop: HashMap::new(),
             call_share_motion: false,
             call_share_standout: false,

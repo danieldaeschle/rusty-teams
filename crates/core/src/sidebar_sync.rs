@@ -53,8 +53,11 @@ impl<R: Remote> SyncEngine<R> {
         let (chats, teams) = tokio::join!(self.refresh_chats(force), self.refresh_teams(force));
         // Also on error: a sync that fails halfway keeps the members and profiles it learned.
         crate::native::save_caches(&self.store);
+        if chats.is_ok() {
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+        self.refresh_receipts_of_changed_chats().await;
         let chats = chats?;
-        let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(SidebarSummary {
             chats: chats.fetched,
             chat_pages: chats.pages,

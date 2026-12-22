@@ -908,7 +908,10 @@ fn channel_person(
 }
 
 /// The roster ids that are not among the stored members.
-fn unlisted_ids(roster_user_ids: Vec<String>, members: &[store::MemberRecord]) -> Vec<String> {
+pub(crate) fn unlisted_ids(
+    roster_user_ids: Vec<String>,
+    members: &[store::MemberRecord],
+) -> Vec<String> {
     roster_user_ids
         .into_iter()
         .filter(|user_id| {

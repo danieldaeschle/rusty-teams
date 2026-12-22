@@ -1498,11 +1498,7 @@ impl ConversationView {
             if let Some(label) = crate::rows::receipt_label(&receipt_state) {
                 labels.insert(record.message_id.clone(), label);
             }
-            let receipt = match receipt_state {
-                teams_core::ReceiptState::Read { .. } => Receipt::Read,
-                teams_core::ReceiptState::Sent => Receipt::Sent,
-                teams_core::ReceiptState::Unknown => Receipt::Hidden,
-            };
+            let receipt = state.status_icons.receipt(&receipt_state);
             receipts.insert(record.message_id.clone(), receipt);
         }
         (receipts, labels)

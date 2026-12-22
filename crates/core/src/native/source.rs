@@ -483,6 +483,30 @@ pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
+pub(crate) fn set_test_roster(chat_id: &str, user_ids: &[&str]) {
+    let member = |user_id: &&str| NativeMember {
+        user_id: (*user_id).into(),
+        owner: false,
+        name: None,
+    };
+    ROSTERS.lock().unwrap().insert(
+        chat_id.into(),
+        ("7".into(), user_ids.iter().map(member).collect()),
+    );
+}
+
+/// After I removed someone, before the chat service lists the new roster. Saved at once, so a
+/// restart does not bring them back.
+pub fn forget_roster_member(store: &Store, chat_id: &str, user_id: &str) {
+    load_caches(store);
+    if let Some((_, members)) = ROSTERS.lock().unwrap().get_mut(chat_id) {
+        members.retain(|member| !member.user_id.eq_ignore_ascii_case(user_id));
+        CACHES_DIRTY.store(true, Ordering::Relaxed);
+    }
+    save_caches(store);
+}
+
 /// Ids the lookup did not find become unknown; only an unchanged saved one loses its profile.
 fn mark_unfound(
     known: &mut HashMap<String, Option<UserProfile>>,
@@ -1086,6 +1110,21 @@ mod tests {
         super::refresh_saved_profiles(org);
         let after = super::take_stale_profiles(org);
         assert!(!after.saved.contains_key(&saved) && after.retries.is_empty());
+    }
+
+    #[test]
+    fn someone_i_removed_is_off_the_roster_at_once() {
+        const CHAT: &str = "19:removal-test@thread.v2";
+        let _stale = STALE_LOCK.lock().unwrap();
+        super::set_test_roster(CHAT, &["ada", "bob"]);
+        let store = store::Store::open_in_memory().unwrap();
+        super::forget_roster_member(&store, CHAT, "ADA");
+        super::forget_roster_member(&store, "19:never-listed@thread.v2", "ada");
+        assert_eq!(super::roster_user_ids(CHAT), ["bob"]);
+        super::ROSTERS.lock().unwrap().remove(CHAT);
+        super::read_caches(&store);
+        assert_eq!(super::roster_user_ids(CHAT), ["bob"], "after a restart");
+        super::ROSTERS.lock().unwrap().remove(CHAT);
     }
 
     #[test]
