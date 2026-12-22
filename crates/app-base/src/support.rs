@@ -273,6 +273,11 @@ pub fn ensure_dir(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)
 }
 
+/// The folder, created if it is missing. `None` when it is unknown or cannot be created.
+pub fn available_folder(folder: Option<PathBuf>) -> Option<PathBuf> {
+    folder.filter(|folder| ensure_dir(folder).is_ok())
+}
+
 pub fn format_bytes(size: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = KB * 1024;
@@ -466,6 +471,22 @@ mod tests {
     fn encode_query_percent_encodes_specials() {
         assert_eq!(encode_query("a b"), "a%20b");
         assert_eq!(encode_query("a&b"), "a%26b");
+    }
+
+    #[test]
+    fn a_folder_is_available_once_it_exists() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("data").join("support-bundles");
+        assert_eq!(
+            available_folder(Some(missing.clone())),
+            Some(missing.clone())
+        );
+        assert!(missing.is_dir());
+
+        let file = root.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(available_folder(Some(file.join("data"))), None);
+        assert_eq!(available_folder(None), None);
     }
 
     #[test]

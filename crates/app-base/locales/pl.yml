@@ -87,6 +87,7 @@ settings:
     preview_truncated: Pokazano pierwsze 256 KB
     preview_binary: Ten plik nie jest zwykłym tekstem i nie można go tu wyświetlić.
     preview_error: Nie udało się odczytać tego pliku.
+    open_folder_failed: Nie udało się otworzyć tego folderu.
     version: Wersja
     platform: Platforma
     locale: Język i strefa czasowa

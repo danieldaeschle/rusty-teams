@@ -87,6 +87,7 @@ settings:
     preview_truncated: 仅显示前 256 KB
     preview_binary: 此文件不是纯文本文件，无法在此预览。
     preview_error: 无法读取此文件。
+    open_folder_failed: 无法打开此文件夹。
     version: 版本
     platform: 平台
     locale: 语言和时区

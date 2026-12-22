@@ -59,6 +59,7 @@ settings:
     preview_truncated: De eerste 256 KB worden getoond
     preview_binary: Dit bestand is geen platte tekst en kan hier niet worden bekeken.
     preview_error: Dit bestand kon niet worden gelezen.
+    open_folder_failed: Deze map kon niet worden geopend.
     version: Versie
     platform: Platform
     locale: Taal en tijdzone

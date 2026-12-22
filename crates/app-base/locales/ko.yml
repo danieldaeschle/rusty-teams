@@ -87,6 +87,7 @@ settings:
     preview_truncated: "처음 256 KB만 표시합니다"
     preview_binary: "이 파일은 일반 텍스트가 아니므로 여기에서 미리 볼 수 없습니다."
     preview_error: "이 파일을 읽을 수 없습니다."
+    open_folder_failed: "이 폴더를 열 수 없습니다."
     version: "버전"
     platform: "플랫폼"
     locale: "언어 및 표준 시간대"
