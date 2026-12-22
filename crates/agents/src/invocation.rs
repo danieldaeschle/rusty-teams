@@ -1081,12 +1081,12 @@ mod tests {
             ..action.clone()
         };
         let second = build_invocation(&profile, &second_action, "", "second", None, None).unwrap();
-        let resumed = resume_invocation(&profile, &action, "", "first", None, None).unwrap();
+        let resumed = resume_invocation(&profile, &action, "", "first", None, None, None).unwrap();
         assert_ne!(first.run.cwd, second.run.cwd);
         assert_eq!(first.run.cwd, resumed.run.cwd);
         assert!(first.run.cwd.unwrap().ends_with(".rusty-teams/build/first"));
         let legacy = AgentAction::build_this(&profile.id);
-        let resumed = resume_invocation(&profile, &legacy, "", "old", None, None).unwrap();
+        let resumed = resume_invocation(&profile, &legacy, "", "old", None, None, None).unwrap();
         assert!(resumed.run.cwd.unwrap().ends_with(".rusty-teams/build"));
     }
 
