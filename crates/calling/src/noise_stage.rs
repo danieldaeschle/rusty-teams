@@ -186,7 +186,9 @@ impl HookStage {
         if overloaded {
             self.noise.process_fallback_ns(channel_index, samples);
         } else if self.noise.in_cooldown() {
-            self.noise.tick_cooldown();
+            if channel_index == 0 {
+                self.noise.tick_cooldown();
+            }
             self.noise.process_fallback_ns(channel_index, samples);
         } else if let Some(elapsed) = self.noise.process_ml_only(channel_index, samples) {
             let _ = self.noise.over_budget(elapsed);
@@ -512,6 +514,11 @@ impl NoiseStage {
     /// gone.
     pub fn over_budget(&mut self, elapsed: Duration) -> bool {
         let over = self.budget.record(elapsed);
+        if over || self.budget.in_cooldown() {
+            // Drop paused model state so resuming never mixes pre-cooldown audio
+            // (or another call's speech on the shared capture hook) into new frames.
+            self.channels.clear();
+        }
         if over {
             OVERLOADED.store(true, Ordering::Relaxed);
         }
@@ -706,6 +713,20 @@ pub(crate) mod tests {
             assert!(!budget.record(slow));
         }
         assert!(budget.record(slow));
+    }
+
+    #[test]
+    fn overload_cooldown_clears_channel_models() {
+        let mut stage = stage_with_model();
+        assert!(!stage.channels.is_empty());
+        for _ in 0..SLOW_FRAME_LIMIT {
+            assert!(!stage.over_budget(FRAME_BUDGET * 2));
+        }
+        assert!(stage.in_cooldown());
+        assert!(
+            stage.channels.is_empty(),
+            "cooldown must drop paused DeepFilterNet state so recovery starts clean"
+        );
     }
 
     #[test]
