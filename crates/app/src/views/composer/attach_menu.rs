@@ -18,7 +18,7 @@ use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
-use crate::views::attachments::file_badge;
+use crate::views::file_badge::file_badge;
 use crate::views::widgets::symbol;
 
 pub const ATTACH_BUTTON_TAG: &str = "composer/actions/attach";

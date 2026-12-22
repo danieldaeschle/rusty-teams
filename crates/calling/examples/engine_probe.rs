@@ -32,6 +32,7 @@ async fn main() {
         window_title: "Rusty Teams engine probe - Sign in".into(),
         log: |line| println!("{line}"),
         apps: &session::App::ALL,
+        runtime: tokio::runtime::Handle::current(),
     });
     let sessions = async {
         let session = Session::with_transport(transport.clone(), SessionConfig::default()).await?;
