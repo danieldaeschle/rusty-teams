@@ -20,6 +20,9 @@ pub(crate) const TOP_ROWS: usize = 50;
 const MAX_CHATS_PER_RUN: usize = 20;
 /// Cached messages read before asking the server: enough to pass a few events after the last line.
 const CACHED_MESSAGES: usize = 20;
+/// Pages of a chat's newest messages a departure check reads at most: enough to pass a burst of
+/// departures, such as people removed together, to the message before them.
+const DEPARTURE_PAGES: usize = 3;
 /// A read that failed is tried once more, on a later run.
 const MAX_TRIES: u8 = 2;
 /// The chats asked for, kept in the account's local database so a restart does not ask again.
@@ -44,12 +47,16 @@ impl<R: Remote> SyncEngine<R> {
     /// listing set them. Each chat is asked from the server once per listed last message (a failed
     /// read once more on a later run), and that is stored, so a restart does not ask again. Only
     /// one run at a time; it stops at the first failed read and when `live` says the session is
-    /// gone.
+    /// gone. Chats listed with a new departure or rename are checked first
+    /// ([`Self::check_departed_chats`]).
     pub async fn fill_unknown_lines(&self, pause: Duration, live: impl Fn() -> bool) {
         if self.line_fill_running.swap(true, Ordering::SeqCst) {
             return;
         }
         let _run = FillRun(&self.line_fill_running);
+        if !self.check_departed_chats(pause, &live).await {
+            return;
+        }
         let unknown = match self.store.chats_with_unknown_line(TOP_ROWS) {
             Ok(unknown) => unknown,
             Err(error) => {
@@ -90,6 +97,143 @@ impl<R: Remote> SyncEngine<R> {
                 }
             }
         }
+    }
+
+    /// A listed departure or rename keeps the chat at its stored time, but a message sent before
+    /// it while the app was not listening is not stored: the listing names only the event. Each
+    /// such chat's newest messages are read once (from the cache when a sync already read past
+    /// the event), and the newest message that moves the chat sets its time and line. At most
+    /// [`MAX_CHATS_PER_RUN`] per run; a check is stored once done, so a restart does not ask
+    /// again, and a failed read is tried once more on a later run. False when the session is gone.
+    async fn check_departed_chats(&self, pause: Duration, live: &impl Fn() -> bool) -> bool {
+        let pending = match self.store.chats_with_unchecked_departure(MAX_CHATS_PER_RUN) {
+            Ok(pending) => pending,
+            Err(error) => {
+                self.report(format!("chat list departures not read: {error}"));
+                return true;
+            }
+        };
+        for (chat_id, listed_at) in pending {
+            if !live() {
+                return false;
+            }
+            let checked = self.check_departed_chat(&chat_id, listed_at).await;
+            if !live() {
+                return false;
+            }
+            match checked {
+                Ok(Filled {
+                    asked_server,
+                    changed,
+                }) => {
+                    self.departure_tries.lock().unwrap().remove(&chat_id);
+                    if let Err(error) = self.store.set_departure_checked(&chat_id, listed_at) {
+                        self.report(format!("chat list departure check not saved: {error}"));
+                    }
+                    if changed {
+                        let _ = self.events.send(CoreEvent::SidebarChanged);
+                    }
+                    if asked_server {
+                        tokio::time::sleep(pause).await;
+                    }
+                }
+                Err(error) => {
+                    // Tried once more on a later run, then given up, so a chat that cannot be
+                    // read holds up the others for two runs at most. The run stops here, as the
+                    // line fill does, so a throttled server is not asked again; the unknown
+                    // lines still get their turn.
+                    self.report(format!("chat list time not checked: {error}"));
+                    let tries = {
+                        let mut tries = self.departure_tries.lock().unwrap();
+                        let entry = tries.entry(chat_id.clone()).or_insert((listed_at, 0));
+                        if entry.0 != listed_at {
+                            *entry = (listed_at, 0);
+                        }
+                        entry.1 += 1;
+                        entry.1
+                    };
+                    if tries >= MAX_TRIES {
+                        self.departure_tries.lock().unwrap().remove(&chat_id);
+                        if let Err(error) = self.store.set_departure_checked(&chat_id, listed_at) {
+                            self.report(format!("chat list departure check not saved: {error}"));
+                        }
+                    }
+                    return true;
+                }
+            }
+        }
+        true
+    }
+
+    async fn check_departed_chat(
+        &self,
+        chat_id: &str,
+        listed_at: DateTime<Utc>,
+    ) -> crate::error::Result<Filled> {
+        let unchanged = |asked_server| Filled {
+            asked_server,
+            changed: false,
+        };
+        let Some(stored_at) = self
+            .store
+            .chat(chat_id)?
+            .and_then(|chat| chat.last_message_at)
+        else {
+            return Ok(unchanged(false));
+        };
+        if stored_at >= listed_at {
+            return Ok(unchanged(false));
+        }
+        let newest_seen = self
+            .store
+            .sync_state(chat_id)?
+            .and_then(|state| state.newest_seen);
+        let (records, seen_until, asked_server) =
+            if newest_seen.is_some_and(|seen| seen >= listed_at) {
+                let limit = DEPARTURE_PAGES * self.config.page_size;
+                let cached = self.store.messages(chat_id, None, limit)?;
+                (cached, newest_seen, false)
+            } else {
+                // Read only, as a line fill: the chat's own sync starts from its stored state.
+                // Older pages follow while the read has neither found the message nor reached the
+                // stored time, as when more departures than a page came after it.
+                let mut records = Vec::new();
+                let mut older = None;
+                for _ in 0..DEPARTURE_PAGES {
+                    let page = self
+                        .remote
+                        .chat_messages(chat_id, older.as_deref(), self.config.page_size)
+                        .await?;
+                    records.extend(
+                        page.items
+                            .iter()
+                            .filter_map(|message| message_record(chat_id, message)),
+                    );
+                    let reached = page
+                        .oldest_at
+                        .or_else(|| records.iter().map(|record| record.created_at).min());
+                    if newest_missed(&records, stored_at, listed_at).is_some()
+                        || reached.is_some_and(|at| at <= stored_at)
+                    {
+                        break;
+                    }
+                    match page.next_link {
+                        Some(link) => older = Some(link),
+                        None => break,
+                    }
+                }
+                (records, None, true)
+            };
+        let missed = newest_missed(&records, stored_at, listed_at);
+        let Some(missed) = missed else {
+            return Ok(unchanged(asked_server));
+        };
+        let raised = self.store.raise_chat_time(chat_id, missed)?;
+        let line = self.store_line(chat_id, &records, seen_until)?;
+        Ok(Filled {
+            asked_server,
+            changed: raised || line,
+        })
     }
 
     fn lines_asked(&self) -> LinesAsked {
@@ -228,6 +372,21 @@ impl<R: Remote> SyncEngine<R> {
                 || chat.last_message_deleted
         }))
     }
+}
+
+/// The newest message in `records` after `stored_at`, up to the listed departure at `listed_at`,
+/// that moves the chat.
+fn newest_missed(
+    records: &[MessageRecord],
+    stored_at: DateTime<Utc>,
+    listed_at: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    records
+        .iter()
+        .filter(|record| record.created_at > stored_at && record.created_at <= listed_at)
+        .filter(|record| moves_the_chat(record))
+        .map(|record| record.created_at)
+        .max()
 }
 
 /// Up to `limit` of the `unknown` chats (newest first, with their listed last message) not asked

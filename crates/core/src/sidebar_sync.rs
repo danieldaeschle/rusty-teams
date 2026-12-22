@@ -621,10 +621,20 @@ impl<R: Remote> SyncEngine<R> {
     fn any_chat_changed(&self, records: &[ChatRecord]) -> Result<bool> {
         let ids: Vec<String> = records.iter().map(|record| record.id.clone()).collect();
         let cached = self.store.chat_last_message_times(&ids)?;
+        let departures = if records.iter().any(|record| record.keeps_stored_time) {
+            self.store.chat_listed_departures(&ids)?
+        } else {
+            HashMap::new()
+        };
         Ok(records.iter().any(|record| match cached.get(&record.id) {
             None => true,
-            // A departure or rename keeps the stored time, which is older than the listed one.
-            Some(cached_time) => !record.keeps_stored_time && record.last_message_at > *cached_time,
+            // A departure or rename keeps the stored time, which is older than the listed one: it
+            // is new only when it is newer than the departure listed before.
+            Some(cached_time) if record.keeps_stored_time => {
+                let listed_before = departures.get(&record.id).copied().flatten();
+                record.last_message_at > listed_before.max(*cached_time)
+            }
+            Some(cached_time) => record.last_message_at > *cached_time,
         }))
     }
 

@@ -32,8 +32,9 @@ impl Store {
         {
             let sql = format!(
                 "INSERT INTO chats (id, kind, title, member_summary, last_message_at, last_read_at, unread,
-                    last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, preview_at, picture_url)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14, ?16)
+                    last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, preview_at, picture_url,
+                    listed_departure_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14, ?16, CASE WHEN ?19 THEN ?5 END)
                  ON CONFLICT (id) DO UPDATE SET
                     kind = excluded.kind,
                     title = CASE WHEN excluded.title IN ('(only you)', 'Unknown User') AND chats.title NOT IN ('', '?', '(only you)', 'Unknown User')
@@ -69,7 +70,11 @@ impl Store {
                     last_message_sender_name = CASE WHEN ?13 OR {keeps_line} THEN chats.last_message_sender_name ELSE excluded.last_message_sender_name END,
                     last_message_deleted = CASE WHEN ?13 OR {keeps_line} THEN chats.last_message_deleted ELSE excluded.last_message_deleted END,
                     preview_at = CASE WHEN ?13 OR {keeps_line} THEN chats.preview_at ELSE excluded.preview_at END,
-                    picture_url = CASE WHEN ?17 THEN excluded.picture_url ELSE chats.picture_url END",
+                    picture_url = CASE WHEN ?17 THEN excluded.picture_url ELSE chats.picture_url END,
+                    listed_departure_at = CASE WHEN ?19
+                        THEN MAX(excluded.listed_departure_at, COALESCE(chats.listed_departure_at, excluded.listed_departure_at))
+                        WHEN excluded.last_message_at >= chats.listed_departure_at THEN NULL
+                        ELSE chats.listed_departure_at END",
                 older_listing = OLDER_LISTING,
                 keeps_line = KEEPS_STORED_LINE,
             );
@@ -130,6 +135,55 @@ impl Store {
             Ok((row.get::<_, String>(0)?, optional_from_millis(row.get(1)?)))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Per chat, the listed departure or rename it keeps its stored time for, or none.
+    pub fn chat_listed_departures(
+        &self,
+        chat_ids: &[String],
+    ) -> Result<HashMap<String, Option<DateTime<Utc>>>> {
+        if chat_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT id, listed_departure_at FROM chats WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let rows = statement.query_map([json_ids(chat_ids)], |row| {
+            Ok((row.get::<_, String>(0)?, optional_from_millis(row.get(1)?)))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Chats listed with a departure or rename newer than their time whose check for a message
+    /// sent before it is not done, with that listed time: newest first, at most `limit`.
+    pub fn chats_with_unchecked_departure(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(String, DateTime<Utc>)>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT id, listed_departure_at FROM chats
+             WHERE listed_departure_at > last_message_at
+               AND (departure_checked_at IS NULL OR departure_checked_at < listed_departure_at)
+             ORDER BY listed_departure_at DESC, id LIMIT ?1",
+        )?;
+        let chats = statement
+            .query_map([limit as i64], |row| {
+                Ok((row.get(0)?, from_millis(row.get(1)?)))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(chats)
+    }
+
+    /// The check for the departure listed at `listed_at` is done, or given up.
+    pub fn set_departure_checked(&self, chat_id: &str, listed_at: DateTime<Utc>) -> Result<()> {
+        let connection = self.lock()?;
+        connection.execute(
+            "UPDATE chats SET departure_checked_at = ?2 WHERE id = ?1",
+            params![chat_id, to_millis(listed_at)],
+        )?;
+        Ok(())
     }
 
     pub fn existing_chat_ids(&self, chat_ids: &[String]) -> Result<HashSet<String>> {
@@ -270,6 +324,17 @@ impl Store {
     /// unread stay. `read_until` is the newest message the read saw. The line is stored only when
     /// that read reaches the chat's last message, the line is not newer than it, and no newer line
     /// is stored. Returns whether the row changed.
+    /// Moves a chat's time forward to `at`, never back. Returns whether the row changed.
+    pub fn raise_chat_time(&self, chat_id: &str, at: DateTime<Utc>) -> Result<bool> {
+        let connection = self.lock()?;
+        let changed = connection.execute(
+            "UPDATE chats SET last_message_at = ?2
+             WHERE id = ?1 AND (last_message_at IS NULL OR last_message_at < ?2)",
+            params![chat_id, to_millis(at)],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub fn fill_chat_line(
         &self,
         chat_id: &str,

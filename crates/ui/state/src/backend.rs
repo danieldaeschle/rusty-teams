@@ -1033,7 +1033,8 @@ async fn refresh_loop(
                     let engine = engine.clone();
                     tokio::spawn(async move { engine.heal_all_forwards(FORWARD_HEAL_PAUSE).await });
                 }
-                // Returns at once while a run is going or when no listed line is unknown. Stops
+                // Returns at once while a run is going or when no listed line is unknown and no
+                // listed departure waits for its check. Stops
                 // when the app no longer listens (sign-out, org switch), like the other loops here.
                 let line_engine = engine.clone();
                 let line_events = events.clone();
