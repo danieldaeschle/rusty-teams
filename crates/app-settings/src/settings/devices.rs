@@ -11,8 +11,7 @@ use crate::app_state::AppState;
 use crate::call::CameraPreview;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
-use crate::views::call_extras::{CameraMenu, background_items};
-use crate::views::prejoin_view::demo_devices;
+use crate::views::camera_menu::{CameraMenu, background_items, demo_devices};
 use crate::views::settings_rows::{
     Choice, SELECT_WIDTH, caption, control_row, locked_toggle_row, menu_select, row, select,
     text_button, toggle_row,

@@ -21,7 +21,7 @@ use super::call_control_fold::{
     leave_width,
 };
 use super::call_extras::{
-    CameraMenu, consent_overlay, consult_banner, held_meeting_banner, hold_panel, recording_chip,
+    consent_overlay, consult_banner, held_meeting_banner, hold_panel, recording_chip,
     return_button, room_chip, whiteboard_stage,
 };
 use super::call_health::{health_banner, health_indicator};
@@ -38,6 +38,7 @@ use super::call_toolbar::{
     split_chevron, tool_face, tool_trigger,
 };
 use super::call_view_menu::{menu_switch, switch_item, view_button};
+use super::camera_menu::{CameraMenu, MENU_WIDTH};
 use super::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
 use super::title_bar::TITLE_BAR_HEIGHT;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
@@ -59,7 +60,6 @@ const RING_WIDTH: f32 = 3.;
 const RING_GAP: f32 = 4.;
 pub(super) const CONTROL_SIZE: f32 = 44.;
 const CONTROL_ICON: f32 = 20.;
-pub(super) const MENU_WIDTH: f32 = 280.;
 const SHARE_MENU_WIDTH: f32 = 360.;
 const BLINK_HALF_PERIOD: Duration = Duration::from_millis(500);
 const BLINK_DIMMED_OPACITY: f32 = 0.45;

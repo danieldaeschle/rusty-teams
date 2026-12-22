@@ -5,7 +5,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::call_organizer::pill;
-use super::call_view::{BANNER_HEIGHT, MENU_WIDTH};
+use super::call_view::BANNER_HEIGHT;
+use super::camera_menu::MENU_WIDTH;
 use super::widgets::symbol;
 use crate::app_state::AppState;
 use crate::call::{CallModel, HealthBanner, level_text, media_text, network_rows, transport_text};

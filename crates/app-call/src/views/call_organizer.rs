@@ -13,10 +13,11 @@ use gpui_kit::*;
 
 use super::avatar::person_avatar;
 use super::call_control_fold::{Foldable, FoldedControls, folded_items};
-use super::call_extras::{CameraMenu, background_items, effect_items, open_transfer_picker};
+use super::call_extras::{effect_items, open_transfer_picker};
 use super::call_record::{record_items, transcript_and_settings_items};
 use super::call_toolbar::{split_chevron, tool_face, tool_trigger};
-use super::call_view::{BANNER_HEIGHT, MENU_WIDTH, MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
+use super::call_view::{BANNER_HEIGHT, MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
+use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{CAPTION_SHOWN, CallModel, CaptionPosition, Focus, contain_size};

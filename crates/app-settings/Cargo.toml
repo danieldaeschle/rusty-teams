@@ -12,7 +12,6 @@ test-support = []
 doctest = false
 
 [dev-dependencies]
-app-call = { workspace = true, features = ["test-support"] }
 app-state = { workspace = true, features = ["test-support"] }
 app-widgets = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
@@ -20,7 +19,6 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 [dependencies]
 app-agents.workspace = true
 app-base.workspace = true
-app-call.workspace = true
 app-notify.workspace = true
 app-people.workspace = true
 app-state.workspace = true

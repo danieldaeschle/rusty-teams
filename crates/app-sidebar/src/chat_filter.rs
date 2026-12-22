@@ -346,25 +346,23 @@ mod tests {
                 "group",
             )
         }));
-        let mut directory = Directory {
-            folders: vec![
-                FolderInfo {
-                    id: "favorites".into(),
-                    name: "Favorites".into(),
-                    kind: FolderKind::Favorites,
-                    expanded: None,
-                    conversation_ids: vec!["fav".into()],
-                },
-                FolderInfo {
-                    id: "empty".into(),
-                    name: "Empty".into(),
-                    kind: FolderKind::UserCreated,
-                    expanded: None,
-                    conversation_ids: Vec::new(),
-                },
-            ],
-            ..Default::default()
-        };
+        let mut directory = Directory::default();
+        directory.folders = vec![
+            FolderInfo {
+                id: "favorites".into(),
+                name: "Favorites".into(),
+                kind: FolderKind::Favorites,
+                expanded: None,
+                conversation_ids: vec!["fav".into()],
+            },
+            FolderInfo {
+                id: "empty".into(),
+                name: "Empty".into(),
+                kind: FolderKind::UserCreated,
+                expanded: None,
+                conversation_ids: Vec::new(),
+            },
+        ];
         directory.section_settings.set(ChatSection::Muted, true);
         let collapsed = HashSet::new();
         let expanded = HashSet::new();

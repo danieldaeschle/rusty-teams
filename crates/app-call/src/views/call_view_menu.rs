@@ -8,7 +8,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::call_toolbar::{tool_face, tool_trigger};
-use super::call_view::{DISABLED_OPACITY, MENU_WIDTH};
+use super::call_view::DISABLED_OPACITY;
+use super::camera_menu::MENU_WIDTH;
 use super::shortcuts::{keys_for_label, label_text};
 use crate::app_state::AppState;
 use crate::call::{CallLayout, CallModel};

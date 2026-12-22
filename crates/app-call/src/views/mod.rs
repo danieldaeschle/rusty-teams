@@ -25,5 +25,5 @@ pub(crate) use app_people::views::{new_chat, transfer_picker};
 pub(crate) use app_ui_kit::{scroll_edge, widgets};
 pub(crate) use app_viewers::views::image_viewer_host;
 pub(crate) use app_widgets::views::{
-    actions, avatar, image_memory, settings_rows, shortcuts, title_bar,
+    actions, avatar, camera_menu, settings_rows, shortcuts, title_bar,
 };

@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod app_hooks;
 pub mod avatar;
+pub mod camera_menu;
 pub mod drive_entry;
 pub mod emoji_popup;
 pub mod file_badge;

@@ -37,10 +37,7 @@ const FEATURES: &[(&str, &[&str])] = &[
     ),
     ("app-notify", &[]),
     ("app-sidebar", &["app-agents", "app-people"]),
-    (
-        "app-settings",
-        &["app-agents", "app-call", "app-notify", "app-people"],
-    ),
+    ("app-settings", &["app-agents", "app-notify", "app-people"]),
 ];
 
 fn crates_folder() -> std::path::PathBuf {

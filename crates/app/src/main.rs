@@ -32,6 +32,7 @@ pub use app_notify::notify;
 #[cfg(target_os = "linux")]
 use app_settings::linux_install;
 use app_settings::{linux_update, quit_confirm, reopen_view, settings};
+use app_sidebar::chat_filter;
 use app_viewers::{mermaid, video_player};
 use app_widgets::{
     active_appearance, active_locale, i18n, keyboard_layout, main_window, window_corners,
