@@ -1,6 +1,8 @@
 use std::time::{Duration, Instant};
 
-use calling::camera::{DEFAULT_CAMERA_LABEL, list_cameras};
+use calling::camera::{
+    CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraHotplug, DEFAULT_CAMERA_LABEL, list_cameras,
+};
 use calling::devices::{DeviceLists, list_devices, shared_factory};
 use calling::{CameraEffects, DeviceChoice, DeviceEntry, MicSettings, camera_entries};
 use gpui_kit::component::{h_flex, v_flex};
@@ -84,6 +86,8 @@ pub struct DevicesView {
     audio_devices: DeviceLists,
     camera: DeviceChoice,
     preview_blocked: bool,
+    /// Counts device listings so only the newest one is applied.
+    devices_load: u64,
     _app_subscription: Subscription,
     _release: Subscription,
 }
@@ -133,10 +137,12 @@ impl DevicesView {
             },
             camera,
             preview_blocked,
+            devices_load: 0,
             _app_subscription: app_subscription,
             _release: release,
         };
-        view.load_devices(demo, cx);
+        view.load_devices(demo, false, cx);
+        view.watch_cameras(demo, cx);
         view.sync_background(cx);
         let app = view.app.clone();
         cx.defer(move |cx| app.update(cx, |state, cx| state.prepare_preview_backgrounds(cx)));
@@ -149,7 +155,10 @@ impl DevicesView {
         cx.notify();
     }
 
-    fn load_devices(&mut self, demo: bool, cx: &mut Context<Self>) {
+    /// After a camera was plugged in, `hotplug` also restarts a failed preview.
+    fn load_devices(&mut self, demo: bool, hotplug: bool, cx: &mut Context<Self>) {
+        self.devices_load += 1;
+        let load = self.devices_load;
         cx.spawn(async move |this, cx| {
             let (cameras, audio_devices) = cx
                 .background_executor()
@@ -159,6 +168,10 @@ impl DevicesView {
                 })
                 .await;
             this.update(cx, |view, cx| {
+                // A slower, older listing must not overwrite a newer one.
+                if load != view.devices_load {
+                    return;
+                }
                 if let Some(camera) = view
                     .app
                     .update(cx, |state, _| state.adopt_camera_list(&cameras))
@@ -169,9 +182,42 @@ impl DevicesView {
                 if let Some(audio_devices) = audio_devices {
                     view.audio_devices = audio_devices;
                 }
+                if hotplug && view.preview.failure().is_some() {
+                    view.preview.stop(cx);
+                    view.start_preview(cx);
+                }
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// Teams updates the camera list when one is plugged in, so reload it then.
+    fn watch_cameras(&self, demo: bool, cx: &mut Context<Self>) {
+        let Some(mut hotplug) = CameraHotplug::new() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CAMERA_WATCH_PERIOD).await;
+                if this.upgrade().is_none() {
+                    break;
+                }
+                if !hotplug.poll() {
+                    continue;
+                }
+                // Another change while settling restarts the waits.
+                let mut step = 0;
+                while let Some(wait) = CAMERA_SETTLE.get(step) {
+                    cx.background_executor().timer(*wait).await;
+                    step = if hotplug.poll() { 0 } else { step + 1 };
+                    let reload = this.update(cx, |view, cx| view.load_devices(demo, true, cx));
+                    if reload.is_err() {
+                        return;
+                    }
+                }
+            }
         })
         .detach();
     }

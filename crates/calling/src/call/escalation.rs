@@ -524,19 +524,55 @@ pub(super) fn refresh_cameras(
     mode: VideoMode,
     timeline: Timeline,
 ) {
-    tokio::spawn(async move {
-        let started = Instant::now();
-        let cameras = camera_devices(mode).await;
-        timeline.record(
-            "camera list",
-            format!(
-                "{} camera(s) in {} ms",
-                cameras.len(),
-                started.elapsed().as_millis()
-            ),
-        );
-        let _ = updates.send(CallUpdate::Cameras(cameras));
-    });
+    tokio::spawn(async move { send_cameras(&updates, mode, &timeline).await });
+}
+
+async fn send_cameras(
+    updates: &mpsc::UnboundedSender<CallUpdate>,
+    mode: VideoMode,
+    timeline: &Timeline,
+) {
+    let started = Instant::now();
+    let cameras = camera_devices(mode).await;
+    timeline.record(
+        "camera list",
+        format!(
+            "{} camera(s) in {} ms",
+            cameras.len(),
+            started.elapsed().as_millis()
+        ),
+    );
+    let _ = updates.send(CallUpdate::Cameras(cameras));
+}
+
+/// Lists the cameras again when one is plugged in or out during the call.
+/// Teardown aborts the task with the other video tasks.
+pub(super) fn watch_cameras(
+    updates: mpsc::UnboundedSender<CallUpdate>,
+    mode: VideoMode,
+    timeline: Timeline,
+) -> Option<JoinHandle<()>> {
+    if mode != VideoMode::Platform {
+        return None;
+    }
+    let mut hotplug = CameraHotplug::new()?;
+    Some(tokio::spawn(async move {
+        while !updates.is_closed() {
+            tokio::time::sleep(CAMERA_WATCH_PERIOD).await;
+            if !hotplug.poll() {
+                continue;
+            }
+            timeline.record("camera list", "a camera was plugged in or out");
+            // Each listing finishes before the next starts, so an older list
+            // never replaces a newer one. Another change restarts the waits.
+            let mut step = 0;
+            while let Some(wait) = CAMERA_SETTLE.get(step) {
+                tokio::time::sleep(*wait).await;
+                step = if hotplug.poll() { 0 } else { step + 1 };
+                send_cameras(&updates, mode, &timeline).await;
+            }
+        }
+    }))
 }
 
 pub(super) const SHARE_THUMBNAIL_WINDOWS: usize = 12;

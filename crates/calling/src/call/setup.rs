@@ -770,6 +770,11 @@ pub(super) async fn prepare(
 
     // Only the menus need these lists, so they wait until the voice is signaled.
     refresh_cameras(control.updates(), options.video, timeline.clone());
+    live.video_tasks.extend(watch_cameras(
+        control.updates(),
+        options.video,
+        timeline.clone(),
+    ));
     control.send(CallUpdate::SharePicker(current_share_picker()));
     refresh_share_sources(control.updates(), options.video, false);
 
