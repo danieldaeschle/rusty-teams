@@ -1,4 +1,5 @@
 pub mod absence_notice;
+pub mod account_context;
 pub mod activity;
 pub mod app_state;
 pub mod backend;
@@ -9,10 +10,12 @@ pub mod caldav_credentials;
 pub mod caldav_sync;
 pub mod call;
 pub mod call_rows;
+pub mod capabilities;
 pub mod card_actions;
 pub mod card_inputs;
 pub mod card_refresh;
 pub mod card_state;
+pub mod channel_files;
 pub mod channel_menu;
 pub mod chat_actions;
 pub mod chat_list_width;
@@ -49,11 +52,13 @@ pub mod people;
 mod personal_sync;
 pub mod post_follow;
 pub mod presence_follow;
+pub mod presence_link;
 pub mod profile_model;
 pub mod profile_state;
 pub mod reaction_model;
 mod read_receipt;
 pub mod regional_format;
+pub mod remote_image;
 pub mod renewal_wait;
 pub mod restorable_deletes;
 pub mod rows;
@@ -67,11 +72,13 @@ pub mod sidebar_model;
 pub mod sound_actions;
 pub mod spellcheck;
 mod spellcheck_actions;
+pub mod stickers;
 pub mod stored_outgoing;
 pub mod support_actions;
 pub mod support_bundle;
 pub mod task_dialog;
 pub mod team_admin;
+pub mod translation;
 pub mod translation_actions;
 pub mod typing;
 pub mod urgent_ack;
@@ -80,8 +87,7 @@ mod warm_chats;
 pub mod webview_sign_in;
 
 use app_base::{
-    avatar_image, demo_cards, demo_chart_cards, demo_clip, demo_gifs, demo_input_cards, demo_recap,
-    diagnostics, downloads, emoticons, format, presence_link, regional, remote_image, runtime,
-    schedule_time, support, translation,
+    avatar_image, diagnostics, downloads, format, regional, runtime, schedule_time, support,
 };
-use app_ui_kit::render;
+use app_demo::{demo_cards, demo_chart_cards, demo_clip, demo_gifs, demo_input_cards, demo_recap};
+use app_ui_kit::{emoticons, render};

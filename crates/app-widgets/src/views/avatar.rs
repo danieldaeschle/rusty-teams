@@ -33,7 +33,7 @@ fn initials_circle(name: &str, key: &str, size: f32, pending: bool, text_ratio: 
         (theme::surface_raised(), theme::text_muted())
     } else {
         (
-            theme::avatar_color(format::palette_index(key)),
+            theme::avatar_color(theme::palette_index(key)),
             theme::white(),
         )
     };
@@ -371,7 +371,7 @@ pub fn square_avatar(name: &str, key: &str, size: f32, radius: f32) -> Div {
         .items_center()
         .justify_center()
         .rounded(px(radius))
-        .bg(theme::avatar_color(format::palette_index(key)))
+        .bg(theme::avatar_color(theme::palette_index(key)))
         .text_color(theme::white())
         .text_size(px((size * 0.4).round()))
         .font_weight(FontWeight::SEMIBOLD)

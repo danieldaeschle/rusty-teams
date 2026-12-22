@@ -7,7 +7,7 @@ use teams_core::{
     DriveEntry, DriveFolder, FileCard, LibraryFile, files, preview_text, public_links,
 };
 
-use crate::format;
+use app_base::format;
 
 const WEEK_DAYS: i64 = 6;
 const EXCERPT_WORDS: usize = 6;
@@ -75,8 +75,8 @@ impl LibraryPath {
 
 pub fn count_label(child_count: u64) -> String {
     match child_count {
-        1 => crate::ui_locale::tr("base.drive.one_item"),
-        count => crate::ui_locale::tr_with("base.drive.items", &[("count", &count.to_string())]),
+        1 => app_base::ui_locale::tr("base.drive.one_item"),
+        count => app_base::ui_locale::tr_with("base.drive.items", &[("count", &count.to_string())]),
     }
 }
 
@@ -151,8 +151,8 @@ pub enum SharedGroup {
 impl SharedGroup {
     pub fn label(self) -> String {
         match self {
-            SharedGroup::ThisWeek => crate::ui_locale::tr("status.duration_this_week"),
-            SharedGroup::Earlier => crate::ui_locale::tr("base.drive.earlier"),
+            SharedGroup::ThisWeek => app_base::ui_locale::tr("status.duration_this_week"),
+            SharedGroup::Earlier => app_base::ui_locale::tr("base.drive.earlier"),
         }
     }
 }

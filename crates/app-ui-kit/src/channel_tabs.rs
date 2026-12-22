@@ -10,7 +10,7 @@ use gpui_kit::*;
 use store::ChannelTabRecord;
 use teams_core::channel_tab_link;
 
-use app_base::theme;
+use crate::theme;
 use app_base::ui_locale::tr;
 
 const TAB_GAP: f32 = 4.;

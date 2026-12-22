@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use app_base::account_context::TeamsContext;
+use crate::account_context::TeamsContext;
 use calling::EngineEvent;
 use chatsvc::{
     Calendar, CalendarEvent, EventKind, MessageEvent, Realtime, RealtimeConfig, RealtimeEvent,
@@ -252,14 +252,14 @@ fn core_error_state(error: &teams_core::Error, renewal: &RenewalWait) -> Connect
 async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
     let account = &refusal.account;
     if refusal.handled.get().is_none() {
-        match consumer_refusal(app_base::account_context::os_sso_refused(account)) {
+        match consumer_refusal(crate::account_context::os_sso_refused(account)) {
             ConsumerRefusal::FollowPersonal => {
                 if follow_personal_account(refusal, events).await {
                     let _ = refusal.handled.set(());
                 }
             }
             ConsumerRefusal::RetryWithoutOsSso
-                if app_base::account_context::mark_os_sso_refused(account) =>
+                if crate::account_context::mark_os_sso_refused(account) =>
             {
                 let _ = refusal.handled.set(());
                 let _ = events.send(BackendEvent::RetryWithoutOsSso);

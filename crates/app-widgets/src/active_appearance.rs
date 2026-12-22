@@ -45,7 +45,7 @@ pub fn install(store: &Store, cx: &mut App) {
 fn apply_font_choice(choice: FontChoice, cx: &App) {
     let fonts = match choice {
         FontChoice::Teams => None,
-        FontChoice::System => Some(app_base::system_font::detect()),
+        FontChoice::System => Some(app_ui_kit::system_font::detect()),
     };
     theme::use_system_fonts(fonts, cx);
 }

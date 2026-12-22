@@ -11,11 +11,11 @@ use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
 use ksni::{Category, Icon, MenuItem, ToolTip};
 
 use super::{TrayCommand, TrayPresence, TrayPresenceKind};
-use crate::linux_desktop::{
-    DESKTOP_ID, Layout, STALE_TRAY_GLYPH_NAMES, TRAY_GLYPH_NAME, refresh_desktop_caches,
-};
 use crate::notify::tray_status;
 use crate::notify::wake::Waker;
+use app_base::linux_desktop::{
+    DESKTOP_ID, Layout, STALE_TRAY_GLYPH_NAMES, TRAY_GLYPH_NAME, refresh_desktop_caches,
+};
 
 const TRAY_ICON_SIZES: [u32; 3] = [22, 32, 64];
 /// The presence colours of `status_glyph` in `crates/app-widgets/src/views/avatar.rs`, which decides what
@@ -45,7 +45,7 @@ struct Labels {
 
 impl Labels {
     fn current() -> Labels {
-        let tr = crate::ui_locale::tr;
+        let tr = app_base::ui_locale::tr;
         Labels {
             open: tr("tray.open"),
             notifications: tr("tray.notifications"),
@@ -144,7 +144,7 @@ impl ksni::Tray for Item {
     }
 
     fn title(&self) -> String {
-        crate::app_name().into_owned()
+        app_base::app_name().into_owned()
     }
 
     fn category(&self) -> Category {
@@ -167,7 +167,7 @@ impl ksni::Tray for Item {
 
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
-            title: crate::app_name().into_owned(),
+            title: app_base::app_name().into_owned(),
             ..Default::default()
         }
     }
@@ -281,7 +281,7 @@ impl Drop for Tray {
 }
 
 fn is_default_icon(icon_png: &[u8]) -> bool {
-    icon_png == crate::appearance::AppIcon::default().png()
+    icon_png == app_base::app_icon::AppIcon::default().png()
 }
 
 fn in_flatpak() -> bool {
@@ -481,14 +481,14 @@ mod tests {
         let chosen_icon = item(false, TrayPresenceKind::Unknown);
         assert!(chosen_icon.icon_name().is_empty());
         assert!(is_default_icon(
-            crate::appearance::AppIcon::RustyTeams.png()
+            app_base::app_icon::AppIcon::RustyTeams.png()
         ));
         assert!(!is_default_icon(b"another icon"));
     }
 
     #[test]
     fn icons_come_in_every_size_as_argb() {
-        let png = crate::appearance::AppIcon::RustyTeams.png();
+        let png = app_base::app_icon::AppIcon::RustyTeams.png();
         let bases = tray_bases(png).unwrap();
         let plain = tray_icons(&bases, None);
         assert_eq!(plain.len(), TRAY_ICON_SIZES.len());
@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn the_dot_takes_the_colour_of_the_presence_in_every_size() {
-        let bases = tray_bases(crate::appearance::AppIcon::RustyTeams.png()).unwrap();
+        let bases = tray_bases(app_base::app_icon::AppIcon::RustyTeams.png()).unwrap();
         let colours = [
             (TrayPresenceKind::Available, [0xff, 0x22, 0xc5, 0x5e]),
             (TrayPresenceKind::Busy, [0xff, 0xef, 0x44, 0x44]),
@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn a_presence_nobody_knows_yet_composites_no_dot() {
         assert!(presence_dot(TrayPresenceKind::Unknown).is_none());
-        let bases = tray_bases(crate::appearance::AppIcon::RustyTeams.png()).unwrap();
+        let bases = tray_bases(app_base::app_icon::AppIcon::RustyTeams.png()).unwrap();
         let unknown = tray_icons(&bases, presence_dot(TrayPresenceKind::Unknown));
         for (icon, base) in unknown.iter().zip(&bases) {
             assert_eq!(icon.data, argb_icon(base.width(), base.as_raw()).data);
@@ -537,7 +537,7 @@ mod tests {
 
     #[test]
     fn the_dot_leaves_the_rest_of_the_icon_alone() {
-        let bases = tray_bases(crate::appearance::AppIcon::RustyTeams.png()).unwrap();
+        let bases = tray_bases(app_base::app_icon::AppIcon::RustyTeams.png()).unwrap();
         let plain = tray_icons(&bases, None);
         let busy = tray_icons(&bases, presence_dot(TrayPresenceKind::Busy));
         for (busy, plain) in busy.iter().zip(&plain) {
@@ -550,7 +550,7 @@ mod tests {
 
     #[test]
     fn the_edge_of_the_dot_blends_into_the_icon() {
-        let bases = tray_bases(crate::appearance::AppIcon::RustyTeams.png()).unwrap();
+        let bases = tray_bases(app_base::app_icon::AppIcon::RustyTeams.png()).unwrap();
         let plain = tray_icons(&bases, None);
         let colour = presence_dot(TrayPresenceKind::Available).unwrap();
         let flat = [colour[3], colour[0], colour[1], colour[2]];

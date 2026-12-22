@@ -63,7 +63,7 @@ use crate::runtime;
 use crate::settings_section::SettingsSection;
 use crate::single_instance;
 use crate::views::app_hooks;
-use app_base::notify::wake::{self, Waker};
+use app_desktop::{notify::wake, notify::wake::Waker};
 
 const TICK: Duration = Duration::from_millis(33);
 /// Longest sleep with nothing on screen; tray, second instance and new toasts wake it early.

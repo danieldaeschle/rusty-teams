@@ -986,7 +986,7 @@ fn push_with_emoji(text: &str, style: StyleFlags, link: Option<&str>, out: &mut 
     }
     let mut plain_start = 0;
     for (start, grapheme) in text.grapheme_indices(true) {
-        let Some(url) = app_base::emoticons::still_image_url(grapheme) else {
+        let Some(url) = crate::emoticons::still_image_url(grapheme) else {
             continue;
         };
         out.push(&text[plain_start..start], style, link);

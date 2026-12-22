@@ -38,7 +38,7 @@ impl ConversationView {
             return;
         }
         if engine.is_none() && personal_session.is_none() {
-            let message = if mode.context == app_base::account_context::TeamsContext::Personal {
+            let message = if mode.context == state::account_context::TeamsContext::Personal {
                 crate::i18n::tr("notice.personal_delete_unavailable")
             } else {
                 crate::i18n::tr("conversation.notice.read_only_not_deleted")

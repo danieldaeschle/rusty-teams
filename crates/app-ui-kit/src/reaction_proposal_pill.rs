@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use app_base::theme;
+use crate::theme;
 use app_base::ui_locale::tr;
 
 const PILL_HEIGHT: f32 = 26.;

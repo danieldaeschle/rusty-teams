@@ -287,6 +287,7 @@ dependencies = [
  "app-cards",
  "app-composer",
  "app-conversation",
+ "app-desktop",
  "app-notify",
  "app-people",
  "app-settings",
@@ -360,53 +361,37 @@ dependencies = [
 name = "app-base"
 version = "0.11.0"
 dependencies = [
- "agents",
  "base64 0.22.1",
- "calling",
- "chatsvc",
  "chrono",
  "core-foundation 0.10.1",
  "core-foundation-sys 0.8.7",
  "directories",
  "fontconfig-parser",
- "futures-channel",
  "futures-util",
  "gpui-kit",
  "image",
- "ksni",
  "libc",
  "libpulse-binding",
- "libpulse-simple-binding",
  "log",
- "mcp",
- "notify",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-service-management",
- "raw-window-handle",
- "resvg 0.46.0",
  "ring",
- "rodio",
  "rust-i18n",
  "rust-i18n-support",
  "serde",
  "serde_json",
- "session",
  "sha2 0.10.9",
- "socket2",
  "store",
  "sys-locale",
- "teams-core",
  "tempfile",
  "tokio",
- "tray-icon",
  "url",
  "wayland-client",
  "wayland-protocols",
  "windows 0.62.2",
  "wl-clipboard-rs",
- "x11rb",
  "zbus 5.19.0",
 ]
 
@@ -548,6 +533,7 @@ dependencies = [
  "app-base",
  "app-cards",
  "app-composer",
+ "app-demo",
  "app-people",
  "app-state",
  "app-ui-kit",
@@ -571,11 +557,59 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-demo"
+version = "0.11.0"
+dependencies = [
+ "chatsvc",
+ "chrono",
+ "image",
+ "serde_json",
+ "teams-core",
+ "tempfile",
+]
+
+[[package]]
+name = "app-desktop"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "calling",
+ "chatsvc",
+ "chrono",
+ "core-foundation 0.10.1",
+ "core-foundation-sys 0.8.7",
+ "futures-channel",
+ "futures-util",
+ "gpui-kit",
+ "image",
+ "ksni",
+ "libc",
+ "libpulse-binding",
+ "libpulse-simple-binding",
+ "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "resvg 0.46.0",
+ "rodio",
+ "socket2",
+ "store",
+ "tempfile",
+ "tokio",
+ "tray-icon",
+ "windows 0.62.2",
+ "x11rb",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "app-notify"
 version = "0.11.0"
 dependencies = [
  "app-agents-state",
  "app-base",
+ "app-desktop",
  "app-state",
  "app-ui-kit",
  "app-widgets",
@@ -661,10 +695,13 @@ dependencies = [
  "agents",
  "app-base",
  "app-call-model",
+ "app-demo",
+ "app-desktop",
  "app-ui-kit",
  "calling",
  "chatsvc",
  "chrono",
+ "directories",
  "encoding_rs",
  "futures-util",
  "gpui-kit",
@@ -695,12 +732,22 @@ version = "0.11.0"
 dependencies = [
  "anyhow",
  "app-base",
+ "chatsvc",
+ "directories",
+ "futures-channel",
+ "futures-util",
  "gpui-kit",
  "gpui-pre-wgpu",
+ "image",
+ "log",
+ "notify",
+ "raw-window-handle",
  "store",
  "teams-core",
+ "tempfile",
  "unicode-bidi",
  "unicode-segmentation",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -708,6 +755,7 @@ name = "app-viewers"
 version = "0.11.0"
 dependencies = [
  "app-base",
+ "app-demo",
  "app-state",
  "app-ui-kit",
  "app-widgets",

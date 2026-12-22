@@ -466,10 +466,20 @@ pub fn avatar_palette_len() -> usize {
     palette().avatar_palette.len()
 }
 
+/// The avatar colour of a person or chat, stable per id.
+pub fn palette_index(key: &str) -> usize {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in key.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash as usize % avatar_palette_len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        SCHEMES, Shade, avatar_color, avatar_palette_len, color, elevation_tokens,
+        SCHEMES, Shade, avatar_color, avatar_palette_len, color, elevation_tokens, palette_index,
         set_thread_scheme, set_thread_shade,
     };
 
@@ -545,5 +555,27 @@ mod tests {
         assert_eq!(shadow[1].offset.y, gpui_kit::px(8.));
         assert_eq!(shadow[1].blur_radius, gpui_kit::px(8.));
         assert_eq!(super::dialog_shadow()[1].blur_radius, gpui_kit::px(32.));
+    }
+
+    #[test]
+    fn palette_index_is_stable_and_in_range() {
+        assert_eq!(palette_index("user-1"), palette_index("user-1"));
+        for key in [
+            "a",
+            "b",
+            "demo-ada",
+            "",
+            "00000000-0000-0000-0000-000000000001",
+        ] {
+            assert!(palette_index(key) < avatar_palette_len());
+        }
+    }
+
+    #[test]
+    fn palette_index_spreads_over_several_colors() {
+        let used: std::collections::HashSet<usize> = (0..40)
+            .map(|number| palette_index(&format!("user-{number}")))
+            .collect();
+        assert!(used.len() >= 4);
     }
 }

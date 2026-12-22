@@ -1,7 +1,7 @@
 use chatsvc::ForcedKind;
 use chrono::{DateTime, Datelike, Duration, NaiveTime, TimeZone, Utc};
 
-use crate::ui_locale::tr;
+use app_base::ui_locale::tr;
 
 pub const STATUS_CHOICES: [ForcedKind; 6] = [
     ForcedKind::Available,

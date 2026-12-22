@@ -87,7 +87,7 @@ fn teams_emoticon_image(reaction_type: &str) -> Option<ImageRef> {
     if !(glyph.starts_with('(') && glyph.ends_with(')')) {
         return None;
     }
-    let tag = app_base::emoticons::send_tag(&glyph)?;
+    let tag = app_ui_kit::emoticons::send_tag(&glyph)?;
     Some(ImageRef {
         id: format!("emoticon-{}", tag.id),
         url: tag.image_url.replace("{size}", TEAMS_EMOTICON_SIZE),
@@ -1559,7 +1559,7 @@ mod tests {
         assert_eq!(chips.len(), 1);
         assert_eq!(chips[0].label, "\u{2764}");
         assert_eq!(
-            app_base::emoticons::emoji_presentation(&chips[0].label),
+            app_ui_kit::emoticons::emoji_presentation(&chips[0].label),
             "\u{2764}\u{FE0F}"
         );
     }

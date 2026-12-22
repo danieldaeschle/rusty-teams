@@ -6,7 +6,7 @@ use futures_util::StreamExt;
 use tokio::sync::watch;
 use zbus::{Connection, fdo::DBusProxy, zvariant::Value};
 
-use crate::linux_desktop::DESKTOP_ID;
+use app_base::linux_desktop::DESKTOP_ID;
 
 pub struct LauncherBadge(watch::Sender<usize>);
 
@@ -15,7 +15,7 @@ impl LauncherBadge {
         let (sender, receiver) = watch::channel(initial);
         let id = std::env::var("FLATPAK_ID").ok().filter(|id| !id.is_empty());
         let uri = launcher_uri(id.as_deref(), store::account::process().name());
-        crate::runtime::handle().spawn(async move {
+        app_base::runtime::handle().spawn(async move {
             if let Err(error) = publish(&uri, receiver).await {
                 log::debug!("launcher badge unavailable: {error}");
             }

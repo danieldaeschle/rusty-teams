@@ -9,9 +9,9 @@ use super::flow_text::{FlowSegment, FlowText};
 use super::hooks::jump_to_quoted;
 use super::selectable::{Pill, SelectableRichText};
 use super::syntax::{self, Token};
+use crate::emoji::fluent;
+use crate::theme;
 use crate::widgets::symbol;
-use app_base::emoji::fluent;
-use app_base::theme;
 use app_base::ui_locale::tr;
 use teams_core::{Align, FontSize};
 
@@ -1091,7 +1091,7 @@ pub fn emoji_glyph_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
                     .chars()
                     .next()
                     .is_some_and(|first| emoji_starts().contains(&first))
-                    && app_base::emoticons::shows_as_emoji(grapheme))
+                    && crate::emoticons::shows_as_emoji(grapheme))
         })
         .map(|(start, grapheme)| start..start + grapheme.len())
         .collect();
@@ -1563,7 +1563,7 @@ fn luminance(color: Rgba) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use app_base::theme;
+    use crate::theme;
     use gpui_kit::{FontWeight, Rgba, black, rgb, transparent_black};
 
     use super::{

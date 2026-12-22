@@ -629,7 +629,7 @@ impl Element for SelectableRichText {
             .collect();
         paint_emoji_glyphs(
             &glyphs,
-            &SharedString::from(app_base::theme::EMOJI_FONT_FAMILY),
+            &SharedString::from(crate::theme::EMOJI_FONT_FAMILY),
             &self.text,
             &layout,
             window,

@@ -66,7 +66,7 @@ fn claim_miss(key: &str) -> bool {
 
 fn note_missing_once(key: &str, message: String) {
     if claim_miss(key) {
-        crate::diagnostics::record(message);
+        app_base::diagnostics::record(message);
     }
 }
 
@@ -186,12 +186,12 @@ fn open_sink() -> Result<rodio::MixerDeviceSink, String> {
                 .and_then(|builder| builder.open_stream())
             {
                 Ok(sink) => return Ok(sink),
-                Err(error) => crate::diagnostics::record(format!(
+                Err(error) => app_base::diagnostics::record(format!(
                     "sound: selected output {key:?} failed ({error}), using system default"
                 )),
             }
         } else {
-            crate::diagnostics::record(format!(
+            app_base::diagnostics::record(format!(
                 "sound: selected output {key:?} not found, using system default"
             ));
         }
@@ -306,7 +306,7 @@ fn play_macos(bytes: Vec<u8>, looped: bool, stop: &AtomicBool) -> Result<(), Str
         };
         let playing = uid.as_deref().and_then(read_state);
         if before != playing {
-            crate::diagnostics::record(format!(
+            app_base::diagnostics::record(format!(
                 "sound: output changed when the tone stream opened ({} before, {} now), the call audio may be distorted",
                 describe_state(before),
                 describe_state(playing)
@@ -316,7 +316,7 @@ fn play_macos(bytes: Vec<u8>, looped: bool, stop: &AtomicBool) -> Result<(), Str
         drop(sink);
         let after = uid.as_deref().and_then(read_state);
         if after != playing {
-            crate::diagnostics::record(format!(
+            app_base::diagnostics::record(format!(
                 "sound: output changed after the tone ({} before, {} now)",
                 describe_state(playing),
                 describe_state(after)
@@ -510,7 +510,7 @@ fn play(bytes: Vec<u8>, looped: bool, stop: Arc<AtomicBool>) -> Result<(), Strin
 pub fn play_mp3_until(bytes: Vec<u8>, looped: bool, stop: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         if let Err(error) = play(bytes, looped, stop) {
-            crate::diagnostics::record(format!("sound: {error}"));
+            app_base::diagnostics::record(format!("sound: {error}"));
         }
     });
 }

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use app_base::channel_files::DownloadSource;
+use crate::channel_files::DownloadSource;
 use app_base::downloads::{self, DownloadKey, PartFile, Replacement};
 use app_base::ui_locale::tr;
 use gpui_kit::Context;

@@ -181,7 +181,7 @@ pub struct Mode {
     pub read_only: bool,
     pub demo_sync: Option<std::time::Duration>,
     /// Active Teams product path (ADR 0031). Default is work.
-    pub context: app_base::account_context::TeamsContext,
+    pub context: crate::account_context::TeamsContext,
     /// Cold start (ADR 0031): no persisted account context and no existing Work browser
     /// profile yet. No browser/backend has started; the splash shows an email prompt
     /// instead (`ColdStartEmailPrompt`).
@@ -191,8 +191,8 @@ pub struct Mode {
 }
 
 impl Mode {
-    pub fn capabilities(self) -> app_base::capabilities::Capabilities {
-        app_base::capabilities::Capabilities::for_context(self.context)
+    pub fn capabilities(self) -> crate::capabilities::Capabilities {
+        crate::capabilities::Capabilities::for_context(self.context)
     }
 }
 
@@ -1040,7 +1040,7 @@ impl AppState {
         // paints on the next frame instead of in this one.
         self.directory.mark_avatars_pending(&wanted);
         let store = self.store.clone();
-        let personal = self.mode.context == app_base::account_context::TeamsContext::Personal;
+        let personal = self.mode.context == crate::account_context::TeamsContext::Personal;
         cx.spawn(async move |this, cx| {
             let (cached, uncached) = cx
                 .background_executor()
@@ -1539,7 +1539,7 @@ impl AppState {
     fn cached_avatar_for_mode(&self, user_id: &str) -> Option<data::AvatarState> {
         cached_avatar_from_store(
             &self.store,
-            self.mode.context == app_base::account_context::TeamsContext::Personal,
+            self.mode.context == crate::account_context::TeamsContext::Personal,
             user_id,
         )
     }
@@ -1931,7 +1931,7 @@ impl AppState {
             return false;
         }
         let personal = self.personal_session.is_some()
-            || self.mode.context == app_base::account_context::TeamsContext::Personal;
+            || self.mode.context == crate::account_context::TeamsContext::Personal;
         if !personal {
             self.send_work_read_mark(conversation_id, cx);
             return false;
@@ -2398,7 +2398,7 @@ impl AppState {
                 self.connection = connection;
                 if self.connection == ConnectionState::Online {
                     // The account that signed in works: the next refusal may retry SSO off again.
-                    app_base::account_context::clear_os_sso_refused(&self.account);
+                    crate::account_context::clear_os_sso_refused(&self.account);
                     cx.emit(AppEvent::Calendar(CalendarRequest::CameOnline));
                 }
                 self.refresh_connection_banner(cx);
@@ -2637,11 +2637,11 @@ impl AppState {
                 app_base::diagnostics::record(
                     "connection: switching to the personal Teams Free path",
                 );
-                let previous = app_base::account_context::AccountContext::path(&self.account)
-                    .map(|path| app_base::account_context::AccountContext::load(&path))
+                let previous = crate::account_context::AccountContext::path(&self.account)
+                    .map(|path| crate::account_context::AccountContext::load(&path))
                     .as_ref()
                     .and_then(previous_personal_cache_owner);
-                match app_base::account_context::try_adopt_personal_handoff(
+                match crate::account_context::try_adopt_personal_handoff(
                     &self.account,
                     account.clone(),
                 ) {
@@ -2751,10 +2751,10 @@ impl AppState {
         }
         let adopted = match realm {
             session::RealmKind::Personal => {
-                app_base::account_context::try_adopt_personal(&self.account, email.to_owned())
+                crate::account_context::try_adopt_personal(&self.account, email.to_owned())
             }
             session::RealmKind::Work | session::RealmKind::Unknown => {
-                app_base::account_context::try_adopt_work(&self.account, email.to_owned())
+                crate::account_context::try_adopt_work(&self.account, email.to_owned())
             }
         };
         match adopted {
@@ -2768,7 +2768,7 @@ impl AppState {
 
 /// The personal account a slot last used, from the handoff name or the typed personal email.
 fn previous_personal_cache_owner(
-    context: &app_base::account_context::AccountContext,
+    context: &crate::account_context::AccountContext,
 ) -> Option<String> {
     context
         .personal_account
@@ -2777,7 +2777,7 @@ fn previous_personal_cache_owner(
         .filter(|account| !account.is_empty())
         .map(str::to_owned)
         .or_else(|| {
-            (context.context == app_base::account_context::TeamsContext::Personal)
+            (context.context == crate::account_context::TeamsContext::Personal)
                 .then(|| context.typed_email().map(str::to_owned))
                 .flatten()
         })
@@ -2788,7 +2788,7 @@ fn remember_personal_cache_owner(account: &store::account::Account, owner: &str)
     let Some(dir) = account.data_local_dir() else {
         return;
     };
-    let path = dir.join(app_base::account_context::TeamsContext::Personal.database_file());
+    let path = dir.join(crate::account_context::TeamsContext::Personal.database_file());
     if !path.is_file() {
         return;
     }
@@ -2831,19 +2831,19 @@ impl AppState {
             return;
         }
         app_base::diagnostics::record("connection: switching account, back to the email prompt");
-        let previous = app_base::account_context::AccountContext::path(&self.account)
-            .map(|path| app_base::account_context::AccountContext::load(&path))
+        let previous = crate::account_context::AccountContext::path(&self.account)
+            .map(|path| crate::account_context::AccountContext::load(&path))
             .as_ref()
             .and_then(previous_personal_cache_owner);
         if let Some(previous) = previous.as_deref() {
             remember_personal_cache_owner(&self.account, previous);
         }
-        app_base::account_context::clear_and_skip_profile_detection(&self.account);
+        crate::account_context::clear_and_skip_profile_detection(&self.account);
         self.relaunch_process(cx, "switch account", false, true);
     }
 
     /// Stops the managed browser, then re-execs this binary. The next process reads whatever
-    /// [`app_base::account_context::AccountContext`] is on disk now (already updated by the
+    /// [`crate::account_context::AccountContext`] is on disk now (already updated by the
     /// caller before this runs). Normal process flags (`--read-only`, and `--endpoint` on an
     /// automatic switch) are kept; `--personal` is not, because it would override the persisted
     /// context. `--database` is dropped only when the relaunch changes the cache context.
@@ -3145,7 +3145,7 @@ mod tests {
         save("recent", super::NO_PERSONAL_PICTURE, 1);
         save("expired", super::NO_PERSONAL_PICTURE, 4);
         let mode = Mode {
-            context: app_base::account_context::TeamsContext::Personal,
+            context: crate::account_context::TeamsContext::Personal,
             ..Mode::default()
         };
         let app = cx.new(|_| AppState::new(store.clone(), mode));
@@ -3401,7 +3401,7 @@ mod tests {
         let app = cx.update(|cx| {
             cx.new(|_| {
                 let mode = Mode {
-                    context: app_base::account_context::TeamsContext::Personal,
+                    context: crate::account_context::TeamsContext::Personal,
                     ..Mode::default()
                 };
                 AppState::new(store.clone(), mode)

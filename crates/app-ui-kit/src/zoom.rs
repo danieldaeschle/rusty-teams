@@ -217,12 +217,12 @@ impl Platform for ZoomPlatform {
     }
 
     fn quit(&self) {
-        crate::app_quit::mark();
+        app_base::app_quit::mark();
         // AppKit already waits for an answer (a Dock quit, log out): answer yes, from a
         // task (see `app_quit::answer`), instead of a second `terminate:` inside the
         // waiting one, which is undocumented AppKit behaviour. A `terminate:` already on
         // its way finds the mark above and goes through at once.
-        if crate::app_quit::answer(true, |reply| {
+        if app_base::app_quit::answer(true, |reply| {
             self.shared
                 .executor
                 .spawn(async move { reply(true) })
@@ -246,13 +246,13 @@ impl Platform for ZoomPlatform {
         // already waits for an answer, the yes goes out first: it is queued before that
         // `terminate:`, and the app quits on it. Should the `terminate:` still arrive
         // first, the mark lets it through at once.
-        crate::app_quit::answer(true, |reply| {
+        app_base::app_quit::answer(true, |reply| {
             self.shared
                 .executor
                 .spawn(async move { reply(true) })
                 .detach();
         });
-        crate::app_quit::mark();
+        app_base::app_quit::mark();
         self.inner.restart(binary_path, arguments)
     }
 

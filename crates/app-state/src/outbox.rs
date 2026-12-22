@@ -828,8 +828,8 @@ impl AppState {
 /// is back.
 fn personal_queue_belongs_to_session(state: &AppState) -> bool {
     let meta = |key: &str| state.store.meta(key).ok().flatten();
-    let expected = app_base::account_context::AccountContext::path(&state.account)
-        .map(|path| app_base::account_context::AccountContext::load(&path))
+    let expected = crate::account_context::AccountContext::path(&state.account)
+        .map(|path| crate::account_context::AccountContext::load(&path))
         .and_then(|context| context.personal_account);
     crate::personal_sync::personal_cache_belongs_to_session(
         meta(crate::personal_sync::PERSONAL_CACHE_ACCOUNT).as_deref(),

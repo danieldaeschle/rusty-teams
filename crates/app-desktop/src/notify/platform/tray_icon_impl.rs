@@ -90,7 +90,7 @@ fn wake_poller() {
 }
 
 fn tray_menu_label(key: &str) -> String {
-    crate::ui_locale::tr(key)
+    app_base::ui_locale::tr(key)
 }
 
 impl Tray {
@@ -162,7 +162,7 @@ impl Tray {
         .ok()?;
         let icon = TrayIconBuilder::new()
             .with_icon(plain.clone())
-            .with_tooltip(crate::app_name())
+            .with_tooltip(app_base::app_name())
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()

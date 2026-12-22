@@ -1,6 +1,6 @@
 pub mod recent;
 
-use app_base::emoji::typing;
+use app_ui_kit::emoji::typing;
 use std::ops::Range;
 use std::sync::OnceLock;
 

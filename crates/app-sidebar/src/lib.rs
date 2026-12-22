@@ -6,7 +6,8 @@ pub mod views;
 
 pub use app_agents::agents;
 use app_agents_state::{activity_center, agent_api};
-use app_base::{appearance, downloads, emoticons, format, theme, updater};
+use app_base::{downloads, format, updater};
+use app_ui_kit::{appearance, emoticons, theme};
 use app_widgets::{active_appearance, i18n, window_corners};
 use state::{
     activity, app_state, channel_menu, chat_actions, data, local_previews, notice, notify,

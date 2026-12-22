@@ -2,7 +2,7 @@ use chatsvc::ForcedKind;
 
 use crate::status_choice::StatusDuration;
 pub use crate::status_choice::{STATUS_CHOICES, STATUS_DURATIONS, choice_label};
-use crate::ui_locale::tr;
+use app_base::ui_locale::tr;
 
 pub fn duration_target(forced: Option<ForcedKind>) -> Option<ForcedKind> {
     forced.filter(|kind| *kind != ForcedKind::Available)

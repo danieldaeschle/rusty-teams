@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
 
-use app_base::theme;
+use crate::theme;
 
 const SPIN_PERIOD: Duration = Duration::from_millis(900);
 /// A running agent sits inside the open chat. An uncapped spin repaints that

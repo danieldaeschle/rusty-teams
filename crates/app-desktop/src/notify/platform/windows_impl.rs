@@ -487,7 +487,8 @@ pub fn set_badge(handle: NativeHandle, badge: Option<&Badge>) {
                 let Some(icon) = icon_from_badge(badge, handle) else {
                     return;
                 };
-                let description = HSTRING::from(crate::ui_locale::tr("base.taskbar.unread_chats"));
+                let description =
+                    HSTRING::from(app_base::ui_locale::tr("base.taskbar.unread_chats"));
                 let _ = taskbar.SetOverlayIcon(hwnd(handle), icon, &description);
                 let _ = DestroyIcon(icon);
             }

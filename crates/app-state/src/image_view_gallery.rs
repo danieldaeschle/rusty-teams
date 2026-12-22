@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use app_base::channel_files::DownloadSource;
+use crate::channel_files::DownloadSource;
 use app_base::format::Zone;
 use chrono::{DateTime, NaiveDate, Utc};
 use gpui_kit::{App, Window};

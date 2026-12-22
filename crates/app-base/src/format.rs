@@ -4,8 +4,6 @@ use chrono::{
     DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveTime, Timelike, Utc, Weekday,
 };
 
-use crate::theme;
-
 /// `Local` follows the daylight saving rules at the given instant, a fixed offset is the same all year.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Zone {
@@ -454,15 +452,6 @@ pub fn decimal_label(value: f64, decimals: usize) -> String {
         '.' => text,
         separator => text.replace('.', &separator.to_string()),
     }
-}
-
-pub fn palette_index(key: &str) -> usize {
-    let mut hash: u32 = 0x811c_9dc5;
-    for byte in key.bytes() {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
-    hash as usize % theme::avatar_palette_len()
 }
 
 fn is_cjk_ideograph(character: char) -> bool {
@@ -928,28 +917,6 @@ mod tests {
             label(Utc.with_ymd_and_hms(2025, 10, 23, 8, 0, 0).unwrap()),
             "23/10/2025"
         );
-    }
-
-    #[test]
-    fn palette_index_is_stable_and_in_range() {
-        assert_eq!(palette_index("user-1"), palette_index("user-1"));
-        for key in [
-            "a",
-            "b",
-            "demo-ada",
-            "",
-            "00000000-0000-0000-0000-000000000001",
-        ] {
-            assert!(palette_index(key) < theme::avatar_palette_len());
-        }
-    }
-
-    #[test]
-    fn palette_index_spreads_over_several_colors() {
-        let used: std::collections::HashSet<usize> = (0..40)
-            .map(|number| palette_index(&format!("user-{number}")))
-            .collect();
-        assert!(used.len() >= 4);
     }
 
     #[test]

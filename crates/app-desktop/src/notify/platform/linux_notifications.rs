@@ -9,8 +9,8 @@ use futures_util::StreamExt;
 use zbus::Connection;
 use zbus::zvariant::{OwnedValue, Value};
 
-use crate::linux_desktop::DESKTOP_ID;
 use crate::notify::wake::Waker;
+use app_base::linux_desktop::DESKTOP_ID;
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
@@ -599,7 +599,7 @@ async fn notify(
             Some(INTERFACE),
             "Notify",
             &(
-                &*crate::app_name(),
+                &*app_base::app_name(),
                 replaces_id,
                 "",
                 note.summary.as_str(),

@@ -1,9 +1,9 @@
 use chatsvc::{Occurrence, RecordingDetails, TranscriptTurn};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 
-use crate::format;
+use app_base::format;
 
-use crate::ui_locale::{tr, tr_with};
+use app_base::ui_locale::{tr, tr_with};
 
 pub fn empty_recap() -> String {
     tr("base.recap.empty")

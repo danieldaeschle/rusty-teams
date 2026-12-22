@@ -85,7 +85,7 @@ impl Unregister {
         if finished.is_empty() {
             return;
         }
-        let _ = crate::runtime::handle().block_on(async move {
+        let _ = app_base::runtime::handle().block_on(async move {
             tokio::time::timeout(timeout, futures_util::future::join_all(finished)).await
         });
     }
@@ -241,7 +241,7 @@ impl<T: CardTransport> Link<T> {
         }
         if self.retired_endpoints.len() >= MAX_RETIRED_ENDPOINTS {
             self.retired_endpoints.remove(0);
-            crate::diagnostics::record("presence: retired endpoint queue full; dropped oldest");
+            app_base::diagnostics::record("presence: retired endpoint queue full; dropped oldest");
         }
         self.retired_endpoints.push(RetiredEndpoint {
             id: endpoint_id,
@@ -279,7 +279,7 @@ impl<T: CardTransport> Link<T> {
                 Err(error) => {
                     let permanent = is_permanent_failure(error_status(&error));
                     if let Some(message) = self.retired_endpoints[index].retry.failed(now, &error) {
-                        crate::diagnostics::record(format!(
+                        app_base::diagnostics::record(format!(
                             "presence: retired endpoint not removed: {message}"
                         ));
                     }
@@ -385,7 +385,7 @@ impl<T: CardTransport> Link<T> {
         if !self.endpoint_logged {
             self.endpoint_logged = true;
             let endpoint = self.service.endpoint().await;
-            crate::diagnostics::record(format!(
+            app_base::diagnostics::record(format!(
                 "presence: service {} with a token for {}",
                 endpoint.base, endpoint.resource
             ));
@@ -417,7 +417,7 @@ impl<T: CardTransport> Link<T> {
                 // so treat the remote presence as unknown until a later PUT succeeds.
                 self.applied_presence = None;
                 if let Some(message) = self.retry.failed(now, &error) {
-                    crate::diagnostics::record(format!(
+                    app_base::diagnostics::record(format!(
                         "presence: endpoint not registered: {message}"
                     ));
                 }
@@ -456,7 +456,7 @@ impl<T: CardTransport> Link<T> {
                 }
             }
         }
-        crate::diagnostics::record(format!("presence: activity not reported: {error}"));
+        app_base::diagnostics::record(format!("presence: activity not reported: {error}"));
     }
 
     async fn unregister_now(&mut self) {

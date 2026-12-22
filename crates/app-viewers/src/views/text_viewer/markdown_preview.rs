@@ -307,7 +307,7 @@ impl MarkdownPreview {
         cx: &mut Context<TextViewer>,
     ) {
         self.showing = true;
-        let dark = app_base::theme::palette().shade.is_dark();
+        let dark = app_ui_kit::theme::palette().shade.is_dark();
         if matches!(self.content, Content::Off) || dark != self.dark {
             if let Some(abort) = self.abort.take() {
                 abort.abort();

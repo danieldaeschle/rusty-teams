@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use app_base::notify::wake::Waker;
+use app_desktop::notify::wake::Waker;
 
 use super::rules::{ChatKind, Incoming, Preview};
 

@@ -2,8 +2,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
 
+use crate::theme;
 use app_base::format;
-use app_base::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unread {
@@ -26,7 +26,7 @@ pub fn icon(name: IconName, size: f32, color: Hsla) -> Icon {
 pub fn filled_icon(name: IconName, size: f32, color: Hsla) -> Icon {
     let path = name
         .path()
-        .replacen("icons/", app_base::assets::FILLED_PREFIX, 1);
+        .replacen("icons/", crate::assets::FILLED_PREFIX, 1);
     Icon::empty().path(path).size(px(size)).text_color(color)
 }
 

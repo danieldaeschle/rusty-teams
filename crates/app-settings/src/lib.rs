@@ -10,8 +10,9 @@ pub mod views;
 
 pub use app_agents::agents;
 use app_agents_state::agent_api;
-use app_base::{appearance, format, fuzzy, runtime, theme, updater};
+use app_base::{format, fuzzy, runtime, updater};
 pub use app_notify::notify;
+use app_ui_kit::{appearance, theme};
 use app_widgets::{active_appearance, active_locale, i18n, main_window, window_corners};
 use state::{
     app_state, call, chat_settings_actions, data, external_browser, google_oauth_client,

@@ -7,7 +7,7 @@ use teams_core::{Draft, FontSize, LineKind, Mark, MarkKind, SizeStep};
 use crate::render::blocks::{Script, StyleFlags};
 use crate::render::elements::{highlight_fill, readable_on, token_style};
 use crate::render::syntax;
-use app_base::theme;
+use crate::theme;
 
 const CODE_PILL_RADIUS: f32 = 4.;
 const CODE_BLOCK_RADIUS: f32 = 6.;

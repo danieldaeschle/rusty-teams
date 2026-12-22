@@ -9,9 +9,24 @@ const SHARED: &[&str] = &[
     "app-agents-state",
     "app-base",
     "app-call-model",
+    "app-demo",
+    "app-desktop",
     "app-state",
     "app-ui-kit",
     "app-widgets",
+];
+
+/// `app-base` is what every app crate builds on, so it knows nothing of Teams or of agents.
+const NOT_IN_BASE: &[&str] = &[
+    "agents",
+    "browser",
+    "calling",
+    "chatsvc",
+    "graph",
+    "mcp",
+    "session",
+    "teams-core",
+    "webview",
 ];
 
 /// Each feature crate and the other feature crates it may use. The state crate of a feature is only
@@ -57,6 +72,12 @@ fn crates_folder() -> std::path::PathBuf {
 
 /// The `app-*` crates a manifest names, in any dependency table.
 fn app_dependencies(name: &str) -> BTreeSet<String> {
+    let mut found = dependencies(name);
+    found.retain(|dependency| dependency.starts_with("app-"));
+    found
+}
+
+fn dependencies(name: &str) -> BTreeSet<String> {
     let manifest = crates_folder().join(name).join("Cargo.toml");
     let text = fs::read_to_string(&manifest).expect("read manifest");
     let mut in_dependencies = false;
@@ -64,7 +85,7 @@ fn app_dependencies(name: &str) -> BTreeSet<String> {
     for line in text.lines() {
         if line.starts_with('[') {
             in_dependencies = line.ends_with("dependencies]");
-        } else if in_dependencies && line.starts_with("app-") {
+        } else if in_dependencies && line.starts_with(|first: char| first.is_ascii_lowercase()) {
             let end = line.find(['.', ' ', '=']).unwrap_or(line.len());
             found.insert(line[..end].to_owned());
         }
@@ -96,6 +117,17 @@ fn feature_crates_use_only_the_listed_feature_crates() {
         "move the shared part to app-widgets, or go through views/app_hooks.rs:\n{}",
         problems.join("\n")
     );
+}
+
+#[test]
+fn the_base_knows_no_service() {
+    let found: Vec<String> = dependencies("app-base")
+        .into_iter()
+        .filter(|dependency| {
+            NOT_IN_BASE.contains(&dependency.as_str()) || dependency.starts_with("app-")
+        })
+        .collect();
+    assert!(found.is_empty(), "app-base must not depend on {found:?}");
 }
 
 #[test]

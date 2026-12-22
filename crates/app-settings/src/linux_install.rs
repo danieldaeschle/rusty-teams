@@ -154,7 +154,7 @@ pub fn install_folder() -> String {
 fn restore_menu_entry(layout: &Layout, executable: &Path) {
     let entry_written = !layout.desktop_file().is_file()
         && linux_desktop::write_desktop_entry(layout, executable).is_ok();
-    let default_icon = app_base::appearance::AppIcon::RustyTeams.png();
+    let default_icon = app_ui_kit::appearance::AppIcon::RustyTeams.png();
     let icon_written = !layout.largest_icon().is_file()
         && linux_desktop::install_icon(layout, default_icon).is_ok();
     if entry_written || icon_written {

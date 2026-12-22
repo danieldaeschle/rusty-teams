@@ -1,6 +1,6 @@
 //! Active Teams context for one signed-in Microsoft account (ADR 0031).
 //!
-//! Guest org switching remains a work-context detail via [`crate::orgs`].
+//! Guest org switching remains a work-context detail via [`app_base::orgs`].
 
 use std::path::{Path, PathBuf};
 
@@ -369,13 +369,13 @@ fn clear_and_skip_profile_detection_in(context_path: &Path) {
     if let Some(parent) = marker.parent()
         && let Err(error) = std::fs::create_dir_all(parent)
     {
-        crate::diagnostics::record(format!(
+        app_base::diagnostics::record(format!(
             "switch account: cannot create state directory: {error}"
         ));
         return;
     }
     if let Err(error) = std::fs::write(&marker, b"") {
-        crate::diagnostics::record(format!("switch account: cannot mark profile skip: {error}"));
+        app_base::diagnostics::record(format!("switch account: cannot mark profile skip: {error}"));
         return;
     }
     match std::fs::remove_file(context_path) {
@@ -383,7 +383,7 @@ fn clear_and_skip_profile_detection_in(context_path: &Path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
             let _ = std::fs::remove_file(&marker);
-            crate::diagnostics::record(format!("switch account: cannot clear context: {error}"));
+            app_base::diagnostics::record(format!("switch account: cannot clear context: {error}"));
             return;
         }
     }

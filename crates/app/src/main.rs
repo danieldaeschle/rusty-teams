@@ -27,14 +27,12 @@ mod window_placement;
 
 pub use app_agents::agents;
 use app_agents_state::{activity_center, agent_api};
-use app_base::{
-    appearance, autostart, crash_log, diagnostics, frame_log, single_instance, theme, updater,
-    user_activity, zoom,
-};
+use app_base::{autostart, crash_log, diagnostics, frame_log, updater, user_activity};
 #[cfg(test)]
-use app_base::{channel_files, downloads, format};
+use app_base::{downloads, format};
 pub use app_call::call;
 use app_conversation::{agent_direct, inline_video};
+use app_desktop::single_instance;
 pub use app_notify::notify;
 #[cfg(target_os = "linux")]
 use app_settings::linux_install;
@@ -42,6 +40,7 @@ use app_settings::{linux_update, quit_confirm, reopen_view, settings};
 use app_sidebar::chat_filter;
 #[cfg(test)]
 use app_ui_kit::render;
+use app_ui_kit::{appearance, theme, zoom};
 use app_viewers::{mermaid, video_player};
 use app_widgets::{
     active_appearance, active_locale, i18n, keyboard_layout, main_window, window_corners,
@@ -54,7 +53,7 @@ use state::{
     settings_section, sidebar_model,
 };
 #[cfg(test)]
-use state::{chat_settings_actions, demo_profiles};
+use state::{channel_files, chat_settings_actions, demo_profiles};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -371,7 +370,7 @@ fn main() {
     mac_terminate::install();
 
     application
-        .with_assets(app_base::assets::AppAssets)
+        .with_assets(app_ui_kit::assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]

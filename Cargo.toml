@@ -33,6 +33,8 @@ app-agents-state = { path = "crates/app-agents-state" }
 app-calendar-state = { path = "crates/app-calendar-state" }
 app-call-model = { path = "crates/app-call-model" }
 app-cards = { path = "crates/app-cards" }
+app-desktop = { path = "crates/app-desktop" }
+app-demo = { path = "crates/app-demo" }
 app-people = { path = "crates/app-people" }
 app-agents = { path = "crates/app-agents" }
 app-calendar = { path = "crates/app-calendar" }
@@ -115,6 +117,12 @@ opt-level = 1
 opt-level = 1
 
 [profile.release.package.app-widgets]
+opt-level = 1
+
+[profile.release.package.app-desktop]
+opt-level = 1
+
+[profile.release.package.app-demo]
 opt-level = 1
 
 [profile.release.package.app-people]

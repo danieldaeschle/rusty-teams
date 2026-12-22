@@ -155,7 +155,7 @@ pub fn apply_sound_output(choice: &DeviceChoice) {
         DeviceChoice::SystemDefault => None,
         DeviceChoice::Device(device_key) => Some(device_key.clone()),
     };
-    app_base::notify::platform::set_sound_output(device_key);
+    app_desktop::notify::platform::set_sound_output(device_key);
 }
 
 const OUTPUT_META_KEY: &str = "call_output";

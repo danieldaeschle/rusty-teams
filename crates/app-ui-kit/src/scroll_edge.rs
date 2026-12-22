@@ -1,7 +1,7 @@
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use app_base::theme;
+use crate::theme;
 
 pub const EDGE_THICKNESS: f32 = 1.;
 const SCROLLED_THRESHOLD: f32 = 0.5;

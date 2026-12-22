@@ -178,7 +178,7 @@ pub fn install_binary(executable: &Path, layout: &Layout) -> io::Result<PathBuf>
         }
     }
     make_executable(&target)?;
-    install_icon(layout, crate::appearance::AppIcon::RustyTeams.png()).map_err(io::Error::other)?;
+    install_icon(layout, crate::app_icon::AppIcon::RustyTeams.png()).map_err(io::Error::other)?;
     write_desktop_entry(layout, &target)?;
     refresh_desktop_caches(layout);
     Ok(target)

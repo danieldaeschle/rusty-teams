@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
-use app_base::status_choice::after;
-pub use app_base::status_choice::{
-    STATUS_CHOICES, STATUS_DURATIONS, StatusDuration, choice_label, end_of_day, end_of_week,
-    state_label,
+use app_desktop::status_choice::after;
+pub use app_desktop::{
+    status_choice::STATUS_CHOICES, status_choice::STATUS_DURATIONS, status_choice::StatusDuration,
+    status_choice::choice_label, status_choice::end_of_day, status_choice::end_of_week,
+    status_choice::state_label,
 };
 use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
 use gpui_kit::*;

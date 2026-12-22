@@ -1,5 +1,7 @@
 use store::Store;
 
+pub use app_base::app_icon::AppIcon;
+
 use crate::theme::{self, ColorScheme, Shade};
 
 const META_KEY: &str = "appearance.settings";
@@ -12,33 +14,6 @@ pub const ZOOM_STEPS: [f32; 14] = [
     0.5, 0.67, 0.75, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 2.5, 3., 4.,
 ];
 pub const DEFAULT_ZOOM: f32 = 1.;
-const RUSTY_TEAMS_ICON_PNG: &[u8] = include_bytes!("../../app/assets/icon/teams-fast-256.png");
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AppIcon {
-    #[default]
-    RustyTeams,
-}
-
-impl AppIcon {
-    pub const ALL: [AppIcon; 1] = [AppIcon::RustyTeams];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            AppIcon::RustyTeams => "rusty-teams",
-        }
-    }
-
-    pub fn from_key(key: &str) -> Option<AppIcon> {
-        AppIcon::ALL.into_iter().find(|icon| icon.key() == key)
-    }
-
-    pub fn png(self) -> &'static [u8] {
-        match self {
-            AppIcon::RustyTeams => RUSTY_TEAMS_ICON_PNG,
-        }
-    }
-}
 
 /// Which font the UI uses. Linux follows the desktop by default; Windows and macOS
 /// keep the bundled font.
@@ -78,8 +53,8 @@ impl FontChoice {
 
     pub fn label(self) -> String {
         match self {
-            FontChoice::Teams => crate::ui_locale::tr("settings.appearance.font_teams"),
-            FontChoice::System => crate::ui_locale::tr("settings.appearance.font_system"),
+            FontChoice::Teams => app_base::ui_locale::tr("settings.appearance.font_teams"),
+            FontChoice::System => app_base::ui_locale::tr("settings.appearance.font_system"),
         }
     }
 }
@@ -119,12 +94,12 @@ impl ThemeChoice {
     pub fn label(self) -> String {
         match self {
             ThemeChoice::FollowOperatingSystem => {
-                crate::ui_locale::tr("settings.appearance.theme_follow_os")
+                app_base::ui_locale::tr("settings.appearance.theme_follow_os")
             }
-            ThemeChoice::Light => crate::ui_locale::tr("settings.appearance.theme_light"),
-            ThemeChoice::Dark => crate::ui_locale::tr("settings.appearance.theme_dark"),
+            ThemeChoice::Light => app_base::ui_locale::tr("settings.appearance.theme_light"),
+            ThemeChoice::Dark => app_base::ui_locale::tr("settings.appearance.theme_dark"),
             ThemeChoice::HighContrast => {
-                crate::ui_locale::tr("settings.appearance.theme_high_contrast")
+                app_base::ui_locale::tr("settings.appearance.theme_high_contrast")
             }
         }
     }

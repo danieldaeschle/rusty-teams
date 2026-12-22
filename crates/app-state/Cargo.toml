@@ -18,7 +18,9 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [dependencies]
-agents.workspace = true
+directories.workspace = true
+app-desktop.workspace = true
+app-demo.workspace = true
 app-base.workspace = true
 futures-util.workspace = true
 app-call-model.workspace = true
@@ -29,7 +31,6 @@ chrono.workspace = true
 gpui-kit.workspace = true
 graph.workspace = true
 log = "0.4"
-mcp.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
