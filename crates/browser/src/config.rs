@@ -227,7 +227,7 @@ fn snap_name_from_wrapper_line(line: &str) -> Option<String> {
         if !expect_command {
             continue;
         }
-        if word == "exec" {
+        if matches!(word, "exec" | "then" | "else" | "do" | "if" | "elif") {
             continue;
         }
         if is_shell_assignment(word) {
@@ -1329,6 +1329,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(snap_browser(&echo_path), None);
+
+        let then_path = directory.path().join("firefox-then");
+        std::fs::write(
+            &then_path,
+            "#!/bin/sh\nif true; then exec /snap/bin/firefox \"$@\"; fi\n",
+        )
+        .unwrap();
+        assert_eq!(snap_browser(&then_path).as_deref(), Some("firefox"));
     }
 
     #[cfg(unix)]

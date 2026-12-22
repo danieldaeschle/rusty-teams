@@ -167,11 +167,12 @@ fn pids_holding_profile(listing: &str, profile: &str) -> Vec<String> {
         .lines()
         .filter_map(|line| {
             let (pid, command) = line.trim_start().split_once(char::is_whitespace)?;
-            let holds = (command_runs_chromium_profile(command, profile)
-                && !command
-                    .split(' ')
-                    .any(|argument| argument.starts_with("--type=")))
-                || command_runs_firefox_profile(command, profile);
+            let holds = command_is_known_browser(command)
+                && ((command_runs_chromium_profile(command, profile)
+                    && !command
+                        .split(' ')
+                        .any(|argument| argument.starts_with("--type=")))
+                    || command_runs_firefox_profile(command, profile));
             (holds && pid.parse::<u32>().is_ok()).then(|| pid.to_owned())
         })
         .collect()
@@ -280,6 +281,16 @@ fn process_command_line(platform: Platform, pid: &str) -> Option<String> {
     let command = run("ps", &["-ww", "-p", pid, "-o", "command="]).ok()?;
     let command = command.trim();
     (!command.is_empty()).then(|| command.to_owned())
+}
+
+/// The process image, not an unrelated command that happens to name `--profile`.
+fn command_is_known_browser(command: &str) -> bool {
+    let first = command.split_whitespace().next().unwrap_or("");
+    if is_firefox_image(first) || is_chrome_image(first) {
+        return true;
+    }
+    let up_to_flag = command.split(" --").next().unwrap_or(command);
+    is_firefox_image(up_to_flag) || is_chrome_image(up_to_flag)
 }
 
 fn command_runs_firefox_profile(command: &str, profile: &str) -> bool {
@@ -646,7 +657,7 @@ mod tests {
     fn a_listing_names_the_browser_that_holds_a_profile() {
         let profile = "/home/joe/snap/firefox/common/rusty-teams-firefox";
         let listing = format!(
-            "  11 /usr/bin/firefox --profile {profile} --no-remote\n  12 /usr/bin/firefox --profile {profile}-personal\n  13 sleep 30\n"
+            "  11 /usr/bin/firefox --profile {profile} --no-remote\n  12 /usr/bin/firefox --profile {profile}-personal\n  13 sleep 30\n  14 sleep --profile {profile}\n"
         );
         assert_eq!(
             pids_holding_profile(&listing, profile),
