@@ -346,6 +346,7 @@ impl EffectsStage {
             let background_time = started.elapsed() - matte_time;
             self.settings
                 .note_steps(mask_time, matte_time, background_time);
+            self.settings.set_composed_on_gpu(false);
             return buffer;
         }
         // Only shrink this frame's display copy, never the mask used for motion
