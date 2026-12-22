@@ -85,10 +85,10 @@ pub fn calendar(app: &Entity<AppState>, cx: &mut App) -> Entity<CalendarState> {
 
 impl CalendarState {
     fn new(app: &Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        let requests = cx.subscribe(app, |this, _, event: &AppEvent, cx| {
-            if let AppEvent::Calendar(request) = event {
-                this.on_request(*request, cx);
-            }
+        let requests = cx.subscribe(app, |this, _, event: &AppEvent, cx| match event {
+            AppEvent::EngineReady => this.on_session(cx),
+            AppEvent::Calendar(request) => this.on_request(*request, cx),
+            _ => {}
         });
         let state = app.read(cx);
         let (store, account, mode) = (state.store.clone(), state.account.clone(), state.mode);
@@ -119,17 +119,19 @@ impl CalendarState {
             _requests: requests,
         };
         if has_session {
-            calendar.on_request(CalendarRequest::Session, cx);
+            calendar.on_session(cx);
         }
         calendar
     }
 
+    /// A load may have waited for the session, and the mailbox settings need it.
+    fn on_session(&mut self, cx: &mut Context<Self>) {
+        self.run_pending_calendar_load(cx);
+        self.load_mailbox_settings(cx);
+    }
+
     fn on_request(&mut self, request: CalendarRequest, cx: &mut Context<Self>) {
         match request {
-            CalendarRequest::Session => {
-                self.run_pending_calendar_load(cx);
-                self.load_mailbox_settings(cx);
-            }
             CalendarRequest::CameOnline => {
                 if std::mem::take(&mut self.mailbox_settings_failed) {
                     self.load_mailbox_settings(cx);

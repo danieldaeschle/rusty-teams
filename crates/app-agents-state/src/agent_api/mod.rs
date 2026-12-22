@@ -1,5 +1,8 @@
 pub mod body;
 pub mod bridge;
+mod demo;
+pub mod extras;
+pub mod image_scale;
 pub mod meetings;
 pub mod pending;
 pub mod source;
@@ -7,7 +10,6 @@ pub mod source;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use app_base::agent_api::{extras, image_scale};
 use app_base::ui_locale::tr_with;
 use chrono::{DateTime, Local};
 use gpui_kit::*;
@@ -18,6 +20,7 @@ use mcp::{
 };
 use store::Store;
 
+use crate::app_state::{AppEvent, AppState, CaptionLine};
 use crate::backend::Engine;
 use crate::runtime;
 use pending::PendingProposal;
@@ -162,6 +165,9 @@ pub fn agent_label(agent: Option<&str>) -> &'static str {
 }
 
 pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
+    if demo {
+        demo::seed(&store);
+    }
     let (ui, receiver) = tokio::sync::mpsc::unbounded_channel();
     let mut policy = mcp::load_policy(&store);
     if demo {
@@ -195,18 +201,34 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
             api.end_free_writing_at(conversation_id, grant.until, cx);
         }
         if demo && api.hub.pending_meetings().is_empty() {
-            let _ = api.hub.propose_meeting(
-                crate::demo::agent_meeting_draft(),
-                Some("claude".to_owned()),
-                None,
-            );
+            let _ = api
+                .hub
+                .propose_meeting(demo::meeting_draft(), Some("claude".to_owned()), None);
         }
         api.reconcile(cx);
     });
     cx.set_global(AgentApiHandle(api));
 }
 
-pub fn engine_ready(engine: Arc<Engine>, cx: &mut App) {
+/// Follows one org: its session and the captions of its calls.
+pub fn watch(app: &Entity<AppState>, cx: &mut App) {
+    if let Some(engine) = app.read(cx).engine.clone() {
+        engine_ready(engine, cx);
+    }
+    cx.subscribe(app, |app, event: &AppEvent, cx| match event {
+        AppEvent::EngineReady => {
+            if let Some(engine) = app.read(cx).engine.clone() {
+                engine_ready(engine, cx);
+            }
+        }
+        AppEvent::Caption(line) => note_caption(line, cx),
+        AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
+        _ => {}
+    })
+    .detach();
+}
+
+fn engine_ready(engine: Arc<Engine>, cx: &mut App) {
     let Some(api) = handle(cx) else {
         return;
     };
@@ -618,25 +640,24 @@ pub fn user_sent(conversation_id: &str, cx: &App) {
     }
 }
 
-pub fn note_caption(
-    meeting_chat_id: &str,
-    call_id: u64,
-    caption_id: &str,
-    speaker: &str,
-    text: &str,
-    cx: &App,
-) {
+fn note_caption(line: &CaptionLine, cx: &App) {
     let Some(api) = handle(cx) else {
         return;
     };
     let hub = &api.read(cx).hub;
     let policy = hub.policy();
     if policy.enabled && policy.transcripts {
-        hub.push_call_caption(meeting_chat_id, call_id, caption_id, speaker, text);
+        hub.push_call_caption(
+            &line.thread,
+            line.call_id,
+            &line.caption_id,
+            &line.speaker,
+            &line.text,
+        );
     }
 }
 
-pub fn clear_captions(meeting_chat_id: &str, call_id: u64, cx: &App) {
+fn clear_captions(meeting_chat_id: &str, call_id: u64, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx)
             .hub
@@ -972,7 +993,13 @@ impl AgentApi {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_label, demo_port};
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use store::Store;
+
+    use super::{agent_label, demo_port, handle, init, update_policy, watch};
+    use crate::app_state::{AppEvent, AppState, CaptionLine, Mode};
 
     #[test]
     fn demo_port_is_free_unless_configured() {
@@ -990,5 +1017,39 @@ mod tests {
         assert_eq!(agent_label(Some("codex")), "Codex");
         assert_eq!(agent_label(Some("other")), "Agent");
         assert_eq!(agent_label(None), "Agent");
+    }
+
+    #[gpui_kit::test]
+    fn captions_of_a_watched_org_reach_the_hub_and_end_with_the_call(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| {
+            init(store.clone(), true, cx);
+            update_policy(cx, |policy| policy.transcripts = true);
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            watch(&app, cx);
+            app
+        });
+        let captions = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            cx.update(|cx| handle(cx).unwrap().read(cx).hub.live_captions("meeting"))
+        };
+        app.update(cx, |_, cx| {
+            cx.emit(AppEvent::Caption(CaptionLine {
+                thread: "meeting".into(),
+                call_id: 7,
+                caption_id: "c1".into(),
+                speaker: "Mara".into(),
+                text: "Hello".into(),
+            }))
+        });
+        assert_eq!(captions(cx).len(), 1);
+        app.update(cx, |_, cx| {
+            cx.emit(AppEvent::CaptionsEnded {
+                thread: "meeting".into(),
+                call_id: 7,
+            })
+        });
+        assert!(captions(cx).is_empty());
     }
 }

@@ -26,6 +26,7 @@ mod views;
 mod window_placement;
 
 pub use app_agents::agents;
+use app_agents_state::{activity_center, agent_api};
 use app_base::{
     appearance, autostart, crash_log, diagnostics, frame_log, single_instance, theme, updater,
     user_activity, zoom,
@@ -48,9 +49,9 @@ use app_widgets::{
 #[cfg(windows)]
 use state::webview_sign_in;
 use state::{
-    activity, agent_api, app_state, backend, browser_control, browser_sign_in, caldav_credentials,
-    chat_list_width, connection_banner, data, demo, external_browser, manage_team, notice,
-    org_actions, settings_section, sidebar_model,
+    app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,
+    connection_banner, data, demo, external_browser, manage_team, notice, org_actions,
+    settings_section, sidebar_model,
 };
 #[cfg(test)]
 use state::{chat_settings_actions, demo_profiles};

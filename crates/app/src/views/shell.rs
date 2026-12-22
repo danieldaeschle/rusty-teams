@@ -46,7 +46,7 @@ use super::status_message_dialog::{StatusMessageDialog, StatusMessageDialogEvent
 use super::switcher::{Switcher, SwitcherEvent, candidates_from};
 use super::title_bar::{mode_label, render_title_bar, update_button};
 use super::window_zoom::{WindowZoom, change_zoom};
-use crate::activity::ActivityCenter;
+use crate::activity_center::ActivityCenter;
 use crate::agents::{AgentRunsEvent, StartDialog, StartDialogEvent, StartRequest};
 use crate::app_state::{AppEvent, AppState, QuickView, Selection, selection_for_or_store};
 use crate::call::{CallMedia, CallWindows};
@@ -352,6 +352,9 @@ fn shell_event(event: &AppEvent) -> bool {
             | AppEvent::MediaViewer { .. }
             | AppEvent::StatusMessage
             | AppEvent::Calendar(_)
+            | AppEvent::EngineReady
+            | AppEvent::Caption(_)
+            | AppEvent::CaptionsEnded { .. }
             | AppEvent::Settings(_)
             | AppEvent::Profile
             | AppEvent::Ring

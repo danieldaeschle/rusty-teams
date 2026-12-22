@@ -1223,6 +1223,9 @@ impl ConversationView {
             | AppEvent::MediaViewer { .. }
             | AppEvent::StatusMessage
             | AppEvent::Calendar(_)
+            | AppEvent::EngineReady
+            | AppEvent::Caption(_)
+            | AppEvent::CaptionsEnded { .. }
             | AppEvent::Settings(_)
             | AppEvent::Profile
             | AppEvent::CallHistory

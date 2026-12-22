@@ -26,6 +26,7 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 rustc-hash = "2"
 
 [dependencies]
+app-agents-state.workspace = true
 app-agents.workspace = true
 app-base.workspace = true
 app-calendar-state.workspace = true

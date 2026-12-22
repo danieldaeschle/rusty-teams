@@ -17,7 +17,7 @@ use crate::i18n::{tr, tr_args, tr_with};
 use crate::runtime;
 use crate::theme;
 use crate::views::widgets::icon;
-use state::notice::errors::localize_agent_message;
+use app_agents_state::agents::errors::localize_agent_message;
 
 const DEFAULT_DISTRO: &str = "Ubuntu";
 const PROMPT_MIN_ROWS: usize = 4;

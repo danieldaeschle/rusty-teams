@@ -21,7 +21,7 @@ calling.workspace = true
 tempfile.workspace = true
 
 [dependencies]
-agents.workspace = true
+app-agents-state.workspace = true
 app-agents.workspace = true
 app-base.workspace = true
 app-cards.workspace = true
@@ -31,6 +31,7 @@ app-state.workspace = true
 app-ui-kit.workspace = true
 app-viewers.workspace = true
 app-widgets.workspace = true
+agents.workspace = true
 chatsvc.workspace = true
 chrono.workspace = true
 gpui-kit.workspace = true

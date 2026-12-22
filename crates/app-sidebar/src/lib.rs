@@ -5,11 +5,12 @@ pub mod chat_filter;
 pub mod views;
 
 pub use app_agents::agents;
+use app_agents_state::{activity_center, agent_api};
 use app_base::{appearance, downloads, emoticons, format, theme, updater};
 use app_widgets::{active_appearance, i18n, window_corners};
 use state::{
-    activity, agent_api, app_state, channel_menu, chat_actions, data, local_previews, notice,
-    notify, own_status, people, reaction_model, rows, settings_section, sidebar_model,
+    activity, app_state, channel_menu, chat_actions, data, local_previews, notice, notify,
+    own_status, people, reaction_model, rows, settings_section, sidebar_model,
 };
 #[cfg(test)]
 use state::{demo, typing};

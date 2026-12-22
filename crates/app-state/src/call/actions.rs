@@ -32,7 +32,7 @@ use super::report::{
 };
 use super::ring::{MissedCall, RingOutcome};
 use super::target::{is_echo_chat, is_organizer, plan_for_chat};
-use crate::app_state::{AppEvent, AppState, Selection, chat_title, selection_for};
+use crate::app_state::{AppEvent, AppState, CaptionLine, Selection, chat_title, selection_for};
 use crate::notice::NoticeAction;
 
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
@@ -913,7 +913,13 @@ impl AppState {
             } else {
                 &entry.display_name
             };
-            crate::agent_api::note_caption(thread, call.id, &entry.id, speaker, &entry.text, cx);
+            cx.emit(AppEvent::Caption(CaptionLine {
+                thread: thread.to_owned(),
+                call_id: call.id,
+                caption_id: entry.id.clone(),
+                speaker: speaker.to_owned(),
+                text: entry.text.clone(),
+            }));
         }
         let sharer_before = call.model.screen_sharer.clone();
         let local_share_before = call.model.local_share_source.is_some();
@@ -1000,7 +1006,10 @@ impl AppState {
             .flatten();
         call.pictures.clear(cx);
         if let Some(thread) = call.chat_thread() {
-            crate::agent_api::clear_captions(thread, call.id, cx);
+            cx.emit(AppEvent::CaptionsEnded {
+                thread: thread.to_owned(),
+                call_id: call.id,
+            });
         }
         // A drag that was still going when the call ended never saw its
         // mouse-up.

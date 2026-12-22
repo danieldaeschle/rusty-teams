@@ -162,7 +162,10 @@ impl AppState {
         };
         self.stop_system_mic();
         if let Some(thread) = ended.chat_thread() {
-            crate::agent_api::clear_captions(thread, ended.id, cx);
+            cx.emit(AppEvent::CaptionsEnded {
+                thread: thread.to_owned(),
+                call_id: ended.id,
+            });
         }
         self.sync_call_presence();
         ended.pictures.clear(cx);

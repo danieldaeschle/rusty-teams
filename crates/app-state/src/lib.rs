@@ -1,7 +1,5 @@
 pub mod absence_notice;
 pub mod activity;
-pub mod agent_api;
-pub mod agents;
 pub mod app_state;
 pub mod backend;
 pub mod banner_image;
@@ -83,7 +81,7 @@ pub mod webview_sign_in;
 
 use app_base::{
     avatar_image, demo_cards, demo_chart_cards, demo_clip, demo_gifs, demo_input_cards, demo_recap,
-    diagnostics, downloads, emoticons, format, inline_image, presence_link, regional, remote_image,
-    runtime, schedule_time, support, translation,
+    diagnostics, downloads, emoticons, format, presence_link, regional, remote_image, runtime,
+    schedule_time, support, translation,
 };
 use app_ui_kit::render;

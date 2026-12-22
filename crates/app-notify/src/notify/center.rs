@@ -48,7 +48,7 @@ use super::toast::{PillView, ToastView};
 use super::urgent_repeat::UrgentRepeats;
 use crate::active_appearance::{self, ActiveAppearance};
 use crate::active_locale::ActiveLocale;
-use crate::activity::ActivityCenter;
+use crate::activity_center::ActivityCenter;
 use crate::agent_api::{self, pending::PendingProposal};
 use crate::agents::{AgentRun, AgentRunsEvent, RunState};
 use crate::app_state::{AppEvent, AppState, selection_for_or_store};
@@ -629,7 +629,11 @@ impl NotificationCenter {
         // draft and image events are frequent and never do.
         if !matches!(
             event,
-            AppEvent::Directory | AppEvent::Typing | AppEvent::LocalPreviews | AppEvent::Images(_)
+            AppEvent::Directory
+                | AppEvent::Typing
+                | AppEvent::LocalPreviews
+                | AppEvent::Images(_)
+                | AppEvent::Caption(_)
         ) {
             self.waker.wake();
         }

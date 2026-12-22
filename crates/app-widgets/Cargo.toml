@@ -17,6 +17,7 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
 [dependencies]
+app-agents-state.workspace = true
 app-base.workspace = true
 app-state.workspace = true
 app-ui-kit.workspace = true

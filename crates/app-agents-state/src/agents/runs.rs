@@ -12,13 +12,13 @@ use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
+use super::errors::{describe_invocation, localize_agent_message};
 use super::lanes::{Admit, Lanes, RestoreInfo};
 use super::{
     MCP_POLL_INTERVAL, MCP_WAIT_LIMIT, demo, kills, mcp_bridge, mcp_config_directory,
     message_context, open_run_session, raise_notice, store as run_store,
 };
 use crate::app_state::AppState;
-use crate::notice::errors::{describe_invocation, localize_agent_message};
 use crate::notice::truncated;
 use crate::runtime;
 

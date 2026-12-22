@@ -78,10 +78,18 @@ pub struct MessageJump {
     pub root_message_id: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptionLine {
+    /// The chat of the meeting.
+    pub thread: String,
+    pub call_id: u64,
+    pub caption_id: String,
+    pub speaker: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalendarRequest {
-    /// The session is there: run a load that waited for it and read the mailbox settings.
-    Session,
     /// The connection came back.
     CameOnline,
     /// The agenda was polled, whether or not it changed.
@@ -132,6 +140,14 @@ pub enum AppEvent {
         video: bool,
     },
     StatusMessage,
+    /// The session is there and `engine` is set.
+    EngineReady,
+    /// A caption line of the running call was said or changed.
+    Caption(CaptionLine),
+    CaptionsEnded {
+        thread: String,
+        call_id: u64,
+    },
     /// For the calendar of this org, which lives above this crate.
     Calendar(CalendarRequest),
     Settings(crate::settings_section::SettingsSection),
@@ -2439,12 +2455,11 @@ impl AppState {
             }
             BackendEvent::IncomingImages(images) => self.prefetch_images(images.into_iter(), cx),
             BackendEvent::Engine(engine) => {
-                crate::agent_api::engine_ready(engine.clone(), cx);
                 self.engine = Some(engine);
                 if self.custom_emoji_deferred {
                     self.load_custom_emoji(cx);
                 }
-                cx.emit(AppEvent::Calendar(CalendarRequest::Session));
+                cx.emit(AppEvent::EngineReady);
                 self.resend_outbox(cx);
                 self.refresh_scheduled(cx);
                 self.refresh_translation_settings(cx);

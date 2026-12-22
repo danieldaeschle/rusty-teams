@@ -1,9 +1,11 @@
+//! The activity feed of one org, and which entries and agent proposals the user has seen.
+
 use chrono::Utc;
 use gpui_kit::*;
 use teams_core::{ActivitySnapshot, stored_activity_feed};
 
-use super::feed::{Entry, Feed};
-use super::server::feed_of;
+use crate::activity::feed::{Entry, Feed};
+use crate::activity::server::feed_of;
 use crate::agent_api;
 use crate::app_state::{AppEvent, AppState};
 use crate::demo;

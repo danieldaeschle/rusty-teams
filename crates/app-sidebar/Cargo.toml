@@ -16,6 +16,7 @@ chatsvc.workspace = true
 tempfile.workspace = true
 
 [dependencies]
+app-agents-state.workspace = true
 app-agents.workspace = true
 app-base.workspace = true
 app-people.workspace = true

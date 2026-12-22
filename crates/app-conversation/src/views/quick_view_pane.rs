@@ -13,7 +13,8 @@ use teams_core::SavedMessage;
 use super::avatar::person_avatar;
 use super::scroll_edge::with_top_edge;
 use super::widgets::icon;
-use crate::activity::{ActivityCenter, Entry, Kind};
+use crate::activity::{Entry, Kind};
+use crate::activity_center::ActivityCenter;
 use crate::i18n::tr;
 use store::Sidebar;
 

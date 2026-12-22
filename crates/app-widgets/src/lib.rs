@@ -8,8 +8,6 @@ pub mod main_window;
 pub mod views;
 pub mod window_corners;
 
+use app_agents_state::{activity_center, agent_api};
 use app_base::{appearance, avatar_image, emoticons, format, theme, updater, user_activity, zoom};
-use state::{
-    activity, agent_api, app_state, call, card_state, chat_list_width, data, emoji, notice,
-    sidebar_model,
-};
+use state::{app_state, call, card_state, chat_list_width, data, emoji, notice, sidebar_model};

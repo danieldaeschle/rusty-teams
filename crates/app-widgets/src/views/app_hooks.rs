@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::*;
 
-use crate::activity::ActivityCenter;
+use crate::activity_center::ActivityCenter;
 use crate::app_state::AppState;
 use crate::chat_list_width::ChatListWidth;
 use crate::user_activity::UserInput;

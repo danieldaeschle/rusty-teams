@@ -32,7 +32,7 @@ pub const DEMO_NORTHWIND_ORG: &str = "00000000-0000-4000-8000-0000000000aa";
 pub const DEMO_USER_NAME: &str = "Dana Demo";
 const DEMO_USER_EMAIL: &str = "dana.demo@example.com";
 const DEMO_TIME_ZONE: &str = "W. Europe Standard Time";
-const PHOTO_SIZE: usize = 48;
+pub const PHOTO_SIZE: usize = 48;
 const DEMO_PHOTO_SIDE: usize = 240;
 /// The picture the Release planning group set for itself (served from the image below, never fetched).
 const RELEASE_PICTURE_URL: &str =
@@ -48,7 +48,7 @@ const LINK_IMAGE_SIZE: (u32, u32) = (320, 180);
 const DEMO_CLIP_URL: &str = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-democlip/views/video";
 const DEMO_CLIP_THUMBNAIL_KEY: &str =
     "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-democlip/views/thumbnail";
-const PRIORITY_CHAT: &str = "demo-chat-priya";
+pub const PRIORITY_CHAT: &str = "demo-chat-priya";
 const BOT_CHAT: &str = "demo-chat-wiki-bot";
 const BOT_NAME: &str = "Wiki Bot";
 const ECHO_CHAT: &str = "demo-chat-echo";
@@ -103,14 +103,14 @@ const PEOPLE_DIRECTORY: [(&str, &str, &str, &str); 5] = [
     ),
 ];
 
-struct Palette {
+pub struct Palette {
     background: [u8; 3],
     skin: [u8; 3],
     hair: [u8; 3],
     shirt: [u8; 3],
 }
 
-const MARA: Palette = Palette {
+pub const MARA: Palette = Palette {
     background: [0x3f, 0x5f, 0x7a],
     skin: [0xe0, 0xb2, 0x93],
     hair: [0xd9, 0xa4, 0x41],
@@ -189,7 +189,7 @@ const DEMO_CHANNEL_NOTIFICATIONS: [(&str, ChannelNotificationLevel, bool); 4] = 
 ];
 
 const UNREAD_CHAT: &str = "demo-chat-atlas";
-const RELEASE_CHAT: &str = "demo-chat-release";
+pub const RELEASE_CHAT: &str = "demo-chat-release";
 const PINNED_MESSAGE: &str = "m5b";
 // Messages the demo Activity feed points at.
 const MERGE_REPLY: &str = "t3-merge";
@@ -1166,115 +1166,6 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&call_messages());
     let _ = store.upsert_messages(&crate::demo_meetings::meeting_messages());
     let _ = store.upsert_messages(&bot_messages());
-    seed_agent_access(store);
-}
-
-pub fn agent_meeting_draft() -> mcp::MeetingDraft {
-    let start = at(-1, 10, 0);
-    mcp::MeetingDraft {
-        subject: "Release 42 go/no-go".to_owned(),
-        start,
-        end: start + Duration::minutes(30),
-        attendees: vec![
-            "mara.lindqvist@example.com".to_owned(),
-            "jonas.ortega@example.com".to_owned(),
-        ],
-        description:
-            "Walk through the regression results and decide on Friday's rollout.\nOwner: Mara"
-                .to_owned(),
-    }
-}
-
-const AGENT_DEMO_PROPOSAL: &str = "I ran the regression suite on staging: 412 passed, 0 failed. The release candidate is good to ship, @Mara Lindqvist.";
-
-fn seed_agent_access(store: &Store) {
-    let selected =
-        |ids: &[&str]| mcp::Access::Selected(ids.iter().map(|id| (*id).to_owned()).collect());
-    mcp::save_policy(
-        store,
-        &mcp::AgentPolicy {
-            enabled: true,
-            chats: selected(&[RELEASE_CHAT, "demo-chat-mara", "demo-chat-meeting-standup"]),
-            channels: selected(&["demo-channel-1-1"]),
-            write: true,
-            calendar: true,
-            transcripts: false,
-            meetings: true,
-            ..mcp::AgentPolicy::default()
-        },
-    );
-    let _ = store.insert_agent_proposal(&store::AgentProposalRecord {
-        id: "demo-proposal".to_owned(),
-        conversation_id: RELEASE_CHAT.to_owned(),
-        reply_to_message_id: Some("m1".to_owned()),
-        subject: None,
-        text: AGENT_DEMO_PROPOSAL.to_owned(),
-        mentions: vec![store::AgentProposalMention {
-            user_id: MARA_ID.to_owned(),
-            name: "Mara Lindqvist".to_owned(),
-        }],
-        images: vec![store::AttachmentImage {
-            name: "image-1.png".to_owned(),
-            format: "image/png".to_owned(),
-            bytes: encode_png(&MARA),
-            width: Some(PHOTO_SIZE as u32),
-            height: Some(PHOTO_SIZE as u32),
-        }],
-        agent: Some("claude".to_owned()),
-        session_id: Some("demo-session-1".to_owned()),
-        writer: None,
-        created_at: Utc::now() - Duration::minutes(1),
-        state: "pending".to_owned(),
-        resolved_at: None,
-    });
-    let _ = store.insert_agent_proposal(&store::AgentProposalRecord {
-        id: "demo-post-proposal".to_owned(),
-        conversation_id: "demo-channel-1-3".to_owned(),
-        reply_to_message_id: None,
-        subject: Some("Release 43 checklist".to_owned()),
-        text: "- Changelog reviewed\n- Staging smoke test green\n- Rollback plan in the runbook"
-            .to_owned(),
-        mentions: Vec::new(),
-        images: Vec::new(),
-        agent: Some("claude".to_owned()),
-        session_id: None,
-        writer: None,
-        created_at: Utc::now() - Duration::minutes(2),
-        state: "pending".to_owned(),
-        resolved_at: None,
-    });
-    let _ = store.insert_agent_reaction(&store::AgentReactionRecord {
-        id: "demo-reaction".to_owned(),
-        conversation_id: "demo-chat-mara".to_owned(),
-        message_id: "ml1".to_owned(),
-        emoji: "\u{1F44D}".to_owned(),
-        agent: Some("claude".to_owned()),
-        session_id: None,
-        writer: None,
-        created_at: Utc::now() - Duration::minutes(1),
-        state: "pending".to_owned(),
-        resolved_at: None,
-        action: "react".to_owned(),
-        text: None,
-        mentions: Vec::new(),
-    });
-    let _ = store.insert_agent_reaction(&store::AgentReactionRecord {
-        id: "demo-edit".to_owned(),
-        conversation_id: PRIORITY_CHAT.to_owned(),
-        message_id: "p1".to_owned(),
-        emoji: String::new(),
-        agent: Some("claude".to_owned()),
-        session_id: None,
-        writer: None,
-        created_at: Utc::now() - Duration::minutes(1),
-        state: "pending".to_owned(),
-        resolved_at: None,
-        action: "edit".to_owned(),
-        text: Some(
-            "Have you seen the error on staging yet? It started after the 10:30 deploy.".to_owned(),
-        ),
-        mentions: Vec::new(),
-    });
 }
 
 fn photo(palette: &Palette) -> AvatarState {
@@ -3091,7 +2982,7 @@ fn staging_pixel(column: usize, row: usize) -> [u8; 3] {
     }
 }
 
-fn encode_png(palette: &Palette) -> Vec<u8> {
+pub fn encode_png(palette: &Palette) -> Vec<u8> {
     let scale = PHOTO_SIZE as f32 / DEMO_PHOTO_SIDE as f32;
     encode_rgb(DEMO_PHOTO_SIDE, DEMO_PHOTO_SIDE, |column, row| {
         let (x, y) = ((column as f32 + 0.5) * scale, (row as f32 + 0.5) * scale);

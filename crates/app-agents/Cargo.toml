@@ -9,17 +9,18 @@ publish.workspace = true
 doctest = false
 
 [dev-dependencies]
+app-agents-state = { workspace = true, features = ["test-support"] }
 app-state = { workspace = true, features = ["test-support"] }
 app-widgets = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
-app-base.workspace = true
 store.workspace = true
 
 [dependencies]
-agents.workspace = true
+app-agents-state.workspace = true
 app-base.workspace = true
 app-state.workspace = true
 app-ui-kit.workspace = true
 app-widgets.workspace = true
+agents.workspace = true
 chrono.workspace = true
 gpui-kit.workspace = true

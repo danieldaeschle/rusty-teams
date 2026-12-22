@@ -1,19 +1,21 @@
 mod chat_run;
 pub mod demo;
+pub mod errors;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
 pub mod kills;
+pub mod lanes;
 pub mod mcp_bridge;
 pub mod message_context;
 pub mod runs;
 pub mod session_options;
+pub mod settings_problems;
 pub mod store;
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use agents::{AgentAction, AgentProfile, AgentSettings, Environment};
-pub use app_base::agents::{lanes, settings_problems};
 use app_base::ui_locale::{tr, tr_with};
 pub use app_ui_kit::{settings_controls, spinner};
 use gpui_kit::*;
@@ -208,7 +210,7 @@ fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
         ..AgentAction::default()
     };
     let spawned = agents::open_session_invocation(profile, &action, &run.session_id)
-        .map_err(|error| crate::notice::errors::describe_invocation(&error))
+        .map_err(|error| errors::describe_invocation(&error))
         .and_then(|invocation| {
             let mut command = std::process::Command::new(&invocation.program);
             command
