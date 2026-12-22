@@ -62,7 +62,9 @@ use crate::callee_gate::{CalleeGate, EchoWatch, roster_has_callee};
 use crate::camera::{
     CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraDevice, CameraHotplug, list_cameras,
 };
-use crate::candidates::{SdpKind, is_udp_relay, negotiated_setup, with_candidates};
+use crate::candidates::{
+    SdpKind, default_route_addresses, is_udp_relay, negotiated_setup, with_candidates,
+};
 use crate::captions::{
     BotAction, CAPTIONS_DATA_ID, CaptionEntry, CaptionFlow, CaptionState, CaptionStep,
     parse_caption_message,
