@@ -497,7 +497,7 @@ mod tests {
         let script = PageScript::new(&RealtimeConfig::personal());
         assert!(script.worker_source.contains(PERSONAL_REGISTRAR));
         assert!(!script.worker_source.contains(WORK_REGISTRAR));
-        assert_eq!(script.worker_source.matches(SKYPE_HEADER).count(), 3);
+        assert_eq!(script.worker_source.matches(SKYPE_HEADER).count(), 4);
         assert!(!script.worker_source.contains(BEARER_HEADER));
         // The replacement lands inside an object literal, so the header name stays quoted.
         // Unquoted it reads `{X-Skypetoken: ...}`, which is a SyntaxError in the page.
@@ -555,7 +555,7 @@ mod tests {
             assert!(
                 script
                     .worker_source
-                    .contains("RINGABLE ? {productContext: ''} : {}")
+                    .contains("RINGABLE ? {productContext: IS_PERSONAL ? 'TFL' : ''} : {}")
             );
         }
     }
