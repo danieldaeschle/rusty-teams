@@ -492,6 +492,7 @@ sign_out:
   title: Oturum kapatılsın mı?
   body: "%{app} yeniden başlar ve bu hesabı bu cihazdan kaldırır: oturum, önbelleğe alınmış sohbetler, taslaklar ve uygulama ayarları. Sohbetleriniz Teams'te kalır."
   in_call: Hâlâ bir aramadasınız. Oturumu kapatmak aramayı sonlandırır.
+  other_account: "%{typed} olarak oturum açınca önce %{signed_in} hesabının bu cihazdaki oturumu kapatılır."
   demo: Demo modunda oturum kapatılamaz.
   custom_session: Uygulama --database veya --endpoint ile çalışırken oturum kapatılamaz.
   incomplete: Oturum kapatma tamamlanmadı. Yeniden denemek için uygulamayı yeniden başlatın.

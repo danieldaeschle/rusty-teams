@@ -329,6 +329,7 @@ sign_out:
   title: "Afmelden?"
   body: "%{app} wordt opnieuw gestart en verwijdert dit account van dit apparaat: de aanmelding, chats in de cache, concepten en app-instellingen. Je chats blijven in Teams."
   in_call: "Je bent nog in een gesprek. Als je je afmeldt, wordt het gesprek beëindigd."
+  other_account: "Als je je aanmeldt als %{typed}, wordt %{signed_in} eerst afgemeld op dit apparaat."
   demo: "Afmelden is niet beschikbaar in de demomodus."
   custom_session: "Afmelden is niet beschikbaar wanneer de app wordt uitgevoerd met --database of --endpoint."
   incomplete: "Afmelden is niet voltooid. Start de app opnieuw om het nog eens te proberen."

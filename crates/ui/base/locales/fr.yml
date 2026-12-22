@@ -492,6 +492,7 @@ sign_out:
   title: "Se déconnecter ?"
   body: "%{app} redémarre et supprime ce compte de cet appareil : la connexion, les conversations en cache, les brouillons et les paramètres de l'application. Vos conversations restent dans Teams."
   in_call: "Vous êtes toujours en appel. La déconnexion raccroche."
+  other_account: "Si vous vous connectez en tant que %{typed}, %{signed_in} est d'abord déconnecté de cet appareil."
   demo: "La déconnexion n'est pas disponible en mode démo."
   custom_session: "La déconnexion n'est pas disponible lorsque l'application s'exécute avec --database ou --endpoint."
   incomplete: "La déconnexion ne s'est pas terminée. Redémarrez l'application pour réessayer."

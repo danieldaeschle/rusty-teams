@@ -296,7 +296,8 @@ fn main() {
         {
             return;
         }
-        sign_out_notice = sign_out::finish_pending(&account);
+        sign_out_notice = sign_out::finish_pending(&account)
+            .or_else(|| sign_out::finish_account_change(&account));
     } else if let Some(link) = &arguments.open_link {
         // Demo and test databases skip the single-instance claim, which would queue the link.
         single_instance::queue_command(&RemoteCommand::OpenLink(link.clone()).encode());

@@ -137,7 +137,8 @@ impl AccountSession {
                 .map(|path| Orgs::load(&path))
                 .unwrap_or_default()
         };
-        let start_org = orgs.active_guest().cloned();
+        // The email prompt compares the typed email with the account of the home org's cache.
+        let start_org = orgs.active_guest().cloned().filter(|_| !needs_email_prompt);
         orgs.active = None;
         let store = if arguments.demo {
             let store = Store::open_in_memory().expect("in-memory store");
