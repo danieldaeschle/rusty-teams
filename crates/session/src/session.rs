@@ -1393,7 +1393,7 @@ mod tests {
         let navigation = host.page.clone().try_write_owned().unwrap();
         let script = tokio::spawn(async move {
             session
-                .evaluate_in_allowing(App::Teams, "1", Duration::ZERO)
+                .evaluate_in_allowing(App::Teams, "1", Duration::ZERO, false)
                 .await
         });
         let early = tokio::time::timeout(Duration::from_millis(20), host.opening.notified()).await;
