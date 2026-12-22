@@ -132,8 +132,11 @@ LINUX_LINE = re.compile(
     r"|gnome|kde|plasma|xfce|cosmic|wayland|x11|xorg|hyprland|sway|niri|umbriel|i3)\b"
 )
 LINUX_DETAIL_GROUPS = {"distro", "desktop", "wm"}
-# A path in prose, such as `crates/core/src/people.rs`. A backtrace or log is pasted without the backticks.
-SOURCE_REFERENCE = re.compile(r"`(?:crates|vendor)/[^`\s]+\.rs(?::\d+)?`")
+# A path in prose, such as `crates/core/src/people.rs:10-20`, or a link to the file on GitHub.
+# A backtrace or log is pasted without the backticks.
+SOURCE_REFERENCE = re.compile(
+    r"`(?:crates|vendor)/[^`\s]+\.rs(?:[:#][\dL:-]+)?`|https://github\.com/[\w.-]+/[\w.-]+/blob/[^\s)]+\.rs\b"
+)
 APP_VERSION = r"(?<![\d.])(\d\.\d{1,3}\.\d{1,3})(?![\d.]*\d)(-nightly)?"
 
 BULLETS = {
@@ -369,8 +372,7 @@ def decide(
     previous: tuple[str, str] | None = None,
 ) -> Decision:
     """`known` is every label in the repository. `previous` is the title and body before
-    an edit. `asked` is true when this script's
-    needs-info comment is already on the issue. `maintainer` is true when the author owns
+    an edit. `asked` is true when this script's needs-info comment is already on the issue. `maintainer` is true when the author owns
     the repository or works on it: their issues describe a found problem, not a report
     that needs the reporter's setup, so they get no needs-info request."""
     files = files or []
@@ -441,7 +443,7 @@ def merge_suggestion(
     labels: list[str],
     current_type: str | None,
     known: set[str],
-    maintainer: bool = False,
+    needs_no_info: bool = False,
 ) -> Decision:
     """Adds what the model suggested where the rules above and the maintainers left a gap.
 
@@ -462,7 +464,7 @@ def merge_suggestion(
         add.append(f"priority: {priority}")
     # A needs-info label set by a maintainer stays theirs: a bot comment would let a later edit remove it.
     # A possible security issue must not get a public request for logs or screenshots.
-    own_request_possible = not maintainer and LABEL_NEEDS_INFO not in labels and not suggestion.possible_p0
+    own_request_possible = not needs_no_info and LABEL_NEEDS_INFO not in labels and not suggestion.possible_p0
     if (decision.issue_type or current_type) == "Bug" and suggestion.missing and own_request_possible:
         decision.missing += [key for key in suggestion.missing if key not in decision.missing]
         add.append(LABEL_NEEDS_INFO)
@@ -506,7 +508,8 @@ def with_suggestion(github: "GitHub", raw: dict, comments: list[dict], decision:
     if suggestion.issue_type and not current_type and not decision.issue_type and LABEL_NEEDS_INFO not in labels:
         # The rules could not tell the type, so they skipped the environment check of a bug: run them again with it.
         decision = rules(suggestion.issue_type)
-    return suggestion, merge_suggestion(decision, suggestion, labels, current_type, known, maintainer), labels
+    needs_no_info = maintainer or found_in_code(fresh.get("body") or "")
+    return suggestion, merge_suggestion(decision, suggestion, labels, current_type, known, needs_no_info), labels
 
 
 def p0_comment(repository: str, set_p1: bool) -> str:

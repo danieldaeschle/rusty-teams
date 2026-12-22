@@ -199,6 +199,7 @@ class IssueTests(unittest.TestCase):
             "1.1.1" * 12000,
             "```\n" * 15000,
             "`crates/" * 8000,
+            "https://github.com/a/b/blob/" * 2000,
         ):
             with self.subTest(body[:12]):
                 start = time.monotonic()
@@ -369,6 +370,16 @@ class FoundInCodeTests(unittest.TestCase):
         decision = decide("Bug: the picker cuts the list", self.CODE, [], False)
         self.assertEqual(decision.missing, [])
         self.assertIn("platform: linux", decision.add)
+
+    def test_line_ranges_and_links_count(self):
+        for reference in (
+            "`crates/core/src/people.rs:10`",
+            "`crates/core/src/people.rs:10-20`",
+            "`crates/core/src/people.rs#L10-L20`",
+            "[here](https://github.com/danieldaeschle/rusty-teams/blob/main/crates/core/src/people.rs#L10)",
+        ):
+            with self.subTest(reference):
+                self.assertTrue(triage.found_in_code(f"See {reference}."))
 
     def test_an_edit_ends_the_old_request(self):
         labels = [LABEL_NEEDS_INFO]

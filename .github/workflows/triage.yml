@@ -20,6 +20,8 @@ concurrency:
   group: triage-${{ github.event.pull_request.number || github.event.issue.number }}
   # An edit right after opening must not cancel the run that sets type, area and platform.
   cancel-in-progress: false
+  # Each edit run applies only its own change, so a newer one must not replace a waiting one.
+  queue: max
 
 jobs:
   triage:
