@@ -581,20 +581,6 @@ pub(super) async fn answer_offer_with(
         None => from_teams_offer(teams_offer)?,
     };
     let kept_share_mids = share_mids(&remote);
-    let mut reject_share_mids = Vec::new();
-    if !mixer && !keep_receive_slots && sending_share_mid.is_none() {
-        // The other person is asking to receive a share we are no longer sending.
-        // Reject the line (`m=video 0`) so libwebrtc stops the transceiver and
-        // Teams closes its share session instead of re-offering `recvonly` forever.
-        for mid in &kept_share_mids {
-            if direction_of(&remote.browser_sdp, mid).as_deref() == Some("recvonly")
-                && let Some(transceiver) = peer_transceiver(peer, mid)
-            {
-                let _ = transceiver.stop();
-                reject_share_mids.push(mid.clone());
-            }
-        }
-    }
     let description = parse_sdp(&remote.browser_sdp, SdpType::Offer)?;
     peer.set_remote_description(description)
         .await
@@ -606,6 +592,20 @@ pub(super) async fn answer_offer_with(
                 .collect();
             Error::Webrtc(format!("{error} (offer lines: {})", lines.join(" ")))
         })?;
+    let mut reject_share_mids = Vec::new();
+    if !mixer && !keep_receive_slots && sending_share_mid.is_none() {
+        // The other person is asking to receive a share we are no longer sending.
+        // Delay stopping until `set_remote_description` succeeds so a rejected
+        // offer cannot permanently stop a live incoming share transceiver.
+        for mid in &kept_share_mids {
+            if direction_of(&remote.browser_sdp, mid).as_deref() == Some("recvonly")
+                && let Some(transceiver) = peer_transceiver(peer, mid)
+            {
+                let _ = transceiver.stop();
+                reject_share_mids.push(mid.clone());
+            }
+        }
+    }
     let camera_mid = main_video_mid(&remote);
     if !keep_receive_slots {
         for transceiver in peer.transceivers() {
