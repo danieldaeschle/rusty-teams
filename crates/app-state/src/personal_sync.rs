@@ -1334,23 +1334,29 @@ fn backfill_missing_previews(store: &Store) -> bool {
         let Some(latest) = messages.first() else {
             continue;
         };
+        if let Some(chat_at) = chat.last_message_at
+            && latest.created_at < chat_at
+        {
+            continue;
+        }
         if latest.deleted {
             chat.last_message_deleted = true;
             chat.last_message_preview = None;
+            chat.preview_at = Some(latest.created_at);
             updated.push(chat);
             continue;
         }
-        let preview = if latest
-            .attachments_json
-            .contains("application/vnd.microsoft.card.audio")
-        {
-            Some(teams_core::AUDIO_PREVIEW.to_owned())
-        } else {
-            teams_core::preview_text(&latest.body_html)
-                .filter(|text| !text.trim().is_empty())
-        };
-        if preview.is_some() {
-            chat.last_message_preview = preview;
+        let preview = teams_core::preview_text(&latest.body_html)
+            .filter(|text| !text.trim().is_empty())
+            .or_else(|| {
+                latest
+                    .attachments_json
+                    .contains("application/vnd.microsoft.card.audio")
+                    .then(|| teams_core::AUDIO_PREVIEW.to_owned())
+            });
+        if let Some(preview) = preview {
+            chat.last_message_preview = Some(preview);
+            chat.preview_at = Some(latest.created_at);
             updated.push(chat);
         }
     }
