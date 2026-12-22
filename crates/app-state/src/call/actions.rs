@@ -1975,7 +1975,10 @@ impl AppState {
             return;
         };
         let expected_launcher = launcher.clone();
-        let generation = self.personal_realtime_generation;
+        let personal_generation = self
+            .personal_session
+            .is_some()
+            .then_some(self.personal_realtime_generation);
         let receiver =
             crate::runtime::spawn(async move { launcher.accept_ring(ring_id, mode).await });
         cx.spawn(async move |this, cx| {
@@ -1985,7 +1988,8 @@ impl AppState {
                     .call_launcher
                     .as_ref()
                     .is_some_and(|current| std::sync::Arc::ptr_eq(current, &expected_launcher))
-                    && state.personal_realtime_generation == generation;
+                    && personal_generation
+                        .is_none_or(|generation| state.personal_realtime_generation == generation);
                 if !still_current {
                     if let Some(handle) = handle {
                         let _ = handle.commands.send(CallCommand::Hangup);
