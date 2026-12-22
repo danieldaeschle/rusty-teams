@@ -200,7 +200,15 @@ pub fn is_provider_url(url: &str) -> bool {
     }
     match parsed.host() {
         Some(url::Host::Ipv4(addr)) if addr.is_loopback() || addr.is_unspecified() => return false,
-        Some(url::Host::Ipv6(addr)) if addr.is_loopback() || addr.is_unspecified() => return false,
+        Some(url::Host::Ipv6(addr))
+            if addr.is_loopback()
+                || addr.is_unspecified()
+                || addr
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified()) =>
+        {
+            return false;
+        }
         Some(_) => {}
         None => return false,
     }
@@ -215,6 +223,7 @@ pub fn is_provider_url(url: &str) -> bool {
         || host.starts_with('.')
         || host.ends_with('.')
         || host.eq_ignore_ascii_case("localhost")
+        || host.ends_with(".localhost")
     {
         return false;
     }
@@ -443,11 +452,15 @@ mod tests {
             "https://:pass@idp.example.org/adfs/ls/",
             "https://localhost/adfs/ls/",
             "https://LOCALHOST./adfs/ls/",
+            "https://idp.localhost/adfs/ls/",
+            "https://idp.localhost./adfs/ls/",
             "https://127.0.0.1/adfs/ls/",
             "https://127.0.0.2/adfs/ls/",
             "https://0.0.0.0/adfs/ls/",
             "https://[::1]/adfs/ls/",
             "https://[::]/adfs/ls/",
+            "https://[::ffff:127.0.0.1]/adfs/ls/",
+            "https://[::ffff:0.0.0.0]/adfs/ls/",
             "https://teams.cloud.microsoft/",
             "https://teams.cloud.microsoft/v2/",
             "https://teams.microsoft.com/v2/",

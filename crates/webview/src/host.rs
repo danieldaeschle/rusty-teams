@@ -503,7 +503,14 @@ fn on_source_changed(shared: &Shared, app: App, url: String) {
     unsafe {
         match action {
             SourceAction::ArmTimer => {
-                SetTimer(Some(window), LOGIN_TIMER, LOGIN_SHOW_DELAY_MS, None);
+                if SetTimer(Some(window), LOGIN_TIMER, LOGIN_SHOW_DELAY_MS, None) == 0 {
+                    shared
+                        .sign_in
+                        .borrow_mut()
+                        .entry(app)
+                        .or_default()
+                        .disarm_timer();
+                }
             }
             SourceAction::DisarmTimer => {
                 let _ = KillTimer(Some(window), LOGIN_TIMER);
@@ -680,15 +687,14 @@ fn wake(shared: &Rc<Shared>, app: App) {
         }
         WakeAction::NavigateStart => {
             set_memory_level(&webview, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
-            unsafe {
-                let _ = webview.Navigate(&HSTRING::from(app.start_url_like(&url)));
+            if unsafe { webview.Navigate(&HSTRING::from(app.start_url_like(&url))) }.is_ok() {
+                shared
+                    .sign_in
+                    .borrow_mut()
+                    .entry(app)
+                    .or_default()
+                    .note_navigation_started(Instant::now());
             }
-            shared
-                .sign_in
-                .borrow_mut()
-                .entry(app)
-                .or_default()
-                .note_navigation_started(Instant::now());
         }
         WakeAction::Wait => {}
     }
@@ -707,10 +713,8 @@ fn show_login(shared: &Rc<Shared>, force: bool) {
         let url = current_url(shared, app);
         if app.is_park_url(&url)
             && let Some(webview) = webview_of(shared, app)
+            && unsafe { webview.Navigate(&HSTRING::from(app.start_url_like(&url))) }.is_ok()
         {
-            unsafe {
-                let _ = webview.Navigate(&HSTRING::from(app.start_url_like(&url)));
-            }
             shared
                 .sign_in
                 .borrow_mut()

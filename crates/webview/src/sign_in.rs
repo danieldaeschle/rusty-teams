@@ -492,4 +492,35 @@ mod tests {
         assert!(!gate.should_show_prompt(false, false, start + Duration::from_secs(5)));
         assert!(gate.should_show_prompt(false, true, start + Duration::from_secs(5)));
     }
+
+    #[test]
+    fn login_timer_always_clears_armed_flag_and_hide_clears_cooldown() {
+        let mut gate = SignInGate::default();
+        let start = Instant::now();
+        assert_eq!(
+            gate.on_source_changed(App::Teams, LOGIN, false, false, start),
+            SourceAction::ArmTimer
+        );
+        assert!(!gate.on_login_timer("about:blank", false, start));
+        assert!(!gate.timer_armed);
+
+        assert_eq!(
+            gate.on_source_changed(App::Teams, LOGIN, false, false, start),
+            SourceAction::ArmTimer
+        );
+        assert!(!gate.on_login_timer(LOGIN, true, start));
+        assert!(!gate.timer_armed);
+
+        assert_eq!(
+            gate.on_source_changed(App::Teams, LOGIN, false, false, start),
+            SourceAction::ArmTimer
+        );
+        assert!(gate.on_login_timer(LOGIN, false, start));
+        assert!(gate.last_prompt.is_some());
+        assert_eq!(
+            gate.on_source_changed(App::Teams, TEAMS_V2, true, false, start),
+            SourceAction::Hide
+        );
+        assert!(gate.last_prompt.is_none());
+    }
 }
