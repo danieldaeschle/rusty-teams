@@ -140,6 +140,12 @@ impl ChatFilter {
         true
     }
 
+    /// Leaves only the pills that channel rows can match.
+    pub fn drop_chat_only_pills(&mut self) {
+        self.pills
+            .retain(|pill| matches!(pill, ChatFilterPill::Unread | ChatFilterPill::Channels));
+    }
+
     pub fn clear(&mut self) {
         self.text.clear();
         self.pills.clear();

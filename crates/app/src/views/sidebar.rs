@@ -627,6 +627,7 @@ impl SidebarView {
 
     pub fn open_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
         let tab = if tab == SidebarTab::Channels && self.state.read(cx).combined_chat_view() {
+            self.chat_filter.drop_chat_only_pills();
             SidebarTab::Chats
         } else {
             tab
