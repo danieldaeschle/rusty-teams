@@ -361,6 +361,18 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     endpoints
 }
 
+/// Sets the presence route of this session, used when the proxy refuses and presence goes to
+/// its host direct. merge_over keeps it pinned, so a later rediscovery dont bring the proxy back
+pub async fn pin_presence(session: &Session, presence: PresenceEndpoint) {
+    let key = endpoint_key(session);
+    if let Some(known) = ENDPOINTS.lock().await.get_mut(&key) {
+        known.fields.presence = Some(presence.clone());
+        known.endpoints.presence = presence;
+    } else {
+        log::warn!("presence: no endpoints known yet for this session, route not pinned");
+    }
+}
+
 async fn discover(session: &Session) -> Option<DiscoveredFields> {
     let scope = Scope::new("https://api.spaces.skype.com", "authorization.readwrite");
     let answer = session

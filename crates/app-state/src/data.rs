@@ -1045,7 +1045,17 @@ pub fn fetch_avatars(engine: &Arc<Engine>, user_ids: Vec<String>) -> Done {
 
 pub fn refresh_presence(engine: &Arc<Engine>, user_ids: Vec<String>) -> Done {
     let engine = engine.clone();
-    run(async move { engine.refresh_presence(&user_ids).await })
+    run(async move {
+        let outcome = engine.refresh_presence(&user_ids).await;
+        // without this line a failed read just leaves the old status standing, nobody sees it
+        if let Err(error) = &outcome {
+            crate::diagnostics::record(format!(
+                "presence: read of {} people failed: {error}",
+                user_ids.len()
+            ));
+        }
+        outcome
+    })
 }
 
 pub fn watch_presence(engine: &Arc<Engine>, user_ids: Vec<String>) -> Done {

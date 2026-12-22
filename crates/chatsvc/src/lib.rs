@@ -26,6 +26,7 @@ pub mod google_calendar;
 pub mod graph_events;
 pub mod ical;
 mod json_id;
+pub use authz::forget_skype_tokens;
 pub use json_id::id_text;
 pub mod language_settings;
 pub mod links;

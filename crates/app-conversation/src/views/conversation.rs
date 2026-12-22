@@ -227,6 +227,7 @@ struct Current {
     loaded_limit: usize,
     loaded_count: usize,
     has_older: bool,
+    missing_thread: bool,
     more_cached: bool,
     loading_older: bool,
     older_request_id: u64,
@@ -249,6 +250,15 @@ struct Current {
     /// Messages arrived while opening. The running build lands first, so a steady stream of
     /// them cannot hold the open back, and one more build follows.
     changed_while_opening: bool,
+}
+
+impl Current {
+    fn missing_one_on_one(&self, error: &teams_core::Error) -> bool {
+        self.loaded_count == 0
+            && error.is_missing_thread()
+            && matches!(&self.selection, Selection::Chat(id)
+                if teams_core::native::one_on_one_ids(id).is_some())
+    }
 }
 
 struct ReactionDetails {
@@ -294,6 +304,14 @@ impl CallChat {
             selection,
             thread_root,
         })
+    }
+
+    pub fn matches_view(&self, view: &ConversationView) -> bool {
+        self.thread_root == view.pinned_thread
+            && view
+                .current
+                .as_ref()
+                .is_some_and(|current| current.selection == self.selection)
     }
 }
 
@@ -405,6 +423,7 @@ struct RebuildPlan {
     window: Option<(DateTime<Utc>, DateTime<Utc>, bool, bool)>,
     syncing_messages: bool,
     can_load_older: bool,
+    missing_thread: bool,
     start: Option<StartInfo>,
     channel_post_order: ChannelPostOrder,
 }
@@ -445,8 +464,12 @@ fn load_records(store: &store::Store, plan: &RebuildPlan) -> LoadedRecords {
         more_cached: plan.thread_root.is_none()
             && plan.window.is_none()
             && records.len() >= plan.limit,
+        // A missing 1:1 has no history, but only a real sync may confirm it in the store.
+        sync_has_more: match sync_state {
+            Some(state) => state.has_more,
+            None => !plan.missing_thread || !records.is_empty(),
+        },
         records,
-        sync_has_more: sync_state.as_ref().is_none_or(|state| state.has_more),
     }
 }
 
@@ -1115,6 +1138,22 @@ impl ConversationView {
     ) {
         match event {
             AppEvent::Selection if self.pinned => {}
+            AppEvent::ChatRekeyed {
+                old_id,
+                new_id,
+                kept_target_draft,
+            } => {
+                self.composer.update(cx, |composer, cx| {
+                    composer.rekey_conversation(old_id, new_id, *kept_target_draft, cx);
+                });
+                if !self.draft_active && self.conversation_id().as_deref() == Some(old_id.as_str())
+                {
+                    if self.pinned {
+                        super::chat_pop_out::rekey_window(old_id, new_id, cx);
+                    }
+                    self.open(Selection::Chat(new_id.clone()), window, cx);
+                }
+            }
             AppEvent::Selection => {
                 self.reaction_details = None;
                 let (new_chat, selection) = {
@@ -1131,8 +1170,11 @@ impl ConversationView {
                         .as_ref()
                         .map(|(_, chat_id)| chat_id.clone());
                     if let Some(chat_id) = created {
-                        self.composer
-                            .update(cx, |composer, _| composer.carry_images_into(chat_id));
+                        self.composer.update(cx, |composer, cx| {
+                            if composer.has_live_content(cx) {
+                                composer.carry_images_into(chat_id);
+                            }
+                        });
                     }
                     self.leave_draft(window, cx);
                 }
@@ -1231,7 +1273,7 @@ impl ConversationView {
                     .current
                     .as_ref()
                     .is_some_and(|current| current.selection.conversation_id() == conversation_id);
-                if is_current {
+                if is_current && !self.has_draft_pending() {
                     self.reload_pending(cx);
                     self.rebuild_unless_opening(cx);
                 }
@@ -1241,7 +1283,9 @@ impl ConversationView {
                 self.mark_read(ReadTrigger::Incoming, cx);
                 self.refresh_reactor_names(cx);
                 if self.draft_active {
-                    self.on_draft_changed(window, cx);
+                    if !self.has_draft_pending() {
+                        self.on_draft_changed(window, cx);
+                    }
                 } else if let Some(current) = self.current.as_mut() {
                     let title = selection_title(&self.app.read(cx).sidebar, &current.selection);
                     if current.title != title {
@@ -1374,7 +1418,7 @@ impl ConversationView {
         }
     }
 
-    fn conversation_id(&self) -> Option<String> {
+    pub(super) fn conversation_id(&self) -> Option<String> {
         self.current
             .as_ref()
             .map(|current| current.selection.conversation_id().to_owned())
@@ -3279,6 +3323,109 @@ mod tests {
         ));
     }
 
+    const PAIR: &str = "19:ann_bob@unq.gbl.spaces";
+
+    fn missing_thread() -> teams_core::Error {
+        let body = serde_json::json!({"message":r#"{"subCode":"LocationLookupFailed"}"#});
+        chatsvc::Error::Session(session::Error::api(404, "chatsvc", body)).into()
+    }
+
+    fn with_empty_one_on_one(
+        cx: &mut TestAppContext,
+        test: impl FnOnce(&mut ConversationView, &mut gpui_kit::Context<ConversationView>),
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let view = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    ConversationView::popped_out(
+                        app.clone(),
+                        Selection::Chat(PAIR.into()),
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .unwrap()
+            .1
+        });
+        cx.run_until_parked();
+        // Enable paging only during the assertions, not during open or deferred rendering.
+        view.update(cx, |view, cx| {
+            app.update(cx, |state, _| {
+                state.engine = Some(crate::app_state::test_engine(state.store.clone()));
+            });
+            test(view, cx);
+            app.update(cx, |state, _| state.engine = None);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn missing_one_on_one_settles_only_with_an_empty_cache(cx: &mut TestAppContext) {
+        with_empty_one_on_one(cx, |view, cx| {
+            let sync = &mut view.current.as_mut().unwrap().sync;
+            sync.messages = true;
+            sync.receipts = true;
+            sync.empty_cache = true;
+            view.finish_fetch(view.sync_generation, Ok(Err(missing_thread())), cx);
+            let current = view.current.as_ref().unwrap();
+            assert_eq!(current.quiet_retries, 0);
+            assert!(!current.sync.running());
+            assert!(!current.sync.failed);
+            assert!(view.notice.is_none());
+            assert!(matches!(view.rows.borrow().as_slice(), [Row::Start(_)]));
+            view.request_older(cx);
+            assert!(!view.current.as_ref().unwrap().loading_older);
+            assert!(view.app.read(cx).store.sync_state(PAIR).unwrap().is_none());
+
+            view.finish_fetch(view.sync_generation, Ok(Ok(())), cx);
+            assert!(matches!(view.rows.borrow().as_slice(), [Row::LoadOlder]));
+
+            view.current.as_mut().unwrap().sync.empty_cache = false;
+            view.finish_fetch(view.sync_generation, Ok(Err(missing_thread())), cx);
+            assert_eq!(view.current.as_ref().unwrap().quiet_retries, 1);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn missing_one_on_one_ends_older_paging_without_a_retry(cx: &mut TestAppContext) {
+        with_empty_one_on_one(cx, |view, cx| {
+            view.finish_older(PAIR, Ok(Err(teams_core::Error::Unsupported("offline"))), cx);
+            assert!(view.notice.is_some());
+            assert!(matches!(view.rows.borrow().as_slice(), [Row::LoadOlder]));
+
+            view.finish_older(PAIR, Ok(Err(missing_thread())), cx);
+            let current = view.current.as_ref().unwrap();
+            assert!(!current.has_older);
+            assert!(current.older_retry_at.is_none());
+            assert!(view.notice.is_none());
+            assert!(matches!(view.rows.borrow().as_slice(), [Row::Start(_)]));
+            assert!(view.app.read(cx).store.sync_state(PAIR).unwrap().is_none());
+
+            view.finish_older(PAIR, Ok(Err(teams_core::Error::Unsupported("offline"))), cx);
+            assert!(view.notice.is_none());
+            assert!(view.current.as_ref().unwrap().older_retry_at.is_none());
+
+            view.app
+                .read(cx)
+                .store
+                .upsert_messages(&[store::MessageRecord {
+                    conversation_id: PAIR.into(),
+                    message_id: "first".into(),
+                    body_html: "<p>hello</p>".into(),
+                    ..Default::default()
+                }])
+                .unwrap();
+            view.rebuild(false, cx);
+            assert!(matches!(view.rows.borrow().first(), Some(Row::LoadOlder)));
+            view.finish_older(PAIR, Ok(Err(missing_thread())), cx);
+            assert!(view.notice.is_some());
+            assert!(view.current.as_ref().unwrap().older_retry_at.is_some());
+        });
+    }
+
     #[gpui_kit::test]
     fn channel_meeting_chat_reads_and_sends_in_the_anchored_thread(cx: &mut TestAppContext) {
         use crate::call::{ActiveCall, CallModel};
@@ -3885,6 +4032,82 @@ mod tests {
             let rows = view.read(cx).rows.borrow();
             assert_eq!(rows.first().unwrap().key(), first_key_newest);
         });
+    }
+
+    #[gpui_kit::test]
+    fn pinned_chat_follows_rekey_without_losing_the_live_draft(cx: &mut TestAppContext) {
+        use crate::backend::BackendEvent;
+        use teams_core::CoreEvent;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+        let (handle, view) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    ConversationView::popped_out(
+                        app.clone(),
+                        Selection::Chat("old".into()),
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_composer_text("follow up", window, cx)
+            });
+        })
+        .unwrap();
+        let rekey = |old_id: &str, new_id: &str, cx: &mut TestAppContext| {
+            let kept_target_draft = store.rekey_chat(old_id, new_id).unwrap();
+            app.update(cx, |state, cx| {
+                state.apply(
+                    BackendEvent::Core(CoreEvent::ChatRekeyed {
+                        old_id: old_id.into(),
+                        new_id: new_id.into(),
+                        kept_target_draft,
+                    }),
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+        };
+        rekey("old", "new", cx);
+        cx.update(|cx| {
+            let view = view.read(cx);
+            assert_eq!(view.conversation_id().as_deref(), Some("new"));
+            let draft = view.composer.read(cx).unsent(cx).unwrap();
+            assert_eq!(draft.draft.plain_text(), "follow up");
+        });
+        assert_eq!(store.draft("new").unwrap().unwrap().preview, "follow up");
+        assert!(store.draft("old").unwrap().is_none());
+
+        // A second redirect into a chat with its own draft must not replace it on save.
+        let mut existing = store.draft("new").unwrap().unwrap();
+        existing.conversation_id = "canonical".into();
+        store.save_draft(&existing).unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_composer_text("new edit", window, cx)
+            });
+        })
+        .unwrap();
+        rekey("new", "canonical", cx);
+        cx.update(|cx| {
+            let composer = view.read(cx).composer.clone();
+            assert_eq!(
+                composer.read(cx).unsent(cx).unwrap().draft.plain_text(),
+                "new edit"
+            );
+            composer.update(cx, |composer, cx| composer.save_draft_now(cx));
+        });
+        assert_eq!(
+            store.draft("canonical").unwrap().unwrap().preview,
+            "follow up"
+        );
     }
 
     #[gpui_kit::test]

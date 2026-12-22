@@ -268,11 +268,27 @@ impl Composer {
     pub fn finish_schedule(
         &mut self,
         conversation_id: &str,
+        recovered: Option<&teams_core::RecoveredChat>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let scheduled = self.scheduling.take();
+        // Completion can arrive before the chat redirect.
+        let conversation_id = if let Some(chat) = recovered {
+            self.rekey_conversation(
+                conversation_id,
+                &chat.conversation_id,
+                chat.kept_target_draft,
+                cx,
+            );
+            chat.conversation_id.as_str()
+        } else {
+            conversation_id
+        };
         if self.conversation_id.as_deref() != Some(conversation_id) {
+            if recovered.is_some_and(|chat| chat.kept_target_draft) {
+                return;
+            }
             self.app.read(cx).store.delete_draft(conversation_id).ok();
             self.app
                 .update(cx, |state, cx| state.refresh_local_previews(cx));
@@ -292,6 +308,9 @@ impl Composer {
         self.clear_stored_draft(cx);
         self.reply = None;
         self.close_popup();
+        if self.preserve_stored_draft.is_some() {
+            self.load_stored_draft(window, cx);
+        }
         cx.notify();
     }
 

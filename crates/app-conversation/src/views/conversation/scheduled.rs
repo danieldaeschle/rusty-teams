@@ -140,7 +140,7 @@ impl ConversationView {
             let draft = demo_draft(&inner_thread_id, &html, send_at);
             self.app
                 .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
-            self.finish_scheduling(&conversation_id, window, cx);
+            self.finish_scheduling(&conversation_id, None, window, cx);
             return;
         }
         let Some(engine) = self.scheduled_engine(cx) else {
@@ -155,16 +155,16 @@ impl ConversationView {
         let target = conversation_id.clone();
         let receiver = runtime::spawn(async move {
             engine
-                .schedule_message(&target, thread_root_id.as_deref(), &html, send_at)
+                .schedule_message_with_rekey(&target, thread_root_id.as_deref(), &html, send_at)
                 .await
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = receiver.await;
             this.update_in(cx, |this, window, cx| match result {
-                Ok(Ok(draft)) => {
+                Ok(Ok((draft, recovered))) => {
                     this.app
                         .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
-                    this.finish_scheduling(&conversation_id, window, cx);
+                    this.finish_scheduling(&conversation_id, recovered.as_ref(), window, cx);
                 }
                 Ok(Err(error)) => this.fail_scheduling(&short_error(&error), cx),
                 Err(error) => this.fail_scheduling(&short_error(&error), cx),
@@ -177,12 +177,13 @@ impl ConversationView {
     fn finish_scheduling(
         &mut self,
         conversation_id: &str,
+        recovered: Option<&teams_core::RecoveredChat>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.notice = None;
         self.composer.update(cx, |composer, cx| {
-            composer.finish_schedule(conversation_id, window, cx)
+            composer.finish_schedule(conversation_id, recovered, window, cx)
         });
         if self.in_feed() {
             self.close_new_post(cx);
@@ -430,6 +431,11 @@ impl ConversationView {
                 Ok(Err(error)) => Some(short_error(&error)),
                 Err(error) => Some(short_error(&error)),
             };
+            let conversation_id = store
+                .outbox_conversation(&outbox_id)
+                .ok()
+                .flatten()
+                .unwrap_or(conversation_id);
             match failure {
                 None => store.delete_outbox(&outbox_id).ok(),
                 Some(error) => store.mark_outbox_failed(&outbox_id, &error).ok(),

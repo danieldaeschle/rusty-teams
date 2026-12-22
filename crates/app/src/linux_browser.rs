@@ -698,6 +698,11 @@ impl BrowserHost {
                         log::info!(
                             "Chrome process closed, watchdog will restart headless if needed"
                         );
+                        // the sign-in window is gone with it, else the next sign-in never
+                        // opens a window again and waits for one that is not there
+                        if host.login_launch() == LoginLaunch::Shown {
+                            host.set_login_launch(LoginLaunch::Idle);
+                        }
                     }
                     browser::BrowserEvent::Started | browser::BrowserEvent::Restarted => {
                         if supervisor_browser.port_taken().await {

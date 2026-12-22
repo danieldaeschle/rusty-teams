@@ -13,7 +13,7 @@ pub fn render() -> Div {
         .child(caption("RUSTY TEAMS"))
         .child(control_row(
             tr("settings.help.version"),
-            format::short_version(build_id, env!("CARGO_PKG_VERSION")),
+            format::short_version(build_id, app_base::version::running_release()),
             div(),
         ))
         .child(control_row(

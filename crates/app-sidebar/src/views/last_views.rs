@@ -15,6 +15,12 @@ impl LastViews {
         }
     }
 
+    pub fn rekey_chat(&mut self, old_id: &str, new_id: &str) {
+        if self.chat.as_deref() == Some(old_id) {
+            self.chat = Some(new_id.to_owned());
+        }
+    }
+
     pub fn restore(
         &self,
         tab: SidebarTab,
@@ -54,6 +60,11 @@ mod tests {
         assert_eq!(
             last.restore(SidebarTab::Chats, Some(&channel), Some("19:first"), None),
             Some(chat.clone())
+        );
+        last.rekey_chat("19:chat", "19:new");
+        assert_eq!(
+            last.restore(SidebarTab::Chats, Some(&channel), None, None),
+            Some(Selection::Chat("19:new".into()))
         );
         assert_eq!(
             last.restore(SidebarTab::Channels, Some(&chat), None, Some("19:general")),

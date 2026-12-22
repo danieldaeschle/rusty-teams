@@ -276,10 +276,12 @@ fn demo_cameras() -> Vec<CameraDevice> {
         CameraDevice {
             key: "0".into(),
             name: "Integrated Camera".into(),
+            dshow_alias: None,
         },
         CameraDevice {
             key: "1".into(),
             name: "Studio Webcam".into(),
+            dshow_alias: None,
         },
     ]
 }
