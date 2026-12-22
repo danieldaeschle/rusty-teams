@@ -1445,6 +1445,43 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn deleting_a_selection_past_a_mentions_edge_keeps_the_remaining_name(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        for (selection, value, name) in [
+            (8..16, "Hi @Ada ", "Ada"),
+            (8..20, "Hi @Ada  you", "Ada"),
+            (0..8, "@Example and you", "Example"),
+            (0..4, "@Ada Example and you", "Ada Example"),
+        ] {
+            let text = if value == "Hi @Ada " {
+                "Hi @Ada Example "
+            } else {
+                "Hi @Ada Example and you"
+            };
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.load_proposal(
+                        text,
+                        &[teams_core::MentionInput::user("u1", "Ada Example")],
+                        Vec::new(),
+                        window,
+                        cx,
+                    );
+                    composer.input.update(cx, |state, cx| {
+                        state.set_selected_range(selection.clone(), cx);
+                    });
+                })
+            });
+            typist.press("delete");
+            assert_eq!(typist.value(), value, "{selection:?}");
+            let mentions = typist.outgoing().mentions;
+            assert_eq!(mentions.len(), 1, "{selection:?}");
+            assert_eq!(mentions[0].text, name);
+        }
+    }
+
+    #[gpui_kit::test]
     fn backspace_shortens_then_removes_a_person_mention(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();

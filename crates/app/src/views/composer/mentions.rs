@@ -161,7 +161,13 @@ impl Composer {
                 .checked_sub(1)
                 .and_then(|at| state.text().get_byte(at))
                 == Some(b' ');
-        let Some(span) = state.tokens().iter().find(|span| {
+        let tokens = state.tokens();
+        let mut overlapping = tokens.iter().filter(|span| {
+            let range = span.range();
+            range.start < selection.end && selection.start < range.end
+        });
+        let only_token = overlapping.next().is_some() && overlapping.next().is_none();
+        let Some(span) = tokens.iter().find(|span| {
             let range = span.range();
             if selection.is_empty() && backward {
                 (range.start < cursor_offset && cursor_offset <= range.end)
@@ -169,7 +175,11 @@ impl Composer {
             } else if selection.is_empty() {
                 range.contains(&cursor_offset)
             } else {
-                range.start <= selection.start && selection.end <= range.end
+                (range.start <= selection.start && selection.end <= range.end)
+                    || (only_token
+                        && range.start < selection.end
+                        && selection.start < range.end
+                        && (range.start < selection.start || selection.end < range.end))
             }
         }) else {
             return false;
@@ -212,7 +222,9 @@ impl Composer {
                 words.partition_point(|(word, _)| word.start < selection.end),
             )
         };
-        if first == end {
+        let crosses_start = selection.start < range.start;
+        let crosses_end = range.end < selection.end;
+        if first == end && !crosses_start && !crosses_end {
             // Keep one separator between adjacent name words.
             self.input.update(cx, |state, cx| {
                 state.set_selected_range(selection.start..selection.start, cx);
@@ -222,11 +234,21 @@ impl Composer {
         if selection.is_empty() && at_end && trailing_space && cursor_offset == range.end + 1 {
             range.end = cursor_offset;
         }
+        // The space after the name stays, as the one before the removed words goes with them.
+        let keeps_space =
+            crosses_end && first > 0 && state.text().get_byte(range.end) == Some(b' ');
+        let beyond = keeps_space.then(|| range.end + 1..selection.end);
+        if !selection.is_empty() {
+            range.start = range.start.min(selection.start);
+            if !keeps_space {
+                range.end = range.end.max(selection.end);
+            }
+        }
         let before = words[..first].iter().map(|(_, word)| *word);
         let after = words[end..].iter().map(|(_, word)| *word);
         let caret = if first > 0 {
             name_start + before.clone().map(str::len).sum::<usize>() + first - 1
-                + usize::from(end < words.len())
+                + usize::from(end < words.len() || keeps_space)
         } else {
             range.start
         };
@@ -236,6 +258,9 @@ impl Composer {
             if shorter.is_empty() {
                 state.apply_edits(&[(range, String::new())], window, cx);
                 return true;
+            }
+            if let Some(beyond) = beyond.filter(|beyond| !beyond.is_empty()) {
+                state.apply_edits(&[(beyond, String::new())], window, cx);
             }
             if state
                 .replace_range_with_token(range, token, window, cx)
