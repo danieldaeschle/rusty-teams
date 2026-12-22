@@ -185,48 +185,77 @@ fn edge_support(input: &[f32], width: usize, height: usize, radius: usize) -> Ve
     output
 }
 
-pub(crate) fn box_filter(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
-    let mut across = vec![0f32; input.len()];
-    let mut prefix = vec![0f32; width + 1];
-    for (line, output) in input
+#[derive(Default)]
+struct BoxScratch {
+    across: Vec<f32>,
+    prefix: Vec<f32>,
+    sums: Vec<f32>,
+}
+
+fn box_filter_into(
+    input: &[f32],
+    output: &mut [f32],
+    scratch: &mut BoxScratch,
+    width: usize,
+    height: usize,
+    radius: usize,
+) {
+    debug_assert_eq!(input.len(), width * height);
+    debug_assert_eq!(output.len(), input.len());
+    scratch.across.resize(input.len(), 0.);
+    scratch.prefix.resize(width + 1, 0.);
+    scratch.prefix[0] = 0.;
+    for (line, across_line) in input
         .chunks_exact(width)
-        .zip(across.chunks_exact_mut(width))
+        .zip(scratch.across.chunks_exact_mut(width))
     {
         for (index, &value) in line.iter().enumerate() {
-            prefix[index + 1] = prefix[index] + value;
+            scratch.prefix[index + 1] = scratch.prefix[index] + value;
         }
-        for (index, slot) in output.iter_mut().enumerate() {
+        for (index, slot) in across_line.iter_mut().enumerate() {
             let (low, high) = (
                 index.saturating_sub(radius),
                 (index + radius + 1).min(width),
             );
-            *slot = (prefix[high] - prefix[low]) / (high - low) as f32;
+            *slot = (scratch.prefix[high] - scratch.prefix[low]) / (high - low) as f32;
         }
     }
-    let mut output = vec![0f32; input.len()];
-    let mut sums = vec![0f32; width];
-    for line in across.chunks_exact(width).take(radius.min(height)) {
-        sums.iter_mut()
+    scratch.sums.resize(width, 0.);
+    scratch.sums.fill(0.);
+    for line in scratch.across.chunks_exact(width).take(radius.min(height)) {
+        scratch
+            .sums
+            .iter_mut()
             .zip(line)
             .for_each(|(sum, value)| *sum += value);
     }
     for row in 0..height {
         if row + radius < height {
-            sums.iter_mut()
-                .zip(&across[(row + radius) * width..][..width])
+            scratch
+                .sums
+                .iter_mut()
+                .zip(&scratch.across[(row + radius) * width..][..width])
                 .for_each(|(sum, value)| *sum += value);
         }
         if row > radius {
-            sums.iter_mut()
-                .zip(&across[(row - radius - 1) * width..][..width])
+            scratch
+                .sums
+                .iter_mut()
+                .zip(&scratch.across[(row - radius - 1) * width..][..width])
                 .for_each(|(sum, value)| *sum -= value);
         }
         let count = ((row + radius + 1).min(height) - row.saturating_sub(radius)) as f32;
         output[row * width..][..width]
             .iter_mut()
-            .zip(&sums)
+            .zip(&scratch.sums)
             .for_each(|(slot, sum)| *slot = sum / count);
     }
+}
+
+pub(crate) fn box_filter(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+    let mut output = vec![0f32; input.len()];
+    let mut scratch = BoxScratch::default();
+    box_filter_into(input, &mut output, &mut scratch, width, height, radius);
     output
 }
 
@@ -329,35 +358,40 @@ pub(crate) fn coefficients(
     width: usize,
     height: usize,
 ) -> Coefficients {
-    let mean = |values: Vec<f32>| box_filter(&values, width, height, FILTER_RADIUS);
-    let mean_guide: [Vec<f32>; CHANNELS] =
-        std::array::from_fn(|channel| mean(guide[channel].clone()));
-    let mean_person = mean(person.to_vec());
-    let mean_product: [Vec<f32>; CHANNELS] = std::array::from_fn(|channel| {
-        mean(
-            guide[channel]
-                .iter()
-                .zip(person)
-                .map(|(guide, person)| guide * person)
-                .collect(),
-        )
-    });
+    let length = person.len();
+    let mut scratch = BoxScratch::default();
+    let mut product = vec![0f32; length];
+    let mut mean_into = |values: &[f32], output: &mut [f32]| {
+        box_filter_into(values, output, &mut scratch, width, height, FILTER_RADIUS);
+    };
+    let mut mean_guide: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
+    for channel in 0..CHANNELS {
+        mean_into(&guide[channel], &mut mean_guide[channel]);
+    }
+    let mut mean_person = vec![0f32; length];
+    mean_into(person, &mut mean_person);
+    let mut mean_product: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
+    for channel in 0..CHANNELS {
+        for ((destination, &guide_value), &person_value) in
+            product.iter_mut().zip(&guide[channel]).zip(person)
+        {
+            *destination = guide_value * person_value;
+        }
+        mean_into(&product, &mut mean_product[channel]);
+    }
     let pairs = [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)];
-    let mean_pair: Vec<Vec<f32>> = pairs
-        .iter()
-        .map(|&(first, second)| {
-            mean(
-                guide[first]
-                    .iter()
-                    .zip(&guide[second])
-                    .map(|(first, second)| first * second)
-                    .collect(),
-            )
-        })
-        .collect();
-    let mut slope: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; person.len()]);
-    let mut offset = vec![0f32; person.len()];
-    for index in 0..person.len() {
+    let mut mean_pair: [Vec<f32>; 6] = std::array::from_fn(|_| vec![0f32; length]);
+    for (pair_index, &(first, second)) in pairs.iter().enumerate() {
+        for ((destination, &first_value), &second_value) in
+            product.iter_mut().zip(&guide[first]).zip(&guide[second])
+        {
+            *destination = first_value * second_value;
+        }
+        mean_into(&product, &mut mean_pair[pair_index]);
+    }
+    let mut slope: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
+    let mut offset = vec![0f32; length];
+    for index in 0..length {
         let mut covariance = [[0f32; CHANNELS]; CHANNELS];
         for (&(first, second), pair) in pairs.iter().zip(&mean_pair) {
             let value = pair[index] - mean_guide[first][index] * mean_guide[second][index]
@@ -377,9 +411,15 @@ pub(crate) fn coefficients(
             slope[channel][index] = solution[channel];
         }
     }
+    let mut smooth_slope: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
+    for channel in 0..CHANNELS {
+        mean_into(&slope[channel], &mut smooth_slope[channel]);
+    }
+    let mut smooth_offset = vec![0f32; length];
+    mean_into(&offset, &mut smooth_offset);
     Coefficients {
-        slope: slope.map(mean),
-        offset: mean(offset),
+        slope: smooth_slope,
+        offset: smooth_offset,
         width,
     }
 }
