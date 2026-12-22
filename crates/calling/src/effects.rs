@@ -252,6 +252,9 @@ impl EffectsStage {
             buffer = self.compose_background(buffer, mask_time);
         }
         buffer = self.frame(buffer, effects.auto_framing, elapsed);
+        if let Some(masks) = &mut self.masks {
+            masks.note_rest(started.elapsed().saturating_sub(mask_time));
+        }
         self.record(started);
         buffer
     }
@@ -301,11 +304,18 @@ impl EffectsStage {
             self.subject = None;
             return fresh;
         }
-        let grid = LumaGrid::of(buffer);
-        self.shown = propagate(masks.mask(), masks.reference(), &grid);
-        self.outgoing_shown = masks
-            .outgoing()
-            .map(|(outgoing, weight)| (propagate(outgoing, masks.reference(), &grid), weight));
+        if masks.is_current() {
+            self.shown.clone_from(masks.mask());
+            self.outgoing_shown = masks
+                .outgoing()
+                .map(|(outgoing, weight)| (outgoing.clone(), weight));
+        } else {
+            let grid = LumaGrid::of(buffer);
+            self.shown = propagate(masks.mask(), masks.reference(), &grid);
+            self.outgoing_shown = masks
+                .outgoing()
+                .map(|(outgoing, weight)| (propagate(outgoing, masks.reference(), &grid), weight));
+        }
         if track_subject && fresh {
             self.subject = find_subject(&self.shown.values, self.shown.width, self.shown.height);
         }

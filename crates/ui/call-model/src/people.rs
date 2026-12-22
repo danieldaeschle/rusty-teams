@@ -41,12 +41,18 @@ pub struct PeopleSections {
     pub groups: Vec<PeopleGroup>,
 }
 
-pub fn role_label(role: MeetingRole) -> &'static str {
-    match role {
-        MeetingRole::Organizer => crate::i18n::tr_static("calls.model.role_organizer"),
-        MeetingRole::Presenter => crate::i18n::tr_static("calls.model.role_presenter"),
-        MeetingRole::Attendee => crate::i18n::tr_static("calls.model.role_attendee"),
-    }
+/// Teams names the role of the organizer only.
+fn role_label(role: MeetingRole) -> Option<&'static str> {
+    (role == MeetingRole::Organizer).then(|| crate::i18n::tr_static("calls.model.role_organizer"))
+}
+
+/// One person of the list with the role the meeting gave them, if it is known.
+type RoleRow = (Option<MeetingRole>, PersonRow);
+
+/// Without role setup nobody is an attendee. An unknown role says nothing.
+fn has_role_setup(rows: &[RoleRow]) -> bool {
+    rows.iter()
+        .any(|(role, _)| *role == Some(MeetingRole::Attendee))
 }
 
 fn group_title(role: MeetingRole) -> &'static str {
@@ -64,7 +70,7 @@ fn tile_row(model: &CallModel, tile: &Tile, role: Option<MeetingRole>) -> Person
         name: tile.name.clone(),
         user_id: tile.user_id.clone(),
         own: false,
-        label: role.map(role_label),
+        label: role.and_then(role_label),
         on_hold: tile.on_hold,
         muted: tile.muted,
         mic_blocked: attendee && !model.attendee_allowed(&tile.mri, Modality::Mic),
@@ -75,14 +81,19 @@ fn tile_row(model: &CallModel, tile: &Tile, role: Option<MeetingRole>) -> Person
     }
 }
 
+/// The own id once let in. In the lobby you are not among the people yet.
+fn own_mri_inside(model: &CallModel) -> Option<&String> {
+    model.own_mri.as_ref().filter(|_| !model.lobby)
+}
+
 fn own_row(model: &CallModel, role: Option<MeetingRole>) -> Option<PersonRow> {
-    let mri = model.own_mri.clone()?;
+    let mri = own_mri_inside(model)?.clone();
     Some(PersonRow {
         mri,
         name: app_base::ui_locale::tr("common.you"),
         user_id: None,
         own: true,
-        label: role.map(role_label),
+        label: role.and_then(role_label),
         on_hold: false,
         muted: model.muted,
         mic_blocked: false,
@@ -97,6 +108,42 @@ fn by_name(rows: &mut [PersonRow]) {
     rows.sort_by_cached_key(|row| (!row.own, store::name_sort_key(&row.name)));
 }
 
+fn role_groups(rows: &[RoleRow]) -> Vec<PeopleGroup> {
+    [
+        MeetingRole::Organizer,
+        MeetingRole::Presenter,
+        MeetingRole::Attendee,
+    ]
+    .into_iter()
+    .filter_map(|role| {
+        let mut group: Vec<PersonRow> = rows
+            .iter()
+            .filter(|(row_role, _)| row_role.unwrap_or(MeetingRole::Attendee) == role)
+            .map(|(_, row)| row.clone())
+            .collect();
+        by_name(&mut group);
+        (!group.is_empty()).then_some(PeopleGroup {
+            title: group_title(role),
+            rows: group,
+        })
+    })
+    .collect()
+}
+
+fn everyone(in_meeting: bool, rows: Vec<RoleRow>) -> Vec<PeopleGroup> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let mut rows: Vec<PersonRow> = rows.into_iter().map(|(_, row)| row).collect();
+    by_name(&mut rows);
+    let title = if in_meeting {
+        crate::i18n::tr_static("calls.model.in_this_meeting")
+    } else {
+        crate::i18n::tr_static("calls.model.in_this_call")
+    };
+    vec![PeopleGroup { title, rows }]
+}
+
 /// How many people the People list shows: everyone in the call or being rung,
 /// the user included, without the lobby and bots. Same count as
 /// [`people_sections`], without building the rows.
@@ -107,18 +154,16 @@ pub fn people_count(model: &CallModel) -> usize {
         .filter(|tile| !tile.mri.starts_with(BOT_PREFIX))
         .filter(|tile| matches!(tile.state, TileState::Present | TileState::Invited))
         .count();
-    others + usize::from(model.own_mri.is_some())
+    others + usize::from(own_mri_inside(model).is_some())
 }
 
 pub fn people_sections(model: &CallModel) -> PeopleSections {
     let in_meeting = model.kind == CallKind::Meeting;
-    let own_role = in_meeting.then(|| {
-        model
-            .own_role
-            .or_else(|| model.can_manage().then_some(MeetingRole::Organizer))
-            .unwrap_or(MeetingRole::Attendee)
-    });
-    let mut rows: Vec<(MeetingRole, PersonRow)> = Vec::new();
+    let own_role = model
+        .own_role
+        .or_else(|| model.can_manage().then_some(MeetingRole::Organizer))
+        .filter(|_| in_meeting);
+    let mut rows: Vec<RoleRow> = Vec::new();
     let mut lobby = Vec::new();
     for tile in model
         .tiles
@@ -132,17 +177,14 @@ pub fn people_sections(model: &CallModel) -> PeopleSections {
                 user_id: tile.user_id.clone(),
             }),
             TileState::Present | TileState::Invited => {
-                let role = in_meeting.then(|| tile.role.unwrap_or(MeetingRole::Attendee));
-                rows.push((
-                    role.unwrap_or(MeetingRole::Attendee),
-                    tile_row(model, tile, role),
-                ));
+                let role = tile.role.filter(|_| in_meeting);
+                rows.push((role, tile_row(model, tile, role)));
             }
             TileState::Left => {}
         }
     }
     if let Some(own) = own_row(model, own_role) {
-        rows.push((own_role.unwrap_or(MeetingRole::Attendee), own));
+        rows.push((own_role, own));
     }
     let count = rows.len();
     let mut hands: Vec<PersonRow> = rows
@@ -151,33 +193,10 @@ pub fn people_sections(model: &CallModel) -> PeopleSections {
         .map(|(_, row)| row.clone())
         .collect();
     hands.sort_by_key(|row| row.hand);
-    let groups = if in_meeting {
-        [
-            MeetingRole::Organizer,
-            MeetingRole::Presenter,
-            MeetingRole::Attendee,
-        ]
-        .into_iter()
-        .filter_map(|role| {
-            let mut group: Vec<PersonRow> = rows
-                .iter()
-                .filter(|(row_role, _)| *row_role == role)
-                .map(|(_, row)| row.clone())
-                .collect();
-            by_name(&mut group);
-            (!group.is_empty()).then_some(PeopleGroup {
-                title: group_title(role),
-                rows: group,
-            })
-        })
-        .collect()
+    let groups = if in_meeting && has_role_setup(&rows) {
+        role_groups(&rows)
     } else {
-        let mut flat: Vec<PersonRow> = rows.into_iter().map(|(_, row)| row).collect();
-        by_name(&mut flat);
-        vec![PeopleGroup {
-            title: crate::i18n::tr_static("calls.model.in_this_call"),
-            rows: flat,
-        }]
+        everyone(in_meeting, rows)
     };
     PeopleSections {
         count,
@@ -277,14 +296,43 @@ mod tests {
         assert_eq!(names(&sections.groups[1]), vec!["Ana", "bo", "Cy"]);
         assert_eq!(sections.count, 4);
         assert_eq!(people_count(&model), sections.count);
-        let presenter = meeting(vec![entry(
-            "8:orgid:p",
-            "Pia",
-            Some(MeetingRole::Presenter),
-        )]);
+    }
+
+    #[test]
+    fn a_meeting_without_role_setup_is_one_list_that_names_the_organizer() {
+        let model = meeting(vec![
+            entry("8:orgid:me", "Me", Some(MeetingRole::Presenter)),
+            entry("8:orgid:o", "Olga", Some(MeetingRole::Organizer)),
+            entry("8:orgid:p", "Pia", Some(MeetingRole::Presenter)),
+            entry("8:orgid:r", "Ringing", None),
+        ]);
+        let sections = people_sections(&model);
+        assert_eq!(titles(&sections), vec!["In this meeting"]);
+        let labels: Vec<_> = sections.groups[0]
+            .rows
+            .iter()
+            .map(|row| (row.name.as_str(), row.label))
+            .collect();
         assert_eq!(
-            titles(&people_sections(&presenter)),
-            vec!["Organizers", "Presenters"]
+            labels,
+            [
+                ("You", None),
+                ("Olga", Some("Organizer")),
+                ("Pia", None),
+                ("Ringing", None),
+            ]
+        );
+    }
+
+    #[test]
+    fn being_the_only_attendee_shows_the_role_groups() {
+        let model = meeting(vec![
+            entry("8:orgid:me", "Me", Some(MeetingRole::Attendee)),
+            entry("8:orgid:p", "Pia", Some(MeetingRole::Presenter)),
+        ]);
+        assert_eq!(
+            titles(&people_sections(&model)),
+            vec!["Presenters", "Attendees"]
         );
     }
 
@@ -317,7 +365,7 @@ mod tests {
 
     #[test]
     fn raised_hands_queue_in_raise_order_and_the_lobby_stays_out_of_the_groups() {
-        let mut waiting = entry("8:orgid:w", "Wen", None);
+        let mut waiting = entry("8:orgid:w", "Wen", Some(MeetingRole::Attendee));
         waiting.in_lobby = true;
         let model = meeting(vec![
             entry("8:orgid:me", "Me", Some(MeetingRole::Organizer)),
@@ -332,10 +380,22 @@ mod tests {
             .map(|row| (row.name.as_str(), row.hand))
             .collect();
         assert_eq!(queue, vec![("Bo", Some(1)), ("Ana", Some(2))]);
+        assert_eq!(titles(&sections), vec!["In this meeting"]);
         assert_eq!(sections.lobby.len(), 1);
         assert_eq!(sections.lobby[0].name, "Wen");
         assert_eq!(sections.count, 3);
         assert_eq!(people_count(&model), sections.count);
+    }
+
+    #[test]
+    fn waiting_in_the_lobby_you_are_not_listed_until_let_in() {
+        let mut model = meeting(Vec::new());
+        for (lobby, listed) in [(true, 0), (false, 1)] {
+            model.apply(CallUpdate::Lobby(lobby));
+            let sections = people_sections(&model);
+            assert_eq!(sections.groups.len(), listed);
+            assert_eq!((sections.count, people_count(&model)), (listed, listed));
+        }
     }
 
     #[test]
@@ -348,7 +408,7 @@ mod tests {
         let sections = people_sections(&model);
         assert_eq!(sections.count, 1);
         assert_eq!(people_count(&model), sections.count);
-        assert_eq!(sections.groups[0].title, "Organizers");
+        assert_eq!(sections.groups[0].title, "In this meeting");
         assert_eq!(sections.groups[0].rows[0].label, Some("Organizer"));
     }
 

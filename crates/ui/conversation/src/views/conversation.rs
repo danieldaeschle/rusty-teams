@@ -3745,6 +3745,11 @@ mod tests {
                     view.begin_edit("my-channel-post", window, cx)
                 });
                 window.render_frame(cx);
+                window.press("end", cx);
+                window.input(" again", cx);
+                view.update(cx, |view, cx| {
+                    view.begin_edit("my-channel-post", window, cx)
+                });
                 composer.update(cx, |composer, cx| composer.submit_current(window, cx));
             })
             .unwrap();
@@ -3755,7 +3760,7 @@ mod tests {
         let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(
             html,
-            r#"Ask <at id="0">Ada</at> in <at id="1">General</at>"#
+            r#"Ask <at id="0">Ada</at> in <at id="1">General</at> again"#
         );
         assert_eq!(placed.len(), 2);
         assert_eq!(

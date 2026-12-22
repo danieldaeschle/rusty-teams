@@ -24,6 +24,7 @@ use crate::share_outlook::share_to_outlook_label;
 use crate::theme::{self, ElevatedSurface as _};
 
 pub const MESSAGE_TOOLBAR_TAG: &str = "message-toolbar";
+pub const TOOLBAR_EDIT_TAG: &str = "message-toolbar-edit";
 const BAR_BUTTON: f32 = 30.;
 const BAR_PADDING: f32 = 3.;
 const BAR_ICON: f32 = 16.;
@@ -182,7 +183,7 @@ fn picker_popover(
 
 pub(super) fn picker_button(menu: &MessageMenu, cx: &App) -> AnyElement {
     let trigger = Button::new(element_id("add-reaction", &menu.key))
-        .child(icon(IconName::Plus, BAR_ICON, theme::text_soft()))
+        .child(symbol("mood", BAR_ICON, theme::text_soft()))
         .custom(bar_variant(cx))
         .rounded(px(7.))
         .size(px(BAR_BUTTON));
@@ -272,7 +273,8 @@ impl MenuActions {
         actions
     }
 
-    /// The right-click menu adds Reply on top and the agent actions as a submenu; the toolbar has its own buttons for both.
+    /// The right-click menu adds the agent actions as a submenu; the toolbar has its own button for them. Reply is on top,
+    /// except in the toolbar's menu when the bar itself shows Reply.
     pub fn fill(
         &self,
         popup: PopupMenu,
@@ -281,24 +283,24 @@ impl MenuActions {
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let mut popup = popup;
-        if right_click {
-            if let Some(reply) = self.reply.clone() {
-                popup = popup.item(
-                    PopupMenuItem::new(tr("message_menu.reply"))
-                        .icon(IconName::Reply)
-                        .on_click(move |_, window, cx| reply(window, cx)),
-                );
-            }
-            if !self.delegate.is_empty() {
-                let (entries, manage_agents) = (self.delegate.clone(), self.manage_agents.clone());
-                popup = popup.submenu_with_icon(
-                    Some(IconName::Bot.into()),
-                    tr("message_menu.agents"),
-                    window,
-                    cx,
-                    move |submenu, _, _| delegate_entries(submenu, &entries, manage_agents.clone()),
-                );
-            }
+        if let Some(reply) = self.reply.clone()
+            && (right_click || self.edit.is_some())
+        {
+            popup = popup.item(
+                PopupMenuItem::new(tr("message_menu.reply"))
+                    .icon(IconName::Reply)
+                    .on_click(move |_, window, cx| reply(window, cx)),
+            );
+        }
+        if right_click && !self.delegate.is_empty() {
+            let (entries, manage_agents) = (self.delegate.clone(), self.manage_agents.clone());
+            popup = popup.submenu_with_icon(
+                Some(IconName::Bot.into()),
+                tr("message_menu.agents"),
+                window,
+                cx,
+                move |submenu, _, _| delegate_entries(submenu, &entries, manage_agents.clone()),
+            );
         }
         popup = self.fill_rest(popup, window, cx);
         popup
@@ -519,7 +521,19 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
             .bg(theme::popup_hover())
             .into_any_element(),
     );
-    if let Some(reply) = menu.reply.clone() {
+    // Teams: own messages have Edit here and Reply in the more menu.
+    if let Some(edit) = menu.edit.clone() {
+        children.push(
+            bar_button(element_id("toolbar-edit", &menu.key))
+                .debug_selector(|| TOOLBAR_EDIT_TAG.into())
+                .child(icon(IconName::Pencil, BAR_ICON, theme::text_soft()))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    edit(window, cx);
+                })
+                .into_any_element(),
+        );
+    } else if let Some(reply) = menu.reply.clone() {
         children.push(
             bar_button(element_id("toolbar-reply", &menu.key))
                 .child(icon(IconName::Reply, 16., theme::text_soft()))

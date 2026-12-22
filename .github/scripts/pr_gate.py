@@ -72,7 +72,8 @@ TESTED_SYSTEMS = (
 # Spaced names are matched across any run of whitespace, so "mac  os" counts.
 TESTED_NAMES = "|".join(re.escape(name).replace(r"\ ", r"\s+") for name in TESTED_SYSTEMS)
 TESTED_ON_PATTERN = re.compile(
-    rf"(?i)\btested:\s*(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)\s+on\s+(?:{TESTED_NAMES})\b"
+    rf"(?i)\btested:\s*(?:rusty\s+teams\s+)?(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)"
+    rf"(?:\s*\([^()\n]*\))?(?:\s+on\s+|[ \t]+)(?:{TESTED_NAMES})\b"
 )
 # Open pull requests from before this instant keep the old Tests rule.
 TESTED_ON_SINCE = datetime(2026, 11, 30, tzinfo=timezone.utc)

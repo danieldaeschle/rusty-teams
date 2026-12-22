@@ -26,6 +26,7 @@ gpui-kit.workspace = true
 log = "0.4"
 raw-window-handle = "0.6"
 resvg = { version = "0.46", default-features = false, features = ["text"] }
+serde.workspace = true
 store.workspace = true
 tokio.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }

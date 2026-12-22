@@ -45,10 +45,15 @@ pub fn is_echo_chat(chat: &ChatRecord) -> bool {
 }
 
 pub fn is_organizer(meeting: &LiveMeeting, me: Option<&Person>) -> bool {
-    match (meeting.organizer_id.as_deref(), me) {
-        (Some(organizer), Some(me)) => organizer.eq_ignore_ascii_case(&me.user_id),
-        _ => false,
-    }
+    me.is_some_and(|me| organized_by(meeting, &me.user_id))
+}
+
+/// Whether `organizer_id` organizes the running meeting. A meeting without a known organizer
+/// belongs to nobody.
+pub fn organized_by(meeting: &LiveMeeting, organizer_id: &str) -> bool {
+    meeting.organizer_id.as_deref().is_some_and(|organizer| {
+        !organizer.is_empty() && organizer.eq_ignore_ascii_case(organizer_id)
+    })
 }
 
 #[cfg(test)]
