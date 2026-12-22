@@ -7077,7 +7077,7 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
         "outlined button, not a surface",
     ),
     (
-        "settings/rows.rs",
+        "views/settings_rows.rs",
         "theme::border_strong()",
         "outlined button, not a surface",
     ),
