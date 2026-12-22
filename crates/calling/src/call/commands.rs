@@ -193,12 +193,33 @@ async fn offer_hold(
 }
 
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
+    offer_share_stop_with(s, timeline, true).await;
+}
+
+pub(super) async fn offer_share_stop_once(s: &mut DriveState, timeline: &Timeline) {
+    offer_share_stop_with(s, timeline, false).await;
+}
+
+async fn offer_share_stop_with(s: &mut DriveState, timeline: &Timeline, retry_on_error: bool) {
+    let direct = s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct;
+    let camera_mid = s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID);
+    let share_mid = if direct {
+        stop_direct_share_line(
+            &s.current.peer,
+            camera_mid,
+            s.current.held_camera_mid.as_deref(),
+            &mut s.layout_plan,
+            &mut s.local_video,
+        )
+    } else {
+        s.local_video.share_mid()
+    };
     match offer_same_peer(
         &s.current,
-        s.local_video.share_mid(),
+        share_mid,
         &s.layout_plan,
         s.layout,
-        s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+        camera_mid,
         s.signaling_hold(),
         s.local_video.camera_on(),
         false,
@@ -222,7 +243,16 @@ pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
             s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
             s.same_peer_grace_until = None;
         }
-        Err(error) => timeline.record("share offer failed", error.to_string()),
+        Err(error) => {
+            timeline.record("share offer failed", error.to_string());
+            if retry_on_error && direct && s.same_peer.is_none() && s.glare_resend.is_none() {
+                s.glare_resend = Some(GlareResend {
+                    change: Change::Share(false),
+                    reply_tags: Vec::new(),
+                    at: Instant::now() + GLARE_RESEND_LIMIT,
+                });
+            }
+        }
     }
 }
 

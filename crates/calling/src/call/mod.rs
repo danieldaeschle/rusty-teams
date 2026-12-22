@@ -73,7 +73,7 @@ use crate::health::{
 };
 use crate::hold::{
     HoldState, INACTIVE, MediaLine, accepted_modalities, direction_of, is_hold, keep_media_running,
-    offer_modalities, offer_sends_video, rewrite_directions, stop_sending_on,
+    offer_modalities, offer_sends_video, reject_line, rewrite_directions, stop_sending_on,
 };
 use crate::meeting_options::{self, OptionWrite};
 use crate::mic_processing::MicSettings;
