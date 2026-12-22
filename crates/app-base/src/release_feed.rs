@@ -259,6 +259,18 @@ async fn download_asset(
     let mut offset = file
         .seek(SeekFrom::End(0))
         .map_err(|error| error.to_string())?;
+    // Different releases share the same staging path. Discard the old prefix
+    // before recording a new digest, even if the app exits between writes.
+    let identity = partial.with_extension("partial.digest");
+    let digest = asset
+        .digest
+        .as_deref()
+        .ok_or("release asset has no sha256 digest")?;
+    if fs::read_to_string(&identity).as_deref().ok() != Some(digest) {
+        file.set_len(0).map_err(|error| error.to_string())?;
+        offset = 0;
+        fs::write(identity, digest).map_err(|error| error.to_string())?;
+    }
     // A signature request may have failed after the last byte arrived.
     if offset == asset.size
         && verify_download(asset, &release_signature::map_binary(&file)?).is_ok()
@@ -302,7 +314,9 @@ async fn download_asset(
                     .get("content-range")
                     .is_some_and(|range| range == expected.as_str())
                 {
-                    return Err(format!("invalid Content-Range, expected {expected}"));
+                    failure = format!("invalid Content-Range, expected {expected}");
+                    offset = 0;
+                    continue;
                 }
             }
             StatusCode::RANGE_NOT_SATISFIABLE if offset > 0 => {
@@ -379,6 +393,11 @@ async fn download_verified(
 }
 
 fn stage(paths: &UpdatePaths, tag: &str, signature: Option<&str>) -> Result<(), String> {
+    let directory = paths
+        .update_exe
+        .parent()
+        .ok_or_else(|| "no update directory".to_owned())?;
+    fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     let _ = fs::remove_file(&paths.version_file);
     let partial = partial_path(&paths.update_exe);
     #[cfg(unix)]
@@ -390,6 +409,7 @@ fn stage(paths: &UpdatePaths, tag: &str, signature: Option<&str>) -> Result<(), 
     let signature_file = release_signature::signature_path(&paths.update_exe);
     let _ = fs::remove_file(&signature_file);
     fs::rename(&partial, &paths.update_exe).map_err(|error| error.to_string())?;
+    let _ = fs::remove_file(partial.with_extension("partial.digest"));
     if let Some(signature) = signature {
         fs::write(&signature_file, signature).map_err(|error| error.to_string())?;
     }
@@ -403,6 +423,21 @@ pub struct AvailableUpdate {
     pub asset: ReleaseAsset,
     pub signature_url: Option<String>,
     pub tag_signature_url: Option<String>,
+}
+
+/// A release check or asset download failed. The caller decides which message to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateFetchError {
+    Check(String),
+    Download(String),
+}
+
+impl std::fmt::Display for UpdateFetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Check(error) | Self::Download(error) => f.write_str(error),
+        }
+    }
 }
 
 type HttpClient = std::sync::Arc<dyn gpui_kit::http_client::HttpClient>;
@@ -488,17 +523,19 @@ pub fn fetch_update(
     running_tag: &'static str,
     paths: UpdatePaths,
     cx: &App,
-) -> Task<Result<Option<String>, String>> {
+) -> Task<Result<Option<String>, UpdateFetchError>> {
     let find = find_update(running_tag, cx);
     let client = cx.http_client();
     cx.background_executor().spawn(async move {
-        let Some(update) = find.await? else {
+        let Some(update) = find.await.map_err(UpdateFetchError::Check)? else {
             return Ok(None);
         };
         if already_staged(&paths, &update.tag) {
             return Ok(None);
         }
-        download_verified(&client, &update, &paths, &AtomicU64::new(0)).await?;
+        download_verified(&client, &update, &paths, &AtomicU64::new(0))
+            .await
+            .map_err(UpdateFetchError::Download)?;
         Ok(Some(update.tag))
     })
 }
@@ -518,11 +555,57 @@ mod tests {
         )
     }
 
+    fn test_asset() -> ReleaseAsset {
+        let mut asset = release("v0.2.0", false).assets.remove(0);
+        asset.size = 6;
+        asset.digest = Some(format!("sha256:{:x}", Sha256::digest(b"abcdef")));
+        asset
+    }
+
+    #[tokio::test]
+    async fn stale_partials_and_invalid_ranges_restart_without_appending() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("teams.partial");
+        let asset = test_asset();
+        for stale in [true, false] {
+            fs::write(&path, b"xy").unwrap();
+            fs::write(
+                path.with_extension("partial.digest"),
+                if stale {
+                    "old"
+                } else {
+                    asset.digest.as_deref().unwrap()
+                },
+            )
+            .unwrap();
+            let client: HttpClient = FakeHttpClient::create(move |request| async move {
+                if request.headers().contains_key("range") {
+                    assert!(!stale);
+                    return Ok(Response::builder()
+                        .status(206)
+                        .header("Content-Range", "bytes 1-5/6")
+                        .body("bcdef".into())?);
+                }
+                Ok(Response::new("abcdef".into()))
+            });
+            download_asset(&client, &asset, &path, &AtomicU64::new(0))
+                .await
+                .unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"abcdef");
+        }
+    }
+
     #[tokio::test]
     async fn resumes_an_existing_partial_and_retries_short_eof() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("teams.partial");
         fs::write(&path, b"ab").unwrap();
+        let asset = test_asset();
+        fs::write(
+            path.with_extension("partial.digest"),
+            asset.digest.as_ref().unwrap(),
+        )
+        .unwrap();
         let client: HttpClient = FakeHttpClient::create(|request| async move {
             let (range, body) = match request.headers()["range"].to_str().unwrap() {
                 "bytes=2-" => ("bytes 2-5/6", "c"),
@@ -534,8 +617,6 @@ mod tests {
                 .header("Content-Range", range)
                 .body(body.into())?)
         });
-        let mut asset = release("v0.2.0", false).assets.remove(0);
-        asset.size = 6;
         let progress = AtomicU64::new(0);
         download_asset(&client, &asset, &path, &progress)
             .await
@@ -559,9 +640,7 @@ mod tests {
             };
             async move { Ok(Response::new(body)) }
         });
-        let mut asset = release("v0.2.0", false).assets.remove(0);
-        asset.size = 6;
-        download_asset(&client, &asset, &path, &AtomicU64::new(0))
+        download_asset(&client, &test_asset(), &path, &AtomicU64::new(0))
             .await
             .unwrap();
         assert_eq!(fs::read(path).unwrap(), b"uvwxyz");
@@ -573,9 +652,7 @@ mod tests {
         let path = directory.path().join("teams.partial");
         let client: HttpClient =
             FakeHttpClient::create(|_| async { Ok(Response::new(interrupted_body())) });
-        let mut asset = release("v0.2.0", false).assets.remove(0);
-        asset.size = 6;
-        let error = download_asset(&client, &asset, &path, &AtomicU64::new(0))
+        let error = download_asset(&client, &test_asset(), &path, &AtomicU64::new(0))
             .await
             .unwrap_err();
         assert!(

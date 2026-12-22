@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use app_base::release_feed::{self, AvailableUpdate};
+use app_base::release_feed::{self, AvailableUpdate, UpdateFetchError};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::{WindowExt as _, v_flex};
@@ -263,7 +263,11 @@ fn check_windows(manual: bool, cx: &mut App) {
             ),
             Ok(_) if manual => notice(tr("install.up_to_date"), cx),
             Ok(_) => {}
-            Err(error) if manual => {
+            Err(UpdateFetchError::Download(error)) if manual => notice(
+                tr_args("install.download_failed", &args("detail", error)),
+                cx,
+            ),
+            Err(UpdateFetchError::Check(error)) if manual => {
                 notice(tr_args("install.update_failed", &args("detail", error)), cx)
             }
             Err(error) => log::warn!("update check failed: {error}"),
