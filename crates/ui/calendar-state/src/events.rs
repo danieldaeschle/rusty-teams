@@ -11,6 +11,8 @@ use crate::{CalendarState, OpenEventCard};
 const AGENDA_KEYS: [&str; 4] = ["body", "bodyContent", "bodyContentType", "bodyPreview"];
 
 impl CalendarState {
+    /// Applies details Outlook returned for `event_key`: only Outlook copies take them, as
+    /// another provider's event can carry the same raw id.
     fn apply_calendar_event_details(
         &mut self,
         event_key: &str,
@@ -23,7 +25,9 @@ impl CalendarState {
             .iter_mut()
             .chain(week.source_events.iter_mut())
             .chain(week.restored_events.iter_mut())
-            .filter(|event| event.object_id == event_key)
+            .filter(|event| {
+                event.object_id == event_key && event.source == chatsvc::CalendarSource::Outlook
+            })
         {
             chatsvc::apply_event_details(event, details);
         }
@@ -1436,6 +1440,36 @@ mod tests {
             let kept = grid.iter().any(|(id, _)| id == "tuesday");
             assert_eq!((notice, kept), (!demo, !demo), "demo {demo}");
         }
+    }
+
+    #[gpui_kit::test]
+    fn outlook_details_reach_only_outlook_copies(cx: &mut TestAppContext) {
+        let google = event("same-id", "account-a");
+        let outlook = CalendarEvent {
+            source: CalendarSource::Outlook,
+            account_id: None,
+            calendar_id: None,
+            ..google.clone()
+        };
+        let both = [google.clone(), outlook.clone()];
+        let (app, calendar) = in_agenda_and_grid(&both, &both, cx);
+        let details = serde_json::json!({ "seriesMasterId": "outlook-master" });
+        calendar.update(cx, |state, cx| {
+            state.apply_calendar_event_details("same-id", &details, cx)
+        });
+        let masters = |list: &[CalendarEvent]| -> Vec<(CalendarSource, Option<String>)> {
+            list.iter()
+                .map(|event| (event.source, event.series_master_id.clone()))
+                .collect()
+        };
+        let expected = vec![
+            (CalendarSource::Google, None),
+            (CalendarSource::Outlook, Some("outlook-master".to_owned())),
+        ];
+        let agenda = app.read_with(cx, |state, _| masters(&state.calendar_events));
+        let grid = calendar.read_with(cx, |state, _| masters(&state.calendar_week.events));
+        assert_eq!(agenda, expected);
+        assert_eq!(grid, expected);
     }
 
     #[gpui_kit::test]

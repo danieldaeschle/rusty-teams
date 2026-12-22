@@ -119,17 +119,17 @@ impl AppState {
         self.agenda_changed(cx);
     }
 
+    /// Applies details Outlook returned for `event_key`: only Outlook copies take them, as
+    /// another provider's event can carry the same raw id.
     pub fn apply_agenda_details(
         &mut self,
         event_key: &str,
         details: &serde_json::Value,
         cx: &mut Context<Self>,
     ) {
-        for event in self
-            .calendar_events
-            .iter_mut()
-            .filter(|event| event.object_id == event_key)
-        {
+        for event in self.calendar_events.iter_mut().filter(|event| {
+            event.object_id == event_key && event.source == chatsvc::CalendarSource::Outlook
+        }) {
             chatsvc::apply_event_details(event, details);
         }
         self.meeting_toasts.recheck();
