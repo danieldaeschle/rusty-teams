@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use super::actions::{NewChat, OpenSwitcher, ReplyToHovered, ToggleCallMute};
 use super::activity_panel::{ActivityPanel, ActivityPanelEvent};
+use super::app_hooks::{AppHooks, UserInputHandle};
 use super::calendar_event_dialog::{EventPeek, EventPeekEvent};
 use super::calendar_view::CalendarView;
 use super::call_pop_out::on_share_view_keys;
@@ -45,7 +46,7 @@ use super::status_message_dialog::{StatusMessageDialog, StatusMessageDialogEvent
 use super::switcher::{Switcher, SwitcherEvent, candidates_from};
 use super::title_bar::{mode_label, render_title_bar, update_button};
 use super::window_zoom::{WindowZoom, change_zoom};
-use crate::activity::ActivityCenter;
+use crate::activity_center::ActivityCenter;
 use crate::agents::{AgentRunsEvent, StartDialog, StartDialogEvent, StartRequest};
 use crate::app_state::{AppEvent, AppState, QuickView, Selection, selection_for_or_store};
 use crate::call::{CallMedia, CallWindows};
@@ -104,17 +105,26 @@ pub struct Startup {
     pub launched_by_autostart: bool,
 }
 
-pub struct UserInputHandle(pub Arc<UserInput>);
-
-impl Global for UserInputHandle {}
-
-pub struct UserActive(pub tokio::sync::watch::Receiver<bool>);
-
-impl Global for UserActive {}
-
 pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx: &mut App) {
     cx.set_global(crate::app_state::AppHandle(state.clone()));
     cx.set_global(UserInputHandle(user_input));
+    cx.set_global(AppHooks {
+        pop_out_chat: chat_pop_out::pop_out_chat,
+        loaded_orgs: |cx| {
+            crate::loaded_orgs::handle(cx)
+                .map(|orgs| orgs.read(cx).states())
+                .unwrap_or_default()
+        },
+        activity_for,
+        confirm_sign_out: crate::sign_out::confirm,
+        quit_would_ask: crate::quit::would_ask,
+        request_quit: |cx| crate::quit::request(crate::quit::QuitFrom::MainWindow, cx),
+        main_window: |cx| {
+            cx.windows()
+                .into_iter()
+                .find(|handle| handle.downcast::<crate::loaded_orgs::MainRoot>().is_some())
+        },
+    });
     cx.set_global(RenderHooks {
         open_profile_link: super::profile_card::open_profile_link,
         jump_to_quoted,
@@ -341,7 +351,7 @@ fn shell_event(event: &AppEvent) -> bool {
             | AppEvent::Forward
             | AppEvent::MediaViewer { .. }
             | AppEvent::StatusMessage
-            | AppEvent::CalendarEventPeek
+            | AppEvent::Calendar(_)
             | AppEvent::Settings(_)
             | AppEvent::Profile
             | AppEvent::Ring
@@ -467,8 +477,8 @@ impl AppShell {
                         state.open_settings(SettingsSection::Notifications, cx)
                     }),
                     ActivityPanelEvent::OpenEvent { start, subjects } => {
-                        this.state.update(cx, |state, cx| {
-                            state.show_calendar_event(*start, subjects.clone(), cx)
+                        app_calendar_state::calendar(&this.state, cx).update(cx, |calendar, cx| {
+                            calendar.show_calendar_event(*start, subjects.clone(), cx)
                         });
                         this.sidebar
                             .update(cx, |sidebar, cx| sidebar.show_calendar(cx));
@@ -538,6 +548,15 @@ impl AppShell {
             },
         );
         let calendar = cx.new(|cx| CalendarView::new(state.clone(), cx));
+        let calendar_state = app_calendar_state::calendar(&state, cx);
+        cx.subscribe_in(
+            &calendar_state,
+            window,
+            |this, _, _: &app_calendar_state::OpenEventCard, window, cx| {
+                this.open_calendar_event_peek(window, cx)
+            },
+        )
+        .detach();
         let rail = cx.new(|cx| RailView::new(state.clone(), activity.clone(), sidebar.clone(), cx));
         let conversation = cx.new(|cx| ConversationView::new(state.clone(), window, cx));
         let subscription =
@@ -571,9 +590,6 @@ impl AppShell {
                 }
                 if matches!(event, AppEvent::StatusMessage) {
                     this.open_status_dialog(window, cx);
-                }
-                if matches!(event, AppEvent::CalendarEventPeek) {
-                    this.open_calendar_event_peek(window, cx);
                 }
                 if let AppEvent::Settings(section) = event {
                     this.open_settings(*section, window, cx);
@@ -1143,9 +1159,10 @@ impl AppShell {
     }
 
     fn open_calendar_event_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(event) = self
-            .state
-            .update(cx, |state, _| state.take_calendar_event_peek_request())
+        let Some(event) = app_calendar_state::calendar(&self.state, cx)
+            .update(cx, |calendar, _| {
+                calendar.take_calendar_event_peek_request()
+            })
         else {
             return;
         };
@@ -1586,12 +1603,29 @@ impl Render for AppShell {
                 state.ensure_card_inputs(&dialog.0, &dialog.1, window, cx)
             });
         }
-        if let Some(me) = self.state.read(cx).directory.me.clone() {
+        let me_fetch = {
+            let state = self.state.read(cx);
+            state.directory.me.as_ref().and_then(|me| {
+                let needs_avatar = state.directory.needs_avatar(&me.user_id);
+                let needs_presence = state.directory.needs_presence(
+                    &me.user_id,
+                    std::time::Instant::now(),
+                    state.presence_pushed(),
+                );
+                (needs_avatar || needs_presence)
+                    .then(|| (me.user_id.clone(), needs_avatar, needs_presence))
+            })
+        };
+        if let Some((user_id, needs_avatar, needs_presence)) = me_fetch {
             let app = self.state.clone();
             cx.defer(move |cx| {
                 app.update(cx, |state, cx| {
-                    state.request_avatars(vec![me.user_id.clone()], cx);
-                    state.request_presence(vec![me.user_id], cx);
+                    if needs_avatar {
+                        state.request_avatars(vec![user_id.clone()], cx);
+                    }
+                    if needs_presence {
+                        state.request_presence(vec![user_id], cx);
+                    }
                 });
             });
         }
@@ -1641,6 +1675,11 @@ impl Render for AppShell {
                                 && let Some(browser) = &state.browser
                             {
                                 browser.open_login_window(true);
+                                // there the live retry sends a dead login to the
+                                // sign-in page, the window shows itself after it
+                                if cfg!(windows) {
+                                    state.retry_live();
+                                }
                                 return;
                             }
                             state.retry_live();

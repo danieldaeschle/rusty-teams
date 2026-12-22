@@ -1091,8 +1091,8 @@ impl Draft {
         Draft::from_lines(&builder.finish())
     }
 
-    /// Resolve mentions while `<at>` spans are still distinct from literal `@name`s.
-    pub fn from_spans_with_user_mentions(
+    /// Resolve user and bot mentions while `<at>` spans are still distinct from literal `@name`s.
+    pub fn from_spans_with_mentions(
         spans: &[Span],
         infos: &[MentionInfo],
     ) -> (Draft, Vec<MentionInput>) {

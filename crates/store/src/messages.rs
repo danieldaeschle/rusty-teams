@@ -1,20 +1,28 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, Row, params, params_from_iter};
+use rusqlite::{OptionalExtension, Row, TransactionBehavior, params, params_from_iter};
 
 use crate::error::Result;
 use crate::models::{MessageImportance, MessageRecord, RecentScope, UNKNOWN_USER_NAME};
 use crate::search::index_message;
 use crate::store::Store;
+use crate::text::plain_text;
 use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_millis};
 
 const MESSAGE_COLUMNS: &str = "conversation_id, message_id, reply_to_id, sender_id, sender_name, created_at, \
      edited_at, deleted, body_html, attachments_json, reactions_json, mentions_json, sender_application_id, links_json, subject, call_event_json, importance";
 
+#[derive(Debug, Default)]
+pub struct MessageChanges {
+    pub added: Vec<MessageRecord>,
+    pub updated: Vec<MessageRecord>,
+    pub kept: HashSet<String>,
+}
+
 impl Store {
     pub fn upsert_messages(&self, messages: &[MessageRecord]) -> Result<()> {
-        self.upsert_with(messages, false).map(|_| ())
+        self.upsert_message_changes(messages, false).map(|_| ())
     }
 
     /// Like [`Store::upsert_messages`] for an older page of a list ordered by last change: a row
@@ -22,16 +30,40 @@ impl Store {
     /// kept. Returns the ids of the rows kept. The stored rows are read in the write transaction,
     /// so the comparison cannot miss a write made in between.
     pub fn upsert_older_messages(&self, messages: &[MessageRecord]) -> Result<HashSet<String>> {
-        self.upsert_with(messages, true)
+        self.upsert_message_changes(messages, true)
+            .map(|changes| changes.kept)
     }
 
-    fn upsert_with(&self, messages: &[MessageRecord], keep_newer: bool) -> Result<HashSet<String>> {
-        let mut kept = HashSet::new();
+    /// The actual committed changes, including merged optional metadata. Unchanged rows
+    /// produce no delta; each changed message is returned once in its final stored version.
+    pub fn upsert_message_changes(
+        &self,
+        messages: &[MessageRecord],
+        keep_newer: bool,
+    ) -> Result<MessageChanges> {
+        if messages.is_empty() {
+            return Ok(MessageChanges::default());
+        }
+        // Extract plain text for FTS5 before taking the SQLite writer lock.
+        let plain_bodies: Vec<String> = messages
+            .iter()
+            .map(|message| {
+                if message.deleted {
+                    String::new()
+                } else {
+                    plain_text(&message.body_html)
+                }
+            })
+            .collect();
+        let mut changes = MessageChanges::default();
+        let mut written: HashMap<(&str, &str), (bool, MessageRecord)> = HashMap::new();
         let mut connection = self.lock()?;
-        let transaction = connection.transaction()?;
+        // Reserve the WAL writer before the first read so another connection cannot
+        // commit a newer snapshot that would make our transaction fail on promotion.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
-            let mut stored_version = transaction.prepare_cached(
-                "SELECT deleted, edited_at FROM messages
+            let mut stored_row = transaction.prepare_cached(
+                "SELECT deleted, edited_at, sender_name, body_html FROM messages
                  WHERE conversation_id = ?1 AND message_id = ?2",
             )?;
             let mut upsert = transaction.prepare_cached(&format!(
@@ -48,47 +80,99 @@ impl Store {
                     importance = COALESCE(excluded.importance, messages.importance),
                     call_event_json = excluded.call_event_json,
                     links_json = CASE WHEN excluded.links_json IN ('', '[]')
-                        THEN messages.links_json ELSE excluded.links_json END"
+                        THEN messages.links_json ELSE excluded.links_json END
+                 WHERE messages.reply_to_id IS NOT excluded.reply_to_id
+                    OR messages.sender_id IS NOT excluded.sender_id
+                    OR messages.sender_name IS NOT excluded.sender_name
+                    OR messages.created_at IS NOT excluded.created_at
+                    OR messages.edited_at IS NOT excluded.edited_at
+                    OR messages.deleted IS NOT excluded.deleted
+                    OR messages.body_html IS NOT excluded.body_html
+                    OR messages.attachments_json IS NOT excluded.attachments_json
+                    OR messages.reactions_json IS NOT excluded.reactions_json
+                    OR messages.mentions_json IS NOT excluded.mentions_json
+                    OR messages.sender_application_id IS NOT excluded.sender_application_id
+                    OR (excluded.subject IS NOT NULL AND messages.subject IS NOT excluded.subject)
+                    OR (excluded.importance IS NOT NULL AND messages.importance IS NOT excluded.importance)
+                    OR messages.call_event_json IS NOT excluded.call_event_json
+                    OR (excluded.links_json NOT IN ('', '[]') AND messages.links_json IS NOT excluded.links_json)
+                 RETURNING {MESSAGE_COLUMNS}"
             ))?;
-            for message in messages {
-                if keep_newer {
-                    let stored: Option<(bool, Option<i64>)> = stored_version
-                        .query_row(
-                            params![message.conversation_id, message.message_id],
-                            |row| Ok((row.get(0)?, row.get(1)?)),
-                        )
-                        .optional()?;
-                    if stored
-                        .is_some_and(|(deleted, edited_at)| newer_than(deleted, edited_at, message))
-                    {
-                        kept.insert(message.message_id.clone());
-                        continue;
+            for (message, body) in messages.iter().zip(&plain_bodies) {
+                let stored: Option<(bool, Option<i64>, Option<String>, String)> = stored_row
+                    .query_row(
+                        params![message.conversation_id, message.message_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )
+                    .optional()?;
+                if keep_newer
+                    && stored.as_ref().is_some_and(|(deleted, edited_at, _, _)| {
+                        newer_than(*deleted, *edited_at, message)
+                    })
+                {
+                    changes.kept.insert(message.message_id.clone());
+                    continue;
+                }
+                let search_unchanged =
+                    stored
+                        .as_ref()
+                        .is_some_and(|(deleted, _, sender_name, body_html)| {
+                            *deleted == message.deleted
+                                && (message.deleted
+                                    || (sender_name.as_deref().unwrap_or_default()
+                                        == message.sender_name.as_deref().unwrap_or_default()
+                                        && *body_html == message.body_html))
+                        });
+                let committed = upsert
+                    .query_row(
+                        params![
+                            message.conversation_id,
+                            message.message_id,
+                            message.reply_to_id,
+                            message.sender_id,
+                            message.sender_name,
+                            to_millis(message.created_at),
+                            optional_to_millis(message.edited_at),
+                            message.deleted,
+                            message.body_html,
+                            message.attachments_json,
+                            message.reactions_json,
+                            message.mentions_json,
+                            message.sender_application_id,
+                            message.links_json,
+                            message.subject,
+                            message.call_event_json,
+                            message.importance.stored(),
+                        ],
+                        message_from_row,
+                    )
+                    .optional()?;
+                if let Some(record) = committed {
+                    let key = (
+                        message.conversation_id.as_str(),
+                        message.message_id.as_str(),
+                    );
+                    match written.entry(key) {
+                        Entry::Occupied(mut entry) => entry.get_mut().1 = record,
+                        Entry::Vacant(entry) => {
+                            entry.insert((stored.is_none(), record));
+                        }
                     }
                 }
-                upsert.execute(params![
-                    message.conversation_id,
-                    message.message_id,
-                    message.reply_to_id,
-                    message.sender_id,
-                    message.sender_name,
-                    to_millis(message.created_at),
-                    optional_to_millis(message.edited_at),
-                    message.deleted,
-                    message.body_html,
-                    message.attachments_json,
-                    message.reactions_json,
-                    message.mentions_json,
-                    message.sender_application_id,
-                    message.links_json,
-                    message.subject,
-                    message.call_event_json,
-                    message.importance.stored(),
-                ])?;
-                index_message(&transaction, message)?;
+                if !search_unchanged {
+                    index_message(&transaction, message, body)?;
+                }
             }
         }
         transaction.commit()?;
-        Ok(kept)
+        for (_, (added, record)) in written {
+            if added {
+                changes.added.push(record);
+            } else {
+                changes.updated.push(record);
+            }
+        }
+        Ok(changes)
     }
 
     pub fn clear_message_subject(&self, conversation_id: &str, message_id: &str) -> Result<()> {
@@ -117,12 +201,11 @@ impl Store {
     /// Whether `user_id` wrote in the conversation, over the whole cached history.
     pub fn has_message_from(&self, conversation_id: &str, user_id: &str) -> Result<bool> {
         let connection = self.read()?;
-        Ok(connection.query_row(
+        let mut statement = connection.prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM messages
              WHERE conversation_id = ?1 AND sender_id = ?2 AND call_event_json IS NULL)",
-            params![conversation_id, user_id],
-            |row| row.get(0),
-        )?)
+        )?;
+        Ok(statement.query_row(params![conversation_id, user_id], |row| row.get(0))?)
     }
 
     /// How many recording events of the conversation are cached, when the newest arrived, and
@@ -170,11 +253,13 @@ impl Store {
         not_from_user_id: &str,
     ) -> Result<usize> {
         let connection = self.read()?;
-        let count: i64 = connection.query_row(
+        let mut statement = connection.prepare_cached(
             "SELECT COUNT(*) FROM messages
              WHERE conversation_id = ?1 AND deleted = 0 AND created_at > ?2
                AND call_event_json IS NULL
                AND (sender_id IS NULL OR sender_id != ?3)",
+        )?;
+        let count: i64 = statement.query_row(
             params![
                 conversation_id,
                 optional_to_millis(after).unwrap_or(i64::MIN),
@@ -193,14 +278,15 @@ impl Store {
         not_from_user_id: &str,
     ) -> Result<MessageImportance> {
         let connection = self.read()?;
-        let last: Option<(Option<String>, Option<String>, i64)> = connection
-            .query_row(
-                "SELECT importance, sender_id, created_at FROM messages
-                 WHERE conversation_id = ?1 AND deleted = 0 AND call_event_json IS NULL
-                 ORDER BY created_at DESC, message_id DESC LIMIT 1",
-                params![conversation_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
+        let mut statement = connection.prepare_cached(
+            "SELECT importance, sender_id, created_at FROM messages
+             WHERE conversation_id = ?1 AND deleted = 0 AND call_event_json IS NULL
+             ORDER BY created_at DESC, message_id DESC LIMIT 1",
+        )?;
+        let last: Option<(Option<String>, Option<String>, i64)> = statement
+            .query_row(params![conversation_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
             .optional()?;
         let Some((importance, sender_id, created_at)) = last else {
             return Ok(MessageImportance::Normal);
@@ -221,13 +307,15 @@ impl Store {
         not_from_user_id: &str,
     ) -> Result<Option<String>> {
         let connection = self.read()?;
-        Ok(connection
+        let mut statement = connection.prepare_cached(
+            "SELECT message_id FROM messages
+             WHERE conversation_id = ?1 AND deleted = 0 AND created_at > ?2
+               AND call_event_json IS NULL
+               AND (sender_id IS NULL OR sender_id != ?3)
+             ORDER BY created_at ASC, message_id ASC LIMIT 1",
+        )?;
+        Ok(statement
             .query_row(
-                "SELECT message_id FROM messages
-                 WHERE conversation_id = ?1 AND deleted = 0 AND created_at > ?2
-                   AND call_event_json IS NULL
-                   AND (sender_id IS NULL OR sender_id != ?3)
-                 ORDER BY created_at ASC, message_id ASC LIMIT 1",
                 params![
                     conversation_id,
                     optional_to_millis(after).unwrap_or(i64::MIN),
@@ -246,17 +334,31 @@ impl Store {
         limit: usize,
     ) -> Result<Vec<MessageRecord>> {
         let connection = self.read()?;
-        let mut statement = connection.prepare_cached(&format!(
-            "SELECT {MESSAGE_COLUMNS} FROM messages
-             WHERE conversation_id = ?1 AND (?2 IS NULL OR created_at < ?2)
-             ORDER BY created_at DESC, message_id DESC LIMIT ?3"
-        ))?;
-        let mut messages = statement
-            .query_map(
-                params![conversation_id, optional_to_millis(before), limit as i64],
-                message_from_row,
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut messages = match before {
+            Some(before) => {
+                let mut statement = connection.prepare_cached(&format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM messages
+                     WHERE conversation_id = ?1 AND created_at < ?2
+                     ORDER BY created_at DESC, message_id DESC LIMIT ?3"
+                ))?;
+                statement
+                    .query_map(
+                        params![conversation_id, to_millis(before), limit as i64],
+                        message_from_row,
+                    )?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            }
+            None => {
+                let mut statement = connection.prepare_cached(&format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM messages
+                     WHERE conversation_id = ?1
+                     ORDER BY created_at DESC, message_id DESC LIMIT ?2"
+                ))?;
+                statement
+                    .query_map(params![conversation_id, limit as i64], message_from_row)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            }
+        };
         messages.reverse();
         Ok(messages)
     }
@@ -310,12 +412,16 @@ impl Store {
         root_id: &str,
         message_id: &str,
     ) -> Result<bool> {
-        Ok(self.read()?.query_row(
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM messages WHERE conversation_id = ?1
              AND message_id = ?2 AND COALESCE(reply_to_id, message_id) = ?3)",
-            params![conversation_id, message_id, root_id],
-            |row| row.get(0),
-        )?)
+        )?;
+        Ok(
+            statement.query_row(params![conversation_id, message_id, root_id], |row| {
+                row.get(0)
+            })?,
+        )
     }
 
     /// Oldest-first root and replies of one channel thread.
@@ -327,7 +433,10 @@ impl Store {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(
             "SELECT {MESSAGE_COLUMNS} FROM messages
-             WHERE conversation_id = ?1 AND (message_id = ?2 OR reply_to_id = ?2)
+             WHERE conversation_id = ?1 AND message_id = ?2
+             UNION ALL
+             SELECT {MESSAGE_COLUMNS} FROM messages
+             WHERE conversation_id = ?1 AND reply_to_id = ?2 AND message_id != ?2
              ORDER BY created_at ASC, message_id ASC"
         ))?;
         let messages = statement
@@ -530,23 +639,23 @@ impl Store {
         user_id: &str,
     ) -> Result<bool> {
         let connection = self.read()?;
-        Ok(connection.query_row(
+        let mut statement = connection.prepare_cached(
             "SELECT EXISTS (
                 SELECT 1 FROM messages
-                WHERE conversation_id = ?1 AND sender_id = ?3 AND deleted = 0
-                  AND (message_id = ?2 OR reply_to_id = ?2))",
-            params![conversation_id, root_id, user_id],
-            |row| row.get(0),
-        )?)
+                WHERE conversation_id = ?1 AND message_id = ?2 AND sender_id = ?3 AND deleted = 0
+             ) OR EXISTS (
+                SELECT 1 FROM messages
+                WHERE conversation_id = ?1 AND reply_to_id = ?2 AND sender_id = ?3 AND deleted = 0
+             )",
+        )?;
+        Ok(statement.query_row(params![conversation_id, root_id, user_id], |row| row.get(0))?)
     }
 
     pub fn message_count(&self, conversation_id: &str) -> Result<usize> {
         let connection = self.read()?;
-        let count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM messages WHERE conversation_id = ?1",
-            [conversation_id],
-            |row| row.get(0),
-        )?;
+        let mut statement = connection
+            .prepare_cached("SELECT COUNT(*) FROM messages WHERE conversation_id = ?1")?;
+        let count: i64 = statement.query_row([conversation_id], |row| row.get(0))?;
         Ok(count as usize)
     }
 }
@@ -578,4 +687,317 @@ fn message_from_row(row: &Row<'_>) -> rusqlite::Result<MessageRecord> {
         call_event_json: row.get(15)?,
         importance: MessageImportance::from_stored(row.get::<_, Option<String>>(16)?.as_deref()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+
+    use super::*;
+
+    fn at(minute: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 4, 10, 9, minute, 0).unwrap()
+    }
+
+    fn sample_message(id: &str, minute: u32, body_html: &str) -> MessageRecord {
+        MessageRecord {
+            conversation_id: "c".to_owned(),
+            message_id: id.to_owned(),
+            reply_to_id: None,
+            sender_id: Some("user-ada".to_owned()),
+            sender_name: Some("Ada".to_owned()),
+            created_at: at(minute),
+            edited_at: None,
+            deleted: false,
+            body_html: body_html.to_owned(),
+            attachments_json: "[]".to_owned(),
+            reactions_json: "[]".to_owned(),
+            mentions_json: "[]".to_owned(),
+            sender_application_id: None,
+            links_json: "[]".to_owned(),
+            subject: None,
+            call_event_json: None,
+            importance: MessageImportance::Normal,
+        }
+    }
+
+    fn explain_plan(store: &Store, sql: &str) -> Vec<String> {
+        let connection = store.read().unwrap();
+        let mut statement = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn upsert_waits_for_another_wal_writer_before_reading() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Store::open(&path).unwrap();
+        let other = Store::open(&path).unwrap();
+        let message = sample_message("m1", 1, "<p>before</p>");
+        store
+            .upsert_messages(std::slice::from_ref(&message))
+            .unwrap();
+
+        // Another process holds the WAL writer lock while committing a newer body.
+        // Our upsert must wait before reading its snapshot, not try to promote a
+        // stale deferred read into a write after the other process commits.
+        let mut connection = other.lock().unwrap();
+        let transaction = connection.transaction().unwrap();
+        transaction
+            .execute("UPDATE messages SET body_html = '<p>competing</p>'", [])
+            .unwrap();
+        std::thread::scope(|scope| {
+            let (started, waiting) = std::sync::mpsc::channel();
+            let store = &store;
+            let message = &message;
+            let pending = scope.spawn(move || {
+                started.send(()).unwrap();
+                store.upsert_messages(std::slice::from_ref(message))
+            });
+            waiting.recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            transaction.commit().unwrap();
+            pending.join().unwrap().unwrap();
+        });
+        let saved = store.messages_by_id("c", &["m1".to_owned()]).unwrap();
+        assert_eq!(saved["m1"], message);
+    }
+
+    #[test]
+    fn upsert_reports_actual_committed_changes_after_another_writer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Store::open(&path).unwrap();
+        let other = Store::open(&path).unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO chats (id, kind, title) VALUES ('c', 'group', 'C')",
+                [],
+            )
+            .unwrap();
+
+        let original = sample_message("m1", 1, "<p>before</p>");
+        let mut deleted = original.clone();
+        deleted.deleted = true;
+        deleted.body_html.clear();
+        let first = store
+            .upsert_message_changes(std::slice::from_ref(&deleted), false)
+            .unwrap();
+        assert_eq!(first.added, [deleted.clone()]);
+        assert!(first.updated.is_empty());
+        // The refresh sees a matching deletion marker, then a different writer
+        // commits an old copy, so the resulting deletion must still be reported.
+        let initial = store.messages_by_id("c", &["m1".to_owned()]).unwrap();
+        assert_eq!(initial["m1"], deleted);
+        other.upsert_messages(&[original]).unwrap();
+        assert_eq!(store.search_messages("before", None, 10).unwrap().len(), 1);
+        let changes = store
+            .upsert_message_changes(std::slice::from_ref(&deleted), false)
+            .unwrap();
+        assert!(changes.added.is_empty());
+        assert_eq!(changes.updated, [deleted.clone()]);
+        assert!(
+            store
+                .search_messages("before", None, 10)
+                .unwrap()
+                .is_empty()
+        );
+
+        let repeated = store.upsert_message_changes(&[deleted], false).unwrap();
+        assert!(repeated.added.is_empty());
+        assert!(repeated.updated.is_empty());
+    }
+
+    #[test]
+    fn unchanged_upsert_skips_rewrites_and_fts5_churn_while_edits_update_index() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO chats (id, kind, title) VALUES ('c', 'group', 'C')",
+                [],
+            )
+            .unwrap();
+        let mut msg = sample_message("m1", 1, "<p>Quarterly budget review</p>");
+        store.upsert_messages(std::slice::from_ref(&msg)).unwrap();
+        assert_eq!(store.search_messages("budget", None, 10).unwrap().len(), 1);
+
+        let before = store.lock().unwrap().total_changes();
+        // Exact repeat: neither messages nor FTS5 should be modified.
+        store.upsert_messages(std::slice::from_ref(&msg)).unwrap();
+        let after_repeat = store.lock().unwrap().total_changes();
+        assert_eq!(after_repeat, before, "unchanged upsert must make 0 writes");
+        assert_eq!(store.search_messages("budget", None, 10).unwrap().len(), 1);
+
+        // Reaction-only update: only the messages row changes (1 write), FTS5 is untouched.
+        msg.reactions_json = r#"[{"reactionType":"like"}]"#.to_owned();
+        store.upsert_messages(std::slice::from_ref(&msg)).unwrap();
+        let after_reaction = store.lock().unwrap().total_changes();
+        assert_eq!(
+            after_reaction - after_repeat,
+            1,
+            "non-searchable field update must not reindex FTS5"
+        );
+        assert_eq!(store.search_messages("budget", None, 10).unwrap().len(), 1);
+
+        // Markup-only change with identical plain text: messages updates (1 write), FTS5 skips delete+insert.
+        msg.body_html = "<div>Quarterly   budget\nreview</div>".to_owned();
+        store.upsert_messages(std::slice::from_ref(&msg)).unwrap();
+        let after_markup = store.lock().unwrap().total_changes();
+        assert_eq!(
+            after_markup - after_reaction,
+            1,
+            "identical plain text must not rewrite FTS5"
+        );
+        assert_eq!(store.search_messages("budget", None, 10).unwrap().len(), 1);
+
+        // Actual searchable edit updates FTS5.
+        msg.body_html = "<p>Revised roadmap</p>".to_owned();
+        msg.sender_name = Some("Grace".to_owned());
+        store.upsert_messages(std::slice::from_ref(&msg)).unwrap();
+        assert!(
+            store
+                .search_messages("budget", None, 10)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            store
+                .search_messages("from:Grace roadmap", None, 10)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // Deleting removes it from FTS5, and re-upserting the deleted row does 0 writes.
+        msg.deleted = true;
+        store.upsert_messages(std::slice::from_ref(&msg)).unwrap();
+        assert!(
+            store
+                .search_messages("roadmap", None, 10)
+                .unwrap()
+                .is_empty()
+        );
+        let after_delete = store.lock().unwrap().total_changes();
+        store.upsert_messages(std::slice::from_ref(&msg)).unwrap();
+        assert_eq!(store.lock().unwrap().total_changes(), after_delete);
+    }
+
+    #[test]
+    fn messages_pagination_seeks_index_for_both_before_and_latest_queries() {
+        let store = Store::open_in_memory().unwrap();
+        let batch = vec![
+            sample_message("m1", 1, "<p>one</p>"),
+            sample_message("m2", 2, "<p>two</p>"),
+            sample_message("m3", 2, "<p>three</p>"),
+            sample_message("m4", 4, "<p>four</p>"),
+            sample_message("m5", 5, "<p>five</p>"),
+        ];
+        store.upsert_messages(&batch).unwrap();
+
+        let latest: Vec<String> = store
+            .messages("c", None, 2)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.message_id)
+            .collect();
+        assert_eq!(latest, ["m4", "m5"]);
+
+        let older: Vec<String> = store
+            .messages("c", Some(at(4)), 2)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.message_id)
+            .collect();
+        assert_eq!(older, ["m2", "m3"]);
+
+        let oldest: Vec<String> = store
+            .messages("c", Some(at(2)), 2)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.message_id)
+            .collect();
+        assert_eq!(oldest, ["m1"]);
+
+        let plan_with_before = explain_plan(
+            &store,
+            "SELECT message_id FROM messages
+             WHERE conversation_id = 'c' AND created_at < 1000
+             ORDER BY created_at DESC, message_id DESC LIMIT 20",
+        );
+        assert!(
+            plan_with_before
+                .iter()
+                .any(|line| line.contains("messages_by_conversation_time")
+                    && line.contains("created_at<?")),
+            "expected index seek on created_at: {plan_with_before:?}"
+        );
+        assert!(
+            !plan_with_before
+                .iter()
+                .any(|line| line.contains("TEMP B-TREE")),
+            "unexpected temp sort: {plan_with_before:?}"
+        );
+
+        let plan_without_before = explain_plan(
+            &store,
+            "SELECT message_id FROM messages
+             WHERE conversation_id = 'c'
+             ORDER BY created_at DESC, message_id DESC LIMIT 20",
+        );
+        assert!(
+            plan_without_before
+                .iter()
+                .any(|line| line.contains("messages_by_conversation_time")
+                    && line.contains("conversation_id=?")),
+            "expected index seek on conversation_id: {plan_without_before:?}"
+        );
+        assert!(
+            !plan_without_before
+                .iter()
+                .any(|line| line.contains("TEMP B-TREE")),
+            "unexpected temp sort: {plan_without_before:?}"
+        );
+
+        let plan_recent_chats = explain_plan(
+            &store,
+            "SELECT id FROM chats ORDER BY last_message_at DESC, id LIMIT 50",
+        );
+        assert!(
+            plan_recent_chats
+                .iter()
+                .any(|line| line.contains("chats_by_last_message_id")),
+            "expected chats_by_last_message_id scan: {plan_recent_chats:?}"
+        );
+        assert!(
+            !plan_recent_chats
+                .iter()
+                .any(|line| line.contains("TEMP B-TREE")),
+            "unexpected temp sort for recent_chats: {plan_recent_chats:?}"
+        );
+
+        let plan_avatars = explain_plan(
+            &store,
+            "SELECT value FROM json_each('[\"u1\"]')
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM avatars
+                 WHERE avatars.user_id = json_each.value AND avatars.fetched_at >= 100
+             )",
+        );
+        assert!(
+            plan_avatars
+                .iter()
+                .any(|line| line.contains("SEARCH avatars USING PRIMARY KEY (user_id=?)")),
+            "expected primary-key lookup on avatars: {plan_avatars:?}"
+        );
+    }
 }

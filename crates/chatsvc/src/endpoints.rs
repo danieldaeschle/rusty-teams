@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use session::trusted_url::{HostRule, trusted_https_url};
-use session::{App, Method, Request, Scope, Session};
+use session::{App, Method, Request, Scope, Session, SessionLifetime};
 use tokio::sync::Mutex;
 use url::Url;
 
@@ -31,6 +31,9 @@ const DEFAULT_FABRIC: &str = "https://teams.cloud.microsoft/fabric/emea";
 const DEFAULT_AMS: &str = "https://de-prod.asyncgw.teams.microsoft.com";
 const DEFAULT_URLP: &str = "https://de-prod.asyncgw.teams.microsoft.com/urlp/v1/url";
 const DEFAULT_REGISTRAR: &str = "https://teams.cloud.microsoft/registrar/prod/V2/registrations";
+/// Teams calling default (`defaultConversationServiceUrl` in the web client).
+pub const DEFAULT_CONVERSATION_SERVICE: &str =
+    "https://api.flightproxy.teams.microsoft.com/api/v2/epconv";
 
 const TEAMS_FRONT_HOSTS: [HostRule; 6] = [
     HostRule::Exact("teams.cloud.microsoft"),
@@ -52,6 +55,23 @@ const CHATSVC_SERVICE_HOSTS: [HostRule; 8] = [
     HostRule::Domain("ng.msg.teams.microsoft.us"),
 ];
 
+/// Registrar URLs come from `calling_registrarUrl` and may sit on a regional Teams host.
+const REGISTRAR_HOSTS: [HostRule; 8] = [
+    HostRule::Exact("teams.cloud.microsoft"),
+    HostRule::Exact("teams.cloud.microsoft.mcas.ms"),
+    HostRule::Exact("teams.microsoft.com"),
+    HostRule::Exact("teams.microsoft.com.mcas.ms"),
+    HostRule::Exact("gov.teams.microsoft.us"),
+    HostRule::Exact("dod.teams.microsoft.us"),
+    HostRule::Domain("teams.microsoft.com"),
+    HostRule::Domain("teams.microsoft.us"),
+];
+
+const CONVERSATION_SERVICE_HOSTS: [HostRule; 2] = [
+    HostRule::Domain("flightproxy.teams.microsoft.com"),
+    HostRule::Domain("flightproxy.teams.microsoft.us"),
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceEndpoints {
     pub middle_tier: String,
@@ -62,8 +82,12 @@ pub struct ServiceEndpoints {
     pub ams: String,
     pub urlp: String,
     pub registrar: String,
+    pub conversation_service_url: String,
     pub presence: PresenceEndpoint,
     pub trouter_host: Option<String>,
+    /// Validated origin of the Teams tab (`location.origin`), set once `region_gtms.js` succeeds.
+    /// `None` until discovery runs, so native callers never guess a commercial host for sovereign tabs.
+    pub authz_origin: Option<String>,
 }
 
 impl Default for ServiceEndpoints {
@@ -77,8 +101,10 @@ impl Default for ServiceEndpoints {
             ams: DEFAULT_AMS.to_owned(),
             urlp: DEFAULT_URLP.to_owned(),
             registrar: DEFAULT_REGISTRAR.to_owned(),
+            conversation_service_url: DEFAULT_CONVERSATION_SERVICE.to_owned(),
             presence: PresenceEndpoint::default(),
             trouter_host: None,
+            authz_origin: None,
         }
     }
 }
@@ -87,6 +113,27 @@ impl ServiceEndpoints {
     /// AMS base URL with trailing slash, matching `ams_upload.js` / `ams_group_picture.js`.
     pub fn ams_base(&self) -> String {
         format!("{}/", self.ams.trim_end_matches('/'))
+    }
+
+    /// Validated `POST /api/authsvc/v1.0/authz` destination(s) within this session's Teams cloud.
+    /// Returns `None` if discovery has not yet confirmed the tab's origin. Commercial origins
+    /// (`teams.cloud.microsoft` / MCAS) include the legacy `teams.microsoft.com` fallback;
+    /// sovereign origins (`gov.teams.microsoft.us`, `dod.teams.microsoft.us`) never fall back to
+    /// commercial hosts.
+    pub fn authz_urls(&self) -> Option<Vec<String>> {
+        let origin = self.authz_origin.as_deref()?;
+        let parsed = trusted_https_url(origin, &TEAMS_FRONT_HOSTS)?;
+        let host = parsed.host_str()?;
+        let primary = format!("https://{host}/api/authsvc/v1.0/authz");
+        let commercial_primary = matches!(
+            host,
+            "teams.cloud.microsoft" | "teams.cloud.microsoft.mcas.ms"
+        );
+        if commercial_primary {
+            Some(vec![primary, FALLBACK_AUTHZ_URL.to_owned()])
+        } else {
+            Some(vec![primary])
+        }
     }
 
     /// Rewrites a default commercial (`emea`) service URL to this tenant's discovered cloud and
@@ -164,9 +211,11 @@ struct DiscoveredFields {
     fabric: Option<DiscoveredUrl>,
     ams: Option<String>,
     urlp: Option<String>,
-    registrar: Option<String>,
+    registrar: Option<DiscoveredUrl>,
+    conversation_service_url: Option<DiscoveredUrl>,
     presence: Option<PresenceEndpoint>,
     trouter_host: Option<String>,
+    authz_origin: Option<String>,
 }
 
 impl DiscoveredFields {
@@ -179,6 +228,7 @@ impl DiscoveredFields {
             && self.ams.is_none()
             && self.urlp.is_none()
             && self.registrar.is_none()
+            && self.conversation_service_url.is_none()
             && self.presence.is_none()
             && self.trouter_host.is_none()
     }
@@ -203,9 +253,14 @@ impl DiscoveredFields {
             fabric: DiscoveredUrl::merge(self.fabric, previous.fabric.as_ref()),
             ams: self.ams.or_else(|| previous.ams.clone()),
             urlp: self.urlp.or_else(|| previous.urlp.clone()),
-            registrar: self.registrar.or_else(|| previous.registrar.clone()),
+            registrar: DiscoveredUrl::merge(self.registrar, previous.registrar.as_ref()),
+            conversation_service_url: DiscoveredUrl::merge(
+                self.conversation_service_url,
+                previous.conversation_service_url.as_ref(),
+            ),
             presence: previous.presence.clone().or(self.presence),
             trouter_host: previous.trouter_host.clone().or(self.trouter_host),
+            authz_origin: previous.authz_origin.clone().or(self.authz_origin),
         }
     }
 
@@ -219,9 +274,17 @@ impl DiscoveredFields {
             fabric: self.fabric.map(|v| v.url).unwrap_or(defaults.fabric),
             ams: self.ams.unwrap_or(defaults.ams),
             urlp: self.urlp.unwrap_or(defaults.urlp),
-            registrar: self.registrar.unwrap_or(defaults.registrar),
+            registrar: self
+                .registrar
+                .map(|value| value.url)
+                .unwrap_or(defaults.registrar),
+            conversation_service_url: self
+                .conversation_service_url
+                .map(|value| value.url)
+                .unwrap_or(defaults.conversation_service_url),
             presence: self.presence.unwrap_or(defaults.presence),
             trouter_host: self.trouter_host,
+            authz_origin: self.authz_origin,
         }
     }
 }
@@ -230,29 +293,45 @@ struct Known {
     fields: DiscoveredFields,
     endpoints: ServiceEndpoints,
     retry_at: Option<Instant>,
+    session: SessionLifetime,
 }
 
-static ENDPOINTS: LazyLock<Mutex<HashMap<Option<String>, Known>>> = LazyLock::new(Mutex::default);
-static DISCOVER_LOCKS: LazyLock<Mutex<HashMap<Option<String>, Arc<Mutex<()>>>>> =
+/// Discovery is per session and tenant. Home sessions all have `tenant == None`, so a
+/// tenant-only key would let a commercial home session hand its `authz_origin` to a
+/// government home session in the same process.
+type EndpointKey = (u64, Option<String>);
+
+fn endpoint_cache_key(cache_id: u64, tenant: Option<&str>) -> EndpointKey {
+    (cache_id, tenant.map(str::to_owned))
+}
+
+fn endpoint_key(session: &Session) -> EndpointKey {
+    endpoint_cache_key(session.cache_key().0, session.tenant())
+}
+
+static ENDPOINTS: LazyLock<Mutex<HashMap<EndpointKey, Known>>> = LazyLock::new(Mutex::default);
+static DISCOVER_LOCKS: LazyLock<Mutex<HashMap<EndpointKey, Arc<Mutex<()>>>>> =
     LazyLock::new(Mutex::default);
 
 pub async fn resolve(session: &Session) -> ServiceEndpoints {
-    let tenant = session.tenant().map(str::to_owned);
-    if let Some(known) = ENDPOINTS.lock().await.get(&tenant)
+    let key = endpoint_key(session);
+    if let Some(known) = ENDPOINTS.lock().await.get(&key)
         && known
             .retry_at
             .is_none_or(|retry_at| Instant::now() < retry_at)
     {
         return known.endpoints.clone();
     }
-    let lock = DISCOVER_LOCKS
-        .lock()
-        .await
-        .entry(tenant.clone())
-        .or_insert_with(|| Arc::new(Mutex::new(())))
-        .clone();
+    let lock = {
+        let mut locks = DISCOVER_LOCKS.lock().await;
+        locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        locks
+            .entry(key.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    };
     let _guard = lock.lock().await;
-    if let Some(known) = ENDPOINTS.lock().await.get(&tenant)
+    if let Some(known) = ENDPOINTS.lock().await.get(&key)
         && known
             .retry_at
             .is_none_or(|retry_at| Instant::now() < retry_at)
@@ -261,7 +340,8 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     }
     let discovered = discover(session).await;
     let mut cache = ENDPOINTS.lock().await;
-    let merged = match (discovered, cache.get(&tenant)) {
+    cache.retain(|_, known| !known.session.ended());
+    let merged = match (discovered, cache.get(&key)) {
         (Some(found), Some(existing)) => found.merge_over(&existing.fields),
         (Some(found), None) => found,
         (None, Some(existing)) => existing.fields.clone(),
@@ -270,25 +350,43 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     let retry_at = (!merged.is_complete()).then(|| Instant::now() + RETRY_AFTER_FAILURE);
     let endpoints = merged.clone().into_endpoints();
     cache.insert(
-        tenant,
+        key,
         Known {
             fields: merged,
             endpoints: endpoints.clone(),
             retry_at,
+            session: session.lifetime(),
         },
     );
     endpoints
 }
 
+/// Sets the presence route of this session, used when the proxy refuses and presence goes to
+/// its host direct. merge_over keeps it pinned, so a later rediscovery dont bring the proxy back
+pub async fn pin_presence(session: &Session, presence: PresenceEndpoint) {
+    let key = endpoint_key(session);
+    if let Some(known) = ENDPOINTS.lock().await.get_mut(&key) {
+        known.fields.presence = Some(presence.clone());
+        known.endpoints.presence = presence;
+    } else {
+        log::warn!("presence: no endpoints known yet for this session, route not pinned");
+    }
+}
+
 async fn discover(session: &Session) -> Option<DiscoveredFields> {
     let scope = Scope::new("https://api.spaces.skype.com", "authorization.readwrite");
     let answer = session
-        .run_with_token(App::Teams, &scope, DISCOVER_BODY, &json!({}), false)
+        .run_with_token(App::Teams, &scope, DISCOVER_BODY, &json!({}), false, false)
         .await
         .ok()?;
+    let origin = answer
+        .get("origin")
+        .and_then(Value::as_str)
+        .and_then(|raw| clean_origin_url(raw, &TEAMS_FRONT_HOSTS));
     if let Some(gtms) = answer.get("regionGtms")
-        && let Some(discovered) = discover_from_region_gtms(gtms)
+        && let Some(mut discovered) = discover_from_region_gtms(gtms)
     {
+        discovered.authz_origin = origin;
         return Some(discovered);
     }
     // Fallback only for commercial-origin tabs on network/CORS (status 0) or 401
@@ -307,7 +405,9 @@ async fn discover(session: &Session) -> Option<DiscoveredFields> {
     if !fallback.is_success() {
         return None;
     }
-    discover_from_region_gtms(fallback.body.get("regionGtms")?)
+    let mut discovered = discover_from_region_gtms(fallback.body.get("regionGtms")?)?;
+    discovered.authz_origin = Some("https://teams.microsoft.com".to_owned());
+    Some(discovered)
 }
 
 pub fn from_region_gtms(gtms: &Value) -> Option<ServiceEndpoints> {
@@ -374,10 +474,7 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
                 .map(|base| format!("{base}/urlp/v1/url"))
         });
 
-    let trouter_host = str_field("calling_trouterUrl")
-        .and_then(|raw| Url::parse(raw).ok())
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .filter(|host| is_trouter_host(host));
+    let trouter_host = str_field("calling_trouterUrl").and_then(trouter_host_from_gtm);
 
     let front_origin = middle_tier
         .as_deref()
@@ -431,9 +528,18 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
         _ => None,
     };
 
-    let registrar = front_origin
-        .as_deref()
-        .map(|origin| format!("{origin}/registrar/prod/V2/registrations"));
+    let registrar = str_field("calling_registrarUrl")
+        .and_then(clean_registrar_url)
+        .map(DiscoveredUrl::explicit)
+        .or_else(|| {
+            front_origin.as_deref().map(|origin| {
+                DiscoveredUrl::inferred(format!("{origin}/registrar/prod/V2/registrations"))
+            })
+        });
+
+    let conversation_service_url = str_field("calling_conversationServiceUrl")
+        .and_then(clean_conversation_service_url)
+        .map(DiscoveredUrl::explicit);
 
     let fields = DiscoveredFields {
         middle_tier,
@@ -444,10 +550,54 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
         ams,
         urlp,
         registrar,
+        conversation_service_url,
         presence,
         trouter_host,
+        authz_origin: None,
     };
     (!fields.is_empty()).then_some(fields)
+}
+
+/// Host of `calling_trouterUrl`. Teams may return `https` or `wss`, and `/v3/c` is rewritten later.
+fn trouter_host_from_gtm(raw: &str) -> Option<String> {
+    let url = Url::parse(raw).ok()?;
+    if !matches!(url.scheme(), "https" | "wss")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
+    }
+    let host = url.host_str()?;
+    is_trouter_host(host).then(|| host.to_owned())
+}
+
+fn clean_registrar_url(raw: &str) -> Option<String> {
+    let url = clean_service_url(raw, &REGISTRAR_HOSTS)?;
+    // Native HTTP sends the bearer only for Teams-origin paths under `/registrar/`.
+    // The issue reports URLs that are not `/registrar/prod/`; other `/registrar/…` paths stay valid.
+    Url::parse(&url)
+        .ok()
+        .filter(|parsed| {
+            parsed
+                .path()
+                .to_ascii_lowercase()
+                .starts_with("/registrar/")
+        })
+        .map(|_| url)
+}
+
+fn clean_conversation_service_url(raw: &str) -> Option<String> {
+    let url = clean_service_url(raw, &CONVERSATION_SERVICE_HOSTS)?;
+    url.to_ascii_lowercase().contains("/epconv").then_some(url)
+}
+
+/// Host of a registrar URL, for diagnostics. Empty when the URL has no host.
+pub fn registrar_host(url: &str) -> String {
+    Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 fn clean_origin_url(raw: &str, rules: &[HostRule]) -> Option<String> {
@@ -798,6 +948,137 @@ mod tests {
                 "calling_trouterUrl": "https://evil.example/v4/c"
             })),
             None
+        );
+    }
+
+    #[test]
+    fn endpoint_cache_keys_keep_home_sessions_apart() {
+        let commercial_home = endpoint_cache_key(1, None);
+        let government_home = endpoint_cache_key(2, None);
+        let same_session_guest = endpoint_cache_key(1, Some("tenant-guest"));
+        assert_ne!(commercial_home, government_home);
+        assert_ne!(commercial_home, same_session_guest);
+        assert_eq!(commercial_home, endpoint_cache_key(1, None));
+    }
+
+    #[test]
+    fn authz_urls_preserve_cloud_isolation() {
+        assert_eq!(ServiceEndpoints::default().authz_urls(), None);
+
+        let commercial = ServiceEndpoints {
+            authz_origin: Some("https://teams.cloud.microsoft".into()),
+            ..ServiceEndpoints::default()
+        };
+        assert_eq!(
+            commercial.authz_urls(),
+            Some(vec![
+                "https://teams.cloud.microsoft/api/authsvc/v1.0/authz".into(),
+                "https://teams.microsoft.com/api/authsvc/v1.0/authz".into(),
+            ])
+        );
+
+        for sovereign in [
+            "https://gov.teams.microsoft.us",
+            "https://dod.teams.microsoft.us",
+        ] {
+            let endpoints = ServiceEndpoints {
+                authz_origin: Some(sovereign.into()),
+                ..ServiceEndpoints::default()
+            };
+            assert_eq!(
+                endpoints.authz_urls(),
+                Some(vec![format!("{sovereign}/api/authsvc/v1.0/authz")])
+            );
+        }
+
+        let untrusted = ServiceEndpoints {
+            authz_origin: Some("https://evil.example".into()),
+            ..ServiceEndpoints::default()
+        };
+        assert_eq!(untrusted.authz_urls(), None);
+    }
+
+    #[test]
+    fn uses_calling_registrar_and_conversation_urls_from_region_gtms() {
+        let gtms = json!({
+            "middleTier": "https://teams.cloud.microsoft/api/mt/amer",
+            "chatServiceAggregator": "https://teams.cloud.microsoft/api/csa/amer",
+            "chatServiceAfd": "https://teams.cloud.microsoft/api/chatsvc/amer",
+            "presenceUPS": "https://teams.cloud.microsoft/ups/noam/",
+            "unifiedPresence": "https://noam.presence.teams.microsoft.com/",
+            "amsV2": "https://us-prod.asyncgw.teams.microsoft.com/",
+            "calling_trouterUrl": "wss://go-amer.trouter.teams.microsoft.com/v3/c",
+            "calling_registrarUrl": "https://teams.microsoft.com/registrar/noam/registrations",
+            "calling_conversationServiceUrl": "https://api-amer.flightproxy.teams.microsoft.com/api/v2/epconv/"
+        });
+        let endpoints = from_region_gtms(&gtms).unwrap();
+        assert_eq!(
+            endpoints.trouter_host.as_deref(),
+            Some("go-amer.trouter.teams.microsoft.com")
+        );
+        assert_eq!(
+            endpoints.registrar,
+            "https://teams.microsoft.com/registrar/noam/registrations"
+        );
+        assert_eq!(
+            endpoints.conversation_service_url,
+            "https://api-amer.flightproxy.teams.microsoft.com/api/v2/epconv"
+        );
+        assert_eq!(registrar_host(&endpoints.registrar), "teams.microsoft.com");
+    }
+
+    #[test]
+    fn rejects_a_teams_registrar_url_outside_the_registrar_path() {
+        let gtms = json!({
+            "middleTier": "https://teams.cloud.microsoft/api/mt/amer",
+            "calling_trouterUrl": "https://go-amer.trouter.teams.microsoft.com/v4/c",
+            "calling_registrarUrl": "https://teams.microsoft.com/api/mt/registrar/registrations"
+        });
+        let endpoints = from_region_gtms(&gtms).unwrap();
+        assert_eq!(
+            endpoints.registrar,
+            "https://teams.cloud.microsoft/registrar/prod/V2/registrations"
+        );
+    }
+
+    #[test]
+    fn ignores_untrusted_calling_registrar_and_conversation_urls() {
+        let gtms = json!({
+            "middleTier": "https://teams.cloud.microsoft/api/mt/emea",
+            "calling_trouterUrl": "https://go-eu.trouter.teams.microsoft.com/v4/c",
+            "calling_registrarUrl": "https://evil.example/registrar/noam/registrations",
+            "calling_conversationServiceUrl": "https://evil.example/api/v2/epconv"
+        });
+        let endpoints = from_region_gtms(&gtms).unwrap();
+        assert_eq!(
+            endpoints.registrar,
+            "https://teams.cloud.microsoft/registrar/prod/V2/registrations"
+        );
+        assert_eq!(
+            endpoints.conversation_service_url,
+            DEFAULT_CONVERSATION_SERVICE
+        );
+    }
+
+    #[test]
+    fn explicit_calling_registrar_replaces_an_inferred_front_origin() {
+        let inferred = discover_from_region_gtms(&json!({
+            "middleTier": "https://teams.cloud.microsoft/api/mt/amer"
+        }))
+        .unwrap();
+        let explicit = discover_from_region_gtms(&json!({
+            "calling_registrarUrl": "https://teams.microsoft.com/registrar/amer/registrations",
+            "calling_trouterUrl": "https://go-amer.trouter.teams.microsoft.com/v3/c"
+        }))
+        .unwrap();
+        let merged = explicit.merge_over(&inferred).into_endpoints();
+        assert_eq!(
+            merged.registrar,
+            "https://teams.microsoft.com/registrar/amer/registrations"
+        );
+        assert_eq!(
+            merged.trouter_host.as_deref(),
+            Some("go-amer.trouter.teams.microsoft.com")
         );
     }
 }

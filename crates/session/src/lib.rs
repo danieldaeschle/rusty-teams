@@ -1,6 +1,7 @@
 mod app;
 mod error;
 mod events;
+mod forget_sign_in;
 mod http;
 pub mod msal_key;
 mod native;
@@ -22,6 +23,7 @@ pub mod user_realm;
 pub use app::{App, MCAS_SUFFIX, Target, find_app_tab, has_login_tab, is_login_url, is_mcas_url};
 pub use error::{Error, Result};
 pub use events::{TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
+pub use forget_sign_in::{AfterForget, forget_sign_in_script};
 pub use native::ensure_crypto_provider;
 pub use page_script::token_acquirer_script;
 pub use personal_account::{
@@ -36,7 +38,7 @@ pub use request_count::take_request_counts;
 pub use scope::{GRAPH, IC3, NestedApp, PRESENCE, SPACES, Scope};
 pub use session::{
     ASKS_FOR_SIGN_IN_SCRIPT, DEFAULT_ENDPOINT, PERSONAL_SESSION_WITHDRAWN, Session, SessionConfig,
-    TabHold, UNSEAL_SCRIPT,
+    SessionLifetime, TabHold, UNSEAL_SCRIPT,
 };
 pub use token_plane::{CONSUMER_TENANT_ID, CONSUMERS_AUTHORITY, TokenPlane, TokenTransport};
 pub use trace::{RequestTrace, TraceSink};

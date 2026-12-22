@@ -36,7 +36,7 @@ use calling::effects::EffectsStage;
 use calling::gpu_effects::GpuEffects;
 use calling::mask::Mask;
 use calling::matte::{Planes, refine, tighten_edges};
-use calling::motion::{LumaGrid, propagate_for_display};
+use calling::motion::{LumaGrid, propagate};
 use calling::segmentation::FixedSegmenter;
 use calling::segmentation::model::{MEDIAPIPE, MODNET_LARGE, MODNET_SMALL, ModelSpec};
 use calling::segmentation::runtime::{Device, gpu_available};
@@ -532,13 +532,13 @@ fn replay_clip(
                 std::thread::sleep(wait);
             }
         }
-        let fresh = masks.refresh(|| copy_of(frame));
+        let fresh = masks.refresh_at(Duration::from_millis(ts), || copy_of(frame));
         // Wait briefly for the very first mask so offline replay measures steady-state frames.
         if !saw_valid_mask && masks.mask().is_empty() {
             let deadline = Instant::now() + Duration::from_secs(5);
             while masks.mask().is_empty() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(5));
-                let _ = masks.refresh(|| copy_of(frame));
+                let _ = masks.refresh_at(Duration::from_millis(ts), || copy_of(frame));
             }
         }
         if masks.mask().is_empty() {
@@ -550,12 +550,7 @@ fn replay_clip(
         saw_valid_mask = true;
 
         let prop_t0 = Instant::now();
-        let (shown, moved) =
-            propagate_for_display(masks.mask(), masks.reference(), &LumaGrid::of(frame));
-        let mut shown = Mask {
-            matte: shown.matte && !moved,
-            ..shown
-        };
+        let mut shown = propagate(masks.mask(), masks.reference(), &LumaGrid::of(frame));
         tighten_edges(&mut shown);
         let propagate_ms = prop_t0.elapsed().as_secs_f64() * 1000.0;
 

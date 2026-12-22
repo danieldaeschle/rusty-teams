@@ -88,7 +88,7 @@ pub enum Span {
     },
 }
 
-const BLOCK_ELEMENTS: [&str; 17] = [
+pub(crate) const BLOCK_ELEMENTS: [&str; 17] = [
     "p",
     "div",
     "h1",
@@ -107,7 +107,7 @@ const BLOCK_ELEMENTS: [&str; 17] = [
     "table",
     "figure",
 ];
-const SKIPPED_ELEMENTS: [&str; 4] = ["script", "style", "attachment", "head"];
+pub(crate) const SKIPPED_ELEMENTS: [&str; 4] = ["script", "style", "attachment", "head"];
 const LANGUAGE_PREFIX: &str = "language-";
 const EMOJI_ITEMTYPE: &str = "schema.skype.com/Emoji";
 const REPLY_ITEMTYPE: &str = "schema.skype.com/Reply";
