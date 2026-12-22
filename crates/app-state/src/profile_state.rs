@@ -82,6 +82,7 @@ impl AppState {
                 company: None,
                 office_location: None,
                 email: None,
+                user_principal_name: None,
                 work_phones: Vec::new(),
                 mobile_phone: None,
                 manager: None,
