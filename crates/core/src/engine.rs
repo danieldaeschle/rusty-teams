@@ -21,6 +21,7 @@ use crate::receipts::ReceiptCache;
 use crate::remote::{Remote, RemotePage};
 use crate::roster_event::thread_activity_record;
 use crate::scheduled::NOTES_CHAT_ID;
+use crate::user_writes::UserWrites;
 
 const EVENT_CAPACITY: usize = 64;
 const MAX_EMPTY_OLDER_PAGES: usize = 5;
@@ -125,11 +126,20 @@ pub struct SyncEngine<R: Remote = Graph> {
     my_tenant_id: OnceCell<String>,
     pub(crate) chat_list_settings_lock: tokio::sync::Mutex<()>,
     pub(crate) folder_source: Option<Arc<dyn FolderSource>>,
-    /// Counts completed section and pin writes, so a folder read that started before one of
-    /// them answers with older sections and must not overwrite them (issue #290).
-    pub(crate) folder_writes: AtomicU64,
-    /// Makes the counter check and the cache store one step against a completed write.
+    /// Section, pin and collapse writes, so a folder read that overlapped one answers with older
+    /// sections and must not overwrite them (issue #290).
+    pub(crate) folder_writes: UserWrites,
+    /// Channel and team hides and channel notification changes, for the team layout read.
+    pub(crate) layout_writes: UserWrites,
+    /// Skin tone and default reaction writes, for the chat list settings read.
+    pub(crate) settings_writes: UserWrites,
+    /// Makes a refresh's check and its cache store one step against a write's own store.
     pub(crate) folder_write_lock: tokio::sync::Mutex<()>,
+    /// The newest expand or collapse of each section, so an older one never stores over it.
+    pub(crate) folder_toggles: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    /// Per section, when its last expand or collapse started or finished, on `folder_toggle_seq`.
+    pub(crate) folder_toggles_touched: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    pub(crate) folder_toggle_seq: AtomicU64,
     pub(crate) presences: Mutex<HashMap<String, Presence>>,
     pub(crate) watched_presence: Mutex<HashSet<String>>,
     pub(crate) presence_endpoint: Mutex<Option<TrouterEndpoint>>,
@@ -195,8 +205,13 @@ impl<R: Remote> SyncEngine<R> {
             my_user_id: OnceCell::new(),
             my_tenant_id: OnceCell::new(),
             folder_source: None,
-            folder_writes: AtomicU64::new(0),
+            folder_writes: UserWrites::default(),
+            layout_writes: UserWrites::default(),
+            settings_writes: UserWrites::default(),
             folder_write_lock: tokio::sync::Mutex::new(()),
+            folder_toggles: std::sync::Mutex::default(),
+            folder_toggles_touched: std::sync::Mutex::default(),
+            folder_toggle_seq: AtomicU64::new(0),
             chat_list_settings_lock: tokio::sync::Mutex::new(()),
             presences: Mutex::new(HashMap::new()),
             watched_presence: Mutex::new(HashSet::new()),

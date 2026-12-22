@@ -833,9 +833,11 @@ impl<R: Remote> SyncEngine<R> {
         channel_id: &str,
         notifications: store::ChannelNotifications,
     ) -> Result<()> {
+        let _write = self.layout_writes.begin();
         self.remote
             .set_channel_notifications(channel_id, notifications)
             .await?;
+        let _guard = self.folder_write_lock.lock().await;
         self.store
             .set_channel_notifications(channel_id, notifications)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
