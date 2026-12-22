@@ -1295,25 +1295,27 @@ async fn fetch_changed_messages(
                 message_record(&chat_id, &graph)
             })
             .collect();
+        let prior_newest = store
+            .messages(&chat_id, None, 1)
+            .ok()
+            .and_then(|rows| rows.first().map(|row| row.created_at));
         if !records.is_empty() {
             if let Err(error) = store.upsert_messages(&records) {
                 log::warn!("personal messages for {chat_id} not stored: {error}");
                 continue;
             }
-            let cached_newest = store
-                .messages(&chat_id, None, 1)
-                .ok()
-                .and_then(|rows| rows.first().map(|row| row.created_at));
             let oldest = records.iter().map(|record| record.created_at).min();
             let gap = matches!(
-                (oldest, cached_newest),
+                (oldest, prior_newest),
                 (Some(page_oldest), Some(newest)) if page_oldest > newest
             );
             if let Err(error) = store.update_sync_state(&chat_id, |state| {
                 if (state.older_cursor.is_none() && state.oldest_loaded.is_none()) || gap {
                     state.older_cursor = page.next_url.clone();
                     state.has_more = page.next_url.is_some();
-                    if state.oldest_loaded.is_none() {
+                    // Only initialize oldest_loaded when no prior messages existed in cache,
+                    // so upgrading users never lose timeline access to already-stored rows.
+                    if state.oldest_loaded.is_none() && prior_newest.is_none() {
                         state.oldest_loaded = oldest;
                     }
                 }
@@ -1361,11 +1363,7 @@ pub async fn load_older_personal(
         })
         .collect();
     if !records.is_empty() {
-        if cursor.is_some() {
-            store.upsert_older_messages(&records)?;
-        } else {
-            store.upsert_messages(&records)?;
-        }
+        store.upsert_older_messages(&records)?;
     }
     let oldest = records.iter().map(|record| record.created_at).min();
     let has_more = page.next_url.is_some();
