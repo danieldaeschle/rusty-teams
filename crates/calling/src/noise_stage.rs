@@ -684,11 +684,28 @@ pub(crate) mod tests {
         for _ in 0..RECOVERY_RESET_FRAMES {
             assert!(!budget.record(fast));
         }
-        // Sustained fast frames cleared the earlier trip, so another full burst only cools down.
+        // Sustained fast frames cleared the earlier trip, so trips is back to 0:
+        // trip 1 and trip 2 must both cool down, and only trip 3 retires DeepFilterNet.
         for _ in 0..SLOW_FRAME_LIMIT {
             assert!(!budget.record(slow));
         }
         assert!(budget.in_cooldown());
+        for _ in 0..OVERLOAD_COOLDOWN_FRAMES {
+            budget.tick_cooldown();
+        }
+        assert!(!budget.in_cooldown());
+        for _ in 0..SLOW_FRAME_LIMIT {
+            assert!(!budget.record(slow));
+        }
+        assert!(budget.in_cooldown());
+        for _ in 0..OVERLOAD_COOLDOWN_FRAMES {
+            budget.tick_cooldown();
+        }
+        assert!(!budget.in_cooldown());
+        for _ in 1..SLOW_FRAME_LIMIT {
+            assert!(!budget.record(slow));
+        }
+        assert!(budget.record(slow));
     }
 
     #[test]
