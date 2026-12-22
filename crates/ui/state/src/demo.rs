@@ -1196,6 +1196,51 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&bot_messages());
 }
 
+/// Name, mailbox, seats, building. The third one is always taken.
+const MEETING_ROOMS: [(&str, &str, u32, &str); 6] = [
+    ("Aurora", "room-aurora@example.com", 7, "North"),
+    ("Basalt", "room-basalt@example.com", 4, "North"),
+    ("Cedar", "room-cedar@example.com", 12, "North"),
+    ("Delta", "room-delta@example.com", 7, "South"),
+    ("Ember", "room-ember@example.com", 2, "South"),
+    ("Fjord", "room-fjord@example.com", 20, "South"),
+];
+const TAKEN_ROOM: &str = MEETING_ROOMS[2].1;
+
+pub fn meeting_rooms() -> Vec<graph::MeetingRoom> {
+    MEETING_ROOMS
+        .into_iter()
+        .map(|(name, address, capacity, building)| graph::MeetingRoom {
+            name: name.to_owned(),
+            address: address.to_owned(),
+            capacity: Some(capacity),
+            building: Some(building.to_owned()),
+        })
+        .collect()
+}
+
+pub fn room_schedules(
+    addresses: &[String],
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Vec<chatsvc::PersonSchedule> {
+    addresses
+        .iter()
+        .map(|address| chatsvc::PersonSchedule {
+            email: address.clone(),
+            busy: (address == TAKEN_ROOM)
+                .then(|| chatsvc::BusyTime {
+                    start,
+                    end,
+                    status: "busy".to_owned(),
+                })
+                .into_iter()
+                .collect(),
+            error: None,
+        })
+        .collect()
+}
+
 fn photo(palette: &Palette) -> AvatarState {
     crate::data::avatar_state_from("image/png", encode_png(palette), false)
 }
@@ -1741,7 +1786,26 @@ fn bot_messages() -> Vec<MessageRecord> {
             ]
         }),
     ));
+    messages.push(bot_card_message(
+        "full-width",
+        at(0, 16, 7),
+        &full_width_card(),
+    ));
     messages
+}
+
+/// A card asking for the full width as Teams documents it, with a stretched bar across it.
+fn full_width_card() -> serde_json::Value {
+    let (option, _, percent) = POLL_RESULTS[0];
+    serde_json::json!({
+        "type": "AdaptiveCard",
+        "msteams": {"width": "Full"},
+        "body": [
+            {"type": "TextBlock", "weight": "bolder", "text": "Weekly digest"},
+            {"type": "TextBlock", "wrap": true, "isSubtle": true, "text": format!("Full width card. Most votes: {option}, {percent}%.")},
+            {"type": "Image", "url": poll_bar_url(percent), "size": "stretch", "spacing": "small", "altText": format!("{percent}%")}
+        ]
+    })
 }
 
 /// A Forms-style poll result: per option its name, the votes and a stretched percentage bar image without a height.

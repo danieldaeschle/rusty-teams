@@ -368,6 +368,7 @@ pub struct AppState {
     pub markdown_mode: bool,
     pub actions_on_right_click: bool,
     pub channel_post_order: crate::chat_settings_actions::ChannelPostOrder,
+    marking_channels_read: bool,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
@@ -382,6 +383,8 @@ pub struct AppState {
     pub call_camera: calling::DeviceChoice,
     pub call_input: calling::DeviceChoice,
     pub call_output: calling::DeviceChoice,
+    /// The device that also rings on incoming calls.
+    pub second_ringer: Option<crate::call::second_ringer::SecondRinger>,
     pub call_mic: calling::MicSettings,
     pub call_video_quality: calling::VideoQuality,
     pub call_effects: calling::CameraEffects,
@@ -662,6 +665,7 @@ impl AppState {
             markdown_mode,
             actions_on_right_click,
             channel_post_order,
+            marking_channels_read: false,
             demo_chat_desktop: HashMap::new(),
             call_share_motion: false,
             call_share_standout: false,
@@ -674,6 +678,7 @@ impl AppState {
             call_camera: calling::DeviceChoice::SystemDefault,
             call_input: calling::DeviceChoice::SystemDefault,
             call_output: calling::DeviceChoice::SystemDefault,
+            second_ringer: None,
             call_mic: calling::MicSettings::default(),
             call_video_quality: calling::VideoQuality::default(),
             call_effects: calling::CameraEffects::default(),
@@ -721,6 +726,7 @@ impl AppState {
         state.call_input = crate::call::load_input(&state.store);
         state.call_output = crate::call::load_output(&state.store);
         crate::call::apply_sound_output(&state.call_output);
+        state.second_ringer = crate::call::second_ringer::load_second_ringer(&state.store);
         state.call_mic = crate::call::load_mic(&state.store);
         state.call_video_quality = crate::call::load_video_quality(&state.store);
         state.call_effects = crate::call::load_camera_effects(&state.store);
@@ -2120,7 +2126,28 @@ impl AppState {
         self.reload_sidebar(cx);
     }
 
+    /// Reads the channels that sit in a chat folder, such as the favorite ones.
+    pub fn mark_folder_channels_read(&mut self, cx: &mut Context<Self>) {
+        let folders = &self.directory.folders;
+        let channels = self.sidebar.teams.iter().flat_map(|team| &team.channels);
+        let unread: Vec<String> = channels
+            .filter(|channel| channel.unread)
+            .filter(|channel| {
+                folders
+                    .iter()
+                    .any(|folder| folder.conversation_ids.contains(&channel.id))
+            })
+            .map(|channel| channel.id.clone())
+            .collect();
+        for channel_id in unread {
+            self.mark_channel_read(&channel_id, cx);
+        }
+    }
+
     pub fn mark_all_channels_read(&mut self, cx: &mut Context<Self>) {
+        if self.marking_channels_read {
+            return;
+        }
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
@@ -2129,11 +2156,15 @@ impl AppState {
             self.reload_sidebar(cx);
             return;
         };
+        self.marking_channels_read = true;
         self.run_chat_action(
             app_base::ui_locale::tr("sidebar.mark_all_read"),
             async move { engine.mark_all_channels_read().await },
-            |_, _| {},
-            |state, cx| state.reload_sidebar(cx),
+            |state, _| state.marking_channels_read = false,
+            |state, cx| {
+                state.marking_channels_read = false;
+                state.reload_sidebar(cx);
+            },
             cx,
         );
     }

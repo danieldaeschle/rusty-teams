@@ -21,6 +21,7 @@ const CHEVRON_WIDTH: f32 = 18.;
 const CHEVRON_GLYPH: f32 = 12.;
 pub const HEADER_CALL_TAG: &str = "header-call";
 pub const HEADER_CALL_OPTIONS_TAG: &str = "header-call-options";
+pub const HEADER_CHANNEL_MEET_TAG: &str = "header-channel-meet";
 const GROUP_KIND: &str = "group";
 const MEETING_KIND: &str = "meeting";
 
@@ -71,6 +72,12 @@ pub fn header_call_controls(
                 .into_any_element(),
         );
     }
+    if let Selection::Channel(channel_id) = selection
+        && !running
+        && state.mode.capabilities().calls()
+    {
+        controls.push(channel_meet_now_button(app, channel_id, compact));
+    }
     let callable = chat.is_some_and(|chat| {
         is_echo_chat(chat) || plan_for_chat(chat, state.directory.me.as_ref()).is_some()
     });
@@ -79,6 +86,44 @@ pub fn header_call_controls(
         controls.push(call_split_button(app, &chat.id, meet_now, compact));
     }
     controls
+}
+
+/// Teams' "Meet now" in a channel header: starts a channel meeting, whose post the calling
+/// service adds to the channel once the call runs.
+fn channel_meet_now_button(app: &Entity<AppState>, channel_id: &str, compact: bool) -> AnyElement {
+    let app = app.clone();
+    let channel_id = channel_id.to_owned();
+    Button::new(HEADER_CHANNEL_MEET_TAG)
+        .ghost()
+        .h(px(BUTTON_SIZE))
+        .map(|button| {
+            if compact {
+                button.p_0().w(px(BUTTON_SIZE))
+            } else {
+                button.px(px(8.))
+            }
+        })
+        .tooltip(tr("calls.chrome.meet_now"))
+        .debug_selector(|| HEADER_CHANNEL_MEET_TAG.into())
+        .child(
+            h_flex()
+                .gap(px(6.))
+                .items_center()
+                .child(icon(IconName::Video, GLYPH_SIZE, theme::text_soft()))
+                .when(!compact, |row| {
+                    row.child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(tr("calls.chrome.meet_now")),
+                    )
+                }),
+        )
+        .on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| state.start_channel_meeting(&channel_id, cx));
+        })
+        .into_any_element()
 }
 
 fn start_call(app: &Entity<AppState>, chat_id: &str, with_video: bool, cx: &mut App) {

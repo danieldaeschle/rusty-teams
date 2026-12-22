@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui_kit::App;
 
 use super::platform;
+use super::second_ringer::SecondRinger;
 
 pub const TEAMS_SOUND_BASE_URL: &str = chatsvc::teams_cdn::SOUND_BASE_URL;
 const SOUND_DIRECTORY: &str = "sounds";
@@ -101,6 +102,30 @@ pub fn start(file_name: &'static str, looped: bool, cx: &App) -> SoundHandle {
             {
                 platform::play_mp3_until(bytes, looped, flag);
             }
+        })
+        .detach();
+    SoundHandle { stop }
+}
+
+/// Rings until the handle drops, on the call output and on the second device if there is one.
+pub fn start_ring(
+    file_name: &'static str,
+    second_ringer: Option<SecondRinger>,
+    cx: &App,
+) -> SoundHandle {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let loading = load(file_name, cx);
+    cx.background_executor()
+        .spawn(async move {
+            let Some(bytes) = loading.await else { return };
+            if flag.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Some(ringer) = second_ringer {
+                platform::play_second_ring(bytes.clone(), ringer, flag.clone());
+            }
+            platform::play_mp3_until(bytes, true, flag);
         })
         .detach();
     SoundHandle { stop }

@@ -1409,6 +1409,12 @@ impl Composer {
         self.editing.is_some()
     }
 
+    pub fn is_editing_message(&self, message_id: &str) -> bool {
+        self.editing
+            .as_ref()
+            .is_some_and(|edit| edit.scheduled.is_none() && edit.message_id == message_id)
+    }
+
     pub fn is_editing_post(&self) -> bool {
         self.editing.as_ref().is_some_and(|edit| edit.post)
     }
