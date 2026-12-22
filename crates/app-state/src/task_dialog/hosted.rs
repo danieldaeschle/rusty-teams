@@ -107,8 +107,11 @@ async fn apply(
         }
         Effect::Submit(result) => {
             let scope = dialog.scope.clone();
+            let recipient = dialog.recipient.clone();
             let next = state
-                .update(cx, |state, cx| state.submit_url_dialog(scope, result, cx))
+                .update(cx, |state, cx| {
+                    state.submit_url_dialog(scope, recipient, result, cx)
+                })
                 .await;
             match next {
                 UrlDialogNext::Close => handle.close(),

@@ -277,11 +277,22 @@ name = "app"
 version = "0.11.0"
 dependencies = [
  "agents",
+ "app-agents",
  "app-base",
+ "app-calendar",
+ "app-call",
  "app-call-model",
+ "app-cards",
+ "app-composer",
+ "app-conversation",
+ "app-notify",
+ "app-people",
+ "app-settings",
+ "app-sidebar",
  "app-state",
  "app-ui-kit",
- "arboard",
+ "app-viewers",
+ "app-widgets",
  "browser",
  "calling",
  "chatsvc",
@@ -289,29 +300,34 @@ dependencies = [
  "directories",
  "embed-resource",
  "gpui-kit",
- "gpui-pre-linux",
  "gpui-pre-reqwest-client",
- "graph",
  "image",
- "libc",
- "libloading 0.8.9",
  "log",
- "mcp",
- "mermaid-rs-renderer",
  "objc2 0.6.5",
  "regex",
- "resvg 0.46.0",
  "rustc-hash 2.1.5",
- "serde",
  "serde_json",
  "session",
  "store",
  "teams-core",
  "tempfile",
  "tokio",
- "url",
  "uuid",
  "webview",
+]
+
+[[package]]
+name = "app-agents"
+version = "0.11.0"
+dependencies = [
+ "agents",
+ "app-base",
+ "app-state",
+ "app-ui-kit",
+ "app-widgets",
+ "chrono",
+ "gpui-kit",
+ "store",
 ]
 
 [[package]]
@@ -347,6 +363,7 @@ dependencies = [
  "ring",
  "rodio",
  "rust-i18n",
+ "rust-i18n-support",
  "serde",
  "serde_json",
  "session",
@@ -368,6 +385,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-calendar"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "app-people",
+ "app-state",
+ "app-ui-kit",
+ "app-widgets",
+ "chatsvc",
+ "chrono",
+ "gpui-kit",
+ "image",
+ "mcp",
+ "store",
+ "teams-core",
+ "url",
+]
+
+[[package]]
+name = "app-call"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "app-call-model",
+ "app-conversation",
+ "app-people",
+ "app-state",
+ "app-ui-kit",
+ "app-viewers",
+ "app-widgets",
+ "calling",
+ "chrono",
+ "gpui-kit",
+ "image",
+ "store",
+]
+
+[[package]]
 name = "app-call-model"
 version = "0.11.0"
 dependencies = [
@@ -386,6 +441,160 @@ dependencies = [
  "teams-core",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "app-cards"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "app-state",
+ "app-ui-kit",
+ "app-viewers",
+ "app-widgets",
+ "gpui-kit",
+ "image",
+ "serde_json",
+ "store",
+ "teams-core",
+ "tempfile",
+]
+
+[[package]]
+name = "app-composer"
+version = "0.11.0"
+dependencies = [
+ "agents",
+ "app-base",
+ "app-people",
+ "app-state",
+ "app-ui-kit",
+ "app-widgets",
+ "arboard",
+ "chatsvc",
+ "chrono",
+ "gpui-kit",
+ "graph",
+ "image",
+ "log",
+ "serde",
+ "serde_json",
+ "session",
+ "store",
+ "teams-core",
+ "tempfile",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "app-conversation"
+version = "0.11.0"
+dependencies = [
+ "agents",
+ "app-agents",
+ "app-base",
+ "app-cards",
+ "app-composer",
+ "app-people",
+ "app-state",
+ "app-ui-kit",
+ "app-viewers",
+ "app-widgets",
+ "calling",
+ "chatsvc",
+ "chrono",
+ "gpui-kit",
+ "graph",
+ "mcp",
+ "serde_json",
+ "session",
+ "store",
+ "teams-core",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "webview",
+]
+
+[[package]]
+name = "app-notify"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "app-state",
+ "app-ui-kit",
+ "app-widgets",
+ "calling",
+ "chatsvc",
+ "chrono",
+ "gpui-kit",
+ "image",
+ "store",
+ "teams-core",
+]
+
+[[package]]
+name = "app-people"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "app-state",
+ "app-ui-kit",
+ "app-widgets",
+ "chatsvc",
+ "chrono",
+ "gpui-kit",
+ "graph",
+ "store",
+ "teams-core",
+ "tokio",
+]
+
+[[package]]
+name = "app-settings"
+version = "0.11.0"
+dependencies = [
+ "app-agents",
+ "app-base",
+ "app-notify",
+ "app-people",
+ "app-state",
+ "app-ui-kit",
+ "app-widgets",
+ "browser",
+ "calling",
+ "chatsvc",
+ "chrono",
+ "directories",
+ "gpui-kit",
+ "log",
+ "mcp",
+ "serde",
+ "serde_json",
+ "store",
+ "teams-core",
+]
+
+[[package]]
+name = "app-sidebar"
+version = "0.11.0"
+dependencies = [
+ "app-agents",
+ "app-base",
+ "app-people",
+ "app-state",
+ "app-ui-kit",
+ "app-widgets",
+ "chatsvc",
+ "chrono",
+ "gpui-kit",
+ "mcp",
+ "serde_json",
+ "store",
+ "teams-core",
+ "tempfile",
 ]
 
 [[package]]
@@ -435,6 +644,47 @@ dependencies = [
  "teams-core",
  "unicode-bidi",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "app-viewers"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "app-state",
+ "app-ui-kit",
+ "app-widgets",
+ "gpui-kit",
+ "image",
+ "libc",
+ "libloading 0.8.9",
+ "log",
+ "mermaid-rs-renderer",
+ "resvg 0.46.0",
+ "store",
+ "teams-core",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "app-widgets"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "app-state",
+ "app-ui-kit",
+ "calling",
+ "chatsvc",
+ "chrono",
+ "gpui-kit",
+ "gpui-pre-linux",
+ "image",
+ "mcp",
+ "store",
+ "teams-core",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -1443,7 +1693,7 @@ dependencies = [
  "iana-time-zone",
  "log",
  "percent-encoding",
- "quick-xml 0.37.5",
+ "quick-xml",
  "rand 0.9.5",
  "reqwest 0.13.5",
  "rrule",
@@ -6104,8 +6354,6 @@ dependencies = [
 [[package]]
 name = "nokhwa-core"
 version = "0.1.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1cba20bebd3bd9ae22f9273ade5bbe49da3e047c8512b53fbaf8b4b9c80d496"
 dependencies = [
  "bytes",
  "image",
@@ -7545,15 +7793,6 @@ name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
-
-[[package]]
-name = "quick-xml"
-version = "0.37.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "331e97a1af0bf59823e6eadffe373d7b27f485be8748f71471c662c1f269b7fb"
-dependencies = [
- "memchr",
-]
 
 [[package]]
 name = "quick-xml"
@@ -10939,7 +11178,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "338e30461b3a2b67d70eb30a6d89f8e0c93a833e07d2ae89085cd070c4a00ac0"
 dependencies = [
  "proc-macro2",
- "quick-xml 0.41.0",
+ "quick-xml",
  "quote",
 ]
 
@@ -11024,7 +11263,6 @@ dependencies = [
 name = "webview"
 version = "0.11.0"
 dependencies = [
- "app-base",
  "serde_json",
  "session",
  "tokio",
@@ -12093,7 +12331,7 @@ checksum = "a6c2ad15e0e922856ee89afe862b8992334bbe7953adad56cd1199358cb30566"
 dependencies = [
  "bitflags 2.13.2",
  "libc",
- "quick-xml 0.41.0",
+ "quick-xml",
  "x11",
 ]
 

@@ -91,7 +91,8 @@ Expect dropped audio or video, failed joins and crashes. For an important call, 
 <summary><b>Agents (MCP)</b></summary>
 
 - Local MCP server, off by default (Settings > MCP)
-- Agents read the chats you allow and propose replies or reactions. You send them, agents never do.
+- Choose which chats and channels agents can read. With write access, they can also send messages, edit or delete your messages, and add or remove your reactions.
+- You review each change by default. You can [skip review temporarily in one chat](docs/agent-actions.md#message-permissions).
 - One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor
 - Hand a message to a coding-agent CLI from the message toolbar
 
@@ -126,7 +127,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 - The browser runs headless with its own profile and only shows a window when Teams asks you to sign in.
 - `--endpoint` connects to a Chrome you started yourself.
 - On macOS, if clicking Chrome in the Dock opens no window after Rusty Teams starts, quit both apps and run `open --env TEAMS_CHROME_FIRST=1 -a "Rusty Teams"`. For that run, Rusty Teams starts Google Chrome hidden before its own headless Chrome if Chrome is closed. This can restore personal tabs. The two profiles stay separate.
-- On macOS, the Firefox Dock icon can activate the headless Teams session without opening a window. Run `open -n -a Firefox` to open your regular Firefox window, or pick a different Teams session browser under Settings > General.
+- On macOS, Rusty Teams starts Firefox, Zen, LibreWolf or Floorp in the background first when that app is closed, so the Dock icon still opens your own browser. This can restore personal tabs. The two profiles stay separate.
 
 </details>
 
@@ -221,9 +222,21 @@ Google Calendar refresh tokens use the OS keyring, keyed by account id; access t
 
 | Crate | Job |
 |---|---|
-| `app` | GPUI desktop app, binary `teams` |
+| `app` | Binary `teams`: main window, sign-in, loaded orgs, quitting |
 | `app-state` | Session the window reads and writes: chats, rows, call actions |
 | `app-call-model` | Call window state: tiles, roster, stage, captions |
+| `app-conversation` | The open chat or channel: messages, posts, reactions, proposals |
+| `app-composer` | Message composer, toolbars, attachments |
+| `app-call` | Call and meeting windows, pre-join, calls page |
+| `app-calendar` | Calendar views, event dialog, meeting proposals |
+| `app-sidebar` | Rail, chat and channel list, activity panel, status menu |
+| `app-notify` | Notification center, toasts and call cards |
+| `app-settings` | Settings dialog |
+| `app-agents` | Agents panel, start dialog and settings |
+| `app-people` | Profile card, switcher, new chat, chat and channel menus |
+| `app-viewers` | Image, video and text viewer, Mermaid diagrams |
+| `app-cards` | Adaptive cards and task dialogs |
+| `app-widgets` | Shared views that read the app state: avatar, title bar, shortcuts |
 | `app-ui-kit` | Shared widgets: message text, layout, settings controls |
 | `app-base` | Theme, formatting, diagnostics, images, updater |
 | `agents` | Local coding-agent CLIs: profiles, actions, running a prompt |

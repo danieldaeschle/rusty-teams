@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Weak};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -19,6 +19,9 @@ use crate::transport::{CdpTransport, Transport};
 use crate::trusted_url::may_carry_credentials;
 
 pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:9222";
+/// Detail of the [`Error::LoginRequired`] a revoked personal session returns.
+pub const PERSONAL_SESSION_WITHDRAWN: &str =
+    "the personal session no longer matches the expected account";
 pub const UNSEAL_SCRIPT: &str = include_str!("../assets/unseal.js");
 /// Page function: true when Teams web asks the active account to sign in again.
 pub const ASKS_FOR_SIGN_IN_SCRIPT: &str = include_str!("../assets/asks_for_sign_in.js");
@@ -98,6 +101,21 @@ struct TokenSearch {
     ungranted: HashSet<App>,
 }
 
+static NEXT_CACHE_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_cache_id() -> u64 {
+    NEXT_CACHE_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionLifetime(Weak<AtomicU64>);
+
+impl SessionLifetime {
+    pub fn ended(&self) -> bool {
+        self.0.strong_count() == 0
+    }
+}
+
 #[derive(Clone)]
 pub struct Session {
     pub(crate) transport: Arc<dyn Transport>,
@@ -110,7 +128,11 @@ pub struct Session {
     /// Scope -> lock held by the one caller that reloads and waits for its token.
     token_waits: Arc<std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     native: Option<Arc<NativeHttp>>,
+    cache_id: u64,
+    cache_epoch: Arc<AtomicU64>,
     tenant: Option<Arc<str>>,
+    /// Set when a personal account mismatch withdraws this session. Clones share the flag.
+    revoked: Arc<AtomicBool>,
 }
 
 impl Session {
@@ -129,6 +151,8 @@ impl Session {
         transport.check().await?;
         Ok(Session {
             native: native_http(&config),
+            cache_id: next_cache_id(),
+            cache_epoch: Arc::new(AtomicU64::new(0)),
             tenant: None,
             transport,
             tabs: Self::page_connections(&config),
@@ -136,7 +160,25 @@ impl Session {
             force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
+            revoked: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// Stops further page work through this session and its clones after a personal account mismatch.
+    pub fn revoke(&self) {
+        self.revoked.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_revoked(&self) -> bool {
+        self.revoked.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn ensure_live(&self) -> Result<()> {
+        if self.is_revoked() {
+            Err(Error::LoginRequired(PERSONAL_SESSION_WITHDRAWN.into()))
+        } else {
+            Ok(())
+        }
     }
 
     /// The personal path runs its own app set, so the queue follows the config.
@@ -165,6 +207,8 @@ impl Session {
     pub fn in_tenant(&self, tenant_id: &str) -> Session {
         Session {
             native: native_http(&self.config),
+            cache_id: next_cache_id(),
+            cache_epoch: Arc::new(AtomicU64::new(0)),
             force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
@@ -176,6 +220,22 @@ impl Session {
     /// The tenant set with [`Session::in_tenant`]; `None` is the account's home tenant.
     pub fn tenant(&self) -> Option<&str> {
         self.tenant.as_deref()
+    }
+
+    /// Whether this session sends eligible work requests from Rust ([`SessionConfig::native_http`]).
+    pub fn is_native(&self) -> bool {
+        self.native.is_some()
+    }
+
+    /// Key shared by clones of the same session/tenant, distinct across [`Session::with_transport`]
+    /// and [`Session::in_tenant`], and bumped on [`Session::end_token_cooldowns`] / [`Session::close`].
+    pub fn cache_key(&self) -> (u64, u64) {
+        (self.cache_id, self.cache_epoch.load(Ordering::Acquire))
+    }
+
+    /// Ends with the last clone of this session, so a cache can drop what it holds for it.
+    pub fn lifetime(&self) -> SessionLifetime {
+        SessionLifetime(Arc::downgrade(&self.cache_epoch))
     }
 
     pub async fn request(
@@ -230,9 +290,14 @@ impl Session {
         let mut results: Vec<Option<ApiResponse>> = vec![None; requests.len()];
         let mut pending: Vec<usize> = Vec::with_capacity(requests.len());
         for (index, request) in requests.iter().enumerate() {
-            // Anonymous skips the host check, so it may only stay anonymous while no token rides in the body.
+            // Anonymous skips the host check, so it may only stay anonymous while no token rides in the body or headers.
+            let has_auth_header = request
+                .headers
+                .iter()
+                .any(|(name, _)| crate::native::is_credential_header(name));
             let allowed = if request.anonymous {
                 request.body_tokens.is_empty()
+                    && (!has_auth_header || may_carry_credentials(&request.url))
             } else {
                 may_carry_credentials(&request.url)
             };
@@ -276,8 +341,13 @@ impl Session {
                 trace.finish(&statuses, path == Path::Page);
                 trace.set_phase(Phase::RetryWait);
             }
-            let unauthorized_first_try =
-                attempt == 0 && answers.iter().any(|answer| answer.status == 401);
+            // Only non-anonymous 401s reflect a stale AAD bearer managed by Session;
+            // anonymous requests (such as AMS with skype_token) handle their own 401 retry.
+            let unauthorized_first_try = attempt == 0
+                && pending
+                    .iter()
+                    .zip(&answers)
+                    .any(|(&index, answer)| !requests[index].anonymous && answer.status == 401);
             if unauthorized_first_try {
                 // A CAE-revoked token stays unexpired in the app cache, so only a refresh-token grant replaces it.
                 forced.arm();
@@ -295,7 +365,8 @@ impl Session {
             let mut throttled_any = false;
             for (&index, answer) in pending.iter().zip(answers) {
                 throttled_any |= answer.status == 429;
-                let throttled = answer.status == 429 || (attempt == 0 && answer.status == 401);
+                let throttled = answer.status == 429
+                    || (attempt == 0 && !requests[index].anonymous && answer.status == 401);
                 results[index] = Some(answer);
                 if throttled {
                     retry.push(index);
@@ -354,6 +425,7 @@ impl Session {
                 crate::native::TOKEN_BODY,
                 &json!({}),
                 force_refresh,
+                false,
             )
             .await?
         {
@@ -372,6 +444,7 @@ impl Session {
     }
 
     pub async fn close(&self) {
+        self.cache_epoch.fetch_add(1, Ordering::AcqRel);
         self.drop_all().await;
     }
 
@@ -390,6 +463,7 @@ impl Session {
 
     /// Lets the next request for every scope wait for a token again, e.g. right after sign-in.
     pub fn end_token_cooldowns(&self) {
+        self.cache_epoch.fetch_add(1, Ordering::AcqRel);
         self.no_token_until.lock().unwrap().clear();
     }
 
@@ -509,7 +583,7 @@ impl Session {
                     refusals = if refused { refusals + 1 } else { 0 };
                     let login_pending = self
                         .transport
-                        .diagnose()
+                        .diagnose(self.config.apps)
                         .await
                         .is_ok_and(|diagnosis| diagnosis.login_pending);
                     on_login_page_since = if login_pending {
@@ -529,7 +603,7 @@ impl Session {
                 );
             }
         }
-        let diagnosis = self.transport.diagnose().await?;
+        let diagnosis = self.transport.diagnose(self.config.apps).await?;
         if diagnosis.login_pending {
             return Err(Error::LoginRequired("sign in in the browser window".into()));
         }
@@ -631,7 +705,10 @@ impl Session {
         method: &str,
         params: Value,
     ) -> Result<Option<Value>> {
-        let mut slot = self.tabs[&app].lock().await;
+        let Some(tab) = self.tabs.get(&app) else {
+            return Ok(None);
+        };
+        let mut slot = tab.lock().await;
         if slot.is_none() {
             let Some((control, _)) = self.transport.open(app, false).await? else {
                 return Ok(None);
@@ -639,9 +716,16 @@ impl Session {
             *slot = Some(control);
         }
         let control = slot.as_ref().expect("connection set above");
-        let outcome = control.call(method, params).await;
+        let mut outcome = control.call(method, params.clone()).await;
         if outcome.is_err() {
             *slot = None;
+            // The tab died with a sleeping browser. Open again (which wakes it) and retry once.
+            if let Some((control, _)) = self.transport.open(app, false).await? {
+                outcome = control.call(method, params).await;
+                if outcome.is_ok() {
+                    *slot = Some(control);
+                }
+            }
         }
         outcome.map(Some)
     }
@@ -655,28 +739,28 @@ impl Session {
     /// cache. Works over CDP for WebView2 and a managed Chrome session, and over BiDi for Firefox
     /// through the `storage` module.
     pub async fn persist_msal_key(&self) -> Result<bool> {
-        if !self.can_persist_msal_key() {
+        if !self.can_persist_msal_key() || self.transport.resting() {
             return Ok(false);
         }
         let now_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs());
-        let Some(cookies) = self
-            .cdp_in(App::Teams, "Storage.getCookies", json!({}))
-            .await?
-        else {
-            return Ok(false);
-        };
-        let Some(params) = crate::msal_key::persisted_key_cookies(&cookies, now_secs) else {
-            return Ok(false);
-        };
-        let Some(_) = self
-            .cdp_in(App::Teams, "Storage.setCookies", params)
-            .await?
-        else {
-            return Ok(false);
-        };
-        Ok(true)
+        for app in self.config.apps.iter().copied() {
+            let Some(cookies) = self.cdp_in(app, "Storage.getCookies", json!({})).await? else {
+                continue;
+            };
+            let Some(params) = crate::msal_key::persisted_key_cookies(&cookies, now_secs) else {
+                continue;
+            };
+            if self
+                .cdp_in(app, "Storage.setCookies", params)
+                .await?
+                .is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(crate) async fn evaluate_in_allowing(
@@ -684,8 +768,10 @@ impl Session {
         app: App,
         expression: &str,
         extra: Duration,
+        has_write: bool,
     ) -> Result<Option<Value>> {
-        self.evaluate_request(app, expression, extra, false).await
+        self.evaluate_request(app, expression, extra, has_write)
+            .await
     }
 
     async fn evaluate_request(
@@ -695,25 +781,72 @@ impl Session {
         extra: Duration,
         has_write: bool,
     ) -> Result<Option<Value>> {
-        let mut slot = self.tabs[&app].lock().await;
+        let Some(tab) = self.tabs.get(&app) else {
+            return Ok(None);
+        };
+        let mut slot = tab.lock().await;
+        // Recheck after the queue wait: a revoke can land while this call is blocked.
+        self.ensure_live()?;
+        // Sleep stops the browser but leaves this connection. Drop it so the next call opens
+        // again, which wakes the browser, instead of writing into a dead tab.
+        if self.transport.resting() {
+            *slot = None;
+        }
         if slot.is_none() {
             let Some((control, _)) = self.transport.open(app, false).await? else {
+                // A revoke during open must stay LoginRequired, not look like a missing tab.
+                self.ensure_live()?;
                 return Ok(None);
             };
             *slot = Some(control);
         }
+        self.ensure_live()?;
         let control = slot.as_ref().expect("connection set above");
-        let outcome = control
-            .evaluate_request(expression, self.config.evaluate_timeout + extra, has_write)
+        let mut outcome = control
+            .evaluate_request(
+                expression.clone(),
+                self.config.evaluate_timeout + extra,
+                has_write,
+            )
             .await;
         if outcome.is_err() {
             *slot = None;
+            // A write that already left must not run twice. A read can reopen: after sleep the
+            // old tab connection is dead, and the reopen wakes the browser on the park page.
+            if !has_write {
+                // A revoke during the first read must stay LoginRequired, not retry on a new tab.
+                self.ensure_live()?;
+                match self.transport.open(app, false).await {
+                    Ok(Some((control, _))) => {
+                        self.ensure_live()?;
+                        outcome = control
+                            .evaluate_request(
+                                expression,
+                                self.config.evaluate_timeout + extra,
+                                has_write,
+                            )
+                            .await;
+                        if outcome.is_ok() {
+                            *slot = Some(control);
+                        }
+                    }
+                    Ok(None) => {
+                        self.ensure_live()?;
+                    }
+                    Err(error) => {
+                        self.ensure_live()?;
+                        return Err(error);
+                    }
+                }
+            }
         }
         outcome.map(Some)
     }
 
     async fn drop_connection(&self, app: App) {
-        *self.tabs[&app].lock().await = None;
+        if let Some(tab) = self.tabs.get(&app) {
+            *tab.lock().await = None;
+        }
     }
 
     async fn drop_all(&self) {
@@ -860,7 +993,7 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+        fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
             Box::pin(async { Ok(Diagnosis::default()) })
         }
 
@@ -945,6 +1078,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_anonymous_request_with_auth_headers_is_refused_for_foreign_hosts() {
+        let session =
+            Session::with_transport(Arc::new(HoldRecorder::default()), SessionConfig::default())
+                .await
+                .unwrap();
+        let req_auth = Request::anonymous_binary_get(
+            "https://evil.example/v1/objects/1/views/imgo",
+            vec![("Authorization".into(), "skype_token secret".into())],
+        );
+        let req_skype = Request::anonymous_binary_get(
+            "https://evil.example/v1/objects/1/views/imgo",
+            vec![("x-skypetoken".into(), "secret".into())],
+        );
+        let answers = session
+            .batch(&[req_auth, req_skype], &Scope::graph("x"))
+            .await
+            .unwrap();
+        assert_eq!(answers[0].status, 0);
+        assert_eq!(answers[1].status, 0);
+    }
+
+    #[tokio::test]
+    async fn session_cache_id_tracks_session_and_tenant_boundaries() {
+        let mut config = SessionConfig::default();
+        config.native_http = true;
+        let first = Session::with_transport(Arc::new(HoldRecorder::default()), config.clone())
+            .await
+            .unwrap();
+        let second = Session::with_transport(Arc::new(HoldRecorder::default()), config)
+            .await
+            .unwrap();
+        assert!(first.is_native());
+        assert_eq!(first.cache_key(), first.clone().cache_key());
+        assert_eq!(
+            first.cache_key(),
+            first.with_independent_page_queue().cache_key()
+        );
+        assert_ne!(first.cache_key(), second.cache_key());
+        assert_ne!(
+            first.cache_key(),
+            first.in_tenant("guest-tenant").cache_key()
+        );
+        let before = first.cache_key();
+        first.end_token_cooldowns();
+        assert_ne!(before, first.cache_key());
+        let before_close = first.cache_key();
+        first.close().await;
+        assert_ne!(before_close, first.cache_key());
+
+        let guest = first.in_tenant("guest-tenant");
+        let (clone, lifetime) = (guest.clone(), guest.lifetime());
+        drop(guest);
+        assert!(!lifetime.ended());
+        drop(clone);
+        assert!(lifetime.ended());
+        assert!(!first.lifetime().ended());
+
+        let personal = Session::with_transport(
+            Arc::new(HoldRecorder::default()),
+            SessionConfig::for_personal(),
+        )
+        .await
+        .unwrap();
+        assert!(!personal.is_native());
+    }
+
+    #[tokio::test]
     async fn a_body_token_placeholder_copied_into_the_data_is_refused() {
         let session =
             Session::with_transport(Arc::new(HoldRecorder::default()), SessionConfig::default())
@@ -1001,7 +1201,7 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+        fn diagnose(&self, _: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
             Box::pin(async { Ok(Diagnosis::default()) })
         }
 
@@ -1412,5 +1612,222 @@ mod tests {
         );
         assert_eq!(retry_wait(Some("-3"), default), default);
         assert_eq!(retry_wait(Some("1e20"), default), default);
+    }
+
+    #[tokio::test]
+    async fn personal_session_does_not_panic_on_teams_lookups_or_persist_msal_key() {
+        let session = Session::with_transport(
+            Arc::new(HoldRecorder::default()),
+            SessionConfig::for_personal(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(session.persist_msal_key().await.unwrap(), false);
+        assert_eq!(
+            session
+                .cdp_in(App::Teams, "Storage.getCookies", json!({}))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            session
+                .evaluate_in_allowing(App::Teams, "1", Duration::ZERO, false)
+                .await
+                .unwrap(),
+            None
+        );
+        session.drop_connection(App::Teams).await;
+        let token_err = session
+            .run_with_token(
+                App::Teams,
+                &Scope::graph("User.Read"),
+                "return token;",
+                &json!({}),
+                false,
+                false,
+            )
+            .await;
+        assert!(matches!(token_err, Err(Error::NoAppTab)), "{token_err:?}");
+    }
+
+    struct RestingTab {
+        inner: Arc<ScriptedTab>,
+        resting: AtomicBool,
+        opens: AtomicUsize,
+    }
+
+    impl Transport for RestingTab {
+        fn check(&self) -> BoxFuture<'_, Result<()>> {
+            self.inner.check()
+        }
+
+        fn open(&self, app: App, with_events: bool) -> BoxFuture<'_, Result<Option<OpenedTab>>> {
+            self.opens.fetch_add(1, Ordering::SeqCst);
+            self.resting.store(false, Ordering::SeqCst);
+            self.inner.open(app, with_events)
+        }
+
+        fn wake(&self, app: App) -> BoxFuture<'_, Result<()>> {
+            self.inner.wake(app)
+        }
+
+        fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
+            self.inner.diagnose(apps)
+        }
+
+        fn resting(&self) -> bool {
+            self.resting.load(Ordering::SeqCst)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_after_sleep_reopens_the_tab_instead_of_using_the_dead_connection() {
+        let tab = ScriptedTab::answering(vec![json!(1), json!(2)]);
+        let transport = Arc::new(RestingTab {
+            inner: tab,
+            resting: AtomicBool::new(false),
+            opens: AtomicUsize::new(0),
+        });
+        let session = Session::with_transport(transport.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        session
+            .evaluate_in_allowing(App::Teams, "1", Duration::ZERO, true)
+            .await
+            .unwrap();
+        assert_eq!(transport.opens.load(Ordering::SeqCst), 1);
+        transport.resting.store(true, Ordering::SeqCst);
+        let answer = session
+            .evaluate_in_allowing(App::Teams, "2", Duration::ZERO, true)
+            .await
+            .unwrap();
+        assert_eq!(answer, Some(json!(2)));
+        assert_eq!(transport.opens.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_page_write_is_not_sent_again() {
+        let tab = ScriptedTab::answering(Vec::new());
+        let session = Session::with_transport(
+            tab.clone(),
+            SessionConfig {
+                evaluate_timeout: Duration::from_millis(50),
+                ..SessionConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        let pending = {
+            let session = session.clone();
+            tokio::spawn(async move {
+                session
+                    .evaluate_in_allowing(App::Teams, "write", Duration::ZERO, true)
+                    .await
+            })
+        };
+        let started = Instant::now();
+        while tab.expressions().is_empty() {
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "the write never reached the tab"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let outcome = pending.await.unwrap();
+        assert!(outcome.is_err(), "{outcome:?}");
+        assert_eq!(tab.expressions(), ["write"]);
+    }
+
+    struct FailFirstRead {
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+        opens: Arc<AtomicUsize>,
+        evaluates: Arc<AtomicUsize>,
+    }
+
+    impl Transport for FailFirstRead {
+        fn check(&self) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(&self, app: App, _with_events: bool) -> BoxFuture<'_, Result<Option<OpenedTab>>> {
+            let entered = self.entered.clone();
+            let release = self.release.clone();
+            let opens = self.opens.clone();
+            let evaluates = self.evaluates.clone();
+            Box::pin(async move {
+                if app != App::Teams {
+                    return Ok(None);
+                }
+                opens.fetch_add(1, Ordering::SeqCst);
+                let crate::events::TabChannel {
+                    control,
+                    mut commands,
+                    ..
+                } = crate::events::TabChannel::new(false);
+                tokio::spawn(async move {
+                    while let Some(mut command) = commands.recv().await {
+                        if !command.begin_dispatch() {
+                            continue;
+                        }
+                        if command.method != "Runtime.evaluate" {
+                            command.respond(Ok(json!({})));
+                            continue;
+                        }
+                        let n = evaluates.fetch_add(1, Ordering::SeqCst) + 1;
+                        if n == 1 {
+                            entered.notify_one();
+                            release.notified().await;
+                            command.respond(Err(Error::Cdp("tab closed".into())));
+                        } else {
+                            command.respond(Ok(json!({"result": {"value": 1}})));
+                        }
+                    }
+                });
+                Ok(Some((control, None)))
+            })
+        }
+
+        fn wake(&self, _app: App) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
+            Box::pin(async { Ok(Diagnosis::default()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_revoked_read_does_not_retry_on_a_new_tab() {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let transport = Arc::new(FailFirstRead {
+            entered: entered.clone(),
+            release: release.clone(),
+            opens: Arc::new(AtomicUsize::new(0)),
+            evaluates: Arc::new(AtomicUsize::new(0)),
+        });
+        let session = Session::with_transport(transport.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let pending = {
+            let session = session.clone();
+            tokio::spawn(async move {
+                session
+                    .evaluate_in_allowing(App::Teams, "read", Duration::ZERO, false)
+                    .await
+            })
+        };
+        entered.notified().await;
+        session.revoke();
+        release.notify_one();
+        let outcome = pending.await.unwrap();
+        assert!(
+            matches!(&outcome, Err(Error::LoginRequired(detail)) if detail == PERSONAL_SESSION_WITHDRAWN),
+            "{outcome:?}"
+        );
+        assert_eq!(transport.evaluates.load(Ordering::SeqCst), 1);
+        assert_eq!(transport.opens.load(Ordering::SeqCst), 1);
     }
 }

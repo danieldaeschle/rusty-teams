@@ -21,8 +21,8 @@ pub trait Launcher: Send + Sync {
     fn spawn(&self, request: &LaunchRequest) -> Result<Option<PipeConnection>, BrowserError>;
 
     /// Stops a browser that holds this profile without the app having started it in this run,
-    /// for example one an earlier app version left running on a debugging port. Only for the
-    /// pipe, where no port tells about such a browser.
+    /// for example one an earlier app version left running on a debugging port, or a Firefox
+    /// that closed its port and kept the profile lock.
     fn stop_profile_holder(&self) -> Result<(), BrowserError> {
         Ok(())
     }
@@ -480,6 +480,104 @@ fn start_chrome_first(executable: &Path, headless: bool) {
     });
 }
 
+/// The `.app` of a Firefox-family session browser. Launch Services treats every process from
+/// that bundle as the same app, so a headless start would otherwise own the Dock icon (#897).
+#[cfg(any(test, target_os = "macos"))]
+fn firefox_bundle(executable: &Path) -> Option<&Path> {
+    let macos = executable.parent()?;
+    if macos.file_name()? != "MacOS" {
+        return None;
+    }
+    let contents = macos.parent()?;
+    if contents.file_name()? != "Contents" {
+        return None;
+    }
+    let bundle = contents.parent()?;
+    matches!(
+        bundle.file_name()?.to_str()?,
+        "Firefox.app" | "Zen.app" | "LibreWolf.app" | "Floorp.app"
+    )
+    .then_some(bundle)
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn ps_lists_executable(listing: &[u8], executable: &Path) -> bool {
+    let wanted = executable.as_os_str().as_encoded_bytes();
+    let base = executable.file_name().map(|name| name.as_encoded_bytes());
+    listing.split(|&byte| byte == b'\n').any(|line| {
+        let line = trim_ascii(line);
+        if line == wanted || base.is_some_and(|name| line == name) {
+            return true;
+        }
+        // Firefox used to exec Contents/MacOS/firefox-bin; `ps` may still list that name.
+        base.is_some_and(|name| {
+            line.len() == name.len() + 4 && line.starts_with(name) && line.ends_with(b"-bin")
+        })
+    })
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn trim_ascii(bytes: &[u8]) -> &[u8] {
+    let start = bytes
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .rposition(|byte| !byte.is_ascii_whitespace())
+        .map(|index| index + 1)
+        .unwrap_or(start);
+    &bytes[start..end]
+}
+
+// A reused session counts as a start too. Never reopen the personal browser when the
+// watchdog later replaces a hung or closed session.
+#[cfg(target_os = "macos")]
+pub(crate) static FIRST_FIREFOX_START: std::sync::Once = std::sync::Once::new();
+
+/// How long the personal Firefox has to appear after `open -gj` before the session starts.
+#[cfg(target_os = "macos")]
+const FIREFOX_FIRST_WAIT: Duration = Duration::from_secs(8);
+
+/// Starts the user's Firefox-family app in the background when it is closed, so a later Dock
+/// click opens that app instead of the windowless Teams session. Runs for a visible sign-in
+/// start too: going headless stops that process and starts another.
+#[cfg(target_os = "macos")]
+fn start_firefox_first(executable: &Path) {
+    FIRST_FIREFOX_START.call_once(|| {
+        let Some(bundle) = firefox_bundle(executable) else {
+            return;
+        };
+        if firefox_already_running(executable) {
+            return;
+        }
+        // Open the bundle in the background, without Teams URLs, profile or debug port.
+        let _ = Command::new("/usr/bin/open")
+            .arg("-gj")
+            .arg(bundle)
+            .status();
+        let give_up = std::time::Instant::now() + FIREFOX_FIRST_WAIT;
+        while std::time::Instant::now() < give_up {
+            if firefox_already_running(executable) {
+                return;
+            }
+            std::thread::sleep(CHILD_POLL);
+        }
+        log::warn!(
+            "personal {} did not start before the Teams session browser",
+            executable.display()
+        );
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn firefox_already_running(executable: &Path) -> bool {
+    let Ok(processes) = Command::new("/bin/ps").args(["-x", "-o", "comm="]).output() else {
+        return false;
+    };
+    processes.status.success() && ps_lists_executable(&processes.stdout, executable)
+}
+
 #[derive(Clone, Copy)]
 enum ChildSignal {
     Terminate,
@@ -490,6 +588,9 @@ const CHILD_POLL: Duration = Duration::from_millis(100);
 /// How long a pipe browser gets after SIGTERM before SIGKILL, when it is killed rather than
 /// stopped.
 const KILL_TERM_WAIT: Duration = Duration::from_secs(3);
+/// How long a leftover Firefox gets to write cookies before SIGTERM. At 0.2 s a cookie written
+/// just before `browser.close` was lost; at 0.5 s it was on disk (#820).
+const FIREFOX_PROFILE_RELEASE: Duration = Duration::from_millis(500);
 
 impl Launcher for SystemLauncher {
     fn spawn(&self, request: &LaunchRequest) -> Result<Option<PipeConnection>, BrowserError> {
@@ -513,6 +614,8 @@ impl Launcher for SystemLauncher {
                 })
             }
             Engine::Firefox => {
+                #[cfg(target_os = "macos")]
+                start_firefox_first(&executable);
                 write_firefox_prefs(&self.config.profile)?;
                 if let Err(error) = crate::firefox_exceptions::allow_app_sites(
                     Path::new(&self.config.profile),
@@ -552,6 +655,9 @@ impl Launcher for SystemLauncher {
     }
 
     fn stop_profile_holder(&self) -> Result<(), BrowserError> {
+        if self.config.engine == Engine::Firefox {
+            return self.stop_firefox_profile_holder();
+        }
         if !self.config.uses_pipe() {
             return Ok(());
         }
@@ -653,6 +759,53 @@ impl Launcher for SystemLauncher {
     }
 }
 
+impl SystemLauncher {
+    /// A Firefox that closed its debugging port but still holds the profile: give it a moment
+    /// to finish writing cookies, then SIGTERM. A browser that still listens on its own port
+    /// is this session's and is stopped through BiDi, never here. Another program on that
+    /// old port does not count: the next start may already have fallen back (#820).
+    fn stop_firefox_profile_holder(&self) -> Result<(), BrowserError> {
+        let platform = self.config.platform;
+        if !matches!(platform, Platform::Linux | Platform::Macos) {
+            return Ok(());
+        }
+        let Some(pid) = crate::process::firefox_profile_holder(platform, &self.config.profile)
+        else {
+            return Ok(());
+        };
+        if firefox_holder_still_serving(platform, &pid) {
+            return Ok(());
+        }
+        log::info!("stopping a Firefox left running on this profile (pid {pid})");
+        // SIGTERM sooner than this lost a cookie written just before `browser.close` (#820).
+        std::thread::sleep(FIREFOX_PROFILE_RELEASE);
+        // Recheck after the wait: the PID may have exited and been reused.
+        match crate::process::firefox_profile_holder(platform, &self.config.profile) {
+            Some(still) if still == pid && !firefox_holder_still_serving(platform, &pid) => {}
+            _ => return Ok(()),
+        }
+        let now = std::time::Instant::now();
+        if crate::process::stop_pid(platform, &pid, now, now + crate::process::EXIT_WAIT).is_ok() {
+            return Ok(());
+        }
+        match crate::process::firefox_profile_holder(platform, &self.config.profile) {
+            Some(still) if still == pid => crate::process::kill_pid(platform, &pid),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn firefox_holder_still_serving(platform: Platform, pid: &str) -> bool {
+    let Some(port) = crate::process::firefox_debug_port(platform, pid) else {
+        return false;
+    };
+    listening(port)
+        && !matches!(
+            crate::process::pid_listens_on(platform, pid, port),
+            Some(false)
+        )
+}
+
 /// The command that starts `executable` with `profile`. A Flatpak browser started from the
 /// app's own Flatpak cannot see the profile in the app's data folder, so it runs through
 /// `flatpak run` with that one folder opened to it instead of through its export script.
@@ -717,6 +870,48 @@ mod tests {
         assert_eq!(chrome_bundle(chrome, false, true), None);
         let other = Path::new("/Applications/Chromium.app/Contents/MacOS/Chromium");
         assert_eq!(chrome_bundle(other, true, true), None);
+    }
+
+    #[test]
+    fn firefox_first_uses_the_session_browser_bundle() {
+        let firefox = Path::new("/Applications/Firefox.app/Contents/MacOS/firefox");
+        assert_eq!(
+            firefox_bundle(firefox),
+            Some(Path::new("/Applications/Firefox.app"))
+        );
+        let zen = Path::new("/Users/joe/Applications/Zen.app/Contents/MacOS/zen");
+        assert_eq!(
+            firefox_bundle(zen),
+            Some(Path::new("/Users/joe/Applications/Zen.app"))
+        );
+        assert_eq!(
+            firefox_bundle(Path::new(
+                "/Applications/LibreWolf.app/Contents/MacOS/librewolf"
+            )),
+            Some(Path::new("/Applications/LibreWolf.app"))
+        );
+        assert_eq!(
+            firefox_bundle(Path::new("/Applications/Floorp.app/Contents/MacOS/floorp")),
+            Some(Path::new("/Applications/Floorp.app"))
+        );
+        assert_eq!(firefox_bundle(Path::new("/usr/bin/firefox")), None);
+        assert_eq!(
+            firefox_bundle(Path::new(
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn firefox_first_sees_an_already_running_personal_browser() {
+        let firefox = Path::new("/Applications/Firefox.app/Contents/MacOS/firefox");
+        let listing = b"/sbin/launchd\n/Applications/Firefox.app/Contents/MacOS/firefox\n";
+        assert!(ps_lists_executable(listing, firefox));
+        assert!(ps_lists_executable(b"  firefox  \n", firefox));
+        assert!(ps_lists_executable(b"firefox-bin\n", firefox));
+        assert!(!ps_lists_executable(b"firefox-bin-helper\n", firefox));
+        assert!(!ps_lists_executable(b"", firefox));
     }
 
     struct Owners(Vec<(u16, bool)>);

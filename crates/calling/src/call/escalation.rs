@@ -129,7 +129,9 @@ pub(super) async fn start_escalation(
         .get("mediaRenegotiation")
         .ok_or_else(|| Error::Signaling("acceptance without a mediaRenegotiation link".into()))?;
     let session = open_peer(factory, grant, &options.relay_host, with_data_channel)?;
-    let media = create_offer(&session.peer, factory, track, Layout::Conference, None).await?;
+    let media = create_offer(&session.peer, factory, track, Layout::Conference, None)
+        .await
+        .inspect_err(|_| session.peer.close())?;
     let body = renegotiation_body(
         &remote.participant,
         links,
@@ -143,7 +145,8 @@ pub(super) async fn start_escalation(
     remote
         .signaling
         .post_json("POST mediaRenegotiation", url, body)
-        .await?;
+        .await
+        .inspect_err(|_| session.peer.close())?;
     Ok(NextPeer {
         session,
         offered: Some(media),
@@ -207,6 +210,22 @@ pub(super) async fn escalate(
     }
 }
 
+/// A pending peer can already be sending local video before it is promoted.
+/// Detach its own senders without disturbing the current (or other pending) peer.
+pub(super) fn close_pending_peer(peer: &PeerConnection) {
+    for transceiver in peer.transceivers() {
+        if transceiver.direction() != RtpTransceiverDirection::Stopped
+            && matches!(
+                transceiver.receiver().track(),
+                Some(MediaStreamTrack::Video(_))
+            )
+        {
+            LocalVideo::clear_line(&transceiver);
+        }
+    }
+    peer.close();
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn answer_on_new_peer(
     factory: &PeerConnectionFactory,
@@ -232,6 +251,7 @@ pub(super) async fn answer_on_new_peer(
         &session.peer,
         Some(track),
         teams_offer,
+        None,
         video,
         None,
         share,
@@ -241,7 +261,8 @@ pub(super) async fn answer_on_new_peer(
         true,
         hold,
     )
-    .await?;
+    .await
+    .inspect_err(|_| close_pending_peer(&session.peer))?;
     Ok((session, answered))
 }
 

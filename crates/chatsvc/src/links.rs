@@ -95,6 +95,11 @@ pub fn image_proxy_url(url: &str) -> String {
     format!("{URLP_BASE}/image/original?url={}", encode(url))
 }
 
+/// What Teams makes of a card's picture on another host, so the host never sees the reader.
+pub fn card_image_proxy_url(url: &str) -> String {
+    format!("{URLP_BASE}/content?url={}&v=1", encode(url))
+}
+
 /// An AMS object view (`https://*.asm.skype.com/v1/objects/...`), the inline images of chat service messages.
 pub fn is_ams_image_url(url: &str) -> bool {
     trusted_ams_image_url(url).is_some()

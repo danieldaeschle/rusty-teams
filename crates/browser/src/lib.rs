@@ -27,7 +27,8 @@ pub use broker_sso::broker_sso;
 pub use browser::{Browser, RendererState, Status, Timeouts, tenant_start_url};
 pub use config::{
     Config, ConfigInputs, DEBUG_PORT_ENV, DEFAULT_PORT, Engine, FIREFOX_PROFILE_NAME, PROFILE_NAME,
-    Platform, flatpak_profile_folders, requested_debug_port, windows_path_to_wsl,
+    Platform, flatpak_profile_folders, requested_debug_port, snap_profile_folders,
+    windows_path_to_wsl,
 };
 pub use error::BrowserError;
 pub use launch::{
@@ -36,6 +37,8 @@ pub use launch::{
 };
 pub use pipe::PipeConnection;
 pub use pipe_transport::PipeTransport;
+pub use process::stop_browsers_holding;
+pub use session::PersonalSignIn;
 pub use sign_in_choice::{InstalledBrowser, SignInBrowser, automatic_browser, installed_browsers};
 pub use targets::{APPS, App, LoginState, Mode, PERSONAL_APPS, Tab};
 pub use watchdog::{BrowserEvent, Watchdog, WatchdogConfig};

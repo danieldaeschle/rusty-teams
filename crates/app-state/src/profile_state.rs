@@ -70,6 +70,34 @@ impl AppState {
                     .await
                     .map_err(|error| short_error(&error))
             })
+        } else if self.personal_session.is_some() {
+            let display_name = crate::people::resolve_names(self, std::slice::from_ref(&owned_id))
+                .remove(&owned_id);
+            let entry = self.profiles.entry(owned_id.clone()).or_default();
+            entry.profile = Some(Arc::new(PersonProfile {
+                user_id: owned_id,
+                display_name,
+                job_title: None,
+                department: None,
+                company: None,
+                office_location: None,
+                email: None,
+                user_principal_name: None,
+                work_phones: Vec::new(),
+                mobile_phone: None,
+                manager: None,
+                direct_reports: Vec::new(),
+                time_zone: None,
+                availability: None,
+                status_message: None,
+                out_of_office: None,
+                work_location: None,
+            }));
+            entry.fetching = false;
+            entry.failed = false;
+            entry.fetched_at = Some(now);
+            self.changed(cx);
+            return;
         } else {
             entry.failed = true;
             self.changed(cx);

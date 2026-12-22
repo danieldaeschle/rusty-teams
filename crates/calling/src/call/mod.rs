@@ -10,6 +10,9 @@ mod recovery;
 #[cfg(test)]
 #[path = "tests/recovery_drive.rs"]
 mod recovery_drive;
+#[cfg(test)]
+#[path = "tests/screen_loopback.rs"]
+mod screen_loopback;
 mod setup;
 mod share_carry;
 mod signaling_loop;
@@ -1433,6 +1436,7 @@ mod tests {
             &receiver,
             None,
             &signaled.sdp,
+            None,
             super::peer_sdp::AnswerVideo::Receive,
             None,
             None,

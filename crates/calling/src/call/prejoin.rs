@@ -207,11 +207,12 @@ impl CallEngine {
         }
         // A preview POST may finish after Join now. Keep it and the broker
         // long poll off the live call's page-fetch queues, including on leave.
-        let signaling = Arc::new(Signaling::new(
+        let signaling = Arc::new(Signaling::with_epconv(
             inner.session.with_independent_page_queue(),
             inner.poll_session.with_independent_page_queue(),
             inner.config.routing.clone(),
             Timeline::new(false),
+            inner.conversation_service_url.clone(),
         ));
         let from = inner.participant(&uuid::Uuid::new_v4().to_string());
         let links = inner.callback_links();

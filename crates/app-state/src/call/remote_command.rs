@@ -157,7 +157,7 @@ impl AppState {
             Some(RemoteCommand::Hold(hold)) => self.send_call_command(CallCommand::Hold(hold)),
             Some(RemoteCommand::OpenLink(link)) => self.open_message_link(&link, cx),
             Some(RemoteCommand::Stats(path)) => {
-                let _ = std::fs::write(path, self.call_stats().to_string());
+                write_stats(std::path::Path::new(&path), &self.call_stats().to_string());
             }
             None => {}
         }
@@ -318,9 +318,42 @@ impl AppState {
     }
 }
 
+/// The call test scripts hand over an empty `.json` file they created; any other path, such as
+/// an existing file of the user, is never written.
+fn write_stats(path: &std::path::Path, stats: &str) {
+    let empty_json_file = path
+        .extension()
+        .is_some_and(|extension| extension == "json")
+        && std::fs::symlink_metadata(path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == 0);
+    if empty_json_file {
+        let _ = std::fs::write(path, stats);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use app_base::orgs::{Org, Orgs};
+
+    #[test]
+    fn stats_go_only_into_an_empty_json_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let prepared = directory.path().join("app-stats.json");
+        std::fs::write(&prepared, "").unwrap();
+        super::write_stats(&prepared, "{}");
+        assert_eq!(std::fs::read_to_string(&prepared).unwrap(), "{}");
+        let existing = directory.path().join("notes.json");
+        std::fs::write(&existing, "keep").unwrap();
+        super::write_stats(&existing, "{}");
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "keep");
+        let profile = directory.path().join(".profile");
+        std::fs::write(&profile, "").unwrap();
+        super::write_stats(&profile, "{}");
+        assert_eq!(std::fs::read_to_string(&profile).unwrap(), "");
+        let missing = directory.path().join("new.json");
+        super::write_stats(&missing, "{}");
+        assert!(!missing.exists());
+    }
     use teams_core::MessageLinkTarget;
 
     use super::{RemoteCommand, link_failure_notice};
@@ -365,11 +398,13 @@ mod tests {
                     id: HOME.into(),
                     name: "Contoso".into(),
                     guest: false,
+                    member: false,
                 },
                 Org {
                     id: GUEST.into(),
                     name: "Fabrikam".into(),
                     guest: true,
+                    member: false,
                 },
             ],
         }

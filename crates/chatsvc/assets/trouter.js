@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = 7;
+  const VERSION = 9;
   const GLOBAL_NAME = '__chatsvcTrouter';
   const BINDING_NAME = '__chatsvcRealtime';
   const EPID_KEY = '__chatsvcEpid';
@@ -50,7 +50,7 @@
   };
 
   const state = {
-    token: null, host: null, epid: loadEpid(), socket: null, ready: false,
+    token: null, host: null, registrar: REGISTRAR, epid: loadEpid(), socket: null, ready: false,
     closed: false, activity: 'inactive', sentActivity: null, activityAckId: 0, activityTimer: null, activityResendTimer: null, pendingReplies: new Map(), ackCounter: 0, lastFrameAt: 0, registeredAt: 0, retry: 0, reconnectTimer: null, queue: [],
   };
 
@@ -185,13 +185,12 @@
       registrationId: state.epid, nodeId: '',
       transports: {TROUTER: [{context: '', path: state.surl, ttl: 3600}]},
     };
-    const response = await fetch(REGISTRAR, {
+    const response = await fetch(state.registrar, {
       method: 'POST', body: JSON.stringify(body),
       headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True',
         'Content-Type': 'application/json', Accept: 'application/json, text/javascript'},
     });
     if (!response.ok) throw new Error('registrar_http_' + response.status);
-    state.registeredAt = Date.now();
   };
   const registerDetail = (error) => (/^registrar_http_\d+$/.test(error && error.message) ? error.message : 'registrar_failed');
 
@@ -224,6 +223,7 @@
         try {
           await register(event.args[0].surl);
           if (state.closed || state.socket !== socket) return;
+          state.registeredAt = Date.now();
           state.ready = true;
           transmitActivity(false);
           state.retry = 0;
@@ -286,7 +286,16 @@
     if (Date.now() - state.lastFrameAt > SILENCE_LIMIT_MS) { state.socket.close(); return; }
     sendEvent('ping', []);
     if (state.ready && Date.now() - state.registeredAt > REREGISTER_MS) {
-      register().catch((error) => status('error', registerDetail(error)));
+      const {socket, registeredAt} = state;
+      // Another ping can renew the registration before this request finishes.
+      const current = () => state.socket === socket && socket.readyState === 1 && state.registeredAt === registeredAt;
+      register().then(() => {
+        if (current()) state.registeredAt = Date.now();
+      }, (error) => {
+        if (!current()) return;
+        status('error', registerDetail(error));
+        socket.close();
+      });
     }
   }, PING_MS);
 
@@ -307,6 +316,12 @@
     ensure: (config) => {
       state.token = config.token;
       state.host = config.host;
+      if (config.registrar) {
+        try {
+          const discovered = new URL(config.registrar, location.origin);
+          if (discovered.origin === location.origin) state.registrar = discovered.href.replace(/\/$/, '');
+        } catch (error) {}
+      }
       setActivity(config.activity);
       connect();
       if (state.ready) {
@@ -324,7 +339,7 @@
       let unregistered = null;
       if (state.token) {
         try {
-          const response = await fetch(`${REGISTRAR}/${state.epid}`, {
+          const response = await fetch(`${state.registrar}/${state.epid}`, {
             method: 'DELETE', headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'}});
           unregistered = response.status;
         } catch (error) {}

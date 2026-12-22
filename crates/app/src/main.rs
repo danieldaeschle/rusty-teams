@@ -4,41 +4,39 @@
 )]
 
 mod account_session;
-mod active_appearance;
-mod active_locale;
-mod agent_direct;
-pub mod agents;
 #[cfg(target_os = "macos")]
 mod app_menu;
-pub mod call;
+#[cfg(test)]
+mod crate_layers;
 mod http_identity;
-mod i18n;
-mod inline_video;
-mod keyboard_layout;
+#[cfg(test)]
+mod keyboard_layout_tests;
 #[cfg(test)]
 mod layout_guard;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_browser;
-#[cfg(target_os = "linux")]
-mod linux_install;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
-mod linux_update;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
-mod main_window;
-mod mermaid;
-pub mod notify;
 mod quit;
-mod reopen_view;
-mod settings;
 mod sign_out;
-mod video_player;
 mod views;
-mod window_corners;
 mod window_placement;
 
+pub use app_agents::agents;
+pub use app_call::call;
+use app_conversation::{agent_direct, inline_video};
+pub use app_notify::notify;
+#[cfg(target_os = "linux")]
+use app_settings::linux_install;
+use app_settings::{linux_update, quit_confirm, reopen_view, settings};
+use app_sidebar::chat_filter;
+use app_viewers::{mermaid, video_player};
+use app_widgets::{
+    active_appearance, active_locale, i18n, keyboard_layout, main_window, window_corners,
+};
 pub use state::*;
 
 use std::path::PathBuf;
@@ -415,7 +413,7 @@ fn main() {
                     state.raise_notice(app_base::ui_locale::tr(key), None, cx)
                 });
             }
-            cx.set_global(views::shell::UserActive(user_activity::track(
+            cx.set_global(views::app_hooks::UserActive(user_activity::track(
                 user_input.clone(),
             )));
             views::shell::install_globals(&state, user_input, cx);

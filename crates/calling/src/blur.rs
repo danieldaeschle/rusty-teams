@@ -161,6 +161,7 @@ pub struct BlurSettings {
     model: Mutex<&'static str>,
     unavailable: AtomicBool,
     composed_on_gpu: AtomicBool,
+    send_max_fs: AtomicU32,
 }
 
 impl BlurSettings {
@@ -294,6 +295,15 @@ impl BlurSettings {
         self.average_micros
             .store((average_ms * 1000.) as u32, Ordering::Relaxed);
     }
+
+    /// The largest frame the mixer takes, in macroblocks; 0 for no limit.
+    pub fn set_send_max_fs(&self, max_fs: u32) {
+        self.send_max_fs.store(max_fs, Ordering::Relaxed);
+    }
+
+    pub fn send_max_fs(&self) -> u32 {
+        self.send_max_fs.load(Ordering::Relaxed)
+    }
 }
 
 /// Replaces the background of a frame; the mask comes from the shared `MaskSource`.
@@ -412,8 +422,9 @@ fn still_cells(before: &LumaGrid, now: &LumaGrid, width: usize, height: usize) -
         .map(|(old, new)| new - old)
         .collect();
     let mut sorted = differences.clone();
-    sorted.sort_by(f32::total_cmp);
-    let exposure = sorted[sorted.len() / 2];
+    let mid = sorted.len() / 2;
+    let (_, exposure, _) = sorted.select_nth_unstable_by(mid, f32::total_cmp);
+    let exposure = *exposure;
     let (columns, rows) = (now.width, now.height);
     let mut moved = vec![false; columns * rows];
     for (index, difference) in differences.iter().enumerate() {
@@ -469,7 +480,7 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
             smoothed_reference = LumaGrid::default();
             previous_fresh = Mask::default();
         }
-        let Ok(fresh) = result else {
+        let Ok(mut fresh) = result else {
             // Publish the loss of the mask just like a new result. Keep trying,
             // but never propagate or smooth in a person from before the error.
             let mut outbox = shared.outbox.lock().expect("outbox lock");
@@ -491,6 +502,7 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
         };
         shared.stride.store(stride, Ordering::Relaxed);
         *shared.model.lock().expect("model lock") = inference.model();
+        fresh.clean_shape();
         smoothed = propagate(&smoothed, &smoothed_reference, &reference);
         let still = still_cells(&smoothed_reference, &reference, fresh.width, fresh.height);
         smooth_into(&mut smoothed, &fresh, &previous_fresh, &still);
@@ -577,7 +589,7 @@ impl MaskSource {
     }
 
     /// How long the model took for the newest mask.
-    pub(crate) fn inference(&self) -> Duration {
+    pub fn inference(&self) -> Duration {
         Duration::from_micros(self.shared.inference_micros.load(Ordering::Relaxed))
     }
 

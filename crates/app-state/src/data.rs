@@ -124,6 +124,12 @@ pub struct ImageEntry {
     pub size: Option<(u32, u32)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropEdge {
+    Above,
+    Below,
+}
+
 #[derive(Default)]
 pub struct Directory {
     pub me: Option<Person>,
@@ -135,6 +141,8 @@ pub struct Directory {
     pub avatars: HashMap<String, AvatarState>,
     pub presence: HashMap<String, (PresenceKind, Instant)>,
     pub activity: HashMap<String, Activity>,
+    pub off_work: HashSet<String>,
+    pub last_active: HashMap<String, String>,
     pub presence_cached: HashMap<String, PresenceKind>,
     pub presence_requested: HashMap<String, Instant>,
     pub presence_pending: HashSet<String>,
@@ -222,7 +230,7 @@ impl Directory {
         );
     }
 
-    fn image_in_cooldown(&self, key: &str) -> bool {
+    pub fn image_in_cooldown(&self, key: &str) -> bool {
         self.images_failed
             .get(key)
             .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER)
@@ -255,6 +263,20 @@ impl Directory {
         wanted
     }
 
+    pub fn needs_image(&self, key: &str) -> bool {
+        !self.images.contains_key(key)
+            && !self.image_in_cooldown(key)
+            && !self.images_requested.contains(key)
+    }
+
+    pub fn needs_avatar(&self, user_id: &str) -> bool {
+        let failed_recently = self
+            .avatars_failed
+            .get(user_id)
+            .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER);
+        !self.avatars.contains_key(user_id) && !failed_recently
+    }
+
     pub fn images_to_request(&mut self, keys: impl IntoIterator<Item = String>) -> Vec<String> {
         keys.into_iter()
             .filter(|key| {
@@ -270,15 +292,7 @@ impl Directory {
         let mut seen = HashSet::new();
         user_ids
             .into_iter()
-            .filter(|user_id| {
-                let failed_recently = self
-                    .avatars_failed
-                    .get(user_id)
-                    .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER);
-                !self.avatars.contains_key(user_id)
-                    && !failed_recently
-                    && seen.insert(user_id.clone())
-            })
+            .filter(|user_id| self.needs_avatar(user_id) && seen.insert(user_id.clone()))
             .collect()
     }
 
@@ -361,10 +375,53 @@ impl Directory {
         }
     }
 
+    pub fn set_presence_detail(
+        &mut self,
+        user_id: &str,
+        off_work: bool,
+        last_active_at: Option<String>,
+    ) -> bool {
+        let off_changed = if off_work {
+            self.off_work.insert(user_id.to_owned())
+        } else {
+            self.off_work.remove(user_id)
+        };
+        let last_changed = match last_active_at {
+            Some(timestamp) => {
+                self.last_active
+                    .insert(user_id.to_owned(), timestamp.clone())
+                    .as_deref()
+                    != Some(timestamp.as_str())
+            }
+            None => self.last_active.remove(user_id).is_some(),
+        };
+        off_changed || last_changed
+    }
+
     pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
-        match self.activity.get(user_id) {
-            Some(activity) if matches!(presence, Presence::Live(_)) => activity_label(*activity),
-            _ => presence.kind().label(),
+        let base = if presence.kind() == PresenceKind::Offline && self.off_work.contains(user_id) {
+            "Teams is off".to_owned()
+        } else {
+            match self.activity.get(user_id) {
+                Some(activity) if matches!(presence, Presence::Live(_)) => {
+                    activity_label(*activity)
+                }
+                _ => presence.kind().label(),
+            }
+        };
+        if presence.kind() != PresenceKind::Available
+            && let Some(when) = self
+                .last_active
+                .get(user_id)
+                .and_then(|iso| format_last_seen(iso))
+        {
+            if base.is_empty() {
+                format!("Last seen {when}")
+            } else {
+                format!("{base} · Last seen {when}")
+            }
+        } else {
+            base
         }
     }
 
@@ -414,25 +471,33 @@ impl Directory {
             .is_none_or(|(previous, _)| previous != kind)
     }
 
+    pub fn needs_presence(&self, user_id: &str, now: Instant, pushed: bool) -> bool {
+        let max_age = if pushed {
+            PUSHED_PRESENCE_MAX_AGE
+        } else {
+            PRESENCE_MAX_AGE
+        };
+        let fresh = |at: &Instant| now.duration_since(*at) < max_age;
+        let known_fresh = self.presence.get(user_id).is_some_and(|(_, at)| fresh(at));
+        let asked_fresh = self.presence_requested.get(user_id).is_some_and(fresh);
+        !known_fresh && !asked_fresh
+    }
+
+    pub fn presence_pending(&self, user_id: &str) -> bool {
+        self.presence_pending.contains(user_id)
+    }
+
     pub fn stale_presence(
         &self,
         user_ids: impl IntoIterator<Item = String>,
         now: Instant,
         pushed: bool,
     ) -> Vec<String> {
-        let max_age = if pushed {
-            PUSHED_PRESENCE_MAX_AGE
-        } else {
-            PRESENCE_MAX_AGE
-        };
         let mut seen = HashSet::new();
         user_ids
             .into_iter()
             .filter(|user_id| {
-                let fresh = |at: &Instant| now.duration_since(*at) < max_age;
-                let known_fresh = self.presence.get(user_id).is_some_and(|(_, at)| fresh(at));
-                let asked_fresh = self.presence_requested.get(user_id).is_some_and(fresh);
-                !known_fresh && !asked_fresh && seen.insert(user_id.clone())
+                self.needs_presence(user_id, now, pushed) && seen.insert(user_id.clone())
             })
             .collect()
     }
@@ -493,7 +558,45 @@ impl Directory {
             .collect()
     }
 
-    pub fn slot_of(&self, folder_id: &str, conversation_id: &str) -> Option<usize> {
+    /// The index a dropped chat takes beside `target_id`, counted without the dropped chat.
+    pub fn drop_slot(
+        &self,
+        folder_id: &str,
+        conversation_id: &str,
+        target_id: &str,
+        edge: DropEdge,
+    ) -> Option<usize> {
+        let target_slot = self
+            .folders
+            .iter()
+            .find(|folder| folder.id == folder_id)?
+            .conversation_ids
+            .iter()
+            .filter(|id| *id != conversation_id)
+            .position(|id| id == target_id)?;
+        Some(match edge {
+            DropEdge::Above => target_slot,
+            DropEdge::Below => target_slot + 1,
+        })
+    }
+
+    /// The side a drop lands on when no line was shown: below when dragged down, above when up.
+    pub fn edge_from_drag_direction(
+        &self,
+        folder_id: &str,
+        conversation_id: &str,
+        target_id: &str,
+    ) -> DropEdge {
+        let slot = |id: &str| self.slot_of(folder_id, id);
+        match (slot(conversation_id), slot(target_id)) {
+            (Some(dragged_slot), Some(target_slot)) if dragged_slot < target_slot => {
+                DropEdge::Below
+            }
+            _ => DropEdge::Above,
+        }
+    }
+
+    fn slot_of(&self, folder_id: &str, conversation_id: &str) -> Option<usize> {
         self.folders
             .iter()
             .find(|folder| folder.id == folder_id)?
@@ -504,12 +607,7 @@ impl Directory {
 
     pub fn move_targets(&self) -> Vec<(String, String)> {
         let favorites = self.favorites().map(|folder| {
-            let name = folder.name.trim();
-            let name = if name.is_empty() {
-                crate::sidebar_model::favorites_fallback_name()
-            } else {
-                name.to_owned()
-            };
+            let name = crate::sidebar_model::favorites_name(&folder.name);
             (folder.id.clone(), name)
         });
         favorites
@@ -597,17 +695,26 @@ pub fn is_one_on_one(chat: &ChatRecord) -> bool {
     chat.kind.eq_ignore_ascii_case("oneOnOne")
 }
 
-pub fn others(chat: &ChatRecord, me: Option<&Person>) -> Vec<(Option<String>, String)> {
+fn other_members<'a>(
+    chat: &'a ChatRecord,
+    me: Option<&'a Person>,
+) -> impl Iterator<Item = &'a store::MemberRecord> {
     let notes = is_notes_chat(&chat.id);
-    chat.members
-        .iter()
-        .filter(|member| {
-            notes
-                || match (&member.user_id, me) {
-                    (Some(user_id), Some(me)) => *user_id != me.user_id,
-                    _ => true,
-                }
-        })
+    chat.members.iter().filter(move |member| {
+        notes
+            || match (&member.user_id, me) {
+                (Some(user_id), Some(me)) => *user_id != me.user_id,
+                _ => true,
+            }
+    })
+}
+
+pub fn first_other_user_id<'a>(chat: &'a ChatRecord, me: Option<&'a Person>) -> Option<&'a str> {
+    other_members(chat, me).find_map(|member| member.user_id.as_deref())
+}
+
+pub fn others(chat: &ChatRecord, me: Option<&Person>) -> Vec<(Option<String>, String)> {
+    other_members(chat, me)
         .map(|member| (member.user_id.clone(), member.display_name.clone()))
         .collect()
 }
@@ -616,12 +723,13 @@ pub fn one_on_one_bot(chat: &ChatRecord, me: Option<&Person>) -> Option<(Option<
     if !is_one_on_one(chat) {
         return None;
     }
-    match others(chat, me).as_slice() {
-        [(Some(user_id), name)] if is_bot_id(user_id) => {
-            Some((Some(user_id.clone()), name.clone()))
-        }
-        _ => None,
+    let mut iter = other_members(chat, me);
+    let first = iter.next()?;
+    if iter.next().is_some() {
+        return None;
     }
+    let user_id = first.user_id.as_deref().filter(|id| is_bot_id(id))?;
+    Some((Some(user_id.to_owned()), first.display_name.clone()))
 }
 
 pub fn existing_one_on_one<'chats>(
@@ -631,16 +739,14 @@ pub fn existing_one_on_one<'chats>(
 ) -> Option<&'chats ChatRecord> {
     chats.iter().find(|chat| {
         is_one_on_one(chat)
-            && others(chat, me)
-                .iter()
-                .any(|(member_id, _)| member_id.as_deref() == Some(user_id))
+            && other_members(chat, me).any(|member| member.user_id.as_deref() == Some(user_id))
     })
 }
 
 pub fn face_members(chat: &ChatRecord, me: Option<&Person>) -> Vec<(Option<String>, String)> {
-    others(chat, me)
-        .into_iter()
+    other_members(chat, me)
         .take(MEMBER_FACE_LIMIT)
+        .map(|member| (member.user_id.clone(), member.display_name.clone()))
         .collect()
 }
 
@@ -755,6 +861,26 @@ pub fn unread_importance(
         .collect()
 }
 
+fn format_last_seen(iso: &str) -> Option<String> {
+    let parsed = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
+    let elapsed = chrono::Utc::now().signed_duration_since(parsed.with_timezone(&chrono::Utc));
+    let secs = elapsed.num_seconds();
+    if secs < 0 {
+        return None;
+    }
+    if secs < 60 {
+        Some("just now".to_owned())
+    } else if secs < 3600 {
+        Some(format!("{}m ago", secs / 60))
+    } else if secs < 86_400 {
+        Some(format!("{}h ago", secs / 3600))
+    } else if secs < 172_800 {
+        Some("yesterday".to_owned())
+    } else {
+        Some(parsed.format("%b %-d").to_string())
+    }
+}
+
 pub fn presence_kind_of(availability: Availability) -> PresenceKind {
     match availability {
         Availability::Available => PresenceKind::Available,
@@ -827,7 +953,7 @@ pub fn card_image(url: &str) -> teams_core::ImageRef {
     }
 }
 
-/// Public https card images: the engine fetches them without a token, so their size is known and the
+/// Public https card images: the engine fetches them through Teams, so their size is known and the
 /// row is measured again once they are in (a picture without a height would otherwise keep the strip's).
 pub fn public_card_images(
     cards: &[teams_core::AdaptiveCard],
@@ -850,7 +976,7 @@ pub fn account_card_images(
         .map(card_image)
 }
 
-/// A public picture fetched without the account's token, so its size is known before it is drawn.
+/// A public picture fetched through the Teams proxy, so its size is known before it is drawn.
 pub fn fetch_public_image(engine: &Arc<Engine>, image: teams_core::ImageRef) -> Done {
     let engine = engine.clone();
     run(async move { engine.fetch_public_image(&image).await.map(|_| ()) })
@@ -1112,8 +1238,34 @@ mod tests {
         assert!(directory.folders[1].conversation_ids.is_empty());
         directory.place("b", Some("work"), Some(9));
         assert_eq!(directory.folders[1].conversation_ids, vec!["b"]);
-        assert_eq!(directory.slot_of("fav", "c"), Some(1));
-        assert_eq!(directory.slot_of("work", "c"), None);
+    }
+
+    #[test]
+    fn drop_slot_is_above_or_below_the_target_without_the_dropped_chat() {
+        let directory = Directory {
+            folders: vec![folder("fav", FolderKind::Favorites, &["a", "b", "c", "d"])],
+            ..Default::default()
+        };
+        let slot = |chat, target, edge| directory.drop_slot("fav", chat, target, edge);
+        assert_eq!(slot("a", "c", DropEdge::Above), Some(1));
+        assert_eq!(slot("a", "c", DropEdge::Below), Some(2));
+        assert_eq!(slot("d", "b", DropEdge::Above), Some(1));
+        assert_eq!(slot("d", "b", DropEdge::Below), Some(2));
+        assert_eq!(slot("x", "d", DropEdge::Below), Some(4));
+        assert_eq!(slot("a", "missing", DropEdge::Above), None);
+        assert_eq!(directory.drop_slot("work", "a", "b", DropEdge::Above), None);
+    }
+
+    #[test]
+    fn a_drop_without_a_line_lands_on_the_side_the_chat_came_from() {
+        let directory = Directory {
+            folders: vec![folder("fav", FolderKind::Favorites, &["a", "b", "c"])],
+            ..Default::default()
+        };
+        let edge = |chat, target| directory.edge_from_drag_direction("fav", chat, target);
+        assert_eq!(edge("a", "c"), DropEdge::Below);
+        assert_eq!(edge("c", "a"), DropEdge::Above);
+        assert_eq!(edge("x", "b"), DropEdge::Above);
     }
 
     #[test]
@@ -1269,10 +1421,12 @@ mod tests {
         let mut directory = Directory::default();
         assert_eq!(directory.images_to_request(["a".to_owned()]), vec!["a"]);
         directory.mark_image_failed("a");
+        assert!(directory.image_in_cooldown("a"));
         assert!(directory.images_to_request(["a".to_owned()]).is_empty());
         directory
             .images_failed
             .insert("a".to_owned(), Instant::now() - IMAGE_RETRY_AFTER);
+        assert!(!directory.image_in_cooldown("a"));
         assert_eq!(directory.images_to_request(["a".to_owned()]), vec!["a"]);
     }
 
