@@ -446,6 +446,7 @@ impl Render for Composer {
             .children(table_remove)
             .children(fun)
             .children(attach)
+            .children(self.render_voice_button(cx))
             .children(self.render_rewrite_button(cx))
             .children(self.render_plus_button(cx));
         // Teams gives a code block the full width and keeps the actions right, beside Send.
