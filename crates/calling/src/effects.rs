@@ -11,8 +11,9 @@ use crate::luma_effects::{
     apply_table, gamma_table, mean_luma, smooth_gamma, soften_luma, target_gamma,
 };
 use crate::mask::Mask;
-use crate::matte::{Planes, refine, tighten_edges};
-use crate::motion::{LumaGrid, propagate_for_display};
+use crate::matte::{Matte, Planes, refine, tighten_edges};
+use crate::motion::{LumaGrid, propagate};
+use crate::send_control::fit_max_fs;
 use crate::standout::Cutout;
 
 pub const SOFT_FOCUS_DEFAULT: u8 = 50;
@@ -20,6 +21,8 @@ const AVERAGE_WEIGHT: f64 = 0.1;
 const FIRST_FRAME_GAP: Duration = Duration::from_millis(33);
 const GAMMA_NEUTRAL: f32 = 1.;
 const GAMMA_VISIBLE: f32 = 0.01;
+#[cfg(target_os = "linux")]
+const MAX_CONSECUTIVE_GPU_TIMEOUTS: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CameraEffects {
@@ -88,6 +91,7 @@ pub struct EffectsStage {
     blur: BlurStage,
     masks: Option<MaskSource>,
     shown: Mask,
+    outgoing_shown: Option<(Mask, f32)>,
     unavailable: bool,
     subject: Option<Subject>,
     planner: CropPlanner,
@@ -97,6 +101,57 @@ pub struct EffectsStage {
     average_ms: f64,
     #[cfg(target_os = "linux")]
     gpu: GpuState,
+    #[cfg(target_os = "linux")]
+    gpu_timeouts: u32,
+}
+
+fn blend_mattes(outgoing: &Matte, incoming: &Matte, weight: f32) -> Matte {
+    let clamped = weight.clamp(0., 1.);
+    let alpha = outgoing
+        .alpha
+        .iter()
+        .zip(&incoming.alpha)
+        .map(|(&old, &new)| {
+            (f32::from(old) * (1. - clamped) + f32::from(new) * clamped + 0.5) as u8
+        })
+        .collect();
+    Matte {
+        width: incoming.width,
+        height: incoming.height,
+        alpha,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GpuStep {
+    Composed,
+    CpuFallback,
+    Disable,
+}
+
+#[cfg(target_os = "linux")]
+fn handle_gpu_compose_result(
+    consecutive_timeouts: &mut u32,
+    result: Result<(), &crate::gpu_effects::GpuError>,
+) -> GpuStep {
+    use crate::gpu_effects::GpuError;
+    match result {
+        Ok(()) => {
+            *consecutive_timeouts = 0;
+            GpuStep::Composed
+        }
+        Err(GpuError::Layout) => GpuStep::CpuFallback,
+        Err(GpuError::Timeout) => {
+            *consecutive_timeouts += 1;
+            if *consecutive_timeouts >= MAX_CONSECUTIVE_GPU_TIMEOUTS {
+                GpuStep::Disable
+            } else {
+                GpuStep::CpuFallback
+            }
+        }
+        Err(_) => GpuStep::Disable,
+    }
 }
 
 /// The GPU compositor, opened off the camera thread on the first background that needs it;
@@ -122,6 +177,7 @@ impl EffectsStage {
             settings,
             masks: None,
             shown: Mask::default(),
+            outgoing_shown: None,
             unavailable: false,
             subject: None,
             planner: CropPlanner::default(),
@@ -131,6 +187,8 @@ impl EffectsStage {
             average_ms: 0.,
             #[cfg(target_os = "linux")]
             gpu: GpuState::default(),
+            #[cfg(target_os = "linux")]
+            gpu_timeouts: 0,
         }
     }
 
@@ -145,6 +203,7 @@ impl EffectsStage {
         if !needs_mask && let Some(masks) = &mut self.masks {
             masks.pause();
             self.shown = Mask::default();
+            self.outgoing_shown = None;
             self.subject = None;
         }
         if background != BackgroundMode::Enabled {
@@ -160,6 +219,9 @@ impl EffectsStage {
             return buffer;
         }
         let started = Instant::now();
+        if background == BackgroundMode::Enabled && !standout {
+            buffer = fit_send_size(buffer, self.settings.send_max_fs());
+        }
         let elapsed = self
             .previous_frame
             .replace(started)
@@ -190,6 +252,9 @@ impl EffectsStage {
             buffer = self.compose_background(buffer, mask_time);
         }
         buffer = self.frame(buffer, effects.auto_framing, elapsed);
+        if let Some(masks) = &mut self.masks {
+            masks.note_rest(started.elapsed().saturating_sub(mask_time));
+        }
         self.record(started);
         buffer
     }
@@ -235,15 +300,22 @@ impl EffectsStage {
         let fresh = masks.refresh(|| copy_frame(buffer));
         if masks.mask().is_empty() {
             self.shown = Mask::default();
+            self.outgoing_shown = None;
             self.subject = None;
             return fresh;
         }
-        let (shown, moved) =
-            propagate_for_display(masks.mask(), masks.reference(), &LumaGrid::of(buffer));
-        self.shown = Mask {
-            matte: shown.matte && !moved,
-            ..shown
-        };
+        if masks.is_current() {
+            self.shown.clone_from(masks.mask());
+            self.outgoing_shown = masks
+                .outgoing()
+                .map(|(outgoing, weight)| (outgoing.clone(), weight));
+        } else {
+            let grid = LumaGrid::of(buffer);
+            self.shown = propagate(masks.mask(), masks.reference(), &grid);
+            self.outgoing_shown = masks
+                .outgoing()
+                .map(|(outgoing, weight)| (propagate(outgoing, masks.reference(), &grid), weight));
+        }
         if track_subject && fresh {
             self.subject = find_subject(&self.shown.values, self.shown.width, self.shown.height);
         }
@@ -271,6 +343,22 @@ impl EffectsStage {
     }
 
     fn compose_background(&mut self, mut buffer: I420Buffer, mask_time: Duration) -> I420Buffer {
+        if let Some((mut outgoing, weight)) = self.outgoing_shown.take() {
+            let started = Instant::now();
+            tighten_edges(&mut outgoing);
+            tighten_edges(&mut self.shown);
+            let planes = Planes::of(&buffer);
+            let outgoing_matte = refine(&outgoing, planes);
+            let incoming_matte = refine(&self.shown, planes);
+            let matte = blend_mattes(&outgoing_matte, &incoming_matte, weight);
+            let matte_time = started.elapsed();
+            self.blur.compose(&mut buffer, &matte);
+            let background_time = started.elapsed() - matte_time;
+            self.settings
+                .note_steps(mask_time, matte_time, background_time);
+            self.settings.set_composed_on_gpu(false);
+            return buffer;
+        }
         // Only shrink this frame's display copy, never the mask used for motion
         // tracking or smoothing across frames.
         tighten_edges(&mut self.shown);
@@ -333,11 +421,34 @@ impl EffectsStage {
         };
         let (width, height) = (buffer.width() as usize, buffer.height() as usize);
         let picture = self.blur.picture_planes(width, height);
-        let composed = match gpu.compose(buffer, &self.shown, picture) {
-            Ok(()) => true,
-            Err(GpuError::Layout) => false,
-            Err(error) => {
-                eprintln!("camera effects: GPU compositor off, back on the CPU: {error}");
+        let result = gpu.compose(buffer, &self.shown, picture);
+        let composed = match handle_gpu_compose_result(
+            &mut self.gpu_timeouts,
+            result.as_ref().map(|()| ()),
+        ) {
+            GpuStep::Composed => true,
+            GpuStep::CpuFallback => {
+                if matches!(result, Err(GpuError::Timeout)) && self.gpu_timeouts == 1 {
+                    eprintln!(
+                        "camera effects: GPU compositor timed out on a frame, using CPU temporarily"
+                    );
+                }
+                false
+            }
+            GpuStep::Disable => {
+                match result {
+                    Err(GpuError::Timeout) => {
+                        eprintln!(
+                            "camera effects: GPU compositor off after {} consecutive timeouts, back on the CPU",
+                            self.gpu_timeouts
+                        );
+                        gpu.mark_failed();
+                    }
+                    Err(error) => {
+                        eprintln!("camera effects: GPU compositor off, back on the CPU: {error}");
+                    }
+                    Ok(()) => {}
+                }
                 self.gpu = GpuState::Off;
                 false
             }
@@ -376,7 +487,17 @@ impl EffectsStage {
     }
 }
 
-/// Runs the effects on a thread of its own, so capture never waits on them; a frame that arrives while one is still in work replaces the queued one.
+/// Blurring pixels the mixer scales away anyway costs most of the frame time on the CPU.
+fn fit_send_size(buffer: I420Buffer, max_fs: u32) -> I420Buffer {
+    match fit_max_fs(buffer.width(), buffer.height(), max_fs) {
+        Some((width, height)) => buffer.scale(width as i32, height as i32),
+        None => buffer,
+    }
+}
+
+/// Runs the effects on a thread of its own, so capture never waits on them. Producers using
+/// `submit` replace any unread frame; camera capture calls `skip_if_pending` before decoding so
+/// frames arriving while a previous frame is already queued are skipped instead of decoded and dropped.
 pub struct EffectsThread {
     frames: Arc<Latest<I420Buffer>>,
     worker: Option<JoinHandle<()>>,
@@ -405,6 +526,11 @@ impl EffectsThread {
 
     pub fn submit(&self, frame: I420Buffer) {
         self.frames.put(frame);
+    }
+
+    /// Returns `true` (counting a drop) when an unread frame is already waiting for the worker.
+    pub fn skip_if_pending(&self) -> bool {
+        self.frames.skip_if_unread()
     }
 
     pub fn dropped(&self) -> u64 {
@@ -511,6 +637,28 @@ mod tests {
             recovered.data().0[63] > 220,
             "old mask leaked into recovery"
         );
+    }
+
+    #[test]
+    fn a_blurred_frame_shrinks_to_the_mixer_limit_and_keeps_its_size_without_one() {
+        let settings = Arc::new(BlurSettings::default());
+        settings.set_enabled(true);
+        settings.set_send_max_fs(4);
+        let model = TestSegmenter::default();
+        *model.0.lock().unwrap() = Some(Mask::filled(16, 9, 1.).into_matte());
+        let mut stage = EffectsStage::new(settings.clone());
+        #[cfg(target_os = "linux")]
+        {
+            stage.gpu = GpuState::Off;
+        }
+        stage.masks = Some(MaskSource::with_inference(model));
+        let shrunk = frame_until(&mut stage, |stage| !stage.shown.is_empty());
+        assert!(shrunk.width() < 64 && shrunk.height() < 36);
+        assert_eq!(shrunk.data().0[0], 77);
+
+        settings.set_send_max_fs(0);
+        let full = stage.apply_i420(camera_frame());
+        assert_eq!((full.width(), full.height()), (64, 36));
     }
 
     #[test]
@@ -744,5 +892,134 @@ mod tests {
         .sum::<f64>();
         eprintln!("sum without segmentation: {total:.2} ms");
         assert!(total < 33.);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gpu_compositor_tolerates_transient_timeouts_and_disables_after_limit() {
+        use crate::gpu_effects::GpuError;
+
+        let mut timeouts = 0;
+        for expected in 1..MAX_CONSECUTIVE_GPU_TIMEOUTS {
+            assert_eq!(
+                handle_gpu_compose_result(&mut timeouts, Err(&GpuError::Timeout)),
+                GpuStep::CpuFallback
+            );
+            assert_eq!(timeouts, expected);
+        }
+
+        // Layout fallback leaves the consecutive timeout count unchanged.
+        assert_eq!(
+            handle_gpu_compose_result(&mut timeouts, Err(&GpuError::Layout)),
+            GpuStep::CpuFallback
+        );
+        assert_eq!(timeouts, MAX_CONSECUTIVE_GPU_TIMEOUTS - 1);
+
+        // A successful frame resets the consecutive timeout count.
+        assert_eq!(
+            handle_gpu_compose_result(&mut timeouts, Ok(())),
+            GpuStep::Composed
+        );
+        assert_eq!(timeouts, 0);
+
+        // Reaching the consecutive limit disables the GPU path.
+        for _ in 1..MAX_CONSECUTIVE_GPU_TIMEOUTS {
+            assert_eq!(
+                handle_gpu_compose_result(&mut timeouts, Err(&GpuError::Timeout)),
+                GpuStep::CpuFallback
+            );
+        }
+        assert_eq!(
+            handle_gpu_compose_result(&mut timeouts, Err(&GpuError::Timeout)),
+            GpuStep::Disable
+        );
+
+        // Non-timeout device errors disable immediately.
+        let mut fresh = 0;
+        assert_eq!(
+            handle_gpu_compose_result(&mut fresh, Err(&GpuError::Device("lost".into()))),
+            GpuStep::Disable
+        );
+    }
+
+    #[test]
+    fn a_matting_mask_keeps_its_edge_method_when_the_person_moves() {
+        let tex = |column: isize, row: isize| {
+            let hash = (column.wrapping_mul(73_856_093) ^ row.wrapping_mul(19_349_663))
+                .rem_euclid(97) as f32;
+            40. + hash * 1.5
+        };
+        let frame = |shift: isize| {
+            let mut buffer = I420Buffer::new(160, 90);
+            let stride = buffer.strides().0 as usize;
+            let (plane_y, plane_u, plane_v) = buffer.data_mut();
+            for row in 0..90isize {
+                for column in 0..160isize {
+                    let person =
+                        (60 + shift..100 + shift).contains(&column) && (20..80).contains(&row);
+                    let value = if person {
+                        60. + tex(column - shift, row)
+                    } else {
+                        tex(column / 3, row / 3)
+                    };
+                    plane_y[row as usize * stride + column as usize] = value as u8;
+                }
+            }
+            plane_u.fill(128);
+            plane_v.fill(128);
+            buffer
+        };
+        let mask = Mask::from_fn(160, 90, |x, y| {
+            let column = (x * 160.) as isize;
+            let row = (y * 90.) as isize;
+            if (60..100).contains(&column) && (20..80).contains(&row) {
+                1.
+            } else {
+                0.
+            }
+        })
+        .into_matte();
+        let settings = Arc::new(BlurSettings::default());
+        let model = TestSegmenter::default();
+        *model.0.lock().unwrap() = Some(mask);
+        let mut stage = EffectsStage::new(settings);
+        #[cfg(target_os = "linux")]
+        {
+            stage.gpu = GpuState::Off;
+        }
+        stage.masks = Some(MaskSource::with_inference(model));
+        let reference = frame(0);
+        let moved = frame(6);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !stage.refresh_mask(&reference, false) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(stage.shown.matte);
+        stage.refresh_mask(&moved, false);
+        assert!(stage.shown.matte);
+    }
+
+    #[test]
+    fn cross_mode_blend_preserves_outgoing_soft_matte_alpha() {
+        let outgoing_mask = Mask::filled(320, 192, 0.25).into_matte();
+        let incoming_mask = Mask::filled(256, 144, 0.);
+        let mut buffer = I420Buffer::new(320, 192);
+        let (plane_y, plane_u, plane_v) = buffer.data_mut();
+        plane_y.fill(120);
+        plane_u.fill(128);
+        plane_v.fill(128);
+        let mut outgoing = outgoing_mask;
+        let mut incoming = incoming_mask;
+        tighten_edges(&mut outgoing);
+        tighten_edges(&mut incoming);
+        let planes = Planes::of(&buffer);
+        let outgoing_matte = refine(&outgoing, planes);
+        let incoming_matte = refine(&incoming, planes);
+        let at_start = blend_mattes(&outgoing_matte, &incoming_matte, 0.);
+        let at_mid = blend_mattes(&outgoing_matte, &incoming_matte, 0.5);
+        let at_end = blend_mattes(&outgoing_matte, &incoming_matte, 1.);
+        assert_eq!(at_start.alpha[0], 64);
+        assert_eq!(at_mid.alpha[0], 32);
+        assert_eq!(at_end.alpha[0], 0);
     }
 }

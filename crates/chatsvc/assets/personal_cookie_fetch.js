@@ -2,6 +2,8 @@
 // Acquires a SkypeToken via consumer authz inside the page (never returned to Rust),
 // then calls chatsvc/CSA with X-Skypetoken (or AMS with skype_token). Cookies alone are not enough.
 try {
+  // Both attempts share the download deadline. The authz request has its own timeout.
+  const signal = args.timeoutMs ? AbortSignal.timeout(args.timeoutMs) : undefined;
   const cache = (window.__rustyTeamsPersonalSkype = window.__rustyTeamsPersonalSkype || {});
   const findBearer = (pattern, now) => {
     let bearer = null;
@@ -244,10 +246,12 @@ try {
     const primed = await ensureImageAuthCookie(acquired.token, false);
     if (primed.error) return primed.error;
   }
+  const fetchInit = (init) => (signal ? { ...init, signal } : init);
   let built = buildInit(acquired.token);
   if (built.error) return built.error;
-  let response = await fetch(args.url, built.init);
+  let response = await fetch(args.url, fetchInit(built.init));
   if (response.status === 401 && (!acquired.fresh || args.authMode === "cookie")) {
+    signal?.throwIfAborted();
     // Another request may have renewed it already.
     const renewed = cache.token && cache.token !== acquired.token;
     if (!renewed) {
@@ -263,10 +267,40 @@ try {
     }
     built = buildInit(acquired.token);
     if (built.error) return built.error;
-    response = await fetch(args.url, built.init);
+    response = await fetch(args.url, fetchInit(built.init));
   }
   if (args.binary && response.ok) {
-    const blob = await response.blob();
+    let blob;
+    if (args.maxBytes) {
+      const length = Number(response.headers.get("Content-Length"));
+      if (Number.isFinite(length) && length > args.maxBytes) {
+        if (response.body) await response.body.cancel();
+        return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+      }
+      if (response.body && typeof response.body.getReader === "function") {
+        const reader = response.body.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > args.maxBytes) {
+            await reader.cancel();
+            return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+          }
+          chunks.push(value);
+        }
+        blob = new Blob(chunks, { type: response.headers.get("Content-Type") || "" });
+      } else {
+        blob = await response.blob();
+        if (blob.size > args.maxBytes) {
+          return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+        }
+      }
+    } else {
+      blob = await response.blob();
+    }
     const base64 = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result).split(",")[1] || "");

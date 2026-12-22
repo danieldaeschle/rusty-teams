@@ -78,13 +78,20 @@ impl SelectableText {
         color: Hsla,
         window: &mut Window,
     ) {
-        let (Some(start), Some(end)) = (
-            layout.position_for_index(range.start),
-            layout.position_for_index(range.end),
-        ) else {
-            return;
-        };
-        for bounds in selection_quad_bounds(start, end, layout.bounds(), layout.line_height()) {
+        let selected = layout
+            .reordered_bounds_for_range(range.clone())
+            .or_else(|| {
+                let start = layout.position_for_index(range.start)?;
+                let end = layout.position_for_index(range.end)?;
+                Some(selection_quad_bounds(
+                    start,
+                    end,
+                    layout.bounds(),
+                    layout.line_height(),
+                ))
+            })
+            .unwrap_or_default();
+        for bounds in selected {
             window.paint_quad(PaintQuad {
                 bounds,
                 background: color.into(),
@@ -292,6 +299,51 @@ mod tests {
         cx.update(|window, cx| {
             let _ = window.draw(cx);
             assert_eq!(TextSelection::selected_text(window, cx), "alpha beta");
+        });
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[gpui::test]
+    fn pointer_selection_publishes_primary_and_clearing_keeps_it(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| SelectableTextTestView);
+        cx.update(|window, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("clipboard".into()));
+            let _ = window.draw(cx);
+        });
+        let start = gpui::point(px(1.), px(12.));
+        let end = gpui::point(px(40.), px(12.));
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        cx.run_until_parked();
+        let selected = cx.update(|window, cx| {
+            let selected = TextSelection::selected_text(window, cx);
+            assert!(!selected.is_empty());
+            assert_ne!(selected, "alpha beta");
+            assert_eq!(
+                cx.read_from_primary().and_then(|item| item.text()),
+                Some(selected.clone())
+            );
+            TextSelection::clear(window, cx);
+            selected
+        });
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        cx.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_primary().and_then(|item| item.text()),
+                Some(selected)
+            );
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("clipboard")
+            );
         });
     }
 

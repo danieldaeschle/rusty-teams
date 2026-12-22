@@ -32,7 +32,7 @@ Not run: Windows.
 """
 
 BACKEND_FILE = ChangedFile("crates/chatsvc/src/window.rs", 20, 5)
-UI_FILE = ChangedFile("crates/app/src/views/conversation.rs", 10, 2)
+UI_FILE = ChangedFile("crates/ui/conversation/src/views/conversation.rs", 10, 2)
 
 
 def make(title="fix(chat): a sent image no longer blinks", body=GOOD_BODY, files=None, labels=None, issue_labels=None):
@@ -140,6 +140,27 @@ class GateTests(unittest.TestCase):
         with_image = GOOD_BODY + "\n## Screenshot\n\n![chat](https://github.com/user-attachments/assets/abc)\n"
         self.assertEqual(check(make(body=with_image, files=[UI_FILE])), [])
 
+    def test_agent_forms_toasts_and_ui_kit_count_as_ui_code(self):
+        for path in (
+            "crates/ui/agents/src/agents/settings_forms.rs",
+            "crates/ui/notify/src/notify/toast.rs",
+            "crates/ui/ui-kit/src/channel_tabs.rs",
+            "crates/ui/cards/src/views/adaptive_card.rs",
+            "crates/ui/viewers/src/views/image_viewer.rs",
+            "crates/ui/widgets/src/views/avatar.rs",
+            "crates/ui/settings/src/settings/general.rs",
+            "crates/app/src/views/shell.rs",
+        ):
+            self.assertIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
+
+    def test_engine_code_needs_no_screenshot(self):
+        for path in (
+            "crates/core/src/engine.rs",
+            "crates/ui/agents-state/src/agents/runs/wakeups.rs",
+            "crates/ui/notify/src/notify/center.rs",
+        ):
+            self.assertNotIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
+
     def test_ui_change_without_visible_change(self):
         ticked = GOOD_BODY + "\n## Screenshot\n\n- [x] No visible change: only the cache key moved\n"
         self.assertEqual(check(make(body=ticked, files=[UI_FILE])), [])
@@ -159,6 +180,24 @@ class GateTests(unittest.TestCase):
         for system in ("Ubuntu 24.04", "Fedora 41", "Arch Linux", "Manjaro", "openSUSE Tumbleweed", "mac  OS 15"):
             self.assertEqual(self.gate_on(system), [], system)
         self.assertTrue(any(item.startswith("**Tests**") for item in self.gate_on("my laptop")))
+
+    def test_tested_line_accepts_the_app_name_and_a_note_after_the_version(self):
+        def gate(line):
+            return missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux.", line)))
+
+        for line in (
+            "Tested: 0.11.0 (main at 4b62ce13 plus this fix) on Linux (Fedora 43)",
+            "Tested: Rusty Teams 0.11.0 on Windows x64",
+            "Tested: Rusty Teams 0.11.0 Windows AMD64",
+        ):
+            self.assertNotIn("Tests", gate(line), line)
+        for line in (
+            "Tested: 0.11.0 (on Linux)",
+            "Tested: 0.11.0, not on Windows",
+            "Tested: Rusty Teams on Linux",
+            "Tested: 0.11.0\n\nLinux: not run",
+        ):
+            self.assertIn("Tests", gate(line), line)
 
     def test_tested_line_does_not_read_an_architecture_as_a_system(self):
         # Without a distribution name, "arch" on its own is the CPU architecture.
@@ -188,6 +227,88 @@ class GateTests(unittest.TestCase):
         body = GOOD_BODY.replace("Not run: Windows.", "")
         self.assertIn("Tests", missing_keys(make(body=body, files=[windows_file])))
         self.assertEqual(check(make(files=[windows_file])), [])
+
+    def test_windows_platform_conditions_need_windows_note(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        for line in (
+            '+#[cfg(all(windows, feature = "x"))]',
+            '+#[cfg(all(feature = "x", target_os = "windows"))]',
+            '+#![cfg_attr(\n+    all(not(debug_assertions), target_os = "windows"),',
+            '+#[cfg(target_os = "windows")]',
+            '+#[cfg_attr(target_os = "windows", allow(dead_code))]',
+            '+if cfg!(target_os = "windows") {',
+            "+#[cfg( all ( windows , not(test) ) )]",
+            '+#[cfg(any(windows, target_os = "macos"))]',
+            '+#[cfg(any(target_os = "macos", windows))]',
+            '+#[cfg(any(windows,target_os="linux"))]',
+            '+    #[cfg ( any ( target_os="linux" , windows , ) )]',
+            '+#[cfg(any(target_os = "windows", target_os = "linux"))]',
+            '+#[cfg(any(\n+    target_os = "linux",\n+    windows,\n+    target_os = "macos",\n+))]',
+            ' #[cfg_attr(\n     // A comment before the predicate.\n+    target_os = "windows",\n     allow(dead_code)\n )]',
+            '+#[cfg(all(not(any(test, feature = "x")), target_os = "windows"))]',
+            '+#[cfg(any(all(windows, feature = "a"), all(target_os = "windows", feature = "b")))]',
+            '+#[cfg(any(target_os = "windows",))]',
+            '+const QUOTE: char = \'"\';\n+#[cfg(windows)]\n+const NAME: &str = "example";',
+            "+fn borrow<'a>(s: &'a str) {}\n+#[cfg(windows)]",
+        ):
+            with self.subTest(line=line):
+                changed = ChangedFile("crates/app/src/main.rs", 1, 0, line)
+                self.assertEqual(
+                    missing_keys(make(body=body, files=[changed])), ["Tests"]
+                )
+
+    def test_cargo_target_conditions_need_windows_note(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        for line in (
+            '+[target."cfg(windows)".dependencies]',
+            "+[target.'cfg(windows)'.dependencies]",
+            '+[ "target" . "cfg(windows)" . dependencies ]',
+        ):
+            with self.subTest(line=line):
+                changed = ChangedFile("crates/app/Cargo.toml", 1, 0, line)
+                self.assertEqual(missing_keys(make(body=body, files=[changed])), ["Tests"])
+        config = ChangedFile(".cargo/config.toml", 1, 0, '+[target."cfg(windows)"]')
+        docs = ChangedFile("README.md", 1, 0, "+Example: `cfg(windows)`")
+        self.assertIn("Tests", missing_keys(make(body=body, files=[config])))
+        self.assertEqual(check(make(body=body, files=[docs])), [])
+        changed = ChangedFile(
+            "crates/app/src/main.rs", 3, 0, '+const RAW: &str = r#"\n+[target."cfg(windows)".dependencies]\n+"#;',
+        )
+        self.assertEqual(check(make(body=body, files=[changed])), [])
+
+    def test_other_conditions_do_not_need_windows_note(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        for line in (
+            "+#[cfg(any(windows, test))]",
+            "+#[cfg(any(test, windows))]",
+            '+#[cfg(any(windows, target_os = "linux", test))]',
+            '+#[cfg(any(target_os = "macos", target_os = "linux"))]',
+            '+#[cfg(any(feature = "x", windows))]',
+            '+#[cfg(any(test, target_os = "windows"))]',
+            '+#[cfg(all(any(windows, target_os = "linux"), not(windows)))]',
+            '+#[cfg(all(any(windows, target_os = "linux"), target_os = "linux"))]',
+            '+const EXAMPLE: &str = "cfg(windows)";',
+            '+const RAW: &str = r#"\" cfg(windows) \""#;',
+            '+/* outer /* inner */ #[cfg(windows)] */',
+            "+#[cfg(not(windows))]",
+            '+#[cfg(all(test, not(target_os = "windows")))]',
+            '+#[cfg(not(all(test, target_os = "windows")))]',
+            '+#[cfg(not( target_os="windows" ))]',
+            '+#[cfg(not(any(target_os = "windows", target_os = "macos")))]',
+            "+#[cfg(windows_extra)]",
+            '-#[cfg(any(windows, target_os = "macos"))]',
+            " #[cfg(windows)]",
+        ):
+            with self.subTest(line=line):
+                changed = ChangedFile("crates/app/src/main.rs", 1, 0, line)
+                self.assertEqual(check(make(body=body, files=[changed])), [])
+
+    def test_deep_cfg_does_not_stop_the_gate(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        nested = "not(" * 1_200 + "windows" + ")" * 1_200
+        line = f"+#[cfg(all({nested}, windows))]"
+        changed = ChangedFile("crates/app/src/main.rs", 1, 0, line)
+        self.assertIn("Tests", missing_keys(make(body=body, files=[changed])))
 
     def test_gpui_window_file_is_not_windows_code(self):
         body = GOOD_BODY.replace("Not run: Windows.", "")
@@ -318,6 +439,12 @@ class RerunTests(unittest.TestCase):
         )
         pr_gate.rerun_failed_gate(github, self.PULL)
         self.assertEqual(len(github.calls), 1)
+
+
+class CommentTests(unittest.TestCase):
+    def test_passing_draft_is_told_to_mark_ready(self):
+        self.assertIn("mark the PR ready for review", pr_gate.render_comment([], is_draft=True))
+        self.assertIn("a maintainer will take a look", pr_gate.render_comment([]))
 
 
 if __name__ == "__main__":

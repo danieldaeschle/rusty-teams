@@ -194,6 +194,89 @@ done
 rm -rf "$XDG_DATA_HOME"
 "$APPDIR/AppRun" >/dev/null
 
+# Seeing the AppImage in an argument, a longer name, or a desktop action
+# does not mean that this entry starts it from the menu.
+ext="$XDG_DATA_HOME/applications/custom.desktop"
+for other in "Exec=/bin/echo \"$APPIMAGE\"" "Exec=\"$APPIMAGE.previous\"" \
+  "Exec=env NOTE=\"$APPIMAGE\" /bin/echo" \
+  "Exec=env 'NOTE=hello world' /bin/echo '$APPIMAGE'" \
+  "Exec=env NOTE=hello\\\\ '$APPIMAGE' /bin/echo" \
+  "Exec=env 'not an assignment' '$APPIMAGE'" \
+  "Exec=env NOTE=hello\" world\" /bin/echo '$APPIMAGE'" \
+  "Exec=env NOTE=hello\" world\"'$APPIMAGE'" \
+  "Exec=env NOTE=hello' $APPIMAGE" \
+  "Exec=env NOTE=hello%%\" %U\" '$APPIMAGE'" \
+  "Exec=env -- NOTE=hello\" world\" /bin/echo '$APPIMAGE'" \
+  "Exec=env -- -- '$APPIMAGE'" \
+  "Exec=env NOTE=demo -- '$APPIMAGE'" \
+  "Exec=env -u NOTE '$APPIMAGE'" \
+  "Exec=env --unset=NOTE '$APPIMAGE'" \
+  "Exec=env --not-a-delimiter '$APPIMAGE'" \
+  "Exec=\"/usr/bin/env.other\" NOTE=hello \"$APPIMAGE\"" \
+  "Exec=\"/usr/bin/env\" NOTE=hello /bin/echo \"$APPIMAGE\"" \
+  "$(printf 'Exec=/bin/echo\n[Desktop Action Inspect]\nExec="%s"' "$APPIMAGE")" \
+  "$(printf 'Exec=/bin/echo\n \t[Desktop Action Inspect] \t\nExec="%s"' "$APPIMAGE")"; do
+  printf '[Desktop Entry]\nType=Application\nName=Other\n%s\n' "$other" >"$ext"
+  "$APPDIR/AppRun" >/dev/null
+  [[ -f "$DESKTOP" ]] || fail "unrelated launcher suppressed Rusty Teams: $other"
+done
+
+# Gear Lever prepends env and shell-quotes paths with spaces. Extra flags
+# belong to the external entry; AppRun must leave that entry intact.
+for command in "\"$APPIMAGE\" --demo" "env THEME=dark DESKTOPINTEGRATION=1 '$APPIMAGE' %U" \
+  "env 'NOTE=hello world' '$APPIMAGE' --demo" \
+  "/usr/bin/env \"NOTE=hello world\" MODE='another value' '$APPIMAGE'" \
+  "env NOTE=hello\" world\" '$APPIMAGE' --demo" \
+  "env NOTE=hello' big 'world '$APPIMAGE'" \
+  "env 'NO'TE='hello'\" big \"world MODE=''\"\" '$APPIMAGE'" \
+  "env NOTE=\"'x'\"'y'Z '$APPIMAGE'" \
+  "env NOTE=75%% '$APPIMAGE'" \
+  "env NOTE='75%%' '$APPIMAGE'" \
+  "env NOTE=75\"%%\" '$APPIMAGE'" \
+  "\"/usr/bin/env\" NOTE=hello\" world\" \"$APPIMAGE\"" \
+  "'env' NOTE='hello 'world '$APPIMAGE'" \
+  "env -- '$APPIMAGE' --demo" \
+  "env -- NOTE=hello\" world\" '$APPIMAGE'" \
+  "\"/usr/bin/env\" \"--\" NOTE=demo \"$APPIMAGE\"" \
+  "/usr/bin/env '--' NOTE=demo '$APPIMAGE'"; do
+  printf '[Desktop Entry]\nType=Application\nName=Custom\nExec=%s\n' "$command" >"$ext"
+  cp "$ext" "$TMP/custom-before"
+  "$APPDIR/AppRun" >/dev/null
+  [[ ! -e "$DESKTOP" ]] || fail "kept a duplicate for $command"
+  cmp -s "$ext" "$TMP/custom-before" || fail "altered external launcher"
+  rm "$ext"
+  "$APPDIR/AppRun" >/dev/null
+done
+
+# With env, a path containing "=" is an assignment, not the command.
+equals_image="$TMP/team=demo.AppImage"
+: >"$equals_image"
+for prefix in 'env ' 'env -- ' ''; do
+  printf '[Desktop Entry]\nType=Application\nName=Custom\nExec=%s"%s"\n' "$prefix" "$equals_image" >"$ext"
+  APPIMAGE="$equals_image" "$APPDIR/AppRun" >/dev/null
+  if [[ -n "$prefix" ]]; then
+    [[ -f "$DESKTOP" ]] || fail "env assignment mistaken for executable"
+  else
+    [[ ! -e "$DESKTOP" ]] || fail "direct launcher with = not recognized"
+  fi
+done
+rm "$ext"
+"$APPDIR/AppRun" >/dev/null
+
+# GIO accepts horizontal padding around the main group header.
+printf '\t [Desktop Entry] \t\nType=Application\nName=Custom\nExec="%s"\n' "$APPIMAGE" >"$ext"
+"$APPDIR/AppRun" >/dev/null
+[[ ! -e "$DESKTOP" ]] || fail "kept a duplicate for a padded main group"
+rm "$ext"
+"$APPDIR/AppRun" >/dev/null
+
+# A desktop entry copied with DOS line endings is still loadable by GIO.
+printf '[Desktop Entry]\r\nType=Application\r\nName=Custom\r\nExec="%s"\r\n' "$APPIMAGE" >"$ext"
+"$APPDIR/AppRun" >/dev/null
+[[ ! -e "$DESKTOP" ]] || fail "kept a duplicate for a CRLF desktop entry"
+rm "$ext"
+"$APPDIR/AppRun" >/dev/null
+
 # 6. External AppImage integrator: if another .desktop file in $XDG_DATA_HOME/applications
 #    already launches this AppImage (e.g. AppImageLauncher's appimagekit-*.desktop), AppRun removes
 #    its own duplicate .desktop entry while keeping the hicolor icons installed.

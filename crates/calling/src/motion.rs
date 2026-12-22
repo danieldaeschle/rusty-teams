@@ -9,7 +9,6 @@ const COARSE_REACH: isize = 4;
 const FINE_REACH: isize = 1;
 const MOTION_COST: f32 = 0.4;
 const PERSON_SHARE: f32 = 0.2;
-const MAX_BANDS: usize = 4;
 
 /// Mean luma (0..255) on a grid about `GRID_WIDTH` cells wide; the frame a mask was made from and the frame it is shown on are compared on it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -116,6 +115,59 @@ impl Level<'_> {
             && top + size <= grid.height as isize
     }
 
+    fn cost_fixed<const N: usize>(
+        &self,
+        left: usize,
+        top: usize,
+        reference_left: usize,
+        reference_top: usize,
+    ) -> (f32, f32, f32) {
+        let current_width = self.current.width;
+        let reference_width = self.reference.width;
+        let (mut plain, mut weighted, mut weight) = (0f32, 0f32, 0f32);
+        match self.person {
+            Some(person) => {
+                for row in 0..N {
+                    let current_start = (top + row) * current_width + left;
+                    let reference_start = (reference_top + row) * reference_width + reference_left;
+                    let now: &[f32; N] = self.current.values[current_start..current_start + N]
+                        .try_into()
+                        .expect("fixed block row");
+                    let before: &[f32; N] = self.reference.values
+                        [reference_start..reference_start + N]
+                        .try_into()
+                        .expect("fixed block row");
+                    let shares: &[f32; N] = person.values[reference_start..reference_start + N]
+                        .try_into()
+                        .expect("fixed block row");
+                    for column in 0..N {
+                        let difference = (now[column] - before[column]).abs();
+                        plain += difference;
+                        weighted += difference * shares[column];
+                        weight += shares[column];
+                    }
+                }
+            }
+            None => {
+                for row in 0..N {
+                    let current_start = (top + row) * current_width + left;
+                    let reference_start = (reference_top + row) * reference_width + reference_left;
+                    let now: &[f32; N] = self.current.values[current_start..current_start + N]
+                        .try_into()
+                        .expect("fixed block row");
+                    let before: &[f32; N] = self.reference.values
+                        [reference_start..reference_start + N]
+                        .try_into()
+                        .expect("fixed block row");
+                    for column in 0..N {
+                        plain += (now[column] - before[column]).abs();
+                    }
+                }
+            }
+        }
+        (plain, weighted, weight)
+    }
+
     /// Mean difference; where the reference mask shows the person, only person pixels count, so blocks on the edge follow the person instead of the still background.
     fn cost(
         &self,
@@ -127,32 +179,52 @@ impl Level<'_> {
         if Self::fits(self.current, (left, top), size)
             && Self::fits(self.reference, (left + across, top + down), size)
         {
-            let length = size as usize;
-            for row in top..top + size {
-                let now = &self.current.values[row as usize * self.current.width + left as usize..]
-                    [..length];
-                let source =
-                    (row + down) as usize * self.reference.width + (left + across) as usize;
-                let before = &self.reference.values[source..][..length];
-                match self.person {
-                    Some(person) => {
-                        for ((now, before), share) in now
-                            .iter()
-                            .zip(before)
-                            .zip(&person.values[source..][..length])
-                        {
-                            let difference = (now - before).abs();
-                            plain += difference;
-                            weighted += difference * share;
-                            weight += share;
+            match size {
+                4 => {
+                    (plain, weighted, weight) = self.cost_fixed::<4>(
+                        left as usize,
+                        top as usize,
+                        (left + across) as usize,
+                        (top + down) as usize,
+                    );
+                }
+                8 => {
+                    (plain, weighted, weight) = self.cost_fixed::<8>(
+                        left as usize,
+                        top as usize,
+                        (left + across) as usize,
+                        (top + down) as usize,
+                    );
+                }
+                _ => {
+                    let length = size as usize;
+                    for row in top..top + size {
+                        let now = &self.current.values
+                            [row as usize * self.current.width + left as usize..][..length];
+                        let source =
+                            (row + down) as usize * self.reference.width + (left + across) as usize;
+                        let before = &self.reference.values[source..][..length];
+                        match self.person {
+                            Some(person) => {
+                                for ((now, before), share) in now
+                                    .iter()
+                                    .zip(before)
+                                    .zip(&person.values[source..][..length])
+                                {
+                                    let difference = (now - before).abs();
+                                    plain += difference;
+                                    weighted += difference * share;
+                                    weight += share;
+                                }
+                            }
+                            None => {
+                                plain += now
+                                    .iter()
+                                    .zip(before)
+                                    .map(|(now, before)| (now - before).abs())
+                                    .sum::<f32>()
+                            }
                         }
-                    }
-                    None => {
-                        plain += now
-                            .iter()
-                            .zip(before)
-                            .map(|(now, before)| (now - before).abs())
-                            .sum::<f32>()
                     }
                 }
             }
@@ -187,9 +259,24 @@ impl Level<'_> {
         centre: (isize, isize),
         reach: isize,
     ) -> ((isize, isize), f32) {
-        let mut best = (centre, f32::MAX);
+        let mut best = if centre == (0, 0) {
+            let zero_cost = self.cost(corner, size, (0, 0));
+            if zero_cost <= MOTION_COST {
+                return ((0, 0), zero_cost);
+            }
+            ((0, 0), zero_cost)
+        } else {
+            (centre, f32::MAX)
+        };
         for down in centre.1 - reach..=centre.1 + reach {
             for across in centre.0 - reach..=centre.0 + reach {
+                if centre == (0, 0) && (across, down) == (0, 0) {
+                    continue;
+                }
+                let penalty = MOTION_COST * (across.abs() + down.abs()) as f32;
+                if penalty >= best.1 {
+                    continue;
+                }
                 let value = self.cost(corner, size, (across, down));
                 if value < best.1 {
                     best = ((across, down), value);
@@ -250,13 +337,18 @@ fn band_offsets(
                 (column * BLOCK + BLOCK / 2) as isize,
                 (row * BLOCK + BLOCK / 2) as isize,
             );
+            let corner = (centre.0 - half_window, centre.1 - half_window);
+            let zero_cost = fine.cost(corner, size, (0, 0));
+            if zero_cost <= MOTION_COST {
+                offsets.push((0., 0.));
+                continue;
+            }
             let coarse_corner = (
                 centre.0 / 2 - half_window / 2,
                 centre.1 / 2 - half_window / 2,
             );
             let ((coarse_across, coarse_down), _) =
                 coarse.best_offset(coarse_corner, half_window, (0, 0), COARSE_REACH);
-            let corner = (centre.0 - half_window, centre.1 - half_window);
             let neighbour = |index: Option<usize>| {
                 index.map(|index: usize| -> (isize, isize) {
                     let (across, down) = offsets[index];
@@ -265,13 +357,44 @@ fn band_offsets(
             };
             let left = neighbour((column > 0).then(|| offsets.len() - 1));
             let above = neighbour((row > first_row).then(|| offsets.len() - columns));
-            let (found, found_cost) = [Some((coarse_across * 2, coarse_down * 2)), left, above]
+            let mut starts = [(0isize, 0isize); 3];
+            let mut start_count = 0usize;
+            for candidate in [Some((coarse_across * 2, coarse_down * 2)), left, above]
                 .into_iter()
                 .flatten()
-                .map(|start| fine.best_offset(corner, size, start, FINE_REACH))
-                .min_by(|first, second| first.1.total_cmp(&second.1))
-                .expect("the coarse guess is always there");
-            if fine.cost(corner, size, (0, 0)) <= found_cost {
+            {
+                if !starts[..start_count].contains(&candidate) {
+                    starts[start_count] = candidate;
+                    start_count += 1;
+                }
+            }
+            let mut best = ((0isize, 0isize), zero_cost);
+            for start_index in 0..start_count {
+                let start = starts[start_index];
+                for down in start.1 - FINE_REACH..=start.1 + FINE_REACH {
+                    for across in start.0 - FINE_REACH..=start.0 + FINE_REACH {
+                        if (across, down) == (0, 0) {
+                            continue;
+                        }
+                        if starts[..start_index].iter().any(|previous| {
+                            (across - previous.0).abs() <= FINE_REACH
+                                && (down - previous.1).abs() <= FINE_REACH
+                        }) {
+                            continue;
+                        }
+                        let penalty = MOTION_COST * (across.abs() + down.abs()) as f32;
+                        if penalty >= best.1 {
+                            continue;
+                        }
+                        let value = fine.cost(corner, size, (across, down));
+                        if value < best.1 {
+                            best = ((across, down), value);
+                        }
+                    }
+                }
+            }
+            let (found, found_cost) = best;
+            if found == (0, 0) {
                 offsets.push((0., 0.));
                 continue;
             }
@@ -317,30 +440,7 @@ pub fn estimate(reference: &LumaGrid, current: &LumaGrid, person: &Mask) -> Opti
         current.width.div_ceil(BLOCK),
         current.height.div_ceil(BLOCK),
     );
-    let bands = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(MAX_BANDS);
-    let rows_per_band = rows.div_ceil(bands);
-    let offsets: Vec<(f32, f32)> = std::thread::scope(|scope| {
-        let (fine, coarse) = (&fine, &coarse);
-        let workers: Vec<_> = (0..rows)
-            .step_by(rows_per_band)
-            .map(|first| {
-                scope.spawn(move || {
-                    band_offsets(
-                        fine,
-                        coarse,
-                        columns,
-                        first..(first + rows_per_band).min(rows),
-                    )
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|worker| worker.join().expect("block matching band"))
-            .collect()
-    });
+    let offsets = band_offsets(&fine, &coarse, columns, 0..rows);
     let offsets = median_filtered(&offsets, columns, rows);
     Some(Flow {
         columns,
@@ -424,6 +524,7 @@ pub fn warp(mask: &Mask, flow: &Flow) -> Mask {
         height: mask.height,
         values,
         matte: mask.matte,
+        tight: mask.tight,
     }
 }
 
@@ -498,6 +599,23 @@ mod tests {
         let flow = estimate(&grid, &grid, &mask).expect("same size");
         assert!(flow.is_still());
         assert_eq!(propagate(&mask, &grid, &grid), mask);
+    }
+
+    #[test]
+    fn a_noisy_still_frame_stays_still() {
+        let (reference, mask) = scene(0);
+        let mut noisy = reference.clone();
+        for row in 0..HEIGHT as isize {
+            for column in 0..WIDTH as isize {
+                let noise = ((column.wrapping_mul(1_103_515_245) ^ row.wrapping_mul(12_345)) & 3)
+                    as f32
+                    - 1.5;
+                let index = row as usize * WIDTH + column as usize;
+                noisy.values[index] = (noisy.values[index] + noise).clamp(0., 255.);
+            }
+        }
+        let flow = estimate(&reference, &noisy, &mask).expect("same size");
+        assert!(flow.is_still());
     }
 
     #[test]
