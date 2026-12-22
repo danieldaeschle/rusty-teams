@@ -245,6 +245,17 @@ pub(crate) fn signaling_failure_detail(status: u16, body: &str) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DescriptionsAnswer {
+    Accepted,
+    /// The mixer is still taking the call over and refused the change; it may be sent again.
+    EscalationInProgress,
+}
+
+fn escalation_in_progress(body: &Value) -> bool {
+    body["operationFailure"]["code"].as_i64() == Some(491)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeaveReason {
     Hangup,
     Cancel,
@@ -622,7 +633,7 @@ impl Signaling {
         url: &str,
         descriptions: &[MediaDescription],
         request_id: u32,
-    ) -> Result<()> {
+    ) -> Result<DescriptionsAnswer> {
         let body = json!({
             "UpdateMediaDescriptions": {
                 "mediaDescriptions": {
@@ -631,8 +642,19 @@ impl Signaling {
                 },
             },
         });
-        self.post_json("POST updateMediaDescriptions", url, body)
-            .await
+        let response = self
+            .exchange_raw(
+                &self.session,
+                self.request(Method::Post, url, Some(body)),
+                None,
+            )
+            .await?;
+        let in_progress = escalation_in_progress(&response.body);
+        match self.check_response("POST updateMediaDescriptions", response, false) {
+            Ok(_) => Ok(DescriptionsAnswer::Accepted),
+            Err(_) if in_progress => Ok(DescriptionsAnswer::EscalationInProgress),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn add_echo_bot(
@@ -2382,6 +2404,17 @@ mod tests {
             Some("19:a1b2_f74e@unq.gbl.spaces")
         );
         assert_eq!(one_to_one_thread("a1b2", "28:bot"), None);
+    }
+
+    #[test]
+    fn only_an_escalation_in_progress_refusal_may_be_sent_again() {
+        let refused = json!({"operationFailure": {"reason": "clientError", "code": 491, "subCode": 10027, "phrase": "Escalation in progress."}});
+        assert!(escalation_in_progress(&refused));
+        let other = json!({"operationFailure": {"reason": "clientError", "code": 415}});
+        assert!(!escalation_in_progress(&other));
+        let offer_glare = json!({"mediaNegotiationFailure": {"code": 491}});
+        assert!(!escalation_in_progress(&offer_glare));
+        assert!(!escalation_in_progress(&Value::Null));
     }
 
     #[test]
