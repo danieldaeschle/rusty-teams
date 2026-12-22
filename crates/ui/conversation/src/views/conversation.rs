@@ -83,7 +83,7 @@ use super::text_viewer::open_text_viewer;
 use super::toolbar_placement::{TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, StartRequest};
-use crate::app_state::{AppEvent, AppState, Selection, selection_title};
+use crate::app_state::{AppEvent, AppState, CalendarRequest, Selection, selection_title};
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
 use crate::chat_settings_actions::ChannelPostOrder;
@@ -1217,6 +1217,7 @@ impl ConversationView {
                 cx.notify();
             }
             AppEvent::ForwardSelection => self.on_forward_selection_changed(window, cx),
+            AppEvent::Calendar(CalendarRequest::WeekStart) => self.rebuild_in_background(cx),
             AppEvent::TaskDialog
             | AppEvent::LocalPreviews
             | AppEvent::Forward
