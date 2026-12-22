@@ -77,6 +77,8 @@ pub(super) struct CardContext<'a> {
     initial_visibility: Rc<HashMap<String, bool>>,
     inputs: Vec<CardInput>,
     width_class: WidthClass,
+    /// Width inside the card's padding: what a stretched picture fills.
+    content_width: f32,
     source_name: Option<String>,
 }
 
@@ -97,6 +99,7 @@ impl<'a> CardContext<'a> {
             initial_visibility: Rc::new(card.element_visibility()),
             inputs: card.own_inputs(),
             width_class: WidthClass::from_pixels(card_width(card)),
+            content_width: content_width(card),
             source_name: cx
                 .global::<AppHandle>()
                 .0
@@ -117,6 +120,7 @@ impl<'a> CardContext<'a> {
             initial_visibility: self.initial_visibility.clone(),
             inputs,
             width_class: self.width_class,
+            content_width: self.content_width,
             source_name: self.source_name.clone(),
         }
     }
@@ -255,6 +259,10 @@ fn card_width(card: &AdaptiveCard) -> f32 {
     } else {
         CARD_WIDTH
     }
+}
+
+fn content_width(card: &AdaptiveCard) -> f32 {
+    card_width(card) - 2. * CARD_PADDING
 }
 
 fn background_layer(url: &str, radius: f32, cx: &App) -> AnyElement {
@@ -715,7 +723,8 @@ pub(super) fn selectable(
 }
 
 fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
-    let width = match (image.width, image.height, named_image_width(image.size)) {
+    let named = named_image_width(image.size, context.content_width);
+    let width = match (image.width, image.height, named) {
         (Some(width), _, _) => width,
         (None, Some(height), _) => height,
         (None, None, Some(width)) => width,
@@ -875,12 +884,12 @@ fn image_placeholder(radius: Pixels) -> AnyElement {
         .into_any_element()
 }
 
-fn named_image_width(size: ImageSize) -> Option<f32> {
+fn named_image_width(size: ImageSize, content_width: f32) -> Option<f32> {
     match size {
         ImageSize::Small => Some(SMALL_IMAGE),
         ImageSize::Medium => Some(MEDIUM_IMAGE),
         ImageSize::Large => Some(LARGE_IMAGE),
-        ImageSize::Stretch => Some(CARD_WIDTH - 2. * CARD_PADDING),
+        ImageSize::Stretch => Some(content_width),
         ImageSize::Auto => None,
     }
 }
@@ -1167,7 +1176,30 @@ fn unavailable_reason(reason: &str) -> String {
 
 #[cfg(test)]
 mod image_size_tests {
-    use super::fixed_image_height;
+    use teams_core::{AdaptiveCard, ImageSize};
+
+    use super::{
+        CARD_FULL_WIDTH, CARD_PADDING, content_width, fixed_image_height, named_image_width,
+    };
+
+    #[test]
+    fn a_stretched_picture_fills_a_full_width_card() {
+        let card = |settings: &str| {
+            let card = format!(
+                r#"{{"type": "AdaptiveCard", {settings} "body": [{{"type": "Image", "url": "https://example.com/a.png", "size": "Stretch"}}]}}"#
+            );
+            AdaptiveCard::parse(&card).unwrap()
+        };
+        let full = content_width(&card(r#""msteams": {"width": "Full"},"#));
+        assert_eq!(full, CARD_FULL_WIDTH - 2. * CARD_PADDING);
+        assert_eq!(named_image_width(ImageSize::Stretch, full), Some(full));
+        let standard = content_width(&card(""));
+        assert!(standard < full);
+        assert_eq!(
+            named_image_width(ImageSize::Stretch, standard),
+            Some(standard)
+        );
+    }
 
     #[test]
     fn a_declared_height_wins() {
