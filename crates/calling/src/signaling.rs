@@ -229,7 +229,7 @@ const JOIN_RUNNING_LABEL: &str = "POST join running call";
 /// nothing about the call, and hiding it would offer a new call that rings its people.
 pub fn is_refused_join(reason: &EndReason) -> bool {
     match reason {
-        EndReason::Remote(kind) => !matches!(kind, EndKind::MediaError | EndKind::Other),
+        EndReason::Remote(kind) => *kind == EndKind::Normal,
         EndReason::Failed(text) => ["404", "410"]
             .iter()
             .any(|status| text.contains(&format!("{JOIN_RUNNING_LABEL} answered HTTP {status}"))),
@@ -2071,8 +2071,8 @@ mod tests {
         assert!(
             !failed("401") && !failed("403") && !failed("408") && !failed("429") && !failed("500")
         );
-        assert!(is_refused_join(&EndReason::Remote(EndKind::NoAnswer)));
-        assert!(!is_refused_join(&EndReason::Remote(EndKind::MediaError)));
+        assert!(is_refused_join(&EndReason::Remote(EndKind::Normal)));
+        assert!(!is_refused_join(&EndReason::Remote(EndKind::NoAnswer)));
         assert!(!is_refused_join(&EndReason::Dropped));
     }
 
