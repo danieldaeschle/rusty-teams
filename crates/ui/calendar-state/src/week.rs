@@ -152,7 +152,7 @@ pub struct CalendarWeek {
     /// A load was asked for before the session existed; run it once it does.
     pending: bool,
     request: u64,
-    range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    pub(crate) range: Option<(DateTime<Utc>, DateTime<Utc>)>,
     pub(crate) from_cache: bool,
     /// An event opened from Activity: its card opens once the grid has it.
     peek_target: Option<PeekTarget>,
@@ -509,6 +509,9 @@ impl CalendarState {
         if self.calendar_week.range != Some((from, to)) {
             self.calendar_week.range = Some((from, to));
             let (sources, restored) = cached_source_events(&self.store, from, to);
+            // The cache holds no answer under way: a failed reply leaves these copies.
+            self.forget_grid_answers(&sources);
+            self.forget_grid_answers(&restored);
             let accounts = store::load_calendar_accounts(&self.store);
             self.calendar_week.events =
                 merge_fresh_and_restored(&sources, &restored, home_calendar(&accounts.home));
@@ -789,8 +792,18 @@ impl CalendarState {
             return;
         }
         let store = self.store.clone();
-        let events = self.calendar_week.source_events.clone();
-        let restored = self.calendar_week.restored_events.clone();
+        // A copy with a reply under way is saved with the answer from before it.
+        let confirmed = |events: &[CalendarEvent]| -> Vec<CalendarEvent> {
+            events
+                .iter()
+                .map(|event| CalendarEvent {
+                    response: self.confirmed_answer(event).unwrap_or(event.response),
+                    ..event.clone()
+                })
+                .collect()
+        };
+        let events = confirmed(&self.calendar_week.source_events);
+        let restored = confirmed(&self.calendar_week.restored_events);
         drop(crate::runtime::spawn(async move {
             save_cached_events(&store, from, to, &events, &restored);
         }));
@@ -1970,35 +1983,6 @@ mod tests {
         let merged = super::merge_fresh_and_restored(&fresh, &kept, None);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].object_id, "o1");
-    }
-
-    #[gpui_kit::test]
-    fn an_answer_under_way_is_not_cached(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        let store = Arc::new(Store::open_in_memory().unwrap());
-        let (_app_state, app) = calendar_with(store.clone(), Mode::default(), cx);
-        let from = Utc.with_ymd_and_hms(2026, 11, 16, 0, 0, 0).unwrap();
-        let to = from + chrono::Duration::days(7);
-        let meeting = event("standup", CalendarSource::Outlook, 9);
-        save_cached_events(&store, from, to, std::slice::from_ref(&meeting), &[]);
-        cx.update(|cx| {
-            app.update(cx, |state, cx| {
-                state.calendar_week.range = Some((from, to));
-                state.calendar_week.events = vec![meeting.clone()];
-                state.calendar_week.source_events = vec![meeting.clone()];
-                state.respond_to_event("standup", chatsvc::Reply::Accept, "", cx);
-                let shown = state.calendar_week.events[0].response;
-                assert_eq!(shown, chatsvc::ResponseType::Accepted);
-            })
-        });
-        // A save runs on a background thread: give one time to land.
-        for _ in 0..20 {
-            std::thread::sleep(std::time::Duration::from_millis(25));
-            if cached_events(&store, from, to)[0].response != meeting.response {
-                break;
-            }
-        }
-        assert_eq!(cached_events(&store, from, to), vec![meeting]);
     }
 
     #[test]

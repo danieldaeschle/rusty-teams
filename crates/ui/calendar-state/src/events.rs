@@ -547,6 +547,13 @@ impl CalendarState {
         });
     }
 
+    /// The grid's answer from before the replies under way on `event`, which is what the cache
+    /// keeps until one goes through.
+    pub(crate) fn confirmed_answer(&self, event: &CalendarEvent) -> Option<ResponseType> {
+        let pending = self.pending_replies.get(&copy_key(event))?;
+        pending.grid_back.map(|back| back.answer)
+    }
+
     /// A load replaced the grid's copies in `fresh` with the server's: a failed reply leaves them.
     pub(crate) fn forget_grid_answers(&mut self, fresh: &[CalendarEvent]) {
         for pending in self.pending_replies.values_mut() {
@@ -597,8 +604,13 @@ impl CalendarState {
         let shown = self.show_reply(answered, response_for(reply), cx);
         let launcher = self.launcher(cx);
         let Some(launcher) = launcher else {
-            // Demo: the answer stays, with nothing to send.
-            self.reply_went_through(shown.number, shown.answer);
+            if self.mode.demo {
+                // The answer stays, with nothing to send.
+                self.reply_went_through(shown.number, shown.answer);
+            } else {
+                // No connection yet, as before the session is ready: nothing was sent.
+                self.reply_failed(shown, cx);
+            }
             return;
         };
         let send_response = self.rsvp_send_response;
@@ -734,21 +746,13 @@ struct Back {
 }
 
 /// What a failed reply puts back: the grid's lists from the grid's earlier copies, the agenda from
-/// the agenda's, and a copy that only the other side held from that side's.
+/// the agenda's. A copy only one side held has nothing to put back on the other, which the reply
+/// did not change: a copy that side shows later came from a load.
 fn earlier_answers(
     in_agenda: &[(CalendarEvent, ResponseType)],
     in_grid: &[(CalendarEvent, ResponseType)],
 ) -> (Answers, Answers) {
-    let side =
-        |own: &[(CalendarEvent, ResponseType)], other: &[(CalendarEvent, ResponseType)]| {
-            own.iter()
-                .chain(other.iter().filter(|(event, _)| {
-                    !own.iter().any(|(mine, _)| same_source_event(mine, event))
-                }))
-                .cloned()
-                .collect::<Answers>()
-        };
-    (side(in_grid, in_agenda), side(in_agenda, in_grid))
+    (in_grid.to_vec(), in_agenda.to_vec())
 }
 
 #[cfg(test)]
@@ -790,6 +794,8 @@ mod tests {
         let (app, calendar) = calendar_with(store, Mode::default(), cx);
         app.update(cx, |state, _| state.calendar_events = agenda.to_vec());
         calendar.update(cx, |state, cx| {
+            // A reply keeps its answer with nothing to send, as in the demo.
+            state.mode.demo = true;
             state.calendar_week.events = grid.to_vec();
             state.calendar_week.source_events = grid.to_vec();
             state.report_grid(cx);
@@ -1240,6 +1246,117 @@ mod tests {
         assert!(app.read_with(cx, |state, _| state.notice.is_none()));
         let [_, _, sources] = shown_answers(&app, &calendar, cx);
         assert_eq!(sources[0], ("monday".to_owned(), Accepted));
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_without_a_connection_says_it_failed(cx: &mut TestAppContext) {
+        let (app, calendar) = reply_test_lists(cx);
+        calendar.update(cx, |state, cx| {
+            // Signed in, but the session is not ready: no launcher.
+            state.mode.demo = false;
+            state.respond_to_event("tuesday", Reply::Accept, "", cx)
+        });
+        assert!(app.read_with(cx, |state, _| state.notice.is_some()));
+        let [_, grid, _] = shown_answers(&app, &calendar, cx);
+        assert_eq!(grid[1], ("tuesday".to_owned(), ResponseType::NotResponded));
+    }
+
+    #[gpui_kit::test]
+    fn answers_under_way_stay_out_of_the_cache(cx: &mut TestAppContext) {
+        use ResponseType::{Accepted, Declined, NotResponded};
+        let (_app, calendar) = reply_test_lists(cx);
+        let (store, grid) = calendar.read_with(cx, |state, _| {
+            (
+                state.store.clone(),
+                state.calendar_week.source_events.clone(),
+            )
+        });
+        let from = grid[0].start - chrono::Duration::days(1);
+        let to = grid[0].start + chrono::Duration::days(6);
+        let rows: Vec<store::CachedCalendarEvent> = grid
+            .iter()
+            .map(|event| store::CachedCalendarEvent {
+                key: event.object_id.clone(),
+                start: event.start,
+                end: event.end,
+                payload: serde_json::to_string(event).unwrap(),
+            })
+            .collect();
+        let keep = (
+            from - chrono::Duration::days(400),
+            to + chrono::Duration::days(400),
+        );
+        store
+            .replace_calendar_events(from, to, &rows, keep)
+            .unwrap();
+        let cached_monday = || -> ResponseType {
+            store
+                .cached_calendar_events(from, to)
+                .unwrap()
+                .iter()
+                .map(|payload| serde_json::from_str::<CalendarEvent>(payload).unwrap())
+                .find(|event| event.object_id == "monday")
+                .unwrap()
+                .response
+        };
+        // Saves run on a background thread: give one time to land before reading.
+        let settled = || {
+            for _ in 0..20 {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                if cached_monday() != NotResponded {
+                    break;
+                }
+            }
+            cached_monday()
+        };
+        let is_monday = |event: &CalendarEvent| event.object_id == "monday";
+        let second = calendar.update(cx, |state, cx| {
+            state.mode.demo = false;
+            state.calendar_week.range = Some((from, to));
+            let first = state.show_reply(is_monday, Accepted, cx);
+            let second = state.show_reply(is_monday, Declined, cx);
+            // The first fails while the second is under way, and the week is saved.
+            state.reply_failed(first, cx);
+            second
+        });
+        assert_eq!(settled(), NotResponded);
+        calendar.update(cx, |state, _| {
+            state.reply_went_through(second.number, second.answer);
+            state.save_calendar_cache();
+        });
+        let mut confirmed = NotResponded;
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            confirmed = cached_monday();
+            if confirmed == Declined {
+                break;
+            }
+        }
+        assert_eq!(confirmed, Declined);
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_reply_leaves_a_copy_the_grid_gained_later(cx: &mut TestAppContext) {
+        use ResponseType::{Accepted, Declined};
+        let (app, calendar) = reply_test_lists(cx);
+        // "single" is only in the agenda, declined.
+        let single = app.read_with(cx, |state, _| state.calendar_events[1].clone());
+        let shown = calendar.update(cx, |state, cx| {
+            let shown = state.show_reply(|event| event.object_id == "single", Accepted, cx);
+            // Its week opens with the server's Accepted: the request got there, its answer did
+            // not come back.
+            let confirmed = CalendarEvent {
+                response: Accepted,
+                ..single.clone()
+            };
+            state.calendar_week.events.push(confirmed.clone());
+            state.calendar_week.source_events.push(confirmed);
+            shown
+        });
+        calendar.update(cx, |state, cx| state.reply_failed(shown, cx));
+        let [agenda, grid, _] = shown_answers(&app, &calendar, cx);
+        assert_eq!(agenda[1], ("single".to_owned(), Declined));
+        assert_eq!(grid[2], ("single".to_owned(), Accepted));
     }
 
     #[test]
