@@ -362,31 +362,53 @@ pub fn stop_voice_playback() {
     }
 }
 
-fn start_voice_playback(path: &std::path::Path, key: &str, offset_secs: f32, total_secs: f32) {
+fn start_voice_playback(
+    path: &std::path::Path,
+    key: &str,
+    offset_secs: f32,
+    total_secs: f32,
+) -> bool {
     let Ok(mut current) = voice_playback_slot().lock() else {
-        return;
+        return false;
     };
     if let Some(mut active) = current.take() {
         let _ = active.child.kill();
         let _ = active.child.wait();
     }
     let mut cmd = std::process::Command::new("ffplay");
-    cmd.args(["-nodisp", "-autoexit", "-loglevel", "quiet"]);
+    cmd.args([
+        "-nodisp",
+        "-autoexit",
+        "-loglevel",
+        "quiet",
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        "mov",
+    ]);
     if offset_secs > 0.05 {
         cmd.args(["-ss", &format!("{offset_secs:.2}")]);
     }
-    cmd.arg(path)
+    cmd.arg("-i")
+        .arg(path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    if let Ok(child) = cmd.spawn() {
-        *current = Some(VoicePlayback {
-            key: key.to_owned(),
-            child,
-            started_at: std::time::Instant::now(),
-            offset_secs,
-            total_secs,
-        });
+    match cmd.spawn() {
+        Ok(child) => {
+            *current = Some(VoicePlayback {
+                key: key.to_owned(),
+                child,
+                started_at: std::time::Instant::now(),
+                offset_secs,
+                total_secs,
+            });
+            true
+        }
+        Err(error) => {
+            app_base::diagnostics::record(&format!("voice playback unavailable (ffplay): {error}"));
+            false
+        }
     }
 }
 
@@ -479,8 +501,9 @@ fn file_view(
                     stop_voice_playback();
                     window.refresh();
                 } else if let Some(path) = play_path.as_ref().filter(|path| path.exists()) {
-                    start_voice_playback(path, &play_key, 0.0, total_secs.max(1.0));
-                    spawn_voice_ticker(play_key.clone(), window, cx);
+                    if start_voice_playback(path, &play_key, 0.0, total_secs.max(1.0)) {
+                        spawn_voice_ticker(play_key.clone(), window, cx);
+                    }
                     window.refresh();
                 } else if let Some(activate) = &activate {
                     activate(index, cx);
@@ -535,11 +558,15 @@ fn file_view(
                     }))
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();
-                        let Some(path) = &seek_path else {
+                        let Some(path) = seek_path.as_ref().filter(|path| path.exists()) else {
                             return;
                         };
-                        start_voice_playback(path, &seek_key, seek_secs, total_secs);
-                        spawn_voice_ticker(seek_key.clone(), window, cx);
+                        if total_secs <= 0.0 {
+                            return;
+                        }
+                        if start_voice_playback(path, &seek_key, seek_secs, total_secs) {
+                            spawn_voice_ticker(seek_key.clone(), window, cx);
+                        }
                         window.refresh();
                     })
             }));

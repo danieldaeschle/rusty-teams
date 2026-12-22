@@ -329,6 +329,15 @@ impl Composer {
                             .await;
                         let status = this
                             .update(cx, |composer, cx| {
+                                let session_gone = {
+                                    let state = composer.app.read(cx);
+                                    state.personal_session.is_none() || state.mode.read_only
+                                };
+                                if session_gone && composer.voice_recording.is_some() {
+                                    composer.voice_recording = None;
+                                    cx.notify();
+                                    return Some(false);
+                                }
                                 let Some(recording) = composer.voice_recording.as_mut() else {
                                     return None;
                                 };
