@@ -671,20 +671,56 @@ fn aligned_image(image: &CardImage, id: &str, context: &CardContext) -> AnyEleme
 }
 
 fn selectable_image(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
-    selectable(
+    select_wrapper(
         image_view(image, id, context),
         image.select_action.as_ref(),
         id,
-        true,
+        SelectFit::Picture,
         context,
     )
 }
 
+/// How a select action's wrapper is sized.
+#[derive(Clone, Copy)]
+enum SelectFit {
+    /// The width of its parent.
+    Fill,
+    /// Its content's size, for content of a fixed size such as an icon.
+    Content,
+    /// Its content's size, kept to the width of its column: a picture narrows with its column,
+    /// and without the cap one asking for the full width card's width spills out of a narrower column.
+    Picture,
+}
+
+fn select_fit<E: Styled>(wrapper: E, fit: SelectFit) -> E {
+    match fit {
+        SelectFit::Fill => wrapper.w_full(),
+        SelectFit::Content => wrapper.self_start().flex_none(),
+        SelectFit::Picture => wrapper.self_start().flex_none().max_w(relative(1.)),
+    }
+}
+
+/// `fit` sizes the wrapper to its content, otherwise it takes its parent's width.
 pub(super) fn selectable(
     content: AnyElement,
     select_action: Option<&CardAction>,
     id: &str,
     fit: bool,
+    context: &CardContext,
+) -> AnyElement {
+    let fit = if fit {
+        SelectFit::Content
+    } else {
+        SelectFit::Fill
+    };
+    select_wrapper(content, select_action, id, fit, context)
+}
+
+fn select_wrapper(
+    content: AnyElement,
+    select_action: Option<&CardAction>,
+    id: &str,
+    fit: SelectFit,
     context: &CardContext,
 ) -> AnyElement {
     let select_key = format!("{id}-select");
@@ -700,13 +736,7 @@ pub(super) fn selectable(
         .group(group.clone())
         .relative()
         .cursor_pointer()
-        .map(|wrapper| {
-            if fit {
-                fitted(wrapper)
-            } else {
-                wrapper.w_full()
-            }
-        })
+        .map(|wrapper| select_fit(wrapper, fit))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             handler(cx)
@@ -720,12 +750,6 @@ pub(super) fn selectable(
                 .group_hover(group, |tint| tint.bg(white().opacity(SELECT_TINT))),
         )
         .into_any_element()
-}
-
-/// A select action's wrapper that takes its content's size, kept to the width of its column:
-/// without the cap a picture asking for the full width card's width spills out of a narrower column.
-fn fitted<E: Styled>(wrapper: E) -> E {
-    wrapper.self_start().flex_none().max_w(relative(1.))
 }
 
 fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
@@ -1249,7 +1273,7 @@ mod picture_layout_tests {
         RenderImage, Size, Styled as _, TestAppContext, VisualTestContext, Window, div, img, px,
     };
 
-    use super::{IMAGE_MAX_AUTO_HEIGHT, PictureFit, fitted, image_frame};
+    use super::{IMAGE_MAX_AUTO_HEIGHT, PictureFit, SelectFit, image_frame, select_fit};
 
     const PICTURE: &str = "card-picture";
     const FRAME: &str = "card-picture-frame";
@@ -1362,13 +1386,35 @@ mod picture_layout_tests {
             let picture = img(source).debug_selector(|| PICTURE.into());
             let fit = PictureFit::new(696., None, Some((1392, 32)));
             div().w(px(self.width)).flex().flex_col().child(
-                fitted(div()).child(
+                select_fit(div(), SelectFit::Picture).child(
                     image_frame(fit.width(), None, fit.unknown_size(), false)
                         .debug_selector(|| FRAME.into())
                         .child(fit.apply(picture)),
                 ),
             )
         }
+    }
+
+    /// A selectable icon of 72 px in a column of 40 px.
+    struct SelectableIcon;
+
+    impl Render for SelectableIcon {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(40.)).flex().flex_col().child(
+                select_fit(div(), SelectFit::Content)
+                    .debug_selector(|| FRAME.into())
+                    .child(div().size(px(72.)).flex_none()),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_selectable_icon_keeps_its_size_for_the_hover_tint(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| SelectableIcon);
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        let wrapper = visual.debug_bounds(FRAME).expect("wrapper").size;
+        assert_eq!(pixels(wrapper), (72., 72.));
     }
 
     #[gpui_kit::test]
