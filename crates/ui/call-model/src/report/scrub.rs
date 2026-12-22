@@ -35,7 +35,7 @@ static QUOTED_CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
 });
 static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
     compiled(&format!(
-        r#"(?i)\b({CREDENTIAL_KEYS})\b\s*[:=]\s*(?:{QUOTED_CREDENTIAL_VALUE}|[^\s&;,]+)"#
+        r#"(?i)\b({CREDENTIAL_KEYS})\b\s*[:=]\s*(?:(?:{QUOTED_CREDENTIAL_VALUE})[^\s&;,]*|[^\s&;,]+)"#
     ))
 });
 static ICE_CREDENTIAL: LazyLock<Regex> =
@@ -697,6 +697,17 @@ meeting id 12345678-aaaa-bbbb-cccc-1234567890ab at 12:30:45.";
         // Unquoted credentials keep `}` and `]` inside the value; quoted JSON preserves delimiters.
         assert_eq!(scrubber.scrub("password=abc}def"), "password [removed]");
         assert_eq!(scrubber.scrub("password=]hunter2"), "password [removed]");
+        for input in [
+            r#"password="abc"def"#,
+            "password='abc'def",
+            r#"password="abc"}def"#,
+        ] {
+            assert_eq!(
+                scrubber.scrub(input),
+                "password [removed]",
+                "input: {input}"
+            );
+        }
         assert_eq!(
             scrubber.scrub(r#"{"password":"abc}def","next":"keep"}"#),
             r#"{password [removed],"next":"keep"}"#
