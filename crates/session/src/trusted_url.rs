@@ -56,6 +56,16 @@ pub fn is_trusted_https_url(raw: &str, rules: &[HostRule]) -> bool {
     trusted_https_url(raw, rules).is_some()
 }
 
+/// Only a tenant SharePoint Online HTTPS URL, not a sharing link or a foreign origin.
+pub fn sharepoint_site_url(raw: &str) -> Option<Url> {
+    let url = trusted_https_url(raw, &[HostRule::Domain("sharepoint.com")])?;
+    let host = url.host_str()?;
+    if host == "sharepoint.com" || url.query().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    Some(url)
+}
+
 pub fn may_carry_credentials(raw: &str) -> bool {
     is_trusted_https_url(raw, &MICROSOFT_HOSTS) || is_websocket_to(raw, &MICROSOFT_HOSTS)
 }

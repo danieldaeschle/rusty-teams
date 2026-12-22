@@ -159,6 +159,15 @@ pub fn set_theme(choice: ThemeChoice, store: &Store, cx: &mut App) {
     restyle(cx);
 }
 
+pub fn set_sharepoint_folder_colors(enabled: bool, store: &Store, cx: &mut App) {
+    let settings = AppearanceSettings {
+        sharepoint_folder_colors: enabled,
+        ..current(cx)
+    };
+    store_settings(settings, store, cx);
+    cx.refresh_windows();
+}
+
 pub fn system_appearance_changed(appearance: WindowAppearance, cx: &mut App) {
     let system = system_theme(appearance);
     if cx.try_global::<ActiveAppearance>().is_none() || self::system(cx) == system {
@@ -196,8 +205,8 @@ mod tests {
     use store::Store;
 
     use super::{
-        apply_theme_files, current, install, set_color_scheme, set_font, set_theme, set_zoom,
-        system_appearance_changed,
+        apply_theme_files, current, install, set_color_scheme, set_font,
+        set_sharepoint_folder_colors, set_theme, set_zoom, system_appearance_changed,
     };
     use crate::appearance::{self, AppearanceSettings, FontChoice, ThemeChoice};
     use crate::theme::{self, Shade};
@@ -224,6 +233,11 @@ mod tests {
             theme::set_thread_scheme(None);
             theme::set_thread_shade(None);
             assert_eq!(current(cx), AppearanceSettings::default());
+            set_sharepoint_folder_colors(true, &store, cx);
+            assert!(current(cx).sharepoint_folder_colors);
+            assert!(appearance::load(&store).sharepoint_folder_colors);
+            set_sharepoint_folder_colors(false, &store, cx);
+            assert!(!current(cx).sharepoint_folder_colors);
             let teams = theme::scheme_by_id("teams").expect("teams scheme");
             set_color_scheme(teams, &store, cx);
             assert_eq!(theme::scheme().id, "teams");

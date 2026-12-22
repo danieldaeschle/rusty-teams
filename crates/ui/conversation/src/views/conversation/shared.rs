@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
@@ -40,7 +40,9 @@ pub(super) struct SharedState {
     selected: BTreeSet<usize>,
     generation: u64,
     new_folder_open: bool,
-    uploads_running: usize,
+    uploads_by_folder: BTreeMap<(String, String), usize>,
+    color_entry: Option<(usize, DriveEntry)>,
+    color_running: bool,
     pub(super) items: Vec<SharedItem>,
     listed_at: Option<Instant>,
 }
@@ -55,7 +57,9 @@ impl Default for SharedState {
             selected: BTreeSet::new(),
             generation: 0,
             new_folder_open: false,
-            uploads_running: 0,
+            uploads_by_folder: BTreeMap::new(),
+            color_entry: None,
+            color_running: false,
             items: Vec::new(),
             listed_at: None,
         }
@@ -63,6 +67,46 @@ impl Default for SharedState {
 }
 
 impl SharedState {
+    // Submitted color writes and detached uploads outlive channel navigation.
+    fn reset_for_channel(&mut self) {
+        *self = Self {
+            generation: self.generation + 1,
+            uploads_by_folder: std::mem::take(&mut self.uploads_by_folder),
+            color_running: self.color_running,
+            ..Self::default()
+        };
+    }
+
+    fn uploads_running(&self) -> usize {
+        self.uploads_by_folder.values().sum()
+    }
+
+    fn begin_upload(&mut self, folder: &DriveFolder) {
+        let key = (folder.drive_id.clone(), folder.item_id.clone());
+        *self.uploads_by_folder.entry(key).or_default() += 1;
+    }
+
+    // True when the last upload for this folder has finished.
+    fn finish_upload(&mut self, folder: &DriveFolder) -> bool {
+        let key = (folder.drive_id.clone(), folder.item_id.clone());
+        if let Some(count) = self.uploads_by_folder.get_mut(&key) {
+            *count -= 1;
+            if *count > 0 {
+                return false;
+            }
+            self.uploads_by_folder.remove(&key);
+        }
+        true
+    }
+
+    fn begin_listing_reload(&mut self) -> u64 {
+        self.generation += 1;
+        self.color_entry = None;
+        self.selected.clear();
+        self.listing = Listing::Loading;
+        self.generation
+    }
+
     fn select_file(&mut self, index: usize, checked: bool) {
         let Listing::Ready(entries) = &self.listing else {
             return;
@@ -117,6 +161,22 @@ impl SharedState {
     }
 }
 
+fn color_verification_key(status: Option<u16>) -> &'static str {
+    if matches!(status, Some(401 | 403)) {
+        "shared_tab.color_verification_denied"
+    } else {
+        "shared_tab.color_unconfirmed"
+    }
+}
+
+fn color_verification_notice(status: Option<u16>) -> String {
+    let key = color_verification_key(status);
+    match status {
+        Some(status) => format!("{} (HTTP {status})", tr(key)),
+        None => tr(key),
+    }
+}
+
 impl ConversationView {
     fn channel_id(&self) -> Option<String> {
         match &self.current.as_ref()?.selection {
@@ -140,10 +200,7 @@ impl ConversationView {
     pub(super) fn reset_channel_tabs(&mut self, cx: &mut Context<Self>) {
         self.pane = ChannelPane::Posts;
         self.tab_links.clear();
-        self.shared = SharedState {
-            generation: self.shared.generation + 1,
-            ..SharedState::default()
-        };
+        self.shared.reset_for_channel();
         if self.channel_details_open {
             self.refresh_shared_items(cx);
         }
@@ -250,6 +307,7 @@ impl ConversationView {
             return;
         }
         self.pane = pane;
+        self.shared.color_entry = None;
         self.shared.selected.clear();
         if pane == ChannelPane::Shared {
             self.refresh_shared_items(cx);
@@ -339,12 +397,18 @@ impl ConversationView {
         let downloads = &state.downloads;
         match self.shared.scope {
             SharedScope::Library => {
-                let status = (self.shared.uploads_running > 0).then(|| {
-                    crate::i18n::tr_with(
-                        "conversation.notice.uploading",
-                        &[("count", &self.shared.uploads_running.to_string())],
-                    )
-                });
+                let status = (self.shared.uploads_running() > 0)
+                    .then(|| {
+                        crate::i18n::tr_with(
+                            "conversation.notice.uploading",
+                            &[("count", &self.shared.uploads_running().to_string())],
+                        )
+                    })
+                    .or_else(|| {
+                        self.shared
+                            .color_running
+                            .then(|| tr("shared_tab.color_changing"))
+                    });
                 render_library(
                     LibraryView {
                         path: self.shared.path.as_ref(),
@@ -355,7 +419,20 @@ impl ConversationView {
                             .as_ref()
                             .filter(|_| self.shared.new_folder_open),
                         status: status.as_deref(),
+                        color_picker: self
+                            .shared
+                            .color_entry
+                            .as_ref()
+                            .map(|(index, entry)| (*index, entry)),
+                        generation: self.shared.generation,
+                        can_color: !state.mode.read_only
+                            && self.channel_id().is_some()
+                            && self.shared.path.is_some()
+                            && !self.shared.color_running
+                            && self.shared.uploads_running() == 0,
                         download_states: self.library_download_states(downloads),
+                        sharepoint_folder_colors: crate::active_appearance::current(cx)
+                            .sharepoint_folder_colors,
                     },
                     &run,
                 )
@@ -379,6 +456,39 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let conversation_id = self.conversation_id().unwrap_or_default();
+        if matches!(
+            command,
+            SharedCommand::OpenFolderColors(..) | SharedCommand::SetFolderColor(..)
+        ) && (self.app.read(cx).mode.read_only
+            || !self.shared_active()
+            || self.shared.scope != SharedScope::Library
+            || self.channel_id().is_none()
+            || self.shared.color_running
+            || self.shared.uploads_running() > 0)
+        {
+            return;
+        }
+        if self.shared.color_running
+            && matches!(
+                command,
+                SharedCommand::ToggleNewFolder | SharedCommand::Upload
+            )
+        {
+            if matches!(command, SharedCommand::Upload) {
+                self.show_notice(&tr("shared_tab.color_upload_busy"), cx);
+                cx.notify();
+            }
+            return;
+        }
+        if !matches!(
+            command,
+            SharedCommand::OpenFolderColors(..)
+                | SharedCommand::SetFolderColor(..)
+                | SharedCommand::CancelFolderColors
+        ) && self.shared.color_entry.take().is_some()
+        {
+            cx.notify();
+        }
         match command {
             SharedCommand::Scope(scope) => {
                 if self.shared.scope != scope {
@@ -461,6 +571,35 @@ impl ConversationView {
                     });
                 }
             }
+            SharedCommand::OpenFolderColors(index, generation) => {
+                if generation == self.shared.generation
+                    && let Some(entry) = self.library_entry(index).filter(DriveEntry::is_folder)
+                {
+                    self.shared.new_folder_open = false;
+                    self.shared.color_entry = Some((index, entry));
+                    cx.notify();
+                }
+            }
+            SharedCommand::CancelFolderColors => {
+                self.shared.color_entry = None;
+                cx.notify();
+            }
+            SharedCommand::SetFolderColor(index, generation, color) => {
+                if generation == self.shared.generation
+                    && teams_core::folder_color_name(color).is_some()
+                    && let Some((selected, entry)) = self.shared.color_entry.as_ref()
+                    && *selected == index
+                    && let Some(folder) =
+                        self.shared.path.as_ref().map(|path| path.current().clone())
+                    && entry.is_folder()
+                    && entry.id != folder.item_id
+                    && entry.drive_id == folder.drive_id
+                {
+                    let entry = entry.clone();
+                    self.shared.color_entry = None;
+                    self.set_folder_color(folder, entry, color, cx);
+                }
+            }
             SharedCommand::Retry => self.load_library(cx),
             SharedCommand::ToggleNewFolder => self.toggle_new_folder(window, cx),
             SharedCommand::Upload => self.pick_upload(cx),
@@ -514,10 +653,7 @@ impl ConversationView {
         let Some(channel_id) = self.channel_id() else {
             return;
         };
-        self.shared.generation += 1;
-        self.shared.selected.clear();
-        let generation = self.shared.generation;
-        self.shared.listing = Listing::Loading;
+        let generation = self.shared.begin_listing_reload();
         cx.notify();
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
@@ -642,6 +778,10 @@ impl ConversationView {
     }
 
     pub(super) fn close_new_folder(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.shared.color_entry.take().is_some() {
+            cx.notify();
+            return true;
+        }
         if !self.shared.new_folder_open {
             return false;
         }
@@ -650,7 +790,178 @@ impl ConversationView {
         true
     }
 
+    fn set_folder_color(
+        &mut self,
+        folder: DriveFolder,
+        entry: DriveEntry,
+        color: u8,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.app.read(cx);
+        let (demo, engine) = (state.mode.demo, state.engine.clone());
+        let started = Instant::now();
+        self.notice = None;
+        log::info!("library action=folder-color phase=start color={color} demo={demo}");
+        if demo {
+            let changed = self
+                .demo_library
+                .set_folder_color(&folder.item_id, &entry.id, color);
+            log::info!("library action=folder-color phase=verify demo=true confirmed={changed}");
+            if !changed {
+                self.notice = Some(tr("shared_tab.color_failed"));
+            }
+            self.load_library(cx);
+            return;
+        }
+        let Some(engine) = engine else {
+            log::info!("library action=folder-color phase=resolve result=not_connected");
+            self.notice = Some(tr("conversation.notice.not_connected"));
+            cx.notify();
+            return;
+        };
+        self.shared.color_running = true;
+        let generation = self.shared.generation;
+        let target_channel = self.channel_id();
+        let target_folder = folder.clone();
+        let target_name = entry.name.clone();
+        let receiver = runtime::spawn(async move {
+            let changed = engine
+                .set_library_folder_color(&folder, &entry, color, |phase, status| {
+                    log::info!(
+                        "library action=folder-color phase={phase} status={status:?} elapsed_ms={}",
+                        started.elapsed().as_millis()
+                    );
+                })
+                .await;
+            if let Err(failure) = changed {
+                log::info!(
+                    "library action=folder-color phase={} result={} status={:?} elapsed_ms={}",
+                    failure.phase,
+                    failure.reason,
+                    failure.status,
+                    started.elapsed().as_millis()
+                );
+                return Err(failure);
+            }
+            log::info!("library action=folder-color phase=verify");
+            let entries = engine
+                .library_children_for_color_verification(&folder, &entry)
+                .await;
+            let verification = match &entries {
+                Ok((_, Some(stored))) if *stored == color => "confirmed",
+                Ok((_, Some(_))) => "color_mismatch",
+                Ok((items, None))
+                    if !items.iter().any(|item| {
+                        item.id == entry.id && item.drive_id == entry.drive_id && item.is_folder()
+                    }) =>
+                {
+                    "entry_missing"
+                }
+                Ok((_, None)) => "metadata_missing",
+                Err(_) => "refresh_failed",
+            };
+            let confirmed = verification == "confirmed";
+            match &entries {
+                Ok(_) => log::info!(
+                    "library action=folder-color phase=verify result={verification} elapsed_ms={}",
+                    started.elapsed().as_millis()
+                ),
+                Err(error) => log::info!(
+                    "library action=folder-color phase=verify result={verification} status={:?} elapsed_ms={}",
+                    teams_core::folder_color_readback_status(error),
+                    started.elapsed().as_millis()
+                ),
+            }
+            let readback_status = entries
+                .as_ref()
+                .err()
+                .and_then(teams_core::folder_color_readback_status);
+            Ok((
+                entries.ok().map(|(items, _)| items),
+                confirmed,
+                readback_status,
+            ))
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = receiver.await;
+            this.update(cx, |this, cx| {
+                this.shared.color_running = false;
+                let same_channel = this.channel_id() == target_channel;
+                let library_visible =
+                    this.shared_active() && this.shared.scope == SharedScope::Library;
+                // The cached listing survives switches to Posts or Shared > Messages.
+                let same_folder = same_channel
+                    && this
+                        .shared
+                        .path
+                        .as_ref()
+                        .is_some_and(|path| path.current() == &target_folder);
+                let same_listing = same_folder && this.shared.generation == generation;
+                // The channel root can still be resolving after a return to Shared.
+                let reload_target = same_folder || (same_channel && this.shared.path.is_none());
+                let notice = match outcome {
+                    Ok(Ok((entries, confirmed, readback_status))) => {
+                        let listing_available = entries.is_some();
+                        if same_listing && let Some(entries) = entries {
+                            this.shared.generation += 1;
+                            this.shared.selected.clear();
+                            this.shared.listing = Listing::Ready(sorted_entries(entries));
+                            this.shared.listed_at = Some(Instant::now());
+                        }
+                        if (!same_listing || !listing_available) && reload_target {
+                            // Another load might have completed before the remote write.
+                            this.load_library(cx);
+                        }
+                        (!confirmed).then(|| color_verification_notice(readback_status))
+                    }
+                    Ok(Err(failure)) => {
+                        let key = if matches!(
+                            failure.reason,
+                            "authorization" | "consent_required" | "interaction_required"
+                        ) {
+                            "shared_tab.color_denied"
+                        } else if failure.reason == "unconfirmed" {
+                            "shared_tab.color_unconfirmed"
+                        } else {
+                            "shared_tab.color_failed"
+                        };
+                        if failure.reason == "unconfirmed" && reload_target {
+                            this.load_library(cx);
+                        }
+                        Some(match failure.status {
+                            Some(status) => format!("{} (HTTP {status})", tr(key)),
+                            None => tr(key),
+                        })
+                    }
+                    Err(_) => {
+                        log::info!("library action=folder-color phase=finish result=unconfirmed");
+                        if reload_target {
+                            this.load_library(cx);
+                        }
+                        Some(tr("shared_tab.color_unconfirmed"))
+                    }
+                };
+                if let Some(notice) = notice {
+                    if same_folder && library_visible {
+                        this.notice = Some(notice);
+                    } else {
+                        // A global notice preserves the outcome after navigation without
+                        // replacing the current conversation's inline error or listing.
+                        this.show_notice(&format!("{target_name}: {notice}"), cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn create_folder(&mut self, cx: &mut Context<Self>) {
+        if self.shared.color_running {
+            return;
+        }
         let Some(input) = self.new_folder_input.clone() else {
             return;
         };
@@ -733,13 +1044,18 @@ impl ConversationView {
     }
 
     pub(super) fn upload_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.shared.color_running {
+            self.show_notice(&tr("shared_tab.color_upload_busy"), cx);
+            cx.notify();
+            return;
+        }
         let Some(folder) = self.shared.path.as_ref().map(|path| path.current().clone()) else {
             return;
         };
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         for path in paths {
-            self.shared.uploads_running += 1;
+            self.shared.begin_upload(&folder);
             let (folder, engine) = (folder.clone(), engine.clone());
             cx.spawn(async move |this, cx| {
                 let name = display_name(&path);
@@ -776,9 +1092,9 @@ impl ConversationView {
                     },
                 };
                 this.update(cx, |this, cx| {
-                    this.shared.uploads_running = this.shared.uploads_running.saturating_sub(1);
+                    let folder_done = this.shared.finish_upload(&folder);
                     let failure = tr_with("conversation.shared.not_uploaded", &[("name", &name)]);
-                    if this.shared.uploads_running == 0 || outcome.is_err() {
+                    if folder_done || outcome.is_err() {
                         this.finish_change(&folder, outcome, &failure, cx);
                     } else {
                         cx.notify();
@@ -794,7 +1110,7 @@ impl ConversationView {
 
 #[cfg(test)]
 mod tests {
-    use super::{DriveEntry, Listing, SharedState, sorted_entries};
+    use super::{DriveEntry, DriveFolder, Listing, SharedState, sorted_entries};
     use crate::demo_library::DemoLibrary;
 
     fn library() -> SharedState {
@@ -804,6 +1120,63 @@ mod tests {
             listing: Listing::Ready(sorted_entries(demo.children(&root.id))),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn authorization_readback_failure_has_a_distinct_unconfirmed_notice() {
+        for status in [401, 403] {
+            assert_eq!(
+                super::color_verification_key(Some(status)),
+                "shared_tab.color_verification_denied"
+            );
+        }
+        assert_eq!(
+            super::color_verification_key(Some(500)),
+            "shared_tab.color_unconfirmed"
+        );
+        assert_eq!(
+            super::color_verification_key(None),
+            "shared_tab.color_unconfirmed"
+        );
+    }
+
+    #[test]
+    fn listing_reload_and_channel_reset_preserve_pending_color_write() {
+        let mut state = library();
+        state.color_running = true;
+        let original = state.generation;
+        assert_eq!(state.begin_listing_reload(), original + 1);
+        assert!(state.color_running);
+        state.reset_for_channel();
+        assert_eq!(state.generation, original + 2);
+        assert!(state.color_running);
+        assert!(matches!(state.listing, Listing::Loading));
+    }
+
+    #[test]
+    fn listing_reload_and_channel_reset_preserve_pending_uploads() {
+        let mut state = library();
+        let old_folder = DriveFolder {
+            drive_id: "drive".into(),
+            item_id: "old-folder".into(),
+        };
+        let new_folder = DriveFolder {
+            drive_id: "drive".into(),
+            item_id: "new-folder".into(),
+        };
+        state.begin_upload(&old_folder);
+        state.begin_upload(&old_folder);
+        state.begin_listing_reload();
+        assert_eq!(state.uploads_running(), 2);
+        state.reset_for_channel();
+        assert_eq!(state.uploads_running(), 2);
+        state.begin_upload(&new_folder);
+        assert!(!state.finish_upload(&old_folder));
+        assert_eq!(state.uploads_running(), 2);
+        assert!(state.finish_upload(&new_folder));
+        assert_eq!(state.uploads_running(), 1);
+        assert!(state.finish_upload(&old_folder));
+        assert_eq!(state.uploads_running(), 0);
     }
 
     #[test]

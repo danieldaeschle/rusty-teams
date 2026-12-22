@@ -307,6 +307,8 @@ settings:
     color_scheme: Combinazione di colori
     color_scheme_detail: I colori da usare per Rusty Teams
     color_scheme_detail_custom: "I colori da usare per Rusty Teams. Aggiungi i tuoi come file .toml in %{path}"
+    sharepoint_folder_colors: "Usa i colori delle cartelle di SharePoint"
+    sharepoint_folder_colors_detail: "Mostra i colori impostati in SharePoint se disponibili, altrimenti usa il colore del tema"
     theme: Tema
     theme_detail: Il tema da usare per Teams
     theme_detail_locked_light: Questa combinazione di colori è sempre chiara. Il contrasto elevato resta attivo
@@ -2603,6 +2605,29 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  color_changing: "Modifica del colore della cartella…"
+  color_upload_busy: "Caricamento non avviato. Attendi il termine della modifica del colore della cartella e riprova."
+  folder_color: "Colore della cartella"
+  color_failed: "Impossibile modificare il colore della cartella."
+  color_denied: "SharePoint non ha autorizzato la modifica del colore."
+  color_unconfirmed: "Impossibile confermare la modifica del colore. Aggiorna la cartella prima di riprovare."
+  color_verification_denied: "Impossibile confermare la modifica del colore perché Microsoft 365 ha negato la verifica. Aggiorna la cartella prima di riprovare."
+  color_yellow: "Giallo"
+  color_red: "Rosso"
+  color_orange: "Arancione"
+  color_green: "Verde"
+  color_teal: "Turchese"
+  color_blue: "Blu"
+  color_purple: "Viola"
+  color_pink: "Rosa"
+  color_gray: "Grigio"
+  color_light_red: "Rosso chiaro"
+  color_light_orange: "Arancione chiaro"
+  color_light_green: "Verde chiaro"
+  color_light_teal: "Turchese chiaro"
+  color_light_blue: "Azzurro"
+  color_light_purple: "Viola chiaro"
+  color_light_pink: "Rosa chiaro"
   copy_links: "Copia collegamenti (%{count})"
   create_hint: "Invio per creare, Esc per annullare"
   empty_library: Ancora nessun file. Carica o trascina i file qui.

@@ -307,6 +307,8 @@ settings:
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
     color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"
+    sharepoint_folder_colors: "Używaj kolorów folderów SharePoint"
+    sharepoint_folder_colors_detail: "Wyświetlaj kolory ustawione w SharePoint, jeśli są dostępne, a w przeciwnym razie używaj koloru motywu"
     theme: Motyw
     theme_detail: Motyw używany w Teams
     theme_detail_locked_light: Ten schemat kolorów jest zawsze jasny. Duży kontrast nadal obowiązuje
@@ -2603,6 +2605,29 @@ share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
 shared_tab:
+  color_changing: "Zmienianie koloru folderu…"
+  color_upload_busy: "Nie rozpoczęto przesyłania. Poczekaj na zakończenie zmiany koloru folderu i spróbuj ponownie."
+  folder_color: "Kolor folderu"
+  color_failed: "Nie można zmienić koloru folderu."
+  color_denied: "SharePoint nie zezwolił na zmianę koloru."
+  color_unconfirmed: "Nie udało się potwierdzić zmiany koloru. Odśwież folder przed ponowną próbą."
+  color_verification_denied: "Nie udało się potwierdzić zmiany koloru, ponieważ Microsoft 365 odmówił weryfikacji. Odśwież folder przed ponowną próbą."
+  color_yellow: "Żółty"
+  color_red: "Czerwony"
+  color_orange: "Pomarańczowy"
+  color_green: "Zielony"
+  color_teal: "Turkusowy"
+  color_blue: "Niebieski"
+  color_purple: "Fioletowy"
+  color_pink: "Różowy"
+  color_gray: "Szary"
+  color_light_red: "Jasnoczerwony"
+  color_light_orange: "Jasnopomarańczowy"
+  color_light_green: "Jasnozielony"
+  color_light_teal: "Jasnoturkusowy"
+  color_light_blue: "Jasnoniebieski"
+  color_light_purple: "Jasnofioletowy"
+  color_light_pink: "Jasnoróżowy"
   copy_links: "Kopiuj linki (%{count})"
   create_hint: "Enter, aby utworzyć, Esc, aby anulować"
   empty_library: "Brak plików. Przekaż albo upuść pliki tutaj."

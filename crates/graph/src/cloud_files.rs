@@ -100,6 +100,14 @@ fn shared_entry(item: &Value) -> Option<DriveEntry> {
         child_count: remote
             .get("folder")
             .map(|folder| folder["childCount"].as_u64().unwrap_or(0)),
+        folder_color: if remote["folder"].is_object() {
+            crate::library::folder_list_color(&remote["listItem"])
+                .or_else(|| crate::library::folder_icon_color(&remote["decorator"]))
+                .or_else(|| crate::library::folder_list_color(&item["listItem"]))
+                .or_else(|| crate::library::folder_icon_color(&item["decorator"]))
+        } else {
+            None
+        },
         download_url: None,
     })
 }
@@ -284,6 +292,35 @@ mod tests {
         assert_eq!(shared[0].modified_by.as_deref(), Some("Ben"));
         assert_eq!(shared[1].modified_by.as_deref(), Some("Anna"));
         assert_eq!(CloudFile::from(&shared[1]).item_id.as_deref(), Some("o"));
+    }
+
+    #[test]
+    fn shared_folder_colors_prefer_remote_metadata_and_ignore_file_decorators() {
+        let mut item = json!({
+            "name": "Folder", "webUrl": "https://x/f",
+            "decorator": {"iconColor": "darkOrange"},
+            "remoteItem": {
+                "id": "f", "folder": {}, "parentReference": {"driveId": "d"},
+                "decorator": {"iconColor": "darkBlue"}
+            }
+        });
+        let color = |item: &Value| shared_entry(item).unwrap().folder_color;
+        assert_eq!(color(&item).as_deref(), Some("darkBlue"));
+        item["remoteItem"]["listItem"] = json!({"fields": {"_ColorHex": "3"}});
+        assert_eq!(color(&item).as_deref(), Some("darkGreen"));
+        item["remoteItem"]["listItem"] = json!({"fields": {"_ColorHex": "invalid"}});
+        assert_eq!(color(&item).as_deref(), Some("darkBlue"));
+        item["remoteItem"]["decorator"] = json!({"iconColor": 42});
+        assert_eq!(color(&item).as_deref(), Some("darkOrange"));
+        item["listItem"] = json!({"fields": {"_ColorHex": "7"}});
+        assert_eq!(color(&item).as_deref(), Some("darkPink"));
+        item["listItem"] = json!(null);
+        item["decorator"] = json!(null);
+        assert_eq!(color(&item), None);
+        item["decorator"] = json!({"iconColor": "darkOrange"});
+        item["listItem"] = json!({"fields": {"_ColorHex": "7"}});
+        item["remoteItem"].as_object_mut().unwrap().remove("folder");
+        assert_eq!(color(&item), None);
     }
 
     #[test]

@@ -3185,6 +3185,7 @@ mod tests {
                 modified_at: Some(chrono::Utc::now()),
                 modified_by: Some("Mara Lindqvist".into()),
                 child_count: None,
+                folder_color: None,
                 download_url: None,
             }]);
         });

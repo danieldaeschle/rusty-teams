@@ -307,6 +307,8 @@ settings:
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
     color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"
+    sharepoint_folder_colors: "使用 SharePoint 資料夾色彩"
+    sharepoint_folder_colors_detail: "若 SharePoint 中已設定色彩，則顯示該色彩，否則使用佈景主題色彩"
     theme: 佈景主題
     theme_detail: Teams 使用的外觀主題
     theme_detail_locked_light: 此配色方案一律為淺色。高對比仍然適用
@@ -2603,6 +2605,29 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  color_changing: "正在變更資料夾色彩…"
+  color_upload_busy: "上傳未開始。請等待資料夾色彩變更完成後再試。"
+  folder_color: "資料夾色彩"
+  color_failed: "無法變更資料夾色彩。"
+  color_denied: "SharePoint 未授權變更色彩。"
+  color_unconfirmed: "無法確認色彩變更。再次嘗試前請重新整理資料夾。"
+  color_verification_denied: "Microsoft 365 拒絕驗證，無法確認色彩變更。再次嘗試前請重新整理資料夾。"
+  color_yellow: "黃色"
+  color_red: "紅色"
+  color_orange: "橙色"
+  color_green: "綠色"
+  color_teal: "青綠色"
+  color_blue: "藍色"
+  color_purple: "紫色"
+  color_pink: "粉紅色"
+  color_gray: "灰色"
+  color_light_red: "淺紅色"
+  color_light_orange: "淺橙色"
+  color_light_green: "淺綠色"
+  color_light_teal: "淺青綠色"
+  color_light_blue: "淺藍色"
+  color_light_purple: "淺紫色"
+  color_light_pink: "淺粉紅色"
   copy_links: "複製連結 (%{count})"
   create_hint: "按 Enter 建立，按 Esc 取消"
   empty_library: "尚無檔案。請上傳或將檔案拖放到這裡。"

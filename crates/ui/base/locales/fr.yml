@@ -307,6 +307,8 @@ settings:
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
     color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"
+    sharepoint_folder_colors: "Utiliser les couleurs de dossiers SharePoint"
+    sharepoint_folder_colors_detail: "Afficher les couleurs définies dans SharePoint si disponibles, sinon utiliser la couleur du thème"
     theme: Thème
     theme_detail: Le thème de Teams
     theme_detail_locked_light: Ce jeu de couleurs est toujours clair. Le contraste élevé s’applique toujours
@@ -2603,6 +2605,29 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
+  color_changing: "Modification de la couleur du dossier…"
+  color_upload_busy: "Import non démarré. Attendez la fin du changement de couleur du dossier, puis réessayez."
+  folder_color: "Couleur du dossier"
+  color_failed: "Impossible de modifier la couleur du dossier."
+  color_denied: "SharePoint n’a pas autorisé la modification de la couleur."
+  color_unconfirmed: "La modification de la couleur n’a pas pu être confirmée. Actualisez le dossier avant de réessayer."
+  color_verification_denied: "La modification de la couleur n’a pas pu être confirmée, car Microsoft 365 a refusé la vérification. Actualisez le dossier avant de réessayer."
+  color_yellow: "Jaune"
+  color_red: "Rouge"
+  color_orange: "Orange"
+  color_green: "Vert"
+  color_teal: "Sarcelle"
+  color_blue: "Bleu"
+  color_purple: "Violet"
+  color_pink: "Rose"
+  color_gray: "Gris"
+  color_light_red: "Rouge clair"
+  color_light_orange: "Orange clair"
+  color_light_green: "Vert clair"
+  color_light_teal: "Sarcelle clair"
+  color_light_blue: "Bleu clair"
+  color_light_purple: "Violet clair"
+  color_light_pink: "Rose clair"
   copy_links: "Copier les liens (%{count})"
   create_hint: "Entrée pour créer, Échap pour annuler"
   empty_library: "Aucun fichier pour le moment. Importez ou déposez des fichiers ici."

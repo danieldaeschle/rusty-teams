@@ -23,9 +23,9 @@ use chatsvc::{
 };
 use chrono::{DateTime, Utc};
 use graph::{
-    Channel, Chat, CloudFile, DriveEntry, DriveFolder, Graph, Member, Message, MessageExtras,
-    MessageTarget, OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
-    UploadDestination, UploadedFile, User,
+    Channel, Chat, CloudFile, DriveEntry, DriveFolder, FolderColorFailure, Graph, Member, Message,
+    MessageExtras, MessageTarget, OutgoingMention, Photo, Presence, QuickSite, Recipient,
+    SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
@@ -249,12 +249,30 @@ pub trait Remote {
         Err(Error::Unsupported("a channel member list"))
     }
 
+    async fn list_children_for_color_verification(
+        &self,
+        _folder: &DriveFolder,
+        _target: &DriveEntry,
+    ) -> Result<(Vec<DriveEntry>, Option<u8>)> {
+        Err(Error::Unsupported("folder color verification"))
+    }
+
     async fn list_children(&self, _folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         Err(Error::Unsupported("a folder listing"))
     }
 
     async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
         Err(Error::Unsupported("creating a folder"))
+    }
+
+    async fn set_library_folder_color(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _color: u8,
+        _phase: &(dyn Fn(&'static str, Option<u16>) + Send + Sync),
+    ) -> std::result::Result<(), FolderColorFailure> {
+        Err(FolderColorFailure::unsupported())
     }
 
     async fn upload_file(
@@ -1209,12 +1227,30 @@ impl Remote for Graph {
         Ok(Graph::channel_member_list(self, team_id, channel_id).await?)
     }
 
+    async fn list_children_for_color_verification(
+        &self,
+        folder: &DriveFolder,
+        target: &DriveEntry,
+    ) -> Result<(Vec<DriveEntry>, Option<u8>)> {
+        Ok(Graph::list_children_for_color_verification(self, folder, target).await?)
+    }
+
     async fn list_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         Ok(Graph::list_children(self, folder).await?)
     }
 
     async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
         Ok(Graph::create_folder(self, parent, name).await?)
+    }
+
+    async fn set_library_folder_color(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        color: u8,
+        phase: &(dyn Fn(&'static str, Option<u16>) + Send + Sync),
+    ) -> std::result::Result<(), FolderColorFailure> {
+        Graph::set_library_folder_color(self, parent, entry, color, phase).await
     }
 
     async fn upload_file(

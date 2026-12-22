@@ -92,6 +92,7 @@ fn recent_row((file, owner): (CloudFile, Option<String>)) -> Option<DriveEntry> 
         modified_at: file.last_opened,
         modified_by: owner,
         child_count: None,
+        folder_color: None,
         download_url: None,
     })
 }
@@ -110,6 +111,7 @@ fn demo_rows() -> Vec<DriveEntry> {
             modified_at: Some(now - chrono::Duration::hours(3 * index as i64 + 1)),
             modified_by: Some("Megan Bowen".into()),
             child_count: None,
+            folder_color: None,
             download_url: None,
         })
         .collect()
@@ -555,7 +557,10 @@ impl CloudPicker {
                     .min_w_0()
                     .gap(px(10.))
                     .items_center()
-                    .child(entry_badge(entry))
+                    .child(entry_badge(
+                        entry,
+                        crate::active_appearance::current(cx).sharepoint_folder_colors,
+                    ))
                     .child(
                         div()
                             .truncate()
