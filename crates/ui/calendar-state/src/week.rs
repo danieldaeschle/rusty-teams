@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+use std::sync::Mutex;
 use std::time::Instant;
 
 use chatsvc::{Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs};
@@ -804,15 +806,57 @@ impl CalendarState {
         };
         let events = confirmed(&self.calendar_week.source_events);
         let restored = confirmed(&self.calendar_week.restored_events);
+        let writer = self.cache_writer.clone();
+        writer.queue(CacheSave {
+            from,
+            to,
+            events,
+            restored,
+        });
         drop(crate::runtime::spawn(async move {
-            save_cached_events(&store, from, to, &events, &restored);
+            writer.write_next(&store);
         }));
     }
 
     pub(crate) fn forget_calendar_cache(&mut self) {
-        if let Err(error) = self.store.clear_calendar_events() {
+        if let Err(error) = self.cache_writer.clear(&self.store) {
             log::warn!("calendar cache not cleared: {error}");
         }
+    }
+}
+
+struct CacheSave {
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    events: Vec<CalendarEvent>,
+    restored: Vec<CalendarEvent>,
+}
+
+/// Writes the saves of the cache in the order they were made, whichever task runs first.
+#[derive(Default)]
+pub(crate) struct CacheWriter {
+    waiting: Mutex<VecDeque<CacheSave>>,
+    writing: Mutex<()>,
+}
+
+impl CacheWriter {
+    fn queue(&self, save: CacheSave) {
+        self.waiting.lock().unwrap().push_back(save);
+    }
+
+    fn write_next(&self, store: &store::Store) {
+        let _writing = self.writing.lock().unwrap();
+        let next = self.waiting.lock().unwrap().pop_front();
+        if let Some(save) = next {
+            save_cached_events(store, save.from, save.to, &save.events, &save.restored);
+        }
+    }
+
+    /// Empties the cache; saves made before do not come back.
+    fn clear(&self, store: &store::Store) -> store::Result<()> {
+        self.waiting.lock().unwrap().clear();
+        let _writing = self.writing.lock().unwrap();
+        store.clear_calendar_events()
     }
 }
 
@@ -1688,6 +1732,30 @@ mod tests {
         save_cached_events(&store, from, to, &[outlook, google.clone()], &[]);
         save_cached_events(&store, from, to, std::slice::from_ref(&google), &[]);
         assert_eq!(cached_events(&store, from, to), vec![google]);
+    }
+
+    #[test]
+    fn cache_saves_are_written_in_the_order_they_were_made() {
+        let store = Store::open_in_memory().unwrap();
+        let from = Utc.with_ymd_and_hms(2026, 11, 16, 0, 0, 0).unwrap();
+        let to = from + chrono::Duration::days(7);
+        let save = |hour| super::CacheSave {
+            from,
+            to,
+            events: vec![event("outlook", CalendarSource::Outlook, hour)],
+            restored: Vec::new(),
+        };
+        let writer = super::CacheWriter::default();
+        writer.queue(save(9));
+        writer.queue(save(10));
+        writer.write_next(&store);
+        writer.write_next(&store);
+        assert_eq!(cached_events(&store, from, to), save(10).events);
+
+        writer.queue(save(11));
+        writer.clear(&store).unwrap();
+        writer.write_next(&store);
+        assert!(cached_events(&store, from, to).is_empty());
     }
 
     #[gpui_kit::test]

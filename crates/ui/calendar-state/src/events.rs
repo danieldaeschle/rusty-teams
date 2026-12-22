@@ -855,9 +855,6 @@ impl CalendarState {
 
 type Answers = Vec<(CalendarEvent, ResponseType)>;
 
-/// The iCalUId a reply looks its event up by when its id is not found. Graph gives each
-/// occurrence its own iCalUId and the lookup lists only masters and single events, so for a
-/// series it could find another event, never the master: a series reply has none.
 /// Saves what a provider write changed on account `id` (a refreshed token) into the accounts as
 /// they are now. The list read before the write would put back accounts, feeds and settings that
 /// changed while it was under way, and older tokens over newer ones.
@@ -867,9 +864,10 @@ fn save_written_account(
     written: &store::CalendarAccounts,
     id: &str,
 ) {
-    let now = store::load_calendar_accounts(store);
-    if let Some(accounts) = written_accounts(now, before, written, id) {
-        let _ = store::save_calendar_accounts(store, &accounts);
+    let saved =
+        store::update_calendar_accounts(store, |now| written_accounts(now, before, written, id));
+    if let Err(error) = saved {
+        log::warn!("calendar account not saved after a write: {error}");
     }
 }
 
@@ -916,6 +914,9 @@ fn written_accounts(
     (google || caldav).then_some(now)
 }
 
+/// The iCalUId a reply looks its event up by when its id is not found. Graph gives each
+/// occurrence its own iCalUId and the lookup lists only masters and single events, so for a
+/// series it could find another event, never the master: a series reply has none.
 fn retry_uid(event: &CalendarEvent, master: Option<&str>) -> Option<String> {
     event.ical_uid.clone().filter(|_| master.is_none())
 }
