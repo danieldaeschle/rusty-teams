@@ -89,8 +89,9 @@ impl AppState {
                     Ok(meeting) => {
                         // "No meeting", or a meeting still without its post, from this lookup
                         // must not drop a post that a newer refresh put there meanwhile.
-                        let known_post = state
-                            .organizer_running_meeting(&target)
+                        let known = state.organizer_running_meeting(&target);
+                        let known_post = known
+                            .as_ref()
                             .is_some_and(|running| running.message_id.is_some());
                         let found_post = meeting
                             .as_ref()
@@ -98,7 +99,12 @@ impl AppState {
                         if meeting.is_some() && (found_post || !known_post) {
                             state.apply_live_meeting(target.thread_id.clone(), meeting, cx);
                         }
-                        let target = state.organizer_running_meeting(&target).unwrap_or(target);
+                        // Another organizer's meeting may have replaced ours meanwhile: the post
+                        // known before still belongs to our meeting.
+                        let target = state
+                            .organizer_running_meeting(&target)
+                            .or(known)
+                            .unwrap_or(target);
                         state.rejoin_meeting(target, title, cx);
                     }
                     // Without knowing whether our meeting still runs, joining could start a
