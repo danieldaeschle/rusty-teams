@@ -2672,6 +2672,7 @@ mod re_offer_tests {
             &call.peer,
             None,
             &re_offer,
+            Some(&call.plan),
             AnswerVideo::Receive,
             None,
             None,
