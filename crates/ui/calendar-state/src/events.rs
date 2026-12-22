@@ -82,12 +82,27 @@ impl CalendarState {
     }
 
     fn restore_calendar_event(&mut self, event: CalendarEvent, cx: &mut Context<Self>) {
+        let agenda_loads = self.agenda_loads(cx);
         let week = &mut self.calendar_week;
         if !week
             .events
             .iter()
             .any(|existing| same_source_event(existing, &event))
         {
+            // A copy put back from the agenda can show a reply still under way after a load
+            // replaced the grid's copies: it goes back with the agenda's, and is saved as that.
+            if let Some(pending) = self.pending_replies.get_mut(&copy_key(&event))
+                && pending.grid_back.is_none()
+                && pending
+                    .replies
+                    .iter()
+                    .any(|(_, answer)| *answer == event.response)
+            {
+                pending.grid_back = pending
+                    .agenda_back
+                    .filter(|(_, loads)| *loads == agenda_loads)
+                    .map(|(back, _)| back);
+            }
             week.events.push(event.clone());
             if !week
                 .source_events
@@ -1333,6 +1348,44 @@ mod tests {
             }
         }
         assert_eq!(confirmed, Declined);
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_reply_puts_back_a_copy_a_failed_delete_restored(cx: &mut TestAppContext) {
+        use ResponseType::{Declined, NotResponded, Tentative};
+        let (app, calendar) = reply_test_lists(cx);
+        // The agenda's Monday is tentative, the grid's not answered.
+        let monday = app.read_with(cx, |state, _| state.calendar_events[0].clone());
+        let declined = CalendarEvent {
+            response: Declined,
+            ..monday.clone()
+        };
+        let shown = calendar.update(cx, |state, cx| {
+            let shown = state.show_reply(|event| event.object_id == "monday", Declined, cx);
+            // The week opens again from its cache, which kept the answer from before the reply.
+            let cached = CalendarEvent {
+                response: NotResponded,
+                ..monday.clone()
+            };
+            state.calendar_week.events[0] = cached.clone();
+            state.calendar_week.source_events[0] = cached.clone();
+            state.forget_grid_answers(&[cached]);
+            // Monday is deleted from the agenda, which still shows the reply, and the delete fails.
+            state.remove_calendar_event(&declined, cx);
+            state.restore_calendar_event(declined.clone(), cx);
+            assert_eq!(state.confirmed_answer(&declined), Some(Tentative));
+            shown
+        });
+        calendar.update(cx, |state, cx| state.reply_failed(shown, cx));
+        let monday_in = |list: Vec<(String, ResponseType)>| {
+            list.into_iter()
+                .find(|(id, _)| id == "monday")
+                .map(|(_, response)| response)
+        };
+        let [agenda, grid, sources] = shown_answers(&app, &calendar, cx);
+        assert_eq!(monday_in(agenda), Some(Tentative));
+        assert_eq!(monday_in(grid), Some(Tentative));
+        assert_eq!(monday_in(sources), Some(Tentative));
     }
 
     #[gpui_kit::test]
