@@ -823,12 +823,11 @@ calls:
     layout_speaker: Relatore
     layout_content: Concentrati sul contenuto
     in_this_call: In questa chiamata
+    in_this_meeting: In questa riunione
     group_organizers: Organizzatori
     group_presenters: Relatori
     group_attendees: Partecipanti
     role_organizer: Organizzatore
-    role_presenter: Relatore
-    role_attendee: Partecipante
     level_good: Buona
     level_poor: Scarsa
     level_bad: Pessima
