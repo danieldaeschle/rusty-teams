@@ -255,6 +255,8 @@ impl AppState {
             .calendar_events
             .iter_mut()
             .chain(self.calendar_week.events.iter_mut())
+            .chain(self.calendar_week.source_events.iter_mut())
+            .chain(self.calendar_week.restored_events.iter_mut())
             .filter(|event| event.object_id == event_id)
         {
             event.response = response;
@@ -284,6 +286,12 @@ impl AppState {
                 removed = Some(event);
             }
         }
+        self.calendar_week
+            .source_events
+            .retain(|event| event.object_id != event_id);
+        self.calendar_week
+            .restored_events
+            .retain(|event| event.object_id != event_id);
         self.meeting_toasts.recheck();
         self.calls_list.invalidate();
         self.save_calendar_cache();
@@ -298,6 +306,14 @@ impl AppState {
             .any(|existing| existing.object_id == event.object_id)
         {
             self.calendar_week.events.push(event.clone());
+            if !self
+                .calendar_week
+                .source_events
+                .iter()
+                .any(|existing| existing.object_id == event.object_id)
+            {
+                self.calendar_week.source_events.push(event.clone());
+            }
             self.calendar_week
                 .events
                 .sort_by_key(|item| (item.start, item.end));
