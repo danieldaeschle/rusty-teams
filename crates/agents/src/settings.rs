@@ -119,6 +119,9 @@ impl AgentSettings {
         let mut settings: Self = serde_json::from_str(json)?;
         for agent in &mut settings.agents {
             agent.migrate_open_session_command();
+            if agent.command == crate::profile::CODEX_COMMAND && agent.mcp_config_flag.is_empty() {
+                agent.mcp_config_flag = "-c".to_string();
+            }
             // Installs off Windows saved the WSL presets before they were OS-aware; unedited ones move.
             if !cfg!(windows)
                 && (*agent == AgentProfile::claude_wsl() || *agent == AgentProfile::copilot_wsl())
@@ -328,6 +331,21 @@ mod tests {
             legacy.agents[2].open_session_command,
             on_windows("wt.exe wsl.exe -e claude --resume {session_id}")
         );
+    }
+
+    #[test]
+    fn saved_codex_defaults_receive_run_credentials_without_replacing_custom_flags() {
+        let mut codex = AgentProfile::codex_host();
+        codex.mcp_config_flag.clear();
+        let mut custom = codex.clone();
+        custom.mcp_config_flag = "--custom".to_string();
+        let settings = AgentSettings {
+            agents: vec![codex, custom.clone()],
+            ..AgentSettings::default()
+        };
+        let loaded = AgentSettings::from_json(&settings.to_json()).unwrap();
+        assert_eq!(loaded.agents[0], AgentProfile::codex_host());
+        assert_eq!(loaded.agents[1], custom);
     }
 
     #[test]

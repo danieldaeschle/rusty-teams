@@ -9,11 +9,14 @@ use crate::calendar::{
     AttendeeResponseCounts, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs,
 };
 use crate::error::{Error, Result};
-use crate::ical::{CalDavEventDraft, exclude_occurrence_from_ics, expand_events, parse_calendar};
+use crate::ical::{
+    CalDavEventDraft, ExpansionBudget, exclude_occurrence_from_ics, expand_events, parse_calendar,
+};
 
 use super::discovery::{DiscoverResult, discover, reject_https_downgrade, resolve_url};
 use super::xml::{calendar_query_body, parse_calendar_query, parse_multistatus, propfind_body};
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone)]
@@ -39,7 +42,9 @@ pub struct CalDavClient {
 
 impl CalDavClient {
     pub fn new(username: impl Into<String>, password: impl Into<String>) -> Result<Self> {
+        session::ensure_crypto_provider();
         let http = Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 let previous = attempt.previous().last().map(|u| u.as_str()).unwrap_or("");
@@ -117,8 +122,12 @@ impl CalDavClient {
         }
         let resources = resources?;
         let mut out = Vec::new();
+        let mut budget = ExpansionBudget::default();
         for (href, etag, data) in resources {
-            let absolute = resolve_url(calendar_href, &href).unwrap_or(href);
+            let Ok(absolute) = resolve_url(calendar_href, &href) else {
+                log::warn!("CalDAV skipped an event stored on another site");
+                continue;
+            };
             let parsed = parse_calendar(&data);
             let series_uids: HashSet<String> = parsed
                 .iter()
@@ -129,7 +138,7 @@ impl CalDavClient {
                 })
                 .map(|event| event.uid.clone())
                 .collect();
-            let expanded = expand_events(parsed, from, to);
+            let expanded = expand_events(parsed, from, to, &mut budget);
             for item in expanded {
                 let mut event = to_calendar_event(&item, account_id, &absolute, calendar_name);
                 let uid = event.ical_uid.clone().unwrap_or_default();

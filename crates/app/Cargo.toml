@@ -14,15 +14,37 @@ chrono.workspace = true
 embed-resource = "3"
 
 [dev-dependencies]
+app-call = { workspace = true, features = ["test-support"] }
+app-composer = { workspace = true, features = ["test-support"] }
+app-conversation = { workspace = true, features = ["test-support"] }
+app-settings = { workspace = true, features = ["test-support"] }
 app-state = { workspace = true, features = ["test-support"] }
+app-viewers = { workspace = true, features = ["test-support"] }
+app-widgets = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
+# Names the map type of gpui's `PlatformKeyboardMapper` in a test mapper.
+rustc-hash = "2"
 
 [dependencies]
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+app-agents-state.workspace = true
+app-agents.workspace = true
 app-base.workspace = true
+app-calendar-state.workspace = true
+app-calendar.workspace = true
 app-call-model.workspace = true
+app-call.workspace = true
+app-cards.workspace = true
+app-composer.workspace = true
+app-conversation.workspace = true
+app-desktop.workspace = true
+app-notify.workspace = true
+app-people.workspace = true
+app-settings.workspace = true
+app-sidebar.workspace = true
 app-state.workspace = true
 app-ui-kit.workspace = true
+app-viewers.workspace = true
+app-widgets.workspace = true
 agents.workspace = true
 calling.workspace = true
 chatsvc.workspace = true
@@ -31,13 +53,7 @@ directories.workspace = true
 gpui-kit.workspace = true
 regex.workspace = true
 reqwest_client.workspace = true
-graph.workspace = true
-libloading = "0.8"
 log = "0.4"
-mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
-resvg = { version = "0.46", default-features = false, features = ["text"] }
-mcp.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 session.workspace = true
 store.workspace = true
@@ -47,15 +63,11 @@ tokio.workspace = true
 uuid.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
 [target.'cfg(windows)'.dependencies]
 webview.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 browser.workspace = true
-gpui-pre-linux = { version = "=0.3.8", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 browser.workspace = true

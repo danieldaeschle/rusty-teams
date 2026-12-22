@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerate the Linux hicolor theme icons in packaging/linux/hicolor from the app icon
 # (crates/app/assets/icon/teams-fast-256.png, the one the app writes when it installs
-# itself, see AppIcon::RustyTeams in crates/app-base/src/appearance.rs).
+# itself, see AppIcon::RustyTeams in crates/ui/base/src/app_icon.rs).
 #
 # Needs ImageMagick (magick or convert). The outputs are committed, so packaging never
 # needs it.

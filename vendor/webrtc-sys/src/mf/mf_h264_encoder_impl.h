@@ -61,6 +61,9 @@ class MFH264EncoderImpl : public VideoEncoder {
   bool PumpAsyncUntilInputNeeded();
   bool DrainAsyncReadyOutputs();
   void NoteAsyncInput(uint32_t outputs_ready);
+  void NoteTimestampProblem(uint32_t& lines, const char* what, int64_t detail);
+  void NoteOutputTimestamps();
+  void LogTimestampSummary();
   bool ProcessOneOutputSample();
   void EmitEncodedBuffer(const uint8_t* data,
                          size_t size,
@@ -97,6 +100,23 @@ class MFH264EncoderImpl : public VideoEncoder {
   uint32_t async_inputs_ = 0;
   uint32_t outputs_ = 0;
   uint32_t outputs_ready_before_input_ = 0;
+  uint32_t timestamp_outputs_ = 0;
+  uint32_t outputs_without_input_ = 0;
+  uint32_t rtp_timestamps_backwards_ = 0;
+  uint32_t sample_times_backwards_ = 0;
+  uint32_t frame_rate_changes_ = 0;
+  uint32_t output_problem_lines_ = 0;
+  uint32_t rtp_problem_lines_ = 0;
+  uint32_t sample_time_problem_lines_ = 0;
+  uint32_t keyframes_requested_ = 0;
+  uint32_t keyframes_out_ = 0;
+  uint32_t incomplete_keyframes_ = 0;
+  uint32_t keyframe_lines_ = 0;
+  uint32_t frames_since_key_request_ = 0;
+  LONGLONG last_sample_time_ = -1;
+  int64_t input_rtp_ticks_ = 0;
+  std::optional<uint32_t> last_input_rtp_timestamp_;
+  std::optional<uint32_t> last_rtp_timestamp_;
 
   Microsoft::WRL::ComPtr<IMFTransform> mft_;
   Microsoft::WRL::ComPtr<ICodecAPI> codec_api_;
