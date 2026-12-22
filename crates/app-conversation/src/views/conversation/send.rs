@@ -805,6 +805,9 @@ impl ConversationView {
         cx: &App,
     ) -> Option<Outgoing> {
         let record = self.own_record(message_id, cx)?;
+        if !teams_core::audio_notes(&record).is_empty() {
+            return None;
+        }
         let in_chat = matches!(
             self.current.as_ref().map(|current| &current.selection),
             Some(Selection::Chat(_))
@@ -884,6 +887,21 @@ impl ConversationView {
             return;
         }
         let original = self.own_record(&edit.message_id, cx);
+        if original
+            .as_ref()
+            .is_some_and(|record| !teams_core::audio_notes(record).is_empty())
+        {
+            if let Some(proposal_id) = proposal_id {
+                crate::agent_api::resolve_reaction_proposal(
+                    &conversation_id,
+                    &edit.message_id,
+                    &proposal_id,
+                    mcp::ReactionOutcome::Stale,
+                    cx,
+                );
+            }
+            return;
+        }
         let preserved = original
             .as_ref()
             .map(teams_core::edit_preserved)
@@ -902,6 +920,11 @@ impl ConversationView {
         }
         if mode.demo {
             self.rebuild(false, cx);
+            if proposal_id.is_some() {
+                self.composer.update(cx, |composer, _| {
+                    composer.drop_pending_edits_for(&edit.message_id);
+                });
+            }
             if let Some(proposal_id) = &proposal_id {
                 crate::agent_api::resolve_reaction_proposal(
                     &conversation_id,
@@ -975,6 +998,13 @@ impl ConversationView {
                 if record.subject.is_none() {
                     let _ = store.clear_message_subject(&edited_conversation, &record.message_id);
                 }
+            }
+            if !failed && agent_edit {
+                let _ = this.update(cx, |view, cx| {
+                    view.composer.update(cx, |composer, _| {
+                        composer.drop_pending_edits_for(&message_id);
+                    });
+                });
             }
             if let Some(proposal_id) = &proposal_id {
                 cx.update(|cx| {

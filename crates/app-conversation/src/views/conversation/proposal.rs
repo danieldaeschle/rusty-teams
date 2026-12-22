@@ -468,9 +468,6 @@ impl ConversationView {
                         cx,
                     );
                 };
-                self.composer.update(cx, |composer, _| {
-                    composer.drop_pending_edits_for(message_id);
-                });
                 return self.send_edit(outgoing, Some(proposal_id.to_owned()), window, cx);
             }
             MessageAction::Delete => {

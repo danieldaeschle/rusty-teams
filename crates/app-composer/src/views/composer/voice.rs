@@ -442,7 +442,20 @@ impl Composer {
                                     return None;
                                 };
                                 if recording.started_at.elapsed() >= MAX_VOICE_DURATION {
-                                    composer.toggle_voice_recording(window, cx);
+                                    let path = recording.path.display().to_string();
+                                    composer.voice_recording = None;
+                                    composer.app.update(cx, |state, cx| {
+                                        state.raise_notice(
+                                            crate::i18n::tr_with(
+                                                "composer.voice_stopped_early",
+                                                &[("detail", &format!("15m limit ({path})"))],
+                                            ),
+                                            None,
+                                            cx,
+                                        );
+                                    });
+                                    composer.flush_pending_restore(window, cx);
+                                    cx.notify();
                                     return Some(false);
                                 }
                                 let exited = recording

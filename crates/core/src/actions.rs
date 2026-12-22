@@ -357,9 +357,9 @@ impl<R: Remote> SyncEngine<R> {
         self.cache_sent(conversation_id, &sent, &html, extras)
     }
 
-    /// Own and not deleted. Chat messages, channel posts and channel replies alike.
+    /// Own, not deleted, and not a voice note. Chat messages, channel posts and channel replies alike.
     pub fn can_edit(&self, record: &MessageRecord) -> bool {
-        self.is_own(record)
+        self.is_own(record) && crate::stored::audio_notes(record).is_empty()
     }
 
     pub fn can_delete(&self, record: &MessageRecord) -> bool {
