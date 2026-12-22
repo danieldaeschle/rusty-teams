@@ -20,6 +20,7 @@ const GPU_BUDGET: Duration = Duration::from_millis(50);
 const BEHIND: Duration = Duration::from_millis(70);
 const PROBE_RUNS: usize = 5;
 const SELECTION_WAIT: Duration = Duration::from_secs(1);
+const SELECTION_STEP: Duration = Duration::from_millis(20);
 const TIMING_WINDOW: usize = 20;
 const MODNET_CPU_THREADS: usize = 4;
 
@@ -137,17 +138,15 @@ impl LadderSegmenter {
     pub fn with_rungs(rungs: Vec<Rung>) -> Result<Self> {
         Self::select_rung(
             rungs,
-            SELECTION_WAIT,
             |rung| runtime::runner(&rung.spec, rung.device),
             probe_runner,
         )
     }
 
-    /// Takes the best rung within budget. If none is ready after `wait`, the smallest
-    /// model serves the first masks and `infer` changes to the chosen rung once.
+    /// Chooses the best rung within budget on its own thread. Until it is ready the
+    /// smallest model serves, then `infer` changes to the chosen rung once.
     fn select_rung<Build, Measure>(
         rungs: Vec<Rung>,
-        wait: Duration,
         build_runner: Build,
         measure_rung: Measure,
     ) -> Result<Self>
@@ -158,7 +157,6 @@ impl LadderSegmenter {
         let first = *rungs
             .first()
             .ok_or_else(|| Error::Webrtc("segmentation: no model".into()))?;
-        let started = Instant::now();
         let selection = (rungs.len() > 1).then(|| {
             let (chosen, selection) = channel();
             let (candidates, build_candidate) = (rungs.clone(), build_runner.clone());
@@ -179,15 +177,21 @@ impl LadderSegmenter {
             .map_err(|error| Error::Webrtc(format!("segmentation model: {error}")))?;
         let mut runners: Vec<Option<Box<dyn Runner>>> = rungs.iter().map(|_| None).collect();
         runners[0] = Some(runner);
-        let mut ladder = LadderSegmenter {
+        Ok(LadderSegmenter {
             rungs,
             runners,
             active: 0,
             selection,
             timings: VecDeque::new(),
-        };
-        ladder.adopt_selection(wait.saturating_sub(started.elapsed()));
-        Ok(ladder)
+        })
+    }
+
+    /// Gives the choice a moment, so most cameras start on their final model.
+    pub(crate) fn await_choice(&mut self, stopped: impl Fn() -> bool) {
+        let started = Instant::now();
+        while self.selection.is_some() && started.elapsed() < SELECTION_WAIT && !stopped() {
+            self.adopt_selection(SELECTION_STEP);
+        }
     }
 
     fn adopt_selection(&mut self, wait: Duration) {
@@ -333,9 +337,8 @@ mod tests {
     #[test]
     fn the_best_rung_within_budget_serves_the_first_frame() {
         let choose = |typical: Duration| {
-            LadderSegmenter::select_rung(
+            let mut ladder = LadderSegmenter::select_rung(
                 three_rungs(),
-                Duration::from_secs(10),
                 |rung| Ok(mock_runner(Duration::ZERO, rung.spec)),
                 move |rung, _| {
                     Some(if rung.spec == MODNET_LARGE {
@@ -345,7 +348,9 @@ mod tests {
                     })
                 },
             )
-            .unwrap()
+            .unwrap();
+            ladder.adopt_selection(Duration::from_secs(10));
+            ladder
         };
         assert_eq!(choose(GPU_BUDGET).active(), MODNET_LARGE);
         let mut small = choose(GPU_BUDGET * 2);
@@ -366,11 +371,11 @@ mod tests {
         });
         let mut ladder = LadderSegmenter::select_rung(
             candidates,
-            Duration::from_secs(10),
             |rung| Ok(mock_runner(Duration::ZERO, rung.spec)),
             |_, _| Some(GPU_BUDGET),
         )
         .unwrap();
+        ladder.adopt_selection(Duration::from_secs(10));
         assert_eq!(ladder.infer(frame()).unwrap().width, MEDIAPIPE.width);
         assert!(ladder.selection.is_none());
     }
@@ -381,7 +386,6 @@ mod tests {
         let released = std::sync::Mutex::new(released);
         let mut ladder = LadderSegmenter::select_rung(
             three_rungs(),
-            Duration::from_millis(20),
             |rung| Ok(mock_runner(Duration::ZERO, rung.spec)),
             move |_, _| {
                 released.lock().unwrap().recv().ok()?;
@@ -389,6 +393,12 @@ mod tests {
             },
         )
         .unwrap();
+        let started = Instant::now();
+        ladder.await_choice(|| true);
+        assert!(
+            started.elapsed() < SELECTION_WAIT,
+            "a closed camera waits for nothing"
+        );
         assert_eq!(ladder.infer(frame()).unwrap().width, MEDIAPIPE.width);
         release.send(()).unwrap();
         ladder.adopt_selection(Duration::from_secs(10));

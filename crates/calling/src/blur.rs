@@ -722,15 +722,19 @@ pub struct MaskSource {
 impl MaskSource {
     /// The models load on the worker; the mask stays empty until the first result.
     pub fn new() -> Result<Self> {
-        Ok(Self::spawn(|| LadderSegmenter::new().ok()))
+        Ok(Self::spawn(|shared| {
+            let mut ladder = LadderSegmenter::new().ok()?;
+            ladder.await_choice(|| shared.inbox.is_closed());
+            Some(ladder)
+        }))
     }
 
     pub fn with_inference(inference: impl MaskInference) -> Self {
-        Self::spawn(move || Some(inference))
+        Self::spawn(move |_| Some(inference))
     }
 
     fn spawn<Inference: MaskInference>(
-        create: impl FnOnce() -> Option<Inference> + Send + 'static,
+        create: impl FnOnce(&WorkerShared) -> Option<Inference> + Send + 'static,
     ) -> Self {
         let shared = Arc::new(WorkerShared {
             inbox: Latest::default(),
@@ -743,7 +747,7 @@ impl MaskSource {
         let worker_shared = shared.clone();
         let worker = std::thread::Builder::new()
             .name("segmentation".to_owned())
-            .spawn(move || match create() {
+            .spawn(move || match create(&worker_shared) {
                 Some(mut inference) => run_worker(&worker_shared, &mut inference),
                 None => worker_shared.failed.store(true, Ordering::Relaxed),
             })
