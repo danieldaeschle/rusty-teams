@@ -72,7 +72,19 @@ impl AppState {
             })
         } else if let Some(session) = self.personal_session.clone() {
             let display_name = crate::people::resolve_names(self, std::slice::from_ref(&owned_id))
-                .remove(&owned_id);
+                .remove(&owned_id)
+                .filter(|name| {
+                    !name.trim().is_empty()
+                        && !name.trim().eq_ignore_ascii_case(store::UNKNOWN_USER_NAME)
+                })
+                .or_else(|| {
+                    existing_one_on_one(&self.sidebar.chats, self.directory.me.as_ref(), &owned_id)
+                        .map(|chat| chat.title.clone())
+                        .filter(|title| {
+                            !title.trim().is_empty()
+                                && !title.trim().eq_ignore_ascii_case(store::UNKNOWN_USER_NAME)
+                        })
+                });
             let entry = self.profiles.entry(owned_id.clone()).or_default();
             entry.profile = Some(Arc::new(PersonProfile {
                 user_id: owned_id.clone(),
