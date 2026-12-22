@@ -919,6 +919,16 @@ impl ConversationView {
         view
     }
 
+    /// Creates a pinned conversation view for the Saved quick-view detail pane.
+    pub fn for_saved(
+        app: Entity<AppState>,
+        selection: Selection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(app, Some(selection), None, window, cx)
+    }
+
     fn build(
         app: Entity<AppState>,
         pinned: Option<Selection>,

@@ -376,6 +376,39 @@ impl ConversationView {
         });
         cx.notify();
     }
+    /// Opens `selection` in a pinned conversation view and jumps to the saved message.
+    pub(crate) fn show_saved_message(
+        &mut self,
+        selection: Selection,
+        message_id: &str,
+        root_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .current
+            .as_ref()
+            .is_none_or(|current| current.selection != selection)
+        {
+            self.open(selection.clone(), window, cx);
+        }
+        let conversation_id = selection.conversation_id();
+        if matches!(selection, Selection::Channel(_))
+            && !root_id.is_empty()
+            && root_id != message_id
+        {
+            self.jump_to_post(
+                conversation_id,
+                root_id,
+                Some(message_id.to_owned()),
+                true,
+                cx,
+            );
+        } else {
+            self.jump_to_message(conversation_id, message_id, cx);
+        }
+    }
+
     pub(super) fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
         // A jump needs the rows; `finish_open` applies it once they land.
         if self.is_opening() {
