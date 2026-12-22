@@ -371,7 +371,11 @@ async fn channel_delta_preserves_metadata_from_a_reply_before_an_unchanged_copy(
     // appends an otherwise identical copy without these optional properties.
     *fake.delta_items.lock().unwrap() = vec![root, enriched];
     *fake.thread_replies.lock().unwrap() = vec![unchanged.clone()];
-    engine.fetch_newer(CHANNEL).await.unwrap();
+    let delta = engine.fetch_newer(CHANNEL).await.unwrap();
+    assert!(delta.added.is_empty());
+    assert_eq!(delta.updated.len(), 1);
+    assert_eq!(delta.updated[0].subject.as_deref(), Some("Important reply"));
+    assert_eq!(delta.updated[0].importance, store::MessageImportance::High);
 
     let stored = engine
         .store()

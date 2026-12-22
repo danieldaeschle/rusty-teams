@@ -12,7 +12,7 @@ use crate::chat_paging::ChatPaging;
 use crate::error::{Error, Result};
 use crate::events::CoreEvent;
 use crate::folders::FolderSource;
-use crate::links::{LinkPreview, has_stored_links};
+use crate::links::LinkPreview;
 use crate::mapping::{flatten_thread, message_record};
 use crate::people::{DirectoryCache, TagCache};
 use crate::presence::Presence;
@@ -850,40 +850,18 @@ impl<R: Remote> SyncEngine<R> {
         if records.is_empty() {
             return Ok(Delta::default());
         }
-        let ids: Vec<String> = records
-            .iter()
-            .map(|record| record.message_id.clone())
-            .collect();
-        let existing = self.store.messages_by_id(conversation_id, &ids)?;
-        for record in &mut records {
-            if let Some(cached) = existing.get(&record.message_id)
-                && !has_stored_links(&record.links_json)
-            {
-                record.links_json.clone_from(&cached.links_json);
-            }
-        }
-        if keep_newer {
-            // Even a copy equal to the initial read may have changed concurrently. Let the
-            // Store apply its freshness decision in the write transaction to every preview
-            // candidate. Unchanged rows are still skipped by the conditional SQL upsert.
-            let kept = self.store.upsert_older_messages(&records)?;
-            records.retain(|record| !kept.contains(&record.message_id));
-        } else {
-            // The Store compares and writes these rows under one transaction. Skipping a
-            // copy that matched the earlier read could miss a concurrent write, and a
-            // later sparse copy must not discard metadata supplied by an earlier one.
-            self.store.upsert_messages(&records)?;
-        }
+        debug_assert!(
+            records
+                .iter()
+                .all(|record| record.conversation_id == conversation_id)
+        );
+        let changes = self.store.upsert_message_changes(&records, keep_newer)?;
+        records.retain(|record| !changes.kept.contains(&record.message_id));
         self.update_chat_preview(&records, fill_unknown)?;
-        let mut delta = Delta::default();
-        for record in sorted(records) {
-            match existing.get(&record.message_id) {
-                None => delta.added.push(record),
-                Some(cached) if *cached != record => delta.updated.push(record),
-                Some(_) => {}
-            }
-        }
-        Ok(delta)
+        Ok(Delta {
+            added: sorted(changes.added),
+            updated: sorted(changes.updated),
+        })
     }
 
     /// A call keeps the older line but moves the chat time to the call, like Teams.

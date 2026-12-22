@@ -1,7 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, Row, params, params_from_iter};
+use rusqlite::{OptionalExtension, Row, TransactionBehavior, params, params_from_iter};
 
 use crate::error::Result;
 use crate::models::{MessageImportance, MessageRecord, RecentScope, UNKNOWN_USER_NAME};
@@ -13,9 +13,16 @@ use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_mill
 const MESSAGE_COLUMNS: &str = "conversation_id, message_id, reply_to_id, sender_id, sender_name, created_at, \
      edited_at, deleted, body_html, attachments_json, reactions_json, mentions_json, sender_application_id, links_json, subject, call_event_json, importance";
 
+#[derive(Debug, Default)]
+pub struct MessageChanges {
+    pub added: Vec<MessageRecord>,
+    pub updated: Vec<MessageRecord>,
+    pub kept: HashSet<String>,
+}
+
 impl Store {
     pub fn upsert_messages(&self, messages: &[MessageRecord]) -> Result<()> {
-        self.upsert_with(messages, false).map(|_| ())
+        self.upsert_message_changes(messages, false).map(|_| ())
     }
 
     /// Like [`Store::upsert_messages`] for an older page of a list ordered by last change: a row
@@ -23,12 +30,19 @@ impl Store {
     /// kept. Returns the ids of the rows kept. The stored rows are read in the write transaction,
     /// so the comparison cannot miss a write made in between.
     pub fn upsert_older_messages(&self, messages: &[MessageRecord]) -> Result<HashSet<String>> {
-        self.upsert_with(messages, true)
+        self.upsert_message_changes(messages, true)
+            .map(|changes| changes.kept)
     }
 
-    fn upsert_with(&self, messages: &[MessageRecord], keep_newer: bool) -> Result<HashSet<String>> {
+    /// The actual committed changes, including merged optional metadata. Unchanged rows
+    /// produce no delta; each changed message is returned once in its final stored version.
+    pub fn upsert_message_changes(
+        &self,
+        messages: &[MessageRecord],
+        keep_newer: bool,
+    ) -> Result<MessageChanges> {
         if messages.is_empty() {
-            return Ok(HashSet::new());
+            return Ok(MessageChanges::default());
         }
         // Extract plain text for FTS5 before taking the SQLite writer lock.
         let plain_bodies: Vec<String> = messages
@@ -41,9 +55,12 @@ impl Store {
                 }
             })
             .collect();
-        let mut kept = HashSet::new();
+        let mut changes = MessageChanges::default();
+        let mut written: HashMap<(&str, &str), (bool, MessageRecord)> = HashMap::new();
         let mut connection = self.lock()?;
-        let transaction = connection.transaction()?;
+        // Reserve the WAL writer before the first read so another connection cannot
+        // commit a newer snapshot that would make our transaction fail on promotion.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
             let mut stored_row = transaction.prepare_cached(
                 "SELECT deleted, edited_at, sender_name, body_html FROM messages
@@ -78,7 +95,8 @@ impl Store {
                     OR (excluded.subject IS NOT NULL AND messages.subject IS NOT excluded.subject)
                     OR (excluded.importance IS NOT NULL AND messages.importance IS NOT excluded.importance)
                     OR messages.call_event_json IS NOT excluded.call_event_json
-                    OR (excluded.links_json NOT IN ('', '[]') AND messages.links_json IS NOT excluded.links_json)"
+                    OR (excluded.links_json NOT IN ('', '[]') AND messages.links_json IS NOT excluded.links_json)
+                 RETURNING {MESSAGE_COLUMNS}"
             ))?;
             for (message, body) in messages.iter().zip(&plain_bodies) {
                 let stored: Option<(bool, Option<i64>, Option<String>, String)> = stored_row
@@ -92,7 +110,7 @@ impl Store {
                         newer_than(*deleted, *edited_at, message)
                     })
                 {
-                    kept.insert(message.message_id.clone());
+                    changes.kept.insert(message.message_id.clone());
                     continue;
                 }
                 let search_unchanged =
@@ -105,32 +123,56 @@ impl Store {
                                         == message.sender_name.as_deref().unwrap_or_default()
                                         && *body_html == message.body_html))
                         });
-                upsert.execute(params![
-                    message.conversation_id,
-                    message.message_id,
-                    message.reply_to_id,
-                    message.sender_id,
-                    message.sender_name,
-                    to_millis(message.created_at),
-                    optional_to_millis(message.edited_at),
-                    message.deleted,
-                    message.body_html,
-                    message.attachments_json,
-                    message.reactions_json,
-                    message.mentions_json,
-                    message.sender_application_id,
-                    message.links_json,
-                    message.subject,
-                    message.call_event_json,
-                    message.importance.stored(),
-                ])?;
+                let committed = upsert
+                    .query_row(
+                        params![
+                            message.conversation_id,
+                            message.message_id,
+                            message.reply_to_id,
+                            message.sender_id,
+                            message.sender_name,
+                            to_millis(message.created_at),
+                            optional_to_millis(message.edited_at),
+                            message.deleted,
+                            message.body_html,
+                            message.attachments_json,
+                            message.reactions_json,
+                            message.mentions_json,
+                            message.sender_application_id,
+                            message.links_json,
+                            message.subject,
+                            message.call_event_json,
+                            message.importance.stored(),
+                        ],
+                        message_from_row,
+                    )
+                    .optional()?;
+                if let Some(record) = committed {
+                    let key = (
+                        message.conversation_id.as_str(),
+                        message.message_id.as_str(),
+                    );
+                    match written.entry(key) {
+                        Entry::Occupied(mut entry) => entry.get_mut().1 = record,
+                        Entry::Vacant(entry) => {
+                            entry.insert((stored.is_none(), record));
+                        }
+                    }
+                }
                 if !search_unchanged {
                     index_message(&transaction, message, body)?;
                 }
             }
         }
         transaction.commit()?;
-        Ok(kept)
+        for (_, (added, record)) in written {
+            if added {
+                changes.added.push(record);
+            } else {
+                changes.updated.push(record);
+            }
+        }
+        Ok(changes)
     }
 
     pub fn clear_message_subject(&self, conversation_id: &str, message_id: &str) -> Result<()> {
@@ -678,6 +720,89 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap()
+    }
+
+    #[test]
+    fn upsert_waits_for_another_wal_writer_before_reading() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Store::open(&path).unwrap();
+        let other = Store::open(&path).unwrap();
+        let message = sample_message("m1", 1, "<p>before</p>");
+        store
+            .upsert_messages(std::slice::from_ref(&message))
+            .unwrap();
+
+        // Another process holds the WAL writer lock while committing a newer body.
+        // Our upsert must wait before reading its snapshot, not try to promote a
+        // stale deferred read into a write after the other process commits.
+        let mut connection = other.lock().unwrap();
+        let transaction = connection.transaction().unwrap();
+        transaction
+            .execute("UPDATE messages SET body_html = '<p>competing</p>'", [])
+            .unwrap();
+        std::thread::scope(|scope| {
+            let (started, waiting) = std::sync::mpsc::channel();
+            let store = &store;
+            let message = &message;
+            let pending = scope.spawn(move || {
+                started.send(()).unwrap();
+                store.upsert_messages(std::slice::from_ref(message))
+            });
+            waiting.recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            transaction.commit().unwrap();
+            pending.join().unwrap().unwrap();
+        });
+        let saved = store.messages_by_id("c", &["m1".to_owned()]).unwrap();
+        assert_eq!(saved["m1"], message);
+    }
+
+    #[test]
+    fn upsert_reports_actual_committed_changes_after_another_writer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Store::open(&path).unwrap();
+        let other = Store::open(&path).unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO chats (id, kind, title) VALUES ('c', 'group', 'C')",
+                [],
+            )
+            .unwrap();
+
+        let original = sample_message("m1", 1, "<p>before</p>");
+        let mut deleted = original.clone();
+        deleted.deleted = true;
+        deleted.body_html.clear();
+        let first = store
+            .upsert_message_changes(std::slice::from_ref(&deleted), false)
+            .unwrap();
+        assert_eq!(first.added, [deleted.clone()]);
+        assert!(first.updated.is_empty());
+        // The refresh sees a matching deletion marker, then a different writer
+        // commits an old copy, so the resulting deletion must still be reported.
+        let initial = store.messages_by_id("c", &["m1".to_owned()]).unwrap();
+        assert_eq!(initial["m1"], deleted);
+        other.upsert_messages(&[original]).unwrap();
+        assert_eq!(store.search_messages("before", None, 10).unwrap().len(), 1);
+        let changes = store
+            .upsert_message_changes(std::slice::from_ref(&deleted), false)
+            .unwrap();
+        assert!(changes.added.is_empty());
+        assert_eq!(changes.updated, [deleted.clone()]);
+        assert!(
+            store
+                .search_messages("before", None, 10)
+                .unwrap()
+                .is_empty()
+        );
+
+        let repeated = store.upsert_message_changes(&[deleted], false).unwrap();
+        assert!(repeated.added.is_empty());
+        assert!(repeated.updated.is_empty());
     }
 
     #[test]
