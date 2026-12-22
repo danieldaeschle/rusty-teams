@@ -145,16 +145,22 @@ pub fn icon_view(card_icon: &CardIcon) -> AnyElement {
     )
 }
 
-pub fn action_icon_view(action_icon: &CardActionIcon) -> AnyElement {
+pub fn action_icon_view(action_icon: &CardActionIcon, cx: &App) -> AnyElement {
     match action_icon {
         CardActionIcon::Named(name) => glyph_view(name, ACTION_ICON_SIZE, theme::accent_text()),
-        CardActionIcon::Url(url) => img(bounded(url.clone()))
-            .size(px(ACTION_ICON_SIZE))
-            .flex_none()
-            .object_fit(ObjectFit::Contain)
-            .with_loading(|| div().into_any_element())
-            .with_fallback(|| div().into_any_element())
-            .into_any_element(),
+        CardActionIcon::Url(url) => {
+            let state = cx.global::<crate::app_state::AppHandle>().0.read(cx);
+            let Some(entry) = state.directory.image(url) else {
+                return div().into_any_element();
+            };
+            img(bounded(entry.path.clone()))
+                .size(px(ACTION_ICON_SIZE))
+                .flex_none()
+                .object_fit(ObjectFit::Contain)
+                .with_loading(|| div().into_any_element())
+                .with_fallback(|| div().into_any_element())
+                .into_any_element()
+        }
     }
 }
 

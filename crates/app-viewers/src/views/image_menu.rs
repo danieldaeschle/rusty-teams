@@ -102,7 +102,7 @@ fn image_context_menu(frame: Stateful<Div>, actions: ImageMenuActions) -> impl I
         .context_menu(move |popup, _, _| fill_image_menu(popup, &actions))
 }
 
-pub(super) fn with_card_image_menu(
+pub fn with_card_image_menu(
     frame: Stateful<Div>,
     image: Arc<RenderImage>,
     share: Option<ImageShare>,

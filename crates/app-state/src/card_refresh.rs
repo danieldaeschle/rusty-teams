@@ -91,9 +91,10 @@ impl AppState {
         let engine = self.engine.clone()?;
         let (conversation_id, message_id) =
             (scope.conversation_id.clone(), scope.message_id.clone());
+        let card_index = scope.card_index;
         Some(runtime::spawn(async move {
             let outcome = engine
-                .card_refresh(&conversation_id, &message_id, &action, trigger)
+                .card_refresh(&conversation_id, &message_id, card_index, &action, trigger)
                 .await
                 .map_err(|error| short_reason(&error.to_string()))?;
             Ok((outcome, None))

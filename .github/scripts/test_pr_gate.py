@@ -145,6 +145,9 @@ class GateTests(unittest.TestCase):
             "crates/app/src/agents/settings_forms.rs",
             "crates/app/src/notify/toast.rs",
             "crates/app-ui-kit/src/channel_tabs.rs",
+            "crates/app-cards/src/views/adaptive_card.rs",
+            "crates/app-viewers/src/views/image_viewer.rs",
+            "crates/app-widgets/src/views/avatar.rs",
         ):
             self.assertIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
 

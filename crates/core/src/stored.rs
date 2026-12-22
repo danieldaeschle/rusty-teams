@@ -170,6 +170,10 @@ impl AttachmentInfo {
             .as_deref()
             .filter(|_| self.is_card())
             .and_then(AdaptiveCard::parse)
+            .map(|mut card| {
+                card.teams_app_id = self.teams_app_id.clone();
+                card
+            })
     }
 
     pub fn card_text(&self) -> Option<String> {

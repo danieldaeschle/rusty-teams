@@ -259,6 +259,7 @@ impl AccountSession {
                     TeamsContext::Work => &session::App::ALL,
                     TeamsContext::Personal => &session::App::PERSONAL,
                 },
+                runtime: app_base::runtime::handle(),
             });
             self.task_dialog_host = Some(transport.clone());
             return transport;

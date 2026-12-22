@@ -72,6 +72,7 @@ use super::message_row::{
 use super::new_chat::NewChatDraft;
 use super::pin_banner::{pin_banner_inset, pin_banner_overlay};
 use super::post_card::render_post;
+use super::profile_card::opens_profile_on_avatar;
 use super::proposal_card;
 use super::reaction_picker::{PickHandler, ReactionPicker};
 use super::scroll_edge::edge_divider;
@@ -1289,8 +1290,10 @@ impl ConversationView {
                 &face.name,
                 AVATAR_SIZE,
             ),
-            _ => member_stack(&app.directory, &self.app, &faces, faces.len(), true)
-                .into_any_element(),
+            _ => member_stack(&app.directory, &faces, faces.len(), |face, user_id| {
+                opens_profile_on_avatar(face, &self.app, user_id)
+            })
+            .into_any_element(),
         };
         Some(
             h_flex()
