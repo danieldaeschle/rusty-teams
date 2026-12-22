@@ -26,8 +26,23 @@ Run on a real Mac (`.app` from `scripts/build-macos.sh` or a release zip). Unit 
 
 ## Packaging
 
-1. Ad hoc signed local build (no `MACOS_CODESIGN_IDENTITY`): TCC prompts for mic / camera / screen when first used. Each rebuild changes the code hash, so macOS may ask again; `tccutil reset ScreenCapture org.rusty-teams.teams` (or `Camera` / `Microphone`) clears a stale entry.
+### Standard .app bundle
+
+1. Ad hoc signed local build (no `MACOS_CODESIGN_IDENTITY`): TCC prompts for mic / camera / screen when first used. Each rebuild changes the code hash, so macOS may ask again; `tccutil reset ScreenCapture app.rusty-teams.teams` (or `Camera` / `Microphone`) clears a stale entry.
 2. Signed + notarized build (when `MACOS_CODESIGN_IDENTITY` / `MACOS_NOTARY_PROFILE` are set): Gatekeeper opens without a right-click override.
+
+### Nix
+
+1. The default Nix app is ad hoc signed, like a local build. TCC prompts for mic / camera / screen when first used, and macOS may ask again after rebuilds because the code hash changes.
+2. To keep permissions across rebuilds, opt in to the `stableMacIdentity` package: `nix build .#packages.aarch64-darwin.stableMacIdentity`. This uses a designated requirement containing only the bundle identifier. That is less safe than a Developer ID requirement: any program on the machine that ad-hoc signs itself with the same identifier could satisfy it and inherit the camera, microphone, and screen-recording permissions granted to Rusty Teams. Enable it only if that trade-off is acceptable. `tccutil reset ScreenCapture app.rusty-teams.teams` (or `Camera` / `Microphone`) clears a stale entry.
+
+The compiled requirement is generated on macOS with Xcode Command Line Tools:
+
+```sh
+csreq -r '=identifier "app.rusty-teams.teams"' -b scripts/macos/rusty-teams-identifier.csreq
+```
+
+Regenerate it if the app's `CFBundleIdentifier` changes. To check a built app, run `codesign -d -r- "result/Applications/Rusty Teams.app/Contents/MacOS/teams"` and confirm the designated requirement uses that identifier.
 
 ## Report
 

@@ -51,7 +51,14 @@ async fn main() {
                 _ => 0,
             });
         let raw_status = match page
-            .run_with_token(App::Teams, &scope, "return token;", &json!({}), false)
+            .run_with_token(
+                App::Teams,
+                &scope,
+                "return token;",
+                &json!({}),
+                false,
+                false,
+            )
             .await
         {
             Ok(serde_json::Value::String(token)) => client

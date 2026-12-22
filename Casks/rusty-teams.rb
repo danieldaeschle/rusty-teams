@@ -1,11 +1,11 @@
 cask "rusty-teams" do
-  version "0.10.1"
-  sha256 "9620735c0db602b05147770290e99ab8620cef2bc4fd31031381bae5258d35a9"
+  version "0.11.0"
+  sha256 "eb540429b49998d3e167d1a796e9c6061156cd6ae8b788b3f99a6e0cc3f07dbc"
 
   url "https://github.com/danieldaeschle/rusty-teams/releases/download/v#{version}/rusty-teams-#{version}-macos-arm64.zip"
   name "Rusty Teams"
   desc "Native Microsoft Teams chat client"
-  homepage "https://danieldaeschle.github.io/rusty-teams/"
+  homepage "https://rusty-teams.app/"
 
   livecheck do
     url :url
@@ -17,7 +17,10 @@ cask "rusty-teams" do
 
   app "Rusty Teams.app"
 
-  uninstall quit: "org.rusty-teams.teams"
+  uninstall quit: [
+    "app.rusty-teams.teams",
+    "org.rusty-teams.teams",
+  ]
 
   zap trash: [
         "~/.rusty-teams/answer",
@@ -27,6 +30,8 @@ cask "rusty-teams" do
         "~/Library/Application Support/RustyTeams*",
         "~/Library/Caches/ms-teams-linux*",
         "~/Library/Caches/RustyTeams*",
+        "~/Library/LaunchAgents/app.rusty-teams.teams*.plist",
+        "~/Library/Preferences/app.rusty-teams.teams.plist",
         "~/Library/Preferences/org.rusty-teams.teams.plist",
       ],
       rmdir: [

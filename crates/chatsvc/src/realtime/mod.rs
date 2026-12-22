@@ -87,6 +87,7 @@ impl Default for RealtimeConfig {
 
 pub struct Realtime {
     host: String,
+    registrar: String,
     events: mpsc::UnboundedReceiver<RealtimeEvent>,
     callbacks: Option<mpsc::UnboundedReceiver<TrouterCallback>>,
     replier: CallbackReplier,
@@ -95,6 +96,7 @@ pub struct Realtime {
     stop: Option<oneshot::Sender<oneshot::Sender<()>>>,
     task: JoinHandle<()>,
     liveness: Liveness,
+    native: bool,
 }
 
 impl RealtimeConfig {
@@ -124,7 +126,7 @@ impl Realtime {
 
     pub async fn start_with(session: &Session, config: RealtimeConfig) -> Result<Realtime> {
         let session = session.clone();
-        let host = host::resolve(&session, &config).await;
+        let (host, registrar) = host::resolve(&session, &config).await;
         let (output, events) = mpsc::unbounded_channel();
         let (callback_output, callbacks) = mpsc::unbounded_channel();
         let (reply_sender, replies) = mpsc::unbounded_channel();
@@ -136,6 +138,10 @@ impl Realtime {
             replies,
         };
         // Personal must never touch the work IC3 token, even when TEAMS_PAGE_TROUTER is unset.
+        log::info!(
+            "realtime: starting trouter host {host}, registrar host {}",
+            crate::endpoints::registrar_host(&registrar)
+        );
         let native = config.native && config.app != App::Personal;
         let liveness = if native {
             Liveness::checked()
@@ -147,6 +153,7 @@ impl Realtime {
                 session,
                 config,
                 host.clone(),
+                registrar.clone(),
                 output,
                 pipes,
                 activity_receiver,
@@ -163,6 +170,7 @@ impl Realtime {
                 config,
                 script,
                 host.clone(),
+                registrar.clone(),
                 output,
                 pipes,
                 activity_receiver,
@@ -176,6 +184,7 @@ impl Realtime {
         };
         Ok(Realtime {
             host,
+            registrar,
             events,
             callbacks: Some(callbacks),
             replier: CallbackReplier {
@@ -186,6 +195,7 @@ impl Realtime {
             stop: Some(stop),
             task,
             liveness,
+            native,
         })
     }
 
@@ -196,6 +206,10 @@ impl Realtime {
 
     pub fn host(&self) -> &str {
         &self.host
+    }
+
+    pub fn registrar(&self) -> &str {
+        &self.registrar
     }
 
     pub async fn recv(&mut self) -> Option<RealtimeEvent> {
@@ -219,15 +233,25 @@ impl Realtime {
         self.resend.notify_one();
     }
 
-    /// Deletes the registration and closes the socket.
-    pub async fn stop(mut self) {
+    /// Requests socket closure and registration cleanup. Native cleanup may
+    /// finish asynchronously after the wait expires. The page runner must finish
+    /// before a replacement can safely install its browser binding.
+    pub async fn stop(self) {
+        self.stop_within(STOP_TIMEOUT).await;
+    }
+
+    async fn stop_within(mut self, limit: Duration) {
         if let Some(stop) = self.stop.take() {
-            let (done, finished) = oneshot::channel();
-            if stop.send(done).is_ok() {
-                let _ = tokio::time::timeout(STOP_TIMEOUT, finished).await;
-            }
+            let (done, _finished) = oneshot::channel();
+            let _ = stop.send(done);
         }
-        let _ = self.task.await;
+        if self.native {
+            // The native runner owns its endpoint and can finish teardown after stop returns.
+            let _ = tokio::time::timeout(limit, &mut self.task).await;
+        } else {
+            // Do not release a page attachment while it can still mutate the shared binding.
+            let _ = self.task.await;
+        }
     }
 }
 
@@ -239,5 +263,54 @@ impl Stream for Realtime {
         context: &mut Context<'_>,
     ) -> Poll<Option<RealtimeEvent>> {
         self.events.poll_recv(context)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stop_returns_at_deadline_but_retains_deferred_cleanup() {
+        let (_output, events) = mpsc::unbounded_channel();
+        let (_callback_output, callbacks) = mpsc::unbounded_channel();
+        let (reply_sender, _replies) = mpsc::unbounded_channel();
+        let (activity, _activity_receiver) = watch::channel(false);
+        let resend = Arc::new(Notify::new());
+        let (stop, mut stop_receiver) = oneshot::channel::<oneshot::Sender<()>>();
+        let (release, cleanup) = oneshot::channel();
+        let (cleaned, finished) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            let done = (&mut stop_receiver).await.unwrap();
+            cleanup.await.unwrap();
+            let _ = done.send(());
+            cleaned.send(()).unwrap();
+        });
+        let realtime = Realtime {
+            host: String::new(),
+            registrar: String::new(),
+            events,
+            callbacks: Some(callbacks),
+            replier: CallbackReplier {
+                sender: reply_sender,
+            },
+            activity,
+            resend,
+            stop: Some(stop),
+            task,
+            liveness: Liveness::default(),
+            native: true,
+        };
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            realtime.stop_within(Duration::from_millis(50)),
+        )
+        .await
+        .expect("stop returned promptly while cleanup was pending");
+        release.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), finished)
+            .await
+            .expect("deferred cleanup ran")
+            .unwrap();
     }
 }
