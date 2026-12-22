@@ -76,27 +76,31 @@ pub struct PeopleCalendars {
     request: u64,
     /// Counts "Show this only": only the end of the newest one may show the own calendars again.
     only_request: u64,
-    /// The own calendars are hidden by a "Show this only" that is not saved yet.
-    pub(crate) hidden_by_only: bool,
+    /// Number of the "Show this only" that hid the own calendars, until it or a later one is
+    /// saved.
+    pub(crate) hidden_by_only: Option<u64>,
 }
 
 impl PeopleCalendars {
-    /// Call it after the own calendars are hidden. `hid_own` is true when this choice, or one
-    /// before it that is not saved yet, hid them.
-    fn only_started(&mut self, hid_own: bool) -> u64 {
-        self.hidden_by_only = hid_own;
+    /// Call it after the own calendars are hidden; `own_shown` is how they were before. When an
+    /// earlier choice had hidden them, that one stays named.
+    fn only_started(&mut self, own_shown: bool) -> u64 {
         self.only_request += 1;
+        if own_shown {
+            self.hidden_by_only = Some(self.only_request);
+        }
         self.only_request
     }
 
     /// True when the own calendars must show again: the newest choice failed.
     fn only_ended(&mut self, request: u64, failed: bool) -> bool {
         if !failed {
-            // Saved, so a later choice that fails leaves them hidden.
-            self.hidden_by_only = false;
+            // Saved, so a later choice that fails leaves them hidden. An older choice says
+            // nothing about a hiding that came after it.
+            self.hidden_by_only = self.hidden_by_only.filter(|&hidden_by| request < hidden_by);
             return false;
         }
-        request == self.only_request && std::mem::take(&mut self.hidden_by_only)
+        request == self.only_request && self.hidden_by_only.take().is_some()
     }
 
     pub fn selected(&self) -> impl Iterator<Item = &PersonCalendar> {
@@ -447,9 +451,9 @@ impl CalendarState {
         if !self.can_change_people(cx) {
             return;
         }
-        let hid_own = self.own_calendars_shown() || self.people_calendars.hidden_by_only;
+        let own_shown = self.own_calendars_shown();
         self.hide_own_calendars(cx);
-        let request = self.people_calendars.only_started(hid_own);
+        let request = self.people_calendars.only_started(own_shown);
         self.people_calendars.select(|person| person.id == id);
         self.people_calendars.changes += 1;
         cx.notify();
@@ -970,19 +974,25 @@ mod tests {
     fn an_earlier_failure_does_not_undo_the_newest_show_this_only() {
         let mut people = PeopleCalendars::default();
         let first = people.only_started(true);
-        let second = people.only_started(people.hidden_by_only);
+        let second = people.only_started(false);
         assert!(!people.only_ended(first, true));
         assert!(!people.only_ended(second, false));
         // Both failed: the own calendars were on before the first one.
         let first = people.only_started(true);
-        let second = people.only_started(people.hidden_by_only);
+        let second = people.only_started(false);
         assert!(!people.only_ended(first, true));
         assert!(people.only_ended(second, true));
         // Only the second failed: the first one is what the account has.
         let first = people.only_started(true);
-        let second = people.only_started(people.hidden_by_only);
+        let second = people.only_started(false);
         assert!(!people.only_ended(first, false));
         assert!(!people.only_ended(second, true));
+        // The own calendars were shown again in between, so only the second one hid them.
+        let first = people.only_started(true);
+        people.hidden_by_only = None;
+        let second = people.only_started(true);
+        assert!(!people.only_ended(first, false));
+        assert!(people.only_ended(second, true));
         // They were hidden before.
         let only = people.only_started(false);
         assert!(!people.only_ended(only, true));

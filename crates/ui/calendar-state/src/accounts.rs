@@ -73,7 +73,7 @@ impl CalendarState {
 
     fn set_own_hidden(&mut self, hidden: bool) {
         // The newest choice counts: a "Show this only" that fails later leaves it alone.
-        self.people_calendars.hidden_by_only = false;
+        self.people_calendars.hidden_by_only = None;
         if self.calendar_prefs.own_hidden != hidden {
             self.calendar_prefs.own_hidden = hidden;
             save_calendar_prefs(&self.store, &self.calendar_prefs);
