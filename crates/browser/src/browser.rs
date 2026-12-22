@@ -608,13 +608,23 @@ impl Browser {
     }
 
     pub async fn teams_has_msal_cache(&self) -> bool {
+        self.teams_msal_cache(false).await
+    }
+
+    /// Same cache check as [`Browser::teams_has_msal_cache`], including a tab parked on `robots.txt`.
+    /// Sleep uses this: the park page is the Teams origin, so the token cache is still readable.
+    pub async fn teams_has_msal_cache_on_parked_tab(&self) -> bool {
+        self.teams_msal_cache(true).await
+    }
+
+    async fn teams_msal_cache(&self, allow_parked: bool) -> bool {
         let Ok(tabs) = self.tabs().await else {
             return false;
         };
         let Some(tab) = targets::app_tab(&tabs, App::Teams) else {
             return false;
         };
-        if tab.parked {
+        if tab.parked && !allow_parked {
             return false;
         }
         let expression = "(() => { let access = false, refresh = false; for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i) || ''; if (key.includes('accesstoken')) access = true; if (key.includes('refreshtoken')) refresh = true; } return access && refresh; })()";
@@ -1146,8 +1156,28 @@ impl Browser {
     /// Stops the idle headless browser. The watchdog leaves it down until [`Browser::wake_from_sleep`].
     /// `stop` keeps the MSAL cache-key cookie, so the next start can still read the token cache.
     pub async fn fall_asleep(&self) -> Result<(), BrowserError> {
+        self.fall_asleep_if(|| true, false).await
+    }
+
+    /// Like [`Browser::fall_asleep`], but only if `still_idle` still holds after the operation lock.
+    /// Rechecks the sign-in window, login state and, for Chromium, that the Teams tab is parked.
+    pub async fn fall_asleep_if_idle(
+        &self,
+        still_idle: impl FnOnce() -> bool + Send,
+    ) -> Result<(), BrowserError> {
+        self.fall_asleep_if(still_idle, true).await
+    }
+
+    async fn fall_asleep_if(
+        &self,
+        still_idle: impl FnOnce() -> bool + Send,
+        recheck: bool,
+    ) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
         // Same lock as wake and stop, so a wake cannot reclaim the process and then lose it.
+        if recheck && !self.sleep_still_allowed(still_idle).await {
+            return Ok(());
+        }
         self.inner.asleep.store(true, Ordering::SeqCst);
         self.inner.wanted.store(false, Ordering::SeqCst);
         if let Err(error) = self.stop_locked(false).await {
@@ -1157,6 +1187,30 @@ impl Browser {
         }
         log::info!("managed browser asleep");
         Ok(())
+    }
+
+    async fn sleep_still_allowed(&self, still_idle: impl FnOnce() -> bool + Send) -> bool {
+        if !still_idle() || self.is_visible_managed() || self.is_asleep() {
+            return false;
+        }
+        let Ok(status) = self.status().await else {
+            return false;
+        };
+        if !status.running || status.login_state == LoginState::Required {
+            return false;
+        }
+        if self.behind_mcas() {
+            return false;
+        }
+        if self.inner.bidi.is_none()
+            && !status
+                .tabs
+                .iter()
+                .any(|tab| tab.app == Some(App::Teams) && tab.parked)
+        {
+            return false;
+        }
+        true
     }
 
     pub fn is_asleep(&self) -> bool {

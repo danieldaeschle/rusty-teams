@@ -326,6 +326,55 @@ async fn ensure_running_brings_a_sleeping_browser_back_on_the_park_page() {
 }
 
 #[tokio::test]
+async fn idle_sleep_leaves_a_visible_sign_in_window_running() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    harness.browser.login_window().await.unwrap();
+    harness.browser.fall_asleep_if_idle(|| true).await.unwrap();
+    assert!(!harness.browser.is_asleep());
+    assert!(harness.browser.is_running().await);
+    assert!(harness.browser.is_visible_managed());
+}
+
+#[tokio::test]
+async fn idle_sleep_waits_until_the_chromium_tab_is_parked() {
+    let unparked = harness().await;
+    unparked.browser.ensure_running().await.unwrap();
+    unparked.browser.fall_asleep_if_idle(|| true).await.unwrap();
+    assert!(!unparked.browser.is_asleep());
+    assert!(unparked.browser.is_running().await);
+
+    let parked = harness().await;
+    parked.mock.start(&[PARKED_TEAMS]).await;
+    parked.browser.ensure_running().await.unwrap();
+    parked.browser.fall_asleep_if_idle(|| true).await.unwrap();
+    assert!(parked.browser.is_asleep());
+    assert!(!parked.browser.is_running().await);
+}
+
+#[tokio::test]
+async fn parked_msal_cache_check_reads_the_park_page() {
+    let harness = harness().await;
+    harness.mock.start(&[PARKED_TEAMS]).await;
+    assert!(!harness.browser.teams_has_msal_cache().await);
+    assert!(
+        !harness
+            .mock
+            .requests()
+            .iter()
+            .any(|request| request.contains("Runtime.evaluate"))
+    );
+    let _ = harness.browser.teams_has_msal_cache_on_parked_tab().await;
+    assert!(
+        harness
+            .mock
+            .requests()
+            .iter()
+            .any(|request| request.contains("Runtime.evaluate"))
+    );
+}
+
+#[tokio::test]
 async fn stop_waits_for_the_browser_process_and_no_longer() {
     let limit = Duration::from_secs(10);
     let harness = harness_with_profile_release(limit).await;

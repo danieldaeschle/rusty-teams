@@ -425,6 +425,7 @@ impl Session {
                 crate::native::TOKEN_BODY,
                 &json!({}),
                 force_refresh,
+                false,
             )
             .await?
         {
@@ -767,8 +768,10 @@ impl Session {
         app: App,
         expression: &str,
         extra: Duration,
+        has_write: bool,
     ) -> Result<Option<Value>> {
-        self.evaluate_request(app, expression, extra, false).await
+        self.evaluate_request(app, expression, extra, has_write)
+            .await
     }
 
     async fn evaluate_request(
@@ -784,6 +787,11 @@ impl Session {
         let mut slot = tab.lock().await;
         // Recheck after the queue wait: a revoke can land while this call is blocked.
         self.ensure_live()?;
+        // Sleep stops the browser but leaves this connection. Drop it so the next call opens
+        // again, which wakes the browser, instead of writing into a dead tab.
+        if self.transport.resting() {
+            *slot = None;
+        }
         if slot.is_none() {
             let Some((control, _)) = self.transport.open(app, false).await? else {
                 // A revoke during open must stay LoginRequired, not look like a missing tab.
@@ -1616,7 +1624,7 @@ mod tests {
         );
         assert_eq!(
             session
-                .evaluate_in_allowing(App::Teams, "1", Duration::ZERO)
+                .evaluate_in_allowing(App::Teams, "1", Duration::ZERO, false)
                 .await
                 .unwrap(),
             None
@@ -1629,8 +1637,97 @@ mod tests {
                 "return token;",
                 &json!({}),
                 false,
+                false,
             )
             .await;
         assert!(matches!(token_err, Err(Error::NoAppTab)), "{token_err:?}");
+    }
+
+    struct RestingTab {
+        inner: Arc<ScriptedTab>,
+        resting: AtomicBool,
+        opens: AtomicUsize,
+    }
+
+    impl Transport for RestingTab {
+        fn check(&self) -> BoxFuture<'_, Result<()>> {
+            self.inner.check()
+        }
+
+        fn open(&self, app: App, with_events: bool) -> BoxFuture<'_, Result<Option<OpenedTab>>> {
+            self.opens.fetch_add(1, Ordering::SeqCst);
+            self.resting.store(false, Ordering::SeqCst);
+            self.inner.open(app, with_events)
+        }
+
+        fn wake(&self, app: App) -> BoxFuture<'_, Result<()>> {
+            self.inner.wake(app)
+        }
+
+        fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
+            self.inner.diagnose(apps)
+        }
+
+        fn resting(&self) -> bool {
+            self.resting.load(Ordering::SeqCst)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_after_sleep_reopens_the_tab_instead_of_using_the_dead_connection() {
+        let tab = ScriptedTab::answering(vec![json!(1), json!(2)]);
+        let transport = Arc::new(RestingTab {
+            inner: tab,
+            resting: AtomicBool::new(false),
+            opens: AtomicUsize::new(0),
+        });
+        let session = Session::with_transport(transport.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        session
+            .evaluate_in_allowing(App::Teams, "1", Duration::ZERO, true)
+            .await
+            .unwrap();
+        assert_eq!(transport.opens.load(Ordering::SeqCst), 1);
+        transport.resting.store(true, Ordering::SeqCst);
+        let answer = session
+            .evaluate_in_allowing(App::Teams, "2", Duration::ZERO, true)
+            .await
+            .unwrap();
+        assert_eq!(answer, Some(json!(2)));
+        assert_eq!(transport.opens.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_page_write_is_not_sent_again() {
+        let tab = ScriptedTab::answering(Vec::new());
+        let session = Session::with_transport(
+            tab.clone(),
+            SessionConfig {
+                evaluate_timeout: Duration::from_millis(50),
+                ..SessionConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        let pending = {
+            let session = session.clone();
+            tokio::spawn(async move {
+                session
+                    .evaluate_in_allowing(App::Teams, "write", Duration::ZERO, true)
+                    .await
+            })
+        };
+        let started = Instant::now();
+        while tab.expressions().is_empty() {
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "the write never reached the tab"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let outcome = pending.await.unwrap();
+        assert!(outcome.is_err(), "{outcome:?}");
+        assert_eq!(tab.expressions(), ["write"]);
     }
 }

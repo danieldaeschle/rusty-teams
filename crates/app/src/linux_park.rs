@@ -224,7 +224,7 @@ pub fn spawn_sleep(
     clock: Arc<ParkClock>,
     browser: browser::Browser,
     personal: bool,
-    on_guest_tenant: impl Fn() -> bool + Send + 'static,
+    on_guest_tenant: impl Fn() -> bool + Send + Sync + 'static,
 ) {
     app_base::runtime::handle().spawn(async move {
         loop {
@@ -244,8 +244,10 @@ pub fn spawn_sleep(
                 .tabs
                 .iter()
                 .any(|tab| tab.app == Some(browser::App::Teams) && tab.parked);
-            // Firefox never parks, so the cache check that parking does for Chromium happens here.
-            if !chromium && !browser.teams_has_msal_cache().await {
+            // Firefox never parks through the Chromium park loop, so the cache check happens here.
+            // After sign-in and a token wake the tab sits on robots.txt; that page is still the
+            // Teams origin, so the cache check must allow a parked tab.
+            if !chromium && !browser.teams_has_msal_cache_on_parked_tab().await {
                 continue;
             }
             if let Some(reason) = sleep_blocker(
@@ -264,7 +266,17 @@ pub fn spawn_sleep(
             if !clock.sleep_due(Instant::now()) {
                 continue;
             }
-            if let Err(error) = browser.fall_asleep().await {
+            let clock_for_sleep = clock.clone();
+            let guest_for_sleep = &on_guest_tenant;
+            if let Err(error) = browser
+                .fall_asleep_if_idle(|| {
+                    clock_for_sleep.sleep_due(Instant::now())
+                        && !clock_for_sleep.held()
+                        && !guest_for_sleep()
+                        && !personal
+                })
+                .await
+            {
                 log::warn!("managed browser did not sleep: {error}");
             }
         }
