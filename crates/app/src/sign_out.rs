@@ -524,19 +524,24 @@ fn remove_work_files(
     if !failed.is_empty() {
         return failed;
     }
-    // Unlisted, the old account's cache would meet the new sign-in.
-    if let Err(error) = profiles_gone().and_then(|()| std::fs::read_dir(data_dir).map(|_| ())) {
-        return vec![format!("{}: {error}", data_dir.display())];
-    }
-    remove_calendar_credentials(&work_paths(data_dir));
-    // Listed again: opening a cache may have left its journal files.
-    let (home, others): (Vec<PathBuf>, Vec<PathBuf>) =
-        work_paths(data_dir).into_iter().partition(|path| {
-            path.file_name().is_some_and(|name| {
-                name.to_string_lossy()
-                    .starts_with(app_base::orgs::HOME_DATABASE)
-            })
+    let listed = profiles_gone()
+        .and_then(|()| work_paths(data_dir))
+        .and_then(|paths| {
+            remove_calendar_credentials(&paths);
+            // Listed again: opening a cache may have left its journal files.
+            work_paths(data_dir)
         });
+    let paths = match listed {
+        Ok(paths) => paths,
+        // Unlisted, the old account's cache would meet the new sign-in.
+        Err(error) => return vec![format!("{}: {error}", data_dir.display())],
+    };
+    let (home, others): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| {
+        path.file_name().is_some_and(|name| {
+            name.to_string_lossy()
+                .starts_with(app_base::orgs::HOME_DATABASE)
+        })
+    });
     let failed = left(&others);
     if failed.is_empty() {
         left(&home)
@@ -766,15 +771,17 @@ fn account_paths(data_dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
-/// The [`account_paths`] that go with the work account alone.
-fn work_paths(data_dir: &Path) -> Vec<PathBuf> {
-    let mut paths = account_paths(data_dir);
-    paths.retain(|path| {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(is_work_entry)
-    });
-    paths
+/// The account's files and folders that go with the work account alone.
+fn work_paths(data_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(data_dir)? {
+        let entry = entry?;
+        if entry.file_name().to_str().is_some_and(is_work_entry) {
+            paths.push(entry.path());
+        }
+    }
+    paths.sort();
+    Ok(paths)
 }
 
 fn is_work_entry(name: &str) -> bool {
@@ -1232,6 +1239,7 @@ mod tests {
             std::fs::write(root.path().join(name), b"x").unwrap();
         }
         let names: Vec<String> = super::work_paths(root.path())
+            .unwrap()
             .iter()
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
@@ -1433,6 +1441,14 @@ mod tests {
         assert!(data.join("cache.sqlite3").exists());
         let failed = super::remove_work_files(&profiles, &data, Instant::now(), || Ok(()));
         assert!(failed.is_empty() && !data.join("cache.sqlite3").exists());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_not_a_finished_removal() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing");
+        let failed = super::remove_work_files(&[], &missing, Instant::now(), || Ok(()));
+        assert_eq!(failed.len(), 1);
     }
 
     #[test]
