@@ -247,12 +247,19 @@ impl CallLauncher {
         let handle = crate::runtime::handle().spawn(async move {
             let Some((engine, mut events)) = start_with_retry(
                 || {
-                    start_personal_engine(
-                        transport.clone(),
-                        sessions.clone(),
-                        ringable,
-                        identity.clone(),
-                    )
+                    let transport = transport.clone();
+                    let sessions = sessions.clone();
+                    let identity = identity.clone();
+                    let running_for_attempt = running.clone();
+                    async move {
+                        let (engine, events) =
+                            start_personal_engine(transport, sessions, ringable, identity).await?;
+                        if !running_for_attempt.publish_started_engine(&engine) {
+                            engine.stop().await;
+                            return Err(calling::Error::Signaling("launcher cancelled".into()));
+                        }
+                        Ok((engine, events))
+                    }
                 },
                 &running.starts,
                 start_refused,
