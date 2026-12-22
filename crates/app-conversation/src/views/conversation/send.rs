@@ -13,6 +13,18 @@ use crate::runtime;
 use chrono::{DateTime, Utc};
 use store::{MessageRecord, OutboxState, OutboxTarget};
 
+enum NewChatResult {
+    Sent {
+        requested: String,
+        chat_id: String,
+        kept_target_draft: bool,
+    },
+    Failed {
+        created: Option<String>,
+        error: String,
+    },
+}
+
 impl ConversationView {
     pub(super) fn submit_main(
         &mut self,
@@ -244,9 +256,14 @@ impl ConversationView {
         }
     }
     pub(super) fn discard_outbox_row(&self, id: &str, cx: &mut Context<Self>) {
-        self.app.read(cx).store.delete_outbox(id).ok();
-        self.app
-            .update(cx, |state, cx| state.refresh_local_previews(cx));
+        self.app.update(cx, |state, cx| {
+            let conversation_id = state.store.outbox_conversation(id).ok().flatten();
+            state.store.delete_outbox(id).ok();
+            match conversation_id {
+                Some(chat_id) => state.outbox_changed(chat_id, cx),
+                None => state.refresh_local_previews(cx),
+            }
+        });
     }
     pub(super) fn delete_pending(&mut self, key: &str, cx: &mut Context<Self>) {
         self.pending.retain(|row| row.key != key);
@@ -566,12 +583,17 @@ impl ConversationView {
                     };
                     match created {
                         Ok(chat_id) => chat_id,
-                        Err(error) => return (None, Some(short_error(&error))),
+                        Err(error) => {
+                            return NewChatResult::Failed {
+                                created: None,
+                                error: short_error(&error),
+                            };
+                        }
                     }
                 }
             };
             let sent = engine
-                .send_message_with_extras(
+                .send_message_with_rekey(
                     &chat_id,
                     &outgoing.html(),
                     None,
@@ -579,12 +601,29 @@ impl ConversationView {
                     &outgoing.extras(),
                 )
                 .await;
-            if let (Ok(record), Some(preview)) = (&sent, &outgoing.link_preview) {
+            let sent = match sent {
+                Ok(sent) => sent,
+                Err(error) => {
+                    return NewChatResult::Failed {
+                        created: Some(chat_id),
+                        error: short_error(&error),
+                    };
+                }
+            };
+            if let Some(preview) = &outgoing.link_preview {
                 let _ = engine
-                    .attach_link_preview(&chat_id, &record.message_id, preview)
+                    .attach_link_preview(
+                        &sent.record.conversation_id,
+                        &sent.record.message_id,
+                        preview,
+                    )
                     .await;
             }
-            (Some(chat_id), sent.err().map(|error| short_error(&error)))
+            NewChatResult::Sent {
+                requested: chat_id,
+                chat_id: sent.record.conversation_id,
+                kept_target_draft: sent.kept_target_draft,
+            }
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = receiver.await;
@@ -595,28 +634,58 @@ impl ConversationView {
         })
         .detach();
     }
-    pub(super) fn finish_new_chat(
+    pub(super) fn has_draft_pending(&self) -> bool {
+        self.draft_active
+            && self
+                .pending
+                .iter()
+                .any(|row| row.key.starts_with(PENDING_KEY_PREFIX))
+    }
+    fn finish_new_chat(
         &mut self,
         key: &str,
         user_ids: Vec<String>,
-        result: Result<(Option<String>, Option<String>), tokio::sync::oneshot::error::RecvError>,
+        result: Result<NewChatResult, tokio::sync::oneshot::error::RecvError>,
         cx: &mut Context<Self>,
     ) {
         if !self.draft_active || !self.pending.iter().any(|row| row.key == key) {
             return;
         }
-        let (chat_id, error) = result.unwrap_or((None, Some("cancelled".to_owned())));
-        self.draft_created = chat_id.clone().map(|chat_id| (user_ids, chat_id));
-        match (chat_id, error) {
-            (Some(chat_id), None) => {
+        let outcome = result.unwrap_or(NewChatResult::Failed {
+            created: None,
+            error: "cancelled".to_owned(),
+        });
+        match outcome {
+            NewChatResult::Sent {
+                requested,
+                chat_id,
+                kept_target_draft,
+            } => {
+                // Completion can beat the core event. Protect the draft before selection changes.
+                if requested != chat_id {
+                    self.composer.update(cx, |composer, cx| {
+                        composer.rekey_conversation(&requested, &chat_id, kept_target_draft, cx);
+                        if kept_target_draft {
+                            composer.keep_target_draft(&chat_id);
+                        }
+                    });
+                }
+                self.draft_created = Some((user_ids, chat_id.clone()));
                 self.app.update(cx, |state, cx| {
                     state.reload_sidebar(cx);
                     state.select(Selection::Chat(chat_id), cx);
                 });
             }
-            (created, error) => {
+            NewChatResult::Failed { created, error } => {
+                // A failed send may already have rekeyed the 1:1. Retry from the sidebar or
+                // probe again; only a group needs its created id to avoid creating a second one.
+                self.draft_created = created
+                    .clone()
+                    .filter(|_| user_ids.len() != 1)
+                    .map(|id| (user_ids, id));
+                log::warn!("chat: new chat not started: {error}");
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
-                    row.delivery = Delivery::Failed(error.unwrap_or_default());
+                    row.delivery = Delivery::Failed(error);
                 }
                 self.draft_error = Some(if created.is_some() {
                     crate::i18n::tr("conversation.notice.send_failed")
@@ -767,6 +836,7 @@ impl ConversationView {
         if self.draft_active {
             return;
         }
+        self.land_opening_rows(cx);
         let key = self
             .rows
             .borrow()
@@ -988,6 +1058,7 @@ impl ConversationView {
             Err(error) => Some(short_error(error)),
         };
         let store = self.app.read(cx).store.clone();
+        let outbox_chat = store.outbox_conversation(key).ok().flatten();
         match failure {
             None => {
                 store.delete_outbox(key).ok();
@@ -996,6 +1067,8 @@ impl ConversationView {
             }
             Some(_) if send_left_queued(&result) => {}
             Some(error) => {
+                // was in no log at all, only on screen
+                log::warn!("chat: message not sent: {error}");
                 store.mark_outbox_failed(key, &error).ok();
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
                     row.delivery = Delivery::Failed(error.clone());
@@ -1007,7 +1080,10 @@ impl ConversationView {
             }
         }
         self.app.update(cx, |state, cx| {
-            state.refresh_local_previews(cx);
+            match outbox_chat {
+                Some(chat_id) => state.outbox_changed(chat_id, cx),
+                None => state.refresh_local_previews(cx),
+            }
             state.end_outbox_compose(key, send_left_queued(&result), cx);
         });
         self.rebuild(false, cx);
@@ -1096,6 +1172,12 @@ fn settle_outbox_row(
     cx: &mut impl AppContext,
 ) {
     app.update(cx, |state, cx| {
+        let conversation_id = state
+            .store
+            .outbox_conversation(id)
+            .ok()
+            .flatten()
+            .unwrap_or(conversation_id);
         let queued = send_left_queued(&result);
         match result {
             Ok(Ok(_)) => state.store.delete_outbox(id).ok(),

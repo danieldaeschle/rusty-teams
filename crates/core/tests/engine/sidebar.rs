@@ -284,12 +284,12 @@ async fn new_chats_are_cached_and_people_are_searched() {
         .unwrap();
     assert_eq!(
         (one_on_one.as_str(), group.as_str()),
-        ("19:new@thread.v2", "19:group@thread.v2")
+        ("19:user-ada_user-me@unq.gbl.spaces", "19:group@thread.v2")
     );
     assert_eq!(engine.store().chat_count().unwrap(), 2);
     assert_eq!(
-        fake.calls()[1],
-        format!("group {ME} user-ada,user-bob Some(\"Crew\")")
+        fake.calls().last().unwrap(),
+        &format!("group {ME} user-ada,user-bob Some(\"Crew\")")
     );
     assert_eq!(engine.search_people("ada").await.unwrap().len(), 1);
 }

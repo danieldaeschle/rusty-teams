@@ -755,32 +755,56 @@ impl AudioNote {
     }
 }
 
-/// Parses simple ISO-8601 durations returned by Teams audio cards (e.g. `PT6S`, `PT1M12.5S`).
+/// Parses simple ISO-8601 durations returned by Teams audio cards (e.g. `PT6S`, `PT1M12.5S`, `PT4.1H`).
+/// Sums exact decimal components scaled by `10^9` to avoid floating-point rounding below exact seconds.
 fn parse_iso_duration(value: &str) -> Option<u32> {
+    const SCALE: u128 = 1_000_000_000;
     let rest = value.strip_prefix("PT")?;
-    let mut num = String::new();
-    let mut total: f64 = 0.0;
+    let mut whole: u128 = 0;
+    let mut frac: u128 = 0;
+    let mut frac_scale: u128 = SCALE;
+    let mut in_fraction = false;
+    let mut has_digit = false;
+    let mut total: u128 = 0;
     let mut seen = false;
     for ch in rest.chars() {
-        if ch.is_ascii_digit() || (ch == '.' && !num.contains('.')) {
-            num.push(ch);
+        if ch.is_ascii_digit() {
+            let digit = (ch as u8 - b'0') as u128;
+            has_digit = true;
+            if in_fraction {
+                if frac_scale > 1 {
+                    frac_scale /= 10;
+                    frac = frac.checked_add(digit.checked_mul(frac_scale)?)?;
+                }
+            } else {
+                whole = whole.checked_mul(10)?.checked_add(digit)?;
+            }
+        } else if ch == '.' && !in_fraction {
+            in_fraction = true;
         } else {
-            let part: f64 = num.parse().ok()?;
-            num.clear();
-            let scale = match ch {
-                'H' => 3600.0,
-                'M' => 60.0,
-                'S' => 1.0,
+            if !has_digit {
+                return None;
+            }
+            let unit = match ch {
+                'H' => 3600u128,
+                'M' => 60u128,
+                'S' => 1u128,
                 _ => return None,
             };
-            total += part * scale;
+            let part_scaled = whole.checked_mul(SCALE)?.checked_add(frac)?;
+            total = total.checked_add(part_scaled.checked_mul(unit)?)?;
+            whole = 0;
+            frac = 0;
+            frac_scale = SCALE;
+            in_fraction = false;
+            has_digit = false;
             seen = true;
         }
     }
-    if !seen || !num.is_empty() || !total.is_finite() || total < 0.0 || total > u32::MAX as f64 {
+    if !seen || has_digit || in_fraction {
         return None;
     }
-    Some(total.floor() as u32)
+    u32::try_from(total / SCALE).ok()
 }
 
 /// Extracts voice note cards (`application/vnd.microsoft.card.audio`) from a message.
@@ -837,7 +861,10 @@ pub fn files_from_attachments(all: &[AttachmentInfo]) -> Vec<FileCard> {
         .map(|attachment| FileCard {
             kind: attachment.file_kind(),
             name: attachment.name.clone().unwrap_or_default(),
-            content_type: attachment.content_type.clone(),
+            content_type: attachment
+                .content_type
+                .clone()
+                .filter(|kind| !kind.eq_ignore_ascii_case(AUDIO_CARD_TYPE)),
             size: attachment.size,
             open_url: attachment.url.clone().unwrap_or_default(),
         })

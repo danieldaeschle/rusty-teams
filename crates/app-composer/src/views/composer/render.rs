@@ -284,7 +284,10 @@ impl Composer {
                         .cursor_pointer()
                         .hover(|button| button.bg(theme::row_hover()))
                         .child(icon(IconName::Close, 14., theme::text_muted()))
-                        .on_click(cx.listener(|this, _, window, cx| this.cancel_edit(window, cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.cancel_edit(window, cx);
+                            this.flush_pending_restore(window, cx);
+                        })),
                 ),
         )
     }
@@ -998,6 +1001,7 @@ impl Render for Composer {
                     cx.stop_propagation();
                 } else if this.editing.is_some() {
                     this.cancel_edit(window, cx);
+                    this.flush_pending_restore(window, cx);
                     cx.stop_propagation();
                 }
             }))

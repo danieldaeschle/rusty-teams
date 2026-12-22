@@ -1316,6 +1316,7 @@ downloads:
 status_menu:
   guest_org: "%{name} (hosť)"
   org_sign_in: V tejto organizácii sa vyskytol problém. Prepnite sa do nej a zistite viac.
+  org_live_blocked: Žiadne oznámenia z tejto organizácie. Sieť vašej organizácie ich blokuje. Prepnite sa, ak chcete vidieť nové správy.
   view_account: Zobraziť účet
   sign_out: "Odhlásiť sa"
   switch_account: Prepnúť účet

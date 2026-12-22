@@ -150,7 +150,8 @@ impl Composer {
             .conversation_id
             .as_deref()
             .filter(|conversation_id| !conversation_id.is_empty())
-            .filter(|_| self.editing.is_none() && !self.inline)?;
+            .filter(|_| self.editing.is_none() && !self.inline)
+            .filter(|id| self.preserve_stored_draft.as_deref() != Some(*id))?;
         Some(match &self.draft_thread {
             Some(root) => format!("{id};messageid={root}"),
             None => id.to_owned(),
@@ -165,6 +166,10 @@ impl Composer {
             || outgoing.subject.is_some()
             || outgoing.banner.is_some())
         .then_some(outgoing)
+    }
+
+    pub fn has_live_content(&self, cx: &App) -> bool {
+        self.storable_draft(cx).is_some() || self.has_attachments(cx)
     }
 
     fn pending_draft_write(&self, cx: &App) -> Option<(DraftWrite, Option<ImageFingerprint>)> {
@@ -220,7 +225,51 @@ impl Composer {
         self.write_draft_now(DraftWrite::Delete(conversation_id), cx);
     }
 
+    /// A new chat landed in one that has a saved draft: text typed since the send must not
+    /// replace that draft when the composer moves there.
+    pub fn keep_target_draft(&mut self, conversation_id: &str) {
+        self.kept_target_draft = Some(conversation_id.to_owned());
+    }
+
+    pub fn rekey_conversation(
+        &mut self,
+        old_id: &str,
+        new_id: &str,
+        kept_target_draft: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.scheduling_for.as_deref() == Some(old_id) {
+            self.scheduling_for = Some(new_id.to_owned());
+        }
+        if old_id == new_id || self.conversation_id.as_deref() != Some(old_id) {
+            return;
+        }
+        let had_pending_save = self.draft_save.take().is_some();
+        self.saved_images = None;
+        let has_storable_draft = self.storable_draft(cx).is_some();
+        self.write_draft_now(DraftWrite::Delete(old_id.to_owned()), cx);
+        if kept_target_draft {
+            if has_storable_draft || self.has_attachments(cx) || self.editing.is_some() {
+                self.conversation_id = Some(new_id.to_owned());
+                self.preserve_stored_draft = Some(new_id.to_owned());
+            }
+            return;
+        }
+        self.preserve_stored_draft = None;
+        if has_storable_draft
+            || self.has_attachments(cx)
+            || self.editing.is_some()
+            || had_pending_save
+        {
+            self.conversation_id = Some(new_id.to_owned());
+            if has_storable_draft || had_pending_save {
+                self.save_draft_now(cx);
+            }
+        }
+    }
+
     pub(super) fn load_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preserve_stored_draft = None;
         let store = &self.app.read(cx).store;
         let stored = self
             .draft_key()

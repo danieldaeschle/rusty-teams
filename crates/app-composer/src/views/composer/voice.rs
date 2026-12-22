@@ -240,20 +240,23 @@ impl Composer {
                                 match child.try_wait() {
                                     Ok(Some(status)) if status.success() => return Ok(()),
                                     Ok(Some(status)) => {
-                                        return Err(format!(
-                                            "recorder exited with {status} (saved at {stop_path})"
+                                        return Err(stop_err.replace(
+                                            "%{detail}",
+                                            &format!("{status} ({stop_path})"),
                                         ));
                                     }
                                     Err(error) => {
-                                        return Err(format!(
-                                            "could not wait for recorder: {error} (saved at {stop_path})"
+                                        return Err(stop_err.replace(
+                                            "%{detail}",
+                                            &format!("{error} ({stop_path})"),
                                         ));
                                     }
                                     Ok(None) if std::time::Instant::now() >= deadline => {
                                         let _ = child.kill();
                                         let _ = child.wait();
-                                        return Err(format!(
-                                            "recorder did not finish within 5s (saved at {stop_path})"
+                                        return Err(stop_err.replace(
+                                            "%{detail}",
+                                            &format!("timeout 5s ({stop_path})"),
                                         ));
                                     }
                                     Ok(None) => {
@@ -263,7 +266,7 @@ impl Composer {
                             }
                         })
                         .await
-                        .map_err(|error| stop_err.replace("%{detail}", &error.to_string()))?;
+                        .map_err(|error| err_read.replace("%{detail}", &error.to_string()))?;
                         stopped?;
                     }
                     let bytes = tokio::fs::read(&path)

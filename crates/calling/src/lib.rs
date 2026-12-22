@@ -11,6 +11,9 @@ pub mod call;
 pub mod callee_gate;
 pub mod camera;
 pub mod camera_default;
+pub(crate) mod camera_dshow;
+#[cfg(windows)]
+mod camera_dshow_windows;
 pub mod candidates;
 pub mod captions;
 pub mod capture;

@@ -352,6 +352,7 @@ mod tests {
             let cameras = ["front", "rear"].map(|name| calling::CameraDevice {
                 key: name.into(),
                 name: name.into(),
+                dshow_alias: None,
             });
             let preview = state.adopt_preview_camera_list(&DeviceChoice::SystemDefault, &cameras);
             assert_eq!(preview, DeviceChoice::SystemDefault);
@@ -437,6 +438,7 @@ mod tests {
                 .push(calling::CameraDevice {
                     key: "camera".into(),
                     name: "Camera".into(),
+                    dshow_alias: None,
                 });
             state.toggle_call_camera(cx);
             assert_eq!(

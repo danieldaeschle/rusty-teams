@@ -1366,7 +1366,10 @@ fn backfill_missing_previews(store: &Store, pending: &HashSet<String>) -> bool {
             })
             .or_else(|| {
                 let files = teams_core::files(latest);
-                if files.iter().any(|file| file.kind == teams_core::FileKind::Image) {
+                if files
+                    .iter()
+                    .any(|file| file.kind == teams_core::FileKind::Image)
+                {
                     Some(teams_core::IMAGE_PREVIEW.to_owned())
                 } else if !files.is_empty() {
                     Some(teams_core::FILE_PREVIEW.to_owned())

@@ -3605,6 +3605,67 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn scheduling_clears_the_rekeyed_message_but_keeps_the_target_draft(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("new", window, cx);
+                composer.set_text("keep this", window, cx);
+                composer.set_conversation("old", window, cx);
+                composer.set_text("later", window, cx);
+                composer.scheduling = Some(composer.compose(cx).html());
+                composer.scheduling_for = Some("old".into());
+                let store = composer.app.read(cx).store.clone();
+                let recovered = teams_core::RecoveredChat {
+                    conversation_id: "new".into(),
+                    kept_target_draft: store.rekey_chat("old", "new").unwrap(),
+                };
+                composer.finish_schedule("old", Some(&recovered), window, cx);
+                assert_eq!(composer.conversation_id.as_deref(), Some("new"));
+                assert_eq!(composer.current_draft(cx).text(), "keep this");
+                assert_eq!(store.draft("new").unwrap().unwrap().preview, "keep this");
+                assert!(store.draft("old").unwrap().is_none());
+
+                composer.set_text("keep this and more", window, cx);
+                composer.set_conversation("old", window, cx);
+                assert_eq!(
+                    store.draft("new").unwrap().unwrap().preview,
+                    "keep this and more"
+                );
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_new_chat_that_lands_in_one_with_a_draft_keeps_that_draft(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                let preview = |store: &store::Store| store.draft("known").unwrap().unwrap().preview;
+                composer.set_conversation("known", window, cx);
+                composer.set_text("keep this", window, cx);
+                composer.set_conversation("", window, cx);
+                composer.set_text("follow up", window, cx);
+                composer.keep_target_draft("known");
+                composer.carry_images_into("known".into());
+                composer.set_conversation("known", window, cx);
+                assert_eq!(composer.current_draft(cx).text(), "follow up");
+                composer.save_draft_now(cx);
+                assert_eq!(preview(&store), "keep this");
+
+                composer.submit_current(window, cx);
+                assert_eq!(composer.current_draft(cx).text(), "keep this");
+                composer.set_text("keep this and more", window, cx);
+                composer.set_conversation("other", window, cx);
+                assert_eq!(preview(&store), "keep this and more");
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn each_conversation_keeps_its_own_draft(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {

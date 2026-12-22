@@ -33,7 +33,7 @@ pub use config::{
 pub use error::BrowserError;
 pub use launch::{
     ArgumentSpec, LaunchRequest, Launcher, Owner, SystemLauncher, chrome_arguments,
-    firefox_arguments, own_port, own_port_with_fallbacks, user_agent,
+    firefox_arguments, firefox_port, own_port, own_port_with_fallbacks, user_agent,
 };
 pub use pipe::PipeConnection;
 pub use pipe_transport::PipeTransport;

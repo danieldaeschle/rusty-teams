@@ -81,7 +81,7 @@ mod translate_sync;
 mod translation;
 mod youtube;
 
-pub use actions::OpenedPost;
+pub use actions::{OpenedPost, RecoveredChat, SentMessage};
 pub use activity_sync::stored_activity_feed;
 pub use adaptive_card::{
     ActionSplit, AdaptiveCard, CARD_THEME, CardAction, CardActionIcon, CardActionKind, CardColumn,
