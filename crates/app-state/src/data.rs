@@ -230,7 +230,7 @@ impl Directory {
         );
     }
 
-    fn image_in_cooldown(&self, key: &str) -> bool {
+    pub fn image_in_cooldown(&self, key: &str) -> bool {
         self.images_failed
             .get(key)
             .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER)
@@ -465,25 +465,33 @@ impl Directory {
             .is_none_or(|(previous, _)| previous != kind)
     }
 
+    pub fn presence_needs_refresh(&self, user_id: &str, now: Instant, pushed: bool) -> bool {
+        let max_age = if pushed {
+            PUSHED_PRESENCE_MAX_AGE
+        } else {
+            PRESENCE_MAX_AGE
+        };
+        let fresh = |at: &Instant| now.duration_since(*at) < max_age;
+        let known_fresh = self.presence.get(user_id).is_some_and(|(_, at)| fresh(at));
+        let asked_fresh = self.presence_requested.get(user_id).is_some_and(fresh);
+        !known_fresh && !asked_fresh
+    }
+
+    pub fn presence_pending(&self, user_id: &str) -> bool {
+        self.presence_pending.contains(user_id)
+    }
+
     pub fn stale_presence(
         &self,
         user_ids: impl IntoIterator<Item = String>,
         now: Instant,
         pushed: bool,
     ) -> Vec<String> {
-        let max_age = if pushed {
-            PUSHED_PRESENCE_MAX_AGE
-        } else {
-            PRESENCE_MAX_AGE
-        };
         let mut seen = HashSet::new();
         user_ids
             .into_iter()
             .filter(|user_id| {
-                let fresh = |at: &Instant| now.duration_since(*at) < max_age;
-                let known_fresh = self.presence.get(user_id).is_some_and(|(_, at)| fresh(at));
-                let asked_fresh = self.presence_requested.get(user_id).is_some_and(fresh);
-                !known_fresh && !asked_fresh && seen.insert(user_id.clone())
+                self.presence_needs_refresh(user_id, now, pushed) && seen.insert(user_id.clone())
             })
             .collect()
     }
@@ -593,12 +601,7 @@ impl Directory {
 
     pub fn move_targets(&self) -> Vec<(String, String)> {
         let favorites = self.favorites().map(|folder| {
-            let name = folder.name.trim();
-            let name = if name.is_empty() {
-                crate::sidebar_model::favorites_fallback_name()
-            } else {
-                name.to_owned()
-            };
+            let name = crate::sidebar_model::favorites_name(&folder.name);
             (folder.id.clone(), name)
         });
         favorites
@@ -936,7 +939,7 @@ pub fn card_image(url: &str) -> teams_core::ImageRef {
     }
 }
 
-/// Public https card images: the engine fetches them without a token, so their size is known and the
+/// Public https card images: the engine fetches them through Teams, so their size is known and the
 /// row is measured again once they are in (a picture without a height would otherwise keep the strip's).
 pub fn public_card_images(
     cards: &[teams_core::AdaptiveCard],
@@ -959,7 +962,7 @@ pub fn account_card_images(
         .map(card_image)
 }
 
-/// A public picture fetched without the account's token, so its size is known before it is drawn.
+/// A public picture fetched through the Teams proxy, so its size is known before it is drawn.
 pub fn fetch_public_image(engine: &Arc<Engine>, image: teams_core::ImageRef) -> Done {
     let engine = engine.clone();
     run(async move { engine.fetch_public_image(&image).await.map(|_| ()) })
@@ -1404,10 +1407,12 @@ mod tests {
         let mut directory = Directory::default();
         assert_eq!(directory.images_to_request(["a".to_owned()]), vec!["a"]);
         directory.mark_image_failed("a");
+        assert!(directory.image_in_cooldown("a"));
         assert!(directory.images_to_request(["a".to_owned()]).is_empty());
         directory
             .images_failed
             .insert("a".to_owned(), Instant::now() - IMAGE_RETRY_AFTER);
+        assert!(!directory.image_in_cooldown("a"));
         assert_eq!(directory.images_to_request(["a".to_owned()]), vec!["a"]);
     }
 

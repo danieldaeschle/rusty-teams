@@ -24,9 +24,11 @@ TITLE_PATTERN = re.compile(r"^(feat|fix|perf|refactor|docs|test|chore|ci|build)(
 UI_DIRECTORIES = ("views", "settings", "agents")
 # notify/ holds both: these draw toasts and call cards, center.rs and the rest are logic only.
 UI_NOTIFY_FILES = ("toast", "agent_toast", "ring_view", "meeting_view")
+# Every app crate draws, except these; app-ui-kit counts as a whole below.
+LOGIC_CRATES = ("base", "call-model", "state")
 UI_PATH_PATTERN = re.compile(
-    rf"^crates/app/src/({'|'.join(UI_DIRECTORIES)})/"
-    rf"|^crates/app/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
+    rf"^crates/app(?!-({'|'.join(LOGIC_CRATES)})/)(-[a-z-]+)?/src/({'|'.join(UI_DIRECTORIES)})/"
+    rf"|^crates/app-notify/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
     r"|^crates/app/src/[^/]+_view\.rs$|^crates/app-ui-kit/src/|/locales/"
 )
 IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\(|<img\s|<video\s|github\.com/user-attachments/|\.(png|jpe?g|gif|webp|mp4|webm)\b", re.IGNORECASE)

@@ -26,6 +26,14 @@ pub fn favorites_fallback_name() -> String {
     tr("sidebar.favorites")
 }
 
+/// Teams sends its default English name; keep any other name as it is.
+pub fn favorites_name(server_name: &str) -> String {
+    match server_name.trim() {
+        "" | "Favorites" => favorites_fallback_name(),
+        name => name.to_owned(),
+    }
+}
+
 pub fn empty_folder_hint() -> String {
     tr("sidebar.empty_folder")
 }
@@ -502,14 +510,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
         .iter()
         .map(|folder| {
             let (kind, name) = match folder.kind {
-                FolderKind::Favorites => (
-                    SectionKind::Favorites,
-                    if folder.name.trim().is_empty() {
-                        favorites_fallback_name()
-                    } else {
-                        folder.name.clone()
-                    },
-                ),
+                FolderKind::Favorites => (SectionKind::Favorites, favorites_name(&folder.name)),
                 FolderKind::UserCreated => (SectionKind::Folder, folder.name.clone()),
                 FolderKind::Recent | FolderKind::Meeting | FolderKind::Muted => return None,
             };
@@ -638,6 +639,22 @@ pub fn step_id(ids: &[&str], current: Option<&str>, step: Step) -> Option<String
         (None, Step::Previous) => ids.len().checked_sub(1)?,
     };
     ids.get(target).map(|id| (*id).to_owned())
+}
+
+/// Steps in `shown` from a row the filter just removed, by its place in the `unfiltered` order.
+pub fn step_id_from_removed(
+    shown: &[&str],
+    unfiltered: &[&str],
+    current: &str,
+    step: Step,
+) -> Option<String> {
+    let position = unfiltered.iter().position(|id| *id == current)?;
+    let is_shown = |id: &&&str| shown.contains(*id);
+    let found = match step {
+        Step::Next => unfiltered[position + 1..].iter().find(is_shown),
+        Step::Previous => unfiltered[..position].iter().rev().find(is_shown),
+    };
+    found.map(|id| (*id).to_owned())
 }
 
 pub fn step_unread_id(sections: &[Section], current: Option<&str>, step: Step) -> Option<String> {
@@ -945,6 +962,15 @@ mod tests {
         let single = [chat("a", "group", false)];
         let sections = build_sections(&input(&single, &directory, &collapsed));
         assert_eq!(next_chat_id(&sections, "a"), None);
+    }
+
+    #[test]
+    fn a_row_the_filter_removed_still_gives_the_place_to_step_from() {
+        let (shown, unfiltered) = (["a", "d"], ["a", "b", "c", "d"]);
+        let step = |current, step| step_id_from_removed(&shown, &unfiltered, current, step);
+        assert_eq!(step("b", Step::Next), Some("d".to_owned()));
+        assert_eq!(step("c", Step::Previous), Some("a".to_owned()));
+        assert_eq!(step("elsewhere", Step::Next), None);
     }
 
     #[test]

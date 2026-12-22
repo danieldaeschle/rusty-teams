@@ -229,4 +229,3 @@ pub use translation::{
     FALLBACK_TARGET, LanguageStamp, confident_language, default_target, language_name, min_chars,
     offered_language,
 };
-pub use youtube::fallback_poster_url;

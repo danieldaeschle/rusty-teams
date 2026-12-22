@@ -36,6 +36,8 @@ pub mod linux_gpu;
 mod linux_idle;
 #[cfg(target_os = "linux")]
 pub mod linux_mic_mute;
+#[cfg(locales_from_disk)]
+mod locale_catalogs;
 pub mod native_dumps;
 pub mod notify;
 pub mod open_link;
@@ -75,4 +77,11 @@ pub fn app_name() -> std::borrow::Cow<'static, str> {
     }
 }
 
+#[cfg(not(locales_from_disk))]
 rust_i18n::i18n!("locales", fallback = "en");
+#[cfg(locales_from_disk)]
+rust_i18n::i18n!(
+    "no-embedded-locales",
+    fallback = "en",
+    backend = locale_catalogs::from_disk()
+);
