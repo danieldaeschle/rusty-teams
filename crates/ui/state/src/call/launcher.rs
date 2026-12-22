@@ -316,6 +316,15 @@ impl CallLauncher {
             repeat: draft.repeat,
             details: draft.details,
             show_as: draft.show_as,
+            rooms: draft
+                .rooms
+                .into_iter()
+                .map(|room| chatsvc::Attendee {
+                    name: room.name,
+                    address: room.address,
+                })
+                .collect(),
+            location: draft.location,
         })
     }
 
@@ -339,6 +348,27 @@ impl CallLauncher {
         let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .create_event_with_join(&event, join_url)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn meeting_rooms(&self) -> Result<Vec<graph::MeetingRoom>, String> {
+        let session = self.ready_engine().await?.session();
+        graph::Graph::new(session)
+            .meeting_rooms()
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn schedules(
+        &self,
+        addresses: &[String],
+        start: chrono::DateTime<chrono::Utc>,
+        end: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Vec<chatsvc::PersonSchedule>, String> {
+        let session = self.ready_engine().await?.session();
+        chatsvc::Calendar::new(&session)
+            .schedules(addresses, start, end)
             .await
             .map_err(|error| error.to_string())
     }

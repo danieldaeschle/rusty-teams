@@ -770,6 +770,18 @@ calls:
     repeat: Ripeti
     details: Dettagli
     details_placeholder: Aggiungi dettagli
+    location: "Luogo"
+    location_placeholder: "Aggiungi una sala o un luogo"
+    rooms: "Sale"
+    rooms_suggested: "Suggerimenti"
+    rooms_browse: "Sfoglia tutte le sale"
+    rooms_loading: "Caricamento delle sale…"
+    rooms_failed: "Impossibile caricare le sale. Puoi comunque digitare un luogo."
+    rooms_none: "Nessuna sala trovata. Puoi comunque digitare un luogo."
+    room_available: "Disponibile"
+    room_unavailable: "Non disponibile"
+    rooms_series_hint: "La disponibilità vale per la prima riunione. Una sala può rifiutare una serie senza data di fine."
+    rooms_not_booked: "Riunione creata, ma le sale potrebbero non essere prenotate: solo Outlook può prenotarle. %{url}"
     teams_link_added: Il collegamento alla riunione di Teams è stato aggiunto
     show_as: Mostra come
     show_as_free: Disponibile

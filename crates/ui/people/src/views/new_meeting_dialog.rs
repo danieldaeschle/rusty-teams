@@ -3,19 +3,20 @@ use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::date_picker::DatePicker;
-use gpui_kit::component::date_picker::DatePickerState;
+use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::time_field::{TimeField, TimeFieldState};
+use gpui_kit::component::time_field::{TimeField, TimeFieldEvent, TimeFieldState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::new_chat::{NewChatDraft, Pick};
+use super::new_chat::{NewChatDraft, NewChatEvent, Pick};
+use super::room_field::RoomField;
 use super::widgets::icon;
 use crate::app_state::AppState;
-use crate::call::{FormValues, Invitee, default_window, draft_from_form};
+use crate::call::{FormValues, Invitee, default_window, draft_from_form, form_window};
 use crate::i18n::tr;
 use crate::theme;
 
@@ -36,11 +37,13 @@ struct MeetingForm {
     date: Entity<DatePickerState>,
     start: Entity<TimeFieldState>,
     end: Entity<TimeFieldState>,
+    room: Entity<RoomField>,
     details: Entity<TextareaState>,
     repeat: Repeat,
     show_as: ShowAs,
     error: Option<String>,
     sending: bool,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl MeetingForm {
@@ -58,6 +61,7 @@ impl MeetingForm {
         let people = cx.new(|cx| {
             NewChatDraft::new(people_state, window, cx)
                 .compact()
+                .floating()
                 .invite_by_email()
         });
         let date = cx.new(|cx| {
@@ -80,23 +84,58 @@ impl MeetingForm {
                 .auto_grow(DETAILS_MIN_ROWS, DETAILS_MAX_ROWS)
                 .placeholder(tr("calls.meeting.details_placeholder"))
         });
-        MeetingForm {
+        let room_state = state.clone();
+        let room = cx.new(|cx| RoomField::new(room_state, window, cx));
+        let subscriptions = vec![
+            cx.subscribe(&date, |form: &mut Self, _, _: &DatePickerEvent, cx| {
+                form.check_rooms(cx)
+            }),
+            cx.subscribe(&start, |form: &mut Self, _, _: &TimeFieldEvent, cx| {
+                form.check_rooms(cx)
+            }),
+            cx.subscribe(&end, |form: &mut Self, _, _: &TimeFieldEvent, cx| {
+                form.check_rooms(cx)
+            }),
+            cx.subscribe(&people, |form: &mut Self, _, _: &NewChatEvent, cx| {
+                form.check_rooms(cx)
+            }),
+        ];
+        let form = MeetingForm {
             state,
             title,
             people,
             date,
             start,
             end,
+            room,
             details,
             repeat: Repeat::Never,
             show_as: ShowAs::Busy,
             error: None,
             sending: false,
-        }
+            _subscriptions: subscriptions,
+        };
+        form.check_rooms(cx);
+        form
+    }
+
+    /// Tells the room field the time and the number of people the form has now.
+    fn check_rooms(&self, cx: &mut Context<Self>) {
+        let window = self.date.read(cx).date().start().and_then(|date| {
+            let (start, end) = (self.start.read(cx).time(), self.end.read(cx).time());
+            form_window(date, start, end, &Local)
+        });
+        let people = self.people.read(cx).chips().len() + 1;
+        self.room.update(cx, |room, cx| {
+            room.set_people(people, cx);
+            room.set_window(window, cx);
+        });
     }
 
     fn set_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
         self.repeat = repeat;
+        self.room
+            .update(cx, |room, cx| room.set_repeats(repeat != Repeat::Never, cx));
         cx.notify();
     }
 
@@ -129,6 +168,8 @@ impl MeetingForm {
             details: self.details.read(cx).value().to_string(),
             show_as: self.show_as,
             people,
+            rooms: self.room.read(cx).picked().to_vec(),
+            location: self.room.read(cx).typed_location(cx),
         };
         let time_zone_name = self.state.read(cx).own_time_zone.clone();
         let draft = match draft_from_form(values, &Local, time_zone_name) {
@@ -271,6 +312,14 @@ impl Render for MeetingForm {
                             .child(labeled(&tr("calls.meeting.end"), TimeField::new(&self.end))),
                     ),
             )
+            .child(labeled(
+                &tr("calls.meeting.location"),
+                div()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(theme::border())
+                    .child(self.room.clone()),
+            ))
             .child(
                 h_flex()
                     .debug_selector(|| "new-meeting/options".into())

@@ -770,6 +770,18 @@ calls:
     repeat: Wiederholen
     details: Details
     details_placeholder: Details hinzufügen
+    location: "Ort"
+    location_placeholder: "Raum oder Ort hinzufügen"
+    rooms: "Räume"
+    rooms_suggested: "Vorschläge"
+    rooms_browse: "Alle Räume durchsuchen"
+    rooms_loading: "Räume werden geladen …"
+    rooms_failed: "Räume konnten nicht geladen werden. Sie können trotzdem einen Ort eingeben."
+    rooms_none: "Keine Räume gefunden. Sie können trotzdem einen Ort eingeben."
+    room_available: "Verfügbar"
+    room_unavailable: "Nicht verfügbar"
+    rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
+    rooms_not_booked: "Besprechung erstellt, aber die Räume sind möglicherweise nicht gebucht: Nur Outlook kann sie buchen. %{url}"
     teams_link_added: Teams-Besprechungslink wird hinzugefügt
     show_as: Anzeigen als
     show_as_free: Frei

@@ -559,6 +559,18 @@ calls:
     repeat: Repetir
     details: Detalles
     details_placeholder: Añadir detalles
+    location: "Ubicación"
+    location_placeholder: "Agregar una sala o ubicación"
+    rooms: "Salas"
+    rooms_suggested: "Sugerencias"
+    rooms_browse: "Examinar todas las salas"
+    rooms_loading: "Cargando salas…"
+    rooms_failed: "No se pudieron cargar las salas. Aún puedes escribir una ubicación."
+    rooms_none: "No se encontraron salas. Aún puedes escribir una ubicación."
+    room_available: "Disponible"
+    room_unavailable: "No disponible"
+    rooms_series_hint: "La disponibilidad es para la primera reunión. Una sala puede rechazar una serie sin fecha de finalización."
+    rooms_not_booked: "Reunión creada, pero es posible que las salas no estén reservadas: solo Outlook puede reservarlas. %{url}"
     teams_link_added: Se añade el enlace de la reunión de Teams
 calendar:
   peek:
