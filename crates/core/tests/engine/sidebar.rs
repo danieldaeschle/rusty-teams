@@ -1916,6 +1916,27 @@ async fn a_departure_check_that_keeps_failing_is_given_up() {
     assert_eq!(record.last_message_at, Some(base() + Duration::minutes(5)));
 }
 #[tokio::test]
+async fn a_departure_check_that_fails_across_a_restart_is_given_up() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(5));
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    let store = engine.store().clone();
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    *fake.chat_messages_fail.lock().unwrap() = true;
+    let requests = *fake.chat_calls.lock().unwrap();
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    drop(engine);
+
+    let restarted = SyncEngine::with_config(Handle(fake.clone()), store, SyncConfig::default());
+    for _ in 0..2 {
+        restarted.fill_unknown_lines(no_pause(), || true).await;
+    }
+    // One try before the restart and one after: then the check is given up.
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests + 2);
+}
+#[tokio::test]
 async fn a_message_before_more_departures_than_a_page_is_found_on_an_older_page() {
     let fake = Arc::new(Fake::default());
     fake.set_chat_messages(numbered(5));

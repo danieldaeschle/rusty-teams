@@ -159,8 +159,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) forwards_healed: Mutex<HashSet<String>>,
     pub(crate) chat_states: Mutex<HashMap<String, ConversationState>>,
     pub(crate) app_channel_horizon_ms: Mutex<i64>,
-    /// Per chat, the listed departure whose check for an earlier message failed, and how often.
-    pub(crate) departure_tries: Mutex<HashMap<String, (DateTime<Utc>, u8)>>,
+    /// Held while the stored count of failed departure checks is read and written.
+    pub(crate) departure_tries_lock: Mutex<()>,
     pub(crate) mark_all_channels_lock: tokio::sync::Mutex<()>,
     pub(crate) activity: Mutex<crate::activity_sync::ActivityState>,
     pub(crate) chat_paging: Mutex<ChatPaging>,
@@ -224,7 +224,7 @@ impl<R: Remote> SyncEngine<R> {
             forwards_healed: Mutex::new(HashSet::new()),
             chat_states: Mutex::new(HashMap::new()),
             app_channel_horizon_ms: Mutex::new(0),
-            departure_tries: Mutex::default(),
+            departure_tries_lock: Mutex::default(),
             mark_all_channels_lock: tokio::sync::Mutex::new(()),
             activity: Mutex::new(crate::activity_sync::ActivityState::default()),
             folder_chat_paging: Mutex::new(chat_paging.clone()),

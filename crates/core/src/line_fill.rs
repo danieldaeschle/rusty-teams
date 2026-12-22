@@ -27,6 +27,9 @@ const DEPARTURE_PAGES: usize = 3;
 const MAX_TRIES: u8 = 2;
 /// The chats asked for, kept in the account's local database so a restart does not ask again.
 const META_LINES_ASKED: &str = "chat_lines_asked";
+/// Per chat, the listed departure whose check for an earlier message failed, and how often; kept
+/// like the lines asked, so a restart does not give a failing check new tries.
+const META_DEPARTURES_TRIED: &str = "chat_departures_tried";
 
 /// The listed last message a chat's line was asked from the server for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +40,7 @@ struct LineAsked {
 }
 
 type LinesAsked = HashMap<String, LineAsked>;
+type DeparturesTried = HashMap<String, (DateTime<Utc>, u8)>;
 
 impl<R: Remote> SyncEngine<R> {
     /// Listed chats whose line was never known (a call or an event last, a body the listing cannot
@@ -140,7 +144,7 @@ impl<R: Remote> SyncEngine<R> {
                         self.departure_failed(&chat_id, listed_at);
                         return true;
                     }
-                    self.departure_tries.lock().unwrap().remove(&chat_id);
+                    self.departure_tries_forgotten(&chat_id);
                     if let Err(error) = self.store.set_departure_checked(&chat_id, listed_at) {
                         self.report(format!("chat list departure check not saved: {error}"));
                     }
@@ -164,19 +168,35 @@ impl<R: Remote> SyncEngine<R> {
     /// lines still get their turn, so they may ask the same server.
     fn departure_failed(&self, chat_id: &str, listed_at: DateTime<Utc>) {
         let tries = {
-            let mut tries = self.departure_tries.lock().unwrap();
-            let entry = tries.entry(chat_id.to_owned()).or_insert((listed_at, 0));
+            let _guard = self.departure_tries_lock.lock().unwrap();
+            let mut tried: DeparturesTried =
+                self.stored_json(META_DEPARTURES_TRIED, "departures tried");
+            let entry = tried.entry(chat_id.to_owned()).or_insert((listed_at, 0));
             if entry.0 != listed_at {
                 *entry = (listed_at, 0);
             }
             entry.1 += 1;
-            entry.1
-        };
-        if tries >= MAX_TRIES {
-            self.departure_tries.lock().unwrap().remove(chat_id);
-            if let Err(error) = self.store.set_departure_checked(chat_id, listed_at) {
-                self.report(format!("chat list departure check not saved: {error}"));
+            let tries = entry.1;
+            if tries >= MAX_TRIES {
+                tried.remove(chat_id);
             }
+            self.store_json(META_DEPARTURES_TRIED, "departures tried", &tried);
+            tries
+        };
+        if tries >= MAX_TRIES
+            && let Err(error) = self.store.set_departure_checked(chat_id, listed_at)
+        {
+            self.report(format!("chat list departure check not saved: {error}"));
+        }
+    }
+
+    /// A departure check that went through: its failed tries no longer count.
+    fn departure_tries_forgotten(&self, chat_id: &str) {
+        let _guard = self.departure_tries_lock.lock().unwrap();
+        let mut tried: DeparturesTried =
+            self.stored_json(META_DEPARTURES_TRIED, "departures tried");
+        if tried.remove(chat_id).is_some() {
+            self.store_json(META_DEPARTURES_TRIED, "departures tried", &tried);
         }
     }
 
@@ -316,26 +336,35 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     fn lines_asked(&self) -> LinesAsked {
-        match self.store.meta(META_LINES_ASKED) {
+        self.stored_json(META_LINES_ASKED, "lines asked")
+    }
+
+    fn save_lines_asked(&self, asked: &LinesAsked) {
+        self.store_json(META_LINES_ASKED, "lines asked", asked);
+    }
+
+    /// The line fill's state kept under `key`; `what` names it in a report.
+    fn stored_json<T: serde::de::DeserializeOwned + Default>(&self, key: &str, what: &str) -> T {
+        match self.store.meta(key) {
             Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_default(),
-            Ok(None) => LinesAsked::new(),
+            Ok(None) => T::default(),
             Err(error) => {
-                self.report(format!("chat list lines asked not read: {error}"));
-                LinesAsked::new()
+                self.report(format!("chat list {what} not read: {error}"));
+                T::default()
             }
         }
     }
 
-    fn save_lines_asked(&self, asked: &LinesAsked) {
-        let saved = serde_json::to_string(asked)
+    fn store_json<T: Serialize>(&self, key: &str, what: &str, value: &T) {
+        let saved = serde_json::to_string(value)
             .map_err(|error| error.to_string())
             .and_then(|json| {
                 self.store
-                    .set_meta(META_LINES_ASKED, &json)
+                    .set_meta(key, &json)
                     .map_err(|error| error.to_string())
             });
         if let Err(error) = saved {
-            self.report(format!("chat list lines asked not saved: {error}"));
+            self.report(format!("chat list {what} not saved: {error}"));
         }
     }
 
