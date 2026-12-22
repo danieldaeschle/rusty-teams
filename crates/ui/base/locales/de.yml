@@ -785,7 +785,7 @@ calls:
     room_available: "Verfügbar"
     room_unavailable: "Nicht verfügbar"
     rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
-    rooms_not_booked: "Besprechung erstellt, aber die Räume sind möglicherweise nicht gebucht: Nur Outlook kann sie buchen. %{url}"
+    rooms_not_booked: "Besprechung erstellt, aber in keinem Outlook-Kalender gespeichert. Die Räume sind daher möglicherweise nicht gebucht. %{url}"
     teams_link_added: Teams-Besprechungslink wird hinzugefügt
     show_as: Anzeigen als
     show_as_free: Frei
