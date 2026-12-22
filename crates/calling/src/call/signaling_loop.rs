@@ -1520,10 +1520,14 @@ pub(super) async fn on_callback(
         Ok(CallEvent::RetargetCompletion(body))
             if body["retargetCompleted"]["code"].as_i64() == Some(0) =>
         {
+            s.media_description_request.retarget_completed();
             if let Some(pending) = s.next.as_mut() {
                 pending.retargeted = true;
-            } else if s.share_carry.may_offer_early() {
-                carry_share_to_own_line(s, options, live, control, timeline).await;
+            } else {
+                resend_refused_descriptions(s, timeline);
+                if s.share_carry.may_offer_early() {
+                    carry_share_to_own_line(s, options, live, control, timeline).await;
+                }
             }
         }
         Ok(CallEvent::RetargetCompletion(body)) => {

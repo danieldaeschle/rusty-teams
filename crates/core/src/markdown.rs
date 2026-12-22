@@ -1,7 +1,9 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use regex::Regex;
+use chatsvc::graph_events::unescape;
+use regex::{Captures, Regex};
 
 use crate::italic::italicize;
 use crate::spans::Span;
@@ -15,7 +17,16 @@ static LINK_START: LazyLock<Regex> =
 
 static MENTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<at>([^<>\n]{1,100})</at>").unwrap());
+/// A mention as the chat service rewrites it inside a card: a `<span>` with the Mention item type.
+static SPAN_MENTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)<span\s[^<>]*\bitemtype\s*=\s*["']https?://schema\.skype\.com/Mention["'][^<>]*>([^<>\n]+)</span>"#,
+    )
+    .unwrap()
+});
 
+/// The name length `MENTION` accepts.
+const MAX_MENTION_NAME: usize = 100;
 const LIST_MARKER: &str = "- ";
 
 /// Find the closing delimiter of a nonempty Markdown link destination.
@@ -151,7 +162,20 @@ fn flush_list(html: &mut String, run: &mut Vec<&str>, dialect: Dialect) {
     html.push_str("</ul>");
 }
 
+/// `text` with the chat service's `<span>` mentions as `<at>` tags, the form card authors write. A span holds
+/// HTML and an `<at>` plain text, so the name is unescaped; `<at>` names cannot hold angle brackets. A name too long for `MENTION` stays as text.
+fn span_mentions_to_at(text: &str) -> Cow<'_, str> {
+    SPAN_MENTION.replace_all(text, |mention: &Captures| {
+        let name = unescape(&mention[1]).replace(['<', '>'], "");
+        if !(1..=MAX_MENTION_NAME).contains(&name.chars().count()) {
+            return name;
+        }
+        format!("<at>{name}</at>")
+    })
+}
+
 pub(crate) fn split_mentions(text: &str) -> Vec<Span> {
+    let text = &*span_mentions_to_at(text);
     let mut spans = Vec::new();
     let mut position = 0;
     for mention in MENTION.captures_iter(text) {
@@ -175,6 +199,7 @@ fn inline_html(text: &str, dialect: Dialect) -> String {
     if dialect == Dialect::Message {
         return inline_markdown(text, dialect);
     }
+    let text = &*span_mentions_to_at(text);
     let mut html = String::new();
     let mut position = 0;
     for mention in MENTION.captures_iter(text) {
