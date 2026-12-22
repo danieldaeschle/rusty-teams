@@ -1,5 +1,6 @@
 use std::collections::HashSet;
-use std::path::{Component, Path, PathBuf};
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use agents::{DesktopSession, Environment, RunningSession};
 use app_base::ui_locale::{tr, tr_with};
@@ -200,12 +201,8 @@ fn registry_dirs(
         .map(|folder| folder.trim())
         .filter(|folder| !folder.is_empty());
     for folder in folders {
-        // A Windows path would lead out of the distro that delivery reaches the session through.
-        if matches!(environment, Environment::Wsl { .. })
-            && matches!(
-                Path::new(folder).components().next(),
-                Some(Component::Prefix(_))
-            )
+        // Delivery goes through the agent's distro, so its folders have to be in there.
+        if matches!(environment, Environment::Wsl { .. }) && leaves_distro(Path::new(folder), home)
         {
             continue;
         }
@@ -221,6 +218,30 @@ fn registry_dirs(
         }
     }
     dirs
+}
+
+/// Whether `folder` is a Windows path to anywhere but the WSL distro that `home` is in.
+fn leaves_distro(folder: &Path, home: &Path) -> bool {
+    matches!(folder.components().next(), Some(Component::Prefix(_)))
+        && !wsl_distro(folder)
+            .zip(wsl_distro(home))
+            .is_some_and(|(folder, home)| folder.eq_ignore_ascii_case(home))
+}
+
+/// The distro of a `\\wsl.localhost\<distro>\…` path, or of the older `\\wsl$\<distro>\…`.
+fn wsl_distro(path: &Path) -> Option<&OsStr> {
+    let Component::Prefix(prefix) = path.components().next()? else {
+        return None;
+    };
+    match prefix.kind() {
+        Prefix::UNC(server, distro)
+            if server.eq_ignore_ascii_case("wsl.localhost")
+                || server.eq_ignore_ascii_case("wsl$") =>
+        {
+            Some(distro)
+        }
+        _ => None,
+    }
 }
 
 fn desktop_dir() -> Option<PathBuf> {
@@ -539,8 +560,16 @@ mod tests {
         let windows_folders = [
             r"\\wsl.localhost\Debian\home\x\.claude".to_owned(),
             r"C:\Users\x\.claude-work".to_owned(),
+            r"\\wsl.localhost\Ubuntu\home\x\.claude-b".to_owned(),
+            r"\\wsl$\ubuntu\home\x\.claude-c".to_owned(),
         ];
-        assert_eq!(registry_dirs(&wsl, &homes, &windows_folders).len(), 1);
+        assert_eq!(
+            registry_dirs(&wsl, &homes, &windows_folders)[1..],
+            [
+                PathBuf::from(r"\\wsl.localhost\Ubuntu\home\x\.claude-b\sessions"),
+                PathBuf::from(r"\\wsl$\ubuntu\home\x\.claude-c\sessions"),
+            ]
+        );
     }
 
     #[test]
