@@ -1529,7 +1529,7 @@ impl SidebarView {
             } else {
                 let minute = Utc::now().timestamp() / 60;
                 let locale = app_base::ui_locale::effective_locale(
-                    crate::active_locale::current_preference(cx),
+                    app_widgets::active_locale::current_preference(cx),
                 );
                 let needs_rebuild = self
                     .sections_cache
