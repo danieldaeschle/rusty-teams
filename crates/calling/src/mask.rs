@@ -11,6 +11,8 @@ pub struct Mask {
     pub height: usize,
     pub values: Vec<f32>,
     pub matte: bool,
+    /// The outline already sits on the person, trimming it would cut into them.
+    pub tight: bool,
 }
 
 impl Mask {
@@ -21,6 +23,7 @@ impl Mask {
             height,
             values,
             matte: false,
+            tight: false,
         }
     }
 
@@ -31,6 +34,13 @@ impl Mask {
     pub fn into_matte(self) -> Mask {
         Mask {
             matte: true,
+            ..self
+        }
+    }
+
+    pub fn into_tight(self) -> Mask {
+        Mask {
+            tight: true,
             ..self
         }
     }

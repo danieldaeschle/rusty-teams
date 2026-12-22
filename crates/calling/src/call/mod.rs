@@ -48,7 +48,9 @@ use crate::audio_io::{AudioMode, AudioSetup};
 use crate::background::{BackgroundChoice, BackgroundPicture};
 use crate::breakout::{self, RoomWatcher};
 use crate::callee_gate::{CalleeGate, EchoWatch, roster_has_callee};
-use crate::camera::{CameraDevice, list_cameras};
+use crate::camera::{
+    CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraDevice, CameraHotplug, list_cameras,
+};
 use crate::candidates::{SdpKind, is_udp_relay, negotiated_setup, with_candidates};
 use crate::captions::{
     BotAction, CAPTIONS_DATA_ID, CaptionEntry, CaptionFlow, CaptionState, CaptionStep,
@@ -2316,6 +2318,7 @@ mod tests {
         CameraDevice {
             key: key.into(),
             name: "Camera".into(),
+            dshow_alias: None,
         }
     }
 

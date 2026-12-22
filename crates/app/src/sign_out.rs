@@ -28,10 +28,10 @@ const LEFTOVER_FILE: &str = "sign-out-pending-profiles";
 /// covered: a personal sign-in keeps its images and its `account-context.json` too.
 const ACCOUNT_ENTRIES: [&str; 9] = [
     app_base::orgs::ORGS_FILE,
-    app_base::account_context::CONTEXT_FILE,
+    state::account_context::CONTEXT_FILE,
     "account-context.json.tmp",
     "account-context.json.bak",
-    app_base::account_context::OS_SSO_REFUSED_FILE,
+    state::account_context::OS_SSO_REFUSED_FILE,
     "images",
     "images-personal",
     "banners",
@@ -215,7 +215,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
     let leftover = leftover_profiles(&leftover_text, &parsed.remaining, data_dir);
     let attempt = parsed.attempts.max(parse_marker(&leftover_text).attempts) + 1;
     app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
-    let successor = successor_session_present(data_dir);
+    let successor = later_sign_in(marker.is_some(), data_dir);
 
     if leftover_file.is_some() && leftover.is_empty() && marker.is_none() {
         let failed =
@@ -251,7 +251,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
         && !successor
         && parsed.remaining.is_empty()
         && leftover.is_empty()
-        && let Some(path) = app_base::account_context::AccountContext::path(account)
+        && let Some(path) = state::account_context::AccountContext::path(account)
         && path.exists()
     {
         errors.push(format!("{}: still present", path.display()));
@@ -277,7 +277,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
             let _ = std::fs::remove_file(path);
         }
         if !successor {
-            app_base::account_context::clear_and_skip_profile_detection(account);
+            state::account_context::clear_and_skip_profile_detection(account);
             app_base::diagnostics::record("sign-out: account removed from this device");
         }
         return None;
@@ -380,10 +380,13 @@ fn split_outside_data_dir(
         .partition(|path| path.starts_with(data_dir))
 }
 
+/// With the marker still there the saved context is the one of the account to remove.
+fn later_sign_in(account_pending: bool, data_dir: &Path) -> bool {
+    !account_pending && successor_session_present(data_dir)
+}
+
 fn successor_session_present(data_dir: &Path) -> bool {
-    data_dir
-        .join(app_base::account_context::CONTEXT_FILE)
-        .exists()
+    data_dir.join(state::account_context::CONTEXT_FILE).exists()
 }
 
 fn write_leftover(account: &Account, attempts: u32, remaining: &[PathBuf]) -> bool {
@@ -439,7 +442,7 @@ fn remove_account(account: &Account, data_dir: &Path, stop_leftover: bool) -> Re
     remove_calendar_credentials(&account_paths(data_dir));
     // Listed after the caches were read: opening one may have left its journal files.
     let mut targets = account_paths(data_dir);
-    if let Some(path) = app_base::account_context::AccountContext::path(account)
+    if let Some(path) = state::account_context::AccountContext::path(account)
         && !targets.iter().any(|target| target == &path)
     {
         targets.push(path);
@@ -601,7 +604,7 @@ fn remove_calendar_credentials(targets: &[PathBuf]) {
 /// the user may have switched browsers.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browser_profiles(account: &Account) -> Vec<PathBuf> {
-    use app_base::account_context::TeamsContext;
+    use state::account_context::TeamsContext;
     let Some(config) = crate::linux_browser::account_browser_config(account, TeamsContext::Work)
     else {
         return Vec::new();
@@ -638,7 +641,7 @@ fn browser_profiles(account: &Account) -> Vec<PathBuf> {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn profile_paths(account: &Account, parent: &Path, flatpak_folders: &[PathBuf]) -> Vec<PathBuf> {
-    use app_base::account_context::TeamsContext;
+    use state::account_context::TeamsContext;
     [
         TeamsContext::Work.chrome_profile_name(),
         TeamsContext::Work.firefox_profile_name(),
@@ -664,7 +667,7 @@ fn profile_paths(account: &Account, parent: &Path, flatpak_folders: &[PathBuf]) 
 /// and killed when it does not close.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn stop_sign_in_browsers(account: &Account) -> Vec<String> {
-    use app_base::account_context::TeamsContext;
+    use state::account_context::TeamsContext;
     let mut errors = Vec::new();
     for context in [TeamsContext::Work, TeamsContext::Personal] {
         let Some(config) = crate::linux_browser::account_browser_config(account, context) else {
@@ -693,7 +696,7 @@ fn stop_sign_in_browsers(account: &Account) -> Vec<String> {
 /// names. Returns each profile that stayed alive so sign-out can skip deleting it.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn stop_leftover_profile_browsers(account: &Account) -> Vec<(PathBuf, String)> {
-    use app_base::account_context::TeamsContext;
+    use state::account_context::TeamsContext;
     let Some(base) = directories::BaseDirs::new() else {
         return Vec::new();
     };
@@ -757,8 +760,8 @@ mod tests {
     #[cfg(unix)]
     use super::remove_all;
     use super::{
-        account_paths, attempts, custom_session, is_account_entry, leftover_profiles, parse_marker,
-        remove, split_outside_data_dir, successor_session_present,
+        account_paths, attempts, custom_session, is_account_entry, later_sign_in,
+        leftover_profiles, parse_marker, remove, split_outside_data_dir, successor_session_present,
     };
     use std::path::PathBuf;
 
@@ -803,6 +806,14 @@ mod tests {
         assert!(!successor_session_present(root.path()));
         std::fs::write(root.path().join("account-context.json"), b"{}").unwrap();
         assert!(successor_session_present(root.path()));
+    }
+
+    #[test]
+    fn a_pending_sign_out_removes_the_account_that_saved_a_context() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("account-context.json"), b"{}").unwrap();
+        assert!(!later_sign_in(true, root.path()));
+        assert!(later_sign_in(false, root.path()));
     }
 
     #[test]

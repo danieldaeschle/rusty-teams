@@ -1,0 +1,40 @@
+[package]
+name = "app-ui-kit"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dev-dependencies]
+tempfile.workspace = true
+anyhow = "1"
+gpui-kit = { workspace = true, features = ["test-support"] }
+unicode-bidi = "0.3.18"
+
+[dependencies]
+app-base.workspace = true
+futures-util.workspace = true
+directories.workspace = true
+chatsvc.workspace = true
+gpui-kit.workspace = true
+store.workspace = true
+teams-core.workspace = true
+unicode-segmentation = "1"
+futures-channel = "0.3"
+log = "0.4"
+notify = "8"
+raw-window-handle = "0.6"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_UI_Accessibility",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui-pre-wgpu = "=0.3.8"
