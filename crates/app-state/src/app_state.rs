@@ -2516,8 +2516,9 @@ impl AppState {
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
                 let waiting = self.directory.waiting_presence_ids();
-                // One request per batch: a failed one must not discard what the others found.
-                for batch in waiting.chunks(chatsvc::presence::MAX_PRESENCE_IDS) {
+                // One request per batch: a failed one must not discard what the others found. An id
+                // is asked for under up to three addresses.
+                for batch in waiting.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
                     self.request_presence(batch.to_vec(), cx);
                 }
                 if std::mem::take(&mut self.custom_emoji_deferred) {
