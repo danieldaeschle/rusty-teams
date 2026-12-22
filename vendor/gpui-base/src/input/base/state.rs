@@ -36,7 +36,7 @@ use super::{
 };
 use crate::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use crate::input::blink_cursor::CURSOR_WIDTH;
-use crate::input::movement::MoveDirection;
+use crate::input::movement::{MoveDirection, Side};
 use crate::input::{
     InputExtras as _, Position, RopeExt as _, element::RIGHT_MARGIN, layout::LastLayout,
 };
@@ -1360,11 +1360,11 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     pub(super) fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
         self.undo_manager.break_transaction_coalescing();
-        self.select_all_cursors_to(|s, sel| s.previous_boundary(sel.cursor_offset()), cx);
+        self.select_all_cursors_to(|s, sel| s.character_beside(sel, Side::Left), cx);
     }
 
     pub(super) fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_all_cursors_to(|s, sel| s.next_boundary(sel.cursor_offset()), cx);
+        self.select_all_cursors_to(|s, sel| s.character_beside(sel, Side::Right), cx);
     }
 
     pub(super) fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -1472,10 +1472,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut Context<Self>,
     ) {
         self.undo_manager.break_transaction_coalescing();
-        self.select_all_cursors_to(
-            |s, sel| s.previous_start_of_word_at(sel.cursor_offset()),
-            cx,
-        );
+        self.select_all_cursors_to(|s, sel| s.word_beside(sel, Side::Left), cx);
     }
 
     pub(super) fn select_to_next_word(
@@ -1485,7 +1482,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut Context<Self>,
     ) {
         self.undo_manager.break_transaction_coalescing();
-        self.select_all_cursors_to(|s, sel| s.next_end_of_word_at(sel.cursor_offset()), cx);
+        self.select_all_cursors_to(|s, sel| s.word_beside(sel, Side::Right), cx);
     }
 
     /// Return the start offset of the previous word.
@@ -3735,9 +3732,15 @@ impl<M: InputModeKind> InputBaseState<M> {
             return None;
         };
 
+        // Right-to-left text ends on the left.
+        let (left, right) = if end_pos.y == start_pos.y && end_pos.x < start_pos.x {
+            (end_pos.x, start_pos.x)
+        } else {
+            (start_pos.x, end_pos.x)
+        };
         Some(Bounds::from_corners(
-            last_bounds.origin + start_pos,
-            last_bounds.origin + end_pos + point(px(0.), last_layout.line_height),
+            last_bounds.origin + point(left, start_pos.y),
+            last_bounds.origin + point(right, end_pos.y + last_layout.line_height),
         ))
     }
 
@@ -4487,13 +4490,19 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
             origin.map(|origin| origin - line_number_origin)
         })?;
         let mut end_origin = end_origin.unwrap_or(start_origin);
+        // Right-to-left text ends on the left.
+        let (left, right) = if end_origin.y == start_origin.y && end_origin.x < start_origin.x {
+            (end_origin.x, start_origin.x)
+        } else {
+            (start_origin.x, end_origin.x)
+        };
         // Ensure at same line.
         end_origin.y = start_origin.y;
 
         Some(Bounds::from_corners(
-            bounds.origin + line_number_origin + start_origin,
+            bounds.origin + line_number_origin + point(left, start_origin.y),
             // + row height for show IME panel under the cursor line.
-            bounds.origin + line_number_origin + point(end_origin.x, end_origin.y + start_height),
+            bounds.origin + line_number_origin + point(right, end_origin.y + start_height),
         ))
     }
 

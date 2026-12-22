@@ -693,8 +693,8 @@ pub(super) async fn on_command(
                 control.defer(CallCommand::StartShare(source));
             }
         }
-        Some(CallCommand::AbandonPortalShare) => {
-            if s.local_video.portal_is_open() {
+        Some(CallCommand::AbandonPortalShare { generation }) => {
+            if s.local_video.portal_is_open_for(generation) {
                 s.local_video.stop_share();
                 sync_software_audio(
                     &s.factory,
