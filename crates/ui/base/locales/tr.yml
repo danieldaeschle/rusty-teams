@@ -806,12 +806,11 @@ calls:
     layout_speaker: Konuşmacı
     layout_content: İçeriğe odaklan
     in_this_call: Bu aramada
+    in_this_meeting: Bu toplantıda
     group_organizers: Düzenleyenler
     group_presenters: Sunucular
     group_attendees: Katılımcılar
     role_organizer: Düzenleyen
-    role_presenter: Sunucu
-    role_attendee: Katılımcı
     level_good: İyi
     level_poor: Zayıf
     level_bad: Kötü
