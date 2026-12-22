@@ -207,9 +207,11 @@ impl DevicesView {
                 if !hotplug.poll() {
                     continue;
                 }
-                for wait in CAMERA_SETTLE {
-                    cx.background_executor().timer(wait).await;
-                    hotplug.poll();
+                // Another change while settling restarts the waits.
+                let mut step = 0;
+                while let Some(wait) = CAMERA_SETTLE.get(step) {
+                    cx.background_executor().timer(*wait).await;
+                    step = if hotplug.poll() { 0 } else { step + 1 };
                     let reload = this.update(cx, |view, cx| view.load_devices(demo, true, cx));
                     if reload.is_err() {
                         return;
