@@ -307,6 +307,8 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    /// Teardown task for a withdrawn/replaced personal launcher so the next launch waits for it.
+    personal_call_stop: Option<tokio::task::JoinHandle<()>>,
     #[cfg(test)]
     pub(crate) next_demo_call: Option<calling::CallHandle>,
     pub(crate) call_presence: Option<crate::call::actions::CallPresenceHandle>,
@@ -615,6 +617,7 @@ impl AppState {
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            personal_call_stop: None,
             #[cfg(test)]
             next_demo_call: None,
             call_presence: None,
@@ -1665,10 +1668,12 @@ impl AppState {
         };
         let (ring_tx, mut ring_rx) =
             tokio::sync::mpsc::unbounded_channel::<calling::EngineEvent>();
-        let launcher = crate::call::launcher::CallLauncher::start_personal_from_session(
+        let after = self.personal_call_stop.take();
+        let launcher = crate::call::launcher::CallLauncher::start_personal_from_session_after(
             session,
             true,
             identity,
+            after,
             move |event| {
                 let _ = ring_tx.send(event);
             },
@@ -2364,7 +2369,7 @@ impl AppState {
                     if let Some(session) = self.personal_session.take() {
                         session.revoke();
                         if let Some(launcher) = self.call_launcher.take() {
-                            launcher.shutdown();
+                            self.personal_call_stop = launcher.shutdown();
                         }
                         let had_rings = !self.rings.is_empty();
                         self.rings = Rings::default();
@@ -2690,7 +2695,7 @@ impl AppState {
                 self.resend_pending_receipts(&session);
                 self.start_personal_realtime(session.clone(), cx);
                 if let Some(launcher) = self.call_launcher.take() {
-                    launcher.shutdown();
+                    self.personal_call_stop = launcher.shutdown();
                 }
                 let had_rings = !self.rings.is_empty();
                 self.rings = Rings::default();

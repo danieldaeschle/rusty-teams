@@ -113,22 +113,36 @@ pub struct CallLauncher {
 
 impl CallLauncher {
     /// Stops the startup/event loop, cancels any in-flight start attempt, and stops the engine.
-    pub fn shutdown(&self) {
-        self.starts.cancelled.store(true, Ordering::SeqCst);
+    /// Returns a handle that completes when the old engine's realtime runner finishes cleanup.
+    pub fn shutdown(&self) -> Option<tokio::task::JoinHandle<()>> {
+        let previous = {
+            let mut attempt = self.starts.attempt.lock().expect("attempt lock");
+            self.starts.cancelled.store(true, Ordering::SeqCst);
+            if let Some(attempt) = attempt.take() {
+                attempt.abort();
+            }
+            let previous = self.engine.borrow().clone();
+            self.engine.send_replace(None);
+            previous
+        };
         self.starts.wake.notify_waiters();
-        if let Some(attempt) = self.starts.attempt.lock().expect("attempt lock").take() {
-            attempt.abort();
-        }
         if let Some(task) = self.task.lock().expect("launcher task lock").take() {
             task.abort();
         }
-        let previous = self.engine.borrow().clone();
-        self.engine.send_replace(None);
-        if let Some(engine) = previous {
+        previous.map(|engine| {
             crate::runtime::handle().spawn(async move {
                 engine.stop().await;
-            });
+            })
+        })
+    }
+
+    fn publish_started_engine(&self, engine: &CallEngine) -> bool {
+        let _guard = self.starts.attempt.lock().expect("attempt lock");
+        if self.starts.cancelled.load(Ordering::SeqCst) {
+            return false;
         }
+        self.engine.send_replace(Some(engine.clone()));
+        true
     }
 
     /// `on_consumer_refusal` runs when Microsoft refuses the account as a personal one: the
@@ -249,6 +263,18 @@ impl CallLauncher {
         identity: calling::signaling::SelfIdentity,
         on_event: impl Fn(EngineEvent) + Send + 'static,
     ) -> Arc<CallLauncher> {
+        Self::start_personal_from_session_after(session, ringable, identity, None, on_event)
+    }
+
+    /// Like `start_personal_from_session`, but waits for `after` (a previous launcher's
+    /// shutdown task) to finish cleaning up its page runner before starting the replacement.
+    pub fn start_personal_from_session_after(
+        session: Session,
+        ringable: bool,
+        identity: calling::signaling::SelfIdentity,
+        after: Option<tokio::task::JoinHandle<()>>,
+        on_event: impl Fn(EngineEvent) + Send + 'static,
+    ) -> Arc<CallLauncher> {
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
             starts: Arc::default(),
@@ -259,14 +285,32 @@ impl CallLauncher {
         let running = launcher.clone();
         let poll_session = session.with_independent_page_queue();
         let handle = crate::runtime::handle().spawn(async move {
+            if let Some(previous_stop) = after {
+                let _ = previous_stop.await;
+            }
+            if running.starts.cancelled.load(Ordering::SeqCst) {
+                return;
+            }
             let Some((engine, mut events)) = start_with_retry(
                 || {
-                    start_personal_engine_with_sessions(
-                        session.clone(),
-                        poll_session.clone(),
-                        ringable,
-                        identity.clone(),
-                    )
+                    let session = session.clone();
+                    let poll_session = poll_session.clone();
+                    let identity = identity.clone();
+                    let running_for_attempt = running.clone();
+                    async move {
+                        let (engine, events) = start_personal_engine_with_sessions(
+                            session,
+                            poll_session,
+                            ringable,
+                            identity,
+                        )
+                        .await?;
+                        if !running_for_attempt.publish_started_engine(&engine) {
+                            engine.stop().await;
+                            return Err(calling::Error::Signaling("launcher cancelled".into()));
+                        }
+                        Ok((engine, events))
+                    }
                 },
                 &running.starts,
                 start_refused,
