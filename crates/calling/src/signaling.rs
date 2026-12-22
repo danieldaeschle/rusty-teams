@@ -27,12 +27,14 @@ const ENDPOINT_CAPABILITIES: u64 = 73463;
 const ONE_TO_ONE_THREAD_SUFFIX: &str = "@unq.gbl.spaces";
 const DIRECT_REQUIRED_FEATURES: &str = "nonByPass";
 const CLIENT_ENDPOINT_CAPABILITIES: u64 = 47150826;
-const TEAMS_HOSTS: [HostRule; 5] = [
+const WORK_TEAMS_HOSTS: [HostRule; 2] = [
     HostRule::Domain("teams.microsoft.com"),
     HostRule::Domain("teams.microsoft.us"),
+];
+const PERSONAL_TEAMS_HOSTS: [HostRule; 3] = [
+    HostRule::Domain("teams.live.com"),
     HostRule::Exact("api.flightproxy.skype.com"),
     HostRule::Exact("edge.skype.com"),
-    HostRule::Exact("teams.live.com"),
 ];
 const BACKEND_SUFFIX: &str = ".skype.com";
 const AUTHZ_SCOPE_NAME: &str = "authorization.readwrite";
@@ -189,7 +191,11 @@ pub fn ensure_teams_url(url: &str) -> Result<()> {
 }
 
 fn trusted_teams_url(url: &str) -> Result<Url> {
-    trusted_https_url(url, &TEAMS_HOSTS).ok_or_else(|| {
+    trusted_url_for_hosts(url, &WORK_TEAMS_HOSTS)
+}
+
+fn trusted_url_for_hosts(url: &str, hosts: &[HostRule]) -> Result<Url> {
+    trusted_https_url(url, hosts).ok_or_else(|| {
         let host = Url::parse(url)
             .ok()
             .and_then(|parsed| parsed.host_str().map(str::to_owned))
@@ -198,11 +204,12 @@ fn trusted_teams_url(url: &str) -> Result<Url> {
     })
 }
 
-fn is_backend_host(host: &str) -> bool {
+fn is_backend_host(host: &str, personal: bool) -> bool {
     host.len() > BACKEND_SUFFIX.len()
         && host.ends_with(BACKEND_SUFFIX)
-        && host != "api.flightproxy.skype.com"
-        && !host.ends_with(".flightproxy.skype.com")
+        && !(personal
+            && (host == "api.flightproxy.skype.com"
+                || host.ends_with(".flightproxy.skype.com")))
         && !host.starts_with('.')
         && !host.contains("..")
         && host.bytes().all(|byte| {
@@ -219,8 +226,14 @@ pub fn routed_url(url: &str) -> Result<String> {
 pub fn routed_url_with_base(url: &str, flightproxy_base: &str) -> Result<String> {
     let parsed = plain_https(url)?;
     let host = parsed.host_str().unwrap_or_default();
-    if !is_backend_host(host) {
-        return Ok(trusted_teams_url(url)?.into());
+    let personal = flightproxy_base == FLIGHTPROXY_CP;
+    if !is_backend_host(host, personal) {
+        let hosts: &[HostRule] = if personal {
+            &PERSONAL_TEAMS_HOSTS
+        } else {
+            &WORK_TEAMS_HOSTS
+        };
+        return Ok(trusted_url_for_hosts(url, hosts)?.into());
     }
     let path = &parsed[Position::BeforePath..];
     Ok(format!("{flightproxy_base}/{host}{path}"))

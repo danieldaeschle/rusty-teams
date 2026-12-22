@@ -894,25 +894,14 @@ impl CallModel {
             } else {
                 TileState::Present
             };
-            let matched_index = self
-                .tiles
-                .iter()
-                .position(|tile| tile.mri == entry.mri)
-                .or_else(|| {
-                    (self.kind == CallKind::Direct
-                        && !entry.mri.starts_with(BOT_PREFIX)
-                        && self.tiles.len() == 1
-                        && self.tiles[0].invited
-                        && !entries.iter().any(|other| other.mri == self.tiles[0].mri))
-                    .then_some(0)
-                });
+            let entry_user_id = user_id_from_mri(&entry.mri);
+            let matched_index = self.tiles.iter().position(|tile| {
+                tile.mri == entry.mri
+                    || (entry_user_id.is_some() && tile.user_id == entry_user_id)
+            });
             match matched_index {
                 Some(index) => {
                     let tile = &mut self.tiles[index];
-                    if tile.mri != entry.mri {
-                        tile.mri = entry.mri.clone();
-                        tile.user_id = user_id_from_mri(&entry.mri);
-                    }
                     tile.state = state;
                     tile.muted = entry.muted;
                     tile.on_hold = entry.on_hold;
