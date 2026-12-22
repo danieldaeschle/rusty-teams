@@ -1,5 +1,5 @@
 # Labels a new issue or pull request from its title and text.
-# An edited issue only gets its version label and the needs-info request updated.
+# An edited issue gets the labels its new text changes, and the needs-info request updated.
 # A new issue also gets a model's suggestion (ai_triage.py) where the rules leave a gap.
 # pull_request_target so a fork PR is labelled without running the PR's code.
 # It checks out main only and reads the issue or PR through the API.
@@ -20,6 +20,8 @@ concurrency:
   group: triage-${{ github.event.pull_request.number || github.event.issue.number }}
   # An edit right after opening must not cancel the run that sets type, area and platform.
   cancel-in-progress: false
+  # Each edit run applies only its own change, so a newer one must not replace a waiting one.
+  queue: max
 
 jobs:
   triage:

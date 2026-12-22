@@ -12,13 +12,10 @@ const SCAN_ALLOWLIST: &[(&str, &str)] = &[
 
 fn source_roots() -> Vec<PathBuf> {
     let crates_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut roots: Vec<PathBuf> = fs::read_dir(&crates_directory)
-        .expect("read crates directory")
+    let mut roots: Vec<PathBuf> = fs::read_dir(crates_directory.join("ui"))
+        .expect("read ui directory")
         .map(|entry| entry.expect("directory entry").path())
-        .filter(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with("app"))
-        })
+        .chain([crates_directory.join("app")])
         .map(|path| path.join("src"))
         .filter(|path| path.is_dir())
         .collect();
@@ -6719,6 +6716,7 @@ pub(crate) mod frames {
                         .apply(CallUpdate::Cameras(vec![calling::CameraDevice {
                             key: "0".into(),
                             name: "Guard Camera".into(),
+                            dshow_alias: None,
                         }]));
                 }
                 cx.notify();
@@ -6791,6 +6789,7 @@ pub(crate) mod frames {
                             .map(|index| calling::CameraDevice {
                                 key: index.to_string(),
                                 name: format!("Guard Camera {index}"),
+                                dshow_alias: None,
                             })
                             .collect(),
                     ));
@@ -6817,6 +6816,7 @@ pub(crate) mod frames {
                         .apply(CallUpdate::Cameras(vec![calling::CameraDevice {
                             key: "0".into(),
                             name: "Guard Camera".into(),
+                            dshow_alias: None,
                         }]));
                 }
                 cx.notify();
@@ -7148,7 +7148,7 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
         "outlined button, not a surface",
     ),
     (
-        "views/settings_rows.rs",
+        "settings_rows.rs",
         "theme::border_strong()",
         "outlined button, not a surface",
     ),
