@@ -118,7 +118,7 @@ fn focus_name_field(cx: &mut VisualTestContext, app: &Entity<AppState>, scope: &
 }
 
 fn serve_image(cx: &mut TestAppContext) -> image::RgbaImage {
-    let original = image::RgbaImage::from_pixel(800, 2, image::Rgba([200, 30, 10, 128]));
+    let original = image::RgbaImage::from_pixel(800, 200, image::Rgba([200, 30, 10, 128]));
     let mut png = std::io::Cursor::new(Vec::new());
     original
         .write_to(&mut png, image::ImageFormat::Png)
@@ -202,11 +202,22 @@ fn card_image_menu_copies_and_downloads_full_size_pixels(cx: &mut TestAppContext
     let card = json!({"body": [{"type": "ImageSet", "images": [
         {"type": "Image", "url": "https://example.test/image.png", "size": "medium"}
     ]}]});
-    let (visual, ..) = open_card(
+    let (visual, app, ..) = open_card(
         cx,
         Surface::Dialog,
         AdaptiveCard::parse(&card.to_string()).unwrap(),
     );
+    let cache = tempfile::tempdir().unwrap();
+    let cached = cache.path().join("image.png");
+    original.save(&cached).unwrap();
+    visual.update(|window, cx| {
+        app.update(cx, |state, _| {
+            state
+                .directory
+                .set_image("https://example.test/image.png", &cached)
+        });
+        window.render_frame(cx);
+    });
     for index in 0..2usize {
         open_image_menu(visual);
         visual.update(|window, cx| {

@@ -17,7 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{DriveEntry, FileKind};
 
-use super::attachments::file_badge;
+use super::file_badge::file_badge;
 use super::widgets::{icon, menu_icon};
 use crate::channel_files::{
     LibraryPath, MessageFilter, SharedContent, SharedItem, grouped_items, size_label,

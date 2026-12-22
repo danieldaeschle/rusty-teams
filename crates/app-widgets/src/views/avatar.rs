@@ -7,14 +7,12 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 
-use crate::app_state::AppState;
 use crate::avatar_image::{AvatarPhoto, TEXTURE_MARGIN, device_span};
 use crate::card_state::BotIdentity;
 use crate::data::{AvatarState, Directory, Presence, PresenceKind};
 use crate::format;
 use crate::sidebar_model::{AvatarSpec, Face};
 use crate::theme;
-use crate::views::profile_card::opens_profile_on_avatar;
 use crate::views::widgets::{Corner, corner_badge, icon, symbol};
 
 const PAIR_RATIO: f32 = 24. / 36.;
@@ -398,12 +396,12 @@ pub fn team_avatar(
     }
 }
 
+/// `opens_profile` makes a face clickable for its user id.
 pub fn member_stack(
     directory: &Directory,
-    app: &Entity<AppState>,
     faces: &[Face],
     total: usize,
-    opens_profiles: bool,
+    opens_profile: impl Fn(Stateful<Div>, Option<&str>) -> Stateful<Div>,
 ) -> Div {
     const LIMIT: usize = 3;
     const SIZE: f32 = 22.;
@@ -413,10 +411,9 @@ pub fn member_stack(
     let mut stack = div().flex().flex_none().w(px(width)).items_center();
     for (index, face) in faces.iter().take(LIMIT).enumerate() {
         stack = stack.child(
-            opens_profile_on_avatar(
+            opens_profile(
                 div().id(ElementId::Name(format!("member-face-{index}").into())),
-                app,
-                face.user_id.as_deref().filter(|_| opens_profiles),
+                face.user_id.as_deref(),
             )
             .when(index > 0, |element| element.ml(px(-OVERLAP)))
             .size(px(SIZE))

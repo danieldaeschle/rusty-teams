@@ -12,7 +12,7 @@ use crate::luma_effects::{
 };
 use crate::mask::Mask;
 use crate::matte::{Planes, refine, tighten_edges};
-use crate::motion::{LumaGrid, propagate_for_display};
+use crate::motion::{LumaGrid, propagate};
 use crate::send_control::fit_max_fs;
 use crate::standout::Cutout;
 
@@ -280,12 +280,7 @@ impl EffectsStage {
             self.subject = None;
             return fresh;
         }
-        let (shown, moved) =
-            propagate_for_display(masks.mask(), masks.reference(), &LumaGrid::of(buffer));
-        self.shown = Mask {
-            matte: shown.matte && !moved,
-            ..shown
-        };
+        self.shown = propagate(masks.mask(), masks.reference(), &LumaGrid::of(buffer));
         if track_subject && fresh {
             self.subject = find_subject(&self.shown.values, self.shown.width, self.shown.height);
         }
@@ -894,5 +889,62 @@ mod tests {
             handle_gpu_compose_result(&mut fresh, Err(&GpuError::Device("lost".into()))),
             GpuStep::Disable
         );
+    }
+
+    #[test]
+    fn a_matting_mask_keeps_its_edge_method_when_the_person_moves() {
+        let tex = |column: isize, row: isize| {
+            let hash = (column.wrapping_mul(73_856_093) ^ row.wrapping_mul(19_349_663))
+                .rem_euclid(97) as f32;
+            40. + hash * 1.5
+        };
+        let frame = |shift: isize| {
+            let mut buffer = I420Buffer::new(160, 90);
+            let stride = buffer.strides().0 as usize;
+            let (plane_y, plane_u, plane_v) = buffer.data_mut();
+            for row in 0..90isize {
+                for column in 0..160isize {
+                    let person =
+                        (60 + shift..100 + shift).contains(&column) && (20..80).contains(&row);
+                    let value = if person {
+                        60. + tex(column - shift, row)
+                    } else {
+                        tex(column / 3, row / 3)
+                    };
+                    plane_y[row as usize * stride + column as usize] = value as u8;
+                }
+            }
+            plane_u.fill(128);
+            plane_v.fill(128);
+            buffer
+        };
+        let mask = Mask::from_fn(160, 90, |x, y| {
+            let column = (x * 160.) as isize;
+            let row = (y * 90.) as isize;
+            if (60..100).contains(&column) && (20..80).contains(&row) {
+                1.
+            } else {
+                0.
+            }
+        })
+        .into_matte();
+        let settings = Arc::new(BlurSettings::default());
+        let model = TestSegmenter::default();
+        *model.0.lock().unwrap() = Some(mask);
+        let mut stage = EffectsStage::new(settings);
+        #[cfg(target_os = "linux")]
+        {
+            stage.gpu = GpuState::Off;
+        }
+        stage.masks = Some(MaskSource::with_inference(model));
+        let reference = frame(0);
+        let moved = frame(6);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !stage.refresh_mask(&reference, false) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(stage.shown.matte);
+        stage.refresh_mask(&moved, false);
+        assert!(stage.shown.matte);
     }
 }

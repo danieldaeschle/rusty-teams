@@ -38,6 +38,9 @@ Open these files first.
 | Composer, formatting, drafts | `crates/app/src/views/composer.rs`, model `crates/core/src/draft.rs`, saved text `crates/store/src/drafts.rs`. The send request is `send_message` in `crates/core/src/actions.rs` |
 | Sync, paging, hide, unread | `crates/core/src/engine.rs`, tests `crates/core/tests/engine.rs`, transport `crates/core/src/remote.rs` and `crates/chatsvc/` |
 | Call window and media | `crates/app/src/views/call_view.rs` and the other `call_*.rs` files, state in `crates/app-call-model/`, actions in `crates/app-state/src/call/actions.rs`, media loop `drive` in `crates/calling/src/call/mod.rs` |
+| Image, video and text viewer | `crates/app-viewers/src/views/`, player in `crates/app-viewers/src/video_player/` |
+| Adaptive cards | `crates/app-cards/src/views/adaptive_card.rs` and `card_*.rs` |
+| Avatar, title bar, shortcuts | `crates/app-widgets/src/views/` |
 | Demo data | Chats in `crates/app-state/src/demo.rs`. Call scenes in `crates/app-call-model/src/demo.rs` and `demo_scene.rs` |
 | Layout overlap rules | `crates/app/src/layout_guard.rs` |
 
@@ -50,7 +53,7 @@ The body follows the PR template: `## Summary` shown first (a few sentences, a B
 1. Commit, run `git fetch origin`, and get at least two independent reviews of `git diff origin/main...HEAD`. A reviewer must not have written the change: a fresh agent session, a subagent, or a review command such as `/code-review` or `/review` (on Copilot, a Copilot code review on the open PR counts as one; add it to `## Review` afterwards). Fix or answer every valid finding. In `## Review`, write one line per review (what ran it), then one line per finding: fixed, or not fixed and why.
 2. No link to an issue on this repo (`#n` or its URL, with or without `Closes`): write `## Problem` (at least 80 characters). Say what is wrong or missing, when a user hits it (steps or when/then), and what should happen instead. Link only an issue that exists. Write `Closes #123` only when the PR finishes that issue, `Part of #123` otherwise.
 3. A `feat` PR links an issue labelled `status: accepted` (any link, `Closes` is not needed). A maintainer sets that label. Do not add it yourself. Without it, open the PR as a draft, say so in the description, and mark it ready for review once the issue is accepted.
-4. A change under `crates/app/src/views/`, `settings/`, `agents/`, the toast and call card files in `notify/`, a `crates/app/src/*_view.rs` file, `crates/app-ui-kit/src/`, or `locales/` needs a screenshot in the body, taken with `cargo run -p app -- --demo` or `scripts/headless-shot.sh`. No visible change: tick `- [x] No visible change` and say why. Never a real account.
+4. A change under `crates/app/src/views/`, the `views/` folder of `app-widgets`, `app-viewers` or `app-cards`, `settings/`, `agents/`, the toast and call card files in `notify/`, a `crates/app/src/*_view.rs` file, `crates/app-ui-kit/src/`, or `locales/` needs a screenshot in the body, taken with `cargo run -p app -- --demo` or `scripts/headless-shot.sh`. No visible change: tick `- [x] No visible change` and say why. Never a real account.
 5. In `## Tests`, say what ran and what did not. A change under `crates/` or `vendor/` names the app version and the OS where you tested (`Tested: 0.6.1 on Linux`). If the diff touches Windows-only code, say whether you built it on Windows. A bug report names the same version and OS where it happens.
 6. Scope: no planning folders in the diff (`openspec/`, `.specify/`, `.kiro/`). A `vendor/` change says why in the summary.
 7. At most 5 open PRs, drafts included.

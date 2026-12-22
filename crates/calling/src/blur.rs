@@ -422,8 +422,9 @@ fn still_cells(before: &LumaGrid, now: &LumaGrid, width: usize, height: usize) -
         .map(|(old, new)| new - old)
         .collect();
     let mut sorted = differences.clone();
-    sorted.sort_by(f32::total_cmp);
-    let exposure = sorted[sorted.len() / 2];
+    let mid = sorted.len() / 2;
+    let (_, exposure, _) = sorted.select_nth_unstable_by(mid, f32::total_cmp);
+    let exposure = *exposure;
     let (columns, rows) = (now.width, now.height);
     let mut moved = vec![false; columns * rows];
     for (index, difference) in differences.iter().enumerate() {
