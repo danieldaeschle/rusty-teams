@@ -1295,32 +1295,29 @@ async fn fetch_changed_messages(
                 message_record(&chat_id, &graph)
             })
             .collect();
-        let prior_newest = store
-            .messages(&chat_id, None, 1)
-            .ok()
-            .and_then(|rows| rows.first().map(|row| row.created_at));
         if !records.is_empty() {
-            if let Err(error) = store.upsert_messages(&records) {
-                log::warn!("personal messages for {chat_id} not stored: {error}");
-                continue;
-            }
             let oldest = records.iter().map(|record| record.created_at).min();
-            let gap = matches!(
-                (oldest, prior_newest),
-                (Some(page_oldest), Some(newest)) if page_oldest > newest
-            );
-            if let Err(error) = store.update_sync_state(&chat_id, |state| {
-                if (state.older_cursor.is_none() && state.oldest_loaded.is_none()) || gap {
-                    state.older_cursor = page.next_url.clone();
-                    state.has_more = page.next_url.is_some();
-                    // Only initialize oldest_loaded when no prior messages existed in cache,
-                    // so upgrading users never lose timeline access to already-stored rows.
-                    if state.oldest_loaded.is_none() && prior_newest.is_none() {
-                        state.oldest_loaded = oldest;
+            if let Err(error) = store.upsert_messages_with_sync_state(
+                &chat_id,
+                &records,
+                false,
+                |state, prior_newest, _prior_oldest| {
+                    let gap = matches!(
+                        (oldest, prior_newest),
+                        (Some(page_oldest), Some(newest)) if page_oldest > newest
+                    );
+                    if (state.older_cursor.is_none() && state.oldest_loaded.is_none()) || gap {
+                        state.older_cursor = page.next_url.clone();
+                        state.has_more = page.next_url.is_some();
+                        // Only initialize oldest_loaded when no prior messages existed in cache,
+                        // so upgrading users never lose timeline access to already-stored rows.
+                        if state.oldest_loaded.is_none() && prior_newest.is_none() {
+                            state.oldest_loaded = oldest;
+                        }
                     }
-                }
-            }) {
-                log::warn!("personal history cursor for {chat_id} not stored: {error}");
+                },
+            ) {
+                log::warn!("personal messages and cursor for {chat_id} not stored: {error}");
                 continue;
             }
             let _ = events.send(BackendEvent::Core(CoreEvent::MessagesChanged {
@@ -1362,24 +1359,24 @@ pub async fn load_older_personal(
             message_record(&conversation_id, &graph)
         })
         .collect();
-    if !records.is_empty() {
-        store.upsert_older_messages(&records)?;
-    }
     let oldest = records.iter().map(|record| record.created_at).min();
     let has_more = page.next_url.is_some();
-    store.update_sync_state(&conversation_id, |state| {
-        if state.older_cursor == cursor {
-            state.older_cursor = page.next_url.clone();
-            state.has_more = has_more;
-        }
-        if let Some(oldest) = oldest {
-            state.oldest_loaded = Some(
-                state
-                    .oldest_loaded
-                    .map_or(oldest, |existing| existing.min(oldest)),
-            );
-        }
-    })?;
+    store.upsert_messages_with_sync_state(
+        &conversation_id,
+        &records,
+        true,
+        |state, _prior_newest, prior_oldest| {
+            if state.older_cursor == cursor {
+                state.older_cursor = page.next_url.clone();
+                state.has_more = has_more;
+            }
+            let boundary = state.oldest_loaded.or(prior_oldest);
+            state.oldest_loaded = match (boundary, oldest) {
+                (Some(existing), Some(page_oldest)) => Some(existing.min(page_oldest)),
+                (existing, page_oldest) => existing.or(page_oldest),
+            };
+        },
+    )?;
     // When seeding cursor for an already-cached chat, return only newly-discovered older records
     // (or the batch if we had no prior oldest timestamp) so the spinner stops immediately.
     if cursor.is_none()
