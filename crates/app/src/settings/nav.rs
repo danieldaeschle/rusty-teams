@@ -429,6 +429,18 @@ mod tests {
         assert!(matches(SettingsSection::Devices, "MICRO"));
         assert!(matches(SettingsSection::Calls, "calls"));
         assert!(matches(SettingsSection::Notifications, "weekly pause"));
+        for query in [
+            "Team @mentions",
+            "Channel @mentions",
+            "Personal @mentions",
+            "Everyone in chat @mentions",
+        ] {
+            assert_eq!(
+                first_match(query, true),
+                Some(SettingsSection::Notifications),
+                "{query}",
+            );
+        }
         assert!(matches(SettingsSection::Calendar, "full view"));
         assert!(matches(SettingsSection::Appearance, "Language"));
         assert!(matches(SettingsSection::General, "Language"));
