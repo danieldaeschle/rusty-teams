@@ -576,6 +576,7 @@ fn poor_network_health() -> CallHealth {
             sent_kbps: 420.,
             received_kbps: 1180.,
             limitation: Limitation::Bandwidth,
+            ..HealthSample::default()
         },
         transport: TransportDetails {
             dtls_state: "Connected".to_owned(),

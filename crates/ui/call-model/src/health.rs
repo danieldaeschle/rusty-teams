@@ -108,6 +108,30 @@ pub fn network_rows(sample: &HealthSample) -> Vec<(&'static str, String)> {
     ]
 }
 
+pub fn video_rows(sample: &HealthSample) -> Vec<(&'static str, String)> {
+    let active = sample.video_width > 0 || sample.video_sent_kbps > 0. || sample.video_fps > 0.;
+    if !active {
+        return Vec::new();
+    }
+    let mut rows = Vec::new();
+    if sample.video_width > 0 && sample.video_height > 0 {
+        rows.push((
+            "Resolution",
+            format!("{}×{}", sample.video_width, sample.video_height),
+        ));
+    }
+    if sample.video_fps > 0. {
+        rows.push(("Frame rate", format!("{:.0} fps", sample.video_fps)));
+    }
+    rows.push(("Bitrate", rate_text(sample.video_sent_kbps)));
+    match sample.limitation {
+        calling::Limitation::Cpu => rows.push(("Limited by", "CPU".to_owned())),
+        calling::Limitation::Bandwidth => rows.push(("Limited by", "Bandwidth".to_owned())),
+        calling::Limitation::None => {}
+    }
+    rows
+}
+
 pub fn transport_text(health: &CallHealth) -> String {
     match health.transport.srtp_cipher.as_str() {
         "" => app_base::ui_locale::tr("calls.model.transport"),
