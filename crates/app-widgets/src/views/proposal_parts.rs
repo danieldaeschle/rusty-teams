@@ -6,9 +6,9 @@ use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use teams_core::MentionInput;
 
+use crate::agent_api::ProposalEntry;
 #[cfg(any(test, feature = "test-support"))]
-use crate::agent_api::body::body_blocks;
-use crate::agent_api::{ProposalEntry, ProposalPicture};
+use crate::agent_api::{ProposalPicture, body::body_blocks};
 use crate::i18n::{tr, tr_with};
 
 pub const BUTTON_HEIGHT: f32 = 28.;
