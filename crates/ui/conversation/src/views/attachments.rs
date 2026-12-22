@@ -49,6 +49,7 @@ pub struct ImageActions {
 
 #[derive(Clone)]
 pub struct FileActions {
+    pub message_id: String,
     pub states: Vec<Option<DownloadState>>,
     pub activate: FileActivate,
     pub preview: FilePreview,
@@ -507,8 +508,11 @@ fn file_view(
     let voice_saved_key = saved_path
         .as_ref()
         .map(|path| format!("{}|{}", path.display(), card.open_url));
+    let voice_card_id = actions
+        .map(|actions| format!("{}|{index}", actions.message_id))
+        .unwrap_or_else(|| id.clone());
     let voice_progress = is_voice
-        .then(|| voice_playback_progress(voice_saved_key.as_deref(), &id, &card.open_url))
+        .then(|| voice_playback_progress(voice_saved_key.as_deref(), &voice_card_id, &card.open_url))
         .flatten()
         .map(|(_, elapsed, total)| (elapsed, total));
     let is_playing = voice_progress.is_some();
@@ -516,7 +520,7 @@ fn file_view(
     let total_secs = known_duration.unwrap_or(0.0);
     let badge: AnyElement = if is_voice {
         let play_key = voice_saved_key.clone();
-        let play_card_id = id.clone();
+        let play_card_id = voice_card_id.clone();
         let play_url = card.open_url.clone();
         let play_path = saved_path.clone();
         let activate = actions.map(|actions| actions.activate.clone());
@@ -616,7 +620,7 @@ fn file_view(
                 let seek_secs = total_secs * (seg as f32 / segments as f32);
                 let seek_path = saved_path.clone();
                 let seek_key = voice_saved_key.clone();
-                let seek_card_id = id.clone();
+                let seek_card_id = voice_card_id.clone();
                 let seek_url = card.open_url.clone();
                 div()
                     .id(ElementId::Name(format!("{id}-voice-seg-{seg}").into()))

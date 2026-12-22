@@ -1259,10 +1259,21 @@ impl Composer {
 
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_recording.is_some() {
-            if let Some(edit) = draft.edit.as_ref() {
-                self.drop_pending_edits_for_current(&edit.message_id);
+            let already_queued = draft.edit.as_ref().is_some_and(|edit| {
+                self.pending_restores
+                    .get(&self.conversation_id)
+                    .is_some_and(|queue| {
+                        queue.iter().any(|(_, pending)| {
+                            pending
+                                .edit
+                                .as_ref()
+                                .is_some_and(|queued| queued.message_id == edit.message_id)
+                        })
+                    })
+            });
+            if !already_queued {
+                self.restore(&draft, window, cx);
             }
-            self.restore(&draft, window, cx);
             self.app.update(cx, |state, cx| {
                 state.raise_notice(crate::i18n::tr("composer.voice_recording_active"), None, cx);
             });

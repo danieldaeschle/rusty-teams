@@ -102,7 +102,7 @@ impl Composer {
         let can_record = VOICE_RECORDING_SUPPORTED
             && self.editing.is_none()
             && self.reply.is_none()
-            && self.conversation_id.is_some()
+            && self.conversation_id.as_deref().is_some_and(|id| !id.is_empty())
             && !state.mode.read_only
             && state.personal_session.is_some();
         if !can_record {
@@ -391,7 +391,8 @@ impl Composer {
         if self.reply.is_some() || state.mode.read_only || state.personal_session.is_none() {
             return;
         }
-        let Some(conversation_id) = self.conversation_id.clone() else {
+        let Some(conversation_id) = self.conversation_id.clone().filter(|id| !id.is_empty())
+        else {
             return;
         };
         let path = match temp_voice_path() {
