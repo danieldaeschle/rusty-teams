@@ -225,6 +225,9 @@ Google Calendar refresh tokens use the OS keyring, keyed by account id; access t
 | `app` | GPUI desktop app, binary `teams` |
 | `app-state` | Session the window reads and writes: chats, rows, call actions |
 | `app-call-model` | Call window state: tiles, roster, stage, captions |
+| `app-viewers` | Image, video and text viewer, Mermaid diagrams |
+| `app-cards` | Adaptive cards and task dialogs |
+| `app-widgets` | Shared views that read the app state: avatar, title bar, shortcuts |
 | `app-ui-kit` | Shared widgets: message text, layout, settings controls |
 | `app-base` | Theme, formatting, diagnostics, images, updater |
 | `agents` | Local coding-agent CLIs: profiles, actions, running a prompt |
