@@ -444,6 +444,8 @@ impl AppState {
             .calendar_week
             .events
             .iter_mut()
+            .chain(self.calendar_week.source_events.iter_mut())
+            .chain(self.calendar_week.restored_events.iter_mut())
             .chain(self.calendar_events.iter_mut())
         {
             if event.object_id == event_key {
