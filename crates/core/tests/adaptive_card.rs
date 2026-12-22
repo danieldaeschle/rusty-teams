@@ -594,6 +594,29 @@ fn chat_service_span_mentions_parse_in_text_fact_and_rich_text() {
     );
 }
 
+#[test]
+fn span_mention_names_are_measured_after_decoding() {
+    let spans = |name: &str| {
+        let card = parse(json!({"body": [{"type": "TextBlock", "text": format!(
+            "<span itemtype=\"http://schema.skype.com/Mention\" itemid=\"0\">{name}</span>"
+        )}]}));
+        let CardElement::Text(text) = &card.items[0].element else {
+            panic!("text")
+        };
+        text.spans.clone()
+    };
+    let longest = "a".repeat(99);
+    assert_eq!(
+        spans(&format!("{longest}&amp;")),
+        vec![Span::Mention {
+            name: format!("{longest}&"),
+            id: None,
+        }]
+    );
+    let too_long = "a".repeat(101);
+    assert_eq!(spans(&too_long), vec![Span::Text(too_long)]);
+}
+
 fn image_at(card: &AdaptiveCard, index: usize) -> &teams_core::CardImage {
     let CardElement::Image(image) = &card.items[index].element else {
         panic!("image")

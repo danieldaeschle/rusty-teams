@@ -20,11 +20,13 @@ static MENTION: LazyLock<Regex> =
 /// A mention as the chat service rewrites it inside a card: a `<span>` with the Mention item type.
 static SPAN_MENTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)<span\s[^<>]*\bitemtype\s*=\s*["']https?://schema\.skype\.com/Mention["'][^<>]*>([^<>\n]{1,100})</span>"#,
+        r#"(?i)<span\s[^<>]*\bitemtype\s*=\s*["']https?://schema\.skype\.com/Mention["'][^<>]*>([^<>\n]+)</span>"#,
     )
     .unwrap()
 });
 
+/// The name length `MENTION` accepts.
+const MAX_MENTION_NAME: usize = 100;
 const LIST_MARKER: &str = "- ";
 
 /// Find the closing delimiter of a nonempty Markdown link destination.
@@ -161,10 +163,13 @@ fn flush_list(html: &mut String, run: &mut Vec<&str>, dialect: Dialect) {
 }
 
 /// `text` with the chat service's `<span>` mentions as `<at>` tags, the form card authors write. A span holds
-/// HTML and an `<at>` plain text, so the name is unescaped; `<at>` names cannot hold angle brackets.
+/// HTML and an `<at>` plain text, so the name is unescaped; `<at>` names cannot hold angle brackets. A name too long for `MENTION` stays as text.
 fn span_mentions_to_at(text: &str) -> Cow<'_, str> {
     SPAN_MENTION.replace_all(text, |mention: &Captures| {
         let name = unescape(&mention[1]).replace(['<', '>'], "");
+        if !(1..=MAX_MENTION_NAME).contains(&name.chars().count()) {
+            return name;
+        }
         format!("<at>{name}</at>")
     })
 }
