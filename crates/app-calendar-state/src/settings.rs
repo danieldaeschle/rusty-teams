@@ -1,4 +1,4 @@
-//! Calendar view settings on `AppState`: local preferences plus the mailbox work hours.
+//! Calendar view settings: local preferences plus the mailbox work hours.
 
 use std::collections::HashMap;
 
@@ -7,8 +7,8 @@ use chatsvc::CalendarEvent;
 use gpui_kit::Context;
 use graph::MailboxWorkingHours;
 
-use super::calendar_prefs::{CalendarPrefs, WorkHours, save_calendar_prefs};
-use crate::app_state::AppState;
+use crate::CalendarState;
+use crate::call::calendar_prefs::{CalendarPrefs, WorkHours, save_calendar_prefs};
 
 /// The color preset of the event's first category that has one, as Outlook and Teams paint it.
 pub fn category_preset(event: &CalendarEvent, presets: &HashMap<String, u8>) -> Option<u8> {
@@ -18,13 +18,13 @@ pub fn category_preset(event: &CalendarEvent, presets: &HashMap<String, u8>) -> 
         .find_map(|name| presets.get(name).copied())
 }
 
-impl AppState {
+impl CalendarState {
     /// Read the Outlook category colors once the session is there.
     pub(crate) fn load_categories(&mut self, cx: &mut Context<Self>) {
         if self.mode.demo {
             return;
         }
-        let Some(engine) = self.engine.clone() else {
+        let Some(engine) = self.engine(cx) else {
             return;
         };
         let receiver =
@@ -39,7 +39,7 @@ impl AppState {
                         .into_iter()
                         .filter_map(|category| Some((category.name, category.preset?)))
                         .collect();
-                    state.changed(cx);
+                    cx.notify();
                 }
                 Err(error) => {
                     state.mailbox_settings_failed = true;
@@ -59,7 +59,7 @@ impl AppState {
         if self.mode.demo {
             return;
         }
-        let Some(engine) = self.engine.clone() else {
+        let Some(engine) = self.engine(cx) else {
             return;
         };
         let receiver = crate::runtime::spawn(async move {
@@ -92,10 +92,10 @@ impl AppState {
         change(&mut self.calendar_prefs);
         save_calendar_prefs(&self.store, &self.calendar_prefs);
         // The mailbox language can move the first day of week.
-        self.apply_regional_format();
+        let locale = self.calendar_prefs.mailbox_locale.clone();
+        self.update_app(cx, |state, cx| state.set_mailbox_locale(locale, cx));
         self.reanchor_calendar(cx);
-        cx.emit(crate::app_state::AppEvent::CallHistory);
-        self.changed(cx);
+        cx.notify();
     }
 
     /// Change a preference that only affects how the calendar opens things, not what it shows:
@@ -107,7 +107,7 @@ impl AppState {
     ) {
         change(&mut self.calendar_prefs);
         save_calendar_prefs(&self.store, &self.calendar_prefs);
-        self.changed(cx);
+        cx.notify();
     }
 
     /// Week start or work days may have moved: show the range that holds the same date.
@@ -124,7 +124,7 @@ impl AppState {
         if self.mode.demo {
             return;
         }
-        let Some(engine) = self.engine.clone() else {
+        let Some(engine) = self.engine(cx) else {
             return;
         };
         let receiver = crate::runtime::spawn(async move { engine.remote().working_hours().await });
@@ -171,7 +171,7 @@ impl AppState {
         if self.mode.demo {
             return;
         }
-        let Some(engine) = self.engine.clone() else {
+        let Some(engine) = self.engine(cx) else {
             self.revert_work_hours(previous, "no session".to_owned(), cx);
             return;
         };
@@ -201,7 +201,7 @@ impl AppState {
     fn revert_work_hours(&mut self, previous: WorkHours, error: String, cx: &mut Context<Self>) {
         crate::diagnostics::record(format!("calendar: mailbox work hours not saved: {error}"));
         self.update_calendar_prefs(|prefs| prefs.work_hours = previous, cx);
-        self.raise_notice(tr("settings.calendar.work_hours_not_saved"), None, cx);
+        self.raise_notice(tr("settings.calendar.work_hours_not_saved"), cx);
     }
 }
 
@@ -218,19 +218,20 @@ mod tests {
     use std::sync::Arc;
 
     use chrono::Weekday;
-    use gpui_kit::{AppContext as _, TestAppContext};
+    use gpui_kit::TestAppContext;
     use store::Store;
 
-    use crate::app_state::{AppState, Mode};
+    use crate::app_state::Mode;
     use crate::backend::{BackendEvent, ConnectionState};
     use crate::call::calendar_prefs::{DefaultView, WorkHours, load_calendar_prefs};
     use crate::call::week_grid::CalendarSpan;
+    use crate::test_support::calendar_with;
 
     #[gpui_kit::test]
     fn the_week_start_follows_the_mailbox_language(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (app_state, app) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state
@@ -239,13 +240,15 @@ mod tests {
                 state
                     .update_calendar_prefs(|prefs| prefs.mailbox_locale = Some("en-CH".into()), cx);
                 assert_eq!(state.calendar_layout().first_day, Weekday::Mon);
+            });
+            app_state.update(cx, |state, cx| {
                 let prefs = crate::regional::RegionalPrefs {
                     first_day: Some(Weekday::Sat),
                     ..state.regional_prefs
                 };
                 state.set_regional_prefs(prefs, cx);
-                assert_eq!(state.calendar_layout().first_day, Weekday::Sat);
-            })
+            });
+            assert_eq!(app.read(cx).calendar_layout().first_day, Weekday::Sat);
         });
     }
 
@@ -253,7 +256,7 @@ mod tests {
     fn the_chosen_span_survives_a_restart(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let first = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let (_first_state, first) = calendar_with(store.clone(), Mode::default(), cx);
         cx.update(|cx| {
             first.update(cx, |state, cx| {
                 assert_eq!(state.calendar_week.span, CalendarSpan::WorkWeek);
@@ -263,7 +266,7 @@ mod tests {
                 state.show_calendar_day(today, cx);
             })
         });
-        let second = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let (_second_state, second) = calendar_with(store.clone(), Mode::default(), cx);
         cx.update(|cx| {
             second.update(cx, |state, cx| {
                 assert_eq!(state.calendar_week.span, CalendarSpan::Month);
@@ -271,7 +274,7 @@ mod tests {
                 state.set_calendar_span(CalendarSpan::Day, cx);
             })
         });
-        let third = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (_third_state, third) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
             third.update(cx, |state, _| {
                 assert_eq!(state.calendar_week.span, CalendarSpan::Week)
@@ -283,16 +286,16 @@ mod tests {
     fn work_hours_fall_back_when_the_mailbox_cannot_be_written(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let (app_state, app) = calendar_with(store.clone(), Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 let mut hours = WorkHours::default();
                 hours.days.retain(|day| *day != Weekday::Fri);
                 state.set_work_hours(hours, cx);
                 assert_eq!(state.calendar_prefs.work_hours, WorkHours::default());
-                assert!(state.notice.is_some());
             })
         });
+        assert!(app_state.read_with(cx, |state, _| state.notice.is_some()));
         assert_eq!(load_calendar_prefs(&store).work_hours, WorkHours::default());
     }
 
@@ -300,16 +303,17 @@ mod tests {
     fn mailbox_settings_not_read_are_read_again_once_online(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
-        cx.update(|cx| {
-            app.update(cx, |state, cx| {
-                state.mailbox_settings_failed = true;
-                state.apply(BackendEvent::Connection(ConnectionState::LoginRequired), cx);
-                assert!(state.mailbox_settings_failed);
-                state.apply(BackendEvent::Connection(ConnectionState::Online), cx);
-                assert!(!state.mailbox_settings_failed);
-            })
-        });
+        let (app_state, app) = calendar_with(store, Mode::default(), cx);
+        app.update(cx, |state, _| state.mailbox_settings_failed = true);
+        let connection = |connection, cx: &mut TestAppContext| {
+            app_state.update(cx, |state, cx| {
+                state.apply(BackendEvent::Connection(connection), cx)
+            });
+            cx.run_until_parked();
+            app.read_with(cx, |state, _| state.mailbox_settings_failed)
+        };
+        assert!(connection(ConnectionState::LoginRequired, cx));
+        assert!(!connection(ConnectionState::Online, cx));
     }
 
     #[test]

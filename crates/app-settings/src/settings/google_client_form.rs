@@ -95,7 +95,7 @@ impl GoogleClientForm {
         };
         let teams_account = self.app.read(cx).account.clone();
         let store = self.app.read(cx).store.clone();
-        let connected = self.app.read(cx).calendar_accounts().has_google();
+        let connected = store::load_calendar_accounts(&self.app.read(cx).store).has_google();
         let app = self.app.clone();
         let id_field = self.client_id.clone();
         let secret_field = self.secret.clone();

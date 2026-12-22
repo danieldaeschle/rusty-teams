@@ -29,6 +29,7 @@ url = "2"
 uuid = { version = "1", default-features = false, features = ["v4"] }
 
 app-base = { path = "crates/app-base" }
+app-calendar-state = { path = "crates/app-calendar-state" }
 app-call-model = { path = "crates/app-call-model" }
 app-cards = { path = "crates/app-cards" }
 app-people = { path = "crates/app-people" }
@@ -92,6 +93,9 @@ codegen-units = 16
 opt-level = 1
 
 [profile.release.package.app-base]
+opt-level = 1
+
+[profile.release.package.app-calendar-state]
 opt-level = 1
 
 [profile.release.package.app-call-model]

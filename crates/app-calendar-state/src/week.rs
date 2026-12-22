@@ -4,13 +4,13 @@ use chatsvc::{Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseTy
 use chrono::{DateTime, Duration, FixedOffset, Local, NaiveDate, Offset, Utc, Weekday};
 use gpui_kit::Context;
 
-use super::agenda::demo_events;
-use super::calendar::demo_anchor;
-use super::calendar_prefs::save_calendar_prefs;
-use super::week_grid::{
+use crate::CalendarState;
+use crate::call::agenda::demo_events;
+use crate::call::calendar::{demo_anchor, same_source_event};
+use crate::call::calendar_prefs::save_calendar_prefs;
+use crate::call::week_grid::{
     CalendarSpan, WeekLayout, dates_range, local_midnight, visible_dates, week_start,
 };
-use crate::app_state::AppState;
 use crate::google_calendar_sync::FailedCalendar;
 
 const CACHE_KEEP_DAYS: i64 = 90;
@@ -227,7 +227,7 @@ impl CalendarWeek {
     }
 }
 
-impl AppState {
+impl CalendarState {
     /// Week layout from the calendar settings and the regional format's first day.
     pub fn calendar_layout(&self) -> WeekLayout {
         self.calendar_prefs
@@ -261,7 +261,7 @@ impl AppState {
     }
 
     pub fn open_calendar(&mut self, cx: &mut Context<Self>) {
-        if !self.calendar_available() {
+        if !self.available(cx) {
             return;
         }
         self.calendar_week.visible = true;
@@ -330,7 +330,7 @@ impl AppState {
         self.calendar_mini_month.unwrap_or_else(|| {
             let dates = self.calendar_dates();
             let middle = dates.get(dates.len() / 2).copied();
-            super::week_grid::first_of_month(middle.unwrap_or_else(|| self.calendar_start()))
+            crate::call::week_grid::first_of_month(middle.unwrap_or_else(|| self.calendar_start()))
         })
     }
 
@@ -401,12 +401,6 @@ impl AppState {
         }
     }
 
-    /// Another dialog opens over the calendar: the card still waiting from Activity must not pop
-    /// up over it once the week loads.
-    pub fn drop_calendar_event_peek_target(&mut self) {
-        self.calendar_week.drop_peek_target();
-    }
-
     fn open_peek_target(&mut self, cx: &mut Context<Self>) {
         let Some(target) = &self.calendar_week.peek_target else {
             return;
@@ -430,12 +424,17 @@ impl AppState {
         }
     }
 
-    /// The calendar view only redraws on events. A local change still has to emit one,
-    /// or the grid, the mini month and the group list stay on the previous frame.
+    /// Reminders and the meeting banner also look at the events of the grid.
+    pub(crate) fn report_grid(&self, cx: &mut Context<Self>) {
+        let week = &self.calendar_week;
+        self.update_app(cx, |state, cx| {
+            state.set_grid_events(&week.events, week.from_cache, cx)
+        });
+    }
+
     fn calendar_changed(&mut self, cx: &mut Context<Self>) {
         self.open_peek_target(cx);
-        self.meeting_toasts.recheck();
-        cx.emit(crate::app_state::AppEvent::CallHistory);
+        self.report_grid(cx);
         cx.notify();
     }
 
@@ -477,7 +476,7 @@ impl AppState {
     }
 
     pub(crate) fn load_calendar_week(&mut self, cx: &mut Context<Self>) {
-        if !self.calendar_available() {
+        if !self.available(cx) {
             return;
         }
         let start = self.calendar_start();
@@ -495,7 +494,9 @@ impl AppState {
                 &store::load_calendar_accounts(&self.store),
                 monday,
             ));
-            events.extend(self.demo_meetings.iter().cloned());
+            if let Some(app) = self.app.upgrade() {
+                events.extend(app.read(cx).demo_meetings.iter().cloned());
+            }
             crate::demo::add_organizer_addresses(&mut events);
             events.retain(|event| event.end > from && event.start < to);
             events.sort_by_key(|event| (event.start, event.end));
@@ -518,7 +519,7 @@ impl AppState {
             self.calendar_changed(cx);
         }
         // Grid load needs only the signed-in session, never the calling engine.
-        let Some(engine) = self.engine.clone() else {
+        let Some(engine) = self.engine(cx) else {
             self.calendar_week.pending = true;
             return;
         };
@@ -771,7 +772,7 @@ fn cached_events(
     fresh.into_iter().chain(restored).collect()
 }
 
-impl AppState {
+impl CalendarState {
     pub(crate) fn save_calendar_cache(&self) {
         let Some((from, to)) = self.calendar_week.range else {
             return;
@@ -837,15 +838,6 @@ fn cache_key(event: &CalendarEvent) -> String {
         event.object_id,
         event.start.timestamp()
     )
-}
-
-/// A provider event occurrence before cross-calendar merging.
-pub(super) fn same_source_event(left: &CalendarEvent, right: &CalendarEvent) -> bool {
-    left.source == right.source
-        && left.account_id == right.account_id
-        && left.calendar_id == right.calendar_id
-        && left.object_id == right.object_id
-        && left.start == right.start
 }
 
 /// A source that failed keeps its previous events on screen instead of blanking the week.
@@ -1027,29 +1019,6 @@ fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent])
             event.series = true;
         }
     }
-}
-
-/// Demo: the mailbox's other calendars and a few group calendars, for the calendar list.
-pub fn seed_demo_outlook_calendars(store: &store::Store) {
-    let mut vacation =
-        store::OutlookCalendarInfo::new("demo-group-vacation", "Team vacation", true);
-    vacation.selected = true;
-    // Turned on but refused, to show the "No access" note.
-    let mut marketing = store::OutlookCalendarInfo::new("demo-group-marketing", "Marketing", true);
-    marketing.selected = true;
-    marketing.no_access = true;
-    let _ = store::merge_outlook_calendars(
-        store,
-        Some(vec![
-            store::OutlookCalendarInfo::new("demo-holidays", "Holidays", false),
-            store::OutlookCalendarInfo::new("demo-birthdays", "Birthdays", false),
-        ]),
-        Some(vec![
-            store::OutlookCalendarInfo::new("demo-group-design", "Design guild", true),
-            marketing,
-            vacation,
-        ]),
-    );
 }
 
 /// Demo: all-day events of the other calendars that are on, in the week of `monday`.
@@ -1287,14 +1256,15 @@ mod tests {
 
     use chatsvc::{CalendarEvent, CalendarSource};
     use chrono::{Offset as _, TimeZone, Utc};
-    use gpui_kit::{AppContext as _, TestAppContext};
+    use gpui_kit::TestAppContext;
     use store::Store;
 
     use super::{
         CalendarLoadFailure, cached_events, dates_range, keep_failed_sources, load_summary,
         save_cached_events, take_source, with_demo_details,
     };
-    use crate::app_state::{AppState, Mode};
+    use crate::app_state::Mode;
+    use crate::test_support::calendar_with;
 
     fn event(id: &str, source: CalendarSource, hour: u32) -> CalendarEvent {
         let start = Utc.with_ymd_and_hms(2026, 11, 16, hour, 0, 0).unwrap();
@@ -1318,7 +1288,7 @@ mod tests {
             demo: true,
             ..Mode::default()
         };
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        let (_app_state, app) = calendar_with(store, mode, cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.shift_calendar_week(3, cx);
@@ -1350,7 +1320,7 @@ mod tests {
     ) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let (_app_state, app) = calendar_with(store.clone(), Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 let date = chrono::Local::now().date_naive() + chrono::Duration::days(21);
@@ -1432,13 +1402,19 @@ mod tests {
     fn a_new_meeting_dialog_drops_the_card_waiting_from_activity(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (app_state, app) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 let start = chrono::Utc::now() + chrono::Duration::days(14);
                 state.show_calendar_event(start, vec!["Later".into()], cx);
                 state.open_calendar(cx);
-                state.drop_calendar_event_peek_target();
+            });
+        });
+        app_state.update(cx, |state, cx| state.drop_calendar_event_peek_target(cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let start = chrono::Utc::now() + chrono::Duration::days(14);
                 let mut late = event("Later", CalendarSource::Outlook, 9);
                 late.start = start;
                 state.calendar_week.events = vec![late];
@@ -1452,7 +1428,7 @@ mod tests {
     fn a_weekend_event_from_activity_opens_a_week_that_shows_it(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (_app_state, app) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.calendar_week.span = super::CalendarSpan::WorkWeek;
@@ -1476,7 +1452,7 @@ mod tests {
     fn a_failed_load_keeps_the_card_asked_for_from_activity(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (_app_state, app) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 let start = chrono::Utc::now() + chrono::Duration::days(14);
@@ -1513,7 +1489,7 @@ mod tests {
     fn a_card_the_user_opens_wins_over_one_waiting_from_activity(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (_app_state, app) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 let start = chrono::Utc::now() + chrono::Duration::days(14);
@@ -1535,7 +1511,7 @@ mod tests {
     fn a_partly_failed_week_opens_only_the_event_the_activity_names(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (_app_state, app) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 let start = chrono::Utc::now() + chrono::Duration::days(14);
@@ -1593,7 +1569,7 @@ mod tests {
     fn the_work_week_comes_back_after_a_weekend_event_from_activity(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (_app_state, app) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.calendar_week.span = super::CalendarSpan::WorkWeek;
@@ -1627,7 +1603,7 @@ mod tests {
     fn leaving_the_calendar_drops_the_card_asked_for_from_activity(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (_app_state, app) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 let start = chrono::Utc::now() + chrono::Duration::days(14);
@@ -1647,7 +1623,7 @@ mod tests {
     fn a_load_before_the_session_runs_once_the_session_is_there(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (_app_state, app) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.open_calendar(cx);
@@ -1662,7 +1638,7 @@ mod tests {
     fn the_calendar_opens_with_the_cached_week_before_the_session(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let (_app_state, app) = calendar_with(store.clone(), Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 let offset = chrono::Local::now().offset().fix();
@@ -1694,9 +1670,9 @@ mod tests {
     fn a_guest_org_neither_opens_nor_loads_the_calendar(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (app_state, app) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
-            app.update(cx, |state, cx| {
+            app_state.update(cx, |state, _| {
                 let guest = "11111111-2222-3333-4444-555555555555";
                 state.orgs.active = Some(guest.into());
                 state.orgs.list.push(app_base::orgs::Org {
@@ -1705,6 +1681,8 @@ mod tests {
                     guest: true,
                     member: false,
                 });
+            });
+            app.update(cx, |state, cx| {
                 state.open_calendar(cx);
                 state.retry_calendar_week(cx);
                 assert!(!state.calendar_week.visible);
@@ -1717,7 +1695,7 @@ mod tests {
     fn a_poll_reloads_the_grid_only_while_the_calendar_is_shown(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (_app_state, app) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.open_calendar(cx);
@@ -1737,7 +1715,7 @@ mod tests {
     fn navigating_asks_the_grid_to_align_again(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (_app_state, app) = calendar_with(store, Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.open_calendar(cx);
@@ -1782,7 +1760,7 @@ mod tests {
             demo: true,
             ..Mode::default()
         };
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        let (_app_state, app) = calendar_with(store, mode, cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.open_calendar(cx);

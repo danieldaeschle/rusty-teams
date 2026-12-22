@@ -1225,7 +1225,7 @@ impl ConversationView {
             | AppEvent::Forward
             | AppEvent::MediaViewer { .. }
             | AppEvent::StatusMessage
-            | AppEvent::CalendarEventPeek
+            | AppEvent::Calendar(_)
             | AppEvent::Settings(_)
             | AppEvent::Profile
             | AppEvent::CallHistory

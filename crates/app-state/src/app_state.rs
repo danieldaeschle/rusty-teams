@@ -78,6 +78,25 @@ pub struct MessageJump {
     pub root_message_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalendarRequest {
+    /// The session is there: run a load that waited for it and read the mailbox settings.
+    Session,
+    /// The connection came back.
+    CameOnline,
+    /// The agenda was polled, whether or not it changed.
+    AgendaPolled,
+    /// Something changed the calendar on the server.
+    Refresh,
+    /// The first day of the week may have moved.
+    WeekStart,
+    Open,
+    Close,
+    /// Another dialog opens over the calendar.
+    DropPeekTarget,
+}
+
+#[derive(Debug, Clone)]
 pub enum AppEvent {
     Sidebar,
     Activity,
@@ -113,7 +132,8 @@ pub enum AppEvent {
         video: bool,
     },
     StatusMessage,
-    CalendarEventPeek,
+    /// For the calendar of this org, which lives above this crate.
+    Calendar(CalendarRequest),
     Settings(crate::settings_section::SettingsSection),
     Profile,
     Call,
@@ -280,12 +300,14 @@ pub struct AppState {
     pub(crate) download_requests:
         HashMap<crate::downloads::DownloadKey, crate::download_actions::DownloadRequest>,
     pub call_history: Vec<teams_core::CallLogEntry>,
+    /// The agenda of the next days: the backend loop fills it for calls, reminders and the recap.
     pub calendar_events: Vec<chatsvc::CalendarEvent>,
-    pub calendar_event_peek_request: Option<chatsvc::CalendarEvent>,
-    /// Authorize URL while Google OAuth waits on the loopback redirect.
-    pub google_connect_pending: Option<String>,
-    /// Bumped on cancel so a late loopback result is discarded.
-    pub google_connect_generation: u64,
+    /// What the calendar grid shows, for reminders of events the agenda lacks.
+    pub grid_events: crate::call::calendar::GridEvents,
+    /// The calendar of this org: a `CalendarState` of the crate above, which looks it up here.
+    pub calendar: Option<gpui_kit::AnyEntity>,
+    /// The mailbox language, one source of the date format.
+    pub(crate) mailbox_locale: Option<String>,
     pub calendar_nudge: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     pub calls_list: crate::call::CallsList,
     pub speed_dial: Vec<crate::call::SpeedDialEntry>,
@@ -350,26 +372,9 @@ pub struct AppState {
     pub(crate) camera_starting: std::cell::Cell<Option<u64>>,
     pub prejoin_count: u64,
     pub join_options: crate::call::JoinOptions,
-    pub rsvp_send_response: bool,
     pub meeting_toasts: crate::call::MeetingToasts,
     pub demo_meetings: Vec<chatsvc::CalendarEvent>,
-    pub calendar_week: crate::call::week::CalendarWeek,
-    pub calendar_prefs: crate::call::calendar_prefs::CalendarPrefs,
     pub regional_prefs: crate::regional::RegionalPrefs,
-    /// Month the mini month shows after the user moved it; `None` follows the grid.
-    pub calendar_mini_month: Option<chrono::NaiveDate>,
-    /// Calendar list groups expanded with Show all (this session only).
-    pub calendar_expanded_groups: Vec<String>,
-    /// Mailbox time zone name, written back unchanged with the work hours.
-    pub mailbox_time_zone: Option<String>,
-    /// Outlook's "Shorten duration for all events", applied to meetings made from the grid.
-    pub shorten_events: chatsvc::outlook_cloud_settings::ShortenEvents,
-    /// Outlook category name to color preset, from the mailbox's master categories.
-    pub category_presets: HashMap<String, u8>,
-    /// A mailbox setting (work hours, shorten events, categories) failed to load; read them again once online.
-    pub(crate) mailbox_settings_failed: bool,
-    /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
-    pub calendar_scroll_to_now: u64,
     pub call_backgrounds: crate::call::BackgroundLibrary,
     pub(crate) preview_backgrounds_pending: bool,
     pub transfer_picker: Option<AnyView>,
@@ -498,7 +503,8 @@ impl AppState {
         let actions_on_right_click =
             crate::chat_settings_actions::stored_actions_on_right_click(&store);
         let channel_post_order = crate::chat_settings_actions::stored_channel_post_order(&store);
-        let calendar_prefs = crate::call::calendar_prefs::load_calendar_prefs(&store);
+        let mailbox_locale =
+            crate::call::calendar_prefs::load_calendar_prefs(&store).mailbox_locale;
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
         let mut state = AppState {
             account: Account::default(),
@@ -595,9 +601,9 @@ impl AppState {
             download_requests: HashMap::new(),
             call_history: Vec::new(),
             calendar_events: Vec::new(),
-            calendar_event_peek_request: None,
-            google_connect_pending: None,
-            google_connect_generation: 0,
+            grid_events: Default::default(),
+            calendar: None,
+            mailbox_locale,
             calendar_nudge: None,
             calls_list: crate::call::CallsList::default(),
             speed_dial,
@@ -657,25 +663,9 @@ impl AppState {
             camera_starting: Default::default(),
             prejoin_count: 0,
             join_options: crate::call::JoinOptions::default(),
-            rsvp_send_response: true,
             meeting_toasts: crate::call::MeetingToasts::default(),
             demo_meetings: Vec::new(),
-            calendar_week: crate::call::week::CalendarWeek::with_span(
-                calendar_prefs.initial_span(),
-            ),
-            calendar_prefs,
             regional_prefs,
-            calendar_mini_month: None,
-            calendar_expanded_groups: Vec::new(),
-            mailbox_time_zone: None,
-            shorten_events: Default::default(),
-            category_presets: if mode.demo {
-                crate::call::week::demo_category_presets()
-            } else {
-                HashMap::new()
-            },
-            mailbox_settings_failed: false,
-            calendar_scroll_to_now: 0,
             call_backgrounds: if mode.demo {
                 crate::call::demo_library()
             } else {
@@ -2393,11 +2383,7 @@ impl AppState {
                 if self.connection == ConnectionState::Online {
                     // The account that signed in works: the next refusal may retry SSO off again.
                     app_base::account_context::clear_os_sso_refused(&self.account);
-                    if std::mem::take(&mut self.mailbox_settings_failed) {
-                        self.load_work_hours(cx);
-                        self.load_shorten_events(cx);
-                        self.load_categories(cx);
-                    }
+                    cx.emit(AppEvent::Calendar(CalendarRequest::CameOnline));
                 }
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
@@ -2444,7 +2430,7 @@ impl AppState {
             }
             BackendEvent::Calendar(events) => {
                 self.apply_calendar(events, cx);
-                self.refresh_visible_calendar(cx);
+                cx.emit(AppEvent::Calendar(CalendarRequest::AgendaPolled));
             }
             BackendEvent::CalendarNudge(nudge) => self.calendar_nudge = Some(nudge),
             BackendEvent::Ring(event) => self.on_engine_event(event, cx),
@@ -2458,10 +2444,7 @@ impl AppState {
                 if self.custom_emoji_deferred {
                     self.load_custom_emoji(cx);
                 }
-                self.run_pending_calendar_load(cx);
-                self.load_work_hours(cx);
-                self.load_shorten_events(cx);
-                self.load_categories(cx);
+                cx.emit(AppEvent::Calendar(CalendarRequest::Session));
                 self.resend_outbox(cx);
                 self.refresh_scheduled(cx);
                 self.refresh_translation_settings(cx);

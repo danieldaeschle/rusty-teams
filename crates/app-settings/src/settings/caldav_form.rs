@@ -2,12 +2,12 @@ use gpui_kit::component::input::{Input, InputContentType, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::views::settings_rows::{control_row, stacked_field, text_button};
+use app_calendar_state::CalendarState;
 
 pub struct CalDavForm {
-    app: Entity<AppState>,
+    calendar: Entity<CalendarState>,
     url: Entity<InputState>,
     username: Entity<InputState>,
     password: Entity<InputState>,
@@ -15,11 +15,15 @@ pub struct CalDavForm {
 }
 
 impl CalDavForm {
-    pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        calendar: Entity<CalendarState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let password = cx.new(|cx| InputState::new(window, cx));
         password.update(cx, |input, cx| input.toggle_masked(window, cx));
         CalDavForm {
-            app,
+            calendar,
             url: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("https://cloud.example/remote.php/dav/")
             }),
@@ -33,7 +37,7 @@ impl CalDavForm {
 impl Render for CalDavForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.show_form {
-            let connect = self.app.clone();
+            let connect = self.calendar.clone();
             let url_input = self.url.clone();
             let user_input = self.username.clone();
             let pass_input = self.password.clone();
@@ -155,16 +159,20 @@ impl Render for CalDavForm {
 }
 
 pub struct IcsForm {
-    app: Entity<AppState>,
+    calendar: Entity<CalendarState>,
     url: Entity<InputState>,
     name: Entity<InputState>,
     show_form: bool,
 }
 
 impl IcsForm {
-    pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        calendar: Entity<CalendarState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         IcsForm {
-            app,
+            calendar,
             url: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("https://example.com/calendar.ics")
             }),
@@ -180,7 +188,7 @@ impl IcsForm {
 impl Render for IcsForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.show_form {
-            let ics_connect = self.app.clone();
+            let ics_connect = self.calendar.clone();
             let url_input = self.url.clone();
             let name_input = self.name.clone();
             let hide = cx.entity().clone();

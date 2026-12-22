@@ -4,8 +4,8 @@ use chatsvc::{CalendarEvent, ResponseType};
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use gpui_kit::Context;
 
+use super::calendar::GridEvents;
 use super::outlook_reminders::{OutlookReminders, ReminderWrite, WATCH_BEFORE_LEAD_MINUTES};
-use super::week::CalendarWeek;
 use crate::app_state::{AppEvent, AppState};
 use crate::data::FolderKind;
 
@@ -334,17 +334,17 @@ impl MeetingToasts {
 
 fn reminder_source_events<'a>(
     calendar_events: &'a [CalendarEvent],
-    calendar_week: &'a CalendarWeek,
+    grid: &'a GridEvents,
 ) -> Vec<&'a CalendarEvent> {
     let mut events: Vec<&CalendarEvent> = calendar_events.iter().collect();
-    if calendar_week.from_cache {
+    if grid.from_cache {
         return events;
     }
     let mut known: HashSet<&str> = events
         .iter()
         .map(|event| event.object_id.as_str())
         .collect();
-    for event in &calendar_week.events {
+    for event in &grid.events {
         // Group and shared calendars hold other people's meetings: no toast for those.
         if event.source == chatsvc::CalendarSource::OutlookOther {
             continue;
@@ -444,7 +444,7 @@ impl AppState {
         } else {
             Vec::new()
         };
-        let events = reminder_source_events(&self.calendar_events, &self.calendar_week);
+        let events = reminder_source_events(&self.calendar_events, &self.grid_events);
         for thread in self
             .meeting_toasts
             .live_candidates(&events, now, channels.into_iter())
@@ -507,7 +507,7 @@ impl AppState {
             ));
         }
         let now = Utc::now();
-        reminder_source_events(&self.calendar_events, &self.calendar_week)
+        reminder_source_events(&self.calendar_events, &self.grid_events)
             .into_iter()
             .filter(|event| in_banner_window(event, now))
             .filter_map(|event| {
@@ -543,7 +543,7 @@ impl AppState {
         self.poll_outlook_reminders(now, cx);
         let in_call = self.call.is_some();
         let show = show && !in_call && !self.mode.read_only;
-        let events = reminder_source_events(&self.calendar_events, &self.calendar_week);
+        let events = reminder_source_events(&self.calendar_events, &self.grid_events);
         let live_threads: HashSet<String> = events
             .iter()
             .filter_map(|event| event.thread_id.clone())
@@ -601,7 +601,7 @@ impl AppState {
     fn outlook_reminder_event(&self, event_id: &str) -> bool {
         self.calendar_events
             .iter()
-            .chain(self.calendar_week.events.iter())
+            .chain(self.grid_events.events.iter())
             .find(|event| event.object_id == event_id)
             .is_some_and(|event| event.source == chatsvc::CalendarSource::Outlook)
     }
@@ -1236,7 +1236,7 @@ mod tests {
     #[test]
     fn the_week_view_adds_only_events_the_agenda_lacks() {
         let agenda = [event("a")];
-        let mut week = CalendarWeek::default();
+        let mut week = GridEvents::default();
         week.events = vec![event("a"), event("b"), event("b")];
         let ids = |events: Vec<&CalendarEvent>| -> Vec<String> {
             events.iter().map(|event| event.object_id.clone()).collect()

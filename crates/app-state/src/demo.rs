@@ -29,7 +29,7 @@ pub const DEMO_USER_ID: &str = "demo-me";
 pub const DEMO_HOME_ORG: &str = "00000000-0000-4000-8000-00000000c050";
 pub const DEMO_FABRIKAM_ORG: &str = "00000000-0000-4000-8000-00000000fab1";
 pub const DEMO_NORTHWIND_ORG: &str = "00000000-0000-4000-8000-0000000000aa";
-pub(crate) const DEMO_USER_NAME: &str = "Dana Demo";
+pub const DEMO_USER_NAME: &str = "Dana Demo";
 const DEMO_USER_EMAIL: &str = "dana.demo@example.com";
 const DEMO_TIME_ZONE: &str = "W. Europe Standard Time";
 const PHOTO_SIZE: usize = 48;
@@ -1154,7 +1154,7 @@ pub fn seed(store: &Store) {
     );
     let _ = store.set_meta("me_user_id", DEMO_USER_ID);
     let _ = store.set_meta("me_display_name", DEMO_USER_NAME);
-    crate::call::week::seed_demo_outlook_calendars(store);
+    crate::call::calendar::seed_demo_outlook_calendars(store);
     let _ = store.upsert_messages(&release_messages());
     let _ = store.upsert_messages(&unread_messages());
     let _ = store.upsert_messages(&allhands_messages());

@@ -115,6 +115,8 @@ impl Global for LoadedOrgsHandle {}
 
 /// Holds the home org's state and shows the guest org the window showed last time, if any.
 pub fn install(home: Entity<AppState>, setup: GuestSetup, cx: &mut App) -> Entity<LoadedOrgs> {
+    // The mailbox settings it reads also set the date format, so it does not wait for its tab.
+    app_calendar_state::calendar(&home, cx);
     let start = setup.start_org.clone();
     let orgs = cx.new(|cx| LoadedOrgs {
         setup,
@@ -244,6 +246,7 @@ impl LoadedOrgs {
             state.org_live_blocked.remove(&org.id);
         });
         let state = self.setup.open_state(org, &self.home, cx);
+        app_calendar_state::calendar(&state, cx);
         if self.setup.mode.demo {
             crate::demo::start_guest_session(&state, cx);
         }

@@ -28,7 +28,6 @@ use crate::call::calendar_now::{
 };
 use crate::call::schedule::DEFAULT_LENGTH_MINUTES;
 use crate::call::slot_select::{FormTimes, SlotSelection, minute_at};
-use crate::call::week::CalendarLoadFailure;
 use crate::call::week_grid::{
     CalendarSpan, EventLook, WeekBlock, WeekDay, WeekLayout, all_day_bars, all_day_lanes,
     calendar_index, event_look, hour_label, month_shown, week_days,
@@ -36,6 +35,8 @@ use crate::call::week_grid::{
 use crate::i18n::tr;
 use crate::theme;
 use crate::views::widgets::icon;
+use crate::week::CalendarLoadFailure;
+use crate::{CalendarState, calendar};
 
 const GUTTER_WIDTH: f32 = 50.;
 /// Room for "오후 11시": a 12-hour clock that writes the hour with units.
@@ -94,6 +95,7 @@ struct SlotDrag {
 
 pub struct CalendarView {
     state: Entity<AppState>,
+    calendar: Entity<CalendarState>,
     scroll: ScrollHandle,
     follow_now: FollowNow,
     seen_scroll_to_now: u64,
@@ -110,14 +112,14 @@ pub struct CalendarView {
     /// Focus for the hour grid, so Escape can drop the picked block.
     grid_focus: FocusHandle,
     _observation: Subscription,
+    _calendar_observation: Subscription,
     _agent_observation: Option<Subscription>,
 }
 
 fn calendar_event(event: &AppEvent) -> bool {
     matches!(
         event,
-        AppEvent::CallHistory
-            | AppEvent::Settings(_)
+        AppEvent::Settings(_)
             | AppEvent::Sidebar
             | AppEvent::Directory
             | AppEvent::Status
@@ -133,10 +135,13 @@ impl CalendarView {
                 cx.notify();
             }
         });
+        let calendar = calendar(&state, cx);
+        let calendar_observation = cx.observe(&calendar, |_, _, cx| cx.notify());
         let agent_observation =
             crate::agent_api::handle(cx).map(|api| cx.observe(&api, |_, _, cx| cx.notify()));
         CalendarView {
             state,
+            calendar,
             scroll: ScrollHandle::new(),
             follow_now: FollowNow { active: true },
             seen_scroll_to_now: 0,
@@ -150,6 +155,7 @@ impl CalendarView {
             slot_drag: None,
             grid_focus: cx.focus_handle(),
             _observation: observation,
+            _calendar_observation: calendar_observation,
             _agent_observation: agent_observation,
         }
     }
@@ -188,7 +194,7 @@ impl CalendarView {
 
     fn sync_follow_from_state(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (scroll_to_now, span, today_visible, work_start) = {
-            let state = self.state.read(cx);
+            let state = self.calendar.read(cx);
             let today_visible = state.calendar_shows_today();
             let prefs = &state.calendar_prefs;
             self.hour_height = hour_height(prefs.time_scale);
@@ -240,7 +246,7 @@ impl CalendarView {
                 cx.background_executor().timer(CLOCK_TICK).await;
                 let keep = this
                     .update(cx, |view, cx| {
-                        let span = view.state.read(cx).calendar_week.span;
+                        let span = view.calendar.read(cx).calendar_week.span;
                         if !shows_hour_grid(span) {
                             view.clock_running = false;
                             return false;
@@ -511,13 +517,17 @@ impl CalendarView {
         compact: bool,
         labels: HeaderLabels,
     ) -> impl IntoElement {
-        let span_state = self.state.clone();
+        let span_state = self.calendar.clone();
         let label = |key: &'static str| labels.primary.then(|| tr(key));
         let secondary = |key: &'static str| labels.secondary.then(|| tr(key));
-        let (today, back, forward) = (self.state.clone(), self.state.clone(), self.state.clone());
+        let (today, back, forward) = (
+            self.calendar.clone(),
+            self.calendar.clone(),
+            self.calendar.clone(),
+        );
         let (join_state, meet_state, new_state) =
             (self.state.clone(), self.state.clone(), self.state.clone());
-        let pane_state = self.state.clone();
+        let pane_state = self.calendar.clone();
         let (back_tip, forward_tip) = match span {
             CalendarSpan::Day => ("calendar.view.previous_day", "calendar.view.next_day"),
             CalendarSpan::Month => ("calendar.view.previous_month", "calendar.view.next_month"),
@@ -581,7 +591,7 @@ impl CalendarView {
                     }),
             )
             .child(h_flex().flex_1().min_w_0().child(date_picker_button(
-                &self.state,
+                &self.calendar,
                 span.title(start, layout),
                 dates.to_vec(),
                 layout.first_day,
@@ -757,8 +767,8 @@ impl CalendarView {
                             let event = events.get(bar.event_index)?.clone();
                             let color = *colors.get(bar.event_index)?;
                             let look = event_look(&event);
-                            let open_state = self.state.clone();
-                            let (menu_state, menu_event) = (self.state.clone(), event.clone());
+                            let open_state = self.calendar.clone();
+                            let (menu_state, menu_event) = (self.calendar.clone(), event.clone());
                             // Day-qualified id: a multi-day event has one bar per week.
                             let id = SharedString::from(format!(
                                 "calendar-all-day-{}-{}",
@@ -841,9 +851,9 @@ impl CalendarView {
         // Join on the block whenever a Teams link exists (same as detail dialog).
         // Skip on tiny blocks — the button would crush the title.
         let can_join = !compact && event.online && !event.cancelled && event.join_url.is_some();
-        let open_state = self.state.clone();
+        let open_state = self.calendar.clone();
         let open_event = event.clone();
-        let (menu_state, menu_event) = (self.state.clone(), event.clone());
+        let (menu_state, menu_event) = (self.calendar.clone(), event.clone());
         let (join_state, join_url, subject) = (
             self.state.clone(),
             event.join_url.clone(),
@@ -1142,13 +1152,14 @@ fn open_meeting_for(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let form = shortened_form(picked, state.read(cx).shorten_events, grid_offset(), &Local);
+    let shorten = calendar(&state, cx).read(cx).shorten_events;
+    let form = shortened_form(picked, shorten, grid_offset(), &Local);
     open_new_meeting_at(state, form.date, form.start, form.end, window, cx);
 }
 
 /// Loading line and one notice per failed source, under the calendar header.
 fn load_notices(
-    state: &Entity<AppState>,
+    state: &Entity<CalendarState>,
     failures: &[CalendarLoadFailure],
     loading: bool,
 ) -> Vec<Div> {
@@ -1220,7 +1231,7 @@ fn load_notices(
 
 pub(super) fn event_menu(
     menu: PopupMenu,
-    state: &Entity<AppState>,
+    state: &Entity<CalendarState>,
     event: &CalendarEvent,
     send_response: bool,
 ) -> PopupMenu {
@@ -1370,7 +1381,7 @@ impl Render for CalendarView {
         let window_width = f32::from(window.viewport_size().width);
         let compact = window_width < COMPACT_HEADER_WIDTH;
         self.sync_follow_from_state(window, cx);
-        let state = self.state.read(cx);
+        let state = self.calendar.read(cx);
         let start = state.calendar_start();
         let events = state.calendar_week.events.clone();
         let send_response = state.rsvp_send_response;
@@ -1394,7 +1405,7 @@ impl Render for CalendarView {
         let colors: Vec<Hsla> = events
             .iter()
             .map(|event| {
-                crate::call::calendar_settings::category_preset(event, &state.category_presets)
+                crate::settings::category_preset(event, &state.category_presets)
                     .and_then(theme::category_color)
                     .unwrap_or_else(|| theme::calendar_color(calendar_index(event, &accounts)))
             })
@@ -1421,7 +1432,7 @@ impl Render for CalendarView {
             .bg(theme::surface())
             .overflow_hidden()
             .when(show_picker, |row| {
-                row.child(calendar_picker::render(&self.state, cx))
+                row.child(calendar_picker::render(&self.state, &self.calendar, cx))
             })
             .child(
                 v_flex()
@@ -1429,12 +1440,12 @@ impl Render for CalendarView {
                     .min_w_0()
                     .h_full()
                     .child(self.header(start, span, &dates, &layout, compact, labels))
-                    .children(load_notices(&self.state, &failures, loading))
+                    .children(load_notices(&self.calendar, &failures, loading))
                     .children(meeting_proposal_cards(cx))
                     .map(|calendar| {
                         if span == CalendarSpan::Month {
                             calendar.child(month_grid(
-                                &self.state,
+                                &self.calendar,
                                 start,
                                 &days,
                                 &events,

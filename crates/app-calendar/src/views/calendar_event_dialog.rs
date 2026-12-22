@@ -27,6 +27,7 @@ use crate::theme::{self, ElevatedSurface as _};
 use crate::views::avatar::person_avatar;
 use crate::views::image_memory::bounded;
 use crate::window_corners::WindowCorners as _;
+use crate::{CalendarState, calendar};
 
 const CARD_WIDTH: f32 = 440.;
 const CARD_RADIUS: f32 = 10.;
@@ -73,6 +74,7 @@ enum AgendaPart {
 
 pub struct EventPeek {
     state: Entity<AppState>,
+    calendar: Entity<CalendarState>,
     event: CalendarEvent,
     expanded: bool,
     /// Parsed `body_html`, keyed by the HTML it came from.
@@ -82,6 +84,7 @@ pub struct EventPeek {
     /// The people's addresses last asked for, so a notify that changes none of them asks nothing.
     asked_addresses: Vec<String>,
     _observation: Subscription,
+    _calendar_observation: Subscription,
     _images: Subscription,
 }
 
@@ -103,14 +106,22 @@ impl EventPeek {
         app_base::diagnostics::record(format!(
             "calendar peek: open {event_key} preview_chars={opening_preview}"
         ));
-        state.update(cx, |app, cx| app.enrich_calendar_event(&event_key, cx));
+        let calendar = calendar(&state, cx);
+        calendar.update(cx, |calendar, cx| {
+            calendar.enrich_calendar_event(&event_key, cx)
+        });
         let message = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr("calendar.peek.message_placeholder"))
         });
         // Settings › Calendar may open the full details first; collapse still shows the card.
-        let expanded = state.read(cx).calendar_prefs.open_expanded;
+        let expanded = calendar.read(cx).calendar_prefs.open_expanded;
         let watched = state.clone();
-        // observe (not subscribe): detail enrichment only notifies AppState, it does not emit.
+        // The grid holds the details, `AppState` the agenda and the people.
+        let calendar_observation = cx.observe(&calendar, |this, _, cx| {
+            this.pull_event(cx);
+            this.request_avatars(cx);
+            cx.notify();
+        });
         let observation = cx.observe(&watched, |this, _, cx| {
             this.pull_event(cx);
             this.request_avatars(cx);
@@ -123,6 +134,7 @@ impl EventPeek {
         });
         let mut peek = EventPeek {
             state,
+            calendar,
             event,
             expanded,
             agenda: None,
@@ -130,6 +142,7 @@ impl EventPeek {
             message,
             asked_addresses: Vec::new(),
             _observation: observation,
+            _calendar_observation: calendar_observation,
             _images: images,
         };
         // The clicked calendar block can be a stale clone. If details are already
@@ -188,7 +201,9 @@ impl EventPeek {
     fn pull_event(&mut self, cx: &mut Context<Self>) {
         let key = self.event.object_id.clone();
         let app = self.state.read(cx);
-        let best = app
+        let best = self
+            .calendar
+            .read(cx)
             .calendar_week
             .events
             .iter()
@@ -405,7 +420,7 @@ impl EventPeek {
     }
 
     fn toggle_email_organizer(&mut self, cx: &mut Context<Self>) {
-        self.state
+        self.calendar
             .update(cx, |state, cx| state.toggle_rsvp_send_response(cx));
         cx.notify();
     }
@@ -417,7 +432,7 @@ impl EventPeek {
     fn respond(&mut self, reply: Reply, cx: &mut Context<Self>) {
         let key = self.event.object_id.clone();
         let comment = self.reply_comment(cx);
-        self.state.update(cx, |state, cx| {
+        self.calendar.update(cx, |state, cx| {
             state.respond_to_event(&key, reply, &comment, cx)
         });
         self.close(cx);
@@ -425,7 +440,7 @@ impl EventPeek {
 
     /// The message box shows only in the full view, so the card's menu replies without one.
     fn reply_comment(&self, cx: &App) -> String {
-        let send = self.state.read(cx).rsvp_send_response;
+        let send = self.calendar.read(cx).rsvp_send_response;
         if self.expanded && send && self.event.source == CalendarSource::Outlook {
             self.message.read(cx).value().to_string()
         } else {
@@ -439,7 +454,7 @@ impl EventPeek {
             return;
         };
         let comment = self.reply_comment(cx);
-        self.state.update(cx, |state, cx| {
+        self.calendar.update(cx, |state, cx| {
             state.respond_to_event(&master, reply, &comment, cx)
         });
         self.close(cx);
@@ -721,7 +736,7 @@ impl EventPeek {
         let series = self.event.series;
         let has_master = self.event.series_master_id.is_some();
         // The card has no "Email organizer" box, so its menu shows that setting.
-        let send_response = (!self.expanded).then(|| self.state.read(cx).rsvp_send_response);
+        let send_response = (!self.expanded).then(|| self.calendar.read(cx).rsvp_send_response);
         let peek = cx.entity();
         Some(
             Button::new("calendar-peek-rsvp")
@@ -1141,7 +1156,7 @@ impl EventPeek {
         if !self.can_rsvp() || self.event.source != CalendarSource::Outlook {
             return Vec::new();
         }
-        let send_response = self.state.read(cx).rsvp_send_response;
+        let send_response = self.calendar.read(cx).rsvp_send_response;
         let mut controls = vec![
             Checkbox::new("calendar-peek-email-organizer")
                 .label(tr("calendar.peek.email_organizer"))
@@ -1158,7 +1173,7 @@ impl EventPeek {
     /// The overflow menu with Forward (occurrence and series, as Teams) and Delete.
     fn more_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let peek = cx.entity();
-        let delete_state = self.state.clone();
+        let delete_state = self.calendar.clone();
         let delete_key = self.event.object_id.clone();
         let forwards: Vec<(&'static str, bool)> = if !crate::call::can_forward(&self.event) {
             Vec::new()
@@ -1747,7 +1762,7 @@ impl Render for EventPeek {
 }
 
 pub fn open_calendar_event(
-    state: Entity<AppState>,
+    state: Entity<CalendarState>,
     event: CalendarEvent,
     _: &mut Window,
     cx: &mut App,

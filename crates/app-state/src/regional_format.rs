@@ -4,7 +4,7 @@ use app_base::regional::{self, FormatSources, RegionalPrefs, SystemFormat};
 use gpui_kit::Context;
 use store::Store;
 
-use crate::app_state::AppState;
+use crate::app_state::{AppEvent, AppState, CalendarRequest};
 use crate::call::calendar_prefs::{CALENDAR_PREFS_KEY, CalendarPrefs};
 use crate::format::{self, DateStyle};
 
@@ -42,7 +42,7 @@ impl AppState {
             FormatSources {
                 system,
                 display_locale,
-                mailbox_locale: self.calendar_prefs.mailbox_locale.as_deref(),
+                mailbox_locale: self.mailbox_locale.as_deref(),
             },
         )
     }
@@ -53,6 +53,16 @@ impl AppState {
         format::set_date_style(Some(style));
     }
 
+    /// The mailbox language can move the first day of week and the date labels.
+    pub fn set_mailbox_locale(&mut self, locale: Option<String>, cx: &mut Context<Self>) {
+        if self.mailbox_locale == locale {
+            return;
+        }
+        self.mailbox_locale = locale;
+        self.apply_regional_format();
+        self.changed(cx);
+    }
+
     pub fn set_regional_prefs(&mut self, prefs: RegionalPrefs, cx: &mut Context<Self>) {
         if prefs == self.regional_prefs {
             return;
@@ -60,7 +70,7 @@ impl AppState {
         self.regional_prefs = prefs;
         regional::save(&self.store, &prefs);
         self.apply_regional_format();
-        self.reanchor_calendar(cx);
+        cx.emit(AppEvent::Calendar(CalendarRequest::WeekStart));
         self.changed(cx);
     }
 }
