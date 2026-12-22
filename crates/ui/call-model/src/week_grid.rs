@@ -431,7 +431,9 @@ pub fn week_days<Tz: TimeZone + Copy>(
                     all_day.push(index);
                     continue;
                 }
-                let start_minute = if event.start <= day_start {
+                // Strictly before: where a switch skips midnight, the day starts at 01:00, and a
+                // meeting at that instant sits in the 01:00 row.
+                let start_minute = if event.start < day_start {
                     0
                 } else {
                     wall_minute(event.start, date, zone)
@@ -1144,8 +1146,11 @@ mod tests {
             local_midnight(day, santiago),
             Utc.with_ymd_and_hms(2026, 9, 6, 4, 0, 0).unwrap()
         );
-        let meeting = meeting_in(santiago, day, (9, 0), (9, 30));
-        let days = week_days(&[meeting], &[day], santiago);
-        assert_eq!(block_minutes(&days), [(540, 570)]);
+        let meetings = [
+            meeting_in(santiago, day, (1, 0), (1, 30)),
+            meeting_in(santiago, day, (9, 0), (9, 30)),
+        ];
+        let days = week_days(&meetings, &[day], santiago);
+        assert_eq!(block_minutes(&days), [(60, 90), (540, 570)]);
     }
 }
