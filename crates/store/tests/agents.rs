@@ -35,6 +35,7 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
         images: Vec::new(),
         agent: Some("claude".to_owned()),
         session_id: None,
+        writer: None,
         created_at: at(minute),
         state: "pending".to_owned(),
         resolved_at: None,
@@ -44,6 +45,12 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
 #[test]
 fn search_in_filters_before_the_limit_applies() {
     let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&["c1", "c2"].map(|id| store::ChatRecord {
+            id: id.to_owned(),
+            ..Default::default()
+        }))
+        .unwrap();
     store
         .upsert_messages(&[
             message("c1", "m1", 1, "<p>budget one</p>"),
@@ -160,6 +167,7 @@ fn reaction(id: &str, message_id: &str, minute: u32) -> AgentReactionRecord {
         emoji: "\u{1F44D}".to_owned(),
         agent: None,
         session_id: None,
+        writer: None,
         created_at: at(minute),
         state: "pending".to_owned(),
         resolved_at: None,

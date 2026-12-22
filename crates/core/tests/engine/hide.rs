@@ -1,11 +1,144 @@
 use std::sync::Arc;
 
 use chrono::Duration;
-use teams_core::{CoreEvent, NOTES_CHAT_ID, SyncConfig};
+use teams_core::{CoreEvent, Error, NOTES_CHAT_ID, SyncConfig, SyncEngine};
 
 use super::common::*;
 use super::messages::{list_notes_chat, own_note};
 use super::pages::numbered_chats;
+
+async fn first_message_reappears(engine: &SyncEngine<Handle>, fake: &Fake, id: &str) {
+    assert!(engine.store().chat(id).unwrap().is_none());
+    let mut first = chat(id, None, 1, 0, "user-ada", false);
+    first.last_message_preview.as_mut().unwrap().body = message(1, 1, "Hello").body;
+    *fake.chats.lock().unwrap() = vec![first];
+    engine.refresh_sidebar().await.unwrap();
+    let chats = engine.sidebar().unwrap().chats;
+    assert_eq!(chats[0].id, id);
+    assert_eq!(chats[0].last_message_preview.as_deref(), Some("Hello"));
+}
+
+#[tokio::test]
+async fn hide_missing_one_on_one_removes_only_the_local_chat() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    let id = engine.create_one_on_one("user-ada").await.unwrap();
+    let mut events = engine.subscribe();
+    *fake.next_hide_error.lock().unwrap() = Some(missing_thread());
+
+    engine.hide_chat(&id).await.unwrap();
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::SidebarChanged);
+    assert_eq!(fake.calls().last().unwrap(), &format!("hidden at {id} now"));
+    first_message_reappears(&engine, &fake, &id).await;
+}
+
+#[tokio::test]
+async fn clear_missing_one_on_one_removes_only_the_local_chat() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    let id = engine.create_one_on_one("user-ada").await.unwrap();
+    let mut events = engine.subscribe();
+    *fake.next_clear_history_error.lock().unwrap() = Some(missing_thread());
+
+    engine.remove_chat_history(&id).await.unwrap();
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::SidebarChanged);
+    assert!(
+        fake.calls()
+            .last()
+            .unwrap()
+            .starts_with(&format!("clear history {id} "))
+    );
+    first_message_reappears(&engine, &fake, &id).await;
+}
+
+#[tokio::test]
+async fn hide_and_clear_preserve_errors_for_existing_chats_groups_and_other_failures() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    let store = engine.store();
+    let empty = engine.create_one_on_one("user-ada").await.unwrap();
+    let cached = engine.create_one_on_one("user-bob").await.unwrap();
+    let synced = engine.create_one_on_one("user-cal").await.unwrap();
+    let preview = engine.create_one_on_one("user-dan").await.unwrap();
+    let deleted = "19:user-eve_user-me@unq.gbl.spaces";
+    let sender = "19:user-fay_user-me@unq.gbl.spaces";
+    let unstored = "19:user-gus_user-me@unq.gbl.spaces";
+    store
+        .upsert_messages(&[store::MessageRecord {
+            conversation_id: cached.clone(),
+            message_id: "first".into(),
+            created_at: base(),
+            ..Default::default()
+        }])
+        .unwrap();
+    store
+        .set_sync_state(&synced, &store::SyncState::default())
+        .unwrap();
+    let mut listed = store.chat(&preview).unwrap().unwrap();
+    listed.last_message_preview = Some("Hello".into());
+    store
+        .upsert_chats(&[
+            listed,
+            store::ChatRecord {
+                id: deleted.into(),
+                kind: "oneOnOne".into(),
+                last_message_deleted: true,
+                ..Default::default()
+            },
+            store::ChatRecord {
+                id: sender.into(),
+                kind: "oneOnOne".into(),
+                last_message_sender_id: Some("user-fay".into()),
+                ..Default::default()
+            },
+            store::ChatRecord {
+                id: CHAT.into(),
+                kind: "group".into(),
+                ..Default::default()
+            },
+        ])
+        .unwrap();
+
+    for id in [
+        cached.as_str(),
+        &synced,
+        &preview,
+        deleted,
+        sender,
+        CHAT,
+        unstored,
+    ] {
+        *fake.next_hide_error.lock().unwrap() = Some(missing_thread());
+        *fake.next_clear_history_error.lock().unwrap() = Some(missing_thread());
+        assert!(engine.hide_chat(id).await.unwrap_err().is_missing_thread());
+        assert!(
+            engine
+                .remove_chat_history(id)
+                .await
+                .unwrap_err()
+                .is_missing_thread()
+        );
+        assert_eq!(store.chat(id).unwrap().is_some(), id != unstored);
+    }
+    let unavailable = || {
+        chatsvc::Error::Session(session::Error::api(503, "chatsvc", serde_json::json!({}))).into()
+    };
+    *fake.next_hide_error.lock().unwrap() = Some(unavailable());
+    *fake.next_clear_history_error.lock().unwrap() = Some(unavailable());
+    for result in [
+        engine.hide_chat(&empty).await,
+        engine.remove_chat_history(&empty).await,
+    ] {
+        assert!(matches!(
+            result,
+            Err(Error::Graph(graph::Error::Session(session::Error::Api {
+                status: 503,
+                ..
+            })))
+        ));
+    }
+    assert!(store.chat(&empty).unwrap().is_some());
+}
 
 #[tokio::test]
 async fn chatsvc_visibility_beats_the_graph_hidden_flag_and_graph_is_the_fallback() {
