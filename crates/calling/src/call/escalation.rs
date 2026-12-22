@@ -510,6 +510,7 @@ pub(super) async fn camera_devices(mode: VideoMode) -> Vec<CameraDevice> {
         VideoMode::Pattern => vec![CameraDevice {
             key: "pattern".into(),
             name: "Test pattern".into(),
+            dshow_alias: None,
         }],
         VideoMode::Off => Vec::new(),
         VideoMode::Platform => tokio::task::spawn_blocking(list_cameras)

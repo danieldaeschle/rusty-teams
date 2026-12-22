@@ -36,6 +36,7 @@ impl DShowDeviceInfo {
         CameraDevice {
             key: self.key(),
             name: self.friendly_name.clone(),
+            dshow_alias: None,
         }
     }
 }
@@ -136,6 +137,21 @@ pub(crate) fn matching_media_foundation_camera<'a>(
         });
     }
     None
+}
+
+/// Notes on each Media Foundation camera the DirectShow key of the same camera, so a choice saved
+/// with that key still finds it.
+pub(crate) fn note_dshow_aliases(cameras: &mut [CameraDevice], dshow_devices: &[DShowDeviceInfo]) {
+    for device in dshow_devices {
+        let Some(key) =
+            matching_media_foundation_camera(cameras, device).map(|camera| camera.key.clone())
+        else {
+            continue;
+        };
+        if let Some(camera) = cameras.iter_mut().find(|camera| camera.key == key) {
+            camera.dshow_alias = Some(device.key());
+        }
+    }
 }
 
 /// Filters DirectShow devices down to those not already exposed by Media
@@ -662,6 +678,7 @@ mod tests {
         CameraDevice {
             key: key.to_owned(),
             name: name.to_owned(),
+            dshow_alias: None,
         }
     }
 

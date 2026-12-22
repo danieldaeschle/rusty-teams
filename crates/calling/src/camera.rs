@@ -69,6 +69,16 @@ const USABLE_FORMATS: [FrameFormat; 3] = [FrameFormat::NV12, FrameFormat::YUYV, 
 pub struct CameraDevice {
     pub key: String,
     pub name: String,
+    /// The DirectShow key of this same camera, which an older save can still hold.
+    pub dshow_alias: Option<String>,
+}
+
+impl CameraDevice {
+    fn has_alias(&self, key: &str) -> bool {
+        self.dshow_alias
+            .as_deref()
+            .is_some_and(|alias| alias.eq_ignore_ascii_case(key))
+    }
 }
 
 /// Shared capture counters for call-report stats (format + fps + decode time).
@@ -281,10 +291,10 @@ pub fn list_camera_inventory() -> CameraInventory {
     let directshow_ok = {
         let directshow_devices = try_query_dshow_devices();
         let directshow_ok = directshow_devices.is_some();
-        let directshow_only = crate::camera_dshow::unique_dshow_devices(
-            &cameras,
-            directshow_devices.unwrap_or_default(),
-        );
+        let directshow_devices = directshow_devices.unwrap_or_default();
+        crate::camera_dshow::note_dshow_aliases(&mut cameras, &directshow_devices);
+        let directshow_only =
+            crate::camera_dshow::unique_dshow_devices(&cameras, directshow_devices);
         cameras.extend(
             directshow_only
                 .iter()
@@ -332,7 +342,11 @@ fn camera_device(info: nokhwa::utils::CameraInfo) -> CameraDevice {
     };
     #[cfg(not(target_os = "linux"))]
     let name = info.human_name();
-    CameraDevice { key, name }
+    CameraDevice {
+        key,
+        name,
+        dshow_alias: None,
+    }
 }
 
 /// The longest V4L2 card name: the kernel cuts longer ones, such as
@@ -397,7 +411,8 @@ fn index_for_key(key: &str, stable_keys: &[String]) -> CameraIndex {
 
 /// A saved list index becomes the stable key of the camera at that index,
 /// so the pickers find it and a new camera cannot shift it. Lists whose keys
-/// are indices themselves (Linux) are left alone.
+/// are indices themselves (Linux) are left alone. The same goes for a saved
+/// DirectShow camera that Media Foundation lists now.
 pub fn migrated_camera_choice(
     choice: &DeviceChoice,
     cameras: &[CameraDevice],
@@ -407,6 +422,9 @@ pub fn migrated_camera_choice(
     };
     if cameras.iter().any(|camera| &camera.key == key) {
         return None;
+    }
+    if let Some(camera) = cameras.iter().find(|camera| camera.has_alias(key)) {
+        return Some(DeviceChoice::Device(camera.key.clone()));
     }
     let camera = cameras.get(legacy_index(key)? as usize)?;
     // Legacy numeric indices belong to Media Foundation / AVFoundation lists
@@ -430,7 +448,11 @@ fn listed_camera<'a>(cameras: &'a [CameraDevice], key: &str) -> Option<&'a Camer
             camera.key == key
         }
     };
-    if let Some(camera) = cameras.iter().find(|camera| named(camera)) {
+    if let Some(camera) = cameras
+        .iter()
+        .find(|camera| named(camera))
+        .or_else(|| cameras.iter().find(|camera| camera.has_alias(key)))
+    {
         return Some(camera);
     }
     // An old save holds the list position; it counts where the keys are not
@@ -954,7 +976,7 @@ fn match_dshow_device(
             let matches_media_foundation = media_foundation_cameras.iter().any(|camera| {
                 camera.key.eq_ignore_ascii_case(key) || camera.name.eq_ignore_ascii_case(key)
             });
-            if matches_media_foundation {
+            if matches_media_foundation || !media_foundation_ok {
                 return None;
             }
             directshow_only
@@ -996,6 +1018,7 @@ fn resolve_with_dshow(
         _ => choice.clone(),
     };
 
+    crate::camera_dshow::note_dshow_aliases(&mut cameras, &directshow_raw);
     let directshow_only = crate::camera_dshow::unique_dshow_devices(&cameras, directshow_raw);
     cameras.extend(
         directshow_only
@@ -1715,10 +1738,32 @@ impl OpenCamera {
     }
 }
 
+#[cfg(windows)]
+const DSHOW_LIST_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// What `work` gives on its own thread, or `None` when it takes longer than `limit`.
+#[cfg(any(windows, test))]
+fn within<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("camera list".into())
+        .spawn(move || {
+            let _ = sender.send(work());
+        })
+        .ok()?;
+    receiver.recv_timeout(limit).ok()
+}
+
 fn try_query_dshow_devices() -> Option<Vec<crate::camera_dshow::DShowDeviceInfo>> {
     #[cfg(windows)]
     {
-        crate::camera_dshow_windows::try_list_dshow_devices().ok()
+        // A driver that hangs here must not hold up a Media Foundation camera.
+        within(DSHOW_LIST_TIMEOUT, || {
+            crate::camera_dshow_windows::try_list_dshow_devices().ok()
+        })?
     }
     #[cfg(not(windows))]
     {
@@ -2161,10 +2206,12 @@ mod tests {
             CameraDevice {
                 key: "0".into(),
                 name: "Integrated Camera".into(),
+                dshow_alias: None,
             },
             CameraDevice {
                 key: "1".into(),
                 name: " ".into(),
+                dshow_alias: None,
             },
         ];
         let entries = camera_entries(&cameras);
@@ -2251,10 +2298,12 @@ mod tests {
             CameraDevice {
                 key: "0".into(),
                 name: "Logitech Webcam C930e".into(),
+                dshow_alias: None,
             },
             CameraDevice {
                 key: "1".into(),
                 name: "Logitech Webcam C930e".into(),
+                dshow_alias: None,
             },
         ];
         let caps = [
@@ -2323,6 +2372,7 @@ mod tests {
         CameraDevice {
             key: key.to_owned(),
             name: format!("Camera {key}"),
+            dshow_alias: None,
         }
     }
 
@@ -2641,10 +2691,12 @@ mod tests {
             CameraDevice {
                 key: "0x1420000046d0825".into(),
                 name: "Webcam".into(),
+                dshow_alias: None,
             },
             CameraDevice {
                 key: "OBS-VIRTUAL-CAM-UID".into(),
                 name: "OBS Virtual Camera".into(),
+                dshow_alias: None,
             },
         ];
         assert_eq!(
@@ -2676,10 +2728,12 @@ mod tests {
             CameraDevice {
                 key: "0".into(),
                 name: "A".into(),
+                dshow_alias: None,
             },
             CameraDevice {
                 key: "2".into(),
                 name: "B".into(),
+                dshow_alias: None,
             },
         ];
         assert_eq!(
@@ -3355,10 +3409,12 @@ mod tests {
             CameraDevice {
                 key: r"\\?\usb#vid_0bda#{e5323777}\global".into(),
                 name: "USB Video Device".into(),
+                dshow_alias: None,
             },
             CameraDevice {
                 key: "dshow:@device:sw:nvidia-broadcast".into(),
                 name: "Camera (NVIDIA Broadcast)".into(),
+                dshow_alias: None,
             },
         ];
         // Position 1 is an appended DirectShow camera: old numeric save "1" must
@@ -3380,14 +3436,17 @@ mod tests {
             CameraDevice {
                 key: r"\\?\usb#cam0#{e5323777}\global".into(),
                 name: "Webcam A".into(),
+                dshow_alias: None,
             },
             CameraDevice {
                 key: r"\\?\usb#cam1#{e5323777}\global".into(),
                 name: "Webcam B".into(),
+                dshow_alias: None,
             },
             CameraDevice {
                 key: "dshow:@device:sw:named-one".into(),
                 name: "1".into(),
+                dshow_alias: None,
             },
         ];
         assert_eq!(
@@ -3408,6 +3467,67 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn a_saved_directshow_key_finds_the_media_foundation_entry_of_the_same_camera() {
+        let camera = |key: &str, name: &str| CameraDevice {
+            key: key.into(),
+            name: name.into(),
+            dshow_alias: None,
+        };
+        let mut cameras = vec![
+            camera(r"\\?\usb#builtin#{e5323777}\global", "Webcam"),
+            camera(r"\\?\root#obs#0000#{e5323777}\global", "OBS Virtual Camera"),
+        ];
+        let device = crate::camera_dshow::DShowDeviceInfo {
+            display_name: "@device:sw:{860BB310-5D01-11D0-BD3B-00A0C911CE86}\\{A3FCE0F5-3493-419F-958A-ABA1250EC20B}".into(),
+            friendly_name: "OBS Virtual Camera".into(),
+            device_path: None,
+        };
+        let saved = DeviceChoice::Device(device.key());
+        assert_eq!(
+            camera_present_or_default(&cameras, &saved),
+            DeviceChoice::SystemDefault
+        );
+        crate::camera_dshow::note_dshow_aliases(&mut cameras, &[device]);
+        assert_eq!(camera_present_or_default(&cameras, &saved), saved);
+        assert_eq!(
+            preview_camera_key(&cameras, &saved, Vec::new),
+            Some(cameras[1].key.clone())
+        );
+        assert_eq!(
+            migrated_camera_choice(&saved, &cameras),
+            Some(DeviceChoice::Device(cameras[1].key.clone()))
+        );
+        assert!(camera_restart_needed(
+            &cameras,
+            Some(&DeviceChoice::SystemDefault),
+            &saved
+        ));
+    }
+
+    #[test]
+    fn a_saved_camera_name_does_not_open_directshow_when_media_foundation_failed() {
+        let devices = [crate::camera_dshow::DShowDeviceInfo {
+            display_name: "@device:sw:same-name".into(),
+            friendly_name: "Webcam".into(),
+            device_path: None,
+        }];
+        let saved = DeviceChoice::Device("Webcam".into());
+        assert!(match_dshow_device(&saved, false, &[], &devices).is_none());
+        assert!(match_dshow_device(&saved, true, &[], &devices).is_some());
+    }
+
+    #[test]
+    fn a_camera_list_that_hangs_is_given_up_after_the_limit() {
+        let (release, hang) = std::sync::mpsc::channel::<()>();
+        assert_eq!(
+            within(Duration::from_millis(20), move || hang.recv().is_ok()),
+            None
+        );
+        drop(release);
+        assert_eq!(within(Duration::from_secs(5), || 7), Some(7));
     }
 
     #[test]

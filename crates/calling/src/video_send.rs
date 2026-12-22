@@ -1583,6 +1583,7 @@ mod tests {
         let cameras = vec![crate::camera::CameraDevice {
             key: "0x8020000005ac8514".into(),
             name: "Camera".into(),
+            dshow_alias: None,
         }];
         let target = Arc::default();
         video.camera_checked(gone.clone(), Arc::clone(&target))(CameraCheck {
@@ -1867,6 +1868,7 @@ mod tests {
             cameras: vec![CameraDevice {
                 key: key.into(),
                 name: "Camera".into(),
+                dshow_alias: None,
             }],
         };
         video.preview_camera(&choice).unwrap();
@@ -1905,6 +1907,7 @@ mod tests {
             cameras: vec![CameraDevice {
                 key: dshow_key.into(),
                 name: "Camera (NVIDIA Broadcast)".into(),
+                dshow_alias: None,
             }],
         });
 
@@ -1915,6 +1918,7 @@ mod tests {
             vec![CameraDevice {
                 key: dshow_key.into(),
                 name: "Camera (NVIDIA Broadcast)".into(),
+                dshow_alias: None
             }],
         ));
         // A Media Foundation camera appeared first: restart so MF takes over Default.
@@ -1924,10 +1928,12 @@ mod tests {
                 CameraDevice {
                     key: r"\\?\usb#vid_0bda#{e5323777}\global".into(),
                     name: "USB Video Device".into(),
+                    dshow_alias: None
                 },
                 CameraDevice {
                     key: dshow_key.into(),
                     name: "Camera (NVIDIA Broadcast)".into(),
+                    dshow_alias: None
                 },
             ],
         ));
@@ -1941,10 +1947,12 @@ mod tests {
                     CameraDevice {
                         key: "dshow:@device:sw:other-virtual".into(),
                         name: "Other Virtual Camera".into(),
+                        dshow_alias: None
                     },
                     CameraDevice {
                         key: dshow_key.into(),
                         name: "Camera (NVIDIA Broadcast)".into(),
+                        dshow_alias: None
                     },
                 ],
                 media_foundation_ok: false,
@@ -1960,10 +1968,12 @@ mod tests {
                     CameraDevice {
                         key: "dshow:@device:sw:other-virtual".into(),
                         name: "Other Virtual Camera".into(),
+                        dshow_alias: None
                     },
                     CameraDevice {
                         key: dshow_key.into(),
                         name: "Camera (NVIDIA Broadcast)".into(),
+                        dshow_alias: None
                     },
                 ],
                 media_foundation_ok: true,
@@ -1978,6 +1988,7 @@ mod tests {
                 cameras: vec![CameraDevice {
                     key: dshow_key.into(),
                     name: "Camera (NVIDIA Broadcast)".into(),
+                    dshow_alias: None
                 }],
                 media_foundation_ok: false,
                 directshow_ok: true,
