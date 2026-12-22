@@ -274,6 +274,10 @@ settings:
     scheduled_now: "예약에 따라 일시 중지됨"
     end_manual: "수동 일시 중지 종료"
     schedule_error: "매주 알림 일시 중지를 저장하지 못했습니다."
+    turn_off_all: 모든 알림 끄기
+    turn_off_all_detail: "토스트, 데스크톱 알림, 소리, 벨소리, 회의 알림, 작업 표시줄 깜박임이 모두 없습니다. 읽지 않음 표시는 유지됩니다"
+    in_app_only: "Rusty Teams 안에서만 알림 표시"
+    in_app_only_detail: "별도 창이나 데스크톱 알림 없이 기본 창 모서리에 카드가 나타납니다. 창이 화면에 보이는 동안에만 볼 수 있습니다"
     flash_taskbar: "알림을 받을 때 작업 표시줄이 깜박입니다."
     flash_taskbar_detail: "새 메시지가 오면 창을 열 때까지 깜박입니다"
     play_sounds: "알림으로 소리 재생"

@@ -274,6 +274,10 @@ settings:
     scheduled_now: "Pozastavené podľa plánu"
     end_manual: "Ukončiť manuálnu pauzu"
     schedule_error: "Týždennú pauzu sa nepodarilo uložiť."
+    turn_off_all: Vypnúť všetky upozornenia
+    turn_off_all_detail: "Žiadne vyskakovacie upozornenia, upozornenia na ploche, zvuky, zvonenie, pripomienky schôdzí ani blikanie panela úloh. Značky neprečítaných zostávajú"
+    in_app_only: "Zobrazovať upozornenia iba v Rusty Teams"
+    in_app_only_detail: "Karty sa zobrazujú v rohu hlavného okna, bez vlastných okien a bez upozornení na ploche. Vidno ich iba vtedy, keď je okno na obrazovke"
     flash_taskbar: Pri prijatí upozornenia zabliká ikona na paneli úloh
     flash_taskbar_detail: "Pri nových správach, kým neotvoríte okno"
     play_sounds: Prehrávať zvuky pri upozorneniach

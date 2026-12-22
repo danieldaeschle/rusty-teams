@@ -274,6 +274,10 @@ settings:
     scheduled_now: "依排程暫停中"
     end_manual: "結束手動暫停"
     schedule_error: "無法儲存每週暫停排程。"
+    turn_off_all: 關閉所有通知
+    turn_off_all_detail: "不顯示彈出通知、桌面通知，不播放音效、不響鈴，也沒有會議提醒或工作列閃爍。未讀標記會保留"
+    in_app_only: "僅在 Rusty Teams 內顯示通知"
+    in_app_only_detail: "卡片會顯示在主視窗的角落，不會開啟個別視窗，也沒有桌面通知。只有視窗顯示在螢幕上時才看得到"
     flash_taskbar: 收到通知時閃爍工作列
     flash_taskbar_detail: "收到新訊息時持續提醒，直到開啟視窗"
     play_sounds: 收到通知時播放音效

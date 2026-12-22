@@ -274,6 +274,10 @@ settings:
     scheduled_now: "Zaplanowana przerwa trwa"
     end_manual: "Zakończ ręczną przerwę"
     schedule_error: "Nie udało się zapisać cotygodniowej przerwy."
+    turn_off_all: Wyłącz wszystkie powiadomienia
+    turn_off_all_detail: "Bez wyskakujących okienek, powiadomień pulpitu, dźwięków, dzwonienia, przypomnień o spotkaniach i migania paska zadań. Oznaczenia nieprzeczytanych zostają"
+    in_app_only: "Pokazuj powiadomienia tylko w Rusty Teams"
+    in_app_only_detail: "Karty pojawiają się w rogu głównego okna, bez osobnych okien i bez powiadomień pulpitu. Widoczne tylko wtedy, gdy okno jest na ekranie"
     flash_taskbar: Migaj paskiem zadań po otrzymaniu powiadomień
     flash_taskbar_detail: "Przy nowych wiadomościach, dopóki nie otworzysz okna"
     play_sounds: Odtwarzaj dźwięki z powiadomieniami
