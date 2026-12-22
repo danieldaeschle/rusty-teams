@@ -1199,10 +1199,13 @@ pub(crate) struct LineLayout {
     /// The soft wrapped lines of this line (Include the first line).
     pub(crate) wrapped_lines: SmallVec<[InputLine; 1]>,
     /// Extra left offset applied to continuation wrapped lines, used to reserve the first line's
-    /// indentation when [`WrappingIndent::Same`] is used.
+    /// indentation when [`WrappingIndent::Same`] is used. Negative when the first line starts on
+    /// the right.
     pub(crate) wrap_indent: Pixels,
     /// Left offset of every visual line, from a whole-line indent.
     pub(crate) first_indent: Pixels,
+    /// Where the rows of a line that is read from the right start. `None` starts them on the left.
+    pub(crate) right_edge: Option<Pixels>,
     pub(crate) longest_width: Pixels,
     pub(crate) whitespace_indicators: Option<WhitespaceIndicators>,
     /// Whitespace indicators: (line_index, x_position, is_tab)
@@ -1220,6 +1223,7 @@ impl LineLayout {
             wrapped_lines: SmallVec::new(),
             wrap_indent: px(0.),
             first_indent: px(0.),
+            right_edge: None,
             whitespace_chars: Vec::new(),
             whitespace_indicators: None,
             has_background: false,
@@ -1251,8 +1255,26 @@ impl LineLayout {
         if line_index == 0 {
             self.first_indent
         } else {
-            self.first_indent + self.wrap_indent
+            self.first_indent + self.wrap_indent.max(px(0.))
         }
+    }
+
+    /// The left edge of a row that starts at `right_edge`. Its indent is on that side too.
+    fn right_aligned_left(&self, row: usize) -> Option<Pixels> {
+        let hanging = if row == 0 {
+            px(0.)
+        } else {
+            self.wrap_indent.abs()
+        };
+        let width = self.wrapped_lines.get(row)?.width;
+        Some((self.right_edge? - hanging - width).max(px(0.)))
+    }
+
+    /// The left edge of a row in the content of the input.
+    pub(crate) fn row_left(&self, row: usize, last_layout: &LastLayout) -> Pixels {
+        self.right_aligned_left(row).unwrap_or_else(|| {
+            last_layout.alignment_offset(self.longest_width) + self.line_indent(row)
+        })
     }
 
     #[inline]
@@ -1360,8 +1382,6 @@ impl LineLayout {
         let mut acc_len = 0;
         let mut offset_y = px(0.);
 
-        let x_offset = last_layout.alignment_offset(self.longest_width);
-
         for (i, line) in self.wrapped_lines.iter().enumerate() {
             let is_last = i + 1 == self.wrapped_lines.len();
 
@@ -1378,8 +1398,7 @@ impl LineLayout {
 
             if matches {
                 let x = line.x_for_index(offset.saturating_sub(acc_len))
-                    + x_offset
-                    + self.line_indent(i);
+                    + self.row_left(i, last_layout);
                 return Some(point(x, offset_y));
             }
 
@@ -1487,11 +1506,10 @@ impl LineLayout {
         pos: Point<Pixels>,
         last_layout: &LastLayout,
     ) -> Option<(usize, usize, Pixels)> {
-        let x_offset = last_layout.alignment_offset(self.longest_width);
         let i = self.row_at_y(pos.y, last_layout.line_height)?;
         let offset = self.wrapped_lines.iter().take(i).map(|line| line.len).sum();
 
-        Some((i, offset, pos.x - x_offset - self.line_indent(i)))
+        Some((i, offset, pos.x - self.row_left(i, last_layout)))
     }
 
     /// Get the index for the given position (x, y) in this line layout.
@@ -1591,7 +1609,7 @@ impl LineLayout {
         let mut top = px(0.);
         for (ix, line) in self.wrapped_lines.iter().enumerate() {
             _ = line.paint_background(
-                pos + point(self.line_indent(ix), top),
+                pos + point(self.right_aligned_left(ix).unwrap_or(self.line_indent(ix)), top),
                 line_height,
                 text_align,
                 align_width,
@@ -1614,7 +1632,7 @@ impl LineLayout {
         let mut top = px(0.);
         for (ix, line) in self.wrapped_lines.iter().enumerate() {
             _ = line.paint(
-                pos + point(self.line_indent(ix), top),
+                pos + point(self.right_aligned_left(ix).unwrap_or(self.line_indent(ix)), top),
                 line_height,
                 text_align,
                 align_width,
@@ -1634,7 +1652,11 @@ impl LineLayout {
                 };
 
                 let origin = point(
-                    pos.x + *x_position + self.line_indent(*line_index),
+                    pos.x
+                        + *x_position
+                        + self
+                            .right_aligned_left(*line_index)
+                            .unwrap_or(self.line_indent(*line_index)),
                     pos.y + self.row_top(*line_index, line_height),
                 );
 

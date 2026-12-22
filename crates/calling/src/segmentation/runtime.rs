@@ -234,11 +234,7 @@ fn with_static_dimensions(
         Network::MediaPipe => builder
             .with_dimension_override("batch_size", 1)
             .map_err(failed),
-        Network::Modnet => builder
-            .with_dimension_override("height", spec.height as i64)
-            .map_err(failed)?
-            .with_dimension_override("width", spec.width as i64)
-            .map_err(failed),
+        Network::PpHumanSeg => Ok(builder),
     }
 }
 

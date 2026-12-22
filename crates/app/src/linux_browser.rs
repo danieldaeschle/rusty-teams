@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-use app_base::account_context::{AccountContext, TeamsContext};
+use state::{account_context::AccountContext, account_context::TeamsContext};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use store::account::Account;
