@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use chrono::{Duration, Utc};
-use teams_core::DriveEntry;
+use teams_core::{DriveEntry, DriveFolder, LibraryConflict, LibraryTransfer, LibraryUpload};
 
 const DEMO_SITE: &str = "https://demo.sharepoint.example/sites/demo";
 const AUTHORS: [&str; 4] = [
@@ -25,7 +25,7 @@ const NOTE_FILES: [(&str, u64); 2] = [
 ];
 const YEAR_FILES: [(&str, u64); 1] = [("Settings-spec-v3.docx", 120_500)];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct DemoLibrary {
     children: HashMap<String, Vec<DriveEntry>>,
     next_id: u64,
@@ -84,6 +84,74 @@ impl DemoLibrary {
         entry
     }
 
+    pub fn ensure_folder(&mut self, parent: &str, name: &str) -> Option<DriveFolder> {
+        if !self.children.contains_key(parent) {
+            return None;
+        }
+        if let Some(entry) = self
+            .children(parent)
+            .into_iter()
+            .find(|entry| entry.name.eq_ignore_ascii_case(name))
+        {
+            return entry.is_folder().then(|| entry.folder());
+        }
+        Some(self.create_folder(parent, name).folder())
+    }
+
+    pub fn transfer_item(
+        &mut self,
+        parent: &str,
+        id: &str,
+        destination: &str,
+        action: LibraryTransfer,
+    ) -> bool {
+        if parent == destination || id == destination || !self.children.contains_key(destination) {
+            return false;
+        }
+        let Some(entry) = self
+            .children(parent)
+            .into_iter()
+            .find(|entry| entry.id == id)
+        else {
+            return false;
+        };
+        if self.conflict(destination, &entry.name).is_some()
+            || self.contains_folder(id, destination)
+        {
+            return false;
+        }
+        match action {
+            LibraryTransfer::Move => {
+                let entries = self.children.get_mut(parent).unwrap();
+                let index = entries.iter().position(|entry| entry.id == id).unwrap();
+                let item = entries.remove(index);
+                self.children.get_mut(destination).unwrap().push(item);
+            }
+            LibraryTransfer::Copy => self.copy_subtree(&entry, destination),
+        }
+        true
+    }
+
+    fn contains_folder(&self, parent: &str, target: &str) -> bool {
+        parent == target
+            || self
+                .children(parent)
+                .iter()
+                .filter(|entry| entry.is_folder())
+                .any(|entry| self.contains_folder(&entry.id, target))
+    }
+
+    fn copy_subtree(&mut self, entry: &DriveEntry, parent: &str) {
+        if entry.is_folder() {
+            let copied = self.create_folder(parent, &entry.name);
+            for child in self.children(&entry.id) {
+                self.copy_subtree(&child, &copied.id);
+            }
+        } else {
+            self.add_file(parent, &entry.name, entry.size);
+        }
+    }
+
     pub fn add_file(&mut self, parent_id: &str, name: &str, size: u64) -> DriveEntry {
         let id = self.new_id(parent_id);
         let entry = self.entry(&id, name, None, size);
@@ -92,6 +160,109 @@ impl DemoLibrary {
             .or_default()
             .push(entry.clone());
         entry
+    }
+
+    pub fn conflict(&self, parent_id: &str, name: &str) -> Option<LibraryConflict> {
+        let entry = self
+            .children
+            .get(parent_id)?
+            .iter()
+            .find(|entry| entry.name.eq_ignore_ascii_case(name))?;
+        let mut body = serde_json::json!({
+            "id": entry.id, "name": entry.name,
+            "eTag": format!("{:?}:{}", entry.modified_at, entry.size)
+        });
+        if !entry.is_folder() {
+            body["file"] = serde_json::json!({});
+        }
+        serde_json::from_value(body).ok()
+    }
+
+    pub fn rename_item(&mut self, parent_id: &str, item_id: &str, name: &str) -> bool {
+        let Some(entries) = self.children.get_mut(parent_id) else {
+            return false;
+        };
+        if entries
+            .iter()
+            .any(|entry| entry.id != item_id && entry.name.eq_ignore_ascii_case(name))
+        {
+            return false;
+        }
+        let Some(entry) = entries.iter_mut().find(|entry| entry.id == item_id) else {
+            return false;
+        };
+        entry.name = name.to_owned();
+        entry.web_url = format!("{DEMO_SITE}/{item_id}/{name}");
+        entry.modified_at = Some(Utc::now());
+        true
+    }
+
+    pub fn delete_item(&mut self, parent_id: &str, item_id: &str) -> bool {
+        let Some(entries) = self.children.get_mut(parent_id) else {
+            return false;
+        };
+        let Some(index) = entries.iter().position(|entry| entry.id == item_id) else {
+            return false;
+        };
+        let entry = entries.remove(index);
+        if entry.is_folder() {
+            self.remove_subtree(&entry.id);
+        }
+        true
+    }
+
+    fn remove_subtree(&mut self, id: &str) {
+        if let Some(children) = self.children.remove(id) {
+            for entry in children.into_iter().filter(DriveEntry::is_folder) {
+                self.remove_subtree(&entry.id);
+            }
+        }
+    }
+
+    pub fn upload_file(
+        &mut self,
+        parent_id: &str,
+        name: &str,
+        size: u64,
+        decision: &LibraryUpload,
+    ) -> bool {
+        match decision {
+            LibraryUpload::Create if self.conflict(parent_id, name).is_none() => {
+                self.add_file(parent_id, name, size);
+                true
+            }
+            LibraryUpload::KeepBoth => {
+                for number in 0..50 {
+                    let candidate = if number == 0 {
+                        name.to_owned()
+                    } else if let Some(dot) = name.rfind('.').filter(|dot| *dot > 0) {
+                        format!("{} {number}{}", &name[..dot], &name[dot..])
+                    } else {
+                        format!("{name} {number}")
+                    };
+                    if self.conflict(parent_id, &candidate).is_none() {
+                        self.add_file(parent_id, &candidate, size);
+                        return true;
+                    }
+                }
+                false
+            }
+            LibraryUpload::Replace(item)
+                if item.can_replace() && self.conflict(parent_id, name).as_ref() == Some(item) =>
+            {
+                let Some(entry) = self.children.get_mut(parent_id).and_then(|entries| {
+                    entries
+                        .iter_mut()
+                        .find(|entry| entry.id == item.id && !entry.is_folder())
+                }) else {
+                    return false;
+                };
+                entry.size = size;
+                entry.modified_at = Some(Utc::now());
+                true
+            }
+            _ => false,
+        }
     }
 
     fn new_id(&mut self, parent_id: &str) -> String {
@@ -157,6 +328,90 @@ mod tests {
             inner
                 .iter()
                 .any(|entry| entry.is_folder() && entry.child_count == Some(1))
+        );
+    }
+
+    #[test]
+    fn moves_keep_identity_and_copies_create_new_nested_items() {
+        let mut library = DemoLibrary::default();
+        let root = library.root("channel", "General");
+        let entries = library.children(&root.id);
+        let specs = entries.iter().find(|entry| entry.name == "Specs").unwrap();
+        let notes = entries
+            .iter()
+            .find(|entry| entry.name == "Meeting notes")
+            .unwrap();
+        let child = library
+            .children(&specs.id)
+            .into_iter()
+            .find(DriveEntry::is_folder)
+            .unwrap();
+        assert!(!library.transfer_item(&root.id, &specs.id, &child.id, LibraryTransfer::Move));
+        assert!(library.transfer_item(&root.id, &specs.id, &notes.id, LibraryTransfer::Copy));
+        let copy = library
+            .children(&notes.id)
+            .into_iter()
+            .find(|entry| entry.name == "Specs")
+            .unwrap();
+        assert_ne!(copy.id, specs.id);
+        assert_eq!(
+            library.children(&copy.id).len(),
+            library.children(&specs.id).len()
+        );
+        assert!(!library.transfer_item(&root.id, &specs.id, &notes.id, LibraryTransfer::Move));
+        let file = entries.iter().find(|entry| !entry.is_folder()).unwrap();
+        assert!(library.transfer_item(&root.id, &file.id, &notes.id, LibraryTransfer::Move));
+        assert!(
+            library
+                .children(&notes.id)
+                .iter()
+                .any(|entry| entry.id == file.id)
+        );
+    }
+
+    #[test]
+    fn library_actions_keep_identity_and_require_an_explicit_conflict_choice() {
+        let mut library = DemoLibrary::default();
+        let root = library.root("channel", "General");
+        let entry = library.add_file(&root.id, "report.docx", 5);
+        let conflict = library.conflict(&root.id, "REPORT.docx").unwrap();
+        assert!(!library.upload_file(&root.id, "report.docx", 10, &LibraryUpload::Create));
+        assert!(library.upload_file(
+            &root.id,
+            "report.docx",
+            10,
+            &LibraryUpload::Replace(conflict.clone())
+        ));
+        assert!(!library.upload_file(
+            &root.id,
+            "report.docx",
+            20,
+            &LibraryUpload::Replace(conflict)
+        ));
+        assert!(library.upload_file(&root.id, "report.docx", 10, &LibraryUpload::KeepBoth));
+        let entries = library.children(&root.id);
+        assert_eq!(
+            entries
+                .iter()
+                .find(|item| item.id == entry.id)
+                .unwrap()
+                .size,
+            10
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|item| item.name == "report 1.docx" && item.id != entry.id)
+        );
+        assert!(library.rename_item(&root.id, &entry.id, "renamed.docx"));
+        assert!(!library.rename_item(&root.id, &entry.id, "report 1.docx"));
+        assert!(!library.delete_item(&root.id, &root.id));
+        assert!(library.delete_item(&root.id, &entry.id));
+        assert!(
+            !library
+                .children(&root.id)
+                .iter()
+                .any(|item| item.id == entry.id)
         );
     }
 

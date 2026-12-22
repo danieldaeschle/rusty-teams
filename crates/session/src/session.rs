@@ -347,10 +347,10 @@ impl Session {
             // Only non-anonymous 401s reflect a stale AAD bearer managed by Session;
             // anonymous requests (such as AMS with skype_token) handle their own 401 retry.
             let unauthorized_first_try = attempt == 0
-                && pending
-                    .iter()
-                    .zip(&answers)
-                    .any(|(&index, answer)| !requests[index].anonymous && answer.status == 401);
+                && pending.iter().zip(&answers).any(|(&index, answer)| {
+                    let request = &requests[index];
+                    !request.no_retries && !request.anonymous && answer.status == 401
+                });
             if unauthorized_first_try {
                 let reload = reload_helps(scope);
                 log::info!(
@@ -380,9 +380,10 @@ impl Session {
             let mut retry = Vec::new();
             let mut throttled_any = false;
             for (&index, answer) in pending.iter().zip(answers) {
-                throttled_any |= answer.status == 429;
-                let throttled = answer.status == 429
-                    || (attempt == 0 && !requests[index].anonymous && answer.status == 401);
+                let throttled = !requests[index].no_retries
+                    && (answer.status == 429
+                        || (attempt == 0 && !requests[index].anonymous && answer.status == 401));
+                throttled_any |= throttled && answer.status == 429;
                 results[index] = Some(answer);
                 if throttled {
                     retry.push(index);
@@ -1601,6 +1602,53 @@ mod tests {
         let expressions = tab.expressions();
         assert_eq!(expressions.len(), 2);
         assert!(!forced_in(&expressions[1]), "the next request still forces");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn path_writes_are_not_replayed_after_401_or_429() {
+        for status in [401, 429] {
+            let tab = ScriptedTab::answering(vec![page_result(status, None)]);
+            let session = Session::with_transport(tab.clone(), SessionConfig::default())
+                .await
+                .unwrap();
+            let mut request = Request::with_body(
+                Method::Post,
+                "https://graph.microsoft.com/v1.0/example",
+                json!({}),
+            );
+            request.no_retries = true;
+            let response = session
+                .batch(&[request], &Scope::graph("Files.ReadWrite"))
+                .await
+                .unwrap();
+            assert_eq!(response[0].status, status);
+            assert_eq!(tab.expressions().len(), 1);
+            assert!(!forced_in(&tab.expressions()[0]));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn final_library_fragment_status_is_returned_without_transport_replay() {
+        for status in [0, 401, 429, 503] {
+            let tab = ScriptedTab::answering(vec![page_result(status, None)]);
+            let session = Session::with_transport(tab.clone(), SessionConfig::default())
+                .await
+                .unwrap();
+            let mut request = Request::anonymous_bytes(
+                Method::Put,
+                "https://upload.example/session",
+                vec![("Content-Range".into(), "bytes 0-2/3".into())],
+                "YWJj".into(),
+            );
+            request.no_retries = true;
+            let response = session
+                .batch(&[request], &Scope::graph("Files.ReadWrite"))
+                .await
+                .unwrap();
+            assert_eq!(response[0].status, status);
+            assert_eq!(tab.expressions().len(), 1);
+            assert!(!forced_in(&tab.expressions()[0]));
+        }
     }
 
     #[tokio::test(start_paused = true)]

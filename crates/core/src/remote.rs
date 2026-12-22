@@ -23,8 +23,9 @@ use chatsvc::{
 };
 use chrono::{DateTime, Utc};
 use graph::{
-    Channel, Chat, CloudFile, DriveEntry, DriveFolder, Graph, Member, Message, MessageExtras,
-    MessageTarget, OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
+    Channel, Chat, CloudFile, DriveEntry, DriveFolder, Graph, LibraryConflict, LibraryTransfer,
+    LibraryUpload, LibraryUploadEvent, Member, Message, MessageExtras, MessageTarget,
+    OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
     UploadDestination, UploadedFile, User,
 };
 
@@ -249,12 +250,81 @@ pub trait Remote {
         Err(Error::Unsupported("a channel member list"))
     }
 
+    async fn list_children_for_download(
+        &self,
+        _folder: &DriveFolder,
+        _max_entries: usize,
+        _cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<Vec<DriveEntry>> {
+        Err(Error::Unsupported("a bounded folder listing"))
+    }
+
     async fn list_children(&self, _folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         Err(Error::Unsupported("a folder listing"))
     }
 
     async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
         Err(Error::Unsupported("creating a folder"))
+    }
+
+    async fn library_conflict(
+        &self,
+        _parent: &DriveFolder,
+        _name: &str,
+    ) -> Result<Option<LibraryConflict>> {
+        Err(Error::Unsupported("a library conflict lookup"))
+    }
+
+    async fn rename_library_item(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _name: &str,
+    ) -> Result<()> {
+        Err(Error::Unsupported("renaming a library item"))
+    }
+
+    async fn delete_library_item(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<bool> {
+        Err(Error::Unsupported("deleting a library item"))
+    }
+
+    async fn library_destination(&self, _folder: &DriveFolder) -> Result<DriveFolder> {
+        Err(Error::Unsupported("a library destination"))
+    }
+
+    async fn ensure_library_folder(
+        &self,
+        _parent: &DriveFolder,
+        _name: &str,
+    ) -> Result<DriveFolder> {
+        Err(Error::Unsupported("importing a folder"))
+    }
+
+    async fn transfer_library_item(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _destination: &DriveFolder,
+        _action: LibraryTransfer,
+        _cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<bool> {
+        Err(Error::Unsupported("transferring a library item"))
+    }
+
+    async fn upload_library_file(
+        &self,
+        _parent: &DriveFolder,
+        _name: &str,
+        _bytes: &[u8],
+        _decision: &LibraryUpload,
+        _progress: &(dyn Fn(LibraryUploadEvent) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Err(Error::Unsupported("a library upload"))
     }
 
     async fn upload_file(
@@ -1209,12 +1279,80 @@ impl Remote for Graph {
         Ok(Graph::channel_member_list(self, team_id, channel_id).await?)
     }
 
+    async fn list_children_for_download(
+        &self,
+        folder: &DriveFolder,
+        max_entries: usize,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<Vec<DriveEntry>> {
+        Ok(Graph::list_children_for_download(self, folder, max_entries, cancelled).await?)
+    }
+
     async fn list_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         Ok(Graph::list_children(self, folder).await?)
     }
 
     async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
         Ok(Graph::create_folder(self, parent, name).await?)
+    }
+
+    async fn library_conflict(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+    ) -> Result<Option<LibraryConflict>> {
+        Ok(Graph::library_conflict(self, parent, name).await?)
+    }
+
+    async fn rename_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        name: &str,
+    ) -> Result<()> {
+        Ok(Graph::rename_library_item(self, parent, entry, name).await?)
+    }
+
+    async fn delete_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<bool> {
+        Ok(Graph::delete_library_item(self, parent, entry, cancelled).await?)
+    }
+
+    async fn library_destination(&self, folder: &DriveFolder) -> Result<DriveFolder> {
+        Ok(Graph::library_destination(self, folder).await?)
+    }
+
+    async fn ensure_library_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveFolder> {
+        Ok(Graph::ensure_library_folder(self, parent, name).await?)
+    }
+
+    async fn transfer_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+        action: LibraryTransfer,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<bool> {
+        Ok(
+            Graph::transfer_library_item(self, parent, entry, destination, action, cancelled)
+                .await?,
+        )
+    }
+
+    async fn upload_library_file(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+        bytes: &[u8],
+        decision: &LibraryUpload,
+        progress: &(dyn Fn(LibraryUploadEvent) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Ok(Graph::upload_library_file(self, parent, name, bytes, decision, progress).await?)
     }
 
     async fn upload_file(

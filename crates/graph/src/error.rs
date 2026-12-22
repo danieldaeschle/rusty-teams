@@ -14,6 +14,10 @@ pub enum Error {
     NotAMember,
     #[error("cannot upload an empty file")]
     EmptyUpload,
+    #[error("the existing file has changed; choose again")]
+    LibraryConflictChanged,
+    #[error("library operation failed: {0}")]
+    LibraryOperation(String),
     #[error("upload failed: {0}")]
     Upload(String),
     /// The file is in the drive, but the organization refused the share (`sharingFailed`)

@@ -495,7 +495,8 @@ impl NativeHttp {
                 .await?;
             *answered = true;
             let status = response.status().as_u16();
-            if is_redirect(status)
+            if !request.no_redirects
+                && is_redirect(status)
                 && redirects < MAX_REDIRECTS
                 && let Some(next) = redirect_url(&url, &response)
             {
@@ -993,6 +994,77 @@ mod tests {
             }
         }
         String::from_utf8_lossy(&data).into_owned()
+    }
+
+    #[tokio::test]
+    async fn exact_endpoint_post_does_not_follow_even_a_same_origin_redirect() {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let url = format!("{base}/original");
+        let server = tokio::spawn(async move {
+            let (mut original, _) = listener.accept().await.unwrap();
+            let request = read_request(&mut original).await;
+            let response = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: {base}/different\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            original.write_all(response.as_bytes()).await.unwrap();
+            assert!(request.starts_with("POST /original"));
+            assert!(
+                tokio::time::timeout(Duration::from_millis(250), listener.accept())
+                    .await
+                    .is_err()
+            );
+        });
+        let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
+        let mut request = Request::with_body(Method::Post, &url, json!({"color": 10}));
+        request.no_redirects = true;
+        let mut answered = false;
+        let answer = http.exchange(&request, None, &mut answered).await.unwrap();
+        assert!(answered);
+        assert_eq!(answer.status, 307);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn anonymous_copy_monitor_does_not_follow_a_cross_origin_redirect() {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/monitor", listener.local_addr().unwrap());
+        let target = format!("http://{}/destination", other.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut original, _) = listener.accept().await.unwrap();
+            let request = read_request(&mut original).await;
+            let body = r#"{"status":"completed","resourceId":"copy-id"}"#;
+            let response = format!(
+                "HTTP/1.1 303 See Other\r\nLocation: {target}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            original.write_all(response.as_bytes()).await.unwrap();
+            assert!(request.starts_with("GET /monitor"));
+            assert!(!request.to_ascii_lowercase().contains("authorization:"));
+            assert!(
+                tokio::time::timeout(Duration::from_millis(250), other.accept())
+                    .await
+                    .is_err()
+            );
+        });
+        let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
+        let request = Request {
+            anonymous: true,
+            no_redirects: true,
+            ..Request::get(&url)
+        };
+        let mut answered = false;
+        let answer = http.exchange(&request, None, &mut answered).await.unwrap();
+        assert!(answered);
+        assert_eq!(answer.status, 303);
+        assert_eq!(
+            answer.body,
+            json!({"status": "completed", "resourceId": "copy-id"})
+        );
+        server.await.unwrap();
     }
 
     #[tokio::test]

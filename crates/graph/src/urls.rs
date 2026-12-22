@@ -202,6 +202,10 @@ pub fn folder_create(drive_id: &str, folder_id: &str) -> String {
     )
 }
 
+pub fn drive_root_item(drive_id: &str) -> String {
+    format!("{GRAPH}/v1.0/drives/{}/root", segment(drive_id))
+}
+
 pub fn drive_item(drive_id: &str, item_id: &str) -> String {
     format!(
         "{GRAPH}/v1.0/drives/{}/items/{}",

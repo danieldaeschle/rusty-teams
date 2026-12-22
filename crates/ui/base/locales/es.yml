@@ -857,6 +857,38 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  upload_files: "Cargar archivos"
+  upload_folder: "Cargar carpeta"
+  upload_remaining: "Preparando transferencia — quedan %{count}"
+  upload_progress: "Carga: %{percent}% · %{sent} / %{total} · %{speed}/s · quedan %{count}"
+  upload_tree_failed: "No se puede leer la carpeta o el archivo de forma segura, o la estructura es demasiado grande."
+  upload_missing: "No se encontró el archivo «%{name}». ¿Iniciar una nueva carga?"
+  batch_result: "Carga finalizada: %{failed} errores, %{skipped} omitidos."
+  move_to: "Mover a"
+  copy_to: "Copiar a"
+  move_here: "Mover aquí"
+  copy_here: "Copiar aquí"
+  destination_channel: "Este canal"
+  destination_onedrive: "Mi OneDrive"
+  destination_loading: "Cargando carpetas…"
+  destination_empty: "No hay subcarpetas"
+  transfer_progress: "Transfiriendo elementos…"
+  transfer_result: "Transferidos: %{done}; errores o sin confirmar: %{failed}"
+  download_progress: "Descargando elementos…"
+  download_result: "Descargados: %{done}; errores: %{failed}"
+  rename: "Cambiar nombre"
+  refresh: "Actualizar"
+  delete_one: "¿Eliminar «%{name}»? El elemento y el contenido de la carpeta irán a la papelera."
+  delete_many: "¿Eliminar %{count} elementos? Los elementos y el contenido de las carpetas irán a la papelera."
+  delete_failed: "No se pudieron eliminar %{count} elementos. Actualiza y comprueba tus permisos."
+  change_failed: "No se pudo completar el cambio en la biblioteca."
+  replace: "Reemplazar"
+  keep_both: "Conservar ambos"
+  upload_conflict: "«%{name}» ya existe en esta carpeta. Elige una acción."
   copy_links: "Copiar vínculos (%{count})"
 attachments:
   files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.
+errors:
+  graph:
+    library_conflict_changed: "el archivo existente ha cambiado; elige de nuevo"
+    library_operation: "error en la operación de biblioteca: %{error}"
