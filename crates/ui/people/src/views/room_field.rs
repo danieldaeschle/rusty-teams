@@ -233,17 +233,25 @@ impl RoomField {
             return Vec::new();
         };
         let scrolled = -f32::from(self.list_scroll.offset().y) / ROW_HEIGHT;
-        let mut listed = self.results(cx);
-        listed.drain(..(scrolled.max(0.) as usize).min(listed.len()));
+        let results = self.results(cx);
+        let listed = &results[(scrolled.max(0.) as usize).min(results.len())..];
+        // The list scrolls to the highlighted room only when it is drawn next.
+        let highlighted = results.iter().position(|room| self.is_highlighted(room));
+        let near_highlight = highlighted.map_or(&results[..0], |row| {
+            &results[row.saturating_sub(ROWS_IN_VIEW / 2)..]
+        });
         let unasked = |room: &&MeetingRoom| !self.asked.contains(&room.address);
-        let mut in_view = self.picked.iter().chain(listed.iter().take(ROWS_IN_VIEW));
-        if !in_view.any(|room| unasked(&room)) {
+        let in_view = self
+            .picked
+            .iter()
+            .chain(near_highlight.iter().take(ROWS_IN_VIEW))
+            .chain(listed.iter().take(ROWS_IN_VIEW));
+        if !in_view.clone().any(|room| unasked(&room)) {
             return Vec::new();
         }
         let mut seen = HashSet::new();
-        self.picked
-            .iter()
-            .chain(&listed)
+        in_view
+            .chain(listed)
             .chain(rooms)
             .filter(unasked)
             .filter(|room| seen.insert(room.address.as_str()))
@@ -299,7 +307,7 @@ impl RoomField {
                 self.open = true;
                 self.ignore_text = false;
                 self.highlighted = None;
-                self.list_scroll.scroll_to_item(0);
+                self.scroll_to_top();
                 self.check_shown(cx);
             }
             InputEvent::Focus => {
@@ -315,12 +323,19 @@ impl RoomField {
         cx.notify();
     }
 
+    /// `scroll_to_item` alone moves the list only when it is drawn next, and a closed list is not
+    /// drawn: until then the rooms in view would be looked for at the old position.
+    fn scroll_to_top(&self) {
+        self.list_scroll.scroll_to_item(0);
+        self.list_scroll.set_offset(point(px(0.), px(0.)));
+    }
+
     fn close(&mut self) {
         self.open = false;
         self.browsing = false;
         self.ignore_text = false;
         self.highlighted = None;
-        self.list_scroll.scroll_to_item(0);
+        self.scroll_to_top();
     }
 
     fn add(&mut self, room: MeetingRoom, window: &mut Window, cx: &mut Context<Self>) {
@@ -1007,6 +1022,47 @@ mod tests {
             delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-1_000_000.))),
             ..Default::default()
         });
+        settle(cx);
+        assert!(is_checked(&field, count - 1, cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_list_closed_while_scrolled_checks_its_first_rooms_for_a_new_time(cx: &mut TestAppContext) {
+        let (handle, field) = open(cx);
+        many_rooms(&field, cx);
+        focus(handle, &field, cx);
+        step(handle, cx, |window, cx| {
+            field.update(cx, |field, cx| field.browse(window, cx))
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let row = visual.debug_bounds("new-meeting/room/row/1").unwrap();
+        visual.simulate_event(gpui_kit::ScrollWheelEvent {
+            position: row.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-1_000_000.))),
+            ..Default::default()
+        });
+        settle(cx);
+        field.update(cx, |field, cx| {
+            assert!(field.list_scroll.offset().y < px(0.));
+            field.close();
+            let start = Utc::now() + chrono::Duration::hours(5);
+            field.set_window(Some((start, start + chrono::Duration::hours(1))), cx);
+        });
+        settle(cx);
+        assert!(is_checked(&field, 0, cx));
+    }
+
+    #[gpui_kit::test]
+    fn the_up_key_checks_the_last_room_it_jumps_to(cx: &mut TestAppContext) {
+        let (handle, field) = open(cx);
+        let count = many_rooms(&field, cx);
+        focus(handle, &field, cx);
+        step(handle, cx, |window, cx| {
+            field.update(cx, |field, cx| field.browse(window, cx))
+        });
+        settle(cx);
+        assert!(!is_checked(&field, count - 1, cx));
+        step(handle, cx, |window, cx| window.press("up", cx));
         settle(cx);
         assert!(is_checked(&field, count - 1, cx));
     }
