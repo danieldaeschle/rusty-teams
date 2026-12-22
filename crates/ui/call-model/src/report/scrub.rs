@@ -22,13 +22,21 @@ static JWT: LazyLock<Regex> = LazyLock::new(|| compiled(r"\beyJ[\w-]+\.[\w-]+\.[
 static COOKIE: LazyLock<Regex> =
     LazyLock::new(|| compiled(r"(?i)\b(set-cookie|cookie)\s*[:=][^\n]*"));
 static BEARER: LazyLock<Regex> = LazyLock::new(|| compiled(r"(?i)\b(bearer|basic)\s+[\w\-.~+/=]+"));
+const CREDENTIAL_KEYS: &str = "access_token|refresh_token|id_token|auth_token|authtoken|x-skypetoken|skypetoken|token|client_secret|secret|api_key|apikey|authorization|password|passwd|signature|sig";
+// Single-nested JSON/Debug escaping (4k+3 backslashes stay inside as escaped quotes; 4k+1 close).
+// Quoted branches fall back to (?Rm:$) so truncated values redact without swallowing the next line.
+const QUOTED_CREDENTIAL_VALUE: &str = r#"\\"(?:\\\\\\\\|\\\\\\"|\\\\|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\"|(?Rm:$))|"(?:\\[^\r\n]|[^"\\\r\n])*(?:"|(?Rm:$))|'(?:\\[^\r\n]|[^'\\\r\n])*(?:'|(?Rm:$))"#;
+// Quoted-key form stops unquoted values before `}`/`]` to preserve JSON structure;
+// plain unquoted `key=value` keeps `}`/`]` inside passwords and other secrets.
+static QUOTED_CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
+    compiled(&format!(
+        r#"(?i)(?:\\"|["'])({CREDENTIAL_KEYS})(?:\\"|["'])\s*[:=]\s*(?:{QUOTED_CREDENTIAL_VALUE}|[^\s&;,}}\]]+)"#
+    ))
+});
 static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
-    // The escaped-JSON branch models single-nested JSON/Debug escaping (4k+3 backslashes stay
-    // inside as escaped quotes; 4k+1 close). Quoted branches fall back to (?Rm:$) so truncated
-    // values are redacted without swallowing the next log line.
-    compiled(
-        r#"(?i)(?:\\"|["'])?\b(access_token|refresh_token|id_token|auth_token|authtoken|x-skypetoken|skypetoken|token|client_secret|secret|api_key|apikey|authorization|password|passwd|signature|sig)\b(?:\\"|["'])?\s*[:=]\s*(?:\\"(?:\\\\\\\\|\\\\\\"|\\\\|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\"|(?Rm:$))|"(?:\\[^\r\n]|[^"\\\r\n])*(?:"|(?Rm:$))|'(?:\\[^\r\n]|[^'\\\r\n])*(?:'|(?Rm:$))|[^\s&;,}\]]+)"#,
-    )
+    compiled(&format!(
+        r#"(?i)\b({CREDENTIAL_KEYS})\b\s*[:=]\s*(?:{QUOTED_CREDENTIAL_VALUE}|[^\s&;,]+)"#
+    ))
 });
 static ICE_CREDENTIAL: LazyLock<Regex> =
     LazyLock::new(|| compiled(r"(?i)\b(ice-ufrag|ice-pwd|ufrag|pwd)\b[:=\s]+\S+"));
@@ -196,6 +204,9 @@ impl Scrubber {
         text = JWT.replace_all(&text, REMOVED).into_owned();
         text = COOKIE.replace_all(&text, "$1: [removed]").into_owned();
         text = BEARER.replace_all(&text, "$1 [removed]").into_owned();
+        text = QUOTED_CREDENTIAL
+            .replace_all(&text, "$1 [removed]")
+            .into_owned();
         text = CREDENTIAL.replace_all(&text, "$1 [removed]").into_owned();
         text = ICE_CREDENTIAL
             .replace_all(&text, "$1 [removed]")
@@ -683,6 +694,17 @@ meeting id 12345678-aaaa-bbbb-cccc-1234567890ab at 12:30:45.";
         );
         assert_eq!(scrubber.scrub(r#"token=abc"def"#), "token [removed]");
         assert_eq!(scrubber.scrub("token=abc'def"), "token [removed]");
+        // Unquoted credentials keep `}` and `]` inside the value; quoted JSON preserves delimiters.
+        assert_eq!(scrubber.scrub("password=abc}def"), "password [removed]");
+        assert_eq!(scrubber.scrub("password=]hunter2"), "password [removed]");
+        assert_eq!(
+            scrubber.scrub(r#"{"password":"abc}def","next":"keep"}"#),
+            r#"{password [removed],"next":"keep"}"#
+        );
+        assert_eq!(
+            scrubber.scrub(r#"{"client_secret":123}"#),
+            "{client_secret [removed]}"
+        );
         for (input, expected) in [
             ("client_secret=xyz123", "client_secret [removed]"),
             ("api_key=k123", "api_key [removed]"),
