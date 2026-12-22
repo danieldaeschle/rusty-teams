@@ -471,7 +471,7 @@ impl CalendarView {
         let top = selection.start_minute as f32 / 60. * row;
         let height = (selection.end_minute - selection.start_minute) as f32 / 60. * row;
         // The times New meeting will open with, so the label and the form agree.
-        let label = selection.form_times().label();
+        let label = selection.form_times(Local).label();
         div()
             .absolute()
             .top(px(top))
@@ -1120,18 +1120,22 @@ fn gutter_width() -> f32 {
 /// The form times of a picked block, shortened as Teams web shortens a meeting made from the grid
 /// (Outlook's "end meetings early"). The form ends a block that runs to midnight at 23:59, so a
 /// late start can leave no time: the block is then kept as picked.
-fn shortened_form(picked: SlotSelection, shorten: ShortenEvents) -> FormTimes {
+fn shortened_form<Tz: chrono::TimeZone + Copy>(
+    picked: SlotSelection,
+    shorten: ShortenEvents,
+    zone: Tz,
+) -> FormTimes {
     let (start_minute, end_minute) = shorten.apply(picked.start_minute, picked.end_minute);
     let shortened = SlotSelection {
         start_minute,
         end_minute,
         ..picked
     }
-    .form_times();
+    .form_times(zone);
     if shortened.end > shortened.start {
         shortened
     } else {
-        picked.form_times()
+        picked.form_times(zone)
     }
 }
 
@@ -1143,7 +1147,7 @@ fn open_meeting_for(
     cx: &mut App,
 ) {
     let shorten = calendar(&state, cx).read(cx).shorten_events;
-    let form = shortened_form(picked, shorten);
+    let form = shortened_form(picked, shorten, Local);
     open_new_meeting_at(state, form.date, form.start, form.end, window, cx);
 }
 
@@ -1512,9 +1516,9 @@ mod tests {
             long_minutes: 10,
         };
         // 23:30-24:00 starting 29 minutes late would be 23:59-23:59 in the form.
-        let kept = shortened_form(block(1410, 1440), late);
+        let kept = shortened_form(block(1410, 1440), late, chrono::Utc);
         assert_eq!((kept.start, kept.end), (time(23, 30), time(23, 59)));
-        let shortened = shortened_form(block(780, 870), late);
+        let shortened = shortened_form(block(780, 870), late, chrono::Utc);
         assert_eq!(
             (shortened.start, shortened.end),
             (time(13, 10), time(14, 30))
@@ -1523,7 +1527,7 @@ mod tests {
             scope: ShortenScope::EndEarly,
             ..late
         };
-        let ended = shortened_form(block(1380, 1440), early);
+        let ended = shortened_form(block(1380, 1440), early, chrono::Utc);
         assert_eq!((ended.start, ended.end), (time(23, 0), time(23, 50)));
     }
 }

@@ -4,7 +4,7 @@
 //! day because the meeting form has a single date. See ADR 0023.
 
 use app_base::format::clock_label;
-use chrono::{NaiveDate, NaiveTime};
+use chrono::{Duration, NaiveDate, NaiveTime, TimeZone};
 
 use crate::week_grid::MINUTES_PER_DAY;
 
@@ -68,25 +68,50 @@ impl SlotSelection {
     /// Date, start and end for the meeting form.
     ///
     /// The rows are the wall clock on every date (`week_grid::week_days`), so a block's
-    /// minutes are its times. A block that runs to midnight ends at 23:59, since the form
-    /// keeps start and end on one date.
-    pub fn form_times(&self) -> FormTimes {
+    /// minutes are its times. On the day the clock goes forward, a time in the skipped
+    /// hour does not exist in `zone`: it moves to when the clock resumes, and a block
+    /// that would be left without time keeps its length from there. A block that runs to
+    /// midnight ends at 23:59, since the form keeps start and end on one date.
+    pub fn form_times<Tz: TimeZone + Copy>(&self, zone: Tz) -> FormTimes {
+        let start = existing_minute(self.date, self.start_minute, zone);
+        let mut end = existing_minute(self.date, self.end_minute, zone);
+        if end <= start {
+            end = (start + (self.end_minute - self.start_minute).max(1)).min(MINUTES_PER_DAY);
+        }
         let time = |minute: i64| {
             let minute = minute.clamp(0, MINUTES_PER_DAY - 1);
             NaiveTime::from_hms_opt((minute / 60) as u32, (minute % 60) as u32, 0)
                 .unwrap_or_default()
         };
-        let end = if self.end_minute >= MINUTES_PER_DAY {
-            NaiveTime::from_hms_opt(23, 59, 0).unwrap_or_default()
-        } else {
-            time(self.end_minute)
-        };
         FormTimes {
             date: self.date,
-            start: time(self.start_minute),
-            end,
+            start: time(start),
+            end: if end >= MINUTES_PER_DAY {
+                NaiveTime::from_hms_opt(23, 59, 0).unwrap_or_default()
+            } else {
+                time(end)
+            },
         }
     }
+}
+
+/// `minute` on `date`, or the first quarter hour after it that exists in `zone` when a
+/// daylight saving switch skips it.
+fn existing_minute<Tz: TimeZone + Copy>(date: NaiveDate, minute: i64, zone: Tz) -> i64 {
+    if minute >= MINUTES_PER_DAY {
+        return minute;
+    }
+    let midnight = date.and_time(NaiveTime::MIN);
+    (0..=16)
+        .map(|quarter| minute + 15 * quarter)
+        .find(|&later| {
+            later >= MINUTES_PER_DAY
+                || zone
+                    .from_local_datetime(&(midnight + Duration::minutes(later)))
+                    .earliest()
+                    .is_some()
+        })
+        .unwrap_or(minute)
 }
 
 /// The grid step a pixel offset inside a day column falls in, as its starting minute.
@@ -162,7 +187,7 @@ mod tests {
     #[test]
     fn an_hour_and_a_half_gives_the_form_its_times() {
         let selection = SlotSelection::between(day(), 600, 660, 30);
-        let form = selection.form_times();
+        let form = selection.form_times(chrono::Utc);
         assert_eq!(
             form,
             FormTimes {
@@ -183,7 +208,7 @@ mod tests {
     fn a_block_to_midnight_ends_at_23_59_in_the_form_and_the_label() {
         let selection = SlotSelection::between(day(), 23 * 60, 23 * 60 + 30, 30);
         assert_eq!(selection.end_minute, MINUTES_PER_DAY);
-        let form = selection.form_times();
+        let form = selection.form_times(chrono::Utc);
         assert_eq!(form.end, time(23, 59));
         assert_eq!(form.label(), "23:00 - 23:59");
     }
@@ -209,7 +234,7 @@ mod tests {
         };
         let block = crate::week_grid::week_days(&[meeting], &[summer], rome)[0].blocks[0];
         let selection = SlotSelection::between(summer, block.start_minute, block.start_minute, 30);
-        let form = selection.form_times();
+        let form = selection.form_times(rome);
         assert_eq!(
             (form.date, form.start, form.end),
             (summer, time(10, 0), time(10, 30))
@@ -217,18 +242,40 @@ mod tests {
     }
 
     #[test]
+    fn a_block_in_the_hour_a_switch_skips_starts_when_the_clock_resumes() {
+        // Rome goes from 02:00 to 03:00 on 28 March 2027: 02:00 to 02:59 do not exist.
+        let rome = chrono_tz::Europe::Rome;
+        let switch = NaiveDate::from_ymd_opt(2027, 3, 28).unwrap();
+        let form = |start: i64, end: i64| {
+            let form = SlotSelection::between(switch, start, end - 30, 30).form_times(rome);
+            (form.start, form.end)
+        };
+        // Inside the skipped hour: it starts at 03:00 and keeps its half hour.
+        assert_eq!(form(120, 150), (time(3, 0), time(3, 30)));
+        // Ending inside it: it ends at 03:00.
+        assert_eq!(form(90, 150), (time(1, 30), time(3, 0)));
+        // From inside it to later: only the start moves.
+        assert_eq!(form(150, 240), (time(3, 0), time(4, 0)));
+        assert_eq!(form(600, 660), (time(10, 0), time(11, 0)));
+        // A day without a switch keeps every time.
+        let day = NaiveDate::from_ymd_opt(2027, 3, 21).unwrap();
+        let plain = SlotSelection::between(day, 120, 120, 30).form_times(rome);
+        assert_eq!((plain.start, plain.end), (time(2, 0), time(2, 30)));
+    }
+
+    #[test]
     fn a_double_click_meeting_has_the_default_length_from_its_slot() {
         // 13:45 on a 15-minute grid, inside or outside a picked block alike.
         let meeting = SlotSelection::starting_at(day(), 13 * 60 + 45, 30);
-        let form = meeting.form_times();
+        let form = meeting.form_times(chrono::Utc);
         assert_eq!((form.start, form.end), (time(13, 45), time(14, 15)));
         // On an hour grid the meeting is still half an hour.
         let hourly = SlotSelection::starting_at(day(), 13 * 60, 30);
-        assert_eq!(hourly.form_times().end, time(13, 30));
+        assert_eq!(hourly.form_times(chrono::Utc).end, time(13, 30));
         // At the end of the day it stops at midnight, which the form shows as 23:59.
         let late = SlotSelection::starting_at(day(), 23 * 60 + 45, 30);
         assert_eq!(late.end_minute, MINUTES_PER_DAY);
-        assert_eq!(late.form_times().end, time(23, 59));
+        assert_eq!(late.form_times(chrono::Utc).end, time(23, 59));
     }
 
     #[test]

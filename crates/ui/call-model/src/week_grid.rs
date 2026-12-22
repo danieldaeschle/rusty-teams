@@ -441,6 +441,15 @@ pub fn week_days<Tz: TimeZone + Copy>(
                 } else {
                     wall_minute(event.end, date, zone)
                 };
+                // On the day the clock goes back, a meeting across the repeated hour can end
+                // at an earlier wall-clock time than it starts: it keeps its real length.
+                let end_minute = if end_minute > start_minute {
+                    end_minute
+                } else {
+                    let length =
+                        (event.end.min(day_end) - event.start.max(day_start)).num_minutes();
+                    (start_minute + length).min(MINUTES_PER_DAY)
+                };
                 spans.push((index, start_minute, end_minute.max(start_minute + 1)));
             }
             WeekDay {
@@ -1088,6 +1097,42 @@ mod tests {
                 Utc.with_ymd_and_hms(2027, 3, 28, 22, 0, 0).unwrap(),
             )
         );
+    }
+
+    #[test]
+    fn a_meeting_across_the_repeated_hour_keeps_its_real_length() {
+        // Rome goes back from 03:00 to 02:00 on 31 October 2027. From 02:45 summer time
+        // to 02:15 winter time is half an hour that ends at an earlier wall-clock time.
+        let rome = chrono_tz::Europe::Rome;
+        let switch = date(2027, 10, 31);
+        let across = CalendarEvent {
+            start: Utc.with_ymd_and_hms(2027, 10, 31, 0, 45, 0).unwrap(),
+            end: Utc.with_ymd_and_hms(2027, 10, 31, 1, 15, 0).unwrap(),
+            ..event(0, 0, 0)
+        };
+        let days = week_days(&[across], &[switch], rome);
+        assert_eq!(block_minutes(&days), [(165, 195)]);
+    }
+
+    #[test]
+    fn a_whole_days_block_across_a_switch_is_all_day_in_the_zone() {
+        // Midnight on 24 March (winter time) to 23:59 on 28 March (summer time).
+        let rome = chrono_tz::Europe::Rome;
+        let block = CalendarEvent {
+            start: Utc.with_ymd_and_hms(2027, 3, 23, 23, 0, 0).unwrap(),
+            end: Utc.with_ymd_and_hms(2027, 3, 28, 21, 59, 0).unwrap(),
+            ..event(0, 0, 0)
+        };
+        assert!(is_effective_all_day(&block, rome));
+        assert_eq!(
+            all_day_dates(&block, rome),
+            (date(2027, 3, 24), date(2027, 3, 29))
+        );
+        // With the start's offset for both ends, the end reads 22:59.
+        assert!(!is_effective_all_day(
+            &block,
+            FixedOffset::east_opt(3600).unwrap()
+        ));
     }
 
     #[test]
