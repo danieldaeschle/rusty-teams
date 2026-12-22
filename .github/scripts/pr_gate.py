@@ -27,9 +27,9 @@ UI_NOTIFY_FILES = ("toast", "agent_toast", "ring_view", "meeting_view")
 # Every app crate draws, except these; app-ui-kit counts as a whole below.
 LOGIC_CRATES = ("agents-state", "base", "calendar-state", "call-model", "demo", "desktop", "state")
 UI_PATH_PATTERN = re.compile(
-    rf"^crates/app(?!-({'|'.join(LOGIC_CRATES)})/)(-[a-z-]+)?/src/({'|'.join(UI_DIRECTORIES)})/"
-    rf"|^crates/app-notify/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
-    r"|^crates/app/src/[^/]+_view\.rs$|^crates/app-ui-kit/src/|/locales/"
+    rf"^crates/(app|ui/(?!({'|'.join(LOGIC_CRATES)})/)[a-z-]+)/src/({'|'.join(UI_DIRECTORIES)})/"
+    rf"|^crates/ui/notify/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
+    r"|^crates/app/src/[^/]+_view\.rs$|^crates/ui/ui-kit/src/|/locales/"
 )
 IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\(|<img\s|<video\s|github\.com/user-attachments/|\.(png|jpe?g|gif|webp|mp4|webm)\b", re.IGNORECASE)
 ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rusty-teams/issues/|(?<![\w/&])#)(\d+)\b")

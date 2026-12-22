@@ -66,8 +66,16 @@ const FEATURES: &[(&str, &[&str])] = &[
     ),
 ];
 
-fn crates_folder() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+fn ui_folder() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui")
+}
+
+/// `app-call` lives in `crates/ui/call`.
+fn crate_folder(name: &str) -> std::path::PathBuf {
+    match name.strip_prefix("app-") {
+        Some(folder) => ui_folder().join(folder),
+        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(name),
+    }
 }
 
 /// The `app-*` crates a manifest names, in any dependency table.
@@ -78,7 +86,7 @@ fn app_dependencies(name: &str) -> BTreeSet<String> {
 }
 
 fn dependencies(name: &str) -> BTreeSet<String> {
-    let manifest = crates_folder().join(name).join("Cargo.toml");
+    let manifest = crate_folder(name).join("Cargo.toml");
     let text = fs::read_to_string(&manifest).expect("read manifest");
     let mut in_dependencies = false;
     let mut found = BTreeSet::new();
@@ -134,8 +142,11 @@ fn the_base_knows_no_service() {
 #[test]
 fn no_crate_root_imports_a_whole_crate() {
     let mut globs = Vec::new();
-    for entry in fs::read_dir(crates_folder()).expect("read crates directory") {
-        let folder = entry.expect("directory entry").path();
+    let folders = fs::read_dir(ui_folder())
+        .expect("read ui directory")
+        .map(|entry| entry.expect("directory entry").path())
+        .chain([crate_folder("app")]);
+    for folder in folders {
         for file in ["src/lib.rs", "src/main.rs", "src/views/mod.rs"] {
             let path = folder.join(file);
             let Ok(text) = fs::read_to_string(&path) else {
@@ -168,12 +179,12 @@ fn every_app_crate_has_a_layer() {
         .chain(FEATURES.iter().map(|(name, _)| *name))
         .chain(["app"])
         .collect();
-    let unknown: Vec<String> = fs::read_dir(crates_folder())
+    let unknown: Vec<String> = fs::read_dir(ui_folder())
         .expect("read crates directory")
         .map(|entry| entry.expect("directory entry"))
         .filter(|entry| entry.path().join("Cargo.toml").is_file())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("app") && !known.contains(name.as_str()))
+        .map(|entry| format!("app-{}", entry.file_name().to_string_lossy()))
+        .filter(|name| !known.contains(name.as_str()))
         .collect();
     assert!(
         unknown.is_empty(),

@@ -32,7 +32,7 @@ Not run: Windows.
 """
 
 BACKEND_FILE = ChangedFile("crates/chatsvc/src/window.rs", 20, 5)
-UI_FILE = ChangedFile("crates/app-conversation/src/views/conversation.rs", 10, 2)
+UI_FILE = ChangedFile("crates/ui/conversation/src/views/conversation.rs", 10, 2)
 
 
 def make(title="fix(chat): a sent image no longer blinks", body=GOOD_BODY, files=None, labels=None, issue_labels=None):
@@ -142,13 +142,13 @@ class GateTests(unittest.TestCase):
 
     def test_agent_forms_toasts_and_ui_kit_count_as_ui_code(self):
         for path in (
-            "crates/app-agents/src/agents/settings_forms.rs",
-            "crates/app-notify/src/notify/toast.rs",
-            "crates/app-ui-kit/src/channel_tabs.rs",
-            "crates/app-cards/src/views/adaptive_card.rs",
-            "crates/app-viewers/src/views/image_viewer.rs",
-            "crates/app-widgets/src/views/avatar.rs",
-            "crates/app-settings/src/settings/general.rs",
+            "crates/ui/agents/src/agents/settings_forms.rs",
+            "crates/ui/notify/src/notify/toast.rs",
+            "crates/ui/ui-kit/src/channel_tabs.rs",
+            "crates/ui/cards/src/views/adaptive_card.rs",
+            "crates/ui/viewers/src/views/image_viewer.rs",
+            "crates/ui/widgets/src/views/avatar.rs",
+            "crates/ui/settings/src/settings/general.rs",
             "crates/app/src/views/shell.rs",
         ):
             self.assertIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
@@ -156,8 +156,8 @@ class GateTests(unittest.TestCase):
     def test_engine_code_needs_no_screenshot(self):
         for path in (
             "crates/core/src/engine.rs",
-            "crates/app-agents-state/src/agents/runs/wakeups.rs",
-            "crates/app-notify/src/notify/center.rs",
+            "crates/ui/agents-state/src/agents/runs/wakeups.rs",
+            "crates/ui/notify/src/notify/center.rs",
         ):
             self.assertNotIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
 
