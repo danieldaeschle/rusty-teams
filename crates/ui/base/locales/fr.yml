@@ -779,6 +779,8 @@ calls:
     rooms_none: "Aucune salle trouvée. Vous pouvez toujours saisir un lieu."
     room_available: "Disponible"
     room_unavailable: "Non disponible"
+    rooms_series_hint: "La disponibilité concerne la première réunion. Une salle peut refuser une série sans date de fin."
+    rooms_not_booked: "Réunion créée, mais les salles ne sont peut-être pas réservées : seul Outlook peut les réserver. %{url}"
     teams_link_added: Le lien de réunion Teams est ajouté
     err_read_only: "Les réunions ne peuvent pas être planifiées en mode lecture seule."
     err_title: "Ajoutez un titre."

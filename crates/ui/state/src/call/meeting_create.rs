@@ -61,6 +61,14 @@ pub fn create_warning(
     }
 }
 
+/// Only Outlook books rooms for sure: a room usually refuses an invitation from outside the
+/// organization, such as one sent by Google.
+pub fn rooms_warning(join_url: &str, room_count: usize, outlook_written: bool) -> Option<String> {
+    (room_count > 0 && !outlook_written).then(|| {
+        app_base::ui_locale::tr_with("calls.meeting.rooms_not_booked", &[("url", join_url)])
+    })
+}
+
 pub struct CreatedAcrossTargets {
     pub event: CreatedEvent,
     pub warning: Option<String>,
@@ -92,6 +100,7 @@ pub async fn create_across_targets(
     let mut first_id = String::new();
     let mut invited = false;
     let mut caldav_save_only = false;
+    let mut outlook_written = false;
     for target in targets {
         match write_target(
             launcher.as_ref(),
@@ -109,6 +118,7 @@ pub async fn create_across_targets(
                 if first_id.is_empty() {
                     first_id = written.id;
                 }
+                outlook_written |= target.provider == CalendarProvider::Outlook;
                 invited |= written.invited;
                 caldav_save_only |= written.caldav_save_only;
             }
@@ -123,7 +133,8 @@ pub async fn create_across_targets(
         }
     }
     let invitations = event.attendees.len() + event.rooms.len();
-    let warning = create_warning(&join_url, invitations, invited, caldav_save_only);
+    let warning = create_warning(&join_url, invitations, invited, caldav_save_only)
+        .or_else(|| rooms_warning(&join_url, event.rooms.len(), outlook_written));
     if warning.is_some() {
         crate::diagnostics::record("meeting created without sending invitations");
     }
@@ -305,6 +316,14 @@ mod tests {
         assert!(invitations_missing(1, false));
         assert!(!invitations_missing(1, true));
         assert!(!invitations_missing(0, false));
+    }
+
+    #[test]
+    fn rooms_without_an_outlook_write_are_reported_as_maybe_not_booked() {
+        let url = "https://teams.microsoft.com/l/meetup-join/x";
+        assert!(rooms_warning(url, 1, false).is_some_and(|text| text.contains(url)));
+        assert!(rooms_warning(url, 1, true).is_none());
+        assert!(rooms_warning(url, 0, false).is_none());
     }
 
     #[test]

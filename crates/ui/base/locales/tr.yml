@@ -779,6 +779,8 @@ calls:
     rooms_none: "Oda bulunamadı. Yine de bir konum yazabilirsiniz."
     room_available: "Uygun"
     room_unavailable: "Uygun değil"
+    rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
+    rooms_not_booked: "Toplantı oluşturuldu, ancak odalar ayrılmamış olabilir: odaları yalnızca Outlook ayırabilir. %{url}"
     teams_link_added: Teams toplantı bağlantısı eklendi
     show_as: Şöyle göster
     show_as_free: Boş

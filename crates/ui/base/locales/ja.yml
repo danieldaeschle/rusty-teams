@@ -747,6 +747,8 @@ calls:
     rooms_none: "会議室が見つかりません。場所は入力できます。"
     room_available: "空き"
     room_unavailable: "空きなし"
+    rooms_series_hint: "空き状況は最初の会議のものです。終了日のない定期的な会議は、会議室に辞退されることがあります。"
+    rooms_not_booked: "会議を作成しましたが、会議室は予約されていない可能性があります。予約できるのは Outlook だけです。%{url}"
     teams_link_added: Teams 会議のリンクが追加されます
     show_as: 予定の公開方法
     show_as_free: 空き時間

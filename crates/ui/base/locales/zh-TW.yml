@@ -779,6 +779,8 @@ calls:
     rooms_none: "找不到會議室。您仍可輸入位置。"
     room_available: "可用"
     room_unavailable: "無法使用"
+    rooms_series_hint: "可用性僅針對第一次會議。會議室可能會拒絕沒有結束日期的系列會議。"
+    rooms_not_booked: "會議已建立,但會議室可能未預訂:只有 Outlook 可以預訂。%{url}"
     teams_link_added: 已加入 Teams 會議連結
     show_as: 顯示為
     show_as_free: 空閒

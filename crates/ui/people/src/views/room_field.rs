@@ -1,17 +1,20 @@
 //! "Add a room or location" of a new meeting: rooms of the organization with their
 //! availability and size, or any typed place.
 
+use std::collections::HashSet;
+use std::time::Duration;
+
 use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{
-    Backspace, Enter, Input, InputEvent, InputState, MoveDown, MoveUp,
+    Backspace, Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp,
 };
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ElementExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use graph::MeetingRoom;
 
-use super::new_chat::{CHIP_REMOVE_SIZE, INPUT_MIN_WIDTH};
+use super::new_chat::{CHIP_REMOVE_SIZE, INPUT_MIN_WIDTH, floating_list};
 use super::switcher::clamp_highlight;
 use super::widgets::icon;
 use crate::app_state::AppState;
@@ -24,6 +27,7 @@ const SUGGESTED_LIMIT: usize = 3;
 const RESULT_LIMIT: usize = 5;
 /// Rooms asked for availability at once: seven requests of twenty.
 const STATUS_LIMIT: usize = 140;
+const CHECK_DEBOUNCE: Duration = Duration::from_millis(250);
 const ROW_HEIGHT: f32 = 40.;
 const LIST_MAX_HEIGHT: f32 = 220.;
 const ICON_SIZE: f32 = 28.;
@@ -53,10 +57,21 @@ pub struct RoomField {
     open: bool,
     /// "Browse all rooms" was picked.
     browsing: bool,
-    highlighted: Option<usize>,
+    /// The text was there before browsing, so it does not filter until it is changed.
+    ignore_text: bool,
+    /// The meeting is a series.
+    repeats: bool,
+    /// Address of the room the arrow keys are on. Not its row: the rows move when the
+    /// availability arrives.
+    highlighted: Option<String>,
+    /// Where the field was drawn, for the floating list.
+    bounds: Bounds<Pixels>,
+    /// Rooms already asked for the current time, with or without an answer.
+    asked: HashSet<String>,
     list_scroll: ScrollHandle,
     load: Option<Task<()>>,
     check: Option<Task<()>>,
+    check_more: Option<Task<()>>,
     _subscription: Subscription,
 }
 
@@ -90,10 +105,15 @@ impl RoomField {
             picked: Vec::new(),
             open: false,
             browsing: false,
+            ignore_text: false,
+            repeats: false,
             highlighted: None,
+            bounds: Bounds::default(),
+            asked: HashSet::new(),
             list_scroll: ScrollHandle::new(),
             load: None,
             check: None,
+            check_more: None,
             _subscription: subscription,
         };
         field.load_rooms(cx);
@@ -115,6 +135,11 @@ impl RoomField {
             self.people = people;
             cx.notify();
         }
+    }
+
+    pub fn set_repeats(&mut self, repeats: bool, cx: &mut Context<Self>) {
+        self.repeats = repeats;
+        cx.notify();
     }
 
     /// The time the rooms are checked for; `None` while the form has no valid one.
@@ -149,38 +174,55 @@ impl RoomField {
     /// never shows as free for a time it was not checked for.
     fn check_rooms(&mut self, cx: &mut Context<Self>) {
         self.statuses.clear();
+        self.asked.clear();
         self.check = None;
+        self.check_more = None;
         cx.notify();
-        let (RoomList::Loaded(rooms), Some((start, end))) = (&self.rooms, self.window) else {
+        let RoomList::Loaded(rooms) = &self.rooms else {
             return;
         };
-        let mut addresses: Vec<String> = self
-            .picked
-            .iter()
-            .chain(rooms)
-            .map(|room| room.address.clone())
+        let rooms: Vec<MeetingRoom> = self.picked.iter().chain(rooms).cloned().collect();
+        self.check = self.ask(rooms, cx);
+    }
+
+    /// A long list is not asked for as a whole, so the rooms now shown may be missing.
+    fn check_shown(&mut self, cx: &mut Context<Self>) {
+        let mut rooms = self.picked.clone();
+        rooms.extend(self.results(cx));
+        if let Some(task) = self.ask(rooms, cx) {
+            self.check_more = Some(task);
+        }
+    }
+
+    /// Asks for the first rooms that were not asked for this time yet.
+    fn ask(&self, rooms: Vec<MeetingRoom>, cx: &mut Context<Self>) -> Option<Task<()>> {
+        let (start, end) = self.window?;
+        let mut seen = HashSet::new();
+        let addresses: Vec<String> = rooms
+            .into_iter()
+            .map(|room| room.address)
+            .filter(|address| !self.asked.contains(address) && seen.insert(address.clone()))
+            .take(STATUS_LIMIT)
             .collect();
-        let mut seen = std::collections::HashSet::new();
-        addresses.retain(|address| seen.insert(address.clone()));
-        addresses.truncate(STATUS_LIMIT);
         if addresses.is_empty() {
-            return;
+            return None;
         }
         let app = self.app.clone();
-        self.check = Some(cx.spawn(async move |this, cx| {
-            // The time changes with every typed digit.
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(250))
-                .await;
-            let answer = app.update(cx, |state, _| state.room_statuses(addresses, start, end));
+        Some(cx.spawn(async move |this, cx| {
+            // The time and the text change with every typed character.
+            cx.background_executor().timer(CHECK_DEBOUNCE).await;
+            let answer = app.update(cx, |state, _| {
+                state.room_statuses(addresses.clone(), start, end)
+            });
             if let Ok(statuses) = answer.await {
                 this.update(cx, |field, cx| {
-                    field.statuses = statuses;
+                    field.asked.extend(addresses);
+                    field.statuses.extend(statuses);
                     cx.notify();
                 })
                 .ok();
             }
-        }));
+        }))
     }
 
     fn status(&self, room: &MeetingRoom) -> Option<RoomStatus> {
@@ -200,7 +242,11 @@ impl RoomField {
             })
             .cloned()
             .collect();
-        let query = self.query_text(cx);
+        let query = if self.ignore_text {
+            String::new()
+        } else {
+            self.query_text(cx)
+        };
         let mut results = match (query.is_empty(), self.browsing) {
             (true, false) => {
                 return suggested_rooms(&free, &self.statuses, self.people, SUGGESTED_LIMIT);
@@ -224,7 +270,10 @@ impl RoomField {
         match event {
             InputEvent::Change => {
                 self.open = true;
+                self.ignore_text = false;
                 self.highlighted = None;
+                self.list_scroll.scroll_to_item(0);
+                self.check_shown(cx);
             }
             InputEvent::Focus => {
                 self.open = true;
@@ -241,14 +290,20 @@ impl RoomField {
     fn close(&mut self) {
         self.open = false;
         self.browsing = false;
+        self.ignore_text = false;
         self.highlighted = None;
+        self.list_scroll.scroll_to_item(0);
     }
 
     fn add(&mut self, room: MeetingRoom, window: &mut Window, cx: &mut Context<Self>) {
         self.picked.push(room);
-        self.query
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        // Text kept while browsing can be a place of its own; a filter has done its job.
+        if !self.ignore_text {
+            self.query
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
         self.close();
+        self.check_shown(cx);
         cx.notify();
     }
 
@@ -261,23 +316,31 @@ impl RoomField {
 
     fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.browsing = true;
+        self.ignore_text = true;
         self.open = true;
         self.highlighted = None;
+        self.check_shown(cx);
         self.query.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
     }
 
+    fn is_highlighted(&self, room: &MeetingRoom) -> bool {
+        self.highlighted.as_deref() == Some(room.address.as_str())
+    }
+
     fn move_highlight(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let count = self.results(cx).len();
+        let results = self.results(cx);
+        let count = results.len();
         if count == 0 {
             return;
         }
-        let next = match self.highlighted {
+        let current = results.iter().position(|room| self.is_highlighted(room));
+        let next = match current {
             None if delta > 0 => 0,
             None => count - 1,
             Some(current) => clamp_highlight(current, delta, count),
         };
-        self.highlighted = Some(next);
+        self.highlighted = Some(results[next].address.clone());
         self.list_scroll.scroll_to_item(next);
         cx.notify();
     }
@@ -285,8 +348,9 @@ impl RoomField {
     /// Enter picks only a room chosen with the arrow keys: typed text can be a place of its own.
     fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let room = self
-            .highlighted
-            .and_then(|index| self.results(cx).into_iter().nth(index));
+            .results(cx)
+            .into_iter()
+            .find(|room| self.is_highlighted(room));
         match room {
             Some(room) => self.add(room, window, cx),
             None => {
@@ -393,7 +457,7 @@ impl RoomField {
             .items_center()
             .rounded(px(6.))
             .cursor_pointer()
-            .when(self.highlighted == Some(index), |row| {
+            .when(self.is_highlighted(&room), |row| {
                 row.bg(theme::popup_hover())
             })
             .hover(|row| row.bg(theme::popup_hover()))
@@ -431,7 +495,7 @@ impl RoomField {
         if !self.open {
             return None;
         }
-        let typed = !self.query_text(cx).is_empty();
+        let typed = !self.ignore_text && !self.query_text(cx).is_empty();
         let results = self.results(cx);
         let note = match &self.rooms {
             RoomList::Loading => Some(tr("calls.meeting.rooms_loading")),
@@ -464,11 +528,6 @@ impl RoomField {
             v_flex()
                 .id("meeting-room-popup")
                 .debug_selector(|| ROOM_POPUP_TAG.into())
-                .absolute()
-                .top(relative(1.))
-                .left_0()
-                .w_full()
-                .mt(px(4.))
                 .p(px(6.))
                 .rounded(px(10.))
                 .flyout_surface()
@@ -541,6 +600,18 @@ impl Render for RoomField {
             .relative()
             .w_full()
             .debug_selector(|| ROOM_FIELD_TAG.into())
+            .on_prepaint({
+                let field = cx.entity();
+                move |bounds, _, cx| field.update(cx, |field, _| field.bounds = bounds)
+            })
+            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                // Otherwise Escape closes the whole dialog and loses the form.
+                if this.open {
+                    this.close();
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
             .capture_action(cx.listener(move |this, _: &MoveUp, window, cx| {
                 if focused(this, window, cx) && this.open {
                     this.move_highlight(-1, cx);
@@ -592,9 +663,17 @@ impl Render for RoomField {
                             .child(Input::new(&self.query).appearance(false).bordered(false)),
                     ),
             )
+            .children((self.repeats && !self.picked.is_empty()).then(|| {
+                div()
+                    .px(px(8.))
+                    .pb(px(6.))
+                    .text_size(px(DETAIL_SIZE))
+                    .text_color(theme::text_muted())
+                    .child(tr("calls.meeting.rooms_series_hint"))
+            }))
             .children(
                 self.render_popup(cx)
-                    .map(|popup| deferred(popup).with_priority(gpui_kit::base::POPUP_PRIORITY)),
+                    .map(|popup| floating_list(self.bounds, popup)),
             )
     }
 }
@@ -614,7 +693,7 @@ mod tests {
 
     use super::{BROWSE_ROOMS_TAG, ROOM_FIELD_TAG, RoomField};
     use crate::app_state::{AppState, Mode};
-    use crate::call::RoomStatus;
+    use crate::call::{RoomList, RoomStatus};
 
     fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<RoomField>) {
         cx.update(gpui_kit::init);
@@ -753,5 +832,80 @@ mod tests {
         assert!(click(BROWSE_ROOMS_TAG, 0.));
         assert!(!click("new-meeting/room/row/1", 0.));
         field.read_with(cx, |field, _| assert_eq!(names(field.picked()), ["Basalt"]));
+    }
+
+    #[gpui_kit::test]
+    fn the_highlight_stays_on_its_room_when_the_availability_reorders_the_list(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, field) = open(cx);
+        field.update(cx, |field, cx| {
+            field.open = true;
+            field.move_highlight(1, cx);
+            assert_eq!(
+                field.highlighted.as_deref(),
+                Some("room-aurora@example.com")
+            );
+            field
+                .statuses
+                .insert("room-aurora@example.com".into(), RoomStatus::Unavailable);
+            assert_eq!(names(&field.results(cx)), ["Basalt", "Delta", "Ember"]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_the_list_first(cx: &mut TestAppContext) {
+        let (handle, field) = open(cx);
+        focus(handle, &field, cx);
+        step(handle, cx, |window, cx| window.input("Lobby", cx));
+        field.update(cx, |field, _| field.open = true);
+        step(handle, cx, |window, cx| window.press("escape", cx));
+        field.read_with(cx, |field, cx| {
+            assert!(!field.open);
+            assert_eq!(field.typed_location(cx).as_deref(), Some("Lobby"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn browsing_shows_every_room_and_keeps_the_typed_text(cx: &mut TestAppContext) {
+        let (handle, field) = open(cx);
+        focus(handle, &field, cx);
+        step(handle, cx, |window, cx| window.input("aur", cx));
+        field.read_with(cx, |field, cx| assert_eq!(field.results(cx).len(), 1));
+        step(handle, cx, |window, cx| {
+            field.update(cx, |field, cx| field.browse(window, cx))
+        });
+        field.read_with(cx, |field, cx| {
+            assert_eq!(field.results(cx).len(), 6);
+            assert_eq!(field.typed_location(cx).as_deref(), Some("aur"));
+        });
+        step(handle, cx, |window, cx| window.input("o", cx));
+        field.read_with(cx, |field, cx| {
+            assert_eq!(names(&field.results(cx)), ["Aurora"])
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_room_that_was_not_asked_yet_is_checked(cx: &mut TestAppContext) {
+        let (handle, field) = open(cx);
+        field.update(cx, |field, _| {
+            field.asked.remove("room-cedar@example.com");
+            field.statuses.remove("room-cedar@example.com");
+        });
+        step(handle, cx, |window, cx| {
+            field.update(cx, |field, cx| {
+                let RoomList::Loaded(rooms) = &field.rooms else {
+                    panic!("no rooms");
+                };
+                field.add(rooms[2].clone(), window, cx);
+            })
+        });
+        settle(cx);
+        field.read_with(cx, |field, _| {
+            assert_eq!(
+                field.status(&field.picked[0]),
+                Some(RoomStatus::Unavailable)
+            );
+        });
     }
 }

@@ -568,6 +568,8 @@ calls:
     rooms_none: "Geen ruimten gevonden. Je kunt nog steeds een locatie typen."
     room_available: "Beschikbaar"
     room_unavailable: "Niet beschikbaar"
+    rooms_series_hint: "De beschikbaarheid geldt voor de eerste vergadering. Een ruimte kan een reeks zonder einddatum weigeren."
+    rooms_not_booked: "Vergadering gemaakt, maar de ruimten zijn mogelijk niet gereserveerd: alleen Outlook kan ze reserveren. %{url}"
     teams_link_added: De koppeling naar de Teams-vergadering is toegevoegd
 calendar:
   peek:

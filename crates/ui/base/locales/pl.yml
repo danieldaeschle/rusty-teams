@@ -779,6 +779,8 @@ calls:
     rooms_none: "Nie znaleziono sal. Nadal możesz wpisać lokalizację."
     room_available: "Dostępna"
     room_unavailable: "Niedostępna"
+    rooms_series_hint: "Dostępność dotyczy pierwszego spotkania. Sala może odrzucić serię bez daty zakończenia."
+    rooms_not_booked: "Utworzono spotkanie, ale sale mogą nie być zarezerwowane: może je zarezerwować tylko Outlook. %{url}"
     teams_link_added: Dodano link do spotkania w Teams
     show_as: Pokaż jako
     show_as_free: Wolny

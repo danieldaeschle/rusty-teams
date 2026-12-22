@@ -134,6 +134,8 @@ impl MeetingForm {
 
     fn set_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
         self.repeat = repeat;
+        self.room
+            .update(cx, |room, cx| room.set_repeats(repeat != Repeat::Never, cx));
         cx.notify();
     }
 

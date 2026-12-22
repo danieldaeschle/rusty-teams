@@ -779,6 +779,8 @@ calls:
     rooms_none: "No rooms found. You can still type a location."
     room_available: "Available"
     room_unavailable: "Unavailable"
+    rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
+    rooms_not_booked: "Meeting created, but its rooms may not be booked: only Outlook can book them. %{url}"
     teams_link_added: Teams meeting link is added
     show_as: Show as
     show_as_free: Free

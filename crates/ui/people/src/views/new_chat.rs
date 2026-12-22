@@ -2,9 +2,11 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::{Align, POPUP_PRIORITY, Placement, Positioner};
+use gpui_kit::component::ElementExt as _;
 use gpui_kit::component::{
     h_flex,
-    input::{Backspace, Enter, Input, InputEvent, InputState, MoveDown, MoveUp},
+    input::{Backspace, Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -59,6 +61,23 @@ pub fn chip_selector(index: usize) -> String {
 /// Debug selector of the button that removes a picked person.
 pub fn chip_remove_selector(index: usize) -> String {
     format!("{}/remove", chip_selector(index))
+}
+
+/// A suggestion list under `field`, as wide as it, on top of the dialog. It moves above the
+/// field or up along it where the window has no room below.
+pub(super) fn floating_list(
+    field: Bounds<Pixels>,
+    list: impl IntoElement + Styled + 'static,
+) -> impl IntoElement {
+    deferred(
+        Positioner::side(field)
+            .placement(Placement::Bottom)
+            .align(Align::Start)
+            .offset(px(4.))
+            .margin(px(8.))
+            .child(list.mt_0().w(field.size.width)),
+    )
+    .with_priority(POPUP_PRIORITY)
 }
 
 /// How a people field lays out in a window narrower than `below_window_width`, where
@@ -529,6 +548,8 @@ pub struct NewChatDraft {
     form_field: bool,
     floating: bool,
     results_scroll: ScrollHandle,
+    /// Where the field was drawn, for the floating list.
+    bounds: Bounds<Pixels>,
     allow_email_invite: bool,
     narrow: Option<NarrowField>,
     remote: Vec<Pick>,
@@ -568,6 +589,7 @@ impl NewChatDraft {
             form_field: false,
             floating: false,
             results_scroll: ScrollHandle::new(),
+            bounds: Bounds::default(),
             allow_email_invite: false,
             narrow: None,
             remote: Vec::new(),
@@ -783,6 +805,7 @@ impl NewChatDraft {
     fn on_query_changed(&mut self, cx: &mut Context<Self>) {
         self.popup_open = true;
         self.highlighted = 0;
+        self.results_scroll.scroll_to_item(0);
         self.generation += 1;
         self.search = None;
         self.searching = false;
@@ -1206,20 +1229,12 @@ impl NewChatDraft {
             );
         if self.floating {
             let panel = panel
-                .absolute()
-                .top(relative(1.))
-                .left_0()
-                .w_full()
                 // Empty parts of the dialog take no focus, so the input does not blur there.
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.popup_open = false;
                     cx.notify();
                 }));
-            return Some(
-                deferred(panel)
-                    .with_priority(gpui_kit::base::POPUP_PRIORITY)
-                    .into_any_element(),
-            );
+            return Some(floating_list(self.bounds, panel).into_any_element());
         }
         if self.form_field {
             return Some(panel.w_full().into_any_element());
@@ -1448,6 +1463,18 @@ impl Render for NewChatDraft {
         v_flex()
             .relative()
             .debug_selector(|| PEOPLE_FIELD_TAG.into())
+            .on_prepaint({
+                let field = cx.entity();
+                move |bounds, _, cx| field.update(cx, |field, _| field.bounds = bounds)
+            })
+            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                // Otherwise Escape closes the whole dialog and loses the form.
+                if this.floating && this.popup_visible(cx) {
+                    this.popup_open = false;
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
             .w_full()
             .flex_none()
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
@@ -1850,6 +1877,8 @@ mod tests {
             assert_eq!(click(PEOPLE_FIELD_TAG, 0.), (true, 0));
             assert_eq!(click("people-field/results/0", 0.), (false, 1));
             assert_eq!(click(PEOPLE_FIELD_TAG, 0.), (true, 1));
+            visual.simulate_keystrokes("escape");
+            draft.read_with(cx, |draft, _| assert!(!draft.popup_open));
         }
 
         #[gpui_kit::test]

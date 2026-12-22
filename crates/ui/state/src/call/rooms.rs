@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use chatsvc::PersonSchedule;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use futures_util::future::join_all;
 use graph::MeetingRoom;
 use tokio::sync::oneshot;
@@ -13,6 +13,8 @@ use crate::runtime;
 
 /// Rooms one `getSchedule` request asks for; Graph accepts at most 20.
 pub const SCHEDULE_CHUNK: usize = 20;
+
+const SHORTEST_WINDOW_MINUTES: i64 = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoomList {
@@ -115,11 +117,13 @@ impl AppState {
         let Some(launcher) = self.call_launcher.clone() else {
             return receiver;
         };
+        // A meeting can be shorter than one slot of the answer. `statuses` looks at the real end.
+        let asked_end = end.max(start + Duration::minutes(SHORTEST_WINDOW_MINUTES));
         runtime::spawn(async move {
             let answers = join_all(
                 addresses
                     .chunks(SCHEDULE_CHUNK)
-                    .map(|chunk| launcher.schedules(chunk, start, end)),
+                    .map(|chunk| launcher.schedules(chunk, start, asked_end)),
             )
             .await;
             let mut all = RoomStatuses::new();
@@ -138,7 +142,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use chatsvc::BusyTime;
-    use chrono::{Duration, TimeZone as _};
+    use chrono::TimeZone as _;
 
     use super::*;
 
