@@ -62,11 +62,11 @@ impl CalendarState {
         // A meeting a delete under way took out gets the change too, for when the delete fails.
         for delete in &mut self.deletes_under_way {
             for (selected, response) in week_changes {
-                if same_source_event(&delete.event, selected)
-                    && let Some(answer) = &mut delete.grid_answer
-                    && only_from.is_none_or(|from| *answer == from)
+                if let Some(copy) = &mut delete.grid
+                    && same_source_event(copy, selected)
+                    && only_from.is_none_or(|from| copy.response == from)
                 {
-                    *answer = *response;
+                    copy.response = *response;
                 }
             }
             for (selected, response) in agenda_changes {
@@ -89,10 +89,14 @@ impl CalendarState {
     fn delete_started(&mut self, event: CalendarEvent, grid_answer: Option<ResponseType>) -> u64 {
         self.deletes_started += 1;
         let number = self.deletes_started;
+        let grid = grid_answer.map(|response| CalendarEvent {
+            response,
+            ..event.clone()
+        });
         self.deletes_under_way.push(DeleteUnderWay {
             number,
             event,
-            grid_answer,
+            grid,
         });
         number
     }
@@ -109,7 +113,8 @@ impl CalendarState {
     /// Delete `number` failed: the meeting comes back with the answers replies since left it.
     fn delete_failed(&mut self, number: u64, cx: &mut Context<Self>) {
         if let Some(delete) = self.delete_ended(number) {
-            self.restore_calendar_event(delete.event, delete.grid_answer, cx);
+            let grid_answer = delete.grid.map(|copy| copy.response);
+            self.restore_calendar_event(delete.event, grid_answer, cx);
         }
         self.raise_notice(app_base::ui_locale::tr("calls.notice.delete_failed"), cx);
     }
@@ -463,17 +468,24 @@ impl CalendarState {
         cx: &mut Context<Self>,
     ) -> ReplyShown {
         let agenda_loads = self.agenda_loads(cx);
+        // A meeting a delete under way took out counts among each list's copies: the reply changes
+        // it, and puts it back if it fails, for when the delete fails.
+        let deletes = &self.deletes_under_way;
         let agenda: Vec<CalendarEvent> = self
             .app
             .upgrade()
             .map(|app| app.read(cx).calendar_events.clone())
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .chain(deletes.iter().map(|delete| delete.event.clone()))
+            .collect();
         let week = &self.calendar_week;
         let grid = || {
             week.events
                 .iter()
                 .chain(&week.source_events)
                 .chain(&week.restored_events)
+                .chain(deletes.iter().filter_map(|delete| delete.grid.as_ref()))
         };
         // The answer shows on every copy of a picked event, also one `answered` passed over (an
         // agenda copy that lacks the series master): each side keeps all of its copies' answers.
@@ -808,8 +820,8 @@ pub(crate) struct DeleteUnderWay {
     number: u64,
     /// The copy it deleted, as the agenda gets it back.
     event: CalendarEvent,
-    /// The answer the grid's copy showed, if the grid held one.
-    grid_answer: Option<ResponseType>,
+    /// The grid's copy, with the answer it showed, if the grid held one.
+    grid: Option<CalendarEvent>,
 }
 
 /// What a reply changed on screen, to put back if it fails.
@@ -1588,6 +1600,56 @@ mod tests {
         assert_eq!(
             monday_answers(&app, &calendar, cx),
             [Some(Tentative), Some(NotResponded), Some(NotResponded)]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_started_during_a_delete_puts_back_the_deleted_copies(cx: &mut TestAppContext) {
+        use ResponseType::{Declined, NotResponded, Tentative};
+        let (app, calendar) = reply_test_lists(cx);
+        let agenda = app.read_with(cx, |state, _| state.calendar_events.clone());
+        let monday = agenda[0].clone();
+        let delete = calendar.update(cx, |state, cx| {
+            let grid_answer = state.grid_answer(&monday);
+            state.remove_calendar_event(&monday, cx);
+            state.delete_started(monday.clone(), grid_answer)
+        });
+        // An agenda poll brings Monday back before the delete reached the server; the grid still
+        // lacks it. Monday is declined from the agenda, the reply fails, then the delete.
+        app.update(cx, |state, cx| state.apply_calendar(agenda.clone(), cx));
+        calendar.update(cx, |state, cx| {
+            let shown = state.show_reply(|event| event.object_id == "monday", Declined, cx);
+            state.reply_failed(shown, cx);
+            state.delete_failed(delete, cx);
+        });
+        assert_eq!(
+            monday_answers(&app, &calendar, cx),
+            [Some(Tentative), Some(NotResponded), Some(NotResponded)]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_that_goes_through_during_a_delete_stays(cx: &mut TestAppContext) {
+        use ResponseType::Declined;
+        let (app, calendar) = reply_test_lists(cx);
+        let agenda = app.read_with(cx, |state, _| state.calendar_events.clone());
+        let monday = agenda[0].clone();
+        calendar.update(cx, |state, cx| {
+            let grid_answer = state.grid_answer(&monday);
+            state.remove_calendar_event(&monday, cx);
+            let delete = state.delete_started(monday.clone(), grid_answer);
+            // A series reply from Tuesday answers the deleted Monday too.
+            let shown = state.show_reply(
+                |event| ["monday", "tuesday"].contains(&event.object_id.as_str()),
+                Declined,
+                cx,
+            );
+            state.reply_went_through(shown.number, Declined);
+            state.delete_failed(delete, cx);
+        });
+        assert_eq!(
+            monday_answers(&app, &calendar, cx),
+            [Some(Declined), Some(Declined), Some(Declined)]
         );
     }
 
