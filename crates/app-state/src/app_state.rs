@@ -1681,12 +1681,17 @@ impl AppState {
         launcher.set_default_camera(self.call_camera.clone());
         launcher.set_default_mic(self.call_mic);
         let generation = self.personal_realtime_generation;
+        let expected_launcher = launcher.clone();
         self.call_launcher = Some(launcher);
         cx.spawn(async move |this, cx| {
             while let Some(event) = ring_rx.recv().await {
                 let updated = this.update(cx, |state, cx| {
                     if state.personal_session.is_none()
                         || state.personal_realtime_generation != generation
+                        || !state
+                            .call_launcher
+                            .as_ref()
+                            .is_some_and(|current| Arc::ptr_eq(current, &expected_launcher))
                     {
                         return false;
                     }

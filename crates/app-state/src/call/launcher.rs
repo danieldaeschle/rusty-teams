@@ -270,9 +270,6 @@ impl CallLauncher {
             crate::diagnostics::record(
                 "calls: personal engine ready (personal trouter / cpconv)",
             );
-            engine.set_default_camera(running.default_camera.lock().expect("camera lock").clone());
-            engine.set_default_mic(*running.default_mic.lock().expect("mic lock"));
-            running.engine.send_replace(Some(engine));
             while let Some(event) = events.recv().await {
                 on_event(event);
             }
@@ -362,9 +359,6 @@ impl CallLauncher {
             crate::diagnostics::record(
                 "calls: personal engine ready (personal trouter / cpconv)",
             );
-            engine.set_default_camera(running.default_camera.lock().expect("camera lock").clone());
-            engine.set_default_mic(*running.default_mic.lock().expect("mic lock"));
-            running.engine.send_replace(Some(engine));
             while let Some(event) = events.recv().await {
                 on_event(event);
             }
@@ -718,20 +712,25 @@ where
         starts.begin();
         let (done_tx, done_rx) = watch::channel(false);
         let fut = start();
-        let handle = tokio::spawn(async move {
-            struct DoneGuard(watch::Sender<bool>);
-            impl Drop for DoneGuard {
-                fn drop(&mut self) {
-                    let _ = self.0.send(true);
-                }
+        let handle = {
+            let mut attempt = starts.attempt.lock().expect("attempt lock");
+            if starts.cancelled.load(Ordering::SeqCst) {
+                return None;
             }
-            let _guard = DoneGuard(done_tx);
-            fut.await
-        });
-        {
-            *starts.attempt.lock().expect("attempt lock") = Some(handle.abort_handle());
+            let handle = tokio::spawn(async move {
+                struct DoneGuard(watch::Sender<bool>);
+                impl Drop for DoneGuard {
+                    fn drop(&mut self) {
+                        let _ = self.0.send(true);
+                    }
+                }
+                let _guard = DoneGuard(done_tx);
+                fut.await
+            });
+            *attempt = Some(handle.abort_handle());
             *starts.attempt_done.lock().expect("attempt_done lock") = Some(done_rx);
-        }
+            handle
+        };
         let outcome = handle.await;
         {
             *starts.attempt.lock().expect("attempt lock") = None;

@@ -347,8 +347,11 @@
       let unregistered = null;
       if (state.token) {
         try {
+          const deleteHeaders = IS_PERSONAL
+            ? {'X-Skypetoken': state.token}
+            : {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'};
           const response = await fetch(`${state.registrar}/${state.epid}`, {
-            method: 'DELETE', headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'}});
+            method: 'DELETE', headers: deleteHeaders});
           unregistered = response.status;
         } catch (error) {}
       }
