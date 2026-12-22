@@ -200,5 +200,10 @@ pub fn migrate(connection: &mut Connection) -> Result<()> {
         transaction.pragma_update(None, "user_version", index as i64 + 1)?;
         transaction.commit()?;
     }
+    // These optional indexes do not change the stored schema or data format. Keep the
+    // existing schema version so earlier binaries can still open the database.
+    if let Err(error) = connection.execute_batch(include_str!("query_indexes.sql")) {
+        log::warn!("query indexes not created: {error}");
+    }
     Ok(())
 }

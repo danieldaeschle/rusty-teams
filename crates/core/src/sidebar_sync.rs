@@ -145,16 +145,39 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     fn drop_chats_hidden_by_chatsvc(&self, states: Option<&[ConversationState]>) -> Result<()> {
+        let states = states.unwrap_or_default();
         let reported: Vec<&str> = states
-            .unwrap_or_default()
             .iter()
             .filter(|state| state.hidden == Some(true))
             .map(|state| state.id.as_str())
             .collect();
-        let hidden_by_time: Vec<&str> = states
-            .unwrap_or_default()
+        let timed_ids: Vec<String> = states
             .iter()
-            .filter(|state| self.cached_chat_hidden_by_time(state))
+            .filter(|state| state.hidden_at_ms.is_some())
+            .map(|state| state.id.clone())
+            .collect();
+        let cached_times = self
+            .store
+            .chat_last_message_times(&timed_ids)
+            .unwrap_or_else(|_| {
+                // Preserve the best-effort per-chat lookup on a bulk read failure.
+                // Explicit server hide flags must still be applied.
+                timed_ids
+                    .iter()
+                    .filter_map(|id| self.store.chat(id).ok().flatten())
+                    .map(|chat| (chat.id, chat.last_message_at))
+                    .collect()
+            });
+        let hidden_by_time: Vec<&str> = states
+            .iter()
+            .filter(|state| {
+                let Some(hidden_at_ms) = state.hidden_at_ms else {
+                    return false;
+                };
+                cached_times.get(&state.id).is_some_and(|last_message_at| {
+                    last_message_at.is_none_or(|last| last.timestamp_millis() <= hidden_at_ms)
+                })
+            })
             .map(|state| state.id.as_str())
             .collect();
         let now = Utc::now();
@@ -174,18 +197,6 @@ impl<R: Remote> SyncEngine<R> {
         })?;
         self.store.remove_chats(&hidden)?;
         Ok(())
-    }
-
-    fn cached_chat_hidden_by_time(&self, state: &ConversationState) -> bool {
-        let Some(hidden_at_ms) = state.hidden_at_ms else {
-            return false;
-        };
-        match self.store.chat(&state.id) {
-            Ok(Some(chat)) => chat
-                .last_message_at
-                .is_none_or(|last| last.timestamp_millis() <= hidden_at_ms),
-            _ => false,
-        }
     }
 
     async fn refresh_app_channel_horizon(&self) -> i64 {

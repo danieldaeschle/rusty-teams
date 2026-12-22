@@ -43,6 +43,7 @@ pub use discarded_uploads::DiscardedUpload;
 pub use error::{Error, Result};
 pub use image_files::ImageFileCache;
 pub use keyring_lock::{keyring_lock, try_keyring_lock};
+pub use messages::MessageChanges;
 pub use migrations::latest_version;
 pub use models::{
     ActivityRecord, AgentMeetingRecord, AgentProposalMention, AgentProposalRecord,
