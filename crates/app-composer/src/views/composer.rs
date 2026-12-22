@@ -1551,6 +1551,10 @@ impl Composer {
         if self.voice_recording.is_some() {
             return;
         }
+        // Do not overwrite newer text or attachments typed while recording.
+        if !self.draft.text().trim().is_empty() || self.tray.has_chips() {
+            return;
+        }
         if let Some(pending) = self.pending_restore.take() {
             self.restore(&pending, window, cx);
         }
