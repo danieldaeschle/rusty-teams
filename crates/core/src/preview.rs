@@ -458,10 +458,12 @@ pub(crate) fn moves_the_chat(record: &MessageRecord) -> bool {
 
 /// The line of an "added" event: someone who added only themselves joined the chat. The chat
 /// listing and the stored event both read it from the [`RosterEvent`], so they give the same line.
+/// A member named without an id is someone else, as a guest can be.
 fn added_preview(roster: &RosterEvent) -> &'static str {
-    let joined = roster.initiator_id.as_deref().is_some_and(|initiator| {
-        !roster.member_ids.is_empty() && roster.member_ids.iter().all(|id| id == initiator)
-    });
+    let joined = roster.unknown_members == 0
+        && roster.initiator_id.as_deref().is_some_and(|initiator| {
+            !roster.member_ids.is_empty() && roster.member_ids.iter().all(|id| id == initiator)
+        });
     if joined {
         USER_JOINED_PREVIEW
     } else {
@@ -992,20 +994,25 @@ mod tests {
     #[test]
     fn a_stored_member_event_gets_the_line_the_chat_listing_gives_it() {
         let user = |id: &str| serde_json::json!({"user": {"id": id}});
-        for (members, initiator) in [
-            (serde_json::json!([{"id": "me"}]), user("me")),
-            (serde_json::json!([{"id": "other"}]), user("me")),
+        let (joined, added) = (USER_JOINED_PREVIEW, USER_ADDED_PREVIEW);
+        for (members, initiator, expected) in [
+            (serde_json::json!([{"id": "me"}]), user("me"), joined),
+            (serde_json::json!([{"id": "other"}]), user("me"), added),
             (
                 serde_json::json!([{"id": "me"}, {"id": "other"}]),
                 user("me"),
+                added,
             ),
+            // A member without an id, as a guest can be, is someone else.
             (
                 serde_json::json!([{"id": "me"}, {"displayName": "Guest"}]),
                 user("me"),
+                added,
             ),
             (
                 serde_json::json!([{"id": "bot"}]),
                 serde_json::json!({"application": {"id": "bot"}}),
+                joined,
             ),
         ] {
             let message = graph_message(serde_json::json!({
@@ -1027,11 +1034,9 @@ mod tests {
                 call_event_json: Some(serde_json::json!({ "roster": roster }).to_string()),
                 ..MessageRecord::default()
             };
-            assert_eq!(
-                OwnedPreview::from_record(&record).text,
-                OwnedPreview::from_graph(&message).text,
-                "members {members}"
-            );
+            let line = OwnedPreview::from_record(&record).text;
+            assert_eq!(line, OwnedPreview::from_graph(&message).text, "{members}");
+            assert_eq!(line.as_deref(), Some(expected), "{members}");
         }
     }
 
