@@ -564,6 +564,7 @@ fn layout_record(
                 general: channel.general,
                 hidden: channel.hidden,
                 substrate_group_id: channel.substrate_group_id,
+                threaded: channel.threaded,
                 tabs: channel
                     .tabs
                     .into_iter()

@@ -2669,6 +2669,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
                 .filter(|channel| channel.team_id == *team_id)
                 .map(|channel| ChannelLayoutRecord {
                     substrate_group_id: None,
+                    threaded: false,
                     channel_id: channel.id.clone(),
                     general: channel.name == "General",
                     hidden: channel.id == DEMO_HIDDEN_CHANNEL,

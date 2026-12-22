@@ -1111,6 +1111,7 @@ mod tests {
                 .iter()
                 .map(|id| (*id).to_owned())
                 .collect(),
+            threaded_channel_ids: Vec::new(),
             notifications: HashMap::new(),
             mentions: Default::default(),
         }

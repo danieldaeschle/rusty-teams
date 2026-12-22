@@ -4642,6 +4642,7 @@ mod tests {
                     hidden: false,
                     rights: Default::default(),
                     hidden_channel_ids: vec![],
+                    threaded_channel_ids: Vec::new(),
                     notifications: Default::default(),
                     mentions: Default::default(),
                 });
