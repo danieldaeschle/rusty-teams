@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = 8;
+  const VERSION = 9;
   const GLOBAL_NAME = '__chatsvcTrouter';
   const BINDING_NAME = '__chatsvcRealtime';
   const EPID_KEY = '__chatsvcEpid';
@@ -50,7 +50,7 @@
   };
 
   const state = {
-    token: null, host: null, epid: loadEpid(), socket: null, ready: false,
+    token: null, host: null, registrar: REGISTRAR, epid: loadEpid(), socket: null, ready: false,
     closed: false, activity: 'inactive', sentActivity: null, activityAckId: 0, activityTimer: null, activityResendTimer: null, pendingReplies: new Map(), ackCounter: 0, lastFrameAt: 0, registeredAt: 0, retry: 0, reconnectTimer: null, queue: [],
   };
 
@@ -185,7 +185,7 @@
       registrationId: state.epid, nodeId: '',
       transports: {TROUTER: [{context: '', path: state.surl, ttl: 3600}]},
     };
-    const response = await fetch(REGISTRAR, {
+    const response = await fetch(state.registrar, {
       method: 'POST', body: JSON.stringify(body),
       headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True',
         'Content-Type': 'application/json', Accept: 'application/json, text/javascript'},
@@ -316,6 +316,12 @@
     ensure: (config) => {
       state.token = config.token;
       state.host = config.host;
+      if (config.registrar) {
+        try {
+          const discovered = new URL(config.registrar, location.origin);
+          if (discovered.origin === location.origin) state.registrar = discovered.href.replace(/\/$/, '');
+        } catch (error) {}
+      }
       setActivity(config.activity);
       connect();
       if (state.ready) {
@@ -335,7 +341,7 @@
       let unregistered = null;
       if (state.token) {
         try {
-          const response = await fetch(`${REGISTRAR}/${state.epid}`, {
+          const response = await fetch(`${state.registrar}/${state.epid}`, {
             method: 'DELETE', headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'}});
           unregistered = response.status;
         } catch (error) {}
