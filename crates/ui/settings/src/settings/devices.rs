@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use crate::app_state::AppState;
 use crate::call::CameraPreview;
+use crate::call::second_ringer::{SecondRinger, ringer_from_entry};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 use crate::views::camera_menu::{CameraMenu, background_items, demo_devices};
@@ -326,6 +327,7 @@ impl DevicesView {
             self.audio_devices.output_entries(),
             self.audio_devices.input_entries(),
         );
+        let ringer_row = self.second_ringer_row(&outputs, cx);
         let speaker_label = label_of(&outputs, &output, &tr("calls.prejoin.default_device"));
         let microphone_label = label_of(&inputs, &input, &tr("calls.prejoin.default_device"));
         let music_view = view.clone();
@@ -353,6 +355,7 @@ impl DevicesView {
                 ),
             )
             .into_any_element(),
+            ringer_row.into_any_element(),
             self.auto_gain_row(mic, cx).into_any_element(),
             self.noise_suppression_row(mic, cx).into_any_element(),
             toggle_row(
@@ -383,6 +386,32 @@ impl DevicesView {
             )
             .into_any_element(),
         ]
+    }
+
+    fn second_ringer_row(&self, outputs: &[DeviceEntry], cx: &App) -> Div {
+        let chosen = self.app.read(cx).second_ringer.clone();
+        let options = ringer_options(outputs, chosen);
+        let current = options
+            .iter()
+            .find(|option| option.chosen)
+            .map(|option| option.label.clone())
+            .unwrap_or_default();
+        let choices = options
+            .into_iter()
+            .map(|option| {
+                let app = self.app.clone();
+                Choice::new(option.label, option.chosen, move |cx| {
+                    app.update(cx, |state, cx| {
+                        state.select_second_ringer(option.ringer.clone(), cx)
+                    })
+                })
+            })
+            .collect();
+        control_row(
+            tr("settings.devices.second_ringer"),
+            tr("settings.devices.second_ringer_detail"),
+            select("settings-second-ringer", current, false, choices),
+        )
     }
 
     fn auto_gain_row(&self, mic: MicSettings, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -569,6 +598,48 @@ impl DevicesView {
     }
 }
 
+#[derive(Debug, PartialEq)]
+struct RingerOption {
+    label: String,
+    ringer: Option<SecondRinger>,
+    chosen: bool,
+}
+
+/// None, the connected devices, and the chosen one also while it is not connected.
+fn ringer_options(outputs: &[DeviceEntry], chosen: Option<SecondRinger>) -> Vec<RingerOption> {
+    let connected: Vec<_> = outputs.iter().filter_map(ringer_from_entry).collect();
+    let found = chosen
+        .as_ref()
+        .and_then(|chosen| chosen.find_in(connected.clone(), Clone::clone));
+    let mut options = vec![RingerOption {
+        label: tr("settings.devices.no_second_ringer"),
+        ringer: None,
+        chosen: chosen.is_none(),
+    }];
+    options.extend(connected.into_iter().map(|ringer| RingerOption {
+        label: ringer.name.clone(),
+        chosen: Some(&ringer) == found.as_ref(),
+        ringer: Some(ringer),
+    }));
+    if let Some(missing) = chosen.filter(|_| found.is_none()) {
+        // No device at all means that the list is still loading.
+        let label = if options.len() == 1 {
+            missing.name.clone()
+        } else {
+            tr_with(
+                "settings.devices.second_ringer_missing",
+                &[("device", &missing.name)],
+            )
+        };
+        options.push(RingerOption {
+            label,
+            ringer: Some(missing),
+            chosen: true,
+        });
+    }
+    options
+}
+
 fn device_label(text: String) -> Div {
     div()
         .text_size(px(12.))
@@ -602,5 +673,57 @@ impl Render for DevicesView {
                     })
                 }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use calling::{DeviceChoice, DeviceEntry};
+
+    use super::ringer_options;
+    use crate::call::second_ringer::ringer_from_entry;
+
+    fn entry(choice: DeviceChoice, label: &str) -> DeviceEntry {
+        DeviceEntry {
+            choice,
+            label: label.into(),
+        }
+    }
+
+    fn device(id: &str, label: &str) -> DeviceEntry {
+        entry(DeviceChoice::Device(id.into()), label)
+    }
+
+    /// The labels in the menu, with a star before the chosen one.
+    fn menu(outputs: &[DeviceEntry], chosen: Option<&DeviceEntry>) -> Vec<String> {
+        ringer_options(outputs, chosen.and_then(ringer_from_entry))
+            .into_iter()
+            .map(|option| format!("{}{}", if option.chosen { "*" } else { "" }, option.label))
+            .collect()
+    }
+
+    #[test]
+    fn exactly_one_second_ringer_is_chosen_and_a_missing_one_says_so() {
+        let default = entry(DeviceChoice::SystemDefault, "Default device");
+        let left = device("left", "Monitor");
+        let right = device("right", "Monitor");
+        let outputs = [default.clone(), left.clone(), right.clone()];
+        assert_eq!(menu(&outputs, None), ["*None", "Monitor", "Monitor"]);
+        assert_eq!(menu(&outputs, Some(&left)), ["None", "*Monitor", "Monitor"]);
+        assert_eq!(
+            menu(&outputs, Some(&right)),
+            ["None", "Monitor", "*Monitor"]
+        );
+        let with_a_new_id = device("old id", "Monitor");
+        assert_eq!(
+            menu(&outputs, Some(&with_a_new_id)),
+            ["None", "*Monitor", "Monitor"]
+        );
+        let speakers = device("speakers", "Speakers");
+        assert_eq!(
+            menu(&[default.clone(), speakers], Some(&left)),
+            ["None", "Speakers", "*Monitor (not connected)"]
+        );
+        assert_eq!(menu(&[default], Some(&left)), ["None", "*Monitor"]);
     }
 }

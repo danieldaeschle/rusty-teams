@@ -176,7 +176,7 @@ Feature parity with the Microsoft Teams desktop client.
 |---|---|---|
 | Test call (Echo bot) | Done | Native libwebrtc audio, call view, mini window, mute, devices |
 | Call test report | Done | After every call a pseudonymized JSON and Markdown report lands in the app data folder `call-reports` (newest 30): timeline, SDP summary, stats every 2 s as min / max / last, features used with result, notices, end reason. People, e-mails, phone numbers, ids, URL queries, IPs, ICE credentials, fingerprints and chat text never reach the file. Toast "Test report saved" with Open folder; Settings > Devices switch, default on. Demo calls write one too |
-| Incoming call: ring, accept, decline | Partial | Ring toast, ring tone, missed call in Activity, registrar endpoint, attach + accept. Built from the Teams code, not yet rung by a second person |
+| Incoming call: ring, accept, decline | Partial | Ring toast, ring tone, also on a second device picked as "Secondary ringer" in Settings > Devices, missed call in Activity, registrar endpoint, attach + accept. Built from the Teams code, not yet rung by a second person |
 | 1:1 and group calls | Partial | Phone button, Calling and Ringing tiles, end notices, direct to mixer renegotiation. Not yet tried with a second person |
 | Join a meeting from a chat | Done | Join button from the live meeting state, joins muted, roster tiles, lobby, Leave and End meeting. Audio only. Live at engine level with up to 9 anonymous guests: roster, lobby, audio both ways, End meeting. The chat Join button itself not driven live |
 | Screen share on Wayland and macOS | Done | System picker: desktop ScreenCast portal on Wayland, ScreenCaptureKit on macOS |

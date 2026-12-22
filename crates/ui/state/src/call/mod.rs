@@ -17,6 +17,7 @@ pub mod reminder;
 pub mod remote_command;
 pub mod rooms;
 pub mod schedule;
+pub mod second_ringer;
 pub mod share_actions;
 pub mod speed_dial;
 pub mod system_mic;

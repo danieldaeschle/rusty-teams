@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "Mantiene la cancellazione dell'eco e disattiva il resto"
     report: Salva un report di test dopo ogni chiamata
     report_detail: "Pseudonimizzato, resta su questo computer"
+    no_second_ringer: "Nessuna"
+    second_ringer: "Suoneria secondaria"
+    second_ringer_detail: "Squilla anche qui quando ricevi una chiamata"
+    second_ringer_missing: "%{device} (non connesso)"
     soft_focus_high: Alta
     soft_focus_low: Bassa
     soft_focus_medium: Media

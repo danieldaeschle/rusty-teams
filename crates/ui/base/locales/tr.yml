@@ -72,6 +72,10 @@ settings:
     music_mode_detail: Yankı engellemeyi korur, geri kalanını kapatır
     report: Her aramadan sonra bir test raporu kaydet
     report_detail: Takma adlandırılmış, bu bilgisayarda kalır
+    no_second_ringer: "Yok"
+    second_ringer: "İkincil zil"
+    second_ringer_detail: "Biri sizi aradığında burada da çalar"
+    second_ringer_missing: "%{device} (bağlı değil)"
     soft_focus_high: Yüksek
     soft_focus_low: Düşük
     soft_focus_medium: Orta
