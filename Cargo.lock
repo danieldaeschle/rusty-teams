@@ -507,6 +507,7 @@ dependencies = [
  "chrono",
  "gpui-kit",
  "graph",
+ "log",
  "mcp",
  "serde_json",
  "session",

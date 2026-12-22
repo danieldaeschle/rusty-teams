@@ -1343,7 +1343,7 @@ mod tests {
         });
         let http = NativeHttp::new(Duration::from_secs(2), 64).unwrap();
         let answer = http
-            .exchange(&Request::binary_get(&url), None)
+            .exchange(&Request::binary_get(&url), None, &mut false)
             .await
             .unwrap();
         assert_eq!(answer.status, 413);
@@ -1378,7 +1378,7 @@ mod tests {
         });
         let http = NativeHttp::new(Duration::from_secs(2), 64).unwrap();
         let answer = http
-            .exchange(&Request::binary_get(&url), None)
+            .exchange(&Request::binary_get(&url), None, &mut false)
             .await
             .unwrap();
         assert_eq!(answer.status, 413);

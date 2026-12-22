@@ -47,7 +47,7 @@ impl Session {
     /// No app tab. When the browser stands on the microsoft sign-in the session ran out
     /// (the daily timeout), that is a sign-in and not a missing tab.
     pub(crate) async fn no_app_tab(&self) -> Error {
-        match self.transport.diagnose().await {
+        match self.transport.diagnose(self.config.apps).await {
             Ok(diagnosis) if diagnosis.login_pending => {
                 Error::LoginRequired("sign in in the browser window".into())
             }
