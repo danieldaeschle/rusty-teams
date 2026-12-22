@@ -118,9 +118,12 @@ class RenderTests(TemporaryFolder):
 
     def test_a_nested_expression_fails_instead_of_losing_a_license(self):
         self.write("MIT.txt")
+        self.write("Apache-2.0.txt")
         (self.root / "a").mkdir()
-        with self.assertRaisesRegex(LicenseError, "Unicode-3.0"):
-            render([package("a", self.root / "a", "(MIT OR ISC) AND Unicode-3.0")], [], self.root)
+        for choice in ("MIT OR ISC", "MIT OR Apache-2.0 OR ISC"):
+            crate = package("a", self.root / "a", f"({choice}) AND Unicode-3.0")
+            with self.subTest(choice), self.assertRaisesRegex(LicenseError, "Unicode-3.0"):
+                render([crate], [], self.root)
 
     def test_a_crate_with_only_the_notice_of_its_icons_gets_its_own_license_too(self):
         self.write("Apache-2.0.txt", "Apache License")

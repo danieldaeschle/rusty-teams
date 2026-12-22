@@ -176,9 +176,9 @@ def read(path: Path) -> str:
 def standard_texts(package: dict, texts: Path) -> list[str]:
     """For a crate without a license file: the first license of its expression we have a text for."""
     expression = package["license"] or ""
-    # `MIT/Apache-2.0` is the old spelling of OR. AND needs every text. A nested expression
-    # finds no text and fails below.
-    alternatives = re.split(r"\s+OR\s+|/", expression)
+    # `MIT/Apache-2.0` is the old spelling of OR. AND needs every text. Splitting a nested
+    # expression could lose a license it needs, so that one fails below.
+    alternatives = [] if "(" in expression else re.split(r"\s+OR\s+|/", expression)
     for alternative in alternatives:
         paths = [texts / f"{name.strip()}.txt" for name in alternative.split(" AND ")]
         if all(path.is_file() for path in paths):
