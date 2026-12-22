@@ -16,6 +16,7 @@ use crate::ical::{
 use super::discovery::{DiscoverResult, discover, reject_https_downgrade, resolve_url};
 use super::xml::{calendar_query_body, parse_calendar_query, parse_multistatus, propfind_body};
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone)]
@@ -41,7 +42,9 @@ pub struct CalDavClient {
 
 impl CalDavClient {
     pub fn new(username: impl Into<String>, password: impl Into<String>) -> Result<Self> {
+        session::ensure_crypto_provider();
         let http = Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 let previous = attempt.previous().last().map(|u| u.as_str()).unwrap_or("");

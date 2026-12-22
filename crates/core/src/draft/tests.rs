@@ -807,6 +807,27 @@ fn mentions_from_html_come_back_as_at_text() {
 }
 
 #[test]
+fn a_bot_mention_keeps_its_place_after_a_literal_with_the_same_name() {
+    let spans = html_to_spans("<p>@Wiki literal <at id=\"0\">Wiki</at> real</p>");
+    let bot = crate::MentionInfo {
+        user_id: None,
+        name: "Wiki".into(),
+        id: Some(0),
+        target_id: Some("bot-1".into()),
+        group: false,
+        group_kind: None,
+    };
+    let (draft, mentions) = Draft::from_spans_with_mentions(&spans, &[bot]);
+    assert_eq!(draft.text(), "@Wiki literal @Wiki real");
+    assert_eq!(mentions.len(), 1);
+    assert!(matches!(
+        &mentions[0].target,
+        graph::MentionTarget::Bot { bot_id, app_id: None } if bot_id == "bot-1"
+    ));
+    assert_eq!(mentions[0].draft_range(&draft, 0), Some(14..19));
+}
+
+#[test]
 fn pasted_markdown_is_detected() {
     assert!(has_markdown("see **this**"));
     assert!(has_markdown("- a\n- b"));
