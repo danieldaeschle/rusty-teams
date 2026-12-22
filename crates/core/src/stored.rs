@@ -1035,13 +1035,15 @@ pub(crate) fn push_plain(text: &mut String, spans: &[Span]) {
     }
 }
 
-/// Own, not deleted. Whether the conversation supports the write is the engine's call.
+/// Own, not deleted, and not a voice note (editing replaces properties and would strip the audio card).
 pub fn can_edit(record: &MessageRecord, my_user_id: &str) -> bool {
-    !record.deleted && record.sender_id.as_deref() == Some(my_user_id)
+    !record.deleted
+        && record.sender_id.as_deref() == Some(my_user_id)
+        && audio_notes(record).is_empty()
 }
 
 pub fn can_delete(record: &MessageRecord, my_user_id: &str) -> bool {
-    can_edit(record, my_user_id)
+    !record.deleted && record.sender_id.as_deref() == Some(my_user_id)
 }
 
 /// Position in the message plus an FNV-1a hash of the URL, so two GIFs from the same host never share an id.
