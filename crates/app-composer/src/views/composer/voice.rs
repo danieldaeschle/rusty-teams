@@ -227,7 +227,9 @@ impl Composer {
             cx.spawn(async move |this, cx| {
                 let result = app_base::runtime::spawn(async move {
                     if let Some(mut child) = child {
-                        let _ = tokio::task::spawn_blocking(move || {
+                        let stop_path = path.display().to_string();
+                        let stop_err = err_read.clone();
+                        let stopped = tokio::task::spawn_blocking(move || {
                             if let Some(mut stdin) = child.stdin.take() {
                                 let _ = stdin.write_all(b"q\n");
                                 let _ = stdin.flush();
@@ -236,11 +238,23 @@ impl Composer {
                                 std::time::Instant::now() + std::time::Duration::from_secs(5);
                             loop {
                                 match child.try_wait() {
-                                    Ok(Some(_)) | Err(_) => break,
+                                    Ok(Some(status)) if status.success() => return Ok(()),
+                                    Ok(Some(status)) => {
+                                        return Err(format!(
+                                            "recorder exited with {status} (saved at {stop_path})"
+                                        ));
+                                    }
+                                    Err(error) => {
+                                        return Err(format!(
+                                            "could not wait for recorder: {error} (saved at {stop_path})"
+                                        ));
+                                    }
                                     Ok(None) if std::time::Instant::now() >= deadline => {
                                         let _ = child.kill();
                                         let _ = child.wait();
-                                        break;
+                                        return Err(format!(
+                                            "recorder did not finish within 5s (saved at {stop_path})"
+                                        ));
                                     }
                                     Ok(None) => {
                                         std::thread::sleep(std::time::Duration::from_millis(25));
@@ -248,7 +262,9 @@ impl Composer {
                                 }
                             }
                         })
-                        .await;
+                        .await
+                        .map_err(|error| stop_err.replace("%{detail}", &error.to_string()))?;
+                        stopped?;
                     }
                     let bytes = tokio::fs::read(&path)
                         .await

@@ -759,31 +759,28 @@ impl AudioNote {
 fn parse_iso_duration(value: &str) -> Option<u32> {
     let rest = value.strip_prefix("PT")?;
     let mut num = String::new();
-    let mut in_fraction = false;
-    let mut total: u32 = 0;
+    let mut total: f64 = 0.0;
     let mut seen = false;
     for ch in rest.chars() {
-        if ch.is_ascii_digit() {
-            if !in_fraction {
-                num.push(ch);
-            }
-        } else if ch == '.' && !in_fraction && !num.is_empty() {
-            in_fraction = true;
+        if ch.is_ascii_digit() || (ch == '.' && !num.contains('.')) {
+            num.push(ch);
         } else {
-            let part: u32 = num.parse().ok()?;
+            let part: f64 = num.parse().ok()?;
             num.clear();
-            in_fraction = false;
             let scale = match ch {
-                'H' => 3600,
-                'M' => 60,
-                'S' => 1,
+                'H' => 3600.0,
+                'M' => 60.0,
+                'S' => 1.0,
                 _ => return None,
             };
-            total = total.checked_add(part.checked_mul(scale)?)?;
+            total += part * scale;
             seen = true;
         }
     }
-    (seen && num.is_empty() && !in_fraction).then_some(total)
+    if !seen || !num.is_empty() || !total.is_finite() || total < 0.0 || total > u32::MAX as f64 {
+        return None;
+    }
+    Some(total.floor() as u32)
 }
 
 /// Extracts voice note cards (`application/vnd.microsoft.card.audio`) from a message.
