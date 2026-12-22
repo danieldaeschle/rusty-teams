@@ -283,8 +283,32 @@ mod tests {
             Some(r#"See <a href="https://x <ddd/> later <c0>hit</c0>"#),
             "",
         );
-        assert_eq!(result.snippet, "See...later hit");
-        assert_eq!(result.matches, [12..15]);
+        assert_eq!(result.snippet, "See ... later hit");
+        assert_eq!(result.matches, [14..17]);
+    }
+
+    #[test]
+    fn server_summaries_keep_one_space_around_ddd() {
+        let result = server_result(Some("end of one <ddd/> start of <c0>two</c0>"), "");
+        assert_eq!(result.snippet, "end of one ... start of two");
+        assert_eq!(result.matches, [24..27]);
+    }
+
+    #[test]
+    fn server_summaries_drop_leading_fragments_that_contain_highlight_markers() {
+        let result = server_result(
+            Some(r#"<ddd/>.example/a.<c0>js</c0>" rel="noreferrer">docs</a> more <c0>js</c0>"#),
+            "",
+        );
+        assert_eq!(result.snippet, "...docs more js");
+        assert_eq!(result.matches, [13..15]);
+    }
+
+    #[test]
+    fn server_summaries_keep_highlights_across_ddd() {
+        let result = server_result(Some("<c0>open <ddd/> close</c0> x"), "");
+        assert_eq!(result.snippet, "open ... close x");
+        assert_eq!(result.matches, [0..14]);
     }
 
     #[test]

@@ -15,7 +15,37 @@ use crate::stored::{AttachmentInfo, LOOP_CARD_TYPE, attachments};
 const MAX_PREVIEW_CHARS: usize = 200;
 const HIT_START: char = '\u{E000}';
 const HIT_END: char = '\u{E001}';
-const OTHER_TAGS: &str = "b strong i em s strike del sup sub u ins span font mark code a at br li emoji customemoji img input video thead tbody td th systemeventmessage";
+const OTHER_TAGS: [&str; 29] = [
+    "b",
+    "strong",
+    "i",
+    "em",
+    "s",
+    "strike",
+    "del",
+    "sup",
+    "sub",
+    "u",
+    "ins",
+    "span",
+    "font",
+    "mark",
+    "code",
+    "a",
+    "at",
+    "br",
+    "li",
+    "emoji",
+    "customemoji",
+    "img",
+    "input",
+    "video",
+    "thead",
+    "tbody",
+    "td",
+    "th",
+    "systemeventmessage",
+];
 
 pub const IMAGE_PREVIEW: &str = "Sent an image";
 pub const GIF_PREVIEW: &str = "\u{1F4F7} GIF";
@@ -74,34 +104,41 @@ pub struct TextPreview {
 
 /// HTML-to-text for a Substrate summary, keeping `<c0>` highlights and `<ddd/>` gaps.
 pub fn search_summary(summary: &str) -> HighlightedText {
-    let mut result = HighlightedText::default();
-    for (index, mut segment) in summary.split("<ddd/>").enumerate() {
-        if index > 0 {
-            result.text.push_str("...");
-            if let Some(end) = segment.find('>')
-                && !segment[..end].contains('<')
-                && end > 0
-                && matches!(segment.as_bytes()[end - 1], b'"' | b'\'')
-            {
-                segment = &segment[end + 1..];
-            }
-        }
-        let marked = segment.replace(HIT_START, "").replace(HIT_END, "");
-        let marked = marked
+    let segments: Vec<&str> = summary.split("<ddd/>").collect();
+    let mut marked = String::new();
+    for (index, segment) in segments.iter().enumerate() {
+        let sanitized = segment
+            .replace(HIT_START, "")
+            .replace(HIT_END, "")
             .replace("<c0>", "\u{E000}")
             .replace("</c0>", "\u{E001}");
+        let mut segment = sanitized.as_str();
+        if index > 0
+            && let Some(end) = segment.find('>')
+            && !segment[..end].contains('<')
+            && end > 0
+            && matches!(segment.as_bytes()[end - 1], b'"' | b'\'')
+        {
+            segment = &segment[end + 1..];
+        }
+        let leading_space = segment.chars().next().is_some_and(char::is_whitespace);
+        let trailing_space = segment.chars().next_back().is_some_and(char::is_whitespace);
         let mut parts = BodyParts::default();
-        collect(&html_to_spans(&escape_unknown_tags(&marked)), &mut parts);
+        collect(&html_to_spans(&escape_unknown_tags(segment)), &mut parts);
         let (text, _) = collapse_at_with_limit(&parts.text, &[], usize::MAX);
-        let marked = text.replace(HIT_START, "<c0>").replace(HIT_END, "</c0>");
-        let highlighted = split_highlights(&marked);
-        let offset = result.text.len();
-        result.text.push_str(&highlighted.text);
-        for range in highlighted.hits {
-            result.hits.push(range.start + offset..range.end + offset);
+        let text = text.replace(HIT_START, "<c0>").replace(HIT_END, "</c0>");
+        if index > 0 && leading_space && !text.is_empty() {
+            marked.push(' ');
+        }
+        marked.push_str(&text);
+        if index + 1 < segments.len() {
+            if trailing_space && !text.is_empty() {
+                marked.push(' ');
+            }
+            marked.push_str("<ddd/>");
         }
     }
-    result
+    split_highlights(&marked)
 }
 
 fn escape_unknown_tags(input: &str) -> String {
@@ -115,17 +152,14 @@ fn escape_unknown_tags(input: &str) -> String {
             .bytes()
             .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
             .count();
-        let name = &after[..len];
+        let name = after[..len].to_ascii_lowercase();
+        // Markers count as tags so a truncated marker at the end is dropped by the parser.
         let known = name.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
-            && (name.eq_ignore_ascii_case("c0")
-                || name.eq_ignore_ascii_case("ddd")
-                || crate::spans::BLOCK_ELEMENTS
-                    .iter()
-                    .chain(crate::spans::SKIPPED_ELEMENTS.iter())
-                    .any(|tag| tag.eq_ignore_ascii_case(name))
-                || OTHER_TAGS
-                    .split_ascii_whitespace()
-                    .any(|tag| tag.eq_ignore_ascii_case(name)));
+            && (name == "c0"
+                || name == "ddd"
+                || crate::spans::BLOCK_ELEMENTS.contains(&name.as_str())
+                || crate::spans::SKIPPED_ELEMENTS.contains(&name.as_str())
+                || OTHER_TAGS.contains(&name.as_str()));
         if known {
             out.push('<');
         } else {
