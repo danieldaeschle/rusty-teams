@@ -2,8 +2,8 @@
 
 pub mod views;
 
-use app_ui_kit::{render, theme};
-use app_widgets::{i18n, window_corners};
+use app_ui_kit::{render, theme, window_corners};
+use app_widgets::i18n;
 #[cfg(test)]
 use state::card_actions;
 use state::{app_state, card_inputs, card_state};

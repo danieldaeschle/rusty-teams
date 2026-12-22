@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme;
-use crate::views::widgets::icon;
+use crate::widgets::icon;
 
 pub const ROW_INSET: f32 = 12.;
 pub const SELECT_WIDTH: f32 = 216.;

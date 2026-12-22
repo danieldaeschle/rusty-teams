@@ -10,6 +10,5 @@ pub mod card_table;
 pub mod card_widgets;
 pub mod dialog_overlay;
 
-pub(crate) use app_ui_kit::{card_chart, widgets};
+pub(crate) use app_ui_kit::{card_chart, image_memory, widgets};
 pub(crate) use app_viewers::views::{image_menu, text_viewer};
-pub(crate) use app_widgets::views::image_memory;

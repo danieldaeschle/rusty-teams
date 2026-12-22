@@ -19,11 +19,10 @@ pub mod call_window;
 pub mod calls_page;
 pub mod prejoin_view;
 pub mod share_bar;
+pub mod transfer_picker;
 
 pub(crate) use app_conversation::views::conversation;
-pub(crate) use app_people::views::{new_chat, transfer_picker};
-pub(crate) use app_ui_kit::{scroll_edge, widgets};
+pub(crate) use app_people::views::{new_chat, switcher};
+pub(crate) use app_ui_kit::{scroll_edge, settings_rows, widgets};
 pub(crate) use app_viewers::views::image_viewer_host;
-pub(crate) use app_widgets::views::{
-    actions, avatar, camera_menu, settings_rows, shortcuts, title_bar,
-};
+pub(crate) use app_widgets::views::{actions, avatar, camera_menu, shortcuts, title_bar};

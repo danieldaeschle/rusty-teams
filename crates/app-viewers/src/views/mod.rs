@@ -5,5 +5,5 @@ pub mod lightbox;
 pub mod text_viewer;
 pub mod video_viewer;
 
-pub(crate) use app_ui_kit::widgets;
-pub(crate) use app_widgets::views::{avatar, file_badge, image_memory, shortcuts, title_bar};
+pub(crate) use app_ui_kit::{file_badge, image_memory, widgets};
+pub(crate) use app_widgets::views::{avatar, shortcuts, title_bar};

@@ -173,7 +173,7 @@ fn show_as_label(show_as: ShowAs) -> String {
     })
 }
 
-pub(super) fn labeled(label: &str, field: impl IntoElement) -> Div {
+pub fn labeled(label: &str, field: impl IntoElement) -> Div {
     v_flex()
         .gap(px(4.))
         .child(

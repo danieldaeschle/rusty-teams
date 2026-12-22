@@ -12,7 +12,6 @@ test-support = []
 doctest = false
 
 [dev-dependencies]
-app-base.workspace = true
 app-conversation = { workspace = true, features = ["test-support"] }
 app-state = { workspace = true, features = ["test-support"] }
 app-viewers = { workspace = true, features = ["test-support"] }
@@ -22,6 +21,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 store.workspace = true
 
 [dependencies]
+app-base.workspace = true
 app-call-model.workspace = true
 app-conversation.workspace = true
 app-people.workspace = true

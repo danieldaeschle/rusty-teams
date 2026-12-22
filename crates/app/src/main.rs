@@ -40,11 +40,9 @@ use app_settings::{linux_update, quit_confirm, reopen_view, settings};
 use app_sidebar::chat_filter;
 #[cfg(test)]
 use app_ui_kit::render;
-use app_ui_kit::{appearance, theme, zoom};
+use app_ui_kit::{appearance, theme, window_corners, zoom};
 use app_viewers::{mermaid, video_player};
-use app_widgets::{
-    active_appearance, active_locale, i18n, keyboard_layout, main_window, window_corners,
-};
+use app_widgets::{active_appearance, active_locale, i18n, keyboard_layout, main_window};
 #[cfg(windows)]
 use state::webview_sign_in;
 use state::{

@@ -4,8 +4,8 @@ use gpui_kit::*;
 use teams_core::FileKind;
 
 use super::widgets::icon;
-use crate::i18n::tr;
 use crate::theme;
+use app_base::ui_locale::tr;
 
 struct KindStyle {
     label: &'static str,
