@@ -472,7 +472,8 @@ impl<R: Remote> SyncEngine<R> {
                 })
             })
             .filter(|record| moves_the_chat(record) && !keeps_previous_line(record))
-            // Pages read one after the other can hold two versions of one message.
+            // A message edited between two pages can be read twice: the newer copy, as
+            // `MessageRecord::newer_than` picks it.
             .max_by_key(|record| (record.created_at, record.deleted, record.edited_at));
         let Some(line) = line else {
             return Ok(false);
