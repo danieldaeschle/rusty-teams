@@ -6,6 +6,7 @@ use session::{ApiResponse, App, GRAPH, Method, Request, RequestTrace, SPACES, Sc
 use url::{Position, Url};
 
 use crate::captions::{self, BotAction};
+use crate::end::EndKind;
 use crate::error::{Error, Result};
 use crate::organizer::{self, Invitee, Target};
 use crate::reaction::{DEFAULT_SKIN_TONE, Reaction, reaction_message};
@@ -224,19 +225,14 @@ pub fn routed_url(url: &str) -> Result<String> {
 
 const JOIN_RUNNING_LABEL: &str = "POST join running call";
 
-/// Answers in the 4xx range that say nothing about the call: sign-in, timeout, throttling.
-const NOT_A_REFUSAL: [&str; 3] = ["401", "408", "429"];
-
-/// Teams turned the join down, unlike a network or device problem on this side.
+/// The running call is gone, unlike a sign-in, throttling or network problem: those say
+/// nothing about the call, and hiding it would offer a new call that rings its people.
 pub fn is_refused_join(reason: &EndReason) -> bool {
     match reason {
-        EndReason::Remote(_) => true,
-        EndReason::Failed(text) => text
-            .split_once(&format!("{JOIN_RUNNING_LABEL} answered HTTP "))
-            .is_some_and(|(_, status)| {
-                status.starts_with('4')
-                    && !NOT_A_REFUSAL.iter().any(|code| status.starts_with(code))
-            }),
+        EndReason::Remote(kind) => !matches!(kind, EndKind::MediaError | EndKind::Other),
+        EndReason::Failed(text) => ["404", "410"]
+            .iter()
+            .any(|status| text.contains(&format!("{JOIN_RUNNING_LABEL} answered HTTP {status}"))),
         _ => false,
     }
 }
@@ -2071,8 +2067,12 @@ mod tests {
                 "signaling: {JOIN_RUNNING_LABEL} answered HTTP {status} reason"
             )))
         };
-        assert!(failed("403") && failed("404") && failed("410"));
-        assert!(!failed("401") && !failed("408") && !failed("429") && !failed("500"));
+        assert!(failed("404") && failed("410"));
+        assert!(
+            !failed("401") && !failed("403") && !failed("408") && !failed("429") && !failed("500")
+        );
+        assert!(is_refused_join(&EndReason::Remote(EndKind::NoAnswer)));
+        assert!(!is_refused_join(&EndReason::Remote(EndKind::MediaError)));
         assert!(!is_refused_join(&EndReason::Dropped));
     }
 

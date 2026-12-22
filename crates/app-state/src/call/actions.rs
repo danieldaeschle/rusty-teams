@@ -87,6 +87,13 @@ impl<'a> CallChatTarget<'a> {
     }
 }
 
+/// A call asked for in a group chat that waits until Teams said whether one already runs.
+pub struct PendingChatCall {
+    pub with_video: bool,
+    /// A window showed the chat when the call was asked for.
+    pub shown: bool,
+}
+
 /// The real report folder for the app. Tests of this crate get a temporary folder,
 /// so a test call never lands among the user's reports.
 #[cfg(not(test))]
@@ -386,23 +393,27 @@ impl AppState {
             self.start_test_call(cx);
             return;
         }
-        let group_chat = self.is_group_chat(conversation_id);
-        if group_chat && self.running_meeting(conversation_id).is_none() {
-            // The last answer never came, so ask again before anyone's phone rings.
-            if self.live_unknown.contains(conversation_id) {
-                self.fetch_live_meeting(conversation_id, cx);
-            }
-            // The live state is on its way: a new call now could ring everyone while a call
-            // already runs. Start once the answer says which.
+        if self.is_group_chat(conversation_id) && self.running_meeting(conversation_id).is_none() {
+            // The known state may be old: the change that started a call can be missed. Ask
+            // Teams before anyone's phone rings, `resume_pending_chat_call` goes on from there.
+            self.fetch_live_meeting(conversation_id, cx);
             if self.live_refreshing.contains_key(conversation_id) {
-                self.pending_chat_calls
-                    .insert(conversation_id.to_owned(), with_video);
+                let shown = self.shows_chat(conversation_id);
+                self.pending_chat_calls.insert(
+                    conversation_id.to_owned(),
+                    PendingChatCall { with_video, shown },
+                );
                 return;
             }
         }
+        self.place_chat_call(conversation_id, with_video, cx);
+    }
+
+    /// Joins what runs in the chat, or calls its members when nothing is known to run.
+    fn place_chat_call(&mut self, conversation_id: &str, with_video: bool, cx: &mut Context<Self>) {
         self.pending_chat_calls.remove(conversation_id);
         // A meeting runs in the group chat: a new call would ring the people who are in it.
-        if group_chat
+        if self.is_group_chat(conversation_id)
             && self
                 .running_meeting(conversation_id)
                 .is_some_and(|meeting| meeting.target().is_some())
@@ -2129,6 +2140,14 @@ impl AppState {
         })
     }
 
+    fn shows_chat(&self, conversation_id: &str) -> bool {
+        self.popped_out_chats.contains(conversation_id)
+            || self
+                .selection
+                .as_ref()
+                .is_some_and(|open| open.conversation_id() == conversation_id)
+    }
+
     pub(super) fn is_group_chat(&self, conversation_id: &str) -> bool {
         self.sidebar
             .chats
@@ -2188,11 +2207,7 @@ impl AppState {
         // or while its known call may have ended.
         let open_group = self.is_group_chat(conversation_id)
             && (self.live_meetings.contains_key(conversation_id)
-                || self.popped_out_chats.contains(conversation_id)
-                || self
-                    .selection
-                    .as_ref()
-                    .is_some_and(|open| open.conversation_id() == conversation_id));
+                || self.shows_chat(conversation_id));
         meeting_chat
             || open_group
             || matches!(
@@ -2255,21 +2270,18 @@ impl AppState {
             let result = receiver.await;
             this.update(cx, |state, cx| {
                 let again = state.live_refreshing.remove(&conversation_id) == Some(true);
+                let answered = matches!(result, Ok(Ok(_)));
                 if let Ok(Ok(meeting)) = result {
-                    state.live_unknown.remove(&conversation_id);
                     state.apply_live_meeting(conversation_id.clone(), meeting, cx);
                 } else {
                     // A failed read is not a meeting-ended signal.
                     state.retry_live_discovery(&conversation_id);
-                    if state.is_group_chat(&conversation_id) {
-                        state.live_unknown.insert(conversation_id.clone());
-                    }
                 }
                 if again {
                     state.fetch_live_meeting(&conversation_id, cx);
                 }
                 if !state.live_refreshing.contains_key(&conversation_id) {
-                    state.resume_pending_chat_call(&conversation_id, cx);
+                    state.resume_pending_chat_call(&conversation_id, answered, cx);
                 }
             })
             .ok();
@@ -2311,14 +2323,20 @@ impl AppState {
     }
 
     /// Runs the call that waited for the live state of its group chat. Without an answer nobody
-    /// knows whether a call runs, so nothing rings.
-    fn resume_pending_chat_call(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        let Some(with_video) = self.pending_chat_calls.remove(conversation_id) else {
+    /// knows whether a call runs, so nothing rings. Nor does it after the user left the chat.
+    fn resume_pending_chat_call(
+        &mut self,
+        conversation_id: &str,
+        answered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pending) = self.pending_chat_calls.remove(conversation_id) else {
             return;
         };
-        if self.live_unknown.contains(conversation_id)
-            && self.running_meeting(conversation_id).is_none()
-        {
+        if self.call.is_some() || (pending.shown && !self.shows_chat(conversation_id)) {
+            return;
+        }
+        if !answered && self.running_meeting(conversation_id).is_none() {
             self.raise_notice(
                 app_base::ui_locale::tr("calls.notice.live_state_unknown"),
                 None,
@@ -2326,7 +2344,7 @@ impl AppState {
             );
             return;
         }
-        self.start_chat_call_with(conversation_id, with_video, cx);
+        self.place_chat_call(conversation_id, pending.with_video, cx);
     }
 
     pub fn on_thread_changed(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
@@ -4496,18 +4514,36 @@ mod tests {
                 state.live_refreshing.insert(GROUP.into(), false);
                 state.start_chat_call(GROUP, cx);
                 assert!(state.call.is_none());
-                assert_eq!(state.pending_chat_calls.get(GROUP), Some(&false));
+                assert!(!state.pending_chat_calls[GROUP].with_video);
 
                 // The read fails: nothing rings, and the call is not kept for later.
                 state.live_refreshing.clear();
-                state.live_unknown.insert(GROUP.into());
-                state.resume_pending_chat_call(GROUP, cx);
+                state.resume_pending_chat_call(GROUP, false, cx);
                 assert!(state.call.is_none() && state.pending_chat_calls.is_empty());
                 assert_eq!(
                     state.notice.as_ref().unwrap().text,
                     "Couldn't check for a running call. Try again."
                 );
-                state.live_unknown.clear();
+
+                // The user left the chat before the answer: nothing rings there any more.
+                state.selection = Some(Selection::Chat(GROUP.into()));
+                state.live_refreshing.insert(GROUP.into(), false);
+                state.start_chat_call(GROUP, cx);
+                state.live_refreshing.clear();
+                state.selection = None;
+                state.mode.demo = true;
+                state.resume_pending_chat_call(GROUP, true, cx);
+                assert!(state.call.is_none() && state.pending_chat_calls.is_empty());
+
+                // Nothing runs: the call that waited starts and calls the members.
+                state.mode.demo = false;
+                state.live_refreshing.insert(GROUP.into(), false);
+                state.start_chat_call(GROUP, cx);
+                state.live_refreshing.clear();
+                state.mode.demo = true;
+                state.resume_pending_chat_call(GROUP, true, cx);
+                assert!(!state.call.take().unwrap().model.joined);
+                state.mode.demo = false;
 
                 // A quiet chat sends no message when its call ends, so a known call is polled.
                 assert!(state.live_group_chats().is_empty());

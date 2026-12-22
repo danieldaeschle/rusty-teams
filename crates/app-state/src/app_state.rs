@@ -383,12 +383,9 @@ pub struct AppState {
     pub live_meetings: HashMap<String, LiveMeeting>,
     /// Chats shown in their own window.
     pub popped_out_chats: HashSet<String>,
-    /// Calls asked for in a group chat while its live state was loading (`true`: with video).
-    pub pending_chat_calls: HashMap<String, bool>,
-    /// Group chats whose last live-state read failed: nobody knows whether a call runs there.
-    pub(crate) live_unknown: HashSet<String>,
+    pub(crate) pending_chat_calls: HashMap<String, crate::call::actions::PendingChatCall>,
     /// Addresses of running calls that could not be joined.
-    pub refused_calls: HashSet<String>,
+    pub(crate) refused_calls: HashSet<String>,
     pub(crate) live_session: Option<Arc<session::Session>>,
     /// In-flight reads; true means an event requested one more read.
     pub(crate) live_refreshing: HashMap<String, bool>,
@@ -686,7 +683,6 @@ impl AppState {
             live_meetings: HashMap::new(),
             popped_out_chats: HashSet::new(),
             pending_chat_calls: HashMap::new(),
-            live_unknown: HashSet::new(),
             refused_calls: HashSet::new(),
             live_session: None,
             live_refreshing: HashMap::new(),
@@ -2432,9 +2428,15 @@ impl AppState {
                     self.prepare_preview_backgrounds(cx);
                 }
                 self.load_own_time_zone(cx);
-                // A conversation reopened at start asked before calls were ready.
-                if let Some(selection) = self.selection.clone() {
-                    self.refresh_live_meeting(selection.conversation_id(), cx);
+                // Conversations reopened at start asked before calls were ready.
+                let mut open: Vec<String> = self.popped_out_chats.iter().cloned().collect();
+                open.extend(
+                    self.selection
+                        .iter()
+                        .map(|it| it.conversation_id().to_owned()),
+                );
+                for conversation_id in open {
+                    self.refresh_live_meeting(&conversation_id, cx);
                 }
             }
             BackendEvent::CallPresence(handle) => {
