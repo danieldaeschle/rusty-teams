@@ -78,6 +78,7 @@ impl ConversationView {
             has_older: false,
             more_cached: false,
             loading_older: false,
+            older_request_id: 0,
             older_failures: 0,
             older_retry_at: None,
             older_empty_rounds: 0,
@@ -1516,6 +1517,10 @@ impl ConversationView {
             return;
         }
         current.loading_older = true;
+        static NEXT_OLDER_REQUEST: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
+        let request_id = NEXT_OLDER_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        current.older_request_id = request_id;
         let conversation_id = current.selection.conversation_id().to_owned();
         let task_id = conversation_id.clone();
         let receiver = if let Some(engine) = engine {
@@ -1529,7 +1534,7 @@ impl ConversationView {
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
             this.update(cx, |this, cx| {
-                this.finish_older(&conversation_id, result, cx)
+                this.finish_older(&conversation_id, request_id, result, cx)
             })
             .ok();
         })
@@ -1538,6 +1543,7 @@ impl ConversationView {
     pub(super) fn finish_older(
         &mut self,
         conversation_id: &str,
+        request_id: u64,
         result: Result<
             teams_core::Result<Vec<MessageRecord>>,
             tokio::sync::oneshot::error::RecvError,
@@ -1547,7 +1553,9 @@ impl ConversationView {
         let Some(current) = self.current.as_mut() else {
             return;
         };
-        if current.selection.conversation_id() != conversation_id {
+        if current.selection.conversation_id() != conversation_id
+            || current.older_request_id != request_id
+        {
             return;
         }
         current.loading_older = false;

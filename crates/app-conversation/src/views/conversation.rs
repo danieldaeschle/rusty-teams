@@ -229,6 +229,7 @@ struct Current {
     has_older: bool,
     more_cached: bool,
     loading_older: bool,
+    older_request_id: u64,
     older_failures: usize,
     older_retry_at: Option<Instant>,
     older_empty_rounds: usize,
@@ -2732,7 +2733,12 @@ mod tests {
     ) {
         let (view, chat_id, _) = long_cached_chat(cx);
         let finish = |cx: &mut TestAppContext, result: teams_core::Result<Vec<_>>| {
-            cx.update(|cx| view.update(cx, |this, cx| this.finish_older(&chat_id, Ok(result), cx)));
+            cx.update(|cx| {
+                view.update(cx, |this, cx| {
+                    let request_id = this.current.as_ref().map_or(0, |c| c.older_request_id);
+                    this.finish_older(&chat_id, request_id, Ok(result), cx)
+                })
+            });
         };
         let notice = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).notice.clone());
         finish(cx, Err(teams_core::Error::Unsupported("offline")));

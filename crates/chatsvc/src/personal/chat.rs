@@ -6,7 +6,7 @@ use session::{Request, Session};
 use super::cookie_fetch::PersonalCookieTransport;
 use super::hosts::{
     CSA_FOLDERS_URL, conversations_backward_url, csa_updates_url, messages_backward_url,
-    messages_page_url, thread_url,
+    messages_page_url, messages_url, thread_url,
 };
 use super::protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
 use crate::chat_listing::ConversationPage;
@@ -147,19 +147,21 @@ pub async fn fetch_messages_page<T: MessageTransport>(
         .pointer("/_metadata/backwardLink")
         .and_then(Value::as_str)
         .and_then(|link| messages_backward_url(conversation_id, link))
-        .filter(|link| link != &target && !messages.is_empty());
+        .filter(|link| link != &target);
     Ok(MessagesPage { messages, next_url })
 }
 
-/// Fetches the newest page of messages for fast background sync. Older pages are loaded on demand
-/// via [`fetch_messages_page`] when scrolling up in a chat.
+/// Fetches messages using the legacy `messages_url` window so outbox reconciliation keeps the
+/// same coverage as before. Older pages for scrolling are loaded via [`fetch_messages_page`].
 pub async fn fetch_messages<T: MessageTransport>(
     transport: &T,
     conversation_id: &str,
 ) -> ChatResult<Vec<Value>> {
-    Ok(fetch_messages_page(transport, conversation_id, None)
-        .await?
-        .messages)
+    let answer = transport
+        .send(Request::get(&messages_url(conversation_id)))
+        .await?;
+    ensure_success(&answer)?;
+    Ok(native_messages_from_list(&answer.body))
 }
 
 /// One page of personal chatsvc conversations, with `_metadata.backwardLink` kept on `teams.live.com`.
