@@ -1011,6 +1011,7 @@ mod tests {
             tabs: Vec::new(),
             notifications,
             followed,
+            threaded: false,
         }
     }
 
