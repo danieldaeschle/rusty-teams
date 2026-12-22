@@ -287,7 +287,7 @@ pub fn open_text_viewer(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let viewer = cx.new(|cx| TextViewer::new(&app, &card, source, download, cx));
+    let viewer = cx.new(|cx| TextViewer::new(&app, &card, source, download, window, cx));
     show(viewer, card.kind, card.name, window, cx);
 }
 
@@ -384,11 +384,11 @@ impl TextViewer {
     }
 
     /// Switches between the source and the rendered Markdown.
-    fn toggle_preview(&mut self, cx: &mut Context<Self>) {
+    fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.preview.showing {
             self.preview.showing = false;
         } else if let Phase::Ready(lines) = &self.phase {
-            self.preview.show(|| Line::file_text(lines), cx);
+            self.preview.show(|| Line::file_text(lines), window, cx);
         }
         cx.notify();
     }
@@ -398,8 +398,13 @@ impl TextViewer {
         card: &FileCard,
         source: DownloadSource,
         download: Rc<dyn Fn(&mut Window, &mut App)>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.on_release_in(window, |this, window, cx| {
+            this.preview.drop_images(Some(window), cx);
+        })
+        .detach();
         let language = preview_language(&card.name).unwrap_or(teams_core::PLAIN_LANGUAGE);
         let (demo, engine) = {
             let state = app.read(cx);

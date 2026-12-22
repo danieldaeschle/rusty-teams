@@ -229,12 +229,12 @@ impl Transport for WebViewTransport {
         let _ = self.send(UiRequest::Hold { app, held });
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+    fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
         Box::pin(async move {
             let state = self.state.borrow();
             Ok(Diagnosis {
                 login_pending: state.urls.values().any(|url| is_login_url(url)),
-                app_tab_open: state.ready,
+                app_tab_open: state.ready && apps.iter().any(|app| state.urls.contains_key(app)),
             })
         })
     }
@@ -525,7 +525,7 @@ mod tests {
             App::Teams,
             "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
         )]));
-        let diagnosis = ui.transport.diagnose().await.unwrap();
+        let diagnosis = ui.transport.diagnose(&App::ALL).await.unwrap();
         assert!(diagnosis.login_pending);
         assert!(diagnosis.app_tab_open);
     }

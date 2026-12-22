@@ -1302,26 +1302,30 @@ async fn channel_pins_use_the_post_pin_routes_of_the_team_thread() {
 #[tokio::test]
 async fn channel_mentions_follow_the_activity_feed_and_mark_all_as_read() {
     let fake = Arc::new(Fake::default());
+    let newer_activity = chrono::Utc::now().timestamp_millis() + 60_000;
     fake.read_states.lock().unwrap().push((
         CHANNEL.to_owned(),
         chatsvc::ReadHorizon {
             consumed_until_ms: 5,
-            last_message_ms: 9,
+            last_message_ms: newer_activity,
             last_message_from: Some("8:orgid:user-ada".to_owned()),
             ..chatsvc::ReadHorizon::default()
         },
     ));
-    let mention = |activity_id: &str, subtype: &str| chatsvc::ActivityItem {
+    let mention = |activity_id: &str, subtype: &str, timestamp_ms| chatsvc::ActivityItem {
         message_id: activity_id.to_owned(),
         activity_id: activity_id.to_owned(),
         activity_type: "mention".to_owned(),
         activity_subtype: subtype.to_owned(),
         source_thread_id: CHANNEL.to_owned(),
-        timestamp_ms: 8,
-        version_ms: 8,
+        timestamp_ms,
+        version_ms: timestamp_ms,
         ..chatsvc::ActivityItem::default()
     };
-    fake.activity_feed.lock().unwrap().items = vec![mention("1", "person"), mention("2", "team")];
+    fake.activity_feed.lock().unwrap().items = vec![
+        mention("1", "person", 8),
+        mention("2", "team", newer_activity),
+    ];
     let engine = channel_engine(&fake).await;
     engine.refresh_sidebar().await.unwrap();
     let mentions = engine.store().sidebar().unwrap().teams[0].channel_mentions(CHANNEL);
@@ -1330,19 +1334,13 @@ async fn channel_mentions_follow_the_activity_feed_and_mark_all_as_read() {
     engine.mark_all_channels_read().await.unwrap();
 
     assert_eq!(fake.calls().last().unwrap(), "mark all channels read");
-    assert!(!engine.store().channel(CHANNEL).unwrap().unwrap().unread);
-    assert!(
-        engine.store().sidebar().unwrap().teams[0]
-            .mentions
-            .is_empty()
-    );
+    assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    let mentions = engine.store().sidebar().unwrap().teams[0].channel_mentions(CHANNEL);
+    assert_eq!((mentions.personal, mentions.team), (0, 1));
     engine.refresh_sidebar().await.unwrap();
-    assert!(!engine.store().channel(CHANNEL).unwrap().unwrap().unread);
-    assert!(
-        engine.store().sidebar().unwrap().teams[0]
-            .mentions
-            .is_empty()
-    );
+    assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    let mentions = engine.store().sidebar().unwrap().teams[0].channel_mentions(CHANNEL);
+    assert_eq!((mentions.personal, mentions.team), (0, 1));
 }
 #[tokio::test]
 async fn activity_feed_is_stored_and_marked_read_like_teams() {
@@ -2045,4 +2043,54 @@ async fn a_sent_message_is_cached_with_its_link_preview_at_once() {
         .unwrap();
     assert_eq!(cached.links_json, links_json);
     assert!(teams_core::link_preview(&cached).is_some());
+}
+
+#[tokio::test]
+async fn a_notes_chat_without_a_thread_on_the_server_is_an_empty_history() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    *fake.chat_thread_missing.lock().unwrap() = true;
+
+    assert!(engine.load_older(NOTES_CHAT_ID).await.unwrap().is_empty());
+    let state = engine.store().sync_state(NOTES_CHAT_ID).unwrap().unwrap();
+    assert!(!state.has_more);
+    // Any other chat still reports the failed read.
+    assert!(engine.load_older(CHAT).await.is_err());
+}
+
+#[tokio::test]
+async fn a_notes_chat_with_stored_history_keeps_it_open_when_the_thread_is_not_located() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.set_chat_messages(numbered(25));
+    engine.fetch_newer(NOTES_CHAT_ID).await.unwrap();
+    let before = engine.store().sync_state(NOTES_CHAT_ID).unwrap().unwrap();
+    assert!(before.has_more);
+    *fake.chat_thread_missing.lock().unwrap() = true;
+    *fake.refused_chat_links.lock().unwrap() = Some(404);
+
+    // The stored link is refused and dropped, then the walk from the newest page fails too.
+    let _ = engine.load_older(NOTES_CHAT_ID).await;
+    assert!(engine.load_older(NOTES_CHAT_ID).await.is_err());
+    let after = engine.store().sync_state(NOTES_CHAT_ID).unwrap().unwrap();
+    assert!(after.has_more);
+}
+
+#[tokio::test]
+async fn a_cached_sent_note_keeps_a_failed_first_history_read_retryable() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine
+        .store()
+        .upsert_messages(&[store::MessageRecord {
+            conversation_id: NOTES_CHAT_ID.to_owned(),
+            message_id: "sent-note".to_owned(),
+            body_html: "<p>Saved note</p>".to_owned(),
+            created_at: base(),
+            ..store::MessageRecord::default()
+        }])
+        .unwrap();
+    assert!(engine.store().sync_state(NOTES_CHAT_ID).unwrap().is_none());
+    *fake.chat_thread_missing.lock().unwrap() = true;
+    assert!(engine.load_older(NOTES_CHAT_ID).await.is_err());
 }

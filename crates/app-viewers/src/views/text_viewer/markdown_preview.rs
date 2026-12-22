@@ -265,7 +265,7 @@ pub(super) struct MarkdownPreview {
 }
 
 impl MarkdownPreview {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         MarkdownPreview {
             enabled: false,
             showing: false,
@@ -291,11 +291,19 @@ impl MarkdownPreview {
         self.cancel.store(true, Ordering::Relaxed);
     }
 
+    /// Releases every rendered picture and diagram texture from the sprite atlas.
+    pub(super) fn drop_images(&mut self, window: Option<&mut Window>, cx: &mut App) {
+        if let Content::Ready(items) = std::mem::replace(&mut self.content, Content::Off) {
+            drop_item_images(items, window, cx);
+        }
+    }
+
     /// Shows the rendered file; the render starts on the first call, and again only when the
     /// theme changed since.
     pub(super) fn show(
         &mut self,
         file_text: impl FnOnce() -> String,
+        window: &mut Window,
         cx: &mut Context<TextViewer>,
     ) {
         self.showing = true;
@@ -313,11 +321,12 @@ impl MarkdownPreview {
                 dark,
                 cancel: self.cancel.clone(),
             };
-            self.start(input, cx);
+            self.start(input, window, cx);
         }
     }
 
-    fn start(&mut self, input: PreviewInput, cx: &mut Context<TextViewer>) {
+    fn start(&mut self, input: PreviewInput, window: &mut Window, cx: &mut Context<TextViewer>) {
+        self.drop_images(Some(window), cx);
         self.content = Content::Loading;
         self.dark = input.dark;
         let input = Arc::new(input);
@@ -340,6 +349,7 @@ impl MarkdownPreview {
                 .background_spawn(async move { input.items(&pictures, &urls) })
                 .await;
             this.update(cx, |this, cx| {
+                this.preview.drop_images(None, cx);
                 this.preview.list.reset(items.len());
                 this.preview.content = Content::Ready(items);
                 cx.notify();
@@ -385,6 +395,17 @@ impl MarkdownPreview {
     }
 }
 
+fn drop_item_images(items: Vec<Item>, mut window: Option<&mut Window>, cx: &mut App) {
+    for item in items {
+        match item {
+            Item::Picture(picture) | Item::Diagram(Ok(picture)) => {
+                cx.drop_image(picture.image, window.as_deref_mut());
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Line {
     /// The file as it was, joined from its lines. Uses `raw` when present: `text` has tabs
     /// expanded and bidi controls replaced.
@@ -418,7 +439,9 @@ impl Render for PreviewToggle {
                 .ghost()
                 .selected(active)
                 .label(tr("text_viewer.preview"))
-                .on_click(move |_, _, cx| viewer.update(cx, |viewer, cx| viewer.toggle_preview(cx)))
+                .on_click(move |_, window, cx| {
+                    viewer.update(cx, |viewer, cx| viewer.toggle_preview(window, cx))
+                })
         }))
     }
 }
@@ -629,5 +652,54 @@ mod tests {
         ] {
             input(format!("{}x", opener.repeat(levels))).items(&Default::default(), &[]);
         }
+    }
+
+    #[gpui_kit::test]
+    fn drop_images_releases_rendered_pictures_and_diagrams_from_atlas(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{
+            Context, ImageSource, IntoElement, ParentElement as _, Render, Styled as _, Window,
+            div, img, px,
+        };
+
+        let pic = decode_picture(&png(8, 8)).unwrap();
+        let diag = decode_picture(&png(8, 8)).unwrap();
+        let pic_img = pic.image.clone();
+        let diag_img = diag.image.clone();
+
+        struct PaintBoth {
+            first: std::sync::Arc<gpui_kit::RenderImage>,
+            second: std::sync::Arc<gpui_kit::RenderImage>,
+        }
+
+        impl Render for PaintBoth {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .child(img(ImageSource::Render(self.first.clone())).size(px(8.)))
+                    .child(img(ImageSource::Render(self.second.clone())).size(px(8.)))
+            }
+        }
+
+        let (_, window_cx) = cx.add_window_view({
+            let (first, second) = (pic_img.clone(), diag_img.clone());
+            move |_, _| PaintBoth { first, second }
+        });
+        window_cx.update(|window, cx| window.draw(cx).clear(cx));
+        window_cx.update(|window, cx| {
+            assert!(window.has_image_atlas_entry(&pic_img));
+            assert!(window.has_image_atlas_entry(&diag_img));
+
+            let mut preview = super::MarkdownPreview::new();
+            preview.content = super::Content::Ready(vec![
+                Item::Picture(pic),
+                Item::Diagram(Ok(diag)),
+                Item::OverLimit,
+            ]);
+            preview.drop_images(Some(window), cx);
+            assert!(matches!(preview.content, super::Content::Off));
+            assert!(!window.has_image_atlas_entry(&pic_img));
+            assert!(!window.has_image_atlas_entry(&diag_img));
+        });
     }
 }

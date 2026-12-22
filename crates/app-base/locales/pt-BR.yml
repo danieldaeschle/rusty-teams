@@ -280,6 +280,11 @@ settings:
       detail: "Semanas, meses e seletores de data do calendário começam neste dia"
       auto: "Automático (%{day})"
   chats:
+    customize_view: "Personalizar exibição"
+    viewing_chats_channels: "Exibição de chats e canais"
+    viewing_chats_channels_detail: "Escolha como chats, equipes e canais aparecem na barra lateral."
+    combined: "Combinada"
+    separate: "Separada"
     density: Densidade das mensagens
     read_receipts: Confirmações de leitura
     message_actions: Mostrar ações da mensagem ao clicar com o botão direito
