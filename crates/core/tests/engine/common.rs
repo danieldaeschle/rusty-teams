@@ -112,6 +112,8 @@ pub(crate) struct Fake {
     /// Reading the replies of this root fails with this status.
     pub(crate) failing_replies: Mutex<Option<(String, u16)>>,
     pub(crate) delta_fails: Mutex<bool>,
+    /// When set, `channel_delta_at` fails with this HTTP status (e.g., 503/429/410/0).
+    pub(crate) delta_error_status: Mutex<Option<u16>>,
     pub(crate) channel_delta_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// While set, a delta read from a link links on to this page and never completes.
     pub(crate) delta_next: Mutex<Option<String>>,
@@ -163,9 +165,20 @@ pub(crate) struct Fake {
     pub(crate) delete_status: Mutex<Option<u16>>,
     pub(crate) cloud_file: Mutex<Option<UploadedFile>>,
     pub(crate) activity_feed: Mutex<chatsvc::ActivitySnapshot>,
+    pub(crate) activity_feed_calls: Mutex<usize>,
     pub(crate) app_channel_horizon_ms: Mutex<i64>,
     pub(crate) chat_pictures: Mutex<Vec<SentPicture>>,
     pub(crate) allow_paste_internet_image: Mutex<Option<bool>>,
+    /// Optional `(entered, release)` gates to pause specific async remote calls deterministically.
+    pub(crate) pause_newest_chat_fetch:
+        Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    pub(crate) pause_channel_delta:
+        Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    pub(crate) pause_user_photos:
+        Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    pub(crate) pause_activity_feed:
+        Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    pub(crate) pause_chats_at: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 impl Fake {
     pub(crate) fn set_chat_messages(&self, messages: Vec<Message>) {
@@ -249,6 +262,11 @@ impl Remote for Handle {
     }
 
     async fn chats_at(&self, next_link: &str) -> Result<ChatsPage> {
+        let gate = self.pause_chats_at.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
         if *self.chats_fail.lock().unwrap() {
             return Err(Error::Unsupported("forced failure"));
         }
@@ -346,6 +364,13 @@ impl Remote for Handle {
         older_link: Option<&str>,
         top: usize,
     ) -> Result<RemotePage> {
+        if older_link.is_none() {
+            let gate = self.pause_newest_chat_fetch.lock().unwrap().take();
+            if let Some((entered, release)) = gate {
+                entered.notify_one();
+                release.notified().await;
+            }
+        }
         self.chat_links
             .lock()
             .unwrap()
@@ -568,7 +593,19 @@ impl Remote for Handle {
     }
 
     async fn channel_delta_at(&self, link: &str) -> Result<DeltaPage> {
+        let gate = self.pause_channel_delta.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
         self.record(format!("channel_delta_at {link}"));
+        if let Some(status) = *self.delta_error_status.lock().unwrap() {
+            return Err(Error::Graph(graph::Error::Session(session::Error::api(
+                status,
+                link,
+                json!({}),
+            ))));
+        }
         if *self.delta_fails.lock().unwrap() {
             return unsupported();
         }
@@ -1036,6 +1073,11 @@ impl Remote for Handle {
     }
 
     async fn user_photos(&self, user_ids: &[String]) -> Result<Vec<Result<Option<Photo>>>> {
+        let gate = self.pause_user_photos.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
         self.photo_requests.lock().unwrap().push(user_ids.to_vec());
         let photos = self.photos.lock().unwrap();
         Ok(user_ids
@@ -1146,6 +1188,12 @@ impl Remote for Handle {
     }
 
     async fn activity_feed(&self) -> Result<chatsvc::ActivitySnapshot> {
+        let gate = self.pause_activity_feed.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
+        *self.activity_feed_calls.lock().unwrap() += 1;
         Ok(self.activity_feed.lock().unwrap().clone())
     }
 

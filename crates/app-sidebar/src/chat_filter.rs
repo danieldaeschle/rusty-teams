@@ -43,6 +43,7 @@ pub enum ChatFilterPill {
     Unread,
     Mentions,
     Chats,
+    Channels,
     Meetings,
     Muted,
 }
@@ -60,22 +61,24 @@ impl ChatFilterPill {
             ChatFilterPill::Unread => app_base::ui_locale::tr("sidebar.pill.unread"),
             ChatFilterPill::Mentions => app_base::ui_locale::tr("sidebar.pill.mentions"),
             ChatFilterPill::Chats => app_base::ui_locale::tr("sidebar.pill.chats"),
+            ChatFilterPill::Channels => app_base::ui_locale::tr("settings.mcp.channels"),
             ChatFilterPill::Meetings => app_base::ui_locale::tr("sidebar.pill.meetings"),
             ChatFilterPill::Muted => app_base::ui_locale::tr("sidebar.pill.muted"),
         }
     }
 
     fn is_category(self) -> bool {
-        matches!(self, ChatFilterPill::Chats | ChatFilterPill::Meetings)
+        matches!(
+            self,
+            ChatFilterPill::Chats | ChatFilterPill::Channels | ChatFilterPill::Meetings
+        )
     }
 
     fn excludes(self) -> Option<ChatFilterPill> {
         match self {
             ChatFilterPill::Mentions => Some(ChatFilterPill::Muted),
             ChatFilterPill::Muted => Some(ChatFilterPill::Mentions),
-            ChatFilterPill::Chats => Some(ChatFilterPill::Meetings),
-            ChatFilterPill::Meetings => Some(ChatFilterPill::Chats),
-            ChatFilterPill::Unread => None,
+            _ => None,
         }
     }
 
@@ -85,6 +88,7 @@ impl ChatFilterPill {
             ChatFilterPill::Unread => chat.unread,
             ChatFilterPill::Mentions => mentioned.contains(&chat.id),
             ChatFilterPill::Chats => !meeting,
+            ChatFilterPill::Channels => false,
             ChatFilterPill::Meetings => meeting,
             ChatFilterPill::Muted => chat.muted,
         }
@@ -108,10 +112,20 @@ impl ChatFilter {
 
     pub fn is_disabled(&self, pill: ChatFilterPill) -> bool {
         !self.has(pill)
-            && self
-                .pills
-                .iter()
-                .any(|active| active.excludes() == Some(pill))
+            && self.pills.iter().any(|active| {
+                active.excludes() == Some(pill)
+                    || (active.is_category() && pill.is_category())
+                    || matches!(
+                        (*active, pill),
+                        (
+                            ChatFilterPill::Channels,
+                            ChatFilterPill::Mentions | ChatFilterPill::Muted
+                        ) | (
+                            ChatFilterPill::Mentions | ChatFilterPill::Muted,
+                            ChatFilterPill::Channels
+                        )
+                    )
+            })
     }
 
     pub fn toggle(&mut self, pill: ChatFilterPill) -> bool {
@@ -124,6 +138,12 @@ impl ChatFilter {
         }
         self.pills.push(pill);
         true
+    }
+
+    /// Leaves only the pills that channel rows can match.
+    pub fn drop_chat_only_pills(&mut self) {
+        self.pills
+            .retain(|pill| matches!(pill, ChatFilterPill::Unread | ChatFilterPill::Channels));
     }
 
     pub fn clear(&mut self) {

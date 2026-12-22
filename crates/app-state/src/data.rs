@@ -465,25 +465,33 @@ impl Directory {
             .is_none_or(|(previous, _)| previous != kind)
     }
 
+    pub fn presence_needs_refresh(&self, user_id: &str, now: Instant, pushed: bool) -> bool {
+        let max_age = if pushed {
+            PUSHED_PRESENCE_MAX_AGE
+        } else {
+            PRESENCE_MAX_AGE
+        };
+        let fresh = |at: &Instant| now.duration_since(*at) < max_age;
+        let known_fresh = self.presence.get(user_id).is_some_and(|(_, at)| fresh(at));
+        let asked_fresh = self.presence_requested.get(user_id).is_some_and(fresh);
+        !known_fresh && !asked_fresh
+    }
+
+    pub fn presence_pending(&self, user_id: &str) -> bool {
+        self.presence_pending.contains(user_id)
+    }
+
     pub fn stale_presence(
         &self,
         user_ids: impl IntoIterator<Item = String>,
         now: Instant,
         pushed: bool,
     ) -> Vec<String> {
-        let max_age = if pushed {
-            PUSHED_PRESENCE_MAX_AGE
-        } else {
-            PRESENCE_MAX_AGE
-        };
         let mut seen = HashSet::new();
         user_ids
             .into_iter()
             .filter(|user_id| {
-                let fresh = |at: &Instant| now.duration_since(*at) < max_age;
-                let known_fresh = self.presence.get(user_id).is_some_and(|(_, at)| fresh(at));
-                let asked_fresh = self.presence_requested.get(user_id).is_some_and(fresh);
-                !known_fresh && !asked_fresh && seen.insert(user_id.clone())
+                self.presence_needs_refresh(user_id, now, pushed) && seen.insert(user_id.clone())
             })
             .collect()
     }

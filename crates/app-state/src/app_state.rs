@@ -846,6 +846,14 @@ impl AppState {
         }
     }
 
+    pub fn combined_chat_view(&self) -> bool {
+        self.mode.capabilities().teams_and_channels
+            && self
+                .directory
+                .section_settings
+                .enabled(ChatSection::CombinedView)
+    }
+
     pub fn set_chat_section(
         &mut self,
         section: ChatSection,
@@ -855,7 +863,8 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
-        let mut updated = self.directory.section_settings;
+        let previous = self.directory.section_settings;
+        let mut updated = previous;
         updated.set(section, enabled);
         self.apply_section_settings(updated, cx);
         let Some(engine) = engine_or_demo else {
@@ -865,9 +874,12 @@ impl AppState {
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.chat_list_setting"),
             async move { engine.set_section_enabled(section, enabled).await },
-            |state, cx| {
-                let stored = teams_core::stored_section_settings(&state.store);
-                state.apply_section_settings(stored, cx);
+            move |state, cx| {
+                if let Ok(stored) = teams_core::stored_section_settings(&state.store) {
+                    state.apply_section_settings(stored, cx);
+                } else if state.directory.section_settings == updated {
+                    state.apply_section_settings(previous, cx);
+                }
             },
             |_, _| {},
             cx,
@@ -916,7 +928,9 @@ impl AppState {
             .into_iter()
             .collect();
         self.reapply_section_changes();
-        self.directory.section_settings = teams_core::stored_section_settings(&self.store);
+        if let Ok(settings) = teams_core::stored_section_settings(&self.store) {
+            self.directory.section_settings = settings;
+        }
         self.adopt_folder_expanded();
         self.directory.pinned_channels = data::pinned_channels(&self.store);
         self.resolve_pending_avatars(&[]);
@@ -1578,6 +1592,39 @@ impl AppState {
         cx.notify();
     }
 
+    fn finish_personal_presence_request(
+        &mut self,
+        ids: &[String],
+        generation: u64,
+        presences: Vec<chatsvc::presence::UserPresence>,
+        cx: &mut Context<Self>,
+    ) {
+        let live =
+            self.personal_session.is_some() && self.personal_realtime_generation == generation;
+        let mut detail_changed = false;
+        if live {
+            let mut updates = Vec::with_capacity(presences.len());
+            for presence in presences {
+                detail_changed |= self.directory.set_presence_detail(
+                    &presence.user_id,
+                    presence.is_off_work(),
+                    presence.last_active_at,
+                );
+                updates.push(PresenceUpdate {
+                    user_id: presence.user_id,
+                    availability: presence.availability,
+                    activity: presence.activity,
+                });
+            }
+            self.apply_personal_presence(updates, generation, cx);
+        }
+        let loading_cleared = self.directory.settle_presence(ids);
+        if detail_changed || loading_cleared {
+            cx.emit(AppEvent::Directory);
+            cx.notify();
+        }
+    }
+
     fn start_personal_realtime(&mut self, session: session::Session, cx: &mut Context<Self>) {
         if self.personal_realtime_started {
             return;
@@ -1653,6 +1700,15 @@ impl AppState {
         .detach();
     }
 
+    pub fn needs_presence_request(&self, user_id: &str) -> bool {
+        !self.directory.presence_pending(user_id)
+            && self.directory.presence_needs_refresh(
+                user_id,
+                Instant::now(),
+                self.live == LiveState::Live,
+            )
+    }
+
     pub fn request_presence(&mut self, user_ids: Vec<String>, cx: &mut Context<Self>) {
         let now = Instant::now();
         let pushed = self.live == LiveState::Live;
@@ -1706,51 +1762,19 @@ impl AppState {
                     chatsvc::personal::presences(&transport, &lookups).await
                 })
                 .await;
-                let (updates, details) = match found {
-                    Ok(Ok(presences)) => {
-                        let mut updates = Vec::with_capacity(presences.len());
-                        let mut details = Vec::with_capacity(presences.len());
-                        for presence in presences {
-                            details.push((
-                                presence.user_id.clone(),
-                                presence.is_off_work(),
-                                presence.last_active_at,
-                            ));
-                            updates.push(PresenceUpdate {
-                                user_id: presence.user_id,
-                                availability: presence.availability,
-                                activity: presence.activity,
-                            });
-                        }
-                        (updates, details)
-                    }
+                let presences = match found {
+                    Ok(Ok(presences)) => presences,
                     Ok(Err(error)) => {
                         crate::diagnostics::record(format!("personal presence: {error}"));
-                        (Vec::new(), Vec::new())
+                        Vec::new()
                     }
                     Err(_) => {
                         crate::diagnostics::record("personal presence: task dropped".to_owned());
-                        (Vec::new(), Vec::new())
+                        Vec::new()
                     }
                 };
                 let _ = this.update(cx, |state, cx| {
-                    let live = state.personal_session.is_some()
-                        && state.personal_realtime_generation == generation;
-                    let mut detail_changed = false;
-                    if live {
-                        for (user_id, off_work, last_active_at) in details {
-                            detail_changed |= state.directory.set_presence_detail(
-                                &user_id,
-                                off_work,
-                                last_active_at,
-                            );
-                        }
-                        state.apply_personal_presence(updates, generation, cx);
-                    }
-                    if detail_changed || state.directory.settle_presence(&ids) {
-                        cx.emit(AppEvent::Directory);
-                        cx.notify();
-                    }
+                    state.finish_personal_presence_request(&ids, generation, presences, cx);
                 });
             })
             .detach();
@@ -1991,39 +2015,16 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
-        let previous_unread: Vec<store::ChannelReadState> = self
-            .sidebar
-            .teams
-            .iter()
-            .flat_map(|team| team.channels.iter())
-            .map(|channel| store::ChannelReadState {
-                channel_id: channel.id.clone(),
-                unread: channel.unread,
-                last_message_at: None,
-                read_until: None,
-            })
-            .collect();
-        let previous_mentions: Vec<(String, store::ChannelMentions)> = self
-            .sidebar
-            .teams
-            .iter()
-            .flat_map(|team| team.mentions.iter())
-            .map(|(channel_id, mentions)| (channel_id.clone(), *mentions))
-            .collect();
-        let _ = self.store.mark_all_channels_read();
-        self.reload_sidebar(cx);
         let Some(engine) = engine_or_demo else {
+            let _ = self.store.mark_all_channels_read();
+            self.reload_sidebar(cx);
             return;
         };
         self.run_chat_action(
             app_base::ui_locale::tr("sidebar.mark_all_read"),
             async move { engine.mark_all_channels_read().await },
-            move |state, cx| {
-                let _ = state.store.apply_channel_read_states(&previous_unread);
-                let _ = state.store.replace_channel_mentions(&previous_mentions);
-                state.reload_sidebar(cx);
-            },
             |_, _| {},
+            |state, cx| state.reload_sidebar(cx),
             cx,
         );
     }
@@ -2516,6 +2517,12 @@ impl AppState {
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
+                let waiting = self.directory.waiting_presence_ids();
+                // One request per batch: a failed one must not discard what the others found. An id
+                // is asked for under up to three addresses.
+                for batch in waiting.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
+                    self.request_presence(batch.to_vec(), cx);
+                }
                 if std::mem::take(&mut self.custom_emoji_deferred) {
                     // Release any pending shortcode and the picker's loading indicator.
                     cx.emit(AppEvent::CustomEmoji);
@@ -3001,7 +3008,10 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+        fn diagnose(
+            &self,
+            _apps: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
             Box::pin(async { Ok(session::Diagnosis::default()) })
         }
     }
@@ -3076,6 +3086,46 @@ mod tests {
         app.read_with(cx, |state, _| {
             assert_eq!(state.quick_view, None);
             assert!(state.pending_jump.is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn personal_presence_completion_clears_pending_when_details_change(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let session = offline_engine(store.clone()).remote().session().clone();
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            state.personal_session = Some(session);
+            let ids = ["alice".to_owned()];
+            state.directory.mark_presence_pending(&ids);
+            state
+                .directory
+                .mark_presence_requested(&ids, Instant::now());
+            let generation = state.personal_realtime_generation;
+            state.finish_personal_presence_request(
+                &ids,
+                generation,
+                vec![chatsvc::presence::UserPresence {
+                    user_id: "alice".into(),
+                    availability: "Offline".into(),
+                    activity: Some("OffWork".into()),
+                    last_active_at: Some("2026-01-01T10:00:00Z".into()),
+                    device_type: None,
+                }],
+                cx,
+            );
+
+            assert!(state.directory.off_work.contains("alice"));
+            assert!(state.directory.last_active.contains_key("alice"));
+            assert!(!state.directory.presence_pending("alice"));
+            let expired = Instant::now() - std::time::Duration::from_secs(600);
+            state.directory.presence.get_mut("alice").unwrap().1 = expired;
+            state
+                .directory
+                .presence_requested
+                .insert("alice".into(), expired);
+            assert!(state.needs_presence_request("alice"));
         });
     }
 

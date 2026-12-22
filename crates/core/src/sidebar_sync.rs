@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use chatsvc::{ConversationState, MentionActivity};
 use chrono::{DateTime, Duration, Utc};
 use store::{ChannelReadState, ChatRecord, Store};
+use tokio::sync::broadcast;
 
 use crate::bot_partners::BotPartners;
 use crate::channel_mentions::channel_mentions;
@@ -115,8 +117,13 @@ impl<R: Remote> SyncEngine<R> {
             self.refresh_notes_chat(states.as_deref(), &my_user_id)
                 .await,
         );
-        self.apply_channel_read_states(states.as_deref(), &my_user_id, app_horizon_ms);
-        self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, app_horizon_ms);
+        {
+            // A mark-all response can arrive while the sidebar's requests are in flight.
+            let known = self.app_channel_horizon_ms.lock().unwrap();
+            let horizon = app_horizon_ms.max(*known);
+            self.apply_channel_read_states(states.as_deref(), &my_user_id, horizon);
+            self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, horizon);
+        }
         self.apply_muted_chats(states);
         if full {
             if complete {
@@ -213,6 +220,17 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
+    pub(crate) async fn refresh_marked_channel_mentions(&self) {
+        let Ok(my_user_id) = self.my_user_id().await else {
+            return;
+        };
+        let (states, mentions) =
+            tokio::join!(self.refresh_chat_states(), self.refresh_activity_feed());
+        let known = self.app_channel_horizon_ms.lock().unwrap();
+        self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, *known);
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+    }
+
     fn apply_channel_mentions(
         &self,
         states: Option<&[ConversationState]>,
@@ -299,9 +317,15 @@ impl<R: Remote> SyncEngine<R> {
         let Some((link, epoch)) = self.chat_paging.lock().unwrap().begin() else {
             return Ok(0);
         };
+        let mut guard = ChatPagingLoadGuard {
+            paging: &self.chat_paging,
+            events: &self.events,
+            finished: false,
+        };
         let _ = self.events.send(CoreEvent::SidebarChanged);
         let fetched = self.fetch_older_chats(&link).await;
         let loaded = self.apply_older_chats(fetched, epoch);
+        guard.finished = true;
         let _ = self.events.send(CoreEvent::SidebarChanged);
         loaded
     }
@@ -579,4 +603,22 @@ fn store_chat_paging(store: &Store, paging: &ChatPaging) -> Result<()> {
     store.set_meta(META_CHATS_NEXT_LINK, paging.next_link().unwrap_or_default())?;
     store.set_meta(META_CHATS_EXHAUSTED, &paging.is_exhausted().to_string())?;
     Ok(())
+}
+
+struct ChatPagingLoadGuard<'a> {
+    paging: &'a Mutex<ChatPaging>,
+    events: &'a broadcast::Sender<CoreEvent>,
+    finished: bool,
+}
+
+impl Drop for ChatPagingLoadGuard<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.paging
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .cancel();
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+    }
 }

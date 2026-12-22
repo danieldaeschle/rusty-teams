@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Mutex;
 
 use chatsvc::{ActivitySnapshot, MentionActivity, mentions_of};
 use chrono::Utc;
@@ -109,14 +110,14 @@ impl<R: Remote> SyncEngine<R> {
 
     /// A push on the feed conversation: one refresh at a time, a push during it triggers one more.
     pub async fn refresh_activity(&self) {
-        if !self.activity.lock().unwrap().begin_refresh() {
+        let Some(mut guard) = ActivityRefreshGuard::acquire(&self.activity) else {
             return;
-        }
+        };
         loop {
             if let Err(error) = self.refresh_activity_feed().await {
                 self.report(format!("cannot refresh the activity feed: {error}"));
             }
-            if !self.activity.lock().unwrap().refresh_again() {
+            if !guard.refresh_again() {
                 break;
             }
         }
@@ -157,6 +158,48 @@ impl<R: Remote> SyncEngine<R> {
             let _ = self.events.send(CoreEvent::ActivityChanged);
         }
         Ok(())
+    }
+}
+
+struct ActivityRefreshGuard<'a> {
+    state: &'a Mutex<ActivityState>,
+    active: bool,
+}
+
+impl<'a> ActivityRefreshGuard<'a> {
+    fn acquire(state: &'a Mutex<ActivityState>) -> Option<Self> {
+        let mut guard = state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.begin_refresh().then(|| ActivityRefreshGuard {
+            state,
+            active: true,
+        })
+    }
+
+    fn refresh_again(&mut self) -> bool {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.refresh_again() {
+            return true;
+        }
+        self.active = false;
+        false
+    }
+}
+
+impl Drop for ActivityRefreshGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.refreshing = false;
+            guard.refresh_requested = false;
+        }
     }
 }
 

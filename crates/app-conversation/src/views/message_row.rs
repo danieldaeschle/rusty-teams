@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use super::adaptive_card::cards_view;
 use super::attachments::{
-    FileActions, ImageActions, attachments_view, message_body, table_image_width,
+    FileActions, ImageActions, attachments_view, message_body_with_trailing_room, table_image_width,
 };
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, call_card_row};
@@ -482,25 +482,26 @@ fn bubble(
         || row.meeting_link.is_some()
         || row.link_preview.is_some()
         || !cards.is_empty();
-    let padded_blocks = if has_reactions || trailing_content || jumbo.is_some() {
-        None
-    } else {
-        with_meta_room(&row.blocks, meta_room(row, own, saved))
-    };
-    let meta_inline = has_text(row) && padded_blocks.is_some();
+    let trailing_room = (!has_reactions
+        && !trailing_content
+        && jumbo.is_none()
+        && row.blocks.last().is_some_and(Block::has_trailing_inline))
+    .then(|| meta_room(row, own, saved));
+    let meta_inline = has_text(row) && trailing_room.is_some();
     // The trailing room sits at the logical end of the text, which is the visual left of a right-to-left
     // line, so the time goes to the bottom left there instead of over the first letters.
     let meta_left = meta_inline && row.blocks.last().is_some_and(Block::ends_rtl);
     if let Some(jumbo) = jumbo {
         content = content.child(jumbo_row(&row.key, jumbo, right_aligned, directory, cx));
     } else if has_text(row) {
-        content = content.children(message_body(
-            padded_blocks.as_deref().unwrap_or(&row.blocks),
+        content = content.children(message_body_with_trailing_room(
+            &row.blocks,
             &row.images,
             &row.local_images,
             &row.sent_previews,
             &format!("message-{index}"),
             own,
+            trailing_room,
             directory,
             extras.open_image.as_ref(),
             cx,
@@ -801,13 +802,6 @@ fn meta_room(row: &MessageRow, own: bool, saved: bool) -> usize {
         width += META_CHECK_SIZE + 4.;
     }
     (width / TIME_ROOM_WIDTH).ceil() as usize
-}
-
-fn with_meta_room(blocks: &[Block], room: usize) -> Option<Vec<Block>> {
-    let mut padded = blocks.to_vec();
-    let inline = padded.last_mut()?.last_inline_mut()?;
-    *inline = inline.with_trailing_room(room);
-    Some(padded)
 }
 
 pub(super) fn has_text(row: &MessageRow) -> bool {

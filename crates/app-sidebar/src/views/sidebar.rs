@@ -28,9 +28,10 @@ use super::section_dialog::{SectionNameTarget, open_section_name_dialog};
 use super::widgets::{count_badge, icon, menu_icon, page_header, symbol, unread_marker};
 use crate::agents::AgentsPanel;
 use crate::app_state::{AppEvent, AppState, QuickView, Selection};
+use crate::channel_filter::ChannelFilter;
 use crate::channel_menu::{MenuEntry, TeamMenuItem, TeamMenuState, team_menu_entries};
 use crate::chat_actions::TITLE_LIMIT;
-use crate::chat_filter::{ChatFilter, filtered_sections, has_no_matches};
+use crate::chat_filter::{ChatFilter, ChatFilterPill, filtered_sections, has_no_matches};
 use crate::data::{AvatarState, Directory, is_pending_folder};
 use crate::format;
 use crate::i18n::{tr, tr_args};
@@ -40,8 +41,8 @@ use crate::sidebar_model::{
     AvatarSpec, ChannelOrderInput, ChatItem, MentionBadge, NameStyle, NameWeight, Preview, Section,
     SectionInput, SectionKind, Step, build_sections, channel_badge, channel_name_style,
     channel_shown, channel_shows_unread, chat_name_style, deleted_chat_preview, empty_folder_hint,
-    older_chats_trigger_resets, step_id, team_badge, team_channel_rows, team_hoisted,
-    team_name_style, visible_channel_ids, wants_older_chats,
+    older_chats_trigger_resets, step_id, step_id_from_removed, team_badge, team_channel_rows,
+    team_hoisted, team_name_style, visible_channel_ids, visible_chat_ids, wants_older_chats,
 };
 use crate::theme;
 use app_ui_kit::render::elements::{emoji_label, emoji_text};
@@ -461,6 +462,19 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.subscribe(&state, |this, state, event: &AppEvent, cx| {
+            if matches!(event, AppEvent::Sidebar | AppEvent::Directory)
+                && !state.read(cx).combined_chat_view()
+            {
+                this.chat_filter
+                    .pills
+                    .retain(|pill| *pill != ChatFilterPill::Channels);
+            }
+            if matches!(event, AppEvent::Sidebar | AppEvent::Directory)
+                && this.tab == SidebarTab::Channels
+                && state.read(cx).combined_chat_view()
+            {
+                this.open_tab(SidebarTab::Chats, cx);
+            }
             if matches!(event, AppEvent::Selection) {
                 if let Some(selection) = &state.read(cx).selection {
                     this.last_views.remember(selection);
@@ -498,6 +512,7 @@ impl SidebarView {
         });
         let tab = if state.read(cx).start_on_channels
             && state.read(cx).mode.capabilities().teams_and_channels
+            && !state.read(cx).combined_chat_view()
         {
             SidebarTab::Channels
         } else {
@@ -596,7 +611,11 @@ impl SidebarView {
         hidden_selection: Option<&Selection>,
         cx: &mut Context<Self>,
     ) {
-        self.tab = tab;
+        self.tab = if tab == SidebarTab::Channels && self.state.read(cx).combined_chat_view() {
+            SidebarTab::Chats
+        } else {
+            tab
+        };
         if let Some(selection) = hidden_selection {
             self.last_views.remember(selection);
         }
@@ -604,6 +623,12 @@ impl SidebarView {
     }
 
     pub fn open_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
+        let tab = if tab == SidebarTab::Channels && self.state.read(cx).combined_chat_view() {
+            self.chat_filter.drop_chat_only_pills();
+            SidebarTab::Chats
+        } else {
+            tab
+        };
         if !self.tab_available(tab, cx) {
             return;
         }
@@ -637,8 +662,11 @@ impl SidebarView {
     }
 
     fn restore_last_view(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
-        let first_channel_id = self.first_channel_id(cx);
         let state = self.state.read(cx);
+        if tab == SidebarTab::Chats && state.combined_chat_view() && state.selection.is_some() {
+            return;
+        }
+        let first_channel_id = self.first_channel_id(cx);
         if let Some(current) = &state.selection {
             self.last_views.remember(current);
         }
@@ -656,6 +684,9 @@ impl SidebarView {
 
     pub fn select_adjacent(&mut self, step: Step, cx: &mut Context<Self>) {
         let selection = match self.tab {
+            SidebarTab::Chats if self.state.read(cx).combined_chat_view() => {
+                self.adjacent_combined_selection(step, cx)
+            }
             SidebarTab::Chats => self.state.read(cx).adjacent_chat_selection(step),
             SidebarTab::Channels => self.adjacent_channel_id(step, cx).map(Selection::Channel),
             SidebarTab::Activity
@@ -667,6 +698,63 @@ impl SidebarView {
             self.state
                 .update(cx, |state, cx| state.select(selection, cx));
         }
+    }
+
+    fn combined_channel_filter(&self, cx: &App) -> Option<ChannelFilter> {
+        (self.state.read(cx).combined_chat_view()
+            && self
+                .chat_filter
+                .pills
+                .iter()
+                .all(|pill| matches!(pill, ChatFilterPill::Unread | ChatFilterPill::Channels)))
+        .then(|| ChannelFilter {
+            text: self.chat_filter.text.clone(),
+            unread_only: self.chat_filter.has(ChatFilterPill::Unread),
+        })
+    }
+
+    fn adjacent_combined_selection(&self, step: Step, cx: &App) -> Option<Selection> {
+        let state = self.state.read(cx);
+        let current = state.selection.as_ref().map(Selection::conversation_id);
+        let sections = self.chat_sections(cx);
+        let mut ids = visible_chat_ids(&sections);
+        let filtered_teams;
+        let expanded = HashSet::new();
+        if let Some(filter) = self.combined_channel_filter(cx) {
+            let mut input = self.channel_order_input(state, current);
+            input.pinned_ids = &[];
+            if filter.is_active() {
+                filtered_teams = filter.apply(input.teams);
+                input.teams = &filtered_teams;
+                input.collapsed_teams = &expanded;
+            }
+            let mut seen: HashSet<_> = ids.iter().copied().collect();
+            ids.extend(
+                visible_channel_ids(&input)
+                    .into_iter()
+                    .filter(|id| seen.insert(*id)),
+            );
+            if filter.unread_only
+                && let Some(current) = current
+                && !ids.contains(&current)
+            {
+                let read_too = ChannelFilter {
+                    unread_only: false,
+                    ..filter
+                };
+                let teams = read_too.apply(&state.sidebar.teams);
+                let mut input = self.channel_order_input(state, Some(current));
+                input.pinned_ids = &[];
+                input.teams = &teams;
+                input.collapsed_teams = &expanded;
+                let mut order = visible_chat_ids(&sections);
+                order.extend(visible_channel_ids(&input));
+                return step_id_from_removed(&ids, &order, current, step)
+                    .and_then(|id| crate::app_state::selection_for(&state.sidebar, &id));
+            }
+        }
+        step_id(&ids, current, step)
+            .and_then(|id| crate::app_state::selection_for(&state.sidebar, &id))
     }
 
     fn adjacent_channel_id(&self, step: Step, cx: &mut Context<Self>) -> Option<String> {
@@ -749,6 +837,8 @@ impl SidebarView {
         let state = self.state.clone();
         let section_ids = self.section_ids.borrow().clone();
         let read_only = self.state.read(cx).mode.read_only;
+        let supports_channels = self.state.read(cx).mode.capabilities().teams_and_channels;
+        let view = cx.entity().downgrade();
         Button::new("chat-list-more")
             .icon(IconName::Ellipsis)
             .ghost()
@@ -758,18 +848,26 @@ impl SidebarView {
             .dropdown_menu(move |menu, _, cx| {
                 let (read_state, collapse_state) = (state.clone(), state.clone());
                 let preview_state = state.clone();
+                let settings_state = state.clone();
                 let previews = state
                     .read(cx)
                     .directory
                     .section_settings
                     .enabled(ChatSection::MessagePreviews);
                 let section_ids = section_ids.clone();
+                let view = view.clone();
                 menu.item(
                     PopupMenuItem::new(tr("sidebar.mark_all_read"))
                         .icon(menu_icon(IconName::CheckCheck))
                         .disabled(read_only)
                         .on_click(move |_, _, cx| {
-                            read_state.update(cx, |state, cx| state.mark_all_chats_read(cx));
+                            read_state.update(cx, |state, cx| {
+                                let mark_channels = state.combined_chat_view();
+                                state.mark_all_chats_read(cx);
+                                if mark_channels {
+                                    state.mark_all_channels_read(cx);
+                                }
+                            });
                         }),
                 )
                 .item(
@@ -777,8 +875,21 @@ impl SidebarView {
                         .icon(menu_icon(IconName::ChevronsDownUp))
                         .on_click(move |_, _, cx| {
                             let ids = section_ids.clone();
-                            collapse_state
-                                .update(cx, |state, cx| state.collapse_sections(&ids, cx));
+                            let team_ids = collapse_state.update(cx, |state, cx| {
+                                state.collapse_sections(&ids, cx);
+                                state.combined_chat_view().then(|| {
+                                    state
+                                        .sidebar
+                                        .teams
+                                        .iter()
+                                        .map(|entry| entry.team.id.clone())
+                                        .collect()
+                                })
+                            });
+                            if let Some(team_ids) = team_ids {
+                                view.update(cx, |this, cx| this.collapse_all_teams(team_ids, cx))
+                                    .ok();
+                            }
                         }),
                 )
                 .item(
@@ -791,6 +902,20 @@ impl SidebarView {
                             });
                         }),
                 )
+                .when(supports_channels, |menu| {
+                    menu.item(
+                        PopupMenuItem::new(tr("settings.chats.customize_view"))
+                            .icon(menu_icon(IconName::Settings))
+                            .on_click(move |_, _, cx| {
+                                settings_state.update(cx, |state, cx| {
+                                    state.open_settings(
+                                        crate::settings_section::SettingsSection::Chats,
+                                        cx,
+                                    )
+                                });
+                            }),
+                    )
+                })
                 .separator()
                 .item(new_section_item(&state, read_only))
             })
@@ -1333,34 +1458,42 @@ impl SidebarView {
             .into_any_element()
     }
 
+    fn chat_sections(&self, cx: &App) -> Vec<Section> {
+        if self.chat_filter.has(ChatFilterPill::Channels) {
+            return Vec::new();
+        }
+        let state = self.state.read(cx);
+        let now = Utc::now();
+        let offset = app_base::format::Zone::Local;
+        let input = SectionInput {
+            chats: &state.sidebar.chats,
+            teams: &state.sidebar.teams,
+            directory: &state.directory,
+            collapsed: &state.collapsed,
+            expanded_lists: &state.expanded_lists,
+            typing: &state.typing,
+            now,
+            offset,
+        };
+        if self.chat_filter.is_active() {
+            let mentioned = self.mentioned_chats(cx);
+            let selected_id = self.selected_chat_id(cx);
+            filtered_sections(
+                &input,
+                &self.chat_filter,
+                &mentioned,
+                selected_id.as_deref(),
+            )
+        } else {
+            build_sections(&input)
+        }
+    }
+
     fn chats_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
         let proposal_agents = crate::agent_api::pending_agents(cx);
         let (sections, section_menus, menu, local_previews) = {
             let state = self.state.read(cx);
-            let now = Utc::now();
-            let offset = app_base::format::Zone::Local;
-            let input = SectionInput {
-                chats: &state.sidebar.chats,
-                teams: &state.sidebar.teams,
-                directory: &state.directory,
-                collapsed: &state.collapsed,
-                expanded_lists: &state.expanded_lists,
-                typing: &state.typing,
-                now,
-                offset,
-            };
-            let sections = if self.chat_filter.is_active() {
-                let mentioned = self.mentioned_chats(cx);
-                let selected_id = self.selected_chat_id(cx);
-                filtered_sections(
-                    &input,
-                    &self.chat_filter,
-                    &mentioned,
-                    selected_id.as_deref(),
-                )
-            } else {
-                build_sections(&input)
-            };
+            let sections = self.chat_sections(cx);
             let menu = MenuContext::new(&self.state, cx);
             let section_menus =
                 section_menu_targets(&sections, &state.directory, state.mode.read_only);
@@ -1514,6 +1647,7 @@ impl SidebarView {
             cx.defer(move |cx| state.read(cx).request_older_chats());
         }
         if loading_older {
+            y += SEE_MORE_HEIGHT;
             list = with_spacer(list, &mut skipped_height);
             list = list.child(
                 div()
@@ -1527,12 +1661,27 @@ impl SidebarView {
                     .child(tr("sidebar.loading_older")),
             );
         }
-        let selected_chat_id = self.selected_chat_id(cx);
-        if self.chat_filter.is_active() && has_no_matches(&sections, selected_chat_id.as_deref()) {
-            list = list.child(self.filter_empty_state(cx));
-        }
         list = with_spacer(list, &mut skipped_height);
         self.request_lazy_data(faces, presence_users, cx);
+        let mut has_channels = false;
+        if let Some(filter) = self.combined_channel_filter(cx) {
+            let mut band = ChannelWindow {
+                from: visible_from,
+                to: visible_to,
+                y,
+                skipped: 0.,
+                list,
+            };
+            has_channels = self.append_channels(&mut band, true, &filter, cx);
+            list = with_spacer(band.list, &mut band.skipped);
+        }
+        let selected_chat_id = self.selected_chat_id(cx);
+        if self.chat_filter.is_active()
+            && !has_channels
+            && has_no_matches(&sections, selected_chat_id.as_deref())
+        {
+            list = list.child(self.filter_empty_state(cx));
+        }
         let scroll_area =
             div()
                 .id("chats-scroll")
@@ -1696,13 +1845,13 @@ impl SidebarView {
         band: &mut ChannelWindow,
         entry: &SidebarTeam,
         hoisted_only: bool,
+        filtering: bool,
         selected: Option<&Selection>,
         team_photo: Option<&AvatarState>,
         cx: &mut Context<Self>,
     ) {
         let team_id = entry.team.id.clone();
-        let expanded =
-            self.channel_filter.is_active() || team_expanded(&team_id, &self.collapsed_teams);
+        let expanded = filtering || team_expanded(&team_id, &self.collapsed_teams);
         let name_style = team_name_style(entry, expanded);
         let badge = team_badge(entry, expanded);
         let live = !expanded
@@ -1988,37 +2137,6 @@ impl SidebarView {
     }
 
     fn channels_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
-        let (sidebar, pinned_ids, selected, team_photos) = {
-            let state = self.state.read(cx);
-            let team_photos: HashMap<String, AvatarState> = state
-                .sidebar
-                .teams
-                .iter()
-                .filter_map(|entry| {
-                    let photo = state.directory.avatar(&team_avatar_key(&entry.team.id))?;
-                    Some((entry.team.id.clone(), photo.clone()))
-                })
-                .collect();
-            (
-                state.sidebar.clone(),
-                state.directory.pinned_channels.clone(),
-                state.selection.clone().filter(|_| !state.new_chat),
-                team_photos,
-            )
-        };
-        let filtering = self.channel_filter.is_active();
-        let mut sidebar = sidebar;
-        let pinned_ids = if filtering {
-            sidebar.teams = self.channel_filter.apply(&sidebar.teams);
-            Vec::new()
-        } else {
-            pinned_ids
-        };
-        let team_keys = sidebar
-            .teams
-            .iter()
-            .map(|entry| team_avatar_key(&entry.team.id))
-            .collect();
         let top = -f32::from(scroll_offset(&self.channels_scroll).y);
         let measured: f32 = f32::from(self.channels_scroll.bounds().size.height);
         let height = if measured > 1. {
@@ -2033,18 +2151,76 @@ impl SidebarView {
             skipped: 0.,
             list: v_flex().w_full().pb(px(12.)),
         };
-        let pinned: Vec<(&SidebarTeam, &ChannelRecord)> = pinned_ids
-            .iter()
-            .filter_map(|id| {
-                sidebar.teams.iter().find_map(|entry| {
-                    entry
-                        .channels
-                        .iter()
-                        .find(|channel| &channel.id == id)
-                        .map(|channel| (entry, channel))
+        self.append_channels(&mut band, false, &self.channel_filter, cx);
+        band.list = with_spacer(band.list, &mut band.skipped);
+        let scroll_area = div()
+            .id("channels-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .track_scroll(&self.channels_scroll)
+            .child(band.list);
+        with_top_edge(scroll_area, &self.channels_scroll, SIDEBAR_SCROLL_DIVIDER).into_any_element()
+    }
+
+    fn append_channels(
+        &self,
+        band: &mut ChannelWindow,
+        combined: bool,
+        filter: &ChannelFilter,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let filtering = filter.is_active();
+        let (teams, pinned_ids, selected, team_photos) = {
+            let state = self.state.read(cx);
+            let teams = if filtering {
+                filter.apply(&state.sidebar.teams)
+            } else {
+                state.sidebar.teams.clone()
+            };
+            let team_photos: HashMap<String, AvatarState> = teams
+                .iter()
+                .filter_map(|entry| {
+                    let photo = state.directory.avatar(&team_avatar_key(&entry.team.id))?;
+                    Some((entry.team.id.clone(), photo.clone()))
                 })
-            })
+                .collect();
+            let pinned_ids = if combined || filtering {
+                Vec::new()
+            } else {
+                state.directory.pinned_channels.clone()
+            };
+            (
+                teams,
+                pinned_ids,
+                state.selection.clone().filter(|_| !state.new_chat),
+                team_photos,
+            )
+        };
+        if combined && filtering && teams.is_empty() {
+            return false;
+        }
+        let team_keys: Vec<String> = teams
+            .iter()
+            .filter(|entry| !team_photos.contains_key(&entry.team.id))
+            .map(|entry| team_avatar_key(&entry.team.id))
             .collect();
+        let pinned: Vec<(&SidebarTeam, &ChannelRecord)> = if pinned_ids.is_empty() {
+            Vec::new()
+        } else {
+            let mut channels_by_id: HashMap<&str, (&SidebarTeam, &ChannelRecord)> = HashMap::new();
+            for entry in &teams {
+                for channel in &entry.channels {
+                    channels_by_id
+                        .entry(channel.id.as_str())
+                        .or_insert((entry, channel));
+                }
+            }
+            pinned_ids
+                .iter()
+                .filter_map(|id| channels_by_id.get(id.as_str()).copied())
+                .collect()
+        };
         if !pinned.is_empty() {
             band.place(
                 SECTION_GAP + SECTION_HEIGHT,
@@ -2071,25 +2247,23 @@ impl SidebarView {
             SECTION_GAP + SECTION_HEIGHT,
             self.plain_header(
                 tr("settings.notifications.teams_channels"),
-                sidebar
-                    .teams
+                teams
                     .iter()
                     .flat_map(|team| &team.channels)
                     .any(|channel| self.state.read(cx).running_meeting(&channel.id).is_some()),
             ),
         );
-        let hidden_teams: Vec<&SidebarTeam> =
-            sidebar.teams.iter().filter(|entry| entry.hidden).collect();
-        for entry in sidebar
-            .teams
+        let hidden_teams: Vec<&SidebarTeam> = teams.iter().filter(|entry| entry.hidden).collect();
+        for entry in teams
             .iter()
             .filter(|entry| !entry.hidden || team_hoisted(entry))
         {
             let team_photo = team_photos.get(&entry.team.id);
             self.team_block(
-                &mut band,
+                band,
                 entry,
                 entry.hidden,
+                filtering,
                 selected.as_ref(),
                 team_photo,
                 cx,
@@ -2116,20 +2290,20 @@ impl SidebarView {
             if open {
                 for entry in hidden_teams {
                     let team_photo = team_photos.get(&entry.team.id);
-                    self.team_block(&mut band, entry, false, selected.as_ref(), team_photo, cx);
+                    self.team_block(
+                        band,
+                        entry,
+                        false,
+                        filtering,
+                        selected.as_ref(),
+                        team_photo,
+                        cx,
+                    );
                 }
             }
         }
         self.request_lazy_data(team_keys, Vec::new(), cx);
-        band.list = with_spacer(band.list, &mut band.skipped);
-        let scroll_area = div()
-            .id("channels-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scrollbar()
-            .track_scroll(&self.channels_scroll)
-            .child(band.list);
-        with_top_edge(scroll_area, &self.channels_scroll, SIDEBAR_SCROLL_DIVIDER).into_any_element()
+        !teams.is_empty()
     }
 }
 
