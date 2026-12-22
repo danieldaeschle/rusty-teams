@@ -56,11 +56,11 @@ SCOPE_AREA = {
 }
 
 PATH_AREA = (
-    (re.compile(r"crates/(calling/|app/src/views/call|app/src/call/)"), "area: calls"),
+    (re.compile(r"crates/(calling/|app-call/|app-call-model/)"), "area: calls"),
     (re.compile(r"calendar"), "area: calendar"),
-    (re.compile(r"crates/app/src/views/(conversation|composer|sidebar|message)"), "area: chat"),
+    (re.compile(r"crates/app-(conversation|composer|sidebar)/"), "area: chat"),
     (re.compile(r"crates/(session/|browser/)|sign_in"), "area: sign-in"),
-    (re.compile(r"crates/app/src/agents/|/mcp"), "area: agents"),
+    (re.compile(r"crates/app-agents/src/agents/|/mcp"), "area: agents"),
     (re.compile(r"sharing|screen\.rs"), "area: sharing"),
     (re.compile(r"/search"), "area: search"),
 )
