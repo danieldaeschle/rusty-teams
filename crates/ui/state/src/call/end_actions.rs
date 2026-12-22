@@ -44,6 +44,10 @@ impl AppState {
             {
                 self.join_meeting_call(&conversation_id, cx)
             }
+            // The room was opened without ringing anyone, so opening it again rings nobody either.
+            (CallKind::Group, _, Some(conversation_id)) if screen.group_room => {
+                self.start_chat_video_call(&conversation_id, cx)
+            }
             (CallKind::Direct | CallKind::Group, _, Some(conversation_id)) => {
                 self.start_chat_call(&conversation_id, cx)
             }
@@ -164,6 +168,7 @@ impl AppState {
                     organizer_id: "demo-me".to_owned(),
                     meeting_data: None,
                 }),
+                group_room: false,
                 peer: None,
             },
             EndCause::Dropped => CallEndScreen {
@@ -172,6 +177,7 @@ impl AppState {
                 title: "Mara Lindqvist".to_owned(),
                 conversation_id: Some("demo-chat-mara".to_owned()),
                 meeting_target: None,
+                group_room: false,
                 peer: Some(super::end_screen::EndPeer {
                     user_id: Some("demo-mara".to_owned()),
                     name: "Mara Lindqvist".to_owned(),

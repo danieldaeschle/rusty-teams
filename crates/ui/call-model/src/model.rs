@@ -295,6 +295,8 @@ pub struct CallModel {
     pub audio_off: bool,
     pub lobby: bool,
     pub can_end_meeting: bool,
+    /// A group chat's own room, opened without ringing anyone.
+    pub group_room: bool,
     pub incoming: bool,
     pub input: DeviceChoice,
     pub output: DeviceChoice,
@@ -370,6 +372,7 @@ impl CallModel {
             audio_off: false,
             lobby: false,
             can_end_meeting: false,
+            group_room: false,
             incoming: false,
             input: DeviceChoice::SystemDefault,
             output: DeviceChoice::SystemDefault,

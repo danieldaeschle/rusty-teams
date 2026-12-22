@@ -31,7 +31,9 @@ use super::report::{
     SETTING_META_KEY, SharedFiles, SharedRecorder, missing_diagnostics_notice, shared,
 };
 use super::ring::{MissedCall, RingOutcome};
-use super::target::{is_echo_chat, is_organizer, organized_by, plan_for_chat};
+use super::target::{
+    CallPlan, has_group_room, is_echo_chat, is_organizer, organized_by, plan_for_chat,
+};
 use crate::app_state::{AppEvent, AppState, CaptionLine, Selection, chat_title, selection_for};
 use crate::notice::NoticeAction;
 
@@ -402,13 +404,22 @@ impl AppState {
         // The group's Meet now button (the video start) opens the chat's room: it rings nobody
         // and follows the camera choice saved from the prejoin (off by default), like every
         // other join. "Audio call" from the same menu still rings the members.
-        let room = group_chat && with_video;
+        let room = with_video && chat.is_some_and(has_group_room);
         let with_video = if room {
             self.join_options.camera_on
         } else {
             with_video
         };
-        let plan = chat.and_then(|chat| plan_for_chat(chat, self.directory.me.as_ref()));
+        let plan = chat.and_then(|chat| {
+            if room {
+                // Nobody is invited, so nobody is shown as ringing; people appear as they join.
+                return Some(CallPlan {
+                    title: crate::app_state::chat_title(chat),
+                    callees: Vec::new(),
+                });
+            }
+            plan_for_chat(chat, self.directory.me.as_ref())
+        });
         let Some(plan) = plan else {
             self.raise_notice(
                 app_base::ui_locale::tr("calls.notice.not_callable"),
@@ -420,17 +431,14 @@ impl AppState {
         // A group chat's Meet now opens the chat's room and rings nobody, as in Teams: the
         // others see the call in the chat and join it themselves.
         let spec = CallSpec::People {
-            callees: if room {
-                Vec::new()
-            } else {
-                plan.callees
-                    .iter()
-                    .map(|(mri, name)| Callee {
-                        mri: mri.clone(),
-                        display_name: name.clone(),
-                    })
-                    .collect()
-            },
+            callees: plan
+                .callees
+                .iter()
+                .map(|(mri, name)| Callee {
+                    mri: mri.clone(),
+                    display_name: name.clone(),
+                })
+                .collect(),
             thread_id: conversation_id.to_owned(),
         };
         let Some(handle) = self.place_call(
@@ -451,12 +459,8 @@ impl AppState {
             .filter_map(|(mri, _)| mri.strip_prefix(ORGID_PREFIX).map(str::to_owned))
             .collect();
         self.request_avatars(user_ids, cx);
-        let mut model = if room {
-            // Nobody is invited, so nobody is shown as ringing; people appear as they join.
-            CallModel::people(&plan.title, &[])
-        } else {
-            CallModel::people(&plan.title, &plan.callees)
-        };
+        let mut model = CallModel::people(&plan.title, &plan.callees);
+        model.group_room = room;
         // A group chat stays a group call even when only one other person is left, matching
         // the invitation Teams receives and the incoming-ring path.
         if group_chat {
@@ -4396,6 +4400,54 @@ mod tests {
             })
         });
         assert!(camera_commands(&mut control).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn rejoining_a_dropped_group_room_rings_nobody(cx: &mut TestAppContext) {
+        let group = "19:group@thread.v2";
+        let app = app_with_group(cx, group);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                for (room, ringing) in [(true, 0), (false, 2)] {
+                    state.next_demo_call = Some(call_channel().0);
+                    if room {
+                        state.start_chat_video_call(group, cx);
+                    } else {
+                        state.start_chat_call(group, cx);
+                    }
+                    let call = state.call.take().expect("the first call");
+                    state.call_end = crate::call::end_screen::CallEndScreen::for_call(
+                        &call,
+                        &EndReason::Dropped,
+                    );
+                    state.next_demo_call = Some(call_channel().0);
+                    state.retry_call_end(cx);
+                    let again = state.call.take().expect("the call is placed again");
+                    assert_eq!(again.model.group_room, room);
+                    assert_eq!(again.model.tiles.len(), ringing, "room={room}");
+                }
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_group_with_only_me_opens_its_room(cx: &mut TestAppContext) {
+        let group = "19:group@thread.v2";
+        let app = app_with_group(cx, group);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let chat = state.sidebar.chats.iter_mut().find(|chat| chat.id == group);
+                chat.unwrap().members.truncate(1);
+                state.next_demo_call = Some(call_channel().0);
+                state.start_chat_video_call(group, cx);
+                assert!(
+                    state
+                        .call
+                        .as_ref()
+                        .is_some_and(|call| call.model.group_room)
+                );
+            })
+        });
     }
 
     #[gpui_kit::test]
