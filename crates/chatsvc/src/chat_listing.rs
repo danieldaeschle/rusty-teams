@@ -356,7 +356,7 @@ fn arrival_ms(message: &Value) -> Option<i64> {
 }
 
 /// When the message last changed: its `version`, else its arrival.
-fn change_ms(message: &Value) -> Option<i64> {
+pub(crate) fn change_ms(message: &Value) -> Option<i64> {
     message
         .get("version")
         .and_then(crate::json_id::id_text)

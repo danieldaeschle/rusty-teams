@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chatsvc::personal::{
-    PersonalCookieTransport, conversations_page_url, fetch_conversations_page, fetch_folders,
-    fetch_messages_page, fetch_thread, fetch_updates, sync_token_from_updates,
+    MessagesPage, PersonalCookieTransport, conversations_page_url, fetch_conversations_page,
+    fetch_folders, fetch_messages_page, fetch_thread, fetch_updates, sync_token_from_updates,
 };
 use chatsvc::{Folder, FolderKind, Folders};
 use chrono::{DateTime, Utc};
@@ -16,7 +16,7 @@ use futures_util::{Stream, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use session::{PersonalAccountCheck, Session, SessionConfig, Transport};
-use store::{FolderRecord, MemberRecord, Store, UNKNOWN_USER_NAME};
+use store::{FolderRecord, MemberRecord, Store, SyncState, UNKNOWN_USER_NAME};
 use teams_core::native::{
     NativeMember, aggregator_members, chat_type, graph_chat, graph_chat_from_aggregator,
     graph_member, graph_message,
@@ -1329,34 +1329,13 @@ async fn fetch_changed_messages(
             })
             .collect();
         if !records.is_empty() {
-            let oldest = records.iter().map(|record| record.created_at).min();
-            // Live capture on teams.live.com confirmed personal message pages are ordered by
-            // last-change time (version), so an edited or deleted older message can appear on
-            // the newest page alongside newer arrivals and hide a gap if included in the min.
-            let oldest_unmodified = records
-                .iter()
-                .filter(|record| record.edited_at.is_none() && !record.deleted)
-                .map(|record| record.created_at)
-                .min()
-                .or(oldest);
+            let newest = records.iter().map(|record| record.created_at).max();
             if let Err(error) = store.upsert_messages_with_sync_state(
                 &chat_id,
                 &records,
                 false,
                 |state, prior_newest, _prior_oldest| {
-                    let gap = matches!(
-                        (oldest_unmodified, prior_newest),
-                        (Some(page_oldest), Some(newest)) if page_oldest > newest
-                    );
-                    if (state.older_cursor.is_none() && state.oldest_loaded.is_none()) || gap {
-                        state.older_cursor = page.next_url.clone();
-                        state.has_more = page.next_url.is_some();
-                        // Only initialize oldest_loaded when no prior messages existed in cache,
-                        // so upgrading users never lose timeline access to already-stored rows.
-                        if state.oldest_loaded.is_none() && prior_newest.is_none() {
-                            state.oldest_loaded = oldest;
-                        }
-                    }
+                    note_newest_page(state, &page, newest, prior_newest);
                 },
             ) {
                 log::warn!("personal messages and cursor for {chat_id} not stored: {error}");
@@ -1369,6 +1348,58 @@ async fn fetch_changed_messages(
         read.insert(chat_id);
     }
     read
+}
+
+fn covered_from(page: &MessagesPage) -> Option<DateTime<Utc>> {
+    page.covered_from_ms
+        .and_then(DateTime::from_timestamp_millis)
+}
+
+/// Moves the paging state after a read of the newest page, whose newest message is `newest`.
+/// `prior_newest` is the newest stored message before it: only a cache without `newest_seen`
+/// needs it, as a message sent from here is stored without the ones before it being read.
+fn note_newest_page(
+    state: &mut SyncState,
+    page: &MessagesPage,
+    newest: Option<DateTime<Utc>>,
+    prior_newest: Option<DateTime<Utc>>,
+) {
+    let covered = covered_from(page);
+    let known = state.newest_seen.or(prior_newest);
+    let gap = page.next_url.is_some()
+        && matches!((covered, known), (Some(covered), Some(known)) if covered > known);
+    let first_read = state.older_cursor.is_none() && state.oldest_loaded.is_none();
+    if first_read || gap {
+        state.older_cursor = page.next_url.clone();
+        state.has_more = page.next_url.is_some();
+    }
+    // After a gap, stored messages before it show again once older pages reach them. A cache
+    // from before paging has no boundary and keeps showing all of its messages.
+    if gap || (first_read && known.is_none()) {
+        state.oldest_loaded = covered.or(state.oldest_loaded);
+    }
+    state.newest_seen = state.newest_seen.max(newest);
+}
+
+/// Moves the paging state after a read of the older page at `cursor`. `oldest` is the oldest
+/// message stored now. A sync that moved the cursor meanwhile wins.
+fn note_older_page(
+    state: &mut SyncState,
+    page: &MessagesPage,
+    cursor: Option<&str>,
+    oldest: Option<DateTime<Utc>>,
+) {
+    if state.older_cursor.as_deref() != cursor {
+        return;
+    }
+    state.older_cursor = page.next_url.clone();
+    state.has_more = page.next_url.is_some();
+    state.oldest_loaded = if state.has_more {
+        let boundary = state.oldest_loaded.or(oldest);
+        boundary.into_iter().chain(covered_from(page)).min()
+    } else {
+        state.oldest_loaded.into_iter().chain(oldest).min()
+    };
 }
 
 async fn verify_older_history_owner(store: &Store, session: &Session) -> teams_core::Result<bool> {
@@ -1468,21 +1499,13 @@ pub async fn load_older_personal(
         })
         .collect();
     let oldest = records.iter().map(|record| record.created_at).min();
-    let has_more = page.next_url.is_some();
     store.upsert_messages_with_sync_state(
         &conversation_id,
         &records,
         true,
         |state, _prior_newest, prior_oldest| {
-            if state.older_cursor == cursor {
-                state.older_cursor = page.next_url.clone();
-                state.has_more = has_more;
-            }
-            let boundary = state.oldest_loaded.or(prior_oldest);
-            state.oldest_loaded = match (boundary, oldest) {
-                (Some(existing), Some(page_oldest)) => Some(existing.min(page_oldest)),
-                (existing, page_oldest) => existing.or(page_oldest),
-            };
+            let oldest = prior_oldest.into_iter().chain(oldest).min();
+            note_older_page(state, &page, cursor.as_deref(), oldest);
         },
     )?;
     // When seeding cursor for an already-cached chat, return only newly-discovered older records
@@ -2321,6 +2344,76 @@ mod tests {
         assert_eq!(chats_to_read(&store), waiting);
         set_chats_to_read(&store, &HashSet::new());
         assert!(chats_to_read(&store).is_empty());
+    }
+
+    fn at_ms(ms: i64) -> Option<DateTime<Utc>> {
+        DateTime::from_timestamp_millis(ms)
+    }
+
+    fn page(covered_from_ms: i64, next_url: Option<&str>) -> MessagesPage {
+        MessagesPage {
+            messages: Vec::new(),
+            next_url: next_url.map(str::to_owned),
+            covered_from_ms: Some(covered_from_ms),
+        }
+    }
+
+    #[test]
+    fn a_message_sent_from_here_does_not_hide_the_ones_missed_before_it() {
+        let mut state = SyncState::default();
+        note_newest_page(&mut state, &page(101, Some("below 101")), at_ms(150), None);
+        assert_eq!(state.oldest_loaded, at_ms(101));
+
+        // 151 to 201 arrived, 202 was sent from here and stored; the page starts at 153.
+        note_newest_page(
+            &mut state,
+            &page(153, Some("below 153")),
+            at_ms(202),
+            at_ms(202),
+        );
+        assert_eq!(state.older_cursor.as_deref(), Some("below 153"));
+        assert_eq!(state.oldest_loaded, at_ms(153));
+        assert_eq!(state.newest_seen, at_ms(202));
+
+        // The next page reaches what was read before.
+        note_older_page(
+            &mut state,
+            &page(103, Some("below 103")),
+            Some("below 153"),
+            at_ms(101),
+        );
+        assert_eq!(state.oldest_loaded, at_ms(103));
+        // A page read for a cursor that a sync replaced changes nothing.
+        let before = state.clone();
+        note_older_page(&mut state, &page(51, None), Some("below 153"), at_ms(1));
+        assert_eq!(state, before);
+        note_older_page(&mut state, &page(3, None), Some("below 103"), at_ms(1));
+        assert_eq!((state.has_more, state.oldest_loaded), (false, at_ms(1)));
+    }
+
+    #[test]
+    fn a_page_that_reaches_the_known_messages_keeps_the_older_cursor() {
+        let mut state = SyncState::default();
+        note_newest_page(&mut state, &page(101, Some("below 101")), at_ms(150), None);
+        note_newest_page(
+            &mut state,
+            &page(120, Some("below 120")),
+            at_ms(170),
+            at_ms(150),
+        );
+        assert_eq!(state.older_cursor.as_deref(), Some("below 101"));
+        assert_eq!(state.oldest_loaded, at_ms(101));
+
+        // A cache from before paging keeps showing its messages.
+        let mut upgraded = SyncState::default();
+        note_newest_page(
+            &mut upgraded,
+            &page(120, Some("below 120")),
+            at_ms(170),
+            at_ms(150),
+        );
+        assert_eq!(upgraded.oldest_loaded, None);
+        assert_eq!(upgraded.older_cursor.as_deref(), Some("below 120"));
     }
 
     #[tokio::test]

@@ -672,9 +672,9 @@ fn upsert_messages_in_tx<'a>(
             )
             .optional()?;
         if keep_newer
-            && stored.as_ref().is_some_and(|(deleted, edited_at, _, _)| {
-                newer_than(*deleted, *edited_at, message)
-            })
+            && stored
+                .as_ref()
+                .is_some_and(|(deleted, edited_at, _, _)| newer_than(*deleted, *edited_at, message))
         {
             kept.insert(message.message_id.clone());
             continue;

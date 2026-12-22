@@ -125,6 +125,8 @@ const MESSAGES_PAGE_SIZE: usize = 50;
 pub struct MessagesPage {
     pub messages: Vec<Value>,
     pub next_url: Option<String>,
+    /// Every message that changed since is in this page or a newer one: pages list by last change.
+    pub covered_from_ms: Option<i64>,
 }
 
 /// Fetches a single page of messages for `conversation_id`. Pass `None` for the newest page or
@@ -135,8 +137,9 @@ pub async fn fetch_messages_page<T: MessageTransport>(
     url: Option<&str>,
 ) -> ChatResult<MessagesPage> {
     let target = match url {
-        Some(cursor) => messages_backward_url(conversation_id, cursor)
-            .unwrap_or_else(|| cursor.to_owned()),
+        Some(cursor) => {
+            messages_backward_url(conversation_id, cursor).unwrap_or_else(|| cursor.to_owned())
+        }
         None => messages_page_url(conversation_id, MESSAGES_PAGE_SIZE),
     };
     let answer = transport.send(Request::get(&target)).await?;
@@ -148,7 +151,15 @@ pub async fn fetch_messages_page<T: MessageTransport>(
         .and_then(Value::as_str)
         .and_then(|link| messages_backward_url(conversation_id, link))
         .filter(|link| link != &target);
-    Ok(MessagesPage { messages, next_url })
+    let covered_from_ms = messages
+        .iter()
+        .filter_map(crate::chat_listing::change_ms)
+        .min();
+    Ok(MessagesPage {
+        messages,
+        next_url,
+        covered_from_ms,
+    })
 }
 
 /// Fetches messages using the legacy `messages_url` window so outbox reconciliation keeps the
