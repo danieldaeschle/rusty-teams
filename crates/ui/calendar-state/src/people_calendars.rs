@@ -2,6 +2,7 @@
 //! block of days beside the user's calendar. The list and the ticks live in the account.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::time::{Duration, Instant};
 
 use chatsvc::outlook_people_calendars::{
@@ -53,15 +54,19 @@ pub struct PersonWeek {
     pub failed: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct PeopleCalendars {
     pub list: PeopleList,
+    /// The last read of the list failed; an earlier list stays.
+    pub list_failed: bool,
     weeks: HashMap<String, PersonWeek>,
     listed: Option<Instant>,
     /// Counts the user's ticks: a list asked for before the last one is out of date.
     changes: u64,
     /// Ticks on their way to the account, which still answers with the old ones.
     saving: usize,
+    /// Closes when the newest change is saved or has failed.
+    last_save: Option<oneshot::Receiver<()>>,
     request: u64,
 }
 
@@ -129,6 +134,24 @@ impl PeopleCalendars {
             && self
                 .listed
                 .is_none_or(|listed| listed.elapsed() >= LIST_REFRESH)
+    }
+
+    /// Puts a change behind the ones before it, so the account gets them in the order of the
+    /// clicks. Call it before the change is spawned: tasks do not start in order.
+    fn in_order<T, F>(&mut self, save: F) -> impl Future<Output = T> + Send + use<T, F>
+    where
+        F: Future<Output = T> + Send + 'static,
+    {
+        let (done, saved) = oneshot::channel::<()>();
+        let before = self.last_save.replace(saved);
+        async move {
+            if let Some(before) = before {
+                // Answers with an error once the sender is dropped, also after a panic.
+                let _ = before.await;
+            }
+            let _done = done;
+            save.await
+        }
     }
 
     /// Ends the saving of a change. True when the list must be read again to show what the
@@ -304,6 +327,9 @@ impl CalendarState {
                 // A tick made meanwhile started its own load.
                 if calendars.request != request {
                     return;
+                }
+                if list_due {
+                    calendars.list_failed = listed.is_none();
                 }
                 if let Some(people) = listed.filter(|_| calendars.changes == changes) {
                     calendars.list = people;
@@ -490,8 +516,10 @@ impl CalendarState {
         // Everything but a tick can give an entry a new id, change key or order.
         let list_again = !matches!(change, PeopleChange::Ticks(_));
         self.people_calendars.saving += 1;
-        let saving =
-            crate::runtime::spawn(async move { change.save(engine.remote().session()).await });
+        let save = self
+            .people_calendars
+            .in_order(async move { change.save(engine.remote().session()).await });
+        let saving = crate::runtime::spawn(save);
         cx.spawn(async move |this, cx| {
             let saved = saving.await;
             this.update(cx, |state, cx| {
@@ -535,7 +563,7 @@ impl CalendarState {
             return receiver;
         };
         self.people_calendars.saving += 1;
-        let saving = crate::runtime::spawn(async move {
+        let save = self.people_calendars.in_order(async move {
             let session = engine.remote().session();
             let graph = graph::Graph::new(session.clone());
             let mut added = Vec::with_capacity(people.len());
@@ -554,6 +582,7 @@ impl CalendarState {
                     app_base::ui_locale::tr("calendar.view.people_not_saved")
                 })
         });
+        let saving = crate::runtime::spawn(save);
         cx.spawn(async move |this, cx| {
             let saved = saving.await;
             this.update(cx, |state, cx| {
@@ -746,6 +775,25 @@ mod tests {
         assert!(people.list_due());
         people.saving = 1;
         assert!(!people.list_due());
+    }
+
+    #[test]
+    fn changes_reach_the_account_in_the_order_of_the_clicks() {
+        let mut people = PeopleCalendars::default();
+        let (sender, arrived) = std::sync::mpsc::channel();
+        let saves: Vec<_> = (0..5)
+            .map(|click| {
+                let sender = sender.clone();
+                people.in_order(async move { sender.send(click).unwrap() })
+            })
+            .collect();
+        // The worst case: the last click's task starts first.
+        let saving: Vec<_> = saves.into_iter().rev().map(crate::runtime::spawn).collect();
+        for saved in saving {
+            saved.blocking_recv().unwrap();
+        }
+        drop(sender);
+        assert_eq!(arrived.iter().collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
     }
 
     #[test]

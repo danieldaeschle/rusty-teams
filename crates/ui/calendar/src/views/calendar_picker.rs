@@ -1,6 +1,7 @@
 //! Calendar list pane left of the grid, laid out like Teams: heading, mini month,
 //! Add calendar, and one collapsible group per account with show/hide boxes.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use chatsvc::outlook_people_calendars::{PeopleGroup, PeopleList, PersonCalendar};
@@ -34,6 +35,7 @@ pub const PICKER_WIDTH: f32 = 236.;
 pub const CALENDAR_PANE_TAG: &str = "shell/islands/calendar/picker";
 pub const MINI_MONTH_TAG: &str = "shell/islands/calendar/picker/mini-month";
 pub const PEOPLE_GROUP_TAG: &str = "shell/islands/calendar/picker/people";
+pub const PEOPLE_FAILED_TAG: &str = "shell/islands/calendar/picker/people-failed";
 pub const ADD_CALENDAR_TAG: &str = "shell/islands/calendar/picker/add";
 const PEOPLE_GROUP: &str = "people";
 const SWATCH: f32 = 22.;
@@ -92,7 +94,13 @@ pub fn render(
             calendar_state,
             &state.people_calendars,
             prefs,
-        ));
+        ))
+        .children(
+            state
+                .people_calendars
+                .list_failed
+                .then(|| people_not_listed(calendar_state)),
+        );
     for account in &accounts.google_accounts {
         column = column.child(google_group(
             calendar_state,
@@ -388,6 +396,38 @@ fn people_groups(
             body.children(members.map(|(person, color)| person_row(app, calendars, person, *color)))
         })
         .collect()
+}
+
+/// The list of people did not load: without this, it looks like an account without people.
+fn people_not_listed(app: &Entity<CalendarState>) -> Div {
+    let app = app.clone();
+    let source = HashMap::from([("source".to_owned(), tr("calendar.view.people_calendars"))]);
+    h_flex()
+        .debug_selector(|| PEOPLE_FAILED_TAG.into())
+        .flex_none()
+        .w_full()
+        .py(px(4.))
+        .px(px(4.))
+        .gap(px(8.))
+        .items_center()
+        .text_size(px(12.))
+        .text_color(theme::text_muted())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(crate::i18n::tr_args("calendar.view.source_failed", &source)),
+        )
+        .child(
+            Button::new("calendar-people-retry")
+                .flex_none()
+                .xsmall()
+                .outline()
+                .label(tr("common.retry"))
+                .on_click(move |_, _, cx| {
+                    app.update(cx, |state, cx| state.retry_calendar_week(cx))
+                }),
+        )
 }
 
 fn group_name(group: &PeopleGroup) -> String {

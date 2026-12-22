@@ -292,7 +292,7 @@ pub(crate) mod frames {
     ];
     const AGENTS_LIST: &str = "shell/islands/sidebar/agents";
     const CALENDAR: &str = "shell/islands/calendar";
-    use crate::views::calendar_picker::{CALENDAR_PANE_TAG, MINI_MONTH_TAG};
+    use crate::views::calendar_picker::{CALENDAR_PANE_TAG, MINI_MONTH_TAG, PEOPLE_FAILED_TAG};
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG,
         CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG,
@@ -5155,6 +5155,36 @@ pub(crate) mod frames {
         assert!(!visual.update(|_, cx| state.read(cx).own_calendars_shown()));
         let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
         assert_eq!(days.size.width, panels.size.width);
+    }
+
+    /// A list of people that did not load says so in the calendar list, also when there is no
+    /// earlier list to show.
+    #[gpui_kit::test]
+    fn a_failed_list_of_people_shows_in_the_calendar_list(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(PEOPLE_FAILED_TAG).is_none());
+
+        visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx).update(cx, |state, cx| {
+                state.people_calendars.list = Default::default();
+                state.people_calendars.list_failed = true;
+                cx.notify();
+            })
+        });
+        visual.run_until_parked();
+        collect(&mut visual, Some(PEOPLE_FAILED_TAG));
+        let pane = visual.debug_bounds(CALENDAR_PANE_TAG).expect("pane");
+        let failed = visual.debug_bounds(PEOPLE_FAILED_TAG).expect("notice");
+        assert!(
+            failed.left() >= pane.left() && failed.right() <= pane.right(),
+            "{failed:?} in {pane:?}"
+        );
     }
 
     /// Opens Calls in the narrowest window at `zoom` and returns History's filters, each
