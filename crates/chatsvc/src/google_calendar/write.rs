@@ -11,6 +11,8 @@ pub struct GoogleEventDraft {
     pub local: Option<LocalTimes>,
     pub attendees: Vec<Attendee>,
     pub details: String,
+    /// Place shown instead of the join link, which is in the description too.
+    pub location: Option<String>,
     pub join_url: Option<String>,
     pub repeat: Repeat,
     /// Shows the time as free. Google has no other Show as states for an event.
@@ -35,8 +37,14 @@ impl From<&NewEvent> for GoogleEventDraft {
             local: iana_time_zone::get_timezone()
                 .ok()
                 .and_then(|iana_zone| local_times(event, iana_zone)),
-            attendees: event.attendees.clone(),
+            attendees: event
+                .attendees
+                .iter()
+                .chain(&event.rooms)
+                .cloned()
+                .collect(),
             details: event.details.clone(),
+            location: event.location_line(),
             join_url: None,
             repeat: event.repeat,
             transparent: event.show_as == ShowAs::Free,
@@ -126,8 +134,8 @@ pub fn google_event_body(draft: &GoogleEventDraft) -> Value {
             "displayName": attendee.name,
         })).collect::<Vec<_>>(),
     });
-    if let Some(join_url) = &draft.join_url {
-        body["location"] = json!(join_url);
+    if let Some(location) = draft.location.as_ref().or(draft.join_url.as_ref()) {
+        body["location"] = json!(location);
     }
     if !description.is_empty() {
         body["description"] = json!(description);
@@ -172,6 +180,7 @@ mod tests {
                 address: "mara@example.com".into(),
             }],
             details: "Notes".into(),
+            location: None,
             join_url: Some("https://teams.microsoft.com/l/meetup-join/x".into()),
             repeat,
             transparent: false,
@@ -227,6 +236,21 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_place_wins_over_the_join_link_as_location() {
+        let body = google_event_body(&GoogleEventDraft {
+            location: Some("Room 1".into()),
+            ..draft(Repeat::Never)
+        });
+        assert_eq!(body["location"], "Room 1");
+        assert!(
+            body["description"]
+                .as_str()
+                .unwrap()
+                .contains("teams.microsoft.com")
+        );
+    }
+
+    #[test]
     fn weekdays_rrule_and_rsvp_query() {
         assert_eq!(
             rrule_for_repeat(
@@ -262,6 +286,8 @@ mod tests {
             repeat: Repeat::Weekly,
             details: String::new(),
             show_as: ShowAs::Busy,
+            rooms: Vec::new(),
+            location: None,
         };
         let local = local_times(&event, "America/Los_Angeles".into()).unwrap();
         assert_eq!(local.start.to_string(), "2026-10-14 11:00:00");

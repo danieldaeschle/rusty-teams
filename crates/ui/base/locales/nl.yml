@@ -558,6 +558,16 @@ calls:
     repeat: Herhalen
     details: Details
     details_placeholder: Details toevoegen
+    location: "Locatie"
+    location_placeholder: "Een ruimte of locatie toevoegen"
+    rooms: "Ruimten"
+    rooms_suggested: "Suggesties"
+    rooms_browse: "Door alle ruimten bladeren"
+    rooms_loading: "Ruimten laden…"
+    rooms_failed: "Ruimten konden niet worden geladen. Je kunt nog steeds een locatie typen."
+    rooms_none: "Geen ruimten gevonden. Je kunt nog steeds een locatie typen."
+    room_available: "Beschikbaar"
+    room_unavailable: "Niet beschikbaar"
     teams_link_added: De koppeling naar de Teams-vergadering is toegevoegd
 calendar:
   peek:

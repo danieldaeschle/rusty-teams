@@ -737,6 +737,16 @@ calls:
     repeat: 繰り返し
     details: 詳細
     details_placeholder: 詳細を追加
+    location: "場所"
+    location_placeholder: "会議室または場所を追加"
+    rooms: "会議室"
+    rooms_suggested: "候補"
+    rooms_browse: "すべての会議室を参照"
+    rooms_loading: "会議室を読み込んでいます…"
+    rooms_failed: "会議室を読み込めませんでした。場所は入力できます。"
+    rooms_none: "会議室が見つかりません。場所は入力できます。"
+    room_available: "空き"
+    room_unavailable: "空きなし"
     teams_link_added: Teams 会議のリンクが追加されます
     show_as: 予定の公開方法
     show_as_free: 空き時間

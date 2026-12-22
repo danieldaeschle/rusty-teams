@@ -769,6 +769,16 @@ calls:
     repeat: Opakovanie
     details: Podrobnosti
     details_placeholder: Pridať podrobnosti
+    location: "Miesto"
+    location_placeholder: "Pridať miestnosť alebo miesto"
+    rooms: "Miestnosti"
+    rooms_suggested: "Návrhy"
+    rooms_browse: "Prehľadávať všetky miestnosti"
+    rooms_loading: "Načítavajú sa miestnosti…"
+    rooms_failed: "Miestnosti sa nepodarilo načítať. Miesto môžete stále zadať."
+    rooms_none: "Nenašli sa žiadne miestnosti. Miesto môžete stále zadať."
+    room_available: "Dostupná"
+    room_unavailable: "Nedostupná"
     teams_link_added: Odkaz na schôdzku Teams bol pridaný
     show_as: Zobraziť ako
     show_as_free: Voľný

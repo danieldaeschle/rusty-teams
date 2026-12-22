@@ -769,6 +769,16 @@ calls:
     repeat: Powtarzaj
     details: Szczegóły
     details_placeholder: Dodaj szczegóły
+    location: "Lokalizacja"
+    location_placeholder: "Dodaj salę lub lokalizację"
+    rooms: "Sale"
+    rooms_suggested: "Sugestie"
+    rooms_browse: "Przeglądaj wszystkie sale"
+    rooms_loading: "Ładowanie sal…"
+    rooms_failed: "Nie udało się wczytać sal. Nadal możesz wpisać lokalizację."
+    rooms_none: "Nie znaleziono sal. Nadal możesz wpisać lokalizację."
+    room_available: "Dostępna"
+    room_unavailable: "Niedostępna"
     teams_link_added: Dodano link do spotkania w Teams
     show_as: Pokaż jako
     show_as_free: Wolny

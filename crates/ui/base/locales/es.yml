@@ -558,6 +558,16 @@ calls:
     repeat: Repetir
     details: Detalles
     details_placeholder: Añadir detalles
+    location: "Ubicación"
+    location_placeholder: "Agregar una sala o ubicación"
+    rooms: "Salas"
+    rooms_suggested: "Sugerencias"
+    rooms_browse: "Examinar todas las salas"
+    rooms_loading: "Cargando salas…"
+    rooms_failed: "No se pudieron cargar las salas. Aún puedes escribir una ubicación."
+    rooms_none: "No se encontraron salas. Aún puedes escribir una ubicación."
+    room_available: "Disponible"
+    room_unavailable: "No disponible"
     teams_link_added: Se añade el enlace de la reunión de Teams
 calendar:
   peek:

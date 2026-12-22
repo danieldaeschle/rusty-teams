@@ -122,7 +122,8 @@ pub async fn create_across_targets(
             return Err(partial_create_notice(&join_url, &failed));
         }
     }
-    let warning = create_warning(&join_url, event.attendees.len(), invited, caldav_save_only);
+    let invitations = event.attendees.len() + event.rooms.len();
+    let warning = create_warning(&join_url, invitations, invited, caldav_save_only);
     if warning.is_some() {
         crate::diagnostics::record("meeting created without sending invitations");
     }
@@ -171,6 +172,11 @@ async fn write_target(
                 target.calendar_id.as_str()
             };
             let mut draft = GoogleEventDraft::from(event);
+            if outlook_invites {
+                // The Outlook copy books the rooms. A second invitation for the same time
+                // would be declined by them.
+                draft.attendees.clone_from(&event.attendees);
+            }
             draft.join_url = Some(join_url.to_owned());
             crate::google_calendar_sync::insert_google_event(
                 teams_account,
@@ -192,6 +198,7 @@ async fn write_target(
             let attendees: Vec<String> = event
                 .attendees
                 .iter()
+                .chain(&event.rooms)
                 .map(|attendee| attendee.address.clone())
                 .collect();
             // The CalDAV writer has no ORGANIZER property. Its PUT only stores the event.
@@ -205,6 +212,7 @@ async fn write_target(
                 !outlook_invites,
                 event.repeat,
             );
+            draft.location = event.location_line();
             draft.transparent = event.show_as == ShowAs::Free;
             crate::caldav_sync::insert_caldav_event(
                 accounts,

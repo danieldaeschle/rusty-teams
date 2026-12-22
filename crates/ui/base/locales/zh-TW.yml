@@ -769,6 +769,16 @@ calls:
     repeat: 重複
     details: 詳細資料
     details_placeholder: 新增詳細資料
+    location: "位置"
+    location_placeholder: "新增會議室或位置"
+    rooms: "會議室"
+    rooms_suggested: "建議"
+    rooms_browse: "瀏覽所有會議室"
+    rooms_loading: "正在載入會議室…"
+    rooms_failed: "無法載入會議室。您仍可輸入位置。"
+    rooms_none: "找不到會議室。您仍可輸入位置。"
+    room_available: "可用"
+    room_unavailable: "無法使用"
     teams_link_added: 已加入 Teams 會議連結
     show_as: 顯示為
     show_as_free: 空閒

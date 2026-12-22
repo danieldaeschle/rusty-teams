@@ -769,6 +769,16 @@ calls:
     repeat: Répéter
     details: Détails
     details_placeholder: Ajouter des détails
+    location: "Lieu"
+    location_placeholder: "Ajouter une salle ou un lieu"
+    rooms: "Salles"
+    rooms_suggested: "Suggestions"
+    rooms_browse: "Parcourir toutes les salles"
+    rooms_loading: "Chargement des salles…"
+    rooms_failed: "Impossible de charger les salles. Vous pouvez toujours saisir un lieu."
+    rooms_none: "Aucune salle trouvée. Vous pouvez toujours saisir un lieu."
+    room_available: "Disponible"
+    room_unavailable: "Non disponible"
     teams_link_added: Le lien de réunion Teams est ajouté
     err_read_only: "Les réunions ne peuvent pas être planifiées en mode lecture seule."
     err_title: "Ajoutez un titre."
