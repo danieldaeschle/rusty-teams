@@ -14,16 +14,15 @@ use gpui_kit::*;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 
-use super::customize_reactions::open_customize_reactions;
-use super::skin_tone_choices::{tone_badge, tone_choices};
 use super::widgets::icon;
 use crate::app_state::{AppEvent, AppState};
-use crate::default_reactions::reaction_id_for_glyph;
-use crate::emoji;
-use crate::emoticons;
-use crate::rows::{custom_emoji_image, reaction_glyph};
 use crate::theme;
 use crate::views::image_memory::bounded;
+use app_ui_kit::emoticons;
+use app_ui_kit::skin_tone_choices::{tone_badge, tone_choices};
+use state::default_reactions::reaction_id_for_glyph;
+use state::emoji;
+use state::rows::{custom_emoji_image, reaction_glyph};
 
 const PICKER_QUICK: [&str; 6] = [
     "\u{1F44D}",
@@ -75,6 +74,7 @@ enum GridRow {
 
 pub type PickHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 pub type DoneHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+type CustomizeHandler = fn(Entity<AppState>, &mut Window, &mut App);
 
 /// Emoji the picker offers: a chat needs a Teams reaction key, a default a Teams reaction id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +98,7 @@ impl Offer {
 struct PickTarget {
     on_pick: PickHandler,
     on_done: DoneHandler,
-    popover: WeakEntity<PopoverState>,
+    popover: Option<WeakEntity<PopoverState>>,
 }
 
 pub struct ReactionPicker {
@@ -119,6 +119,8 @@ pub struct ReactionPicker {
     skin_tone: u8,
     tone_menu: Option<(String, Point<Pixels>)>,
     customizing: bool,
+    customize: Option<CustomizeHandler>,
+    compact: bool,
     offer: Offer,
     _subscriptions: [Subscription; 2],
 }
@@ -160,6 +162,8 @@ impl ReactionPicker {
             skin_tone: 0,
             tone_menu: None,
             customizing: false,
+            customize: None,
+            compact: false,
             offer: Offer::Any,
             _subscriptions: [subscription, images],
         }
@@ -167,6 +171,22 @@ impl ReactionPicker {
 
     pub fn for_customizing(mut self) -> Self {
         self.customizing = true;
+        self
+    }
+
+    pub fn with_customize(mut self, open: CustomizeHandler) -> Self {
+        self.customize = Some(open);
+        self
+    }
+
+    pub fn for_notification(mut self, on_pick: PickHandler, on_done: DoneHandler) -> Self {
+        self.compact = true;
+        self.offer = Offer::ChatReactions;
+        self.target = Some(PickTarget {
+            on_pick,
+            on_done,
+            popover: None,
+        });
         self
     }
 
@@ -182,7 +202,7 @@ impl ReactionPicker {
         self.target = Some(PickTarget {
             on_pick,
             on_done,
-            popover,
+            popover: Some(popover),
         });
         self.selected = selected
             .iter()
@@ -343,10 +363,11 @@ impl ReactionPicker {
             cx.notify();
             return;
         }
-        target
-            .popover
-            .update(cx, |state, cx| state.dismiss(window, cx))
-            .ok();
+        if let Some(popover) = target.popover {
+            popover
+                .update(cx, |state, cx| state.dismiss(window, cx))
+                .ok();
+        }
         (target.on_done)(window, cx);
     }
 
@@ -360,18 +381,22 @@ impl ReactionPicker {
     }
 
     fn open_customize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open_customize) = self.customize else {
+            return;
+        };
         if let Some(target) = self.target.take() {
-            target
-                .popover
-                .update(cx, |state, cx| state.dismiss(window, cx))
-                .ok();
+            if let Some(popover) = target.popover {
+                popover
+                    .update(cx, |state, cx| state.dismiss(window, cx))
+                    .ok();
+            }
             (target.on_done)(window, cx);
         }
-        open_customize_reactions(self.app.clone(), window, cx);
+        open_customize(self.app.clone(), window, cx);
     }
 
     fn customize_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        (!self.customizing).then(|| {
+        self.customize.is_some().then(|| {
             div()
                 .id("customize-reactions-trigger")
                 .size(px(CELL_SIZE))
@@ -736,6 +761,21 @@ fn search_reactions(query: &str, recent: &[String], custom: &[String]) -> Vec<St
 impl Render for ReactionPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = self.header(cx);
+        if self.compact {
+            let list_height = 3. * ROW_HEIGHT
+                - if header.is_some() {
+                    HEADER_HEIGHT + GAP
+                } else {
+                    0.
+                };
+            return v_flex()
+                .w_full()
+                .gap(px(GAP))
+                .child(self.search_row(cx))
+                .children(header)
+                .child(self.reaction_grid(list_height, cx))
+                .children(self.tone_menu(cx));
+        }
         // The list takes the room of a missing header, so the popup keeps its height.
         let list_height = ROW_HEIGHT * BROWSE_ROWS as f32
             + if header.is_none() {

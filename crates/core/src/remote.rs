@@ -1043,22 +1043,51 @@ impl Remote for Graph {
                     converted = crate::teams_quote::chatsvc_mention_html(html, mentions);
                     &converted
                 };
-                let mentions_json =
-                    (!entries.is_empty()).then(|| serde_json::Value::Array(entries).to_string());
+                let mut uploaded = Vec::new();
+                for image in &extras.images {
+                    uploaded.push(
+                        self.upload_ams_image(
+                            &conversation.conversation_id(),
+                            &image.bytes,
+                            &crate::chat_send::image_file_name(image),
+                        )
+                        .await?,
+                    );
+                }
+                let html = crate::chat_send::with_ams_images(html, &uploaded);
                 let (mut content, qtd_msgs) = crate::teams_quote::chatsvc_kept_html(
                     &extras.kept,
-                    html,
+                    &html,
                     crate::teams_quote::ORGID_PREFIX,
                 );
                 content.push_str(&extras.files_html());
+                let mut properties = serde_json::Map::new();
+                if !entries.is_empty() {
+                    properties.insert(
+                        "mentions".into(),
+                        serde_json::Value::Array(entries).to_string().into(),
+                    );
+                }
+                if let Some(subject) = subject {
+                    properties.insert("subject".into(), subject.into());
+                }
+                if let Some(qtd_msgs) = qtd_msgs {
+                    properties.insert("qtdMsgs".into(), qtd_msgs.into());
+                }
+                if !extras.files.is_empty() {
+                    properties.insert(
+                        "files".into(),
+                        crate::chat_send::files_property(&extras.files)
+                            .to_string()
+                            .into(),
+                    );
+                }
                 Ok(Messages::new(self.session())
-                    .edit_message_with_mentions(
+                    .edit_message_with_properties(
                         &conversation,
                         target.message_id(),
                         &content,
-                        mentions_json.as_deref(),
-                        subject,
-                        qtd_msgs.as_deref(),
+                        properties,
                     )
                     .await?)
             }

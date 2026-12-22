@@ -10,6 +10,7 @@ use crate::outbox::{
 use crate::pending_rows::pending_row;
 use crate::rows::{Delivery, Row, message_draft_with_mentions, reply_excerpt};
 use crate::runtime;
+use app_composer::views::attachment_tray::discard_uploaded;
 use chrono::{DateTime, Utc};
 use store::{MessageRecord, OutboxState, OutboxTarget};
 
@@ -888,7 +889,7 @@ impl ConversationView {
             if proposal_id.is_none() {
                 self.show_main_composer(cx);
                 self.composer
-                    .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+                    .update(cx, |composer, cx| composer.begin_edit(outgoing, window, cx));
             }
             cx.notify();
             return;
@@ -897,20 +898,58 @@ impl ConversationView {
             return;
         }
         let original = self.own_record(&edit.message_id, cx);
-        let preserved = original
+        let mut preserved = original
             .as_ref()
             .map(teams_core::edit_preserved)
             .unwrap_or_default();
         let text_html = outgoing.html();
-        if (proposal_id.is_none() || mode.demo)
+        let extras = outgoing.extras();
+        let mut optimistic = None;
+        if (mode.demo || (proposal_id.is_none() && !outgoing.has_attachments()))
             && let Some(mut record) = original.clone()
         {
-            record.body_html = preserved.wrap_body_html(&text_html);
+            preserved.files.extend(extras.files.iter().cloned());
+            let rendered = if mode.demo && !extras.images.is_empty() {
+                teams_core::with_embedded_images(&text_html, &extras.images)
+            } else {
+                text_html.clone()
+            };
+            record.body_html = preserved.wrap_body_html(&rendered);
+            if !extras.files.is_empty() {
+                let mut attachments = teams_core::attachments(&record);
+                for file in &extras.files {
+                    if attachments
+                        .iter()
+                        .any(|current| current.id.as_deref() == Some(&file.attachment_id))
+                    {
+                        continue;
+                    }
+                    attachments.push(teams_core::AttachmentInfo {
+                        id: Some(file.attachment_id.clone()),
+                        content_type: Some("reference".into()),
+                        url: Some(file.content_url.clone()),
+                        name: Some(file.name.clone()),
+                        text: None,
+                        size: outgoing
+                            .files
+                            .iter()
+                            .find(|outgoing| outgoing.reference == *file)
+                            .map(|outgoing| outgoing.size),
+                        quote: None,
+                        content: None,
+                        unavailable: false,
+                        teams_app_id: None,
+                    });
+                }
+                record.attachments_json = serde_json::to_string(&attachments).unwrap_or_default();
+            }
             record.edited_at = Some(Utc::now());
             record.subject = edited_subject(record.subject, subject.as_deref());
-            let _ = store.upsert_messages(std::slice::from_ref(&record));
-            if record.subject.is_none() {
-                let _ = store.clear_message_subject(&conversation_id, &record.message_id);
+            if store.upsert_messages(std::slice::from_ref(&record)).is_ok() {
+                if record.subject.is_none() {
+                    let _ = store.clear_message_subject(&conversation_id, &record.message_id);
+                }
+                optimistic = Some(record);
             }
         }
         if mode.demo {
@@ -938,6 +977,7 @@ impl ConversationView {
         let mentions = outgoing.mentions.clone();
         let edited_conversation = conversation_id.clone();
         let agent_edit = proposal_id.is_some();
+        let cleanup_engine = engine.clone();
         let receiver = runtime::spawn(async move {
             if let Some(engine) = engine {
                 if agent_edit {
@@ -953,12 +993,13 @@ impl ConversationView {
                         .map_err(|error| short_error(&error));
                 }
                 engine
-                    .edit_post_html(
+                    .edit_post_with_extras(
                         &conversation_id,
                         &edit.message_id,
                         &text_html,
                         &mentions,
                         subject.as_deref(),
+                        extras,
                     )
                     .await
                     .map_err(|error| short_error(&error))
@@ -981,10 +1022,19 @@ impl ConversationView {
         cx.spawn(async move |this, cx| {
             let failed = !matches!(receiver.await, Ok(Ok(())));
             if failed
-                && !agent_edit
-                && let Some(record) = &original
+                && let (Some(original), Some(optimistic)) = (original, optimistic)
+                && let Ok(mut cached) =
+                    store.messages_by_id(&edited_conversation, std::slice::from_ref(&message_id))
+                && let Some(mut record) = cached.remove(&message_id)
+                && !record.deleted
+                && record.edited_at.map(|time| time.timestamp_millis())
+                    == optimistic.edited_at.map(|time| time.timestamp_millis())
+                && record.body_html == optimistic.body_html
             {
-                let _ = store.upsert_messages(std::slice::from_ref(record));
+                record.body_html = original.body_html;
+                record.edited_at = original.edited_at;
+                record.subject = original.subject;
+                let _ = store.upsert_messages(std::slice::from_ref(&record));
                 if record.subject.is_none() {
                     let _ = store.clear_message_subject(&edited_conversation, &record.message_id);
                 }
@@ -1004,6 +1054,7 @@ impl ConversationView {
                     );
                 });
             }
+            let mut restored = false;
             let _ = cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |this, cx| {
                     this.saving_edits.remove(&message_id);
@@ -1021,6 +1072,7 @@ impl ConversationView {
                             this.composer.update(cx, |composer, cx| {
                                 composer.begin_edit(outgoing.clone(), window, cx)
                             });
+                            restored = true;
                         } else {
                             this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
                         }
@@ -1029,6 +1081,14 @@ impl ConversationView {
                 })
                 .ok();
             });
+            if failed && !restored {
+                let uploads = outgoing
+                    .files
+                    .into_iter()
+                    .filter_map(|file| file.uploaded)
+                    .collect();
+                discard_uploaded(cleanup_engine, uploads);
+            }
         })
         .detach();
     }

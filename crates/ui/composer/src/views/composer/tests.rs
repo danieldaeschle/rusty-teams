@@ -1685,6 +1685,7 @@ mod keys {
         typist.act(|window, cx| {
             composer.update(cx, |composer, cx| {
                 composer.set_text("previous draft", window, cx);
+                composer.tray.add_pending(&["draft.pdf".into()]);
                 let mut draft = composer.compose(cx);
                 draft.edit = Some(super::super::EditPreview {
                     message_id: "m-edit".into(),
@@ -1694,11 +1695,18 @@ mod keys {
                 });
                 composer.begin_edit(draft, window, cx);
                 composer.set_text("edited message", window, cx);
+                composer.tray.add_pending(&["edit.pdf".into()]);
             });
         });
         load(&mut typist, &sample_entry("proposal text", &[], &[]));
         assert_eq!(typist.value(), "proposal text");
-        assert!(!typist.cx.update(|cx| composer.read(cx).is_editing()));
+        typist.cx.update(|cx| {
+            let composer = composer.read(cx);
+            assert!(!composer.is_editing());
+            assert!(composer.tray_before_edit.is_none());
+            assert_eq!(composer.tray.items().len(), 1);
+            assert_eq!(composer.tray.items()[0].name, "draft.pdf");
+        });
     }
 
     #[gpui_kit::test]
@@ -3823,13 +3831,15 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
-    fn editing_keeps_the_attachments_and_hides_them_from_the_edit(cx: &mut TestAppContext) {
+    fn editing_keeps_draft_and_edit_attachments_separate(cx: &mut TestAppContext) {
         use super::super::{EditPreview, Outgoing};
 
         let (handle, composer) = demo_composer(cx);
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("plan.pdf");
         std::fs::write(&path, b"%PDF-1.7").unwrap();
+        let edit_path = directory.path().join("agenda.pdf");
+        std::fs::write(&edit_path, b"%PDF-1.7").unwrap();
         cx.update_window(handle, |_, window, cx| {
             composer.update(cx, |composer, cx| {
                 composer.set_conversation("demo-chat", window, cx);
@@ -3867,10 +3877,37 @@ two https://c.d"
         .unwrap();
         cx.update(|cx| {
             let composer = composer.read(cx);
-            assert_eq!(composer.tray.items().len(), 1);
+            assert!(composer.tray.items().is_empty());
             let outgoing = composer.outgoing(cx).unwrap();
             assert!(outgoing.files.is_empty());
             assert_eq!(outgoing.text(), "old");
+        });
+        {
+            use super::super::{COMPOSER_FORMAT_BAR_TAG, COMPOSER_FORMAT_TAG};
+            let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+            visual.update(|window, cx| window.render_frame(cx));
+            let format = visual
+                .debug_bounds(COMPOSER_FORMAT_TAG)
+                .expect("edit formatting icon");
+            visual.simulate_click(format.center(), Default::default());
+            visual.update(|window, cx| window.render_frame(cx));
+            assert!(visual.debug_bounds(COMPOSER_FORMAT_BAR_TAG).is_some());
+        }
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.add_paths(vec![edit_path], window, cx);
+                assert!(!composer.can_send(cx));
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let edit = composer.read(cx).outgoing(cx).unwrap();
+            assert_eq!(edit.files.len(), 1);
+            assert_eq!(edit.files[0].name, "agenda.pdf");
         });
         cx.update_window(handle, |_, window, cx| {
             composer.update(cx, |composer, cx| composer.cancel_edit(window, cx));
@@ -3880,7 +3917,9 @@ two https://c.d"
             let composer = composer.read(cx);
             assert_eq!(composer.tray.items().len(), 1);
             assert!(composer.can_send(cx));
-            assert_eq!(composer.outgoing(cx).unwrap().text(), "half reply");
+            let draft = composer.outgoing(cx).unwrap();
+            assert_eq!(draft.text(), "half reply");
+            assert_eq!(draft.files[0].name, "plan.pdf");
         });
     }
 

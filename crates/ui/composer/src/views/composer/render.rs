@@ -346,7 +346,8 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
         let can_send = self.can_send(cx);
-        let can_attach = self.editing.is_none();
+        let can_attach = self.can_attach_during_edit(cx);
+        let editing = self.editing.is_some();
         let send = div()
             .id("composer-send")
             .debug_selector(|| COMPOSER_SEND_TAG.into())
@@ -357,7 +358,11 @@ impl Render for Composer {
             .items_center()
             .justify_center()
             .rounded(px(8.))
-            .child(symbol("send", COMPOSER_ICON_SIZE, theme::text()))
+            .child(symbol(
+                if editing { "check" } else { "send" },
+                COMPOSER_ICON_SIZE,
+                theme::text(),
+            ))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, _, _, cx| this.open_schedule_menu(cx)),
@@ -369,7 +374,7 @@ impl Render for Composer {
                     .hover(|button| button.bg(theme::popup_hover()))
                     .on_click(cx.listener(|this, _, window, cx| this.submit_current(window, cx)))
             });
-        let fun = can_attach.then(|| {
+        let fun = {
             let picker = self.fun_picker.clone();
             let reset_picker = self.fun_picker.clone();
             Popover::new("composer-fun-popover")
@@ -391,7 +396,9 @@ impl Render for Composer {
                 )
                 .on_open_change(move |open, window, cx| {
                     if *open {
-                        reset_picker.update(cx, |picker, cx| picker.reset(window, cx));
+                        reset_picker.update(cx, |picker, cx| {
+                            picker.reset_for_composer(can_attach, window, cx)
+                        });
                     }
                 })
                 .content(move |_, _, cx| {
@@ -399,7 +406,7 @@ impl Render for Composer {
                     picker.update(cx, |picker, _| picker.set_popover(popover));
                     picker.clone()
                 })
-        });
+        };
         let attach = (can_attach && !self.files_refused(cx)).then(|| self.render_attach_button(cx));
         let markdown_mode = self.app.read(cx).markdown_mode;
         let post_layout = self.post_layout();
@@ -444,7 +451,7 @@ impl Render for Composer {
             .gap(px(COMPOSER_BUTTON_INSET))
             .children(format_toggle)
             .children(table_remove)
-            .children(fun)
+            .child(fun)
             .children(attach)
             .children(self.render_rewrite_button(cx))
             .children(self.render_plus_button(cx));
@@ -970,7 +977,13 @@ impl Render for Composer {
                     cx.stop_propagation();
                     return;
                 }
+                if std::mem::take(&mut this.plus_menu) {
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.close_rewrite() {
+                    this.focus(window, cx);
                     cx.notify();
                     cx.stop_propagation();
                     return;
@@ -1018,7 +1031,6 @@ impl Render for Composer {
                     .children(self.render_plus_menu(cx))
                     .children(self.render_attach_menu(cx))
                     .children(self.cloud_picker.as_ref().map(|(picker, _)| picker.clone()))
-                    .children(self.render_rewrite_panel(cx))
                     .child(
                         v_flex()
                             .debug_selector(|| COMPOSER_BOX_TAG.into())
@@ -1098,6 +1110,7 @@ impl Render for Composer {
                                         row.child(send_divider()).child(send)
                                     }),
                             )
+                            .children(self.render_rewrite_panel(cx))
                             .children(stacked_actions.map(|(actions, send)| {
                                 h_flex()
                                     .debug_selector(|| COMPOSER_STACKED_ACTIONS_TAG.into())

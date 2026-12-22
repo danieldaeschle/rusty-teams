@@ -1056,7 +1056,14 @@ impl<R: Remote> SyncEngine<R> {
         subject: Option<&str>,
     ) -> Result<()> {
         let clear_subject = self
-            .write_edited_post(conversation_id, message_id, html, mentions, subject)
+            .write_edited_post(
+                conversation_id,
+                message_id,
+                html,
+                mentions,
+                subject,
+                MessageExtras::default(),
+            )
             .await?;
         self.refresh_edited_post(conversation_id, message_id, clear_subject)
             .await
@@ -1071,8 +1078,29 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         subject: Option<&str>,
     ) -> Result<()> {
+        self.edit_post_with_extras(
+            conversation_id,
+            message_id,
+            html,
+            mentions,
+            subject,
+            MessageExtras::default(),
+        )
+        .await
+    }
+
+    /// Saves the edit with added attachments. Existing attachment references are preserved.
+    pub async fn edit_post_with_extras(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        html: &str,
+        mentions: &[MentionInput],
+        subject: Option<&str>,
+        extras: MessageExtras,
+    ) -> Result<()> {
         let clear_subject = self
-            .write_edited_post(conversation_id, message_id, html, mentions, subject)
+            .write_edited_post(conversation_id, message_id, html, mentions, subject, extras)
             .await?;
         let _ = self
             .refresh_edited_post(conversation_id, message_id, clear_subject)
@@ -1087,6 +1115,7 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[MentionInput],
         subject: Option<&str>,
+        mut extras: MessageExtras,
     ) -> Result<bool> {
         let conversation = self.resolve(conversation_id).await?;
         let (mut html, mentions) = match conversation {
@@ -1097,7 +1126,6 @@ impl<R: Remote> SyncEngine<R> {
             Conversation::Channel { .. } => outgoing(&conversation, html, mentions)?,
         };
         let target = self.message_target(conversation_id, message_id)?;
-        let mut extras = MessageExtras::default();
         let mut stored_subject = None;
         if let Some(record) = self
             .store
@@ -1109,7 +1137,16 @@ impl<R: Remote> SyncEngine<R> {
                 html = format!("{}{html}", preserved.quote_html);
             }
             html.push_str(&preserved.images_html);
-            extras.files = preserved.files;
+            let new_files = std::mem::replace(&mut extras.files, preserved.files);
+            for file in new_files {
+                if !extras
+                    .files
+                    .iter()
+                    .any(|old| old.attachment_id == file.attachment_id)
+                {
+                    extras.files.push(file);
+                }
+            }
             extras.kept = preserved.kept;
             stored_subject = record.subject;
         }

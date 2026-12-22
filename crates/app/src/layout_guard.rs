@@ -1601,6 +1601,38 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn copilot_prompt_opens_inside_the_composer_and_enter_requests_a_rewrite(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::composer::{REWRITE_BUTTON_TAG, REWRITE_PANEL_TAG};
+
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(REWRITE_BUTTON_TAG));
+        let input = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        visual.simulate_click(input.center(), Default::default());
+        visual.simulate_keystrokes("h e l l o");
+        let button = visual.debug_bounds(REWRITE_BUTTON_TAG).unwrap();
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, Some(REWRITE_PANEL_TAG));
+        let card = visual.debug_bounds(COMPOSER_BOX_TAG).unwrap();
+        let panel = visual.debug_bounds(REWRITE_PANEL_TAG).unwrap();
+        let draft = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        assert!(contains(card, panel));
+        assert!(draft.bottom() <= panel.top());
+
+        visual.simulate_keystrokes("f o r m a l enter");
+        collect(&mut visual, Some("composer/copilot/replace"));
+        assert!(visual.debug_bounds("composer/copilot/replace").is_some());
+
+        let button = visual.debug_bounds(REWRITE_BUTTON_TAG).unwrap();
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
     fn wrapped_draft_uses_full_width_then_returns_to_inline(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);

@@ -323,6 +323,9 @@ impl Composer {
 
     fn attach_cloud_file(&mut self, file: CloudFile, window: &mut Window, cx: &mut Context<Self>) {
         self.close_attach_menu(window, cx);
+        if !self.can_attach_during_edit(cx) || self.files_refused(cx) {
+            return;
+        }
         let state = self.app.read(cx);
         if state.mode.demo {
             let reference = FileReference {
@@ -342,6 +345,9 @@ impl Composer {
         };
         let task_file = file.clone();
         let chat = conversation_id.clone();
+        let pending = self.tray.add_pending(std::slice::from_ref(&file.name));
+        cx.notify();
+        let Some(&id) = pending.first() else { return };
         let receiver =
             runtime::spawn(
                 async move { engine.attach_cloud_file(&conversation_id, &task_file).await },
@@ -349,12 +355,27 @@ impl Composer {
         cx.spawn(async move |this, cx| {
             let attached = receiver.await;
             this.update(cx, |this, cx| {
+                if this.conversation_id.as_deref() != Some(chat.as_str()) {
+                    return;
+                }
+                let refused = this.files_refused(cx);
+                let tray = this.upload_tray(id);
+                if !tray.is_reading(id) {
+                    return;
+                }
                 match attached {
-                    Ok(Ok(reference)) => this.accept_cloud_file(Some(&chat), file, reference, cx),
-                    _ => this.tray.set_notice(tr_with(
-                        "composer.attach.attach_failed",
-                        &[("name", file.name.as_str())],
-                    )),
+                    Ok(Ok(reference)) if !refused => {
+                        tray.finish_cloud_file(id, file.size, reference);
+                        this.schedule_draft_save(cx);
+                    }
+                    Ok(Ok(_)) => tray.fail_reading(id, tr(FILES_EXTERNAL)),
+                    _ => tray.fail_reading(
+                        id,
+                        tr_with(
+                            "composer.attach.attach_failed",
+                            &[("name", file.name.as_str())],
+                        ),
+                    ),
                 }
                 cx.notify();
             })

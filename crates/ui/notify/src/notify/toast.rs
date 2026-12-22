@@ -5,6 +5,7 @@ use app_ui_kit::render::paint_inline_image;
 use gpui_kit::component::{
     h_flex,
     input::{InputEvent, Textarea, TextareaState},
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,8 +14,8 @@ use gpui_kit::*;
 use super::agent_toast::agent_toast_content;
 use super::center::NotificationCenter;
 use super::layout::{
-    ACTION_BUTTON, AVATAR_GAP, AVATAR_SIZE, PREVIEW_MAX_LINES, PREVIEW_SIZE, SEND_BUTTON,
-    TOAST_PADDING,
+    ACTION_BUTTON, AVATAR_GAP, AVATAR_SIZE, PREVIEW_MAX_LINES, PREVIEW_SIZE, TOAST_PADDING,
+    show_message_reactions, show_reply_controls,
 };
 use super::platform;
 use super::ring_view::toast_radius;
@@ -25,9 +26,9 @@ use crate::i18n::{tr, tr_with};
 use crate::sidebar_model::{AvatarSpec, Face};
 use crate::theme;
 use crate::views::avatar::{spec_avatar, with_presence};
-use crate::views::shortcuts::display_keys;
 use crate::views::submitted_text::submitted_text;
 use crate::views::widgets::symbol;
+use app_widgets::views::reaction_picker::{DoneHandler, PickHandler, ReactionPicker};
 
 const CLOSE_SIZE: f32 = 24.;
 
@@ -37,6 +38,9 @@ pub struct ToastView {
     input: Entity<TextareaState>,
     focus_handle: FocusHandle,
     last_title: String,
+    reaction_picker: Option<Entity<ReactionPicker>>,
+    reaction_pending: bool,
+    reaction_failed: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -53,6 +57,7 @@ impl ToastView {
                 .submit_on_enter(true)
                 .placeholder(tr("notify.reply_placeholder"))
         });
+        let input_focus = input.focus_handle(cx);
         let subscriptions = vec![
             cx.subscribe_in(
                 &input,
@@ -64,6 +69,13 @@ impl ToastView {
                     }
                 },
             ),
+            cx.on_focus_in(&input_focus, window, |this, _, cx| this.begin_reply(cx)),
+            cx.on_focus_out(&input_focus, window, |this, _, _, cx| {
+                if this.input.read(cx).value().trim().is_empty() {
+                    this.center
+                        .update(cx, |center, cx| center.close_reply(this.id, cx));
+                }
+            }),
             cx.observe(&center, |_, _, cx| cx.notify()),
         ];
         ToastView {
@@ -72,6 +84,9 @@ impl ToastView {
             input,
             focus_handle: cx.focus_handle(),
             last_title: String::new(),
+            reaction_picker: None,
+            reaction_pending: false,
+            reaction_failed: false,
             _subscriptions: subscriptions,
         }
     }
@@ -81,6 +96,7 @@ impl ToastView {
         if text.is_empty() {
             return;
         }
+        self.reaction_picker = None;
         self.input
             .update(cx, |state, cx| state.set_value("", window, cx));
         let id = self.id;
@@ -88,23 +104,32 @@ impl ToastView {
             .update(cx, |center, cx| center.submit_reply(id, text, cx));
     }
 
-    fn open_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.id;
-        let draft = self
-            .center
-            .update(cx, |center, cx| center.open_reply(id, cx));
+    fn begin_reply(&mut self, cx: &mut Context<Self>) {
+        let picker_was_open = self.reaction_picker.take().is_some();
+        self.center.update(cx, |center, cx| {
+            if picker_was_open {
+                center.set_reaction_picker(self.id, false, cx);
+            }
+            center.open_reply(self.id, cx);
+        });
+    }
+
+    fn activate_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_reply(cx);
         if let Some(native) = platform::native_handle(window) {
             platform::set_activatable(native, true);
         }
-        let input = self.input.clone();
-        cx.defer_in(window, move |_, window, cx| {
-            input.update(cx, |state, cx| {
-                if let Some(draft) = draft.filter(|draft| !draft.is_empty()) {
-                    state.set_value(&draft, window, cx);
-                }
-                state.focus(window, cx);
+    }
+
+    fn submit_or_focus_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input.read(cx).value().trim().is_empty() {
+            self.activate_reply(window, cx);
+            cx.defer_in(window, |this, window, cx| {
+                this.input.update(cx, |input, cx| input.focus(window, cx));
             });
-        });
+        } else {
+            self.submit(window, cx);
+        }
     }
 
     fn close_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -145,6 +170,7 @@ fn flat_button(
     };
     h_flex()
         .id(id)
+        .min_w_0()
         .h(px(ACTION_BUTTON))
         .px(px(10.))
         .gap(px(6.))
@@ -156,7 +182,7 @@ fn flat_button(
         .text_color(color)
         .hover(move |button| button.bg(hover_fill))
         .child(symbol(symbol_name, 15., color))
-        .child(label)
+        .child(div().min_w_0().truncate().child(label))
 }
 
 fn keep_clicks_in_toast(area: Stateful<Div>) -> Stateful<Div> {
@@ -384,14 +410,214 @@ impl ToastView {
             .child(preview)
     }
 
-    fn action_row(&self, mention: bool, cx: &mut Context<Self>) -> Div {
+    fn reaction_row(&self, model: &ToastModel, quick: Vec<String>, cx: &mut Context<Self>) -> Div {
+        let mention = model.mentions_me;
+        h_flex()
+            .debug_selector(|| "toast/reactions".into())
+            .w_full()
+            .gap(px(4.))
+            .items_center()
+            .justify_end()
+            .children(quick.into_iter().enumerate().map(|(index, glyph)| {
+                let message_id = model.message_id.clone();
+                Self::reaction_button(("toast-reaction", index), mention)
+                    .debug_selector(move || format!("toast/reaction/{index}").into())
+                    .text_size(px(17.))
+                    .child(app_ui_kit::render::elements::emoji_text(glyph.clone()))
+                    .when(self.reaction_pending, |button| button.opacity(0.5))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.submit_reaction(&message_id, &glyph, cx);
+                    }))
+            }))
+            .child({
+                let hint = if self.reaction_failed {
+                    "calls.notice.reaction_failed"
+                } else if model.reaction_picker_open {
+                    "common.close"
+                } else {
+                    "reactions.choose_emoji"
+                };
+                let icon_mark = if model.reaction_picker_open {
+                    "close"
+                } else {
+                    "mood"
+                };
+                let color = if self.reaction_failed {
+                    theme::red()
+                } else {
+                    theme::text_soft()
+                };
+                let message_id = model.message_id.clone();
+                Self::reaction_button("toast-reaction-more", mention)
+                    .debug_selector(|| "toast/reaction/more".into())
+                    .child(symbol(icon_mark, 17., color))
+                    .tooltip(move |window, cx| Tooltip::new(tr(hint)).build(window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        if !this.close_reaction_picker(window, cx) {
+                            this.open_reaction_picker(&message_id, window, cx);
+                        }
+                    }))
+            })
+    }
+
+    fn reaction_button(id: impl Into<ElementId>, mention: bool) -> Stateful<Div> {
+        let hover = if mention {
+            theme::bubble_own()
+        } else {
+            theme::border_strong()
+        };
+        h_flex()
+            .id(id)
+            .size(px(ACTION_BUTTON))
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .bg(theme::surface_raised())
+            .hover(move |button| button.bg(hover))
+    }
+
+    fn open_reaction_picker(
+        &mut self,
+        message_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let center = self.center.read(cx);
+        let Some(source) = center
+            .model(self.id)
+            .filter(|toast| toast.message_id == message_id)
+            .and_then(|toast| center.reaction_source(toast, cx))
+        else {
+            return;
+        };
+        let message_id = message_id.to_owned();
+        let view = cx.weak_entity();
+        let on_pick: PickHandler = std::rc::Rc::new(move |glyph, _, cx| {
+            view.update(cx, |this, cx| this.submit_reaction(&message_id, glyph, cx))
+                .ok();
+        });
+        let view = cx.weak_entity();
+        let on_done: DoneHandler = std::rc::Rc::new(move |window, cx| {
+            view.update(cx, |this, cx| this.close_reaction_picker(window, cx))
+                .ok();
+        });
+        let recent = crate::emoji::Recent::load(&source.read(cx).store);
+        let recent = cx.new(|_| recent);
+        let picker = cx.new(|cx| {
+            ReactionPicker::new(source, recent, window, cx).for_notification(on_pick, on_done)
+        });
+        self.reaction_picker = Some(picker.clone());
+        self.center.update(cx, |center, cx| {
+            center.set_reaction_picker(self.id, true, cx)
+        });
+        if let Some(native) = platform::native_handle(window) {
+            platform::set_activatable(native, true);
+        }
+        cx.defer_in(window, move |_, window, cx| {
+            picker.update(cx, |picker, cx| picker.reset(window, cx));
+        });
+        cx.notify();
+    }
+
+    fn close_reaction_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.reaction_picker.take().is_none() {
+            return false;
+        }
+        self.center.update(cx, |center, cx| {
+            center.set_reaction_picker(self.id, false, cx)
+        });
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+        true
+    }
+
+    fn submit_reaction(&mut self, message_id: &str, glyph: &str, cx: &mut Context<Self>) {
+        if self.reaction_pending {
+            return;
+        }
         let id = self.id;
+        let Some(receiver) = self
+            .center
+            .update(cx, |center, cx| center.react(id, message_id, glyph, cx))
+        else {
+            return;
+        };
+        self.reaction_pending = true;
+        self.reaction_failed = false;
+        cx.notify();
+        let message_id = message_id.to_owned();
+        let glyph = glyph.to_owned();
+        cx.spawn(async move |this, cx| {
+            let outcome = receiver.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reaction_pending = false;
+                this.reaction_failed = !matches!(outcome, Ok(Ok(())));
+                if !this.reaction_failed {
+                    this.center.update(cx, |center, cx| {
+                        center.finish_reaction(id, &message_id, &glyph, cx)
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn reply_input(&self, sending: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let focused = self.input.focus_handle(cx).contains_focused(window, cx);
+        keep_clicks_in_toast(h_flex().id("toast-reply-field"))
+            .debug_selector(|| "toast/reply-field".into())
+            .flex_1()
+            .min_w(px(70.))
+            .h(px(ACTION_BUTTON))
+            .px(px(8.))
+            .items_center()
+            .rounded(px(8.))
+            .bg(theme::surface())
+            .border_1()
+            .border_color(if focused {
+                theme::accent()
+            } else {
+                theme::border()
+            })
+            .text_size(px(12.5))
+            .cursor_text()
+            .when(!sending, |input| {
+                input.capture_any_mouse_down(cx.listener(
+                    |this, event: &MouseDownEvent, window, cx| {
+                        if event.button == MouseButton::Left {
+                            this.activate_reply(window, cx);
+                        }
+                    },
+                ))
+            })
+            .child(
+                Textarea::new(&self.input)
+                    .h(px(ACTION_BUTTON - 2.))
+                    .line_box_height(px(20.))
+                    .appearance(false)
+                    .bordered(false)
+                    .disabled(sending),
+            )
+    }
+
+    fn reply_row(&self, model: &ToastModel, window: &Window, cx: &mut Context<Self>) -> Div {
+        let id = self.id;
+        let mention = model.mentions_me;
+        let sending = model.reply == ReplyState::Sending;
         let center = self.center.clone();
         h_flex()
             .w_full()
-            .mt(px(4.))
             .gap(px(4.))
+            .items_center()
             .justify_end()
+            .when(model.reply != ReplyState::Closed, |row| {
+                row.child(self.reply_input(sending, window, cx))
+            })
             .child(
                 flat_button(
                     "toast-mark-read",
@@ -400,90 +626,33 @@ impl ToastView {
                     false,
                     mention,
                 )
+                .rounded_full()
+                .debug_selector(|| "toast/mark-read".into())
+                .tooltip(|window, cx| Tooltip::new(tr("notify.mark_read")).build(window, cx))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     center.update(cx, |center, cx| center.mark_read(id, cx));
                 }),
             )
             .child(
-                flat_button("toast-reply", tr("notify.reply"), "reply", true, mention).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.open_reply(window, cx);
-                    }),
-                ),
-            )
-    }
-
-    fn reply_field(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let focused = self.input.focus_handle(cx).contains_focused(window, cx);
-        let empty = self.input.read(cx).value().trim().is_empty();
-        let send = div()
-            .id("toast-send")
-            .size(px(SEND_BUTTON))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(8.))
-            .child(symbol("send", 20., theme::text()))
-            .when(empty, |button| button.opacity(0.4))
-            .when(!empty, |button| {
-                button
-                    .cursor_pointer()
-                    .hover(|button| button.bg(theme::popup_hover()))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.submit(window, cx);
-                    }))
-            });
-        let hint = |keys: String, action: String| {
-            h_flex()
-                .gap(px(4.))
-                .child(div().text_color(theme::text_soft()).child(keys))
-                .child(action)
-        };
-        keep_clicks_in_toast(v_flex().id("toast-reply-field"))
-            .w_full()
-            .mt(px(8.))
-            .gap(px(4.))
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_end()
-                    .gap(px(6.))
-                    .py(px(6.))
-                    .pl(px(12.))
-                    .pr(px(6.))
-                    .rounded(px(10.))
-                    .bg(theme::surface())
-                    .border_1()
-                    .border_color(if focused {
-                        theme::accent()
-                    } else {
-                        theme::border_strong()
+                flat_button("toast-reply", tr("notify.reply"), "reply", true, mention)
+                    .rounded_full()
+                    .debug_selector(|| "toast/reply".into())
+                    .when(sending, |button| button.opacity(0.5))
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(tr(if sending {
+                            "common.sending"
+                        } else {
+                            "notify.reply"
+                        }))
+                        .build(window, cx)
                     })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Textarea::new(&self.input).appearance(false).bordered(false)),
-                    )
-                    .child(send),
-            )
-            .child(
-                h_flex()
-                    .h(px(16.))
-                    .gap(px(12.))
-                    .justify_end()
-                    .text_size(px(11.))
-                    .text_color(theme::text_muted())
-                    .child(hint(display_keys("enter"), tr("notify.hint_send")))
-                    .child(hint(
-                        display_keys("shift-enter"),
-                        tr("notify.hint_new_line"),
-                    ))
-                    .child(hint(display_keys("escape"), tr("notify.hint_close"))),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        if !sending {
+                            this.submit_or_focus_reply(window, cx);
+                        }
+                    })),
             )
     }
 
@@ -545,11 +714,13 @@ fn target_name(model: &ToastModel) -> String {
 impl Render for ToastView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = self.id;
-        let (model, preview_on) = {
+        let (model, preview_on, bottom, stacked) = {
             let center = self.center.read(cx);
             (
                 center.model(id).cloned(),
                 center.settings().account.show_preview,
+                center.settings().corner.is_bottom(),
+                center.message_toasts_stacked(cx),
             )
         };
         let Some(model) = model else {
@@ -577,30 +748,54 @@ impl Render for ToastView {
                 agent_toast_content(&self.center, id, agent, hovered)
             }
             ReplyState::Sent | ReplyState::Failed => self.confirmation(&model, cx),
-            ReplyState::Open => v_flex()
-                .w_full()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap(px(AVATAR_GAP))
-                        .items_start()
-                        .child(self.avatar(&model, fill, cx))
-                        .child(self.body(&model, &text, true, cx)),
-                )
-                .child(self.reply_field(window, cx)),
-            ReplyState::Closed => v_flex()
-                .w_full()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap(px(AVATAR_GAP))
-                        .items_start()
-                        .child(self.avatar(&model, fill, cx))
-                        .child(self.body(&model, &text, hovered, cx)),
-                )
-                .when(!model.status_change && !model.watched(), |content| {
-                    content.child(self.action_row(mention, cx))
-                }),
+            ReplyState::Closed | ReplyState::Open | ReplyState::Sending => {
+                let reactions = show_message_reactions(&model, stacked)
+                    .then(|| self.center.read(cx).reaction_source(&model, cx))
+                    .flatten()
+                    .map(|source| {
+                        let quick = self.center.read(cx).quick_reactions(&source, cx);
+                        self.reaction_row(&model, quick, cx)
+                    });
+                // A bottom-aligned stack grows upwards. Keep the message under the pointer.
+                let (before, after) = if stacked && bottom {
+                    (reactions, None)
+                } else {
+                    (None, reactions)
+                };
+                v_flex()
+                    .w_full()
+                    .gap(px(4.))
+                    .children(before)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap(px(AVATAR_GAP))
+                            .items_start()
+                            .child(self.avatar(&model, fill, cx))
+                            .child(self.body(
+                                &model,
+                                &text,
+                                hovered || model.reply == ReplyState::Open,
+                                cx,
+                            )),
+                    )
+                    .when(show_reply_controls(&model), |content| {
+                        content.child(self.reply_row(&model, window, cx))
+                    })
+                    .children(after)
+            }
+        };
+        let picker = self.reaction_picker.clone().map(|picker| {
+            keep_clicks_in_toast(div().id("toast-reaction-picker"))
+                .debug_selector(|| "toast/reaction/picker".into())
+                .when(bottom, |picker| picker.mb(px(8.)))
+                .when(!bottom, |picker| picker.mt(px(8.)))
+                .child(picker)
+        });
+        let (above, below) = if bottom {
+            (picker, None)
+        } else {
+            (None, picker)
         };
         let center = self.center.clone();
         let hover_center = self.center.clone();
@@ -622,8 +817,12 @@ impl Render for ToastView {
             })
             .capture_action(cx.listener(
                 |this, _: &gpui_kit::component::input::Escape, window, cx| {
-                    this.close_reply(window, cx);
-                    cx.stop_propagation();
+                    if this.close_reaction_picker(window, cx) {
+                        cx.stop_propagation();
+                    } else if this.input.focus_handle(cx).contains_focused(window, cx) {
+                        this.close_reply(window, cx);
+                        cx.stop_propagation();
+                    }
                 },
             ))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -632,7 +831,14 @@ impl Render for ToastView {
                     this.center.update(cx, |center, cx| center.dismiss(id, cx));
                 }
             }))
-            .child(div().size_full().p(px(TOAST_PADDING)).child(content))
+            .child(
+                v_flex()
+                    .size_full()
+                    .p(px(TOAST_PADDING))
+                    .children(above)
+                    .child(content)
+                    .children(below),
+            )
             .into_any_element()
     }
 }

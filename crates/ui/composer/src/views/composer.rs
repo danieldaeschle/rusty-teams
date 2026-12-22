@@ -37,6 +37,8 @@ pub use post::{
     POST_ANNOUNCEMENT_TAG, POST_ANNOUNCEMENT_TOGGLE_TAG, POST_AUDIENCE_TAG, POST_CARD_DIVIDER_TAG,
     POST_CARD_FOOTER_TAG, POST_CARD_HEADER_TAG, POST_CARD_SEND_TAG, POST_CARD_SUBJECT_TAG,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use rewrite::{REWRITE_BUTTON_TAG, REWRITE_PANEL_TAG};
 mod rule;
 mod schedule;
 mod slash;
@@ -236,6 +238,8 @@ pub struct Composer {
     inline: bool,
     reply: Option<ReplyPreview>,
     editing: Option<EditPreview>,
+    tray_before_edit: Option<AttachmentTray>,
+    attachment_scope: u64,
     mention_inputs: HashMap<String, MentionInput>,
     mention_counter: usize,
     popup: Option<MentionPopup>,
@@ -390,6 +394,8 @@ impl Composer {
             inline: false,
             reply: None,
             editing: None,
+            tray_before_edit: None,
+            attachment_scope: 0,
             mention_inputs: HashMap::new(),
             mention_counter: 0,
             popup: None,
@@ -1207,6 +1213,8 @@ impl Composer {
             self.draft_save = None;
             self.saved_images = None;
             self.draft_before_edit = None;
+            self.attachment_scope += 1;
+            self.finish_edit_attachments(false, cx);
             let carry = self.carry_images_into.take().as_deref() == Some(conversation_id);
             self.conversation_id = Some(conversation_id.to_owned());
             self.close_rewrite();
@@ -1260,11 +1268,21 @@ impl Composer {
     }
 
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_rewrite();
+        self.close_attach_menu(window, cx);
+        self.cloud_picker = None;
+        self.plus_menu = false;
+        self.attachment_scope += 1;
         if self.editing.is_none() {
             self.save_draft_now(cx);
             let image_ids = self.live_image_ids(cx);
             let loading = self.pending_anchors.clone();
             self.draft_before_edit = Some((self.compose(cx), image_ids, loading));
+            let edit_tray = self.tray.empty_after();
+            self.tray_before_edit = Some(std::mem::replace(&mut self.tray, edit_tray));
+            self.pending_anchors.clear();
+        } else {
+            self.clear_edit_attachments(false, cx);
         }
         self.restore(&draft, window, cx);
         if draft.edit.as_ref().is_some_and(|edit| edit.post) {
@@ -1274,13 +1292,23 @@ impl Composer {
     }
 
     pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_rewrite();
+        self.close_attach_menu(window, cx);
+        self.cloud_picker = None;
+        self.plus_menu = false;
+        self.finish_edit_attachments(false, cx);
         self.editing = None;
         self.restore_draft_before_edit(window, cx);
     }
 
     /// Leaves edit mode without putting the previous draft back. Used when a proposal or
     /// revision is about to replace the composer contents.
-    pub fn abandon_edit(&mut self, cx: &mut Context<Self>) {
+    pub fn abandon_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_rewrite();
+        self.close_attach_menu(window, cx);
+        self.cloud_picker = None;
+        self.plus_menu = false;
+        self.finish_edit_attachments(false, cx);
         self.editing = None;
         self.draft_before_edit = None;
         cx.notify();
@@ -1352,7 +1380,6 @@ impl Composer {
             })
             .collect();
         let mut draft = draft.trimmed();
-        let attachments_apply = self.editing.is_none();
         if self.undone_value.as_deref() != Some(state.value().as_ref())
             && let Some((range, glyph)) = emoji::trailing_smiley(draft.text())
             && !draft.in_code(range.end - 1)
@@ -1373,17 +1400,13 @@ impl Composer {
                 post: edit.post && self.post_layout(),
                 ..edit
             }),
-            link_preview: self.link.shown().filter(|_| attachments_apply).cloned(),
-            images: if attachments_apply {
-                self.tray.images_in(&image_ids)
-            } else {
-                Vec::new()
-            },
-            files: if attachments_apply {
-                self.tray.outgoing_files()
-            } else {
-                Vec::new()
-            },
+            link_preview: self
+                .link
+                .shown()
+                .filter(|_| self.editing.is_none())
+                .cloned(),
+            images: self.tray.images_in(&image_ids),
+            files: self.tray.outgoing_files(),
             importance: self.sendable_importance(cx),
             banner: self.announcement_banner(cx),
         }
@@ -1410,9 +1433,6 @@ impl Composer {
 
     fn can_send(&self, cx: &App) -> bool {
         let has_text = !self.is_draft_blank(cx);
-        if self.editing.is_some() {
-            return has_text;
-        }
         (has_text || self.has_attachments(cx)) && !self.tray.blocks_send()
     }
 
@@ -1451,7 +1471,10 @@ impl Composer {
     ) {
         match event {
             FunPickerEvent::Emoji(glyph) => self.insert_emoji(glyph, window, cx),
-            FunPickerEvent::Image(image) => self.insert_remote_image(image.clone(), window, cx),
+            FunPickerEvent::Image(image) if self.can_attach_during_edit(cx) => {
+                self.insert_remote_image(image.clone(), window, cx);
+            }
+            FunPickerEvent::Image(_) => {}
         }
     }
 
@@ -1476,11 +1499,17 @@ impl Composer {
             return;
         };
         self.typing.reset();
+        self.close_rewrite();
+        self.close_attach_menu(window, cx);
+        self.cloud_picker = None;
+        self.plus_menu = false;
         self.load_draft(Draft::default(), InputContent::new(""), window, cx);
         self.mention_inputs.clear();
         if self.editing.is_none() {
             self.tray.clear();
             self.clear_stored_draft(cx);
+        } else {
+            self.finish_edit_attachments(true, cx);
         }
         self.reply = None;
         self.editing = None;
@@ -1526,12 +1555,10 @@ impl Composer {
     }
 
     pub fn restore(&mut self, outgoing: &Outgoing, window: &mut Window, cx: &mut Context<Self>) {
-        let image_ids = if outgoing.edit.is_none() {
+        if outgoing.edit.is_none() {
             self.cancel_uploads();
-            self.tray.restore(&outgoing.images, &outgoing.files)
-        } else {
-            Vec::new()
-        };
+        }
+        let image_ids = self.tray.restore(&outgoing.images, &outgoing.files);
         self.restore_content(outgoing, image_ids, window, cx);
     }
 
@@ -1577,7 +1604,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.editing.is_some() {
-            self.abandon_edit(cx);
+            self.abandon_edit(window, cx);
         }
         // Replace leftover pictures; file chips stay so a running upload is not dropped.
         // Pending reads stay too: `add_pending` uses the same Reading state for files.

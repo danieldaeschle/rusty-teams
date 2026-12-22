@@ -294,6 +294,17 @@ pub struct AttachmentTray {
 }
 
 impl AttachmentTray {
+    pub fn empty_after(&self) -> Self {
+        Self {
+            next_id: self.next_id,
+            ..Self::default()
+        }
+    }
+
+    pub fn resume_after(&mut self, other: &Self) {
+        self.next_id = self.next_id.max(other.next_id);
+    }
+
     pub fn items(&self) -> &[TrayItem] {
         &self.items
     }
@@ -360,15 +371,29 @@ impl AttachmentTray {
             self.notice = Some(limit_notice(1));
             return None;
         }
-        let kind = ItemKind::File {
+        Some(self.push(name, size, Self::cloud_file(reference)))
+    }
+
+    pub fn finish_cloud_file(&mut self, id: u64, size: u64, reference: FileReference) {
+        if let Some(item) = self
+            .items
+            .iter_mut()
+            .find(|item| item.id == id && matches!(item.kind, ItemKind::Reading))
+        {
+            item.size = size;
+            item.kind = Self::cloud_file(reference);
+        }
+    }
+
+    fn cloud_file(reference: FileReference) -> ItemKind {
+        ItemKind::File {
             bytes: Arc::new(Vec::new()),
             upload: UploadState::Done(DoneFile {
                 reference,
                 uploaded: None,
             }),
             sent_as_file: false,
-        };
-        Some(self.push(name, size, kind))
+        }
     }
 
     pub fn set_notice(&mut self, notice: String) {

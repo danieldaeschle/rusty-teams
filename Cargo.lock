@@ -625,6 +625,7 @@ dependencies = [
  "image",
  "store",
  "teams-core",
+ "tokio",
 ]
 
 [[package]]

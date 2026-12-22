@@ -124,7 +124,7 @@ pub use card_widgets::{
     LabelPosition, RingSize,
 };
 pub use card_width::{TargetWidth, WidthClass};
-pub use chat_send::{image_file_name, with_ams_images};
+pub use chat_send::{image_file_name, with_ams_images, with_embedded_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
 pub use chatsvc::substrate_search;

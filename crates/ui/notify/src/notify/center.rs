@@ -1025,6 +1025,10 @@ impl NotificationCenter {
         self.stack.visible().iter().map(|toast| toast.id).collect()
     }
 
+    pub(super) fn message_toasts_stacked(&self, cx: &App) -> bool {
+        self.stack.visible().len() > 1 || !self.call_toasts(cx).is_empty()
+    }
+
     fn work_area(&self, cx: &App) -> WorkArea {
         if let Some(area) = self.main_native.and_then(platform::work_area) {
             return area;
@@ -1204,6 +1208,7 @@ impl NotificationCenter {
             self.close_call_window(key, cx);
         }
         let area = self.work_area(cx);
+        let stacked = visible.len() + call_toasts.len() > 1;
         let mut heights: Vec<f32> = self
             .stack
             .visible()
@@ -1216,7 +1221,9 @@ impl NotificationCenter {
                         preview_lines(&self.drawn_preview(toast, &text, cx).text, cx)
                     }
                 };
-                layout::toast_height(toast, lines)
+                let show_reactions = layout::show_message_reactions(toast, stacked)
+                    && self.reaction_source(toast, cx).is_some();
+                layout::toast_height(toast, lines, show_reactions)
             })
             .collect();
         heights.extend(call_toasts.iter().map(|(_, height)| *height));
@@ -2281,52 +2288,62 @@ impl NotificationCenter {
     }
 
     pub fn set_hover(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        let Some(toast) = self.stack.get_mut(id) else {
-            return;
-        };
-        if toast.hovered == hovered {
-            return;
+        if self.stack.set_hover(id, hovered) {
+            self.sync_hover_hold(Instant::now());
+            cx.notify();
         }
-        toast.hovered = hovered;
-        self.sync_hover_hold(now);
-        cx.notify();
     }
 
     pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
         self.drop_toast(id, cx);
     }
 
-    pub fn open_reply(&mut self, id: u64, cx: &mut Context<Self>) -> Option<String> {
-        let now = Instant::now();
-        let toast = self.stack.get_mut(id)?;
+    pub fn open_reply(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(toast) = self
+            .stack
+            .get_mut(id)
+            .filter(|toast| !toast.dismissed && toast.reply == ReplyState::Closed)
+        else {
+            return;
+        };
         toast.reply = ReplyState::Open;
-        toast.timer.pause(now);
-        let draft = toast.reply_text.clone();
+        toast.reaction_picker_open = false;
+        toast.timer.pause(Instant::now());
         cx.notify();
-        Some(draft)
     }
 
     pub fn close_reply(&mut self, id: u64, cx: &mut Context<Self>) {
-        if let Some(toast) = self.stack.get_mut(id) {
+        if let Some(toast) = self
+            .stack
+            .get_mut(id)
+            .filter(|toast| toast.reply == ReplyState::Open)
+        {
             toast.reply = ReplyState::Closed;
             toast.reply_text.clear();
-            toast.hovered = false;
+            if !self.hover_hold {
+                toast.timer.resume(Instant::now());
+            }
+            cx.notify();
         }
-        cx.notify();
     }
 
     pub fn submit_reply(&mut self, id: u64, text: String, cx: &mut Context<Self>) {
-        let Some(toast) = self.stack.get_mut(id) else {
+        let Some(toast) = self.stack.get_mut(id).filter(|toast| {
+            !toast.dismissed && !matches!(toast.reply, ReplyState::Sending | ReplyState::Sent)
+        }) else {
             return;
         };
         toast.reply_text = text.clone();
+        toast.reply = ReplyState::Sending;
+        toast.reaction_picker_open = false;
+        toast.timer.pause(Instant::now());
         let conversation_id = toast.conversation_id.clone();
         let message_id = toast.message_id.clone();
         let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
         let source = self.toast_state(id);
         let state = source.read(cx);
         let (mode, engine) = (state.mode, state.engine.clone());
+        cx.notify();
         let outcome: Result<(), ()> = if mode.demo {
             Ok(())
         } else if mode.read_only {
@@ -2401,6 +2418,116 @@ impl NotificationCenter {
             .get(id)
             .and_then(|toast| toast.source.clone())
             .unwrap_or_else(|| self.app.clone())
+    }
+
+    pub(super) fn reaction_source(&self, toast: &ToastModel, cx: &App) -> Option<Entity<AppState>> {
+        let source = self.toast_state(toast.id);
+        let state = source.read(cx);
+        if toast.dismissed
+            || toast.watched()
+            || toast.status_change
+            || toast.agent.is_some()
+            || toast.message_id.is_empty()
+            || toast.conversation_id == "test-notification"
+            || state.mode.read_only
+            || !(state.mode.demo || state.engine.is_some() || state.personal_session.is_some())
+        {
+            return None;
+        }
+        Some(source)
+    }
+
+    pub(super) fn quick_reactions(&self, source: &Entity<AppState>, cx: &App) -> Vec<String> {
+        let state = source.read(cx);
+        let skin_tone = teams_core::skin_tone(&state.store);
+        let mut seen = HashSet::new();
+        crate::emoji::Recent::load(&state.store)
+            .most_used(usize::MAX)
+            .into_iter()
+            .chain(state.quick_reactions())
+            .chain(["👍".to_owned(), "❤️".to_owned(), "👀".to_owned()])
+            .filter(|glyph| {
+                chatsvc::custom_emoji(glyph).is_none() && chatsvc::reaction_key(glyph).is_some()
+            })
+            .map(|glyph| crate::emoticons::with_tone(&glyph, skin_tone))
+            .filter(|glyph| seen.insert(crate::rows::reaction_glyph(glyph)))
+            .take(3)
+            .collect()
+    }
+
+    pub(super) fn set_reaction_picker(&mut self, id: u64, open: bool, cx: &mut Context<Self>) {
+        if let Some(toast) = self.stack.get_mut(id) {
+            toast.reaction_picker_open = open;
+            let now = Instant::now();
+            if open {
+                toast.timer.pause(now);
+            } else if !self.hover_hold && !toast.holds_open() {
+                toast.timer.resume(now);
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn react(
+        &mut self,
+        id: u64,
+        message_id: &str,
+        glyph: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<tokio::sync::oneshot::Receiver<Result<(), String>>> {
+        let toast = self.stack.get(id)?;
+        if toast.message_id != message_id || chatsvc::reaction_key(glyph).is_none() {
+            return None;
+        }
+        let source = self.reaction_source(toast, cx)?;
+        let state = source.read(cx);
+        let (engine, personal, demo) = (
+            state.engine.clone(),
+            state.personal_session.clone(),
+            state.mode.demo,
+        );
+        let conversation_id = toast.conversation_id.clone();
+        let message_id = message_id.to_owned();
+        let reaction = crate::rows::api_reaction(&crate::rows::reaction_glyph(glyph));
+        Some(runtime::spawn(async move {
+            if demo {
+                return Ok(());
+            }
+            if let Some(engine) = engine {
+                engine
+                    .set_reaction(&conversation_id, &message_id, &reaction)
+                    .await
+                    .map_err(|error| error.to_string())
+            } else if let Some(session) = personal {
+                let messages = chatsvc::personal::messages(&session);
+                chatsvc::personal::set_reaction(&messages, &conversation_id, &message_id, &reaction)
+                    .await
+                    .map_err(|error| error.to_string())
+            } else {
+                Err(tr("common.unknown"))
+            }
+        }))
+    }
+
+    pub(super) fn finish_reaction(
+        &mut self,
+        id: u64,
+        message_id: &str,
+        glyph: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .stack
+            .get(id)
+            .is_some_and(|toast| toast.message_id == message_id)
+        {
+            let source = self.toast_state(id);
+            let store = &source.read(cx).store;
+            let mut recent = crate::emoji::Recent::load(store);
+            recent.record_use(&crate::emoticons::without_tone(glyph));
+            recent.save(store);
+            self.dismiss(id, cx);
+        }
     }
 
     fn mark_conversation_read(
@@ -2995,6 +3122,148 @@ mod tests {
             WindowBackgroundAppearance::Transparent
         );
         assert_eq!(options.kind, WindowKind::PopUp);
+    }
+
+    #[gpui_kit::test]
+    fn stacked_toasts_keep_reply_controls_visible_when_reactions_are_hidden(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{AppContext as _, Modifiers, point, px, size};
+        use std::sync::Arc;
+
+        cx.update(gpui_kit::init);
+        let app = cx.update(|cx| {
+            crate::theme::apply(cx);
+            let store = Arc::new(store::Store::open_in_memory().unwrap());
+            cx.new(|_| {
+                super::AppState::new(
+                    store,
+                    crate::app_state::Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                )
+            })
+        });
+        let notification = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let created = notification.clone();
+        let toast_app = app.clone();
+        let (_, visual) = cx.add_window_view(move |window, cx| {
+            let app = toast_app.clone();
+            let activity = cx.new(|cx| super::ActivityCenter::new(app.clone(), window, cx));
+            let center =
+                cx.new(|cx| super::NotificationCenter::new(app.clone(), activity, window, cx));
+            let id = center.update(cx, |center, _| {
+                center
+                    .stack
+                    .push(&super::demo_incoming()[0], std::time::Instant::now())
+                    .id
+            });
+            created.replace(Some((center.clone(), id)));
+            super::ToastView::new(center, id, window, cx)
+        });
+        let (center, id) = notification.take().unwrap();
+        let before = visual.update(|_, cx| app.read(cx).selection.clone());
+        visual.simulate_resize(size(px(360.), px(328.)));
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            visual.debug_bounds("toast/reactions").is_some(),
+            "a single toast shows its reactions"
+        );
+
+        visual.simulate_mouse_move(point(px(-1.), px(-1.)), None, Modifiers::default());
+        let stacked_id = visual.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                let id = center
+                    .stack
+                    .push(&super::demo_incoming()[1], std::time::Instant::now())
+                    .id;
+                cx.notify();
+                id
+            })
+        });
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            visual.debug_bounds("toast/reactions").is_none(),
+            "idle toasts in a stack hide the emoji row"
+        );
+        let mark_read = visual.debug_bounds("toast/mark-read").unwrap();
+        let reply = visual.debug_bounds("toast/reply").unwrap();
+        assert!(visual.debug_bounds("toast/reply-field").is_none());
+        assert!(mark_read.right() <= reply.left());
+        visual.simulate_click(reply.center(), Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let reply_field = visual.debug_bounds("toast/reply-field").unwrap();
+        let mark_read = visual.debug_bounds("toast/mark-read").unwrap();
+        let reply = visual.debug_bounds("toast/reply").unwrap();
+        assert!(reply_field.right() <= mark_read.left() && mark_read.right() <= reply.left());
+        visual.simulate_input("I’ll take a look.");
+        visual.update(|_, cx| {
+            assert_eq!(
+                center.read(cx).model(id).unwrap().reply,
+                super::ReplyState::Open
+            );
+            assert_eq!(app.read(cx).selection, before);
+        });
+        visual.simulate_keystrokes("escape");
+        visual.update(|window, cx| {
+            let toast = center.read(cx).model(id).unwrap();
+            assert_eq!(toast.reply, super::ReplyState::Closed);
+            assert!(!toast.dismissed);
+            window.draw(cx).clear(cx);
+        });
+        assert!(visual.debug_bounds("toast/reply-field").is_none());
+        assert!(visual.debug_bounds("toast/mark-read").is_some());
+        assert!(visual.debug_bounds("toast/reply").is_some());
+        visual.update(|_, cx| center.update(cx, |center, cx| center.set_hover(id, true, cx)));
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            visual.debug_bounds("toast/reactions").is_some(),
+            "hover reveals the emoji row"
+        );
+
+        visual.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                center.stack.remove(stacked_id);
+                center.set_hover(id, false, cx);
+            })
+        });
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let quick = ["toast/reaction/0", "toast/reaction/1", "toast/reaction/2"]
+            .map(|selector| visual.debug_bounds(selector).unwrap());
+        let more = visual.debug_bounds("toast/reaction/more").unwrap();
+        assert!(quick[0].right() <= quick[1].left());
+        assert!(quick[1].right() <= quick[2].left());
+        assert!(quick[2].right() <= more.left());
+
+        visual.simulate_click(more.center(), Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(visual.debug_bounds("toast/reaction/picker").is_some());
+        assert!(visual.debug_bounds("toast/reply").is_some());
+        visual.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                center
+                    .stack
+                    .push(&super::demo_incoming()[1], std::time::Instant::now());
+                center.set_hover(id, false, cx);
+                cx.notify();
+            })
+        });
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            visual.debug_bounds("toast/reactions").is_some(),
+            "an open picker keeps its emoji row visible"
+        );
+        visual.simulate_keystrokes("h e a r t enter");
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(visual.debug_bounds("toast/reaction/picker").is_none());
+        visual.update(|_, cx| {
+            assert_eq!(app.read(cx).selection, before);
+            assert!(!center.read(cx).model(id).unwrap().reaction_picker_open);
+        });
     }
 
     #[cfg(target_os = "linux")]

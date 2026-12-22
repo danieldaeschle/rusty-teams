@@ -1,3 +1,4 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chatsvc::ConversationRef;
 use chatsvc::ams::AmsImage;
 use chrono::{DateTime, Utc};
@@ -125,6 +126,18 @@ pub fn with_ams_images(html: &str, uploaded: &[AmsImage]) -> String {
     body
 }
 
+/// Demo edits keep their image bytes in the local message without uploading them.
+pub fn with_embedded_images(html: &str, images: &[HostedImage]) -> String {
+    let mut body = html.to_owned();
+    for (index, image) in images.iter().enumerate() {
+        let placeholder = format!("\"{HOSTED_PREFIX}{}{HOSTED_SUFFIX}\"", index + 1);
+        let data = STANDARD.encode(&*image.bytes);
+        let source = format!("\"data:{};base64,{data}\"", image.content_type);
+        body = body.replacen(&placeholder, &source, 1);
+    }
+    body
+}
+
 fn image_tag_around(html: &str, source: &str) -> Option<(usize, usize)> {
     let at = html.find(&format!("\"{source}\""))?;
     let start = html[..at].rfind("<img")?;
@@ -133,7 +146,7 @@ fn image_tag_around(html: &str, source: &str) -> Option<(usize, usize)> {
 }
 
 /// The `files` property Teams writes for a shared OneDrive or SharePoint file.
-fn files_property(files: &[FileReference]) -> Value {
+pub(crate) fn files_property(files: &[FileReference]) -> Value {
     Value::Array(
         files
             .iter()

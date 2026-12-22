@@ -27,3 +27,4 @@ gpui-kit.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 store.workspace = true
 teams-core.workspace = true
+tokio.workspace = true

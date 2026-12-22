@@ -20,16 +20,13 @@ pub const REWRITE_PANEL_TAG: &str = "composer/copilot";
 const BUTTON_LABEL: &str = "composer.rewrite.button";
 const REWRITE_SYSTEM: &str = "You rewrite a Teams chat draft. Reply with only the new message text. Keep the meaning. Do not add a preamble. Write in the same language as the draft.";
 const ADJUST_LABEL: &str = "composer.rewrite.adjust";
-const CUSTOM_LABEL: &str = "composer.rewrite.custom";
 const CUSTOM_PLACEHOLDER: &str = "composer.rewrite.custom_placeholder";
 const REPLACE_LABEL: &str = "composer.rewrite.replace";
 const DISCLAIMER: &str = "composer.rewrite.disclaimer";
 const COPILOT_NAME: &str = "Copilot";
 const BUTTON_ICON: &str = "auto_fix_high";
 const LOCAL_BUTTON_ICON: &str = "smart_toy";
-const PANEL_WIDTH: f32 = 600.;
 const PANEL_PADDING: f32 = 16.;
-const PANEL_RADIUS: f32 = 10.;
 const CARD_RADIUS: f32 = 8.;
 const CHIP_HEIGHT: f32 = 32.;
 const CHIP_ICON: f32 = 16.;
@@ -44,8 +41,7 @@ pub(super) struct RewritePanel {
     result: Option<RewriteResult>,
     generation: u64,
     custom_input: Option<Entity<InputState>>,
-    custom_open: bool,
-    _custom_events: Option<Subscription>,
+    custom_events: Option<Subscription>,
 }
 
 impl RewritePanel {
@@ -76,8 +72,7 @@ enum Choice {
 impl Composer {
     fn rewrite_available(&self, cx: &App) -> bool {
         let state = self.app.read(cx);
-        self.editing.is_none()
-            && (state.mode.demo || local_writer(cx).is_some() || state.engine.is_some())
+        (state.mode.demo || local_writer(cx).is_some() || state.engine.is_some())
             && self
                 .conversation_id
                 .as_deref()
@@ -136,9 +131,12 @@ impl Composer {
                     window.prevent_default();
                     cx.stop_propagation();
                 })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.rewrite.open = !this.rewrite.open;
-                    this.rewrite.adjust_menu = false;
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.close_rewrite() {
+                        this.focus(window, cx);
+                    } else {
+                        this.open_rewrite(window, cx);
+                    }
                     cx.notify();
                 })),
         )
@@ -148,7 +146,8 @@ impl Composer {
         let was_open = self.rewrite.open;
         self.rewrite.open = false;
         self.rewrite.adjust_menu = false;
-        self.rewrite.custom_open = false;
+        self.rewrite.custom_input = None;
+        self.rewrite.custom_events = None;
         self.rewrite.result = None;
         self.rewrite.generation += 1;
         was_open
@@ -269,47 +268,57 @@ impl Composer {
         cx.notify();
     }
 
-    fn open_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.rewrite.adjust_menu = false;
-        self.rewrite.custom_open = true;
-        if self.rewrite.custom_input.is_none() {
-            let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder(tr(CUSTOM_PLACEHOLDER)));
-            let subscription = cx.subscribe_in(
-                &input,
-                window,
-                |this, input, event: &InputEvent, window, cx| {
+    fn open_rewrite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(CUSTOM_PLACEHOLDER)));
+        self.rewrite.custom_events =
+            Some(
+                cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
                     if matches!(event, InputEvent::PressEnter { .. }) {
-                        let prompt = input.read(cx).value().trim().to_owned();
-                        if !prompt.is_empty() {
-                            input.update(cx, |input, cx| input.set_value("", window, cx));
-                            this.rewrite.custom_open = false;
-                            this.request_rewrite(ComposeAction::Custom(prompt), cx);
-                        }
+                        this.submit_rewrite_prompt(cx);
                     }
-                },
+                }),
             );
-            self.rewrite.custom_input = Some(input);
-            self.rewrite._custom_events = Some(subscription);
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.rewrite.custom_input = Some(input);
+        self.rewrite.open = true;
+    }
+
+    fn submit_rewrite_prompt(&mut self, cx: &mut Context<Self>) {
+        if self.rewrite_busy() {
+            return;
         }
-        if let Some(input) = &self.rewrite.custom_input {
-            input.update(cx, |input, cx| input.focus(window, cx));
+        let Some(input) = &self.rewrite.custom_input else {
+            return;
+        };
+        let prompt = input.read(cx).value().trim().to_owned();
+        if !prompt.is_empty() {
+            self.request_rewrite(ComposeAction::Custom(prompt), cx);
         }
-        cx.notify();
+    }
+
+    fn rewrite_busy(&self) -> bool {
+        matches!(
+            self.rewrite.result.as_ref().map(|result| &result.answer),
+            Some(RewriteAnswer::Waiting)
+        )
     }
 
     pub(super) fn render_rewrite_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.rewrite.open || !self.rewrite_available(cx) {
+        if !self.rewrite_available(cx) {
             return None;
         }
-        let busy = matches!(
-            self.rewrite.result.as_ref().map(|result| &result.answer),
-            Some(RewriteAnswer::Waiting)
-        );
-        let chips = h_flex()
+        let input = self.rewrite.custom_input.as_ref()?;
+        let busy = self.rewrite_busy();
+        let row = h_flex()
             .w_full()
-            .gap(px(8.))
+            .gap(px(4.))
             .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(input).appearance(false).bordered(false)),
+            )
             .child(self.choice_chip(Choice::Rewrite, busy, cx))
             .child(self.choice_chip(Choice::Proofread, busy, cx))
             .child(
@@ -318,74 +327,57 @@ impl Composer {
                     .child(self.adjust_chip(busy, cx))
                     .children(self.render_adjust_menu(cx)),
             )
-            .child(div().flex_1())
             .child(
-                div()
-                    .id("composer-copilot-close")
-                    .size(px(CHIP_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .hover(|button| button.bg(theme::popup_hover()))
-                    .popup_trigger_tooltip_text(false, tr("common.close"))
-                    .child(symbol("close", CHIP_ICON, theme::text_soft()))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                Self::icon_button(
+                    "composer-copilot-submit",
+                    "arrow_upward",
+                    tr(CUSTOM_PLACEHOLDER),
+                    busy,
+                )
+                .when(!busy, |button| {
+                    button.on_click(cx.listener(|this, _, _, cx| {
+                        this.submit_rewrite_prompt(cx);
+                    }))
+                }),
+            )
+            .child(
+                Self::icon_button("composer-copilot-close", "close", tr("common.close"), false)
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.close_rewrite();
+                        this.focus(window, cx);
                         cx.notify();
                     })),
             );
-        let custom = self
-            .rewrite
-            .custom_open
-            .then(|| self.rewrite.custom_input.clone())
-            .flatten()
-            .map(|input| {
-                div()
-                    .w_full()
-                    .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(CARD_RADIUS))
-                    .bg(theme::surface_raised())
-                    .child(Input::new(&input).appearance(false).bordered(false))
-            });
         Some(
             v_flex()
                 .id(REWRITE_PANEL_TAG)
                 .debug_selector(|| REWRITE_PANEL_TAG.into())
-                .absolute()
-                .bottom(relative(1.))
-                .right_0()
-                .mb(px(6.))
-                .w(px(PANEL_WIDTH))
-                .max_w(relative(1.))
-                .p(px(PANEL_PADDING))
-                .gap(px(12.))
-                .rounded(px(PANEL_RADIUS))
-                .flyout_surface()
-                .occlude()
-                .child(chips)
-                .children(custom)
+                .w_full()
+                .px(px(8.))
+                .pb(px(8.))
+                .gap(px(4.))
+                .child(row)
                 .children(self.render_rewrite_result(cx))
                 .into_any_element(),
         )
     }
 
-    fn chip(id: &'static str, icon: &'static str, label: String, busy: bool) -> Stateful<Div> {
+    fn icon_button(
+        id: &'static str,
+        icon: &'static str,
+        label: String,
+        busy: bool,
+    ) -> Stateful<Div> {
         h_flex()
             .id(id)
-            .h(px(CHIP_HEIGHT))
-            .px(px(12.))
-            .gap(px(6.))
+            .size(px(CHIP_HEIGHT))
+            .flex_none()
             .items_center()
+            .justify_center()
             .rounded(px(6.))
             .bg(theme::surface_raised())
-            .text_size(px(13.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme::text())
+            .popup_trigger_tooltip_text(false, label)
             .child(symbol(icon, CHIP_ICON, theme::text_soft()))
-            .child(label)
             .when(busy, |chip| chip.opacity(0.5))
             .when(!busy, |chip| {
                 chip.cursor_pointer()
@@ -410,7 +402,7 @@ impl Composer {
             Choice::Rewrite => tr("composer.rewrite.rewrite"),
             Choice::Proofread => tr("composer.rewrite.proofread"),
         };
-        Self::chip(id, icon, label, busy).when(!busy, |chip| {
+        Self::icon_button(id, icon, label, busy).when(!busy, |chip| {
             chip.on_click(
                 cx.listener(move |this, _, _, cx| this.request_rewrite(action.clone(), cx)),
             )
@@ -418,13 +410,12 @@ impl Composer {
     }
 
     fn adjust_chip(&self, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        Self::chip(
+        Self::icon_button(
             "composer-copilot-adjust",
             "more_horiz",
             tr(ADJUST_LABEL),
             busy,
         )
-        .child(symbol("keyboard_arrow_down", CHIP_ICON, theme::text_soft()))
         .when(!busy, |chip| {
             chip.on_click(cx.listener(|this, _, _, cx| {
                 this.rewrite.adjust_menu = !this.rewrite.adjust_menu;
@@ -452,8 +443,6 @@ impl Composer {
                 .text_color(theme::text())
                 .child(label)
         };
-        let custom = item("composer-copilot-custom", tr(CUSTOM_LABEL))
-            .on_click(cx.listener(|this, _, window, cx| this.open_custom(window, cx)));
         let adjustments = ComposeAdjustment::ALL.into_iter().map(|adjustment| {
             item(adjustment.label(), adjustment_label(adjustment)).on_click(cx.listener(
                 move |this, _, _, cx| this.request_rewrite(ComposeAction::Adjust(adjustment), cx),
@@ -464,7 +453,7 @@ impl Composer {
                 .id("composer-copilot-adjust-menu")
                 .absolute()
                 .bottom(relative(1.))
-                .left_0()
+                .right_0()
                 .mb(px(4.))
                 .w(px(ADJUST_MENU_WIDTH))
                 .p(MENU_LIST_PADDING)
@@ -476,7 +465,6 @@ impl Composer {
                     this.rewrite.adjust_menu = false;
                     cx.notify();
                 }))
-                .child(custom)
                 .children(adjustments)
                 .into_any_element(),
         )
@@ -530,6 +518,7 @@ impl Composer {
                         .child(
                             div()
                                 .id("composer-copilot-replace")
+                                .debug_selector(|| "composer/copilot/replace".into())
                                 .h(px(CHIP_HEIGHT))
                                 .px(px(24.))
                                 .flex()

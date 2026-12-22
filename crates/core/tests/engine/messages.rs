@@ -782,6 +782,53 @@ async fn channel_posts_and_replies_can_be_reacted_edited_and_deleted() {
     assert!(engine.set_reaction("unknown", "m1", "like").await.is_err());
 }
 #[tokio::test]
+async fn editing_a_chat_message_keeps_existing_files_and_adds_new_ones() {
+    let fake = Arc::new(Fake::default());
+    let before = message(1, 1, "original <attachment id=\"old\"></attachment>");
+    fake.set_chat_messages(vec![before]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut record = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap()
+        .remove("m0001")
+        .unwrap();
+    record.attachments_json = json!([{"id":"old","name":"old.pdf","content_type":"reference","url":"https://example.test/old.pdf"}]).to_string();
+    engine.store().upsert_messages(&[record]).unwrap();
+    let added = graph::FileReference {
+        attachment_id: "new".into(),
+        content_url: "https://example.test/new.pdf".into(),
+        name: "new.pdf".into(),
+    };
+
+    engine
+        .edit_post_with_extras(
+            CHAT,
+            "m0001",
+            "<p>edited</p>",
+            &[],
+            None,
+            MessageExtras {
+                files: vec![added.clone()],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let extras = fake.extras_sent.lock().unwrap();
+    assert_eq!(extras[0].files.len(), 2);
+    assert_eq!(extras[0].files[0].attachment_id, "old");
+    assert_eq!(extras[0].files[1], added);
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|call| call.starts_with("edit ") && call.ends_with("<p>edited</p>"))
+    );
+}
+
+#[tokio::test]
 async fn editing_a_post_keeps_or_replaces_its_subject() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
@@ -1283,6 +1330,37 @@ async fn directory_hits_are_not_marked_where_the_members_are_unknown() {
         assert_eq!(found[0].is_not_in_chat(), marked);
     }
 }
+#[tokio::test]
+async fn people_candidates_recover_a_placeholder_member_name_from_messages() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, None, 5, 5, ME, false)];
+    *fake.chat_messages.lock().unwrap() = vec![message(1, 1, "<p>Hello</p>")];
+    let engine = engine_with(&fake, small_pages());
+    engine.refresh_sidebar().await.unwrap();
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    let mut chat = engine.store().chat(CHAT).unwrap().unwrap();
+    let member = chat
+        .members
+        .iter_mut()
+        .find(|member| member.user_id.as_deref() == Some("user-ada"))
+        .unwrap();
+    member.display_name = store::UNKNOWN_USER_NAME.to_owned();
+    engine.store().upsert_chats(&[chat]).unwrap();
+
+    for query in ["", "ada"] {
+        let candidates = engine.mention_candidates(CHAT, query, 10).await.unwrap();
+        let [candidate] = candidates.as_slice() else {
+            panic!("expected the other member: {candidates:?}");
+        };
+        assert_eq!(candidate.display_name(), "Ada Example");
+        assert_eq!(
+            candidate.to_mention(),
+            MentionInput::user("user-ada", "Ada Example")
+        );
+    }
+}
+
 #[tokio::test]
 async fn directory_accounts_without_an_email_address_are_not_offered() {
     let fake = Arc::new(Fake::default());

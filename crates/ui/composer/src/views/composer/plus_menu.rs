@@ -63,11 +63,11 @@ impl PlusAction {
 
 impl Composer {
     pub(super) fn render_plus_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if self.editing.is_some() {
+        if self.editing.is_some() && self.post_layout() {
             return None;
         }
         let open = self.plus_menu;
-        let marked = self.importance.is_marked();
+        let marked = self.editing.is_none() && self.importance.is_marked();
         Some(
             div()
                 .id("composer-plus")
@@ -104,11 +104,12 @@ impl Composer {
     }
 
     pub(super) fn render_plus_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.plus_menu || self.editing.is_some() {
+        if !self.plus_menu {
             return None;
         }
         let rows = PlusAction::ALL
             .into_iter()
+            .filter(|action| self.editing.is_none() || *action == PlusAction::ScheduleMeeting)
             .map(|action| self.render_plus_item(action, cx))
             .collect::<Vec<_>>();
         Some(
