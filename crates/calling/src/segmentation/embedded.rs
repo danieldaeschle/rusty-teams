@@ -70,10 +70,40 @@ fn is_private_owned_metadata(metadata: &std::fs::Metadata) -> bool {
     metadata.uid() == current_uid && metadata.mode() & 0o022 == 0
 }
 
+#[cfg(unix)]
+fn ancestors_are_trusted(directory: &Path, current_uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    for ancestor in directory.ancestors().skip(1) {
+        if ancestor.as_os_str().is_empty() {
+            continue;
+        }
+        let Ok(metadata) = std::fs::metadata(ancestor) else {
+            // Ancestor does not exist yet; DirBuilder will create it privately.
+            continue;
+        };
+        if !metadata.file_type().is_dir() {
+            return false;
+        }
+        let owner = metadata.uid();
+        if owner != 0 && owner != current_uid {
+            return false;
+        }
+        let mode = metadata.mode();
+        if mode & 0o002 != 0 && mode & 0o1000 == 0 {
+            return false;
+        }
+    }
+    true
+}
+
 fn ensure_private_directory(directory: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
+        let current_uid = unsafe { libc::geteuid() };
+        if !ancestors_are_trusted(directory, current_uid) {
+            return false;
+        }
         if !directory.exists()
             && std::fs::DirBuilder::new()
                 .recursive(true)
@@ -86,7 +116,6 @@ fn ensure_private_directory(directory: &Path) -> bool {
         let Ok(metadata) = std::fs::symlink_metadata(directory) else {
             return false;
         };
-        let current_uid = unsafe { libc::geteuid() };
         if !metadata.file_type().is_dir() || metadata.uid() != current_uid {
             return false;
         }
@@ -264,7 +293,26 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
+    fn extract_into_refuses_world_writable_non_sticky_ancestor() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tempdir = tempfile::tempdir().unwrap();
+        let unsafe_parent = tempdir.path().join("world-writable");
+        std::fs::create_dir(&unsafe_parent).unwrap();
+        std::fs::set_permissions(&unsafe_parent, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let target_directory = unsafe_parent.join("onnxruntime");
+
+        let compressed = deflate(b"onnxruntime test payload");
+        assert!(
+            extract_into(&target_directory, &compressed, "libonnxruntime-", ".so").is_none(),
+            "world-writable non-sticky ancestor must be refused"
+        );
+        assert!(!target_directory.exists());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
     fn linux_cache_directory_prefers_absolute_xdg_cache_then_home_and_skips_shared_temp() {
         assert_eq!(
             linux_cache_directory_from(
