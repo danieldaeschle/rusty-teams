@@ -1004,7 +1004,6 @@ fn remove(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
     use std::time::Instant;
 
     #[cfg(unix)]
