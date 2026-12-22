@@ -121,6 +121,15 @@ impl AgentRun {
         self.pending_prompt.is_some()
     }
 
+    /// The inbox of a session found in a session folder of the settings: opening or resuming
+    /// that session would use the default Claude folder, where it does not exist.
+    pub fn session_folder_inbox(&self) -> Option<&InboxTarget> {
+        self.sent_to
+            .as_ref()
+            .and_then(|target| target.inbox.as_ref())
+            .filter(|inbox| inbox.in_session_folder)
+    }
+
     pub fn is_finished(&self) -> bool {
         !self.is_running()
     }

@@ -81,7 +81,9 @@ pub fn run_options(runs: &[&AgentRun], state: &AppState, now: DateTime<Utc>) -> 
                 ),
                 meta: run_meta(run, now),
                 running: run.is_running(),
-                inbox: None,
+                // Without its folder, a send after the session ends would resume it under the
+                // default Claude folder.
+                inbox: run.session_folder_inbox().cloned(),
             }
         })
         .collect()
@@ -343,6 +345,36 @@ mod tests {
             .map(|option| option.session_id.as_str())
             .collect();
         assert_eq!(ids, ["session-1", "session-3"]);
+    }
+
+    #[test]
+    fn a_recent_session_keeps_its_folder_only_when_it_came_from_a_session_folder() {
+        let state = AppState::new(
+            std::sync::Arc::new(store::Store::open_in_memory().unwrap()),
+            crate::app_state::Mode::default(),
+        );
+        let sent = |id: u64, sessions_dir: &str, in_session_folder: bool| {
+            let mut run = crate::agents::fixtures::finished_run(id);
+            run.launched = false;
+            run.sent_to = Some(crate::agents::runs::SessionTarget {
+                session_id: run.session_id.clone(),
+                working_dir: "~".to_owned(),
+                inbox: Some(crate::agents::runs::InboxTarget {
+                    session: running(&run.session_id),
+                    sessions_dir: PathBuf::from(sessions_dir),
+                    in_session_folder,
+                }),
+            });
+            run
+        };
+        let claude = sent(1, "/home/x/.claude/sessions", false);
+        let work = sent(2, "/home/x/.claude-work/sessions", true);
+        let options = run_options(&[&claude, &work], &state, Utc::now());
+        assert_eq!(inbox_dir(&options[0]), None);
+        assert_eq!(
+            inbox_dir(&options[1]),
+            Some(Path::new("/home/x/.claude-work/sessions"))
+        );
     }
 
     #[test]

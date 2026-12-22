@@ -177,8 +177,10 @@ pub fn can_open_session(session_id: &str, cx: &App) -> bool {
     !session_id.is_empty()
         && runs_handle(cx).is_some_and(|runs| {
             let runs = runs.read(cx);
-            runs.by_session(session_id)
-                .is_some_and(|run| runs.settings().can_open_session(&run.agent_id))
+            runs.by_session(session_id).is_some_and(|run| {
+                run.session_folder_inbox().is_none()
+                    && runs.settings().can_open_session(&run.agent_id)
+            })
         })
 }
 
