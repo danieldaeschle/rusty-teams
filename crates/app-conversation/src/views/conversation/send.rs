@@ -683,10 +683,7 @@ impl ConversationView {
                     .clone()
                     .filter(|_| user_ids.len() != 1)
                     .map(|id| (user_ids, id));
-                log::warn!(
-                    "chat: new chat not started: {}",
-                    error.as_deref().unwrap_or("no chat id")
-                );
+                log::warn!("chat: new chat not started: {error}");
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
                     row.delivery = Delivery::Failed(error);
                 }
