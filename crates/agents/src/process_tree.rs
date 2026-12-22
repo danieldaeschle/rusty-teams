@@ -50,6 +50,7 @@ impl ProcessTree {
                     .to_vec(),
                 cwd: None,
                 stdin: None,
+                env: Vec::new(),
             };
             // Twice, like the stop inside a WSL distribution: a "no" is kept for good.
             crate::runner::run_stop_invocation_within(&invocation, END_GROUP_LIMIT).await
@@ -183,6 +184,7 @@ mod tests {
             args: args.into_iter().map(String::from).collect(),
             cwd: None,
             stdin: None,
+            env: Vec::new(),
         }
     }
 

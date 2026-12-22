@@ -1,4 +1,4 @@
-# Nightly check of the Nix flake: `nix build` per architecture and a --demo start under Xvfb, which
+# Nightly check of the Nix flake: `nix build` per architecture and a --demo start (under Xvfb on Linux), which
 # also catches a runtime library missing from the binary's runpath. The tag job keeps the libwebrtc
 # inputs on the tag vendor/webrtc-sys expects (.github/scripts/flake_webrtc.py) and opens a pull
 # request as the flake-bot GitHub App when they differ. A failure here does not block a release.
@@ -27,6 +27,8 @@ jobs:
             runs-on: ubuntu-latest
           - system: aarch64-linux
             runs-on: ubuntu-24.04-arm
+          - system: aarch64-darwin
+            runs-on: macos-latest
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 120
     steps:
@@ -47,6 +49,7 @@ jobs:
       # The binary only finds Nix libraries, so the software Vulkan driver comes from the same
       # nixpkgs as the build, not from the runner.
       - name: Start with --demo
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y xvfb xdotool imagemagick
@@ -56,6 +59,49 @@ jobs:
           spread="$(convert "$RUNNER_TEMP/demo.png" -format '%[fx:standard_deviation]' info:)"
           echo "pixel spread $spread"
           awk -v spread="$spread" 'BEGIN { exit !(spread > 0.01) }'
+
+      - name: Check app bundle
+        if: runner.os == 'macOS'
+        run: |
+          app="result/Applications/Rusty Teams.app"
+          test -x "$app/Contents/MacOS/teams"
+          test -f "$app/Contents/Resources/icon.icns"
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --verify --deep --strict "$app"
+          codesign -dv "$app/Contents/MacOS/teams" 2>&1 \
+            | grep -F 'Identifier=app.rusty-teams.teams'
+
+      - name: Check stable macOS signing identity
+        if: runner.os == 'macOS'
+        run: |
+          nix build -L .#packages.${{ matrix.system }}.stableMacIdentity --out-link result-stable
+          app="result-stable/Applications/Rusty Teams.app/Contents/MacOS/teams"
+          codesign -d -r- "$app" 2>&1 \
+            | grep -F 'designated => identifier "app.rusty-teams.teams"'
+
+      - name: Start with --demo
+        if: runner.os == 'macOS'
+        run: |
+          app="result/Applications/Rusty Teams.app/Contents/MacOS/teams"
+          log="$RUNNER_TEMP/demo.log"
+          "$app" --demo >"$log" 2>&1 &
+          app_pid=$!
+          cleanup() {
+            kill "$app_pid" 2>/dev/null || true
+            wait "$app_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for _ in {1..20}; do
+            if ! kill -0 "$app_pid" 2>/dev/null; then
+              wait "$app_pid" || true
+              cat "$log"
+              echo "Rusty Teams exited before the smoke-test interval" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          screencapture -x "$RUNNER_TEMP/demo.png"
+          test -s "$RUNNER_TEMP/demo.png"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

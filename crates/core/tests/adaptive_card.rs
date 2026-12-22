@@ -548,6 +548,75 @@ fn mentions_and_italic_survive_in_text_fact_and_rich_text() {
     );
 }
 
+/// Workflows cards arrive with each `<at>` rewritten to the chat service's mention span.
+#[test]
+fn chat_service_span_mentions_parse_in_text_fact_and_rich_text() {
+    let span = |name: &str| {
+        format!(
+            "<span contenteditable=\"false\" itemscope=\"\" itemtype=\"http://schema.skype.com/Mention\" itemid=\"0\">{name}</span>"
+        )
+    };
+    let mention = |name: &str| Span::Mention {
+        name: name.into(),
+        id: None,
+    };
+    let card = parse(json!({"body": [
+        {"type": "TextBlock", "text": format!("By {}!", span("ada@example.test"))},
+        {"type": "FactSet", "facts": [{"title": "Reporter", "value": span("Bob &amp; Co")}]},
+        {"type": "RichTextBlock", "inlines": [{"type": "TextRun", "text": span("Bob &amp; Co")}]},
+        {"type": "TextBlock", "text": "<span class=\"x\">plain</span>"}
+    ]}));
+    let CardElement::Text(text) = &card.items[0].element else {
+        panic!("text")
+    };
+    assert_eq!(
+        text.spans,
+        vec![
+            Span::Text("By ".into()),
+            mention("ada@example.test"),
+            Span::Text("!".into()),
+        ]
+    );
+    let CardElement::Facts(facts) = &card.items[1].element else {
+        panic!("facts")
+    };
+    assert_eq!(facts[0].value, vec![mention("Bob & Co")]);
+    let CardElement::Text(rich) = &card.items[2].element else {
+        panic!("rich")
+    };
+    assert_eq!(rich.spans, vec![mention("Bob & Co")]);
+    let CardElement::Text(other) = &card.items[3].element else {
+        panic!("other")
+    };
+    assert_eq!(
+        other.spans,
+        vec![Span::Text("<span class=\"x\">plain</span>".into())]
+    );
+}
+
+#[test]
+fn span_mention_names_are_measured_after_decoding() {
+    let spans = |name: &str| {
+        let card = parse(json!({"body": [{"type": "TextBlock", "text": format!(
+            "<span itemtype=\"http://schema.skype.com/Mention\" itemid=\"0\">{name}</span>"
+        )}]}));
+        let CardElement::Text(text) = &card.items[0].element else {
+            panic!("text")
+        };
+        text.spans.clone()
+    };
+    let longest = "a".repeat(99);
+    assert_eq!(
+        spans(&format!("{longest}&amp;")),
+        vec![Span::Mention {
+            name: format!("{longest}&"),
+            id: None,
+        }]
+    );
+    let too_long = "a".repeat(101);
+    assert_eq!(spans(&too_long), vec![Span::Text(too_long)]);
+}
+
 fn image_at(card: &AdaptiveCard, index: usize) -> &teams_core::CardImage {
     let CardElement::Image(image) = &card.items[index].element else {
         panic!("image")
@@ -586,10 +655,49 @@ fn image_sizes_read_pixels_legacy_pixel_fields_and_skip_auto_heights() {
 }
 
 #[test]
+fn image_urls_include_backgrounds_and_action_icons() {
+    let card = parse(json!({
+        "backgroundImage": "https://img.example/root.png",
+        "body": [
+            {"type": "Container", "backgroundImage": "https://img.example/container.png", "items": [
+                {"type": "TextBlock", "text": "Container"}
+            ]},
+            {"type": "ColumnSet", "backgroundImage": "https://img.example/columns.png", "columns": [
+                {"type": "Column", "backgroundImage": "https://img.example/column.png", "items": [
+                    {"type": "TextBlock", "text": "Column"}
+                ]}
+            ]},
+            {"type": "Carousel", "pages": [{"type": "CarouselPage", "backgroundImage": "https://img.example/page.png", "items": [
+                {"type": "TextBlock", "text": "Page"}
+            ]}]},
+            {"type": "Input.Text", "id": "text", "inlineAction": {
+                "type": "Action.Submit", "title": "Go", "iconUrl": "https://img.example/inline.png"
+            }}
+        ],
+        "actions": [{"type": "Action.Submit", "title": "Go", "iconUrl": "https://img.example/action.png"}]
+    }));
+    assert_eq!(
+        card.image_urls(),
+        [
+            "https://img.example/root.png",
+            "https://img.example/container.png",
+            "https://img.example/columns.png",
+            "https://img.example/column.png",
+            "https://img.example/page.png",
+            "https://img.example/inline.png",
+            "https://img.example/action.png",
+        ]
+    );
+}
+
+#[test]
 fn image_urls_cover_sets_columns_containers_tables_carousels_and_show_cards() {
     let card = parse(json!({
         "body": [
             {"type": "Image", "url": "https://img.example/a.png"},
+            {"type": "Media", "poster": "https://img.example/poster.png", "sources": [
+                {"mimeType": "video/mp4", "url": "https://video.example/movie.mp4"}
+            ]},
             {"type": "ImageSet", "images": [{"type": "Image", "url": "https://img.example/b.png"}]},
             {"type": "ColumnSet", "columns": [{"type": "Column", "items": [
                 {"type": "Image", "url": "https://img.example/c.png"}
@@ -618,6 +726,7 @@ fn image_urls_cover_sets_columns_containers_tables_carousels_and_show_cards() {
         card.image_urls(),
         [
             "https://img.example/a.png",
+            "https://img.example/poster.png",
             "https://img.example/b.png",
             "https://img.example/c.png",
             "https://img.example/d.png",

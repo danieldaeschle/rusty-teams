@@ -27,12 +27,12 @@ pub const BUILD_WORKING_DIR: &str = "~/.rusty-teams/build";
 const ANSWER_ARGS: &str = "--allowedTools mcp__teams";
 const BUILD_ARGS: &str = "--permission-mode acceptEdits";
 /// The chat Agents panel is read-only: never offer the write, reaction, meeting or wakeup tools.
-const PANEL_ANSWER_ARGS: &str = "--allowedTools mcp__teams__list_chats,mcp__teams__list_channels,mcp__teams__read_messages,mcp__teams__recent_messages,mcp__teams__get_image,mcp__teams__search_messages,mcp__teams__find_availability,mcp__teams__list_meetings,mcp__teams__get_transcript --disallowedTools Write,Edit,MultiEdit,NotebookEdit,Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,mcp__teams__write_message,mcp__teams__add_reaction,mcp__teams__create_meeting,mcp__teams__wait_for_event,mcp__teams__schedule_wakeup";
+const PANEL_ANSWER_ARGS: &str = "--allowedTools mcp__teams__list_chats,mcp__teams__list_channels,mcp__teams__read_messages,mcp__teams__recent_messages,mcp__teams__get_image,mcp__teams__search_messages,mcp__teams__find_availability,mcp__teams__list_meetings,mcp__teams__get_transcript --disallowedTools Write,Edit,MultiEdit,NotebookEdit,Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,mcp__teams__write_message,mcp__teams__add_reaction,mcp__teams__create_meeting,mcp__teams__wait_for_event,mcp__teams__schedule_wakeup,mcp__teams__edit_message,mcp__teams__delete_message,mcp__teams__remove_reaction";
 /// Copilot CLI rejects the Claude Code flags above. These give the same rights:
 /// the `teams` MCP server's tools, or file edits without asking (#518).
 const COPILOT_ANSWER_ARGS: &str = "--allow-tool=teams";
 const COPILOT_BUILD_ARGS: &str = "--allow-tool=write";
-const COPILOT_PANEL_ARGS: &str = "--allow-tool=teams --deny-tool=write --deny-tool=shell --deny-tool=url --deny-tool=teams(write_message) --deny-tool=teams(add_reaction) --deny-tool=teams(create_meeting) --deny-tool=teams(wait_for_event) --deny-tool=teams(schedule_wakeup)";
+const COPILOT_PANEL_ARGS: &str = "--allow-tool=teams --deny-tool=write --deny-tool=shell --deny-tool=url --deny-tool=teams(write_message) --deny-tool=teams(add_reaction) --deny-tool=teams(create_meeting) --deny-tool=teams(wait_for_event) --deny-tool=teams(schedule_wakeup) --deny-tool=teams(edit_message) --deny-tool=teams(delete_message) --deny-tool=teams(remove_reaction)";
 const LEGACY_ANSWER_ARGS: &str = "--allowedTools WebSearch,WebFetch,Read,Grep,Glob,mcp__teams";
 const LEGACY_BUILD_ARGS: &str = "--permission-mode auto";
 const LEGACY_WORKING_DIR: &str = "~";
@@ -131,10 +131,19 @@ fn program_of(command: &str) -> String {
     crate::panel_session::unwrap_launcher_command(&tokens).1
 }
 
+/// Codex has no tool allow-list flag; a read-only sandbox keeps an answer from changing anything.
+const CODEX_ANSWER_ARGS: &str = "--sandbox read-only";
+
 /// True when the command runs the Codex, Cursor or Antigravity CLI, which fail on Claude Code flags.
 fn rejects_claude_flags(command: &str) -> bool {
     let program = program_of(command);
     matches!(program.as_str(), "codex" | "agy") || CURSOR_PROGRAMS.contains(&program.as_str())
+}
+
+/// Cursor and Antigravity have no flag that limits "Answer this" to the `teams` MCP server.
+pub fn answers_without_tool_limit(command: &str) -> bool {
+    let program = program_of(command);
+    program == "agy" || CURSOR_PROGRAMS.contains(&program.as_str())
 }
 
 /// True when the agent takes Claude Code's flags: it is Claude Code, or a command that wraps it.
@@ -214,6 +223,14 @@ pub struct AgentAction {
 }
 
 impl AgentAction {
+    pub fn working_dir_for_session(&self, session_id: &str) -> String {
+        if self.working_dir == BUILD_WORKING_DIR {
+            format!("{BUILD_WORKING_DIR}/{session_id}")
+        } else {
+            self.working_dir.clone()
+        }
+    }
+
     pub fn answer_this(agent_id: &str) -> Self {
         Self {
             id: "answer-this".to_string(),
@@ -292,6 +309,8 @@ impl AgentAction {
         }
         let (answer, build, panel) = if profile.output == OutputFormat::CopilotJsonl {
             (COPILOT_ANSWER_ARGS, COPILOT_BUILD_ARGS, COPILOT_PANEL_ARGS)
+        } else if profile.output != OutputFormat::Acp && program_of(&profile.command) == "codex" {
+            (CODEX_ANSWER_ARGS, "", "")
         } else if profile.output == OutputFormat::Acp || rejects_claude_flags(&profile.command) {
             ("", "", "")
         } else {
@@ -440,6 +459,9 @@ mod tests {
             "create_meeting",
             "wait_for_event",
             "schedule_wakeup",
+            "edit_message",
+            "delete_message",
+            "remove_reaction",
         ] {
             assert!(claude.contains(&format!("mcp__teams__{tool}")), "{tool}");
         }
@@ -454,6 +476,9 @@ mod tests {
             "create_meeting",
             "wait_for_event",
             "schedule_wakeup",
+            "edit_message",
+            "delete_message",
+            "remove_reaction",
         ] {
             assert!(
                 copilot.contains(&format!("--deny-tool=teams({tool})")),
@@ -468,12 +493,18 @@ mod tests {
 
     #[test]
     fn text_clis_get_no_claude_flags_for_the_default_actions() {
+        assert_eq!(
+            AgentAction::answer_this("x").extra_args_for(&AgentProfile::codex_host()),
+            "--sandbox read-only"
+        );
         for profile in [
             AgentProfile::codex_host(),
             AgentProfile::cursor_host(),
             AgentProfile::agy_host(),
         ] {
-            assert_eq!(AgentAction::answer_this("x").extra_args_for(&profile), "");
+            if profile.id != "codex" {
+                assert_eq!(AgentAction::answer_this("x").extra_args_for(&profile), "");
+            }
             assert_eq!(AgentAction::build_this("x").extra_args_for(&profile), "");
             let edited = AgentAction {
                 extra_args: "--model o3".to_string(),

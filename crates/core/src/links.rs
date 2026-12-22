@@ -1,4 +1,5 @@
 use std::net::Ipv4Addr;
+use std::sync::LazyLock;
 
 use chatsvc::{LinkInfo, is_link_image_url};
 use scraper::{Html, Selector};
@@ -107,8 +108,23 @@ pub fn has_stored_links(links_json: &str) -> bool {
     !matches!(links_json, "" | EMPTY_LINKS)
 }
 
+static ANCHOR_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("a[href]").expect("anchor selector"));
+
 pub fn link_preview(record: &MessageRecord) -> Option<LinkPreview> {
-    if record.deleted || has_link_unfurl_card(record) {
+    link_preview_with_attachments(record, &attachments(record))
+}
+
+pub fn link_preview_with_attachments(
+    record: &MessageRecord,
+    parsed_attachments: &[AttachmentInfo],
+) -> Option<LinkPreview> {
+    if record.deleted
+        || !has_stored_links(&record.links_json)
+        || parsed_attachments
+            .iter()
+            .any(AttachmentInfo::is_link_unfurl_card)
+    {
         return None;
     }
     let first_link = first_link(&record.body_html)?;
@@ -120,16 +136,16 @@ pub fn select_preview(links_json: &str) -> Option<LinkPreview> {
     entries.iter().find_map(entry_preview)
 }
 
-fn has_link_unfurl_card(record: &MessageRecord) -> bool {
-    attachments(record)
-        .iter()
-        .any(AttachmentInfo::is_link_unfurl_card)
-}
-
 fn first_link(html: &str) -> Option<String> {
-    let selector = Selector::parse("a[href]").ok()?;
+    if !html
+        .as_bytes()
+        .windows(2)
+        .any(|window| window.eq_ignore_ascii_case(b"<a"))
+    {
+        return None;
+    }
     Html::parse_fragment(html)
-        .select(&selector)
+        .select(&ANCHOR_SELECTOR)
         .find_map(|anchor| anchor.value().attr("href"))
         .map(str::to_owned)
 }
@@ -233,18 +249,14 @@ pub fn is_public_link(url: &str) -> bool {
     })
 }
 
+/// The host the link opens, read by the same WHATWG parser as `open_link`, so `\\` and `@` tricks
+/// cannot show one domain and open another.
 fn link_host(url: &str) -> Option<String> {
-    let (_, rest) = url.split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host_port = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    let host = if host_port.starts_with('[') {
-        host_port
-    } else {
-        host_port.split(':').next()?
-    };
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let parsed = url::Url::parse(url).ok()?;
+    let host = parsed
+        .host_str()?
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     (!host.is_empty()).then_some(host)
 }
 
@@ -459,6 +471,27 @@ mod tests {
         assert_eq!(select_preview(""), None);
         assert_eq!(select_preview("{}"), None);
         assert_eq!(select_preview("[{\"url\": 3}]"), None);
+    }
+
+    #[test]
+    fn the_domain_shown_is_the_one_the_link_opens() {
+        let preview = |url: &str| LinkPreview {
+            url: url.to_owned(),
+            title: None,
+            description: None,
+            image_url: None,
+            image_width: None,
+            image_height: None,
+        };
+        assert_eq!(
+            preview("https://evil.example\\@login.microsoftonline.com/").domain(),
+            "evil.example"
+        );
+        assert_eq!(
+            preview("https://user@www.contoso.com:8443/a").domain(),
+            "contoso.com"
+        );
+        assert!(!is_public_link("https://0x7f.1/"));
     }
 
     #[test]

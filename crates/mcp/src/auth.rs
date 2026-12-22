@@ -1,15 +1,29 @@
-use std::sync::Arc;
-
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::header::{AUTHORIZATION, HOST, ORIGIN};
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
 use crate::hub::AgentHub;
 use crate::tokens::{Grant, Issued};
+
+#[derive(Clone, Debug)]
+pub(crate) enum Caller {
+    Global,
+    Session(String),
+}
+
+impl Caller {
+    pub(crate) fn session_id(&self) -> Option<&str> {
+        match self {
+            Self::Global => None,
+            Self::Session(id) => Some(id),
+        }
+    }
+}
 
 pub const MAX_BODY_BYTES: usize = 24 * 1024 * 1024;
 const LOOPBACK_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
@@ -20,7 +34,7 @@ pub const RUN_PATH: &str = "/mcp-run";
 #[derive(Clone)]
 pub struct AuthState {
     pub port: u16,
-    /// The user's own token. It opens `/mcp` only.
+    /// The user's own token. It opens `/mcp` only, as do the session tokens of the hub.
     pub token: String,
     /// Knows the tokens handed to single agents, for the other paths.
     pub hub: Arc<AgentHub>,
@@ -29,6 +43,8 @@ pub struct AuthState {
 /// What a request with a valid token may reach.
 enum Access {
     Full,
+    /// The app session a command-line run belongs to.
+    Session(String),
     Agent(Issued),
 }
 
@@ -68,7 +84,13 @@ impl AuthState {
         let presented = header_text(headers, AUTHORIZATION)?.strip_prefix(BEARER_PREFIX)?;
         if under(path, "/mcp") {
             let same: bool = presented.as_bytes().ct_eq(self.token.as_bytes()).into();
-            return (same && !self.token.is_empty()).then_some(Access::Full);
+            if same && !self.token.is_empty() {
+                return Some(Access::Full);
+            }
+            return self
+                .hub
+                .authenticate_session(presented)
+                .map(Access::Session);
         }
         let issued = self.hub.tokens().find(presented)?;
         let own_path = match issued.grant {
@@ -97,13 +119,20 @@ pub async fn require_auth(
     if !auth.host_allowed(headers) || !auth.origin_allowed(headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    match auth.access(headers, request.uri().path()) {
-        Some(Access::Full) => {}
+    let caller = match auth.access(headers, request.uri().path()) {
+        Some(Access::Full) => Caller::Global,
+        Some(Access::Session(session)) => Caller::Session(session),
         Some(Access::Agent(issued)) => {
+            let caller = match &issued.grant {
+                Grant::ReadOnly => Caller::Global,
+                Grant::Session(session) => Caller::Session(session.clone()),
+            };
             request.extensions_mut().insert(issued);
+            caller
         }
         None => return StatusCode::UNAUTHORIZED.into_response(),
-    }
+    };
+    request.extensions_mut().insert(caller);
     next.run(request).await
 }
 

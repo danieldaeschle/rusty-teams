@@ -15,7 +15,7 @@ pub const READ_ONLY_TEAMS_TOOLS: [&str; 9] = [
 const ACTION_BASE_TEAMS_TOOLS: [&str; 2] = ["write_message", "add_reaction"];
 const ACTION_WAKEUP_TEAMS_TOOLS: [&str; 2] = ["wait_for_event", "schedule_wakeup"];
 
-const DISALLOWED_CLAUDE_TOOLS: [&str; 26] = [
+const DISALLOWED_CLAUDE_TOOLS: [&str; 29] = [
     "Write",
     "Edit",
     "MultiEdit",
@@ -42,6 +42,9 @@ const DISALLOWED_CLAUDE_TOOLS: [&str; 26] = [
     "mcp__teams__create_meeting",
     "mcp__teams__wait_for_event",
     "mcp__teams__schedule_wakeup",
+    "mcp__teams__edit_message",
+    "mcp__teams__delete_message",
+    "mcp__teams__remove_reaction",
 ];
 
 const DENIED_PANEL_ACP_KINDS: [&str; 5] = ["edit", "delete", "execute", "move", "fetch"];
@@ -463,6 +466,9 @@ mod tests {
             "mcp__teams__create_meeting",
             "mcp__teams__wait_for_event",
             "mcp__teams__schedule_wakeup",
+            "mcp__teams__edit_message",
+            "mcp__teams__delete_message",
+            "mcp__teams__remove_reaction",
             "mcp__other__read_messages",
             "read_messages",
         ] {

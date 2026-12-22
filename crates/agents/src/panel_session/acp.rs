@@ -44,7 +44,7 @@ const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 /// Dangerous flags such as `--allow-all`, `--yolo`, `--allow-all-tools`, and `--add-dir` are dropped.
 const ALLOWED_COPILOT_USER_FLAGS: [&str; 3] = ["--model", "--effort", "--reasoning-effort"];
 /// Read-only hardening flags passed to `copilot --acp --stdio` in the chat Agents panel.
-const COPILOT_PANEL_HARDENING_ARGS: [&str; 9] = [
+const COPILOT_PANEL_HARDENING_ARGS: [&str; 12] = [
     "--disable-builtin-mcps",
     "--deny-tool=write",
     "--deny-tool=shell",
@@ -54,6 +54,9 @@ const COPILOT_PANEL_HARDENING_ARGS: [&str; 9] = [
     "--deny-tool=teams(create_meeting)",
     "--deny-tool=teams(wait_for_event)",
     "--deny-tool=teams(schedule_wakeup)",
+    "--deny-tool=teams(edit_message)",
+    "--deny-tool=teams(delete_message)",
+    "--deny-tool=teams(remove_reaction)",
 ];
 
 struct AcpProcess {

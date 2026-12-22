@@ -136,6 +136,7 @@ pub(crate) fn redirected(invocation: &Invocation) -> Option<Invocation> {
         args,
         cwd: None,
         stdin: invocation.stdin.clone(),
+        env: invocation.env.clone(),
     })
 }
 

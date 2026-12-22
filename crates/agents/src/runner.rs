@@ -62,11 +62,16 @@ pub(crate) fn command_for(invocation: &Invocation) -> Command {
     let program = crate::catalog::resolve_program(&invocation.program)
         .unwrap_or_else(|| PathBuf::from(&invocation.program));
     let mut command = Command::new(program);
-    command.args(&invocation.args);
+    command
+        .args(&invocation.args)
+        .envs(invocation.env.iter().map(|(key, value)| (key, value)));
     if let Some(cwd) = &invocation.cwd {
         if [crate::ANSWER_WORKING_DIR, crate::BUILD_WORKING_DIR]
             .iter()
             .any(|own| cwd.ends_with(own.trim_start_matches("~/")))
+            || cwd.parent().is_some_and(|parent| {
+                parent.ends_with(crate::BUILD_WORKING_DIR.trim_start_matches("~/"))
+            })
         {
             let _ = std::fs::create_dir_all(cwd);
         }
@@ -79,6 +84,16 @@ pub(crate) fn command_for(invocation: &Invocation) -> Command {
         .is_ok_and(|value| value.ends_with("rusty-teams-sleeping-gpu"))
     {
         command.env_remove("VK_LOADER_DRIVERS_DISABLE");
+    }
+    // Match the exact font list set by app_base::linux_fonts.
+    #[cfg(target_os = "linux")]
+    const OWN_FONT_FILE: &str = "RUSTY_TEAMS_FONTCONFIG_FILE";
+    #[cfg(target_os = "linux")]
+    if let Some(installed) = std::env::var_os(OWN_FONT_FILE) {
+        if std::env::var_os("FONTCONFIG_FILE").as_ref() == Some(&installed) {
+            command.env_remove("FONTCONFIG_FILE");
+        }
+        command.env_remove(OWN_FONT_FILE);
     }
     command.kill_on_drop(true);
     #[cfg(windows)]
@@ -149,6 +164,7 @@ pub(crate) async fn kill_process_group(process_id: u32) {
         .to_vec(),
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     };
     run_stop_invocation_within(&invocation, std::time::Duration::from_secs(5)).await;
 }

@@ -19,7 +19,6 @@ use super::host::ic3_scope;
 use super::liveness::Liveness;
 use super::runner::CallbackPipes;
 
-const REGISTRAR: &str = "https://teams.cloud.microsoft/registrar/prod/V2/registrations";
 const UI_VERSION: &str = "1415/26091712213";
 const CLIENT_VERSION: &str = "2026.36.01.1";
 const PING_EVERY: Duration = Duration::from_secs(30);
@@ -37,6 +36,10 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const ACTIVITY_DEBOUNCE: Duration = Duration::from_secs(1);
 const ACTIVITY_ACK_TIMEOUT: Duration = Duration::from_secs(10);
 const CALLBACK_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longer than the wait for a token, which is part of a registration.
+const REGISTER_TIMEOUT: Duration = Duration::from_secs(75);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 const STOP_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 const CALLBACK_PREFIX: &str = "callAgent/";
 const MAX_PRESENCE_ENTRIES: usize = 1000;
@@ -317,6 +320,7 @@ enum ConnectStop {
     Stopped(Option<oneshot::Sender<()>>),
 }
 
+#[derive(Debug)]
 enum Ended {
     Stopped(Option<oneshot::Sender<()>>),
     Lost {
@@ -330,6 +334,7 @@ pub(super) struct NativeTrouter {
     pub session: Session,
     pub config: RealtimeConfig,
     pub host: String,
+    registrar: String,
     pub output: mpsc::UnboundedSender<RealtimeEvent>,
     pub callbacks: CallbackPipes,
     pub activity: watch::Receiver<bool>,
@@ -340,7 +345,8 @@ pub(super) struct NativeTrouter {
     retry_signal: Option<Arc<Notify>>,
     ack_counter: u64,
     surl: String,
-    registered_at: Option<Instant>,
+    registered_at: Option<tokio::time::Instant>,
+    registration_may_exist: bool,
     liveness: Liveness,
 }
 
@@ -366,6 +372,7 @@ impl NativeTrouter {
         session: Session,
         config: RealtimeConfig,
         host: String,
+        registrar: String,
         output: mpsc::UnboundedSender<RealtimeEvent>,
         callbacks: CallbackPipes,
         activity: watch::Receiver<bool>,
@@ -377,6 +384,7 @@ impl NativeTrouter {
             session,
             config,
             host,
+            registrar,
             output,
             callbacks,
             activity,
@@ -388,6 +396,7 @@ impl NativeTrouter {
             ack_counter: 0,
             surl: String::new(),
             registered_at: None,
+            registration_may_exist: false,
             liveness,
         }
     }
@@ -405,15 +414,20 @@ impl NativeTrouter {
 
     pub(super) async fn run(mut self, mut stop: oneshot::Receiver<oneshot::Sender<()>>) {
         let retry_signal = self.retry_signal.clone();
+        let output = self.output.clone();
         loop {
             let connected = tokio::select! {
                 connected = self.connect() => connected,
                 done = &mut stop => Err(ConnectStop::Stopped(done.ok())),
+                _ = output.closed() => Err(ConnectStop::Stopped(None)),
             };
             let ended = match connected {
                 Ok(connection) => self.drive(connection, &mut stop).await,
                 Err(ConnectStop::Stopped(done)) => Ended::Stopped(done),
-                Err(ConnectStop::AuthRefused) => return,
+                Err(ConnectStop::AuthRefused) => {
+                    self.unregister().await;
+                    return;
+                }
                 Err(ConnectStop::Retry) => Ended::Lost {
                     was_ready: false,
                     reason: "not_connected",
@@ -455,7 +469,10 @@ impl NativeTrouter {
                         } => self.retry = 0,
                         // Someone waits for proof: reconnect now, the new socket gives it.
                         _ = self.liveness.asked() => self.retry = 0,
-                        _ = self.output.closed() => return,
+                        _ = self.output.closed() => {
+                            self.unregister().await;
+                            return;
+                        },
                     }
                 }
             }
@@ -463,6 +480,18 @@ impl NativeTrouter {
     }
 
     async fn connect(&mut self) -> Result<Connection, ConnectStop> {
+        if !self.registration_may_exist
+            && self.retry > 0
+            && self.config.discover_host
+            && let Ok((host, registrar)) = timeout(
+                CONNECT_TIMEOUT,
+                super::host::resolve(&self.session, &self.config),
+            )
+            .await
+        {
+            self.host = host;
+            self.registrar = registrar;
+        }
         let token = match self.token().await {
             Ok(token) => token,
             Err(error) => {
@@ -543,13 +572,15 @@ impl NativeTrouter {
                         Message::Close(_) => return Ended::Lost { was_ready: connection.ready, reason: "closed_by_server" },
                         _ => continue,
                     };
-                    if !self.on_frame(&mut connection, &text).await {
-                        let _ = connection.socket.close(None).await;
-                        return Ended::Lost { was_ready: connection.ready, reason: "frame_refused" };
+                    if let Err(reason) = self.on_frame(&mut connection, &text).await {
+                        if reason == "frame_refused" {
+                            close_socket(&mut connection).await;
+                        }
+                        return Ended::Lost { was_ready: connection.ready, reason };
                     }
                 }
                 _ = sleep_until(connect_deadline), if !connection.ready => {
-                    let _ = connection.socket.close(None).await;
+                    close_socket(&mut connection).await;
                     return Ended::Lost { was_ready: false, reason: "connect_timed_out" };
                 }
                 _ = self.liveness.asked() => {
@@ -560,25 +591,31 @@ impl NativeTrouter {
                         if connection.last_frame.elapsed() < FRESH_FRAME {
                             self.liveness.prove(false);
                         } else if connection.proof_due.is_none() {
-                            self.transmit_activity(&mut connection, true).await;
+                            if let Err(reason) = self.transmit_activity(&mut connection, true).await {
+                                return Ended::Lost { was_ready: connection.ready, reason };
+                            }
                             connection.proof_due = Some(tokio::time::Instant::now() + PROOF_WAIT);
                         }
                     }
                 }
                 _ = sleep_until(connection.proof_due.unwrap_or_else(far_future)), if connection.proof_due.is_some() => {
-                    let _ = connection.socket.close(None).await;
+                    close_socket(&mut connection).await;
                     return Ended::Lost { was_ready: connection.ready, reason: NO_PROOF };
                 }
                 _ = ping.tick() => {
                     if connection.last_frame.elapsed() > SILENCE_LIMIT {
-                        let _ = connection.socket.close(None).await;
+                        close_socket(&mut connection).await;
                         return Ended::Lost { was_ready: connection.ready, reason: "silent_too_long" };
                     }
-                    self.send_event(&mut connection, "ping", json!([])).await;
+                    if let Err(reason) = self.send_event(&mut connection, "ping", json!([])).await {
+                        return Ended::Lost { was_ready: connection.ready, reason };
+                    }
                     if connection.ready && self.registered_at.is_some_and(|at| at.elapsed() > REREGISTER_AFTER) {
                         let surl = self.surl.clone();
                         if let Err(detail) = self.register(&surl).await {
                             self.forward(&status_payload("error", &detail));
+                            close_socket(&mut connection).await;
+                            return Ended::Lost { was_ready: connection.ready, reason: "reregister_failed" };
                         }
                     }
                 }
@@ -589,48 +626,66 @@ impl NativeTrouter {
                     }
                 }
                 _ = sleep_until(connection.activity_due.unwrap_or_else(far_future)), if connection.activity_due.is_some() => {
-                    self.transmit_activity(&mut connection, false).await;
+                    if let Err(reason) = self.transmit_activity(&mut connection, false).await {
+                        return Ended::Lost { was_ready: connection.ready, reason };
+                    }
                 }
                 _ = sleep_until(connection.activity_resend_due.unwrap_or_else(far_future)), if connection.activity_resend_due.is_some() => {
-                    self.transmit_activity(&mut connection, true).await;
+                    if let Err(reason) = self.transmit_activity(&mut connection, true).await {
+                        return Ended::Lost { was_ready: connection.ready, reason };
+                    }
                 }
-                _ = self.resend.notified() => self.transmit_activity(&mut connection, false).await,
-                Some(reply) = self.callbacks.replies.recv() => self.answer(&mut connection, reply).await,
+                _ = self.resend.notified() => {
+                    if let Err(reason) = self.transmit_activity(&mut connection, false).await {
+                        return Ended::Lost { was_ready: connection.ready, reason };
+                    }
+                }
+                Some(reply) = self.callbacks.replies.recv() => {
+                    if let Err(reason) = self.answer(&mut connection, reply).await {
+                        return Ended::Lost { was_ready: connection.ready, reason };
+                    }
+                }
                 _ = sleep_until(next_reply), if !connection.pending.is_empty() => {
                     let now = tokio::time::Instant::now();
                     let due: Vec<i64> = connection.pending.iter().filter(|(_, pending)| pending.deadline <= now).map(|(id, _)| *id).collect();
                     for request_id in due {
-                        self.answer(&mut connection, CallbackReply { request_id, status: 200, body: String::new() }).await;
+                        if let Err(reason) = self.answer(&mut connection, CallbackReply { request_id, status: 200, body: String::new() }).await {
+                            return Ended::Lost { was_ready: connection.ready, reason };
+                        }
                     }
                 }
                 done = &mut *stop => {
-                    let _ = connection.socket.close(None).await;
+                    close_socket(&mut connection).await;
                     return Ended::Stopped(done.ok());
                 }
                 _ = self.output.closed() => {
-                    let _ = connection.socket.close(None).await;
+                    close_socket(&mut connection).await;
                     return Ended::Stopped(None);
                 }
             }
         }
     }
 
-    /// Answers whether the connection should stay open.
-    async fn on_frame(&mut self, connection: &mut Connection, text: &str) -> bool {
+    /// Answers whether the connection should stay open, or returns the loss reason.
+    async fn on_frame(
+        &mut self,
+        connection: &mut Connection,
+        text: &str,
+    ) -> Result<(), &'static str> {
         let Some(frame) = parse_frame(text) else {
-            return true;
+            return Ok(());
         };
         match frame.kind {
             '1' => {
                 let authenticate = json!({"name": "user.authenticate", "args": [{"headers": {
                     "X-Ms-Test-User": "False", "Authorization": format!("Bearer {}", connection.token), "X-MS-Migration": "True",
                 }}]});
-                send(connection, format!("5:::{authenticate}")).await;
+                send(connection, format!("5:::{authenticate}")).await?;
             }
-            '2' => send(connection, "2::".to_owned()).await,
+            '2' => send(connection, "2::".to_owned()).await?,
             '5' => {
                 let Ok(event) = serde_json::from_str::<Value>(frame.data) else {
-                    return true;
+                    return Ok(());
                 };
                 match event.get("name").and_then(Value::as_str) {
                     Some("trouter.connected") => {
@@ -641,11 +696,11 @@ impl NativeTrouter {
                             .to_owned();
                         if let Err(detail) = self.register(&surl).await {
                             self.forward(&status_payload("error", &detail));
-                            return false;
+                            return Err("frame_refused");
                         }
                         connection.ready = true;
                         self.retry = 0;
-                        self.transmit_activity(connection, false).await;
+                        self.transmit_activity(connection, false).await?;
                         let endpoint = json!({"channel": "endpoint", "endpointId": self.endpoint_id, "trouterUri": format!("{}/unifiedPresenceService", self.surl)});
                         self.forward(&endpoint.to_string());
                         self.forward(&status_payload("connected", ""));
@@ -667,12 +722,14 @@ impl NativeTrouter {
                                     .unwrap_or_default()
                             })
                             .collect();
-                        self.send_event(connection, "trouter.processed_message_loss", args)
+                        let acknowledged = self
+                            .send_event(connection, "trouter.processed_message_loss", args)
                             .await;
                         self.forward(&status_payload(
                             "message_loss",
                             &cut(&dropped.join(","), MAX_LOSS_DETAIL),
                         ));
+                        acknowledged?;
                     }
                     _ => {}
                 }
@@ -690,10 +747,10 @@ impl NativeTrouter {
             }
             '3' => {
                 let Ok(request) = serde_json::from_str::<Value>(frame.data) else {
-                    return true;
+                    return Ok(());
                 };
                 let Some(request_id) = request.get("id").and_then(Value::as_i64) else {
-                    return true;
+                    return Ok(());
                 };
                 let path = request_path(request.get("url").and_then(Value::as_str).unwrap_or(""));
                 let raw_body = match request.get("body") {
@@ -713,9 +770,9 @@ impl NativeTrouter {
                     let callback = json!({"channel": "callback", "requestId": request_id, "path": path,
                         "contentEncoding": header_value(&headers, "X-Microsoft-Skype-Content-Encoding"), "body": raw_body});
                     self.forward(&callback.to_string());
-                    return true;
+                    return Ok(());
                 }
-                send(
+                let acknowledged = send(
                     connection,
                     format!(
                         "3:::{}",
@@ -731,26 +788,36 @@ impl NativeTrouter {
                 {
                     let callback = json!({"channel": "callback", "requestId": request_id, "path": "", "contentEncoding": null, "body": raw_body});
                     self.forward(&callback.to_string());
-                    return true;
+                    return acknowledged;
                 }
                 if let Some(payload) = notification_payload(&path, body.as_ref(), now_ms()) {
                     self.forward(&payload.to_string());
                 }
+                acknowledged?;
             }
             _ => {}
         }
-        true
+        Ok(())
     }
 
-    async fn answer(&mut self, connection: &mut Connection, reply: CallbackReply) {
+    async fn answer(
+        &mut self,
+        connection: &mut Connection,
+        reply: CallbackReply,
+    ) -> Result<(), &'static str> {
         let Some(pending) = connection.pending.remove(&reply.request_id) else {
-            return;
+            return Ok(());
         };
         let frame = json!({"id": reply.request_id, "status": reply.status, "headers": pending.headers, "body": reply.body});
-        send(connection, format!("3:::{frame}")).await;
+        send(connection, format!("3:::{frame}")).await
     }
 
-    async fn send_event(&mut self, connection: &mut Connection, name: &str, args: Value) {
+    async fn send_event(
+        &mut self,
+        connection: &mut Connection,
+        name: &str,
+        args: Value,
+    ) -> Result<(), &'static str> {
         self.ack_counter += 1;
         send(
             connection,
@@ -760,14 +827,21 @@ impl NativeTrouter {
                 json!({"name": name, "args": args})
             ),
         )
-        .await;
+        .await
     }
 
-    async fn transmit_activity(&mut self, connection: &mut Connection, resend: bool) {
+    async fn transmit_activity(
+        &mut self,
+        connection: &mut Connection,
+        resend: bool,
+    ) -> Result<(), &'static str> {
         connection.activity_due = None;
         connection.activity_resend_due = None;
+        if self.output.is_closed() {
+            return Err("stopped");
+        }
         if !connection.ready {
-            return;
+            return Ok(());
         }
         let active = *self.activity.borrow();
         let label = if active { "active" } else { "inactive" };
@@ -776,13 +850,14 @@ impl NativeTrouter {
             "user.activity",
             json!([{"state": label, "cv": uuid::Uuid::new_v4().to_string()}]),
         )
-        .await;
+        .await?;
         connection.sent_activity = Some(active);
         connection.activity_ack_id = self.ack_counter;
         if !resend {
             connection.activity_resend_due =
                 Some(tokio::time::Instant::now() + ACTIVITY_ACK_TIMEOUT);
         }
+        Ok(())
     }
 
     async fn register(&mut self, surl: &str) -> Result<(), String> {
@@ -791,7 +866,7 @@ impl NativeTrouter {
         }
         let mut request = Request::with_body(
             Method::Post,
-            REGISTRAR,
+            self.registrar.clone(),
             registration_body(self.config.ringable, &self.endpoint_id, &self.surl),
         );
         request.headers.extend([
@@ -801,26 +876,39 @@ impl NativeTrouter {
                 "application/json, text/javascript".to_owned(),
             ),
         ]);
-        match self.session.send(request, &ic3_scope()).await {
+        let Ok(answer) = timeout(REGISTER_TIMEOUT, self.session.send(request, &ic3_scope())).await
+        else {
+            // A timed-out POST may have been accepted; do not change registrar before cleanup.
+            self.registration_may_exist = true;
+            return Err("registrar_timed_out".to_owned());
+        };
+        match answer {
             Ok(_) => {
-                self.registered_at = Some(Instant::now());
+                self.registration_may_exist = true;
+                self.registered_at = Some(tokio::time::Instant::now());
                 Ok(())
             }
             Err(session::Error::Api { status, .. }) => {
                 if matches!(status, 401 | 403) {
                     self.force_refresh = true;
                 }
+                if status >= 500 || status == 408 {
+                    self.registration_may_exist = true;
+                }
                 Err(format!("registrar_http_{status}"))
             }
-            Err(_) => Err("registrar_failed".to_owned()),
+            Err(_) => {
+                self.registration_may_exist = true;
+                Err("registrar_failed".to_owned())
+            }
         }
     }
 
     async fn unregister(&self) {
-        if self.registered_at.is_none() {
+        if !self.registration_may_exist {
             return;
         }
-        let mut request = Request::get(format!("{REGISTRAR}/{}", self.endpoint_id));
+        let mut request = Request::get(format!("{}/{}", self.registrar, self.endpoint_id));
         request.method = Method::Delete;
         request
             .headers
@@ -877,8 +965,21 @@ async fn open_socket(
     Err(last_error.into())
 }
 
-async fn send(connection: &mut Connection, text: String) {
-    let _ = connection.socket.send(Message::Text(text.into())).await;
+async fn send(connection: &mut Connection, text: String) -> Result<(), &'static str> {
+    match timeout(
+        SEND_TIMEOUT,
+        connection.socket.send(Message::Text(text.into())),
+    )
+    .await
+    {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) => Err("send_failed"),
+        Err(_) => Err("send_timed_out"),
+    }
+}
+
+async fn close_socket(connection: &mut Connection) {
+    let _ = timeout(CLOSE_TIMEOUT, connection.socket.close(None)).await;
 }
 
 fn short(text: &str) -> String {
@@ -908,7 +1009,10 @@ mod tests {
             fn wake(&self, _: App) -> BoxFuture<'_, session::Result<()>> {
                 Box::pin(async { Ok(()) })
             }
-            fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+            fn diagnose(
+                &self,
+                _apps: &'static [session::App],
+            ) -> BoxFuture<'_, session::Result<Diagnosis>> {
                 Box::pin(async { Ok(Diagnosis::default()) })
             }
         }
@@ -953,6 +1057,7 @@ mod tests {
                 session,
                 RealtimeConfig::default(),
                 address.to_string(),
+                crate::endpoints::ServiceEndpoints::default().registrar,
                 output,
                 CallbackPipes {
                     output: callback_output,
@@ -984,6 +1089,48 @@ mod tests {
                 _replies: replies_sender,
                 _activity: activity_sender,
             }
+        }
+
+        #[tokio::test]
+        async fn notification_is_forwarded_after_failed_acknowledgment() {
+            let mut rig = rig(Duration::ZERO).await;
+            rig.connection.socket.close(None).await.unwrap();
+            let body = json!({"resourceType": "NewMessage", "resource": {
+                "messagetype": "RichText/Html", "id": "177",
+                "conversationLink": "https://example.test/conversations/19%3Aabc%40thread.v2"
+            }});
+            let frame = format!("3:::{}", json!({"id": 1, "url": "messaging", "body": body}));
+            assert!(
+                rig.trouter
+                    .on_frame(&mut rig.connection, &frame)
+                    .await
+                    .is_err()
+            );
+            assert!(matches!(
+                rig._events.try_recv(),
+                Ok(RealtimeEvent::Message(_))
+            ));
+        }
+
+        #[tokio::test]
+        async fn message_loss_is_reported_after_a_failed_acknowledgment() {
+            let mut rig = rig(Duration::ZERO).await;
+            rig.connection.socket.close(None).await.unwrap();
+            let loss = json!({"name": "trouter.message_loss", "args": [
+                {"droppedIndicators": [{"tag": "messaging"}]}
+            ]});
+            let outcome = rig
+                .trouter
+                .on_frame(&mut rig.connection, &format!("5:::{loss}"))
+                .await;
+            assert!(outcome.is_err());
+            assert!(matches!(
+                rig._events.try_recv(),
+                Ok(RealtimeEvent::Status(StatusEvent {
+                    kind: StatusKind::MessageLoss,
+                    ..
+                }))
+            ));
         }
 
         #[tokio::test]
@@ -1062,6 +1209,171 @@ mod tests {
             ));
             assert!(started.elapsed() >= PROOF_WAIT);
             drop(server);
+        }
+
+        struct StuckBrowser {
+            entered: Arc<Notify>,
+        }
+
+        impl Transport for StuckBrowser {
+            fn check(&self) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn open(&self, _: App, _: bool) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
+                let entered = self.entered.clone();
+                Box::pin(async move {
+                    entered.notify_one();
+                    std::future::pending().await
+                })
+            }
+            fn wake(&self, _: App) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn diagnose(
+                &self,
+                _apps: &'static [session::App],
+            ) -> BoxFuture<'_, session::Result<Diagnosis>> {
+                Box::pin(async { Ok(Diagnosis::default()) })
+            }
+        }
+
+        #[tokio::test]
+        async fn dropping_stop_during_connect_exits_cleanly_without_panicking() {
+            let entered = Arc::new(Notify::new());
+            let session = Session::with_transport(
+                Arc::new(StuckBrowser {
+                    entered: entered.clone(),
+                }),
+                SessionConfig::default(),
+            )
+            .await
+            .unwrap();
+            let (output, _events) = mpsc::unbounded_channel();
+            let (callback_output, _callbacks) = mpsc::unbounded_channel();
+            let (_replies_sender, replies) = mpsc::unbounded_channel();
+            let (_activity_sender, activity) = watch::channel(true);
+            let trouter = NativeTrouter::new(
+                session,
+                RealtimeConfig::default(),
+                "127.0.0.1:0".to_owned(),
+                String::new(),
+                output,
+                CallbackPipes {
+                    output: callback_output,
+                    replies,
+                },
+                activity,
+                Arc::new(Notify::new()),
+                Liveness::checked(),
+            );
+            let (stop_sender, stop_receiver) = oneshot::channel();
+            let task = tokio::spawn(trouter.run(stop_receiver));
+            entered.notified().await;
+            // Drop only `stop_sender` (keeping `_events` alive) to specifically exercise the
+            // `done = &mut stop => Err(RecvError)` branch during `connect()`.
+            drop(stop_sender);
+            let joined = timeout(Duration::from_secs(2), task)
+                .await
+                .expect("run exited promptly");
+            assert!(joined.is_ok(), "run must not panic: {joined:?}");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_timed_out_registration_keeps_its_cleanup_obligation() {
+            let mut rig = rig(Duration::ZERO).await;
+            rig.trouter.session = Session::with_transport(
+                Arc::new(StuckBrowser {
+                    entered: Arc::new(Notify::new()),
+                }),
+                SessionConfig::default(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                rig.trouter.register("https://example.test/").await,
+                Err("registrar_timed_out".to_owned())
+            );
+            assert!(rig.trouter.registration_may_exist);
+            assert!(rig.trouter.registered_at.is_none());
+        }
+
+        #[tokio::test]
+        async fn a_stopped_receiver_prevents_an_activity_send() {
+            let Rig {
+                mut trouter,
+                mut connection,
+                _events,
+                ..
+            } = rig(Duration::ZERO).await;
+            drop(_events);
+            assert_eq!(
+                trouter.transmit_activity(&mut connection, false).await,
+                Err("stopped")
+            );
+        }
+
+        #[tokio::test]
+        async fn drive_returns_lost_when_websocket_send_fails() {
+            let Rig {
+                mut trouter,
+                mut connection,
+                server: _server,
+                liveness: _liveness,
+                _events,
+                _callbacks,
+                _replies,
+                _activity,
+            } = rig(Duration::ZERO).await;
+            // Closing the client sink makes subsequent `send()` calls fail with AlreadyClosed
+            // while the peer keeps the connection open (so `socket.next()` stays pending).
+            let _ = connection.socket.close(None).await;
+            let resend = trouter.resend.clone();
+            let (_stop_sender, mut stop) = oneshot::channel();
+            let drive = tokio::spawn(async move { trouter.drive(connection, &mut stop).await });
+            resend.notify_one();
+            let ended = timeout(Duration::from_secs(2), drive)
+                .await
+                .expect("drive exited promptly")
+                .unwrap();
+            assert!(
+                matches!(
+                    ended,
+                    Ended::Lost {
+                        was_ready: true,
+                        reason: "send_failed"
+                    }
+                ),
+                "{ended:?}"
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn failed_registration_renewal_reconnects_a_ready_socket() {
+            let mut rig = rig(Duration::ZERO).await;
+            rig.trouter.registered_at = Some(tokio::time::Instant::now());
+            tokio::time::advance(REREGISTER_AFTER).await;
+            let (_stop_sender, mut stop) = oneshot::channel();
+            // NoBrowser cannot supply a token when the next ping renews the registration.
+            let ended = timeout(
+                PING_EVERY * 2 + SessionConfig::default().token_wait,
+                rig.trouter.drive(rig.connection, &mut stop),
+            )
+            .await;
+            assert_eq!(
+                rig._events.try_recv().unwrap(),
+                RealtimeEvent::Status(StatusEvent {
+                    kind: StatusKind::Error,
+                    detail: "registrar_failed".to_owned(),
+                })
+            );
+            assert!(matches!(
+                ended.expect("renewal failure should end the connection"),
+                Ended::Lost {
+                    was_ready: true,
+                    reason: "reregister_failed",
+                }
+            ));
+            assert!(rig._events.is_empty());
         }
     }
 

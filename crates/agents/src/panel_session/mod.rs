@@ -1062,6 +1062,7 @@ pub(crate) fn wrap_environment(
             args,
             cwd: Some(PathBuf::from(expand_home(working_dir))),
             stdin: None,
+            env: Vec::new(),
         },
         Environment::Wsl { .. } => {
             // Tagged so `wsl_tracked_stop` can end the agent inside the distro on teardown.
@@ -1074,6 +1075,7 @@ pub(crate) fn wrap_environment(
                 args: wsl_args,
                 cwd: None,
                 stdin: None,
+                env: Vec::new(),
             }
         }
     }
@@ -1126,6 +1128,7 @@ pub(crate) async fn resolve_session_cwd(
                 args: wsl_args,
                 cwd: None,
                 stdin: None,
+                env: Vec::new(),
             };
             let mut command = command_for(&invocation);
             command
@@ -1311,6 +1314,7 @@ pub(crate) async fn kill_child_process(child: &mut Child) -> bool {
                 .to_vec(),
             cwd: None,
             stdin: None,
+            env: Vec::new(),
         };
         crate::runner::run_stop_invocation(&invocation).await;
     }
@@ -1358,6 +1362,7 @@ mod tests {
             args: Vec::new(),
             cwd: None,
             stdin: None,
+            env: Vec::new(),
         }
     }
 
