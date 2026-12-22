@@ -1977,6 +1977,7 @@ impl AppState {
             }));
             return true;
         }
+        true
     }
 
     /// The badge goes at once, as in Teams, but the store keeps the conversation unread until
