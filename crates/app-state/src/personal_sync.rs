@@ -1330,13 +1330,22 @@ async fn fetch_changed_messages(
             .collect();
         if !records.is_empty() {
             let oldest = records.iter().map(|record| record.created_at).min();
+            // Live capture on teams.live.com confirmed personal message pages are ordered by
+            // last-change time (version), so an edited or deleted older message can appear on
+            // the newest page alongside newer arrivals and hide a gap if included in the min.
+            let oldest_unmodified = records
+                .iter()
+                .filter(|record| record.edited_at.is_none() && !record.deleted)
+                .map(|record| record.created_at)
+                .min()
+                .or(oldest);
             if let Err(error) = store.upsert_messages_with_sync_state(
                 &chat_id,
                 &records,
                 false,
                 |state, prior_newest, _prior_oldest| {
                     let gap = matches!(
-                        (oldest, prior_newest),
+                        (oldest_unmodified, prior_newest),
                         (Some(page_oldest), Some(newest)) if page_oldest > newest
                     );
                     if (state.older_cursor.is_none() && state.oldest_loaded.is_none()) || gap {
