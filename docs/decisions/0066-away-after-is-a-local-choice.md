@@ -4,7 +4,7 @@ date: 2026-12-16
 superseded-by:
 ---
 
-# ADR 0043: The time before Away is a local choice, Never included
+# ADR 0066: The time before Away is a local choice, Never included
 
 ## Context
 
