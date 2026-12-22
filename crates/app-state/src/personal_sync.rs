@@ -1302,9 +1302,13 @@ async fn fetch_changed_messages(
             }
             let oldest = records.iter().map(|record| record.created_at).min();
             if let Err(error) = store.update_sync_state(&chat_id, |state| {
+                let cached_newest = store
+                    .messages(&chat_id, None, 1)
+                    .ok()
+                    .and_then(|rows| rows.first().map(|row| row.created_at));
                 let gap = matches!(
-                    (oldest, state.oldest_loaded),
-                    (Some(page_oldest), Some(cached_oldest)) if page_oldest > cached_oldest
+                    (oldest, cached_newest),
+                    (Some(page_oldest), Some(newest)) if page_oldest > newest
                 );
                 if (state.older_cursor.is_none() && state.oldest_loaded.is_none()) || gap {
                     state.older_cursor = page.next_url.clone();
