@@ -1117,6 +1117,7 @@ impl<M: InputModeKind> TextElement<M> {
                 for span in spans[first..]
                     .iter()
                     .take_while(|s| s.range().start < range.end)
+                    .filter(|s| !s.token().is_displayed_as_text())
                 {
                     if start < span.range().start {
                         paths.extend(Self::layout_match_range(
@@ -1824,6 +1825,7 @@ impl<M: InputModeKind> TextElement<M> {
         let spans = state.token_spans();
         let contexts: Vec<_> = spans
             .iter()
+            .filter(|span| !span.token().is_displayed_as_text())
             .filter(|span| {
                 let range = span.range();
                 span.token().is_block()
@@ -1870,6 +1872,7 @@ impl<M: InputModeKind> TextElement<M> {
                 cache.sizes.retain(|token, _| tokens.contains(token));
                 cache.metrics = spans
                     .iter()
+                    .filter(|span| !span.token().is_displayed_as_text())
                     .filter_map(|span| {
                         cache
                             .sizes
@@ -1902,6 +1905,7 @@ impl<M: InputModeKind> TextElement<M> {
                             for span in spans[first..]
                                 .iter()
                                 .take_while(|s| s.range().start < start + text.len())
+                                .filter(|s| !s.token().is_displayed_as_text())
                             {
                                 let local = span.range().start - start..span.range().end - start;
                                 let part = &text[offset..local.start];
@@ -2002,6 +2006,7 @@ impl<M: InputModeKind> TextElement<M> {
                     for span in spans[first..]
                         .iter()
                         .take_while(|s| s.range().start < line_start + range.end)
+                        .filter(|s| !s.token().is_displayed_as_text())
                     {
                         let local = span.range().start - line_start..span.range().end - line_start;
                         if offset < local.start {
@@ -2112,7 +2117,11 @@ impl<M: InputModeKind> TextElement<M> {
             let end = state.text.line_end_offset(row);
             let spans = state.token_spans();
             let first = spans.partition_point(|s| s.range().end <= start);
-            for span in spans[first..].iter().take_while(|s| s.range().start < end) {
+            for span in spans[first..]
+                .iter()
+                .take_while(|s| s.range().start < end)
+                .filter(|s| !s.token().is_displayed_as_text())
+            {
                 if let Some(position) =
                     layout.lines[ix].position_for_index(span.range().start - start, layout, false)
                 {

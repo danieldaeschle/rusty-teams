@@ -493,7 +493,11 @@ fn parse_choice_query(value: &Value) -> Option<ChoiceQuery> {
 }
 
 fn parse_inline_action(value: &Value) -> Option<Box<InlineAction>> {
-    let mut action_value = value.get("inlineAction")?.clone();
+    // Only an object can take the default title below; anything else is no action.
+    let mut action_value = value
+        .get("inlineAction")
+        .filter(|action| action.is_object())?
+        .clone();
     if text_field(&action_value, "title").is_none_or(|title| title.trim().is_empty()) {
         action_value["title"] = json!(INLINE_ACTION_TITLE);
     }
@@ -851,6 +855,17 @@ mod tests {
             panic!("text expected");
         };
         assert!(text.inline_action.is_none());
+    }
+
+    #[test]
+    fn an_inline_action_that_is_no_object_is_left_out() {
+        for action in [json!("Action.Submit"), json!([]), json!(1), json!(null)] {
+            let parsed = input(json!({"type": "Input.Text", "id": "t", "inlineAction": action}));
+            let CardInputKind::Text(text) = &parsed.kind else {
+                panic!("text expected");
+            };
+            assert!(text.inline_action.is_none(), "{action}");
+        }
     }
 
     #[test]
