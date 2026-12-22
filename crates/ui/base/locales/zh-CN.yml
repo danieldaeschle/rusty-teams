@@ -274,6 +274,8 @@ settings:
     scheduled_now: "已按计划暂停"
     end_manual: "结束手动暂停"
     schedule_error: "无法保存每周暂停计划。"
+    turn_off_all: 关闭所有通知
+    turn_off_all_detail: "不显示弹出通知和桌面通知，不播放声音，不响铃，也没有会议提醒或任务栏闪烁。未读标记会保留"
     flash_taskbar: 收到通知时闪烁任务栏图标
     flash_taskbar_detail: "有新消息时闪烁，直到你打开窗口"
     play_sounds: 播放通知声音
