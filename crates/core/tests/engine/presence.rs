@@ -83,6 +83,26 @@ async fn a_group_chat_picture_is_fetched_from_its_url_into_the_avatar_cache() {
 }
 
 #[tokio::test]
+async fn an_org_bot_icon_on_the_chat_service_is_fetched_with_the_account() {
+    let fake = Arc::new(Fake::default());
+    let icon =
+        "https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-icon/views/imgpsh_fullsize";
+    fake.bot_profiles.lock().unwrap().push(chatsvc::BotProfile {
+        bot_id: "bot-notify".into(),
+        display_name: "Notify".into(),
+        image_url: Some(icon.to_owned()),
+    });
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine
+        .fetch_avatars(&ids(&["28:bot-notify"]))
+        .await
+        .unwrap();
+    assert!(fake.external_requests.lock().unwrap().is_empty());
+    assert_eq!(*fake.hosted_requests.lock().unwrap(), [icon]);
+    assert!(engine.avatar("28:bot-notify").is_some());
+}
+
+#[tokio::test]
 async fn stale_avatars_are_fetched_again() {
     let fake = Arc::new(Fake::default());
     fake.photos.lock().unwrap().insert("ada".into(), vec![9]);
@@ -212,6 +232,30 @@ async fn presence_subscribes_watched_users_once_the_endpoint_is_known() {
             ("e1".to_owned(), ids(&["ada", "bob", "cy"]), true),
             ("e2".to_owned(), ids(&["ada", "bob", "cy"]), true),
         ]
+    );
+}
+#[tokio::test]
+async fn a_reconnect_subscribes_again_and_reads_everyone_once() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.watch_presence(&ids(&["bob", "ada"])).await.unwrap();
+    engine
+        .presence_endpoint(trouter_endpoint("e1"))
+        .await
+        .unwrap();
+    *fake.presence_answers.lock().unwrap() = vec![Presence {
+        user_id: "ada".to_owned(),
+        availability: "Offline".to_owned(),
+        activity: Some("OutOfOffice".to_owned()),
+    }];
+    engine.presence_reconnected().await.unwrap();
+    assert_eq!(
+        fake.presence_subscriptions.lock().unwrap().last().cloned(),
+        Some(("e1".to_owned(), ids(&["ada", "bob"]), true))
+    );
+    assert_eq!(
+        engine.presence("ada").unwrap().availability,
+        Availability::Offline
     );
 }
 #[tokio::test]

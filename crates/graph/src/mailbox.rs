@@ -25,7 +25,21 @@ pub struct MailboxWorkingHours {
     pub locale: Option<String>,
 }
 
+/// An Outlook category: its name and color preset (`preset0`..`preset24`), `None` for no color.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlookCategory {
+    pub name: String,
+    pub preset: Option<u8>,
+}
+
 impl Graph {
+    pub async fn master_categories(&self) -> Result<Vec<OutlookCategory>> {
+        let body = self
+            .get(&urls::master_categories(), &Scope::graph(MAILBOX_SCOPE))
+            .await?;
+        Ok(parse_master_categories(&body))
+    }
+
     pub async fn working_hours(&self) -> Result<MailboxWorkingHours> {
         let url = urls::mailbox_settings();
         let body = self.get(&url, &Scope::graph(MAILBOX_SCOPE)).await?;
@@ -44,6 +58,23 @@ impl Graph {
             .await?;
         Ok(())
     }
+}
+
+pub fn parse_master_categories(body: &Value) -> Vec<OutlookCategory> {
+    body.get("value")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|category| {
+            let name = category.get("displayName")?.as_str()?.to_owned();
+            let preset = category
+                .get("color")
+                .and_then(Value::as_str)
+                .and_then(|color| color.strip_prefix("preset"))
+                .and_then(|number| number.parse().ok());
+            Some(OutlookCategory { name, preset })
+        })
+        .collect()
 }
 
 pub fn parse_working_hours(body: &Value) -> Option<MailboxWorkingHours> {
@@ -169,5 +200,37 @@ mod tests {
     #[test]
     fn mailbox_without_working_hours_is_none() {
         assert!(parse_working_hours(&json!({"timeFormat": "HH:mm"})).is_none());
+    }
+
+    #[test]
+    fn master_categories_keep_their_color_preset() {
+        let body = json!({"value": [
+            {"id": "1", "displayName": "Orange category", "color": "preset1"},
+            {"id": "2", "displayName": "Travel", "color": "preset24"},
+            {"id": "3", "displayName": "Plain", "color": "none"},
+            {"id": "4", "color": "preset2"},
+            {"id": "5", "displayName": "Odd", "color": "presetX"},
+        ]});
+        assert_eq!(
+            parse_master_categories(&body),
+            [
+                OutlookCategory {
+                    name: "Orange category".into(),
+                    preset: Some(1)
+                },
+                OutlookCategory {
+                    name: "Travel".into(),
+                    preset: Some(24)
+                },
+                OutlookCategory {
+                    name: "Plain".into(),
+                    preset: None
+                },
+                OutlookCategory {
+                    name: "Odd".into(),
+                    preset: None
+                },
+            ]
+        );
     }
 }

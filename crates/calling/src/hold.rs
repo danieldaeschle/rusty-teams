@@ -179,13 +179,21 @@ pub fn offer_sends_video(teams_sdp: &str) -> bool {
 
 pub fn offer_modalities(video: bool, sharing: bool) -> Vec<String> {
     let mut modalities = accepted_modalities(video);
-    if sharing {
-        modalities.push(SCREEN_SHARER.to_owned());
-    }
+    // Like the Teams web client: without a share of our own we view others'.
+    // Without `ScreenViewer` the mixer forwards no remote screen video.
+    modalities.push(
+        if sharing {
+            SCREEN_SHARER
+        } else {
+            SCREEN_VIEWER
+        }
+        .to_owned(),
+    );
     modalities
 }
 
 const SCREEN_SHARER: &str = "ScreenSharer";
+const SCREEN_VIEWER: &str = "ScreenViewer";
 
 pub fn accepted_modalities(video: bool) -> Vec<String> {
     let mut modalities = vec!["Audio".to_owned()];
@@ -313,6 +321,14 @@ mod tests {
         assert_eq!(HoldState::from_flags(false, false), HoldState::Active);
         assert_eq!(HoldState::from_flags(true, true), HoldState::Local);
         assert_eq!(HoldState::from_flags(false, true), HoldState::Remote);
+    }
+
+    #[test]
+    fn an_offer_without_a_share_of_our_own_views_screen_shares() {
+        assert_eq!(
+            super::offer_modalities(false, false),
+            vec!["Audio", "ScreenViewer"]
+        );
     }
 
     #[test]

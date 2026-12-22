@@ -12,6 +12,7 @@ fn plan(program: &str, args: &[&str], stdin: Option<&str>) -> RunPlan {
             args: args.iter().map(|arg| arg.to_string()).collect(),
             cwd: Some("/".into()),
             stdin: stdin.map(str::to_string),
+            env: Vec::new(),
         },
         stop: None,
         cleanup: Vec::new(),
@@ -47,6 +48,34 @@ async fn completes_with_claude_final_text() {
         }
     }
     assert!(saw_step);
+}
+
+#[tokio::test]
+async fn a_run_passes_its_credential_only_to_the_child_environment() {
+    let token = "private-run-credential";
+    let mut plan = plan(
+        "sh",
+        &[
+            "-c",
+            r#"IFS= read -r expected; [ "$RUSTY_TEAMS_MCP_TOKEN" = "$expected" ] || exit 9; printf '%s\n' '{"type":"result","subtype":"success","result":"credential accepted"}'"#,
+        ],
+        Some(&format!("{token}\n")),
+    );
+    plan.run
+        .env
+        .push(("RUSTY_TEAMS_MCP_TOKEN".into(), token.into()));
+    assert!(!plan.run.args.iter().any(|arg| arg.contains(token)));
+    let parent = std::env::var_os("RUSTY_TEAMS_MCP_TOKEN");
+    let (sender, _receiver) = mpsc::unbounded_channel();
+    let (_keep_alive, stop) = oneshot::channel();
+    let outcome = run(plan, OutputFormat::ClaudeStreamJson, sender, stop).await;
+    assert_eq!(
+        outcome.status,
+        RunStatus::Completed {
+            final_text: "credential accepted".into()
+        }
+    );
+    assert_eq!(std::env::var_os("RUSTY_TEAMS_MCP_TOKEN"), parent);
 }
 
 #[tokio::test]
@@ -119,6 +148,7 @@ async fn probe_returns_the_first_output_line() {
             .to_vec(),
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     };
     assert_eq!(
         probe(&invocation).await,
@@ -135,6 +165,7 @@ async fn probe_reports_stderr_of_a_failing_command() {
             .to_vec(),
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     };
     assert_eq!(probe(&invocation).await, Err("not logged in".to_string()));
     let missing = Invocation {
@@ -142,6 +173,7 @@ async fn probe_reports_stderr_of_a_failing_command() {
         args: Vec::new(),
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     };
     assert!(
         probe(&missing)
@@ -180,6 +212,7 @@ async fn a_hanging_stop_command_is_killed_after_the_limit() {
         args: vec!["30".to_string()],
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     };
     let started = std::time::Instant::now();
     agents::run_stop_invocation_within(&invocation, std::time::Duration::from_millis(200)).await;
