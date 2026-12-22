@@ -371,6 +371,7 @@ impl CalendarState {
         answer: ResponseType,
         cx: &mut Context<Self>,
     ) -> ReplyShown {
+        let agenda_loads = self.agenda_loads(cx);
         let in_agenda: Answers = self
             .app
             .upgrade()
@@ -398,49 +399,125 @@ impl CalendarState {
             .map(|(other, _)| (other.clone(), answer))
             .collect();
         self.set_event_responses(&changes, &changes, None, cx);
-        let (week_back, agenda_back) = earlier_answers(&in_agenda, &in_grid);
+        let (grid_back, agenda_back) = earlier_answers(&in_agenda, &in_grid);
         self.replies_started += 1;
         let number = self.replies_started;
-        for (copy, _) in in_agenda.iter().chain(&in_grid) {
-            self.replied_last.insert(copy_key(copy), number);
+        // The first reply under way on a copy says what it goes back to; one after a load that
+        // replaced the copy, too.
+        for (copy, earlier) in &grid_back {
+            let pending = self.pending_copy(copy, number, answer);
+            if pending.grid_back.is_none() {
+                pending.grid_back = Some(*earlier);
+            }
         }
-        ReplyShown {
-            number,
-            answer,
-            week_back,
-            agenda_back,
+        for (copy, earlier) in &agenda_back {
+            let pending = self.pending_copy(copy, number, answer);
+            if pending
+                .agenda_back
+                .is_none_or(|(_, loads)| loads != agenda_loads)
+            {
+                pending.agenda_back = Some((*earlier, agenda_loads));
+            }
         }
+        ReplyShown { number, answer }
     }
 
-    /// A reply failed: the grid's lists and the agenda each go back to their own earlier answers,
-    /// on the copies that still show this reply's. A copy a later reply answered since is that
-    /// reply's to settle, as it may show the same answer, which no copy tells apart from this
-    /// one's: the calendar then also loads again, and the server's answers settle it.
-    fn reply_failed(&mut self, shown: ReplyShown, cx: &mut Context<Self>) {
-        let (week_back, week_overtaken) = self.not_overtaken(shown.week_back, shown.number);
-        let (agenda_back, agenda_overtaken) = self.not_overtaken(shown.agenda_back, shown.number);
-        self.set_event_responses(&week_back, &agenda_back, Some(shown.answer), cx);
-        self.reply_done(shown.number);
-        if week_overtaken || agenda_overtaken {
-            self.refresh_calendar(cx);
+    /// The entry of `copy` among the copies replies under way answered, with reply `number` on it.
+    fn pending_copy(
+        &mut self,
+        copy: &CalendarEvent,
+        number: u64,
+        answer: ResponseType,
+    ) -> &mut PendingCopy {
+        let pending = self
+            .pending_replies
+            .entry(copy_key(copy))
+            .or_insert_with(|| PendingCopy {
+                event: copy.clone(),
+                replies: Vec::new(),
+                grid_back: None,
+                agenda_back: None,
+            });
+        if pending
+            .replies
+            .last()
+            .is_none_or(|(last, _)| *last != number)
+        {
+            pending.replies.push((number, answer));
         }
+        pending
+    }
+
+    fn agenda_loads(&self, cx: &gpui_kit::App) -> u64 {
+        self.app
+            .upgrade()
+            .map_or(0, |app| app.read(cx).calendar_loads)
+    }
+
+    /// A reply failed. On each copy it answered last, the grid's lists and the agenda each show
+    /// the answer of the reply still under way before it, or else their own answer from before
+    /// those replies, or the last one that went through. A copy a later reply answered keeps that
+    /// answer, and one a load replaced since keeps the server's.
+    fn reply_failed(&mut self, shown: ReplyShown, cx: &mut Context<Self>) {
+        let agenda_loads = self.agenda_loads(cx);
+        let mut grid_changes = Answers::new();
+        let mut agenda_changes = Answers::new();
+        self.pending_replies.retain(|_, pending| {
+            let Some(at) = pending
+                .replies
+                .iter()
+                .position(|(number, _)| *number == shown.number)
+            else {
+                return true;
+            };
+            pending.replies.remove(at);
+            if at < pending.replies.len() {
+                return true;
+            }
+            let now =
+                |back: ResponseType| pending.replies.last().map_or(back, |(_, answer)| *answer);
+            if let Some(back) = pending.grid_back {
+                grid_changes.push((pending.event.clone(), now(back)));
+            }
+            if let Some((back, _)) = pending
+                .agenda_back
+                .filter(|(_, loads)| *loads == agenda_loads)
+            {
+                agenda_changes.push((pending.event.clone(), now(back)));
+            }
+            !pending.replies.is_empty()
+        });
+        self.set_event_responses(&grid_changes, &agenda_changes, Some(shown.answer), cx);
         self.raise_notice(app_base::ui_locale::tr("calls.notice.response_failed"), cx);
     }
 
-    /// The answers whose copies reply `number` answered last, and whether a later one took any.
-    fn not_overtaken(&self, answers: Answers, number: u64) -> (Answers, bool) {
-        let all = answers.len();
-        let kept: Answers = answers
-            .into_iter()
-            .filter(|(copy, _)| self.replied_last.get(&copy_key(copy)) == Some(&number))
-            .collect();
-        let overtaken = kept.len() < all;
-        (kept, overtaken)
+    /// Reply `number` went through: its answer is what a later one that fails goes back to.
+    fn reply_went_through(&mut self, number: u64, answer: ResponseType) {
+        self.pending_replies.retain(|_, pending| {
+            let Some(at) = pending
+                .replies
+                .iter()
+                .position(|(started, _)| *started == number)
+            else {
+                return true;
+            };
+            pending.replies.remove(at);
+            pending.grid_back = pending.grid_back.map(|_| answer);
+            pending.agenda_back = pending.agenda_back.map(|(_, loads)| (answer, loads));
+            !pending.replies.is_empty()
+        });
     }
 
-    /// Reply `number` is over: the copies it answered last wait on no reply.
-    fn reply_done(&mut self, number: u64) {
-        self.replied_last.retain(|_, last| *last != number);
+    /// A load replaced the grid's copies in `fresh` with the server's: a failed reply leaves them.
+    pub(crate) fn forget_grid_answers(&mut self, fresh: &[CalendarEvent]) {
+        for pending in self.pending_replies.values_mut() {
+            if fresh
+                .iter()
+                .any(|event| same_source_event(event, &pending.event))
+            {
+                pending.grid_back = None;
+            }
+        }
     }
 
     /// Sends `reply` for `event`, or for its series when `master` names it. No event says the
@@ -482,7 +559,7 @@ impl CalendarState {
         let launcher = self.launcher(cx);
         let Some(launcher) = launcher else {
             // Demo: the answer stays, with nothing to send.
-            self.reply_done(shown.number);
+            self.reply_went_through(shown.number, shown.answer);
             return;
         };
         let send_response = self.rsvp_send_response;
@@ -552,7 +629,7 @@ impl CalendarState {
             let sent = answered.await.is_ok_and(|result| result.is_ok());
             this.update(cx, |state, cx| {
                 if sent {
-                    state.reply_done(shown.number);
+                    state.reply_went_through(shown.number, shown.answer);
                     state.refresh_calendar(cx);
                     return;
                 }
@@ -590,8 +667,21 @@ struct ReplyShown {
     /// Its place among the replies started.
     number: u64,
     answer: ResponseType,
-    week_back: Answers,
-    agenda_back: Answers,
+}
+
+/// A loaded copy that replies still under way answered.
+#[derive(Debug)]
+pub(crate) struct PendingCopy {
+    /// One of its copies, which finds the others in the lists.
+    event: CalendarEvent,
+    /// The replies under way that answered it, oldest first, with their answers.
+    replies: Vec<(u64, ResponseType)>,
+    /// What the grid's lists go back to when those replies fail: their answer from before the
+    /// first, or the last one that went through. `None` when the grid holds no copy, or a load
+    /// replaced its copies.
+    grid_back: Option<ResponseType>,
+    /// The same for the agenda, with the agenda load (`calendar_loads`) its copies came from.
+    agenda_back: Option<(ResponseType, u64)>,
 }
 
 /// What a failed reply puts back: the grid's lists from the grid's earlier copies, the agenda from
@@ -936,6 +1026,77 @@ mod tests {
             answers(&[("monday", NotResponded), ("tuesday", Declined)])
         );
         assert!(app.read_with(cx, |state, _| state.notice.is_some()));
+    }
+
+    #[gpui_kit::test]
+    fn overlapping_replies_that_fail_go_back_to_the_answer_before_them(cx: &mut TestAppContext) {
+        use ResponseType::{Accepted, Declined, NotResponded, Tentative};
+        let monday = |app: &Entity<AppState>, calendar: &Entity<CalendarState>, cx: &mut _| {
+            let [agenda, grid, _] = shown_answers(app, calendar, cx);
+            (agenda[0].1, grid[0].1)
+        };
+        let is_monday = |event: &CalendarEvent| event.object_id == "monday";
+        // Agenda Tentative, grid not responded, before either reply.
+        for later_fails_first in [false, true] {
+            let (app, calendar) = reply_test_lists(cx);
+            let (first, second) = calendar.update(cx, |state, cx| {
+                let first = state.show_reply(is_monday, Accepted, cx);
+                (first, state.show_reply(is_monday, Declined, cx))
+            });
+            let (gone, left) = if later_fails_first {
+                (second, first)
+            } else {
+                (first, second)
+            };
+            calendar.update(cx, |state, cx| state.reply_failed(gone, cx));
+            let still = if later_fails_first {
+                Accepted
+            } else {
+                Declined
+            };
+            assert_eq!(monday(&app, &calendar, cx), (still, still));
+            calendar.update(cx, |state, cx| state.reply_failed(left, cx));
+            assert_eq!(monday(&app, &calendar, cx), (Tentative, NotResponded));
+        }
+
+        // The earlier reply went through: a later one that fails goes back to its answer.
+        let (app, calendar) = reply_test_lists(cx);
+        calendar.update(cx, |state, cx| {
+            let first = state.show_reply(is_monday, Accepted, cx);
+            let second = state.show_reply(is_monday, Declined, cx);
+            state.reply_went_through(first.number, first.answer);
+            state.reply_failed(second, cx);
+        });
+        assert_eq!(monday(&app, &calendar, cx), (Accepted, Accepted));
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_reply_leaves_the_copies_a_load_replaced(cx: &mut TestAppContext) {
+        use ResponseType::{Accepted, NotResponded};
+        let (app, calendar) = reply_test_lists(cx);
+        let shown = calendar.update(cx, |state, cx| {
+            state.show_reply(|event| event.object_id != "single", Accepted, cx)
+        });
+        // The server already has Accepted for Monday, sent before the reply's error came back.
+        let server = |id: &str| CalendarEvent {
+            response: Accepted,
+            ..event(id, "account-a")
+        };
+        let agenda = app.read_with(cx, |state, _| state.calendar_events.clone());
+        let mut loaded: Vec<CalendarEvent> = agenda.clone();
+        loaded[0] = server("monday");
+        app.update(cx, |state, cx| state.apply_calendar(loaded, cx));
+        calendar.update(cx, |state, cx| {
+            state.forget_grid_answers(&[server("monday")]);
+            state.reply_failed(shown, cx);
+        });
+        let [agenda, grid, _] = shown_answers(&app, &calendar, cx);
+        assert_eq!(agenda[0], ("monday".to_owned(), Accepted));
+        // Tuesday was not loaded again: it goes back.
+        assert_eq!(
+            grid,
+            answers(&[("monday", Accepted), ("tuesday", NotResponded)])
+        );
     }
 
     #[test]

@@ -155,6 +155,7 @@ impl AppState {
         // Agenda / reminders poll — must not replace the grid's events.
         // That window is only ~today+7d; overwriting wiped earlier days in the
         // visible week/month and made entries "vanish" after delete or poll.
+        self.calendar_loads += 1;
         if self.calendar_events == events {
             return;
         }

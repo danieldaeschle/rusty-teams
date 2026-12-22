@@ -52,9 +52,8 @@ pub struct CalendarState {
     pub rsvp_send_response: bool,
     /// Counts the replies sent; each takes the next number.
     replies_started: u64,
-    /// Per loaded copy (`copy_key`), the reply still under way that answered it last, so a failed
-    /// reply leaves the copies a later one answered to that one.
-    replied_last: HashMap<String, u64>,
+    /// The loaded copies (by `copy_key`) that replies still under way answered.
+    pending_replies: HashMap<String, events::PendingCopy>,
     pub calendar_week: CalendarWeek,
     pub calendar_prefs: CalendarPrefs,
     /// Month the mini month shows after the user moved it; `None` follows the grid.
@@ -109,7 +108,7 @@ impl CalendarState {
             google_connect_generation: 0,
             rsvp_send_response: true,
             replies_started: 0,
-            replied_last: HashMap::new(),
+            pending_replies: HashMap::new(),
             calendar_week: CalendarWeek::with_span(calendar_prefs.initial_span()),
             calendar_prefs,
             calendar_mini_month: None,

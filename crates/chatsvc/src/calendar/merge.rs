@@ -62,8 +62,9 @@ pub fn merge_calendar_events(
             if event.series {
                 existing.series = true;
             }
-            // A series master id names an event of its own source and calendar.
-            if existing.series_master_id.is_none() && same_calendar(existing, &event) {
+            // A series master id names an event of its own source and calendar, and only a copy
+            // of the same event lends it: two meetings can share a join link and a start.
+            if existing.series_master_id.is_none() && same_event(existing, &event) {
                 existing.series_master_id = event.series_master_id.clone();
             }
             if prefers_incoming(existing, &event, home) {
@@ -109,8 +110,15 @@ fn matches_home(event: &CalendarEvent, home: HomeCalendar<'_>) -> bool {
         && event.calendar_id.as_deref() == Some(home.calendar_id)
 }
 
-fn same_calendar(a: &CalendarEvent, b: &CalendarEvent) -> bool {
-    a.source == b.source && a.account_id == b.account_id && a.calendar_id == b.calendar_id
+/// Copies of one event in one calendar: the same id there, or the same iCal UID.
+fn same_event(a: &CalendarEvent, b: &CalendarEvent) -> bool {
+    let same_calendar =
+        a.source == b.source && a.account_id == b.account_id && a.calendar_id == b.calendar_id;
+    let same_uid = a
+        .ical_uid
+        .as_deref()
+        .is_some_and(|uid| !uid.is_empty() && b.ical_uid.as_deref() == Some(uid));
+    same_calendar && (a.object_id == b.object_id || same_uid)
 }
 
 fn take_identity(existing: &mut CalendarEvent, incoming: &CalendarEvent) {
@@ -230,6 +238,22 @@ mod tests {
         let merged = merge_calendar_events(vec![outlook, google], None);
         assert_eq!(merged[0].object_id, "o1");
         assert_eq!(merged[0].series_master_id, None);
+    }
+
+    #[test]
+    fn a_meeting_that_shares_only_a_join_link_lends_no_series_master() {
+        let join = Some("https://teams.microsoft.com/l/meetup-join/x");
+        let kept = event("o1", CalendarSource::Outlook, Some("uid-1"), join);
+        let mut other = event("o2", CalendarSource::Outlook, Some("uid-2"), join);
+        other.series_master_id = Some("other-master".into());
+        let merged = merge_calendar_events(vec![kept.clone(), other], None);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].series_master_id, None);
+        // A copy of the same event does.
+        let mut copy = event("o1-copy", CalendarSource::Outlook, Some("uid-1"), join);
+        copy.series_master_id = Some("master".into());
+        let merged = merge_calendar_events(vec![kept, copy], None);
+        assert_eq!(merged[0].series_master_id.as_deref(), Some("master"));
     }
 
     #[test]

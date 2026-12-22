@@ -698,6 +698,7 @@ impl CalendarState {
                     failed_source_events(&previous_sources, &fresh, &failures, &failed_google);
                 let mut events = merge_fresh_and_restored(&fresh, &restored, home_calendar(&home));
                 retain_peek_details(&previous, &mut events);
+                state.forget_grid_answers(&fresh);
                 state.calendar_week.source_events = fresh;
                 state.calendar_week.restored_events = restored;
                 state.calendar_week.events = events;
