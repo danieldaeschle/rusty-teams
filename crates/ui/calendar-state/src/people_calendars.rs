@@ -68,9 +68,26 @@ pub struct PeopleCalendars {
     /// Closes when the newest change is saved or has failed.
     last_save: Option<oneshot::Receiver<()>>,
     request: u64,
+    /// Counts "Show this only": only the end of the newest one may show the own calendars again.
+    only_request: u64,
+    /// The own calendars are hidden by a "Show this only" that is not saved yet.
+    pub(crate) hidden_by_only: bool,
 }
 
 impl PeopleCalendars {
+    /// Call it after the own calendars are hidden. `hid_own` is true when this choice, or one
+    /// before it that is not saved yet, hid them.
+    fn only_started(&mut self, hid_own: bool) -> u64 {
+        self.hidden_by_only = hid_own;
+        self.only_request += 1;
+        self.only_request
+    }
+
+    /// True when the own calendars must show again: the newest choice failed.
+    fn only_ended(&mut self, request: u64, failed: bool) -> bool {
+        request == self.only_request && std::mem::take(&mut self.hidden_by_only) && failed
+    }
+
     pub fn selected(&self) -> impl Iterator<Item = &PersonCalendar> {
         self.list.people.iter().filter(|person| person.selected)
     }
@@ -181,10 +198,10 @@ impl PeopleCalendars {
 /// A change of the list on its way to the account.
 enum PeopleChange {
     Ticks(Vec<(String, bool)>),
-    /// "Show this only"; `own_shown` when it also hid the own calendars.
+    /// "Show this only", with its number.
     Only {
         id: String,
-        own_shown: bool,
+        request: u64,
     },
     Color(String, Option<u32>),
     Remove(String),
@@ -399,13 +416,14 @@ impl CalendarState {
         if !self.can_change_people(cx) {
             return;
         }
-        let own_shown = self.own_calendars_shown();
+        let hid_own = self.own_calendars_shown() || self.people_calendars.hidden_by_only;
         self.hide_own_calendars(cx);
+        let request = self.people_calendars.only_started(hid_own);
         self.people_calendars.select(|person| person.id == id);
         self.people_calendars.changes += 1;
         cx.notify();
         let id = id.to_owned();
-        self.save_people_change(PeopleChange::Only { id, own_shown }, cx);
+        self.save_people_change(PeopleChange::Only { id, request }, cx);
         self.load_calendar_week(cx);
     }
 
@@ -578,13 +596,10 @@ impl CalendarState {
         };
         // Everything but a tick can give an entry a new id, change key or order.
         let list_again = !matches!(change, PeopleChange::Ticks(_));
-        let show_own_again = matches!(
-            change,
-            PeopleChange::Only {
-                own_shown: true,
-                ..
-            }
-        );
+        let only = match &change {
+            PeopleChange::Only { request, .. } => Some(*request),
+            _ => None,
+        };
         self.people_calendars.saving += 1;
         let save = self
             .people_calendars
@@ -607,7 +622,7 @@ impl CalendarState {
                     }
                     _ => false,
                 };
-                if failed && show_own_again {
+                if only.is_some_and(|only| state.people_calendars.only_ended(only, failed)) {
                     state.show_own_calendars(cx);
                 }
                 if state.people_calendars.saved(failed || list_again) {
@@ -881,6 +896,23 @@ mod tests {
         }
         drop(sender);
         assert_eq!(arrived.iter().collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn an_earlier_failure_does_not_undo_the_newest_show_this_only() {
+        let mut people = PeopleCalendars::default();
+        let first = people.only_started(true);
+        let second = people.only_started(people.hidden_by_only);
+        assert!(!people.only_ended(first, true));
+        assert!(!people.only_ended(second, false));
+        // Both failed: the own calendars were on before the first one.
+        let first = people.only_started(true);
+        let second = people.only_started(people.hidden_by_only);
+        assert!(!people.only_ended(first, true));
+        assert!(people.only_ended(second, true));
+        // They were hidden before.
+        let only = people.only_started(false);
+        assert!(!people.only_ended(only, true));
     }
 
     #[test]
