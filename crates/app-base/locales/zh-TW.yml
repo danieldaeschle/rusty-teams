@@ -2373,6 +2373,9 @@ attachments:
   upload_failed: "上傳失敗。"
   uploading: "正在上傳 %{percent} %"
 card:
+  image_unavailable: "圖片無法使用"
+  unknown_app: "未知的應用程式"
+  via_app: "透過 %{app}"
   collapse: "摺疊"
   copy_code: "複製程式碼"
   expand_lines: "展開（還有 %{hidden} 行）"

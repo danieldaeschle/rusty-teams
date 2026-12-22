@@ -2373,6 +2373,9 @@ attachments:
   upload_failed: Karşıya yükleme başarısız oldu.
   uploading: Karşıya yükleniyor %{percent} %
 card:
+  image_unavailable: "Resim kullanılamıyor"
+  unknown_app: "Bilinmeyen uygulama"
+  via_app: "%{app} aracılığıyla"
   collapse: Daralt
   copy_code: Kodu kopyala
   expand_lines: Genişlet (%{hidden} satır daha)

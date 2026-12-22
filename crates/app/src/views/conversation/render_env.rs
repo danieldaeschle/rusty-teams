@@ -123,7 +123,7 @@ impl RenderEnv {
             && public_card_images(&message.adaptive_cards).any(|image| {
                 app.directory.image(&image.url).is_none()
                     && !app.directory.images_requested.contains(&image.url)
-                    && !app.directory.image_failed(&image.url)
+                    && !app.directory.image_in_cooldown(&image.url)
             });
         if public_missing {
             let app = self.app.clone();

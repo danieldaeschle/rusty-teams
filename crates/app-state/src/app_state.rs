@@ -9,7 +9,7 @@ use store::account::Account;
 use store::{ChatRecord, Sidebar, Store};
 use teams_core::{
     Activity, Availability, ChatApp, ChatSection, ChatSectionSettings, CoreEvent, ImageRef,
-    PinnedMessage, PresenceStatus, ScheduledDraft,
+    PinnedMessage, PresenceStatus, ScheduledDraft, is_notes_chat,
 };
 
 use crate::backend::{BackendEvent, ConnectionState, Engine, LiveState};
@@ -358,6 +358,8 @@ pub struct AppState {
     pub shorten_events: chatsvc::outlook_cloud_settings::ShortenEvents,
     /// Outlook category name to color preset, from the mailbox's master categories.
     pub category_presets: HashMap<String, u8>,
+    /// A mailbox setting (work hours, shorten events, categories) failed to load; read them again once online.
+    pub(crate) mailbox_settings_failed: bool,
     /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
     pub calendar_scroll_to_now: u64,
     pub call_backgrounds: crate::call::BackgroundLibrary,
@@ -416,7 +418,19 @@ pub fn chat_title(chat: &ChatRecord) -> String {
     if chat.title.trim().is_empty() && chat.member_summary.trim().is_empty() {
         return app_base::ui_locale::tr("common.chat");
     }
-    localized_title(chat.display_title())
+    let title = chat.display_title();
+    if is_notes_chat(&chat.id) {
+        return localized_notes_title(title);
+    }
+    localized_title(title)
+}
+
+/// The notes chat is stored as "Name (You)"; "You" is shown in the UI language.
+fn localized_notes_title(title: String) -> String {
+    match title.strip_suffix(" (You)") {
+        Some(name) => format!("{name} ({})", app_base::ui_locale::tr("common.you")),
+        None => title,
+    }
 }
 
 /// Chat titles are stored with the English placeholders of the services ("(only you)",
@@ -650,6 +664,7 @@ impl AppState {
             } else {
                 HashMap::new()
             },
+            mailbox_settings_failed: false,
             calendar_scroll_to_now: 0,
             call_backgrounds: if mode.demo {
                 crate::call::demo_library()
@@ -1191,8 +1206,7 @@ impl AppState {
         }));
     }
 
-    /// Whether public card pictures come from the engine: only with an image folder, as the view draws
-    /// them from a file. Otherwise, and once a download failed, the view loads them itself.
+    /// Whether public card pictures can be fetched: the view only draws cached files.
     pub fn loads_public_images(&self) -> bool {
         self.engine
             .as_ref()
@@ -1215,7 +1229,7 @@ impl AppState {
         self.request_public_card_images(cards, cx);
     }
 
-    /// Public pictures (a card's hero image) that are not in yet: fetched without the account's token,
+    /// Public pictures (a card's hero image) that are not in yet: fetched through the Teams proxy,
     /// so the row knows their size and is measured again once they are in.
     pub fn request_public_card_images(
         &mut self,
@@ -1287,7 +1301,7 @@ impl AppState {
                             log::warn!("image from {host} not loaded: {failure}");
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
-                                // A failed public picture now loads in the view in another box: measure again.
+                                // Redraw the failed-image placeholder.
                                 cx.emit(AppEvent::Images(vec![image.url.clone()]));
                                 state.changed(cx);
                             })
@@ -2224,6 +2238,11 @@ impl AppState {
                 if self.connection == ConnectionState::Online {
                     // The account that signed in works: the next refusal may retry SSO off again.
                     app_base::account_context::clear_os_sso_refused(&self.account);
+                    if std::mem::take(&mut self.mailbox_settings_failed) {
+                        self.load_work_hours(cx);
+                        self.load_shorten_events(cx);
+                        self.load_categories(cx);
+                    }
                 }
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
