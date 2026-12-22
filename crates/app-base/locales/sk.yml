@@ -87,6 +87,7 @@ settings:
     preview_truncated: Zobrazuje sa prvých 256 kB
     preview_binary: Tento súbor nie je obyčajný text a nemožno zobraziť jeho náhľad.
     preview_error: Súbor sa nepodarilo prečítať.
+    open_folder_failed: Priečinok sa nepodarilo otvoriť.
     version: Verzia
     platform: Platforma
     locale: Jazyk a časové pásmo

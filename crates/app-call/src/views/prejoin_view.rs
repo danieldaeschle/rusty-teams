@@ -770,6 +770,7 @@ mod tests {
             .map(|key| CameraDevice {
                 key: key.into(),
                 name: key.into(),
+                dshow_alias: None,
             })
             .to_vec();
         let ids = [Some("preferred".to_owned())];
@@ -806,6 +807,7 @@ mod tests {
         let device = |key: &str| CameraDevice {
             key: key.into(),
             name: key.into(),
+            dshow_alias: None,
         };
         model.cameras = vec![device("default"), device("live")];
         let picker = calling::camera_entries(&[device("default"), device("new")]);
@@ -830,6 +832,7 @@ mod tests {
             .map(|key| CameraDevice {
                 key: key.into(),
                 name: key.into(),
+                dshow_alias: None,
             })
             .to_vec();
         let source = |camera: &DeviceChoice, background| {
@@ -859,6 +862,7 @@ mod tests {
             .map(|key| CameraDevice {
                 key: key.into(),
                 name: key.into(),
+                dshow_alias: None,
             })
             .to_vec();
         let preferred = std::cell::Cell::new("b");

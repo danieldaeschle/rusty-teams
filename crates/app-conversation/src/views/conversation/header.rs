@@ -132,11 +132,31 @@ impl ConversationView {
                     {
                         let name = first
                             .as_ref()
-                            .map_or(current.title.as_str(), |face| face.name.as_str());
-                        let user_id = first.as_ref().and_then(|face| face.user_id.as_deref());
+                            .map(|face| face.name.as_str())
+                            .filter(|name| {
+                                !name.trim().is_empty()
+                                    && !name.trim().eq_ignore_ascii_case(store::UNKNOWN_USER_NAME)
+                            })
+                            .unwrap_or(current.title.as_str());
+                        let is_self_chat = is_notes_chat(chat_id);
+                        let user_id = first.as_ref().and_then(|face| face.user_id.as_deref()).or(
+                            if is_self_chat {
+                                me.map(|person| person.user_id.as_str())
+                            } else {
+                                None
+                            },
+                        );
                         let avatar = person_avatar(directory, user_id, name, 36.);
-                        let presence = user_id.map(|id| directory.presence_of(id));
-                        let badge = user_id.map(|id| directory.badge_presence_of(id));
+                        let presence = if is_self_chat {
+                            None
+                        } else {
+                            user_id.map(|id| directory.presence_of(id))
+                        };
+                        let badge = if is_self_chat {
+                            None
+                        } else {
+                            user_id.map(|id| directory.badge_presence_of(id))
+                        };
                         let avatar = match badge {
                             Some(kind) => with_presence(avatar, kind, 36., theme::surface())
                                 .into_any_element(),

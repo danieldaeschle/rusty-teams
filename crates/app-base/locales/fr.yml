@@ -87,6 +87,7 @@ settings:
     preview_truncated: Affichage des 256 premiers Ko
     preview_binary: "Ce fichier n'est pas du texte brut et ne peut pas être prévisualisé ici."
     preview_error: Impossible de lire ce fichier.
+    open_folder_failed: Impossible d'ouvrir ce dossier.
     version: Version
     platform: Plateforme
     locale: Langue et fuseau horaire

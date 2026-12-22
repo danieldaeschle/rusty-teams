@@ -110,8 +110,12 @@ impl CallWindowView {
     }
 
     fn sync_call_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match (CallChat::from_state(self.app.read(cx)), &self.call_chat) {
-            (Some(wanted), Some((open, _))) if &wanted == open => {}
+        match (CallChat::from_state(self.app.read(cx)), &mut self.call_chat) {
+            (Some(wanted), Some((open, view)))
+                if *open == wanted || wanted.matches_view(view.read(cx)) =>
+            {
+                *open = wanted;
+            }
             (Some(wanted), _) => {
                 let app = self.app.clone();
                 let view = cx.new(|cx| ConversationView::for_call(app, &wanted, window, cx));

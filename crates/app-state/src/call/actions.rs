@@ -2786,10 +2786,12 @@ mod tests {
             calling::CameraDevice {
                 key: "BUILT-IN-UID".into(),
                 name: "Built-in".into(),
+                dshow_alias: None,
             },
             calling::CameraDevice {
                 key: "OBS-UID".into(),
                 name: "OBS Virtual Camera".into(),
+                dshow_alias: None,
             },
         ];
         let migrated = cx.update(|cx| app.update(cx, |state, _| state.adopt_camera_list(&cameras)));
