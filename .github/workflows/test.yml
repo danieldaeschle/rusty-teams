@@ -187,9 +187,9 @@ jobs:
 
       - name: Check
         run: >-
-          cargo check --all-targets -p app
+          cargo check --all-targets -p app -p app-base -p app-desktop -p app-demo -p app-ui-kit
           -p app-widgets -p app-viewers -p app-cards -p app-people
-          -p app-agents -p app-calendar -p app-calendar-state -p app-composer -p app-conversation
+          -p app-agents -p app-agents-state -p app-calendar -p app-calendar-state -p app-composer -p app-conversation
           -p app-call -p app-notify -p app-sidebar -p app-settings
 
       - name: Loaded org tests
