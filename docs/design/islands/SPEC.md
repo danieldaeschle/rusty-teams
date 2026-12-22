@@ -8,8 +8,8 @@ Code anchors:
 
 - Shell: `crates/app/src/views/shell.rs` (`islands`, `Render for AppShell`)
 - Layout constants: `crates/app-ui-kit/src/layout.rs`
-- Theme apply + accessors: `crates/app-base/src/theme.rs`
-- Palette roles: `crates/app-base/src/theme/schemes.rs`
+- Theme apply + accessors: `crates/app-ui-kit/src/theme.rs`
+- Palette roles: `crates/app-ui-kit/src/theme/schemes.rs`
 
 This document codifies the current look. It is not a redesign brief.
 
@@ -50,7 +50,7 @@ Do not invent a second primary island beside the main slot, or a new chrome band
 
 A new surface type is allowed only when a feature change names it and this file is extended in the same change.
 
-Elevation helpers: `ElevatedSurface` in `crates/app-base/src/theme.rs` (`flyout_surface`, `nested_flyout_surface`, `dialog_surface`, `toast_surface`). Prefer those over ad-hoc shadows.
+Elevation helpers: `ElevatedSurface` in `crates/app-ui-kit/src/theme.rs` (`flyout_surface`, `nested_flyout_surface`, `dialog_surface`, `toast_surface`). Prefer those over ad-hoc shadows.
 
 ## Measure
 
@@ -73,7 +73,7 @@ Gaps between islands use `ISLAND_GAP` only. New screens reuse these constants; t
 
 ## Colour
 
-Use palette roles from `Palette` in `crates/app-base/src/theme/schemes.rs`, exposed as `theme::…` helpers or GPUI theme tokens after `theme::apply`. Views must not hard-code raw hex for product chrome.
+Use palette roles from `Palette` in `crates/app-ui-kit/src/theme/schemes.rs`, exposed as `theme::…` helpers or GPUI theme tokens after `theme::apply`. Views must not hard-code raw hex for product chrome.
 
 Core roles (non-exhaustive; prefer an existing role over inventing a hex):
 

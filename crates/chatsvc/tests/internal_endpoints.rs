@@ -39,7 +39,7 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
     ("app-call-model/src/agenda.rs", "demo join link"),
     ("app-call-model/src/demo.rs", "demo data"),
     ("app-state/src/demo.rs", "demo data"),
-    ("app-base/src/demo_", "demo data"),
+    ("app-demo/src/demo_", "demo data"),
     ("app/src/layout_guard.rs", "layout test fixture"),
     ("graph/src/tabs.rs", "channel tab web links"),
     (

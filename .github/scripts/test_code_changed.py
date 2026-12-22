@@ -44,7 +44,7 @@ class NeedsTestsTests(unittest.TestCase):
 FILES = {
     "crates/app-sidebar/src/views/sidebar.rs": "fn draw() {}\n",
     "crates/app/src/main.rs": '#[cfg(target_os = "macos")]\nmod app_menu;\n',
-    "crates/app-base/src/notify/center.rs": "// Notification Center on macOS\n",
+    "crates/app-desktop/src/notify/center.rs": "// Notification Center on macOS\n",
     "crates/core/src/macros.rs": "macro_rules! m { () => {} }\n",
     "crates/calling/src/segmentation/runtime.rs": '#[cfg(not(any(windows, target_os = "linux")))]\nfn f() {}\n',
 }
@@ -61,13 +61,13 @@ class NeedsMacosTests(unittest.TestCase):
 
     def test_macos_text_in_a_changed_file_runs_the_check(self):
         self.assertTrue(self.needs("crates/app-sidebar/src/views/sidebar.rs", "crates/app/src/main.rs"))
-        self.assertTrue(self.needs("crates/app-base/src/notify/center.rs"))
+        self.assertTrue(self.needs("crates/app-desktop/src/notify/center.rs"))
         # Neither Windows nor Linux: only macOS compiles it.
         self.assertTrue(self.needs("crates/calling/src/segmentation/runtime.rs"))
 
     def test_macos_paths_and_build_files_run_the_check_unread(self):
         for path in (
-            "crates/app-base/src/notify/platform/macos_badge.rs",
+            "crates/app-desktop/src/notify/platform/macos_badge.rs",
             "crates/app/src/mac_terminate.rs",
             "vendor/gpui-pre/src/gpui.rs",
             "Cargo.lock",
