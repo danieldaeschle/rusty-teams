@@ -87,6 +87,7 @@ settings:
     preview_truncated: İlk 256 KB gösteriliyor
     preview_binary: Bu dosya düz metin değil, burada önizlenemez.
     preview_error: Bu dosya okunamadı.
+    open_folder_failed: Bu klasör açılamadı.
     version: Sürüm
     platform: Platform
     locale: Dil ve saat dilimi
