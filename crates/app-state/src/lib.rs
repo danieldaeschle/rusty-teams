@@ -57,6 +57,7 @@ pub mod presence_follow;
 pub mod profile_model;
 pub mod profile_state;
 pub mod reaction_model;
+mod read_receipt;
 pub mod regional_format;
 pub mod renewal_wait;
 pub mod restorable_deletes;

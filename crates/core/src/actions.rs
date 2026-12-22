@@ -67,7 +67,11 @@ impl<R: Remote> SyncEngine<R> {
             }
             resolved => resolved,
         };
-        let (html, mentions) = outgoing(&conversation, html, mentions)?;
+        let mentions = match conversation {
+            Conversation::Chat => self.with_bot_app_ids(conversation_id, mentions).await,
+            Conversation::Channel { .. } => mentions.to_vec(),
+        };
+        let (html, mentions) = outgoing(&conversation, html, &mentions)?;
         let sent = match (conversation, thread_root_id) {
             (Conversation::Chat, None) => {
                 let sent = self
@@ -587,6 +591,11 @@ impl<R: Remote> SyncEngine<R> {
                 .set_read_bookmark(conversation_id, &read_horizon::cleared_bookmark(now))
                 .await?;
         }
+        self.confirmed_reads.lock().unwrap().confirm(
+            conversation_id,
+            last_message_at,
+            std::time::Instant::now(),
+        );
         self.store
             .mark_chat_read(conversation_id, last_message_at)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
@@ -613,13 +622,16 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn mark_all_channels_read(&self) -> Result<()> {
-        let horizon = self
-            .remote
-            .mark_all_channels_read(Utc::now().timestamp_millis())
-            .await?;
-        *self.app_channel_horizon_ms.lock().unwrap() = horizon.channel_ms;
-        self.store.mark_all_channels_read()?;
+        let now_ms = Utc::now().timestamp_millis();
+        let _guard = self.mark_all_channels_lock.lock().await;
+        let horizon = self.remote.mark_all_channels_read(now_ms).await?;
+        {
+            let mut known = self.app_channel_horizon_ms.lock().unwrap();
+            *known = (*known).max(horizon.channel_ms);
+            self.store.mark_channels_read_through(*known)?;
+        }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.refresh_marked_channel_mentions().await;
         Ok(())
     }
 
@@ -646,6 +658,7 @@ impl<R: Remote> SyncEngine<R> {
             Utc::now(),
         );
         self.remote.set_read_bookmark(chat_id, &bookmark).await?;
+        self.confirmed_reads.lock().unwrap().forget(chat_id);
         self.store.mark_chat_unread(chat_id, last_read_at)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
@@ -938,7 +951,13 @@ impl<R: Remote> SyncEngine<R> {
         subject: Option<&str>,
     ) -> Result<bool> {
         let conversation = self.resolve(conversation_id).await?;
-        let (mut html, mentions) = outgoing(&conversation, html, mentions)?;
+        let (mut html, mentions) = match conversation {
+            Conversation::Chat => {
+                let mentions = self.with_bot_app_ids(conversation_id, mentions).await;
+                outgoing(&conversation, html, &mentions)?
+            }
+            Conversation::Channel { .. } => outgoing(&conversation, html, mentions)?,
+        };
         let target = self.message_target(conversation_id, message_id)?;
         let mut extras = MessageExtras::default();
         let mut stored_subject = None;

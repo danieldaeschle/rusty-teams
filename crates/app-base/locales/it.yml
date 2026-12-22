@@ -333,6 +333,11 @@ settings:
       detail: "Settimane del calendario, mesi e selettori di data iniziano da questo giorno"
       auto: "Automatico (%{day})"
   chats:
+    customize_view: "Personalizza visualizzazione"
+    viewing_chats_channels: "Visualizzazione di chat e canali"
+    viewing_chats_channels_detail: "Scegli come visualizzare chat, team e canali nella barra laterale."
+    combined: "Combinata"
+    separate: "Separata"
     channel_newest_first: Prima le attività più recenti
     channel_oldest_first: Prima i meno recenti
     channel_posts: Post del canale

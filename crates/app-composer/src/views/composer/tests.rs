@@ -983,7 +983,10 @@ mod keys {
             fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
                 panic!("cached emoji must not reload a tab")
             }
-            fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            fn diagnose(
+                &self,
+                _apps: &'static [session::App],
+            ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
                 panic!("cached emoji must not need a browser")
             }
         }
@@ -2650,7 +2653,7 @@ two https://c.d"
         typist.press("down");
         typist.act(|_, cx| {
             composer.update(cx, |composer, cx| {
-                composer.apply_candidates("zzzz", Vec::new(), cx)
+                composer.apply_candidates("zzzz", Vec::new(), false, cx)
             })
         });
         assert_eq!(
@@ -2678,7 +2681,9 @@ two https://c.d"
         let answer = |typist: &mut Typist<'_>| {
             let people = people.clone();
             typist.act(|_, cx| {
-                composer.update(cx, |composer, cx| composer.apply_candidates("", people, cx))
+                composer.update(cx, |composer, cx| {
+                    composer.apply_candidates("", people, false, cx)
+                })
             });
         };
         let popup = |typist: &mut Typist<'_>| {

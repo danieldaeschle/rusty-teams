@@ -75,11 +75,12 @@ pub use calendar::{
     Reminder, Repeat, Reply, ResponseType, ShowAs, apply_event_details, join_info_text,
     meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
     new_event_body_with_join, normalize_join_url, parse_calendar_events, parse_created_event,
-    parse_graph_events, strip_html, truncate_preview,
+    parse_graph_events, same_meeting, strip_html, truncate_preview,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{
     CardActions, ChatApp, InvokeRequest, InvokeResponse, TaskContent, TaskContinue, TaskResponse,
+    bot_guid, bot_mri,
 };
 pub use channel_notifications::{ChannelNotificationLevel, ChannelNotifications, ChannelSettings};
 pub use channel_visibility::{ChannelKind, ChannelMembership, ChannelTarget, ChannelVisibility};
@@ -159,7 +160,7 @@ pub use substrate_search::{
 pub use team_admin::{
     ChannelEdit, ChannelPrivacy, ExistingChannel, Mailbox, NewChannel, TeamAdmin,
 };
-pub use tenants::{Tenant, list_tenants};
+pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
 pub use transcripts::{MeetingTranscript, TranscriptError, TranscriptTurn, Transcripts};
 pub use translate::{

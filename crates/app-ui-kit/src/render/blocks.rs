@@ -400,6 +400,17 @@ impl Block {
         }
     }
 
+    pub fn has_trailing_inline(&self) -> bool {
+        match self {
+            Block::Paragraph(_) => true,
+            Block::List { items, .. } => items
+                .last()
+                .and_then(|item| item.last())
+                .is_some_and(Block::has_trailing_inline),
+            _ => false,
+        }
+    }
+
     pub fn starts_rtl(&self) -> bool {
         match self {
             Block::Paragraph(inline) | Block::Heading { inline, .. } => inline.starts_rtl(),
@@ -1638,5 +1649,38 @@ mod tests {
     fn empty_input_has_no_blocks() {
         assert!(layout_blocks(&[]).is_empty());
         assert!(layout_blocks(&[Span::LineBreak, text("  ")]).is_empty());
+    }
+
+    #[test]
+    fn has_trailing_inline_matches_last_inline_mut() {
+        let mut cases = vec![
+            Block::Paragraph(Inline::plain("hi")),
+            Block::List {
+                ordered: false,
+                start: 1,
+                items: vec![vec![Block::Paragraph(Inline::plain("item"))]],
+            },
+            Block::List {
+                ordered: false,
+                start: 1,
+                items: vec![vec![Block::Code {
+                    language: None,
+                    code: "x".into(),
+                }]],
+            },
+            Block::Code {
+                language: None,
+                code: "x".into(),
+            },
+            Block::Rule,
+            Block::Quote(vec![Block::Paragraph(Inline::plain("q"))]),
+        ];
+        for block in &mut cases {
+            assert_eq!(
+                block.has_trailing_inline(),
+                block.last_inline_mut().is_some(),
+                "{block:?}"
+            );
+        }
     }
 }

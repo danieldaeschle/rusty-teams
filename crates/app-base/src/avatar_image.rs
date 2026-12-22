@@ -97,13 +97,18 @@ impl AvatarPhoto {
                         .map(|pixels| with_edge_margin(&pixels, TEXTURE_MARGIN))
                 })
                 .await;
-            photo.store(side, built);
-            let _ = cx.update(|cx| cx.refresh_windows());
+            let evicted = photo.store(side, built);
+            let _ = cx.update(|cx| {
+                if let Some(evicted) = evicted {
+                    cx.drop_image(evicted, None);
+                }
+                cx.refresh_windows();
+            });
         })
         .detach();
     }
 
-    fn store(&self, side: u32, pixels: Option<image::RgbaImage>) {
+    fn store(&self, side: u32, pixels: Option<image::RgbaImage>) -> Option<Arc<RenderImage>> {
         if let Some(mut decoding) = self.decoding.lock().ok() {
             decoding.remove(&side);
         }
@@ -111,19 +116,18 @@ impl AvatarPhoto {
             if let Some(mut failed) = self.failed.lock().ok() {
                 failed.insert(side);
             }
-            return;
+            return None;
         };
         let image = Arc::new(RenderImage::new(vec![Frame::new(pixels)]));
         let Some(mut textures) = self.textures.lock().ok() else {
-            return;
+            return None;
         };
         if textures.iter().any(|(cached, _)| *cached == side) {
-            return;
+            return None;
         }
-        if textures.len() >= MAX_TEXTURES {
-            textures.remove(0);
-        }
+        let evicted = (textures.len() >= MAX_TEXTURES).then(|| textures.remove(0).1);
         textures.push((side, image));
+        evicted
     }
 
     pub fn texture(&self, side: u32) -> Option<Texture> {
@@ -318,5 +322,23 @@ mod tests {
     #[test]
     fn garbage_bytes_fall_back() {
         assert!(AvatarPhoto::from_bytes(b"not an image".to_vec()).is_none());
+    }
+
+    #[test]
+    fn store_returns_evicted_texture_when_cache_is_full() {
+        let photo = AvatarPhoto::from_bytes(solid_jpeg(48, 48)).unwrap();
+        let make = |side: u32| Some(RgbaImage::new(side, side));
+        assert!(photo.store(20, make(20)).is_none());
+        let first_id = photo.cached_texture(20).unwrap().image.id;
+        for side in 21..21 + MAX_TEXTURES as u32 - 1 {
+            assert!(photo.store(side, make(side)).is_none());
+        }
+        // Storing an already-cached side does not evict anything.
+        assert!(photo.store(21, make(21)).is_none());
+        // Storing a new side past MAX_TEXTURES returns the oldest evicted texture for atlas cleanup.
+        let evicted = photo.store(99, make(99)).expect("oldest texture evicted");
+        assert_eq!(evicted.id, first_id);
+        assert!(photo.cached_texture(20).is_none());
+        assert!(photo.cached_texture(99).is_some());
     }
 }

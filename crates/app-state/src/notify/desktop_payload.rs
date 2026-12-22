@@ -392,6 +392,7 @@ mod tests {
             id: "guest".into(),
             name: "Guest Org".into(),
             guest: true,
+            member: false,
         });
         assert!(
             message_payload(&model, true, &message_labels())

@@ -1704,10 +1704,17 @@ impl Remote for Graph {
         if let Some(tenant) = self.session().tenant() {
             return Ok(tenant.to_owned());
         }
-        chatsvc::list_tenants(self.session())
-            .await?
+        let tenants = chatsvc::list_tenants(self.session()).await?;
+        // A member of several tenants: the home one knows the account under its home id. A
+        // failed read is an error, not a guess: the engine keeps the answer for good.
+        let home_user_id = if chatsvc::home_is_ambiguous(&tenants) {
+            Some(Graph::me(self).await?.id)
+        } else {
+            None
+        };
+        chatsvc::settle_home(tenants, home_user_id.as_deref())
             .into_iter()
-            .find(|tenant| !tenant.guest)
+            .find(|tenant| tenant.home)
             .map(|tenant| tenant.id)
             .ok_or(Error::Unsupported("an account without a home tenant"))
     }

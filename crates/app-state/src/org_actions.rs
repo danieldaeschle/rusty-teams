@@ -200,6 +200,7 @@ mod tests {
                     id: id.into(),
                     name: id.into(),
                     guest,
+                    member: false,
                 };
                 let list = vec![org("home", false), org(GUEST, true)];
                 state.orgs.list = list.clone();
@@ -238,6 +239,7 @@ mod tests {
                     id: id.into(),
                     name: id.into(),
                     guest,
+                    member: false,
                 };
                 state.orgs.list = vec![org("home", false), org(GUEST, true)];
                 let guest = state.orgs.list[1].clone();

@@ -13,8 +13,9 @@ use super::POPUP_WIDTH;
 use super::slash::{HEADER_HEIGHT, label};
 
 use super::super::add_people_dialog::open_add_people;
-use super::super::avatar::{person_avatar, square_avatar};
+use super::super::avatar::{bot_avatar, person_avatar, square_avatar};
 use super::super::widgets::symbol;
+use crate::card_state::BotIdentity;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::runtime;
@@ -69,6 +70,7 @@ fn candidate_subtitle(candidate: &MentionCandidate) -> String {
         MentionCandidate::Channel { .. } => tr("composer.mention.channel"),
         MentionCandidate::Team { .. } => tr("composer.mention.team"),
         MentionCandidate::Tag { .. } => tr("composer.mention.tag"),
+        MentionCandidate::Bot { description, .. } => description.clone().unwrap_or_default(),
         MentionCandidate::Everyone { .. } => tr("composer.mention.everyone"),
     }
 }
@@ -81,6 +83,22 @@ fn candidate_avatar(candidate: &MentionCandidate, directory: &Directory) -> AnyE
         }
         MentionCandidate::Everyone { .. } => symbol_avatar("group", 28., 14.),
         MentionCandidate::Tag { .. } => symbol_avatar("tag", 28., 7.),
+        // An AMS icon needs the account: the stored bot avatar, fetched with it, shows instead.
+        MentionCandidate::Bot {
+            bot_id, icon_url, ..
+        } => match icon_url
+            .clone()
+            .filter(|url| !chatsvc::is_ams_object_url(url))
+        {
+            Some(url) => bot_avatar(
+                &BotIdentity {
+                    name: name.to_owned(),
+                    icon_url: Some(url),
+                },
+                28.,
+            ),
+            None => person_avatar(directory, Some(&chatsvc::bot_mri(bot_id)), name, 28.),
+        },
         other => square_avatar(name, candidate_key(other), 28., 7.).into_any_element(),
     }
 }
@@ -98,6 +116,18 @@ fn symbol_avatar(symbol_name: &str, size: f32, radius: f32) -> AnyElement {
         .into_any_element()
 }
 
+/// A background refresh of the same query keeps the row the user highlighted.
+fn kept_highlight(previous: Option<&MentionCandidate>, candidates: &[MentionCandidate]) -> usize {
+    previous
+        .and_then(|previous| {
+            candidates.iter().position(|candidate| {
+                std::mem::discriminant(candidate) == std::mem::discriminant(previous)
+                    && candidate_key(candidate) == candidate_key(previous)
+            })
+        })
+        .unwrap_or(0)
+}
+
 fn candidate_key(candidate: &MentionCandidate) -> &str {
     match candidate {
         MentionCandidate::Person(person) => &person.user_id,
@@ -105,6 +135,7 @@ fn candidate_key(candidate: &MentionCandidate) -> &str {
         MentionCandidate::Team { team_id, .. } => team_id,
         MentionCandidate::Everyone { chat_id } => chat_id,
         MentionCandidate::Tag { tag_id, .. } => tag_id,
+        MentionCandidate::Bot { bot_id, .. } => bot_id,
     }
 }
 
@@ -307,13 +338,18 @@ impl Composer {
             add_someone,
             scroll: ScrollHandle::new(),
         });
-        self.request_candidates(query, cx);
+        self.request_candidates(query, false, cx);
     }
     pub(super) fn close_mention_popup(&mut self) {
         self.popup = None;
         self.lookup = None;
     }
-    pub(super) fn request_candidates(&mut self, query: String, cx: &mut Context<Self>) {
+    pub(super) fn request_candidates(
+        &mut self,
+        query: String,
+        keep_selection: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(conversation_id) = self.conversation_id.clone() else {
             return;
         };
@@ -323,12 +359,36 @@ impl Composer {
         };
         if demo {
             let candidates = crate::demo::mention_candidates(&conversation_id, &query);
-            self.apply_candidates(&query, candidates, cx);
+            self.apply_candidates(&query, candidates, keep_selection, cx);
             return;
         }
         let Some(engine) = engine else {
             return;
         };
+        // The picker shows the known agents now; a changed list asks again for the query open then,
+        // which may have changed while the lookup ran.
+        let refreshed = runtime::spawn({
+            let engine = engine.clone();
+            let conversation_id = conversation_id.clone();
+            async move { engine.refresh_chat_apps(&conversation_id).await }
+        });
+        {
+            let conversation_id = conversation_id.clone();
+            cx.spawn(async move |this, cx| {
+                if let Ok(true) = refreshed.await {
+                    this.update(cx, |this, cx| {
+                        if this.conversation_id.as_deref() != Some(&conversation_id) {
+                            return;
+                        }
+                        if let Some(query) = this.popup.as_ref().map(|popup| popup.query.clone()) {
+                            this.request_candidates(query, true, cx);
+                        }
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+        }
         self.lookup = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MENTION_DEBOUNCE).await;
             let task_query = query.clone();
@@ -338,8 +398,10 @@ impl Composer {
                     .await
             });
             if let Ok(Ok(candidates)) = receiver.await {
-                this.update(cx, |this, cx| this.apply_candidates(&query, candidates, cx))
-                    .ok();
+                this.update(cx, |this, cx| {
+                    this.apply_candidates(&query, candidates, keep_selection, cx)
+                })
+                .ok();
             }
         }));
     }
@@ -347,22 +409,43 @@ impl Composer {
         &mut self,
         query: &str,
         candidates: Vec<MentionCandidate>,
+        keep_selection: bool,
         cx: &mut Context<Self>,
     ) {
         let add_someone = self.can_add_someone(cx);
         let Some(popup) = self.popup.as_mut().filter(|popup| popup.query == query) else {
             return;
         };
+        let bot_avatars: Vec<String> = candidates
+            .iter()
+            .filter_map(|candidate| match candidate {
+                MentionCandidate::Bot {
+                    bot_id, icon_url, ..
+                } if icon_url.as_deref().is_none_or(chatsvc::is_ams_object_url) => {
+                    Some(chatsvc::bot_mri(bot_id))
+                }
+                _ => None,
+            })
+            .collect();
         // A late answer must not move the highlight off the row the user picked by key.
         let on_add_row = popup.highlighted == Some(popup.candidates.len());
         popup.highlighted = if on_add_row && add_someone {
             Some(candidates.len())
+        } else if candidates.is_empty() {
+            None
+        } else if keep_selection {
+            let previous = popup.highlighted.and_then(|row| popup.candidates.get(row));
+            Some(kept_highlight(previous, &candidates))
         } else {
-            (!candidates.is_empty()).then_some(0)
+            Some(0)
         };
         popup.candidates = candidates;
         popup.add_someone = add_someone;
         popup.scroll_to_highlighted();
+        if !bot_avatars.is_empty() {
+            self.app
+                .update(cx, |state, cx| state.request_avatars(bot_avatars, cx));
+        }
         cx.notify();
     }
     /// Group chats only, for their members, like "Add people" in the member list.
@@ -581,5 +664,41 @@ impl Composer {
             .with_priority(1)
             .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MentionCandidate, kept_highlight};
+
+    fn bot(id: &str) -> MentionCandidate {
+        MentionCandidate::Bot {
+            bot_id: id.into(),
+            app_id: format!("app-{id}"),
+            name: id.into(),
+            description: None,
+            icon_url: None,
+        }
+    }
+
+    fn everyone() -> MentionCandidate {
+        MentionCandidate::Everyone {
+            chat_id: "chat".into(),
+        }
+    }
+
+    #[test]
+    fn a_refreshed_list_keeps_the_highlighted_row_where_it_moved() {
+        let before = [bot("wiki"), everyone()];
+        let after = [bot("helper"), bot("wiki"), everyone()];
+        assert_eq!(kept_highlight(before.get(1), &after), 2);
+    }
+
+    #[test]
+    fn a_highlighted_row_gone_from_the_list_falls_back_to_the_first() {
+        let before = [bot("wiki"), bot("helper")];
+        let after = [bot("wiki")];
+        assert_eq!(kept_highlight(before.get(1), &after), 0);
+        assert_eq!(kept_highlight(None, &after), 0);
     }
 }
