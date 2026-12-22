@@ -193,6 +193,7 @@ pub fn accounts_with_orgs(cx: &App) -> Vec<AccountOrgs> {
 
 /// Shows `org` of the loaded account of `slot` in the window, showing that account first when
 /// another one is shown. Deferred like [`show_account`].
+#[cfg(test)]
 pub fn show_org(slot: Slot, org: Org, cx: &mut App) {
     open_in_org(slot, org, None, cx);
 }
