@@ -346,11 +346,30 @@ impl<R: Remote> SyncEngine<R> {
         me: &str,
         limit: usize,
     ) -> Result<Vec<MentionCandidate>> {
-        let (tags, roster) = tokio::join!(
-            self.team_tags(team),
-            self.channel_roster_candidates(team, channel)
-        );
-        let tags = tags.unwrap_or_default();
+        let (roster, tags) = if query.is_empty() {
+            (self.channel_roster_candidates(team, channel).await, None)
+        } else {
+            // Tags are only offered once text is typed after `@`.
+            let (tags, roster) = tokio::join!(
+                self.team_tags(team),
+                self.channel_roster_candidates(team, channel)
+            );
+            (roster, Some(tags.unwrap_or_default()))
+        };
+        self.build_channel_candidates(team, channel, query, me, limit, roster, tags)
+            .await
+    }
+
+    async fn build_channel_candidates(
+        &self,
+        team: &str,
+        channel: &str,
+        query: &str,
+        me: &str,
+        limit: usize,
+        roster: Result<Vec<MentionCandidate>>,
+        tags: Option<Vec<graph::Tag>>,
+    ) -> Result<Vec<MentionCandidate>> {
         let mut bots = Vec::new();
         let mut bot_ids = HashSet::new();
         let mut recent = Vec::new();
@@ -384,15 +403,10 @@ impl<R: Remote> SyncEngine<R> {
             Err(error) if offline_roster(error) => &recent,
             Err(_) => &[],
         };
-        let scope: Vec<_> = self
-            .scope_entries(channel, team)?
-            .chain(tags.into_iter().map(tag_candidate))
-            .collect();
         let mut seen = HashSet::from([me]);
-        let mut matches: Vec<_> = people
+        let mut people_matches: Vec<_> = people
             .iter()
             .chain(&bots)
-            .chain(&scope)
             .filter_map(|candidate| {
                 let tier = match_tier(candidate, query)?;
                 let position = match candidate {
@@ -407,18 +421,33 @@ impl<R: Remote> SyncEngine<R> {
                     }
                     _ => usize::MAX,
                 };
-                let priority = match candidate {
-                    MentionCandidate::Tag { name, .. } if !query.is_empty() && tier == 0 => {
-                        u8::from(name.to_lowercase() != query)
-                    }
-                    _ => 2,
-                };
-                Some(((priority, tier, position), candidate))
+                Some(((tier, position), candidate))
             })
             .collect();
+        people_matches.sort_by_key(|(score, _)| *score);
+        let mut result: Vec<MentionCandidate> = people_matches
+            .into_iter()
+            .take(limit)
+            .map(|(_, candidate)| candidate.clone())
+            .collect();
+
+        let (scope, tag_matches) = if query.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            let mut scope = ranked(self.scope_entries(channel, team)?, query);
+            scope.truncate(limit);
+            let mut tag_matches = tags
+                .map(|tags| ranked(tags.into_iter().map(tag_candidate), query))
+                .unwrap_or_default();
+            tag_matches.truncate(limit);
+            (scope, tag_matches)
+        };
+
         // Graph can match a mail nickname or UPN absent from the roster.
         // Use directory hits only as a filter on confirmed channel members.
-        if matches.is_empty()
+        if result.is_empty()
+            && scope.is_empty()
+            && tag_matches.is_empty()
             && limit > 0
             && query.chars().count() >= DIRECTORY_MIN_QUERY_CHARS
             && let Ok(confirmed) = &roster
@@ -426,16 +455,19 @@ impl<R: Remote> SyncEngine<R> {
             && let Ok(users) = self.search_people(query).await
         {
             let ids: HashSet<_> = users.iter().map(|user| user.id.as_str()).collect();
-            return Ok(confirmed.iter().filter(|candidate| {
-                matches!(candidate, MentionCandidate::Person(p) if ids.contains(p.user_id.as_str()) && seen.insert(&p.user_id))
-            }).take(limit).cloned().collect());
+            result = confirmed
+                .iter()
+                .filter(|candidate| {
+                    matches!(candidate, MentionCandidate::Person(p) if ids.contains(p.user_id.as_str()) && seen.insert(&p.user_id))
+                })
+                .take(limit)
+                .cloned()
+                .collect();
         }
-        matches.sort_by_key(|(score, _)| *score);
-        Ok(matches
-            .into_iter()
-            .take(limit)
-            .map(|(_, candidate)| candidate.clone())
-            .collect())
+
+        result.extend(scope);
+        result.extend(tag_matches);
+        Ok(result)
     }
 
     /// The `@` picker shows the known list at once; `refresh_chat_apps` keeps it current.
@@ -745,22 +777,39 @@ fn ranked(
     scored.into_iter().map(|(_, candidate)| candidate).collect()
 }
 
-fn match_tier(candidate: &MentionCandidate, query: &str) -> Option<u8> {
-    if query.is_empty() {
+fn text_match_tier(text: &str, query: &str) -> Option<u8> {
+    if text.starts_with(query) {
         return Some(0);
     }
-    let name = candidate.display_name().to_lowercase();
-    if name.starts_with(query) {
-        return Some(0);
-    }
-    if name
+    if text
         .split(|character: char| !character.is_alphanumeric())
         .any(|word| word.starts_with(query))
     {
         return Some(1);
     }
-    if name.contains(query) {
-        return Some(2);
+    text.contains(query).then_some(2)
+}
+
+fn match_tier(candidate: &MentionCandidate, query: &str) -> Option<u8> {
+    if query.is_empty() {
+        return Some(0);
+    }
+    let name = candidate.display_name().to_lowercase();
+    let name_tier = text_match_tier(&name, query);
+    let keyword = match candidate {
+        MentionCandidate::Channel { .. } => Some("channel"),
+        MentionCandidate::Team { .. } => Some("team"),
+        _ => None,
+    };
+    if let Some(keyword) = keyword {
+        let keyword_tier = text_match_tier(keyword, query);
+        return match (name_tier, keyword_tier) {
+            (Some(name_tier), Some(keyword_tier)) => Some(name_tier.min(keyword_tier)),
+            (name_tier, keyword_tier) => name_tier.or(keyword_tier),
+        };
+    }
+    if let Some(tier) = name_tier {
+        return Some(tier);
     }
     let MentionCandidate::Person(person) = candidate else {
         return None;
@@ -902,6 +951,24 @@ mod tests {
         assert_eq!(ranked([everyone()].into_iter(), "ev").len(), 1);
         assert_eq!(ranked([everyone()].into_iter(), "").len(), 1);
         assert!(ranked([everyone()].into_iter(), "ada").is_empty());
+    }
+
+    #[test]
+    fn channel_and_team_also_match_their_keyword() {
+        let channel = || MentionCandidate::Channel {
+            channel_id: "c1".to_owned(),
+            name: "General".to_owned(),
+        };
+        let team = || MentionCandidate::Team {
+            team_id: "t1".to_owned(),
+            name: "Squad".to_owned(),
+        };
+        assert_eq!(ranked([channel()].into_iter(), "channel").len(), 1);
+        assert_eq!(ranked([channel()].into_iter(), "gen").len(), 1);
+        assert!(ranked([channel()].into_iter(), "xyz").is_empty());
+        assert_eq!(ranked([team()].into_iter(), "team").len(), 1);
+        assert_eq!(ranked([team()].into_iter(), "squ").len(), 1);
+        assert!(ranked([team()].into_iter(), "xyz").is_empty());
     }
 
     #[test]

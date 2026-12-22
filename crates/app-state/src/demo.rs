@@ -544,7 +544,9 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
             chat_id: chat.id.to_owned(),
         })
         .filter(|candidate| matches(candidate.display_name()));
-    let scope: Vec<MentionCandidate> = if conversation_id.starts_with("demo-channel") {
+    let scope: Vec<MentionCandidate> = if conversation_id.starts_with("demo-channel")
+        && !needle.is_empty()
+    {
         [
             MentionCandidate::Channel {
                 channel_id: conversation_id.to_owned(),
@@ -561,7 +563,11 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
             },
         ]
         .into_iter()
-        .filter(|candidate| matches(candidate.display_name()))
+        .filter(|candidate| match candidate {
+            MentionCandidate::Channel { name, .. } => matches(name) || "channel".contains(&needle),
+            MentionCandidate::Team { name, .. } => matches(name) || "team".contains(&needle),
+            _ => matches(candidate.display_name()),
+        })
         .collect()
     } else {
         Vec::new()
@@ -3524,6 +3530,21 @@ mod tests {
             mention_candidates("demo-channel-1-1", "desi")[0],
             MentionCandidate::Tag { .. }
         ));
+        assert!(
+            mention_candidates("demo-channel-1-1", "")
+                .iter()
+                .all(|candidate| matches!(candidate, MentionCandidate::Person(_)))
+        );
+        assert!(
+            mention_candidates("demo-channel-1-1", "channel")
+                .iter()
+                .any(|candidate| matches!(candidate, MentionCandidate::Channel { .. }))
+        );
+        assert!(
+            mention_candidates("demo-channel-1-1", "team")
+                .iter()
+                .any(|candidate| matches!(candidate, MentionCandidate::Team { .. }))
+        );
     }
 
     #[test]

@@ -1521,17 +1521,23 @@ async fn channel_mentions_find_tags_and_quiet_members_before_searching_aliases()
         engine.mention_candidates(CHANNEL, "@designers", 10),
     );
     let tag = MentionInput::tag("tag-design", "Designers");
-    assert_eq!(prefix.unwrap()[0].to_mention(), tag);
+    let quiet = MentionInput::user("quiet", "Design Studio");
+    assert_eq!(
+        prefix
+            .unwrap()
+            .into_iter()
+            .map(|candidate| candidate.to_mention())
+            .collect::<Vec<_>>(),
+        vec![quiet.clone(), tag.clone()]
+    );
     assert_eq!(full.unwrap()[0].to_mention(), tag);
     let results = engine
         .mention_candidates(CHANNEL, "design", 10)
         .await
         .unwrap();
     assert_eq!(results.len(), 2);
-    assert_eq!(
-        results[1].to_mention(),
-        MentionInput::user("quiet", "Design Studio")
-    );
+    assert_eq!(results[0].to_mention(), quiet);
+    assert_eq!(results[1].to_mention(), tag);
     assert!(
         engine
             .mention_candidates(CHANNEL, "ada", 10)
@@ -1554,16 +1560,36 @@ async fn channel_candidates_offer_recent_senders_the_channel_and_its_team() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
     engine.fetch_newer(CHANNEL).await.unwrap();
+    // `@` alone offers people only: no channel, no team, no tags.
     let all = engine.mention_candidates(CHANNEL, "", 10).await.unwrap();
-    assert_eq!(all.len(), 4);
+    assert_eq!(all.len(), 1);
     assert!(matches!(&all[0], MentionCandidate::Person(person) if person.user_id == "user-ada"));
-    assert!(
-        matches!(&all[1], MentionCandidate::Channel { channel_id, .. } if channel_id == CHANNEL)
+    assert_eq!(
+        fake.calls()
+            .into_iter()
+            .filter(|call| call.starts_with("tags"))
+            .count(),
+        0
     );
-    assert!(matches!(&all[2], MentionCandidate::Team { team_id, .. } if team_id == "team-1"));
-    assert!(
-        matches!(&all[3], MentionCandidate::Tag { tag_id, member_count: Some(4), .. } if tag_id == "tag-design")
-    );
+
+    // `@channel` and `@team` always find the channel and its team regardless of their names.
+    let by_channel_keyword = engine
+        .mention_candidates(CHANNEL, "channel", 10)
+        .await
+        .unwrap();
+    assert!(matches!(
+        by_channel_keyword[..],
+        [MentionCandidate::Channel { ref channel_id, .. }] if channel_id == CHANNEL
+    ));
+    let by_team_keyword = engine
+        .mention_candidates(CHANNEL, "team", 10)
+        .await
+        .unwrap();
+    assert!(matches!(
+        by_team_keyword[..],
+        [MentionCandidate::Team { ref team_id, .. }] if team_id == "team-1"
+    ));
+
     let design = engine
         .mention_candidates(CHANNEL, "desi", 10)
         .await
@@ -1572,7 +1598,10 @@ async fn channel_candidates_offer_recent_senders_the_channel_and_its_team() {
         design[0].to_mention(),
         MentionInput::tag("tag-design", "Designers")
     );
-    engine.mention_candidates(CHANNEL, "", 10).await.unwrap();
+    engine
+        .mention_candidates(CHANNEL, "desi", 10)
+        .await
+        .unwrap();
     let tag_loads = fake
         .calls()
         .into_iter()
@@ -1582,6 +1611,53 @@ async fn channel_candidates_offer_recent_senders_the_channel_and_its_team() {
     let squad = engine.mention_candidates(CHANNEL, "squ", 10).await.unwrap();
     assert_eq!(squad[0].to_mention(), MentionInput::team("team-1", "Squad"));
     assert!(!fake.calls().iter().any(|call| call.starts_with("search ")));
+}
+
+#[tokio::test]
+async fn channel_people_do_not_push_out_channel_team_or_tags() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let roster: Vec<graph::Member> = (1..=10)
+        .map(|index| {
+            serde_json::from_value(json!({
+                "userId": format!("user-{index}"),
+                "displayName": format!("Member {index} e"),
+            }))
+            .unwrap()
+        })
+        .collect();
+    *fake.channel_roster.lock().unwrap() = Some(roster);
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    // With 8 or more matching people, `@` alone still lists only people (capped at limit).
+    let empty = engine.mention_candidates(CHANNEL, "", 8).await.unwrap();
+    assert_eq!(empty.len(), 8);
+    assert!(
+        empty
+            .iter()
+            .all(|candidate| matches!(candidate, MentionCandidate::Person(_)))
+    );
+
+    // With text typed, people are capped at limit (8), followed by channel, team, and tags.
+    let filtered = engine.mention_candidates(CHANNEL, "e", 8).await.unwrap();
+    assert_eq!(filtered.len(), 11);
+    assert!(
+        filtered[..8]
+            .iter()
+            .all(|candidate| matches!(candidate, MentionCandidate::Person(_)))
+    );
+    assert!(matches!(
+        &filtered[8],
+        MentionCandidate::Channel { channel_id, .. } if channel_id == CHANNEL
+    ));
+    assert!(matches!(
+        &filtered[9],
+        MentionCandidate::Team { team_id, .. } if team_id == "team-1"
+    ));
+    assert!(matches!(
+        &filtered[10],
+        MentionCandidate::Tag { tag_id, .. } if tag_id == "tag-design"
+    ));
 }
 #[tokio::test]
 async fn schedule_message_recovers_unknown_and_missing_one_on_ones() {
