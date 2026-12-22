@@ -2378,6 +2378,9 @@ attachments:
   upload_failed: "Przekazywanie nie powiodło się."
   uploading: "Przekazywanie %{percent} %"
 card:
+  image_unavailable: "Obraz niedostępny"
+  unknown_app: "Nieznana aplikacja"
+  via_app: "Przez %{app}"
   collapse: "Zwiń"
   copy_code: "Kopiuj kod"
   expand_lines: "Rozwiń (ukryte wiersze: %{hidden})"

@@ -45,7 +45,7 @@ struct SharedImages(Entity<BoundedImages>);
 
 impl Global for SharedImages {}
 
-pub(super) fn cached_image(source: &ImageSource, cx: &App) -> Option<Arc<RenderImage>> {
+pub fn cached_image(source: &ImageSource, cx: &App) -> Option<Arc<RenderImage>> {
     let ImageSource::Resource(resource) = source else {
         return None;
     };

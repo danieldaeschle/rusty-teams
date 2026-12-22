@@ -2378,6 +2378,9 @@ attachments:
   upload_failed: "Не вдалося вивантажити."
   uploading: "Вивантаження %{percent} %"
 card:
+  image_unavailable: "Зображення недоступне"
+  unknown_app: "Невідомий застосунок"
+  via_app: "Через %{app}"
   collapse: "Згорнути"
   copy_code: "Копіювати код"
   expand_lines: "Розгорнути (ще рядків: %{hidden})"

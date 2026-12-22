@@ -123,17 +123,66 @@ fn smooth_step(value: f32, low: f32, high: f32) -> f32 {
 }
 
 /// Cap the outline by how much of the surrounding area belongs to the person.
+/// Matting masks are left untouched, and off-frame cells along the bottom and
+/// side edges count as person so a seated subject is not trimmed there.
 /// A straight edge moves inward by about one cell at 320px, while narrow spikes
 /// lose support on both sides. A cap cannot grow the mask into the room.
 pub fn tighten_edges(mask: &mut Mask) {
-    if mask.is_empty() {
+    if mask.is_empty() || mask.matte {
         return;
     }
     let radius = mask.width.div_ceil(160);
-    let support = box_filter(&mask.values, mask.width, mask.height, radius);
+    let support = edge_support(&mask.values, mask.width, mask.height, radius);
     for (alpha, nearby) in mask.values.iter_mut().zip(support) {
         *alpha = alpha.min(smooth_step(nearby, 0.45, 0.95));
     }
+}
+
+fn edge_support(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+    let window = 2 * radius + 1;
+    let mut across = vec![0f32; input.len()];
+    let mut prefix = vec![0f32; width + 1];
+    for (line, output) in input
+        .chunks_exact(width)
+        .zip(across.chunks_exact_mut(width))
+    {
+        for (index, &value) in line.iter().enumerate() {
+            prefix[index + 1] = prefix[index] + value;
+        }
+        for (index, slot) in output.iter_mut().enumerate() {
+            let low = index.saturating_sub(radius);
+            let high = (index + radius + 1).min(width);
+            let outside = window - (high - low);
+            *slot = (prefix[high] - prefix[low] + outside as f32) / window as f32;
+        }
+    }
+    let mut output = vec![0f32; input.len()];
+    let mut sums = vec![0f32; width];
+    for line in across.chunks_exact(width).take(radius.min(height)) {
+        sums.iter_mut()
+            .zip(line)
+            .for_each(|(sum, value)| *sum += value);
+    }
+    for row in 0..height {
+        if row + radius < height {
+            sums.iter_mut()
+                .zip(&across[(row + radius) * width..][..width])
+                .for_each(|(sum, value)| *sum += value);
+        }
+        if row > radius {
+            sums.iter_mut()
+                .zip(&across[(row - radius - 1) * width..][..width])
+                .for_each(|(sum, value)| *sum -= value);
+        }
+        let in_frame = (row + radius + 1).min(height) - row.saturating_sub(radius);
+        let bottom_outside = (row + radius + 1).saturating_sub(height);
+        let count = (in_frame + bottom_outside) as f32;
+        output[row * width..][..width]
+            .iter_mut()
+            .zip(&sums)
+            .for_each(|(slot, sum)| *slot = (sum + bottom_outside as f32) / count);
+    }
+    output
 }
 
 pub(crate) fn box_filter(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
@@ -658,6 +707,51 @@ mod tests {
                 .iter()
                 .zip(original.values)
                 .all(|(&a, b)| a <= b)
+        );
+    }
+
+    #[test]
+    fn tighten_edges_leaves_matting_masks_untouched() {
+        let mut mask = Mask::from_fn(320, 192, |x, _| if x < 0.5 { 1. } else { 0. }).into_matte();
+        for row in 95..97 {
+            mask.values[row * 320 + 160..row * 320 + 168].fill(1.);
+        }
+        let original = mask.clone();
+        tighten_edges(&mut mask);
+        assert_eq!(mask.values, original.values);
+    }
+
+    #[test]
+    fn tighten_edges_keeps_a_person_touching_the_bottom_and_side_edges() {
+        let width = 320usize;
+        let height = 192usize;
+        let mut values = vec![0f32; width * height];
+        for row in 0..height {
+            for column in 0..width {
+                let bottom_strip = row >= 190 && (100..220).contains(&column);
+                let top_strip = row < 2 && (100..220).contains(&column);
+                let left_strip = column < 2 && (60..120).contains(&row);
+                let right_strip = column >= 318 && (60..120).contains(&row);
+                if bottom_strip || top_strip || left_strip || right_strip {
+                    values[row * width + column] = 1.;
+                }
+            }
+        }
+        let original = values.clone();
+        let mut mask = Mask::new(width, height, values);
+        tighten_edges(&mut mask);
+        assert!(mask.values[191 * width + 160] > 0.7, "bottom edge support");
+        assert!(mask.values[90 * width] > 0.7, "left edge support");
+        assert!(mask.values[90 * width + 319] > 0.7, "right edge support");
+        assert!(
+            mask.values[160] < 0.5,
+            "top edge remains clamped and attenuates thin strip"
+        );
+        assert!(
+            mask.values
+                .iter()
+                .zip(original)
+                .all(|(&after, before)| after <= before)
         );
     }
 

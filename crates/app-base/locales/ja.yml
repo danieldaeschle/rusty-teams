@@ -2253,6 +2253,9 @@ attachments:
   upload_failed: "アップロードに失敗しました。"
   uploading: "アップロード中 %{percent} %"
 card:
+  image_unavailable: "画像を表示できません"
+  unknown_app: "不明なアプリ"
+  via_app: "%{app} 経由"
   collapse: "折りたたむ"
   copy_code: "コードをコピー"
   expand_lines: "展開 (残り %{hidden} 行)"

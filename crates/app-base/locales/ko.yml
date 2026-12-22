@@ -2378,6 +2378,9 @@ attachments:
   upload_failed: "업로드 실패"
   uploading: "업로드 중 %{percent} %"
 card:
+  image_unavailable: "이미지를 사용할 수 없음"
+  unknown_app: "알 수 없는 앱"
+  via_app: "%{app}을(를) 통해"
   collapse: "축소"
   copy_code: "코드 복사"
   expand_lines: "확장(%{hidden}줄 더 보기)"

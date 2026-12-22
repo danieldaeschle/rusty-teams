@@ -2378,6 +2378,9 @@ attachments:
   upload_failed: "Upload failed."
   uploading: "Uploading %{percent} %"
 card:
+  image_unavailable: "Image unavailable"
+  unknown_app: "Unknown app"
+  via_app: "Via %{app}"
   collapse: "Collapse"
   copy_code: "Copy code"
   expand_lines: "Expand (%{hidden} more lines)"

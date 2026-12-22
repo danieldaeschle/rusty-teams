@@ -25,7 +25,7 @@ UI_DIRECTORIES = ("views", "settings", "agents")
 # notify/ holds both: these draw toasts and call cards, center.rs and the rest are logic only.
 UI_NOTIFY_FILES = ("toast", "agent_toast", "ring_view", "meeting_view")
 UI_PATH_PATTERN = re.compile(
-    rf"^crates/app/src/({'|'.join(UI_DIRECTORIES)})/"
+    rf"^crates/app(-widgets|-viewers|-cards)?/src/({'|'.join(UI_DIRECTORIES)})/"
     rf"|^crates/app/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
     r"|^crates/app/src/[^/]+_view\.rs$|^crates/app-ui-kit/src/|/locales/"
 )

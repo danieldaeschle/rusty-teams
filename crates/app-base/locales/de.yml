@@ -2378,6 +2378,9 @@ attachments:
   upload_failed: "Hochladen fehlgeschlagen."
   uploading: "Hochladen %{percent} %"
 card:
+  image_unavailable: "Bild nicht verfügbar"
+  unknown_app: "Unbekannte App"
+  via_app: "Über %{app}"
   collapse: "Einklappen"
   copy_code: "Code kopieren"
   expand_lines: "Erweitern (%{hidden} weitere Zeilen)"
