@@ -2735,7 +2735,10 @@ mod tests {
         let finish = |cx: &mut TestAppContext, result: teams_core::Result<Vec<_>>| {
             cx.update(|cx| {
                 view.update(cx, |this, cx| {
-                    let request_id = this.current.as_ref().map_or(0, |c| c.older_request_id);
+                    let request_id = this
+                        .current
+                        .as_ref()
+                        .map_or(0, |current| current.older_request_id);
                     this.finish_older(&chat_id, request_id, Ok(result), cx)
                 })
             });

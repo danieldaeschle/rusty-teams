@@ -1336,6 +1336,10 @@ pub async fn load_older_personal(
     store: Arc<Store>,
     conversation_id: String,
 ) -> teams_core::Result<Vec<store::MessageRecord>> {
+    let expected = store.meta(PERSONAL_CACHE_ACCOUNT).ok().flatten();
+    if check_personal_session(&session, expected.as_deref()).await != PersonalAccountCheck::Match {
+        return Ok(Vec::new());
+    }
     let existing_state = store.sync_state(&conversation_id).ok().flatten();
     if let Some(state) = &existing_state
         && !state.has_more
@@ -1351,6 +1355,9 @@ pub async fn load_older_personal(
         .and_then(|state| state.oldest_loaded);
     let transport = PersonalCookieTransport::new(&session);
     let page = fetch_messages_page(&transport, &conversation_id, cursor.as_deref()).await?;
+    if check_personal_session(&session, expected.as_deref()).await != PersonalAccountCheck::Match {
+        return Ok(Vec::new());
+    }
     let records: Vec<_> = page
         .messages
         .iter()
