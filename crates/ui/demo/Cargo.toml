@@ -1,0 +1,19 @@
+[package]
+name = "app-demo"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[dependencies]
+chatsvc.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+teams-core.workspace = true
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }

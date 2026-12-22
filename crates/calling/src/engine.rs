@@ -20,9 +20,10 @@ use crate::error::{Error, Result};
 use crate::mic_processing::MicSettings;
 use crate::push::{CallNotification, Caller, PushEvent, decode_push};
 use crate::relay::{DEFAULT_RELAY_HOST, RelayCache};
+use crate::ring::RING_TIMEOUT;
 use crate::signaling::{
-    AttachRequest, LeaveReason, MeetingTarget, Participant, SelfIdentity, Signaling, TenantRouting,
-    fetch_self,
+    AttachRequest, Attached, LeaveReason, MeetingTarget, Participant, SelfIdentity, Signaling,
+    TenantRouting, fetch_self,
 };
 use crate::timeline::Timeline;
 use crate::trouter_events::{
@@ -34,6 +35,9 @@ const ENDPOINT_WAIT: Duration = Duration::from_secs(30);
 const PRESENCE_SUFFIX: &str = "unifiedPresenceService";
 const SEEN_WINDOW: Duration = Duration::from_secs(120);
 const RING_ID_START: u64 = 1;
+/// Extra grace beyond `RING_TIMEOUT` before a ring task cleans itself up if Teams
+/// never delivers an `End` callback and no command drops it.
+const RING_TASK_GRACE: Duration = Duration::from_secs(30);
 pub const TRACE_ENV: &str = "CALLING_TRACE";
 
 pub fn calling_instance_names() -> InstanceNames {
@@ -49,6 +53,19 @@ pub fn calling_instance_names() -> InstanceNames {
 const CALLBACK_SOCKET_WAIT: Duration = Duration::from_secs(12);
 /// The new address reaches the engine through the event pump, just after the proof.
 const ENDPOINT_SWITCH_WAIT: Duration = Duration::from_secs(2);
+
+fn log_calling_endpoints(endpoints: &chatsvc::endpoints::ServiceEndpoints) {
+    let line = format!(
+        "calling: trouter host {}, registrar host {}, conversation {}",
+        endpoints
+            .trouter_host
+            .as_deref()
+            .unwrap_or(chatsvc::realtime::DEFAULT_TROUTER_HOST),
+        chatsvc::endpoints::registrar_host(&endpoints.registrar),
+        endpoints.conversation_service_url
+    );
+    log::info!("{line}");
+}
 
 pub fn calling_realtime_config(ringable: bool, instance: InstanceNames) -> RealtimeConfig {
     RealtimeConfig {
@@ -187,6 +204,7 @@ pub(crate) struct Inner {
     pub(crate) identity: SelfIdentity,
     pub(crate) gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) relay: RelayCache,
+    conversation_service_url: String,
     endpoint: CallbackEndpoint,
     liveness: Liveness,
     routes: Mutex<HashMap<String, Route>>,
@@ -287,11 +305,12 @@ impl Inner {
     }
 
     pub(crate) fn signaling(&self, timeline: Timeline) -> Signaling {
-        Signaling::new(
+        Signaling::with_epconv(
             self.session.clone(),
             self.poll_session.clone(),
             self.config.routing.clone(),
             timeline,
+            self.conversation_service_url.clone(),
         )
     }
 
@@ -371,6 +390,8 @@ impl CallEngine {
         poll_session: Session,
         config: EngineConfig,
     ) -> Result<(CallEngine, mpsc::UnboundedReceiver<EngineEvent>)> {
+        let endpoints = chatsvc::endpoints::resolve(&session).await;
+        log_calling_endpoints(&endpoints);
         let mut realtime = Realtime::start_with(
             &session,
             calling_realtime_config(config.ringable, config.instance.clone()),
@@ -381,6 +402,8 @@ impl CallEngine {
             .ok_or_else(|| Error::Callback("callback stream already taken".into()))?;
         let replier = realtime.callback_replier();
         let mut last_status = None;
+        let trouter_host = realtime.host().to_owned();
+        let registrar_host = chatsvc::endpoints::registrar_host(realtime.registrar());
         let endpoint = timeout(ENDPOINT_WAIT, async {
             while let Some(event) = realtime.recv().await {
                 match event {
@@ -403,7 +426,7 @@ impl CallEngine {
                 |status| format!("last status: {status}"),
             );
             return Err(Error::Callback(format!(
-                "Trouter socket never announced its endpoint ({seen})"
+                "Trouter socket never announced its endpoint ({seen}; host {trouter_host}; registrar {registrar_host})"
             )));
         };
         let identity = match fetch_self(&session).await {
@@ -420,6 +443,7 @@ impl CallEngine {
             identity,
             endpoint,
             realtime.liveness(),
+            endpoints.conversation_service_url,
         );
         let inner = &engine.inner;
         let pump = tokio::spawn(pump_realtime(realtime, inner.clone(), stop_receiver));
@@ -440,6 +464,7 @@ impl CallEngine {
         identity: SelfIdentity,
         endpoint: TrouterEndpoint,
         liveness: Liveness,
+        conversation_service_url: impl Into<String>,
     ) -> (
         Self,
         mpsc::UnboundedReceiver<EngineEvent>,
@@ -453,6 +478,7 @@ impl CallEngine {
             config,
             identity,
             gate: Arc::new(tokio::sync::Mutex::new(())),
+            conversation_service_url: conversation_service_url.into(),
             endpoint: CallbackEndpoint::new(endpoint),
             liveness,
             routes: Mutex::default(),
@@ -571,6 +597,7 @@ impl CallEngine {
         Ok(target)
     }
 
+    /// Stop the realtime transport. Call and ring tasks release their own routes.
     pub async fn stop(&self) {
         let stop = self.inner.stop.lock().expect("stop lock").take();
         if let Some(stop) = stop {
@@ -664,14 +691,14 @@ async fn ring_task(
     engine: CallEngine,
     notification: CallNotification,
     ring_id: u64,
-    mut commands: mpsc::UnboundedReceiver<RingCommand>,
+    commands: mpsc::UnboundedReceiver<RingCommand>,
 ) {
     let inner = engine.inner.clone();
     prefetch_relay(inner.clone());
     let callback_changes = inner.callback_changes();
     let links = inner.callback_links();
     let route_id = links.call_id().to_owned();
-    let mut callbacks = inner.register_route(&links);
+    let callbacks = inner.register_route(&links);
     let timeline = Timeline::new(inner.config.trace);
     let signaling = inner.signaling(timeline.clone());
     let participant_id = if notification.participant_id.is_empty() {
@@ -718,20 +745,52 @@ async fn ring_task(
         is_group: notification.is_multi_party,
         subject: notification.subject.clone(),
     }));
+    ring_wait_loop(
+        engine,
+        notification,
+        attached,
+        links,
+        participant,
+        ring_id,
+        callbacks,
+        callback_changes,
+        commands,
+        signaling,
+        timeline,
+        RING_TIMEOUT + RING_TASK_GRACE,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn ring_wait_loop(
+    engine: CallEngine,
+    notification: CallNotification,
+    attached: Attached,
+    links: CallbackLinks,
+    participant: Participant,
+    ring_id: u64,
+    mut callbacks: mpsc::UnboundedReceiver<TrouterCallback>,
+    callback_changes: watch::Receiver<()>,
+    mut commands: mpsc::UnboundedReceiver<RingCommand>,
+    signaling: Signaling,
+    timeline: Timeline,
+    limit: Duration,
+) {
+    let inner = engine.inner.clone();
+    let route_id = links.call_id().to_owned();
+    let deadline = tokio::time::Instant::now() + limit;
+    let sleep = tokio::time::sleep_until(deadline);
+    tokio::pin!(sleep);
+    let mut remaining_callbacks = None;
     loop {
+        // Drain callbacks that were already queued at the deadline, but don't allow a
+        // continual stream of nonterminal events to extend the ring's lifetime.
+        if remaining_callbacks.is_none() && tokio::time::Instant::now() >= deadline {
+            remaining_callbacks = Some(callbacks.len());
+        }
         tokio::select! {
-            callback = callbacks.recv() => {
-                let Some(callback) = callback else { break };
-                let event = decode_body(&callback).and_then(|body| classify(&callback.path, body));
-                if let Ok((_, CallEvent::End(end))) = event {
-                    inner.emit(EngineEvent::RingEnded {
-                        ring_id,
-                        kind: end.kind(),
-                        answered_by: end.accepted_elsewhere_by,
-                    });
-                    break;
-                }
-            }
+            biased;
             command = commands.recv() => match command {
                 Some(RingCommand::Accept(_, answer)) if answer.is_closed() => {
                     if let Some(call_leg) = attached.links.get("callLeg")
@@ -769,10 +828,35 @@ async fn ring_task(
                     break;
                 }
                 Some(RingCommand::Drop) | None => break,
+            },
+            callback = callbacks.recv(), if remaining_callbacks != Some(0) => {
+                let Some(callback) = callback else { break };
+                if let Some(remaining) = &mut remaining_callbacks {
+                    *remaining -= 1;
+                }
+                let event = decode_body(&callback).and_then(|body| classify(&callback.path, body));
+                if let Ok((_, CallEvent::End(end))) = event {
+                    inner.emit(EngineEvent::RingEnded {
+                        ring_id,
+                        kind: end.kind(),
+                        answered_by: end.accepted_elsewhere_by,
+                    });
+                    break;
+                }
+            }
+            () = &mut sleep => {
+                // Teams never ended the ring: tell the UI too, so no toast outlives the task.
+                inner.emit(EngineEvent::RingEnded {
+                    ring_id,
+                    kind: EndKind::NoAnswer,
+                    answered_by: None,
+                });
+                break;
             }
         }
     }
-    cleanup(&inner);
+    inner.unregister_route(&route_id);
+    inner.rings.lock().expect("rings lock").remove(&ring_id);
 }
 
 #[cfg(test)]
@@ -862,5 +946,239 @@ mod tests {
         assert!(calling_realtime_config(true, calling_instance_names()).ringable);
         assert!(!calling_realtime_config(false, calling_instance_names()).ringable);
         assert!(calling_realtime_config(true, calling_instance_names()).forward_callbacks);
+    }
+
+    struct DummyTransport;
+
+    impl session::Transport for DummyTransport {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _app: session::App,
+            _with_events: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _app: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+    }
+
+    async fn test_engine() -> CallEngine {
+        test_engine_with_events().await.0
+    }
+
+    async fn test_engine_with_events() -> (CallEngine, mpsc::UnboundedReceiver<EngineEvent>) {
+        let transport: Arc<dyn session::Transport> = Arc::new(DummyTransport);
+        let session = Session::with_transport(transport.clone(), session::SessionConfig::default())
+            .await
+            .expect("dummy session");
+        let poll_session = Session::with_transport(transport, session::SessionConfig::default())
+            .await
+            .expect("dummy poll session");
+        let (events, event_rx) = mpsc::unbounded_channel();
+        let inner = Arc::new(Inner {
+            session,
+            poll_session,
+            config: EngineConfig::default(),
+            identity: SelfIdentity {
+                object_id: "00000000-0000-0000-0000-000000000001".into(),
+                display_name: "Test User".into(),
+            },
+            gate: Arc::new(tokio::sync::Mutex::new(())),
+            conversation_service_url: chatsvc::endpoints::DEFAULT_CONVERSATION_SERVICE.to_owned(),
+            endpoint: CallbackEndpoint::new(endpoint_at("test")),
+            liveness: Liveness::default(),
+            routes: Mutex::default(),
+            rings: Mutex::default(),
+            seen: Mutex::default(),
+            next_ring_id: AtomicU64::new(RING_ID_START),
+            relay: RelayCache::default(),
+            default_camera: Mutex::new(DeviceChoice::SystemDefault),
+            default_mic: Mutex::new(MicSettings::default()),
+            runtime: tokio::runtime::Handle::current(),
+            events,
+            recovery: broadcast::Sender::new(1),
+            stop: Mutex::new(None),
+            tasks: Mutex::default(),
+        });
+        (CallEngine { inner }, event_rx)
+    }
+
+    fn dummy_notification() -> CallNotification {
+        CallNotification {
+            call_id: "call-1".into(),
+            participant_id: "part-1".into(),
+            caller: Caller {
+                mri: "8:orgid:caller".into(),
+                display_name: "Caller".into(),
+            },
+            links: std::collections::BTreeMap::new(),
+            offer_sdp: None,
+            controller_name: None,
+            conversation_controller: None,
+            is_multi_party: false,
+            subject: None,
+            thread_id: None,
+            video: false,
+        }
+    }
+
+    fn dummy_attached() -> Attached {
+        Attached {
+            offer_sdp: None,
+            from_mixer: false,
+            modalities: Vec::new(),
+            links: std::collections::BTreeMap::new(),
+            conversation: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_preserves_routes_owned_by_active_calls() {
+        let engine = test_engine().await;
+        let links = engine.inner.callback_links();
+        let mut callbacks = engine.inner.register_route(&links);
+
+        engine.stop().await;
+
+        assert!(matches!(
+            callbacks.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        engine.inner.unregister_route(links.call_id());
+        assert!(matches!(
+            callbacks.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
+    }
+
+    #[tokio::test]
+    async fn queued_ring_end_or_drop_takes_priority_over_deadline() {
+        for remote_end in [true, false] {
+            let (engine, mut events) = test_engine_with_events().await;
+            let (commands_tx, commands_rx) = mpsc::unbounded_channel();
+            let (callbacks_tx, callbacks_rx) = mpsc::unbounded_channel();
+            let links = engine.inner.callback_links();
+            let participant = engine.inner.participant("part-1");
+            let timeline = Timeline::new(false);
+            let signaling = engine.inner.signaling(timeline.clone());
+            if remote_end {
+                for (path, body) in [
+                    ("callAgent/abc/1/call/csrcInfo/", "{}"),
+                    (
+                        "callAgent/abc/1/call/end/",
+                        r#"{"callEnd":{"code":450,"subCode":0,"acceptedElsewhereBy":{"displayName":"Test User"}}}"#,
+                    ),
+                ] {
+                    callbacks_tx
+                        .send(TrouterCallback {
+                            request_id: 1,
+                            path: path.into(),
+                            content_encoding: None,
+                            body: body.into(),
+                        })
+                        .unwrap();
+                }
+            } else {
+                commands_tx.send(RingCommand::Drop).unwrap();
+            }
+            ring_wait_loop(
+                engine.clone(),
+                dummy_notification(),
+                dummy_attached(),
+                links,
+                participant,
+                1,
+                callbacks_rx,
+                engine.inner.callback_changes(),
+                commands_rx,
+                signaling,
+                timeline,
+                Duration::ZERO,
+            )
+            .await;
+
+            if remote_end {
+                assert!(matches!(
+                    events.try_recv(),
+                    Ok(EngineEvent::RingEnded {
+                        kind: EndKind::AnsweredElsewhere,
+                        answered_by: Some(answered_by),
+                        ..
+                    }) if answered_by == "Test User"
+                ));
+            }
+            assert!(matches!(
+                events.try_recv(),
+                Err(mpsc::error::TryRecvError::Empty)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn ring_wait_loop_times_out_after_stop_without_end_callback() {
+        let (engine, mut events) = test_engine_with_events().await;
+        let weak = Arc::downgrade(&engine.inner);
+        let ring_id = engine.inner.next_ring_id.fetch_add(1, Ordering::SeqCst);
+        let (commands_tx, commands_rx) = mpsc::unbounded_channel();
+        engine
+            .inner
+            .rings
+            .lock()
+            .expect("rings lock")
+            .insert(ring_id, commands_tx);
+        let links = engine.inner.callback_links();
+        let callbacks = engine.inner.register_route(&links);
+        let participant = engine.inner.participant("part-1");
+        let timeline = Timeline::new(false);
+        let signaling = engine.inner.signaling(timeline.clone());
+
+        let ring_handle = tokio::spawn(ring_wait_loop(
+            engine.clone(),
+            dummy_notification(),
+            dummy_attached(),
+            links,
+            participant,
+            ring_id,
+            callbacks,
+            engine.inner.callback_changes(),
+            commands_rx,
+            signaling,
+            timeline,
+            Duration::from_millis(30),
+        ));
+
+        engine.stop().await;
+        timeout(Duration::from_secs(2), ring_handle)
+            .await
+            .expect("ring task should exit after safety timeout")
+            .expect("ring task should not panic");
+        assert!(matches!(
+            events.try_recv(),
+            Ok(EngineEvent::RingEnded {
+                ring_id: ended,
+                kind: EndKind::NoAnswer,
+                answered_by: None,
+            }) if ended == ring_id
+        ));
+        assert!(engine.inner.routes.lock().expect("routes lock").is_empty());
+        assert!(engine.inner.rings.lock().expect("rings lock").is_empty());
+        drop(engine);
+        assert!(
+            weak.upgrade().is_none(),
+            "Inner should be dropped once the timed-out ring task exits"
+        );
     }
 }

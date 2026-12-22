@@ -151,7 +151,11 @@ pub(super) async fn promote_escalation(
             track.set_enabled(s.playout_enabled());
             s.remote_audio = Some(track.clone());
             if options.record_remote {
-                tokio::spawn(record_track(track, recording.clone(), options.tone_hz));
+                live.record_tasks.push(tokio::spawn(record_track(
+                    track,
+                    recording.clone(),
+                    options.tone_hz,
+                )));
             }
         }
         let old = std::mem::replace(&mut s.current, pending.session);
@@ -753,7 +757,7 @@ pub(super) async fn on_callback(
                 && (renegotiation.new_offer || renegotiation.escalation)
                 && let Some(ours) = s.next.take_if(|pending| pending.offered.is_some())
             {
-                ours.session.peer.close();
+                close_pending_peer(&ours.session.peer);
                 s.negotiator.escalation_failed();
                 share_carry_failed(s, options, live, control, timeline);
                 timeline.record(
@@ -832,8 +836,7 @@ pub(super) async fn on_callback(
                     {
                         Ok((mut session, answered)) => {
                             timeline.record_sdp("local answer", &answered.answer_sdp);
-                            live.peers.push(session.peer.clone());
-                            let sent = send_media_answer(
+                            match send_media_answer(
                                 &mut session,
                                 &s.remote,
                                 &s.links,
@@ -842,35 +845,62 @@ pub(super) async fn on_callback(
                                 &s.media_leg_id,
                                 s.local_video.share_live() && !s.local_hold,
                             )
-                            .await;
-                            if let Some(replaced) = s.next.take() {
-                                replaced.session.peer.close();
+                            .await
+                            {
+                                Ok((extra, keys)) => {
+                                    live.peers.push(session.peer.clone());
+                                    if let Some(replaced) = s.next.take() {
+                                        close_pending_peer(&replaced.session.peer);
+                                    }
+                                    let mut leg_links = renegotiation.links.clone();
+                                    absorb_answered_links(&mut leg_links, &extra, timeline, &keys);
+                                    s.next = Some(NextPeer {
+                                        session,
+                                        offered: None,
+                                        answered: Some(answered),
+                                        leg_links,
+                                        remote_audio: None,
+                                        reply_tags: Vec::new(),
+                                        deadline: Some(Instant::now() + NEXT_PEER_LIMIT),
+                                        recovery: false,
+                                        recovery_answer: None,
+                                        connected: false,
+                                        retargeted: false,
+                                    });
+                                    Ok(())
+                                }
+                                Err(error) => {
+                                    close_pending_peer(&session.peer);
+                                    if s.next.is_none() {
+                                        s.negotiator.server_escalation_failed();
+                                        for change in s.deferred_changes.drain(..) {
+                                            undo_change(change, &mut s.local_video, control);
+                                        }
+                                    }
+                                    // The server may have applied the answer: tell it this peer
+                                    // is gone, as when the answer could not be built.
+                                    if let Some(url) = &rejection_link {
+                                        let _ = s
+                                            .remote
+                                            .signaling
+                                            .reject_renegotiation(
+                                                url,
+                                                &s.remote.participant,
+                                                s.links.call_id(),
+                                                NegotiationFailure::AnswerError,
+                                            )
+                                            .await;
+                                    }
+                                    Err(error)
+                                }
                             }
-                            let mut leg_links = renegotiation.links.clone();
-                            if let Ok((extra, keys)) = &sent {
-                                absorb_answered_links(&mut leg_links, extra, timeline, keys);
-                            }
-                            s.next = Some(NextPeer {
-                                session,
-                                offered: None,
-                                answered: Some(answered),
-                                leg_links,
-                                remote_audio: None,
-                                reply_tags: Vec::new(),
-                                deadline: Some(Instant::now() + NEXT_PEER_LIMIT),
-                                recovery: false,
-                                recovery_answer: None,
-                                connected: false,
-                                retargeted: false,
-                            });
-                            sent.map(|_| ())
                         }
                         Err(error) => {
                             if s.next.is_none() {
                                 s.negotiator.server_escalation_failed();
-                            }
-                            for change in s.deferred_changes.drain(..) {
-                                undo_change(change, &mut s.local_video, control);
+                                for change in s.deferred_changes.drain(..) {
+                                    undo_change(change, &mut s.local_video, control);
+                                }
                             }
                             if let Some(url) = &rejection_link {
                                 let _ = s
@@ -912,10 +942,16 @@ pub(super) async fn on_callback(
                         && s.layout == Layout::OneToOne
                         && s.negotiator.path() == MediaPath::Direct)
                         .then_some(&s.current.gathered);
+                    let pending_plan = s
+                        .next
+                        .as_ref()
+                        .and_then(|pending| pending.answered.as_ref())
+                        .map(|answered| answered.remote.plan());
                     match answer_offer_with(
                         peer,
                         None,
                         &renegotiation.sdp,
+                        Some(pending_plan.as_ref().unwrap_or(&s.layout_plan)),
                         video_answer,
                         s.local_video
                             .share_live()
@@ -952,7 +988,9 @@ pub(super) async fn on_callback(
                             if let Ok((extra, keys)) = &sent {
                                 absorb_answered_links(leg_links, extra, timeline, keys);
                             }
-                            remember_share_mids(&mut s.layout_plan, &answered.remote);
+                            if !on_pending {
+                                remember_share_mids(&mut s.layout_plan, &answered.remote);
+                            }
                             if on_pending {
                                 if let Some(pending) = s.next.as_mut() {
                                     pending.answered = Some(answered);
@@ -1271,12 +1309,14 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::ContentShareUpdate(body)) => {
-            if let Some(share) = whiteboard::content_share(&body).filter(|share| share.whiteboard) {
-                control.send(CallUpdate::Whiteboard(Some(share)));
+            if whiteboard::apply_content_share_update(&mut s.content_share, &body) {
+                control.send(CallUpdate::Whiteboard(s.content_share.clone()));
             }
         }
-        Ok(CallEvent::ContentShareEnd(_)) => {
-            control.send(CallUpdate::Whiteboard(None));
+        Ok(CallEvent::ContentShareEnd(body)) => {
+            if whiteboard::apply_content_share_end(&mut s.content_share, &body) {
+                control.send(CallUpdate::Whiteboard(None));
+            }
         }
         Ok(CallEvent::Transfer(event)) => match event {
             TransferEvent::Accepted => timeline.record("transfer accepted", "by the target"),
@@ -1728,11 +1768,11 @@ pub(super) async fn on_peer_event(
                 );
             }
             if options.record_remote {
-                tokio::spawn(record_track(
+                live.record_tasks.push(tokio::spawn(record_track(
                     remote_track,
                     recording.clone(),
                     options.tone_hz,
-                ));
+                )));
             }
         }
         PeerEvent::VideoTrack { mid, track } => {
@@ -2010,7 +2050,7 @@ pub(super) async fn on_next_peer(
 }
 
 fn cancel_replacement(pending: NextPeer, negotiator: &mut MediaNegotiator, timeline: &Timeline) {
-    pending.session.peer.close();
+    close_pending_peer(&pending.session.peer);
     negotiator.escalation_failed();
     timeline.record(
         "ICE restart",
