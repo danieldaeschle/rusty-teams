@@ -1300,16 +1300,16 @@ async fn fetch_changed_messages(
                 log::warn!("personal messages for {chat_id} not stored: {error}");
                 continue;
             }
+            let cached_newest = store
+                .messages(&chat_id, None, 1)
+                .ok()
+                .and_then(|rows| rows.first().map(|row| row.created_at));
             let oldest = records.iter().map(|record| record.created_at).min();
+            let gap = matches!(
+                (oldest, cached_newest),
+                (Some(page_oldest), Some(newest)) if page_oldest > newest
+            );
             if let Err(error) = store.update_sync_state(&chat_id, |state| {
-                let cached_newest = store
-                    .messages(&chat_id, None, 1)
-                    .ok()
-                    .and_then(|rows| rows.first().map(|row| row.created_at));
-                let gap = matches!(
-                    (oldest, cached_newest),
-                    (Some(page_oldest), Some(newest)) if page_oldest > newest
-                );
                 if (state.older_cursor.is_none() && state.oldest_loaded.is_none()) || gap {
                     state.older_cursor = page.next_url.clone();
                     state.has_more = page.next_url.is_some();
@@ -1361,13 +1361,19 @@ pub async fn load_older_personal(
         })
         .collect();
     if !records.is_empty() {
-        store.upsert_messages(&records)?;
+        if cursor.is_some() {
+            store.upsert_older_messages(&records)?;
+        } else {
+            store.upsert_messages(&records)?;
+        }
     }
     let oldest = records.iter().map(|record| record.created_at).min();
     let has_more = page.next_url.is_some();
     store.update_sync_state(&conversation_id, |state| {
-        state.older_cursor = page.next_url.clone();
-        state.has_more = has_more;
+        if state.older_cursor == cursor {
+            state.older_cursor = page.next_url.clone();
+            state.has_more = has_more;
+        }
         if let Some(oldest) = oldest {
             state.oldest_loaded = Some(
                 state
@@ -1379,11 +1385,11 @@ pub async fn load_older_personal(
     // When seeding cursor for an already-cached chat, return only newly-discovered older records
     // (or the batch if we had no prior oldest timestamp) so the spinner stops immediately.
     if cursor.is_none()
-        && let Some(prev) = previously_oldest
+        && let Some(previously_oldest) = previously_oldest
     {
         return Ok(records
             .into_iter()
-            .filter(|record| record.created_at < prev)
+            .filter(|record| record.created_at < previously_oldest)
             .collect());
     }
     Ok(records)
