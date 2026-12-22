@@ -9,7 +9,7 @@ use store::account::Account;
 use store::{ChatRecord, Sidebar, Store};
 use teams_core::{
     Activity, Availability, ChatApp, ChatSection, ChatSectionSettings, CoreEvent, ImageRef,
-    PinnedMessage, PresenceStatus, ScheduledDraft,
+    PinnedMessage, PresenceStatus, ScheduledDraft, is_notes_chat,
 };
 
 use crate::backend::{BackendEvent, ConnectionState, Engine, LiveState};
@@ -418,7 +418,19 @@ pub fn chat_title(chat: &ChatRecord) -> String {
     if chat.title.trim().is_empty() && chat.member_summary.trim().is_empty() {
         return app_base::ui_locale::tr("common.chat");
     }
-    localized_title(chat.display_title())
+    let title = chat.display_title();
+    if is_notes_chat(&chat.id) {
+        return localized_notes_title(title);
+    }
+    localized_title(title)
+}
+
+/// The notes chat is stored as "Name (You)"; "You" is shown in the UI language.
+fn localized_notes_title(title: String) -> String {
+    match title.strip_suffix(" (You)") {
+        Some(name) => format!("{name} ({})", app_base::ui_locale::tr("common.you")),
+        None => title,
+    }
 }
 
 /// Chat titles are stored with the English placeholders of the services ("(only you)",
