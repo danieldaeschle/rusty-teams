@@ -503,8 +503,11 @@ impl ConversationView {
         if open.is_some() {
             self.back_to_threads(cx);
         }
-        if let Some(root_id) = root_id {
-            self.restore_thread(channel_id, root_id, window, cx);
+        // A thread opened offline may have only replies cached: any message of it will do.
+        let Some(root_id) = root_id else { return };
+        let cached = self.app.read(cx).store.thread_messages(channel_id, root_id);
+        if self.in_feed() && cached.is_ok_and(|messages| !messages.is_empty()) {
+            self.open_thread(root_id.to_owned(), window, cx);
         }
     }
 
