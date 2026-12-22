@@ -13,6 +13,8 @@ use std::time::Duration;
 use rodio::Source;
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 
+use crate::notify::second_ringer::SecondRinger;
+
 const POLL: Duration = Duration::from_millis(20);
 static SOUND_OUTPUT: Mutex<Option<String>> = Mutex::new(None);
 static LOGGED_MISSES: LazyLock<Mutex<HashSet<String>>> =
@@ -38,10 +40,9 @@ pub(crate) fn normalized_audio_key(value: &str) -> String {
 
 fn strip_default_prefix(value: &str) -> &str {
     const PREFIX: &str = "default:";
-    if value.len() >= PREFIX.len() && value[..PREFIX.len()].eq_ignore_ascii_case(PREFIX) {
-        &value[PREFIX.len()..]
-    } else {
-        value
+    match value.split_at_checked(PREFIX.len()) {
+        Some((prefix, rest)) if prefix.eq_ignore_ascii_case(PREFIX) => rest,
+        _ => value,
     }
 }
 
@@ -162,20 +163,52 @@ fn selected_output_key() -> Option<String> {
 }
 
 fn find_output_device(key: &str) -> Option<rodio::cpal::Device> {
+    output_devices().find(|device| {
+        let SecondRinger { id, name } = identity(device);
+        is_call_output(&id, &name, key)
+    })
+}
+
+fn output_devices() -> impl Iterator<Item = rodio::cpal::Device> {
     rodio::cpal::default_host()
         .output_devices()
         .ok()
         .into_iter()
         .flatten()
-        .find(|device| {
-            let id = device.id().ok().map(|id| id.1).unwrap_or_default();
-            let name = device
-                .description()
-                .ok()
-                .map(|description| description.name().to_owned())
-                .unwrap_or_default();
-            device_matches_key(&id, &name, key)
-        })
+}
+
+fn identity(device: &rodio::cpal::Device) -> SecondRinger {
+    SecondRinger {
+        id: device_uid(device).unwrap_or_default(),
+        name: device
+            .description()
+            .map(|description| description.name().to_owned())
+            .unwrap_or_default(),
+    }
+}
+
+/// On macOS the calls name their output by its CoreAudio number, cpal by its UID.
+#[cfg(target_os = "macos")]
+fn is_call_output(id: &str, name: &str, key: &str) -> bool {
+    match key.trim().parse::<u32>() {
+        Ok(number) => super::macos_audio_device::device_for_uid(id) == Some(number),
+        Err(_) => device_matches_key(id, name, key),
+    }
+}
+
+/// The UID behind a CoreAudio number, which changes each time the device is connected.
+#[cfg(target_os = "macos")]
+pub fn stable_output_id(key: &str) -> String {
+    key.trim()
+        .parse()
+        .ok()
+        .and_then(super::macos_audio_device::uid_of_device)
+        .unwrap_or_else(|| key.to_owned())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_call_output(id: &str, name: &str, key: &str) -> bool {
+    device_matches_key(id, name, key)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -246,7 +279,6 @@ fn open_shared_device_sink(
         .map_err(|error| error.to_string())
 }
 
-#[cfg(target_os = "macos")]
 fn device_uid(device: &rodio::cpal::Device) -> Option<String> {
     device.id().ok().map(|id| id.1)
 }
@@ -329,7 +361,19 @@ fn play_macos(bytes: Vec<u8>, looped: bool, stop: &AtomicBool) -> Result<(), Str
 
 #[cfg(target_os = "linux")]
 fn pulse_sinks() -> Option<Vec<PulseSink>> {
+    query_pulse_sinks(None)
+}
+
+#[cfg(target_os = "linux")]
+fn default_pulse_sink() -> Option<PulseSink> {
+    query_pulse_sinks(Some("@DEFAULT_SINK@"))?.pop()
+}
+
+/// The sink with this name, or all of them.
+#[cfg(target_os = "linux")]
+fn query_pulse_sinks(name: Option<&str>) -> Option<Vec<PulseSink>> {
     use libpulse_binding::callbacks::ListResult;
+    use libpulse_binding::context::introspect::SinkInfo;
     use libpulse_binding::context::{Context, FlagSet, State};
     use libpulse_binding::mainloop::standard::Mainloop;
 
@@ -352,18 +396,21 @@ fn pulse_sinks() -> Option<Vec<PulseSink>> {
     let done = Arc::new(AtomicBool::new(false));
     let found_cb = Arc::clone(&found);
     let done_cb = Arc::clone(&done);
-    let operation = context
-        .introspect()
-        .get_sink_info_list(move |item| match item {
-            ListResult::Item(info) => found_cb
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push(PulseSink {
-                    name: info.name.as_deref().unwrap_or("").to_owned(),
-                    description: info.description.as_deref().unwrap_or("").to_owned(),
-                }),
-            ListResult::End | ListResult::Error => done_cb.store(true, Ordering::SeqCst),
-        });
+    let collect = move |item: ListResult<&SinkInfo>| match item {
+        ListResult::Item(info) => found_cb
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(PulseSink {
+                name: info.name.as_deref().unwrap_or("").to_owned(),
+                description: info.description.as_deref().unwrap_or("").to_owned(),
+            }),
+        ListResult::End | ListResult::Error => done_cb.store(true, Ordering::SeqCst),
+    };
+    let introspect = context.introspect();
+    let operation = match name {
+        Some(name) => introspect.get_sink_info_by_name(name, collect),
+        None => introspect.get_sink_info_list(collect),
+    };
     while !done.load(Ordering::SeqCst) {
         if std::time::Instant::now() > deadline {
             return None;
@@ -515,6 +562,84 @@ pub fn play_mp3_until(bytes: Vec<u8>, looped: bool, stop: Arc<AtomicBool>) {
     });
 }
 
+/// Rings on a second device too. Nothing plays when the call tones already use that device,
+/// or when it is not connected.
+pub fn play_second_ring(bytes: Vec<u8>, ringer: SecondRinger, stop: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Err(error) = ring_on(&ringer, bytes, &stop) {
+            note_missing_once(
+                &format!("second ringer:{}", ringer.id),
+                format!("sound: secondary ringer: {error}"),
+            );
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn ring_on(ringer: &SecondRinger, bytes: Vec<u8>, stop: &AtomicBool) -> Result<(), String> {
+    let Some(sinks) = pulse_sinks() else {
+        return ring_on_device(ringer, bytes, stop);
+    };
+    let sink = matching_sink(&sinks, &ringer.id)
+        .or_else(|| matching_sink(&sinks, &ringer.name))
+        .ok_or("device not found")?;
+    if sink.name == call_tone_sink(&sinks, selected_output_key(), default_pulse_sink) {
+        return Ok(());
+    }
+    play_on_pulse(Some(&sink.name), &decode(&bytes)?, true, stop)
+}
+
+#[cfg(target_os = "linux")]
+fn call_tone_sink(
+    sinks: &[PulseSink],
+    selected: Option<String>,
+    default: impl FnOnce() -> Option<PulseSink>,
+) -> String {
+    selected
+        .and_then(|key| matching_sink(sinks, &key).cloned())
+        .or_else(default)
+        .map(|sink| sink.name)
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ring_on(ringer: &SecondRinger, bytes: Vec<u8>, stop: &AtomicBool) -> Result<(), String> {
+    ring_on_device(ringer, bytes, stop)
+}
+
+fn ring_on_device(ringer: &SecondRinger, bytes: Vec<u8>, stop: &AtomicBool) -> Result<(), String> {
+    let device = ringer
+        .find_in(output_devices(), identity)
+        .ok_or("device not found")?;
+    if call_tone_device().as_ref().and_then(device_uid) == device_uid(&device) {
+        return Ok(());
+    }
+    let mut sink = open_device_sink(device)?;
+    play_on_rodio(&mut sink, bytes, true, stop)
+}
+
+fn call_tone_device() -> Option<rodio::cpal::Device> {
+    selected_output_key()
+        .and_then(|key| find_output_device(&key))
+        .or_else(|| rodio::cpal::default_host().default_output_device())
+}
+
+#[cfg(target_os = "macos")]
+fn open_device_sink(device: rodio::cpal::Device) -> Result<rodio::MixerDeviceSink, String> {
+    let state = device_uid(&device).and_then(|uid| super::macos_audio_device::read_state(&uid));
+    open_shared_device_sink(device, state.map(|state| state.nominal_rate))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_device_sink(device: rodio::cpal::Device) -> Result<rodio::MixerDeviceSink, String> {
+    rodio::DeviceSinkBuilder::from_device(device)
+        .and_then(|builder| builder.open_stream())
+        .map_err(|error| error.to_string())
+}
+
 pub fn play_mp3(bytes: Vec<u8>) {
     play_mp3_until(bytes, false, Arc::new(AtomicBool::new(false)));
 }
@@ -613,6 +738,40 @@ mod tests {
         assert!(matching_sink(&sinks, "Headset Game").unwrap().name != chat.name);
         assert!(matching_sink(&sinks, "missing output").is_none());
         assert!(matching_sink(&sinks, "Game").is_none());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn an_output_is_saved_by_its_uid_and_not_by_its_number() {
+        for uid in output_devices().filter_map(|device| device_uid(&device)) {
+            let number = super::super::macos_audio_device::device_for_uid(&uid).unwrap();
+            assert_eq!(stable_output_id(&number.to_string()), uid);
+        }
+        assert_eq!(stable_output_id("Speakers"), "Speakers");
+    }
+
+    #[test]
+    fn a_device_name_in_any_script_is_matched() {
+        let sinks = vec![sink("alsa_output.laptop", "笔记本扬声器")];
+        assert!(matching_sink(&sinks, "Speakers").is_none());
+        assert_eq!(
+            matching_sink(&sinks, "笔记本扬声器").map(|found| found.name.as_str()),
+            Some("alsa_output.laptop")
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn call_tones_use_the_selected_sink_or_the_default_one() {
+        let sinks = headset_sinks();
+        let default = || Some(sink("alsa_output.speakers", "Speakers"));
+        let tone_sink = |key: Option<&str>| call_tone_sink(&sinks, key.map(Into::into), default);
+        assert_eq!(
+            tone_sink(Some("Headset Game")),
+            "alsa_output.headset.stereo-game"
+        );
+        assert_eq!(tone_sink(Some("unplugged")), "alsa_output.speakers");
+        assert_eq!(tone_sink(None), "alsa_output.speakers");
     }
 
     #[test]

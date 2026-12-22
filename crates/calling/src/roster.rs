@@ -632,10 +632,15 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         .flat_map(|endpoint| audio_streams(endpoint))
         .filter_map(|stream| source_id(&stream["sourceId"]))
         .collect();
-    let role = ROLE_KEYS
-        .iter()
-        .filter_map(|key| participant[*key].as_str())
-        .find_map(MeetingRole::parse);
+    // Reduced updates can omit the role too.
+    let role = if ROLE_KEYS.iter().all(|key| participant.get(*key).is_none()) {
+        previous.and_then(|member| member.role)
+    } else {
+        ROLE_KEYS
+            .iter()
+            .filter_map(|key| participant[*key].as_str())
+            .find_map(MeetingRole::parse)
+    };
     Member {
         mri: mri.to_owned(),
         display_name,
@@ -896,6 +901,29 @@ mod tests {
         assert!(roster.apply(&delta(json!({"ana": person}))));
         assert_eq!(roster.entries().len(), 1);
         assert!(!roster.entries()[0].on_hold);
+    }
+
+    #[test]
+    fn a_role_stays_until_an_update_names_another_one() {
+        let mut roster = Roster::default();
+        let mut person = participant("Ana", 1, ACTIVE, false, 201);
+        person["meetingRole"] = json!("attendee");
+        roster.apply(&delta(json!({"ana": person})));
+        let mut role_after = |version: u64, change: Value| {
+            let mut update = json!({"version": version, "state": "active"});
+            update
+                .as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            roster.apply(&delta(json!({"ana": update})));
+            roster.entries()[0].role
+        };
+        assert_eq!(role_after(2, json!({})), Some(MeetingRole::Attendee));
+        assert_eq!(
+            role_after(3, json!({"role": "presenter"})),
+            Some(MeetingRole::Presenter)
+        );
+        assert_eq!(role_after(4, json!({"meetingRole": null})), None);
     }
 
     #[test]

@@ -5,6 +5,23 @@ use teams_core::{
     VerticalAlignment, card_content_text, is_account_image_url,
 };
 
+/// Teams' own full width sample writes the setting as `msteams`.
+#[test]
+fn a_card_asking_for_full_width_under_msteams_is_full_width() {
+    let card = |settings: &str| {
+        json!({
+            "type": "AdaptiveCard",
+            settings: {"width": "Full"},
+            "body": [{"type": "TextBlock", "text": "Digest card"}]
+        })
+        .to_string()
+    };
+    assert!(AdaptiveCard::parse(&card("msteams")).unwrap().full_width);
+    assert!(AdaptiveCard::parse(&card("msTeams")).unwrap().full_width);
+    let normal = json!({"type": "AdaptiveCard", "body": [{"type": "TextBlock", "text": "x"}]});
+    assert!(!AdaptiveCard::parse(&normal.to_string()).unwrap().full_width);
+}
+
 fn digest_card() -> String {
     json!({
         "type": "AdaptiveCard",

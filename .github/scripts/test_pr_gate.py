@@ -181,6 +181,24 @@ class GateTests(unittest.TestCase):
             self.assertEqual(self.gate_on(system), [], system)
         self.assertTrue(any(item.startswith("**Tests**") for item in self.gate_on("my laptop")))
 
+    def test_tested_line_accepts_the_app_name_and_a_note_after_the_version(self):
+        def gate(line):
+            return missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux.", line)))
+
+        for line in (
+            "Tested: 0.11.0 (main at 4b62ce13 plus this fix) on Linux (Fedora 43)",
+            "Tested: Rusty Teams 0.11.0 on Windows x64",
+            "Tested: Rusty Teams 0.11.0 Windows AMD64",
+        ):
+            self.assertNotIn("Tests", gate(line), line)
+        for line in (
+            "Tested: 0.11.0 (on Linux)",
+            "Tested: 0.11.0, not on Windows",
+            "Tested: Rusty Teams on Linux",
+            "Tested: 0.11.0\n\nLinux: not run",
+        ):
+            self.assertIn("Tests", gate(line), line)
+
     def test_tested_line_does_not_read_an_architecture_as_a_system(self):
         # Without a distribution name, "arch" on its own is the CPU architecture.
         for excuse in ("arch arm64 only; I have no Linux machine", "arch-specific paths by reading"):
