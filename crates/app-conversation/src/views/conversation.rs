@@ -297,7 +297,7 @@ impl CallChat {
         })
     }
 
-    pub(super) fn matches_view(&self, view: &ConversationView) -> bool {
+    pub fn matches_view(&self, view: &ConversationView) -> bool {
         self.thread_root == view.pinned_thread
             && view
                 .current
