@@ -333,6 +333,11 @@ settings:
       detail: "Wochen, Monate und Datumsauswahl im Kalender beginnen an diesem Tag"
       auto: "Automatisch (%{day})"
   chats:
+    customize_view: "Ansicht anpassen"
+    viewing_chats_channels: "Anzeige von Chats und Kanälen"
+    viewing_chats_channels_detail: "Wählen Sie, wie Chats, Teams und Kanäle in der Seitenleiste angezeigt werden."
+    combined: "Kombiniert"
+    separate: "Getrennt"
     channel_newest_first: "Neueste Aktivität zuerst"
     channel_oldest_first: "Älteste zuerst"
     channel_posts: "Kanalbeiträge"
@@ -2373,6 +2378,9 @@ attachments:
   upload_failed: "Hochladen fehlgeschlagen."
   uploading: "Hochladen %{percent} %"
 card:
+  image_unavailable: "Bild nicht verfügbar"
+  unknown_app: "Unbekannte App"
+  via_app: "Über %{app}"
   collapse: "Einklappen"
   copy_code: "Code kopieren"
   expand_lines: "Erweitern (%{hidden} weitere Zeilen)"
