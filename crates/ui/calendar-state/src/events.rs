@@ -704,6 +704,9 @@ impl CalendarState {
             }
             !pending.replies.is_empty()
         });
+        // The cache kept the answer from before the reply; it is the confirmed one now, also if
+        // the app closes before the reload.
+        self.save_calendar_cache();
     }
 
     /// The grid's answer from before the replies under way on `event`, which is what the cache
@@ -1609,7 +1612,6 @@ mod tests {
         assert_eq!(settled(), NotResponded);
         calendar.update(cx, |state, _| {
             state.reply_went_through(second.number, second.answer);
-            state.save_calendar_cache();
         });
         let mut confirmed = NotResponded;
         for _ in 0..20 {
