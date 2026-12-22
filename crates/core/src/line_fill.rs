@@ -280,6 +280,8 @@ impl<R: Remote> SyncEngine<R> {
             .copied()
             .flatten()
             == Some(listed_at);
+        // The check and the writes below are separate store calls with no wait between them; a
+        // clear and a new listing of the same departure in that moment are not guarded against.
         if !still_listed {
             return Ok(unchanged(true));
         }
@@ -290,7 +292,20 @@ impl<R: Remote> SyncEngine<R> {
         // Written also when the time is not raised: when an earlier try raised it and failed
         // before the line, the retry writes it. A read that did not reach the line within its
         // pages leaves the stored line, as a departure does, until the chat is opened.
-        let line = line_covered && self.store_line(chat_id, &records, None)?;
+        let line = if line_covered {
+            match self.store_line(chat_id, &records, None) {
+                Ok(line) => line,
+                // The raised time is stored: the list shows it although the line failed.
+                Err(error) => {
+                    if raised {
+                        let _ = self.events.send(CoreEvent::SidebarChanged);
+                    }
+                    return Err(error);
+                }
+            }
+        } else {
+            false
+        };
         Ok(DepartureChecked {
             filled: Filled {
                 asked_server: true,

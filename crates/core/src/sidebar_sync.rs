@@ -176,6 +176,12 @@ impl<R: Remote> SyncEngine<R> {
                     .map(|chat| (chat.id, chat.last_message_at))
                     .collect()
             });
+        // A listed departure or rename counts as the listing counts it (`history_cleared`): the
+        // chat keeps its older time, but was active at the departure.
+        let departures = self
+            .store
+            .chat_listed_departures(&timed_ids)
+            .unwrap_or_default();
         let hidden_by_time: Vec<&str> = states
             .iter()
             .filter(|state| {
@@ -183,7 +189,10 @@ impl<R: Remote> SyncEngine<R> {
                     return false;
                 };
                 cached_times.get(&state.id).is_some_and(|last_message_at| {
-                    last_message_at.is_none_or(|last| last.timestamp_millis() <= hidden_at_ms)
+                    let departure = departures.get(&state.id).copied().flatten();
+                    (*last_message_at)
+                        .max(departure)
+                        .is_none_or(|last| last.timestamp_millis() <= hidden_at_ms)
                 })
             })
             .map(|state| state.id.as_str())

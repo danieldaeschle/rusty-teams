@@ -1524,6 +1524,21 @@ async fn a_departure_check_keeps_the_time_when_a_page_read_for_the_line_fails() 
     assert_eq!(fake.chat_links.lock().unwrap().len(), asked);
 }
 
+#[tokio::test]
+async fn a_chat_hidden_before_its_listed_departure_keeps_its_row() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    *fake.chats.lock().unwrap() = vec![listed_with_departure(50)];
+    engine.refresh_sidebar().await.unwrap();
+    // Another client hid the chat at minute 30, after its message and before the departure.
+    let hidden_at = base() + Duration::minutes(30);
+    *fake.timed_hides.lock().unwrap() = vec![(CHAT.to_owned(), hidden_at.timestamp_millis())];
+    engine.refresh_sidebar().await.unwrap();
+    // As the listing counts the departure, the chat stays, at its own time.
+    let record = engine.store().chat(CHAT).unwrap().unwrap();
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(5)));
+}
+
 fn read_gate() -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
     (
         Arc::new(tokio::sync::Notify::new()),
