@@ -215,7 +215,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
     let leftover = leftover_profiles(&leftover_text, &parsed.remaining, data_dir);
     let attempt = parsed.attempts.max(parse_marker(&leftover_text).attempts) + 1;
     app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
-    let successor = successor_session_present(data_dir);
+    let successor = later_sign_in(marker.is_some(), data_dir);
 
     if leftover_file.is_some() && leftover.is_empty() && marker.is_none() {
         let failed =
@@ -378,6 +378,11 @@ fn split_outside_data_dir(
     remaining
         .into_iter()
         .partition(|path| path.starts_with(data_dir))
+}
+
+/// With the marker still there the saved context is the one of the account to remove.
+fn later_sign_in(account_pending: bool, data_dir: &Path) -> bool {
+    !account_pending && successor_session_present(data_dir)
 }
 
 fn successor_session_present(data_dir: &Path) -> bool {
@@ -755,8 +760,8 @@ mod tests {
     #[cfg(unix)]
     use super::remove_all;
     use super::{
-        account_paths, attempts, custom_session, is_account_entry, leftover_profiles, parse_marker,
-        remove, split_outside_data_dir, successor_session_present,
+        account_paths, attempts, custom_session, is_account_entry, later_sign_in,
+        leftover_profiles, parse_marker, remove, split_outside_data_dir, successor_session_present,
     };
     use std::path::PathBuf;
 
@@ -801,6 +806,14 @@ mod tests {
         assert!(!successor_session_present(root.path()));
         std::fs::write(root.path().join("account-context.json"), b"{}").unwrap();
         assert!(successor_session_present(root.path()));
+    }
+
+    #[test]
+    fn a_pending_sign_out_removes_the_account_that_saved_a_context() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("account-context.json"), b"{}").unwrap();
+        assert!(!later_sign_in(true, root.path()));
+        assert!(later_sign_in(false, root.path()));
     }
 
     #[test]

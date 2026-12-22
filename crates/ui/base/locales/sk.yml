@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "Ponechá potlačenie ozveny, ostatné vypne"
     report: "Po každom hovore uložiť testovaciu správu"
     report_detail: "Anonymizované údaje, zostávajú v tomto počítači"
+    no_second_ringer: "Žiadne"
+    second_ringer: "Sekundárne zvonenie"
+    second_ringer_detail: "Pri prichádzajúcom hovore zvoní aj tu"
+    second_ringer_missing: "%{device} (nepripojené)"
     soft_focus_high: "Vysoká"
     soft_focus_low: "Nízka"
     soft_focus_medium: "Stredná"
@@ -570,6 +574,7 @@ install:
   open_release: Otvoriť vydanie
   up_to_date: Rusty Teams je aktuálny
   update_failed: "Kontrola aktualizácií zlyhala: %{detail}"
+  download_failed: "Sťahovanie aktualizácie zlyhalo: %{detail}"
 calls:
   notice:
     not_connected: Zatiaľ nie ste pripojení k Teams
@@ -769,6 +774,18 @@ calls:
     repeat: Opakovanie
     details: Podrobnosti
     details_placeholder: Pridať podrobnosti
+    location: "Miesto"
+    location_placeholder: "Pridať miestnosť alebo miesto"
+    rooms: "Miestnosti"
+    rooms_suggested: "Návrhy"
+    rooms_browse: "Prehľadávať všetky miestnosti"
+    rooms_loading: "Načítavajú sa miestnosti…"
+    rooms_failed: "Miestnosti sa nepodarilo načítať. Miesto môžete stále zadať."
+    rooms_none: "Nenašli sa žiadne miestnosti. Miesto môžete stále zadať."
+    room_available: "Dostupná"
+    room_unavailable: "Nedostupná"
+    rooms_series_hint: "Dostupnosť platí pre prvú schôdzu. Miestnosť môže odmietnuť sériu bez dátumu ukončenia."
+    rooms_not_booked: "Schôdza bola vytvorená, ale miestnosti nemusia byť rezervované: rezervovať ich môže iba Outlook. %{url}"
     teams_link_added: Odkaz na schôdzku Teams bol pridaný
     show_as: Zobraziť ako
     show_as_free: Voľný
@@ -1449,6 +1466,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filtrovať zoznam iba na chaty"
     filter_chat_list_by_meeting_chats_only: "Filtrovať zoznam iba na chaty schôdzí"
     filter_chat_list_by_muted_chats_only: "Filtrovať zoznam iba na stlmené chaty"
+    mark_all_as_read: Označiť všetko ako prečítané
+    collapse_all_sections: Zbaliť všetky sekcie
     filter_chat_list_by_unread_chats_only: "Filtrovať zoznam iba na neprečítané chaty"
     find_in_chat: "Hľadať v chate"
     full_screen: "Celá obrazovka"

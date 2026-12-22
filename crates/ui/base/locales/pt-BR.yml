@@ -403,6 +403,7 @@ install:
   open_release: Abrir release
   up_to_date: O Rusty Teams está atualizado
   update_failed: "Falha ao verificar atualizações: %{detail}"
+  download_failed: "Falha ao baixar a atualização: %{detail}"
 calls:
   notice:
     not_connected: Ainda não conectado ao Teams
@@ -572,6 +573,18 @@ calls:
     repeat: Repetir
     details: Detalhes
     details_placeholder: Adicionar detalhes
+    location: "Local"
+    location_placeholder: "Adicionar uma sala ou local"
+    rooms: "Salas"
+    rooms_suggested: "Sugestões"
+    rooms_browse: "Procurar todas as salas"
+    rooms_loading: "Carregando salas…"
+    rooms_failed: "Não foi possível carregar as salas. Você ainda pode digitar um local."
+    rooms_none: "Nenhuma sala encontrada. Você ainda pode digitar um local."
+    room_available: "Disponível"
+    room_unavailable: "Indisponível"
+    rooms_series_hint: "A disponibilidade é da primeira reunião. Uma sala pode recusar uma série sem data de término."
+    rooms_not_booked: "Reunião criada, mas as salas podem não estar reservadas: só o Outlook pode reservá-las. %{url}"
     teams_link_added: O link de reunião do Teams foi adicionado
 calendar:
   peek:

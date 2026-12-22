@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "Zostawia usuwanie echa, wyłącza resztę"
     report: "Zapisuj raport testowy po każdym połączeniu"
     report_detail: "Spseudonimizowany, zostaje na tym komputerze"
+    no_second_ringer: "Brak"
+    second_ringer: "Dodatkowe urządzenie dzwoniące"
+    second_ringer_detail: "Dzwoni także tutaj, gdy ktoś do Ciebie dzwoni"
+    second_ringer_missing: "%{device} (niepołączone)"
     soft_focus_high: "Wysoka"
     soft_focus_low: "Niska"
     soft_focus_medium: "Średnia"
@@ -570,6 +574,7 @@ install:
   open_release: Otwórz wydanie
   up_to_date: Rusty Teams jest aktualny
   update_failed: "Sprawdzanie aktualizacji nie powiodło się: %{detail}"
+  download_failed: "Pobieranie aktualizacji nie powiodło się: %{detail}"
 calls:
   notice:
     not_connected: Jeszcze nie połączono z Teams
@@ -769,6 +774,18 @@ calls:
     repeat: Powtarzaj
     details: Szczegóły
     details_placeholder: Dodaj szczegóły
+    location: "Lokalizacja"
+    location_placeholder: "Dodaj salę lub lokalizację"
+    rooms: "Sale"
+    rooms_suggested: "Sugestie"
+    rooms_browse: "Przeglądaj wszystkie sale"
+    rooms_loading: "Ładowanie sal…"
+    rooms_failed: "Nie udało się wczytać sal. Nadal możesz wpisać lokalizację."
+    rooms_none: "Nie znaleziono sal. Nadal możesz wpisać lokalizację."
+    room_available: "Dostępna"
+    room_unavailable: "Niedostępna"
+    rooms_series_hint: "Dostępność dotyczy pierwszego spotkania. Sala może odrzucić serię bez daty zakończenia."
+    rooms_not_booked: "Utworzono spotkanie, ale sale mogą nie być zarezerwowane: może je zarezerwować tylko Outlook. %{url}"
     teams_link_added: Dodano link do spotkania w Teams
     show_as: Pokaż jako
     show_as_free: Wolny
@@ -1449,6 +1466,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filtruj listę czatów: tylko czaty"
     filter_chat_list_by_meeting_chats_only: "Filtruj listę czatów: tylko czaty spotkań"
     filter_chat_list_by_muted_chats_only: "Filtruj listę czatów: tylko wyciszone"
+    mark_all_as_read: Oznacz wszystkie jako przeczytane
+    collapse_all_sections: Zwiń wszystkie sekcje
     filter_chat_list_by_unread_chats_only: "Filtruj listę czatów: tylko nieprzeczytane"
     find_in_chat: "Znajdź w czacie"
     full_screen: "Pełny ekran"

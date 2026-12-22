@@ -72,6 +72,10 @@ settings:
     music_mode_detail: Yankı engellemeyi korur, geri kalanını kapatır
     report: Her aramadan sonra bir test raporu kaydet
     report_detail: Takma adlandırılmış, bu bilgisayarda kalır
+    no_second_ringer: "Yok"
+    second_ringer: "İkincil zil"
+    second_ringer_detail: "Biri sizi aradığında burada da çalar"
+    second_ringer_missing: "%{device} (bağlı değil)"
     soft_focus_high: Yüksek
     soft_focus_low: Düşük
     soft_focus_medium: Orta
@@ -570,6 +574,7 @@ install:
   open_release: Sürümü aç
   up_to_date: Rusty Teams güncel
   update_failed: "Güncelleme denetimi başarısız oldu: %{detail}"
+  download_failed: "Güncelleme indirilemedi: %{detail}"
 calls:
   notice:
     not_connected: Henüz Teams'e bağlanılmadı
@@ -769,6 +774,18 @@ calls:
     repeat: "Yinelenme"
     details: Ayrıntılar
     details_placeholder: Ayrıntı ekleyin
+    location: "Konum"
+    location_placeholder: "Oda veya konum ekleyin"
+    rooms: "Odalar"
+    rooms_suggested: "Öneriler"
+    rooms_browse: "Tüm odalara göz at"
+    rooms_loading: "Odalar yükleniyor…"
+    rooms_failed: "Odalar yüklenemedi. Yine de bir konum yazabilirsiniz."
+    rooms_none: "Oda bulunamadı. Yine de bir konum yazabilirsiniz."
+    room_available: "Uygun"
+    room_unavailable: "Uygun değil"
+    rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
+    rooms_not_booked: "Toplantı oluşturuldu, ancak odalar ayrılmamış olabilir: odaları yalnızca Outlook ayırabilir. %{url}"
     teams_link_added: Teams toplantı bağlantısı eklendi
     show_as: Şöyle göster
     show_as_free: Boş
@@ -1449,6 +1466,8 @@ shortcuts:
     filter_chat_list_by_chats_only: Sohbet listesini yalnızca sohbetlere göre filtrele
     filter_chat_list_by_meeting_chats_only: Sohbet listesini yalnızca toplantı sohbetlerine göre filtrele
     filter_chat_list_by_muted_chats_only: Sohbet listesini yalnızca sessize alınan sohbetlere göre filtrele
+    mark_all_as_read: Tümünü okundu olarak işaretle
+    collapse_all_sections: Tüm bölümleri daralt
     filter_chat_list_by_unread_chats_only: Sohbet listesini yalnızca okunmamış sohbetlere göre filtrele
     find_in_chat: Sohbette bul
     full_screen: Tam ekran

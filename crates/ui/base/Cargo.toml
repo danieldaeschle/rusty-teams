@@ -21,6 +21,7 @@ directories.workspace = true
 futures-util = { workspace = true, features = ["io"] }
 gpui-kit.workspace = true
 log = "0.4"
+memmap2 = "0.9"
 ring = "0.17"
 rust-i18n = "4.2"
 rust-i18n-support = { version = "4.2", features = ["codegen"] }

@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "仅保留回声消除，关闭其他音频处理功能"
     report: "每次通话后保存测试报告"
     report_detail: "已做假名化处理，仅保存在此计算机上"
+    no_second_ringer: "无"
+    second_ringer: "辅助响铃设备"
+    second_ringer_detail: "有来电时也在此设备上响铃"
+    second_ringer_missing: "%{device}（未连接）"
     soft_focus_high: "高"
     soft_focus_low: "低"
     soft_focus_medium: "中"
@@ -570,6 +574,7 @@ install:
   open_release: 打开发布页面
   up_to_date: Rusty Teams 已是最新版本
   update_failed: "检查更新失败：%{detail}"
+  download_failed: "下载更新失败：%{detail}"
 calls:
   notice:
     not_connected: 尚未连接到 Teams
@@ -769,6 +774,18 @@ calls:
     repeat: 重复
     details: 详细信息
     details_placeholder: 添加详细信息
+    location: "位置"
+    location_placeholder: "添加会议室或位置"
+    rooms: "会议室"
+    rooms_suggested: "建议"
+    rooms_browse: "浏览所有会议室"
+    rooms_loading: "正在加载会议室…"
+    rooms_failed: "无法加载会议室。你仍可输入位置。"
+    rooms_none: "未找到会议室。你仍可输入位置。"
+    room_available: "可用"
+    room_unavailable: "不可用"
+    rooms_series_hint: "可用性仅针对第一次会议。会议室可能会拒绝没有结束日期的系列会议。"
+    rooms_not_booked: "会议已创建,但会议室可能未预订:只有 Outlook 可以预订。%{url}"
     teams_link_added: 将添加 Teams 会议链接
     show_as: 显示为
     show_as_free: 空闲
@@ -1449,6 +1466,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "在聊天列表中仅显示聊天"
     filter_chat_list_by_meeting_chats_only: "在聊天列表中仅显示会议聊天"
     filter_chat_list_by_muted_chats_only: "在聊天列表中仅显示已静音的聊天"
+    mark_all_as_read: 全部标记为已读
+    collapse_all_sections: 折叠所有分区
     filter_chat_list_by_unread_chats_only: "在聊天列表中仅显示未读聊天"
     find_in_chat: "在聊天中查找"
     full_screen: "全屏"
