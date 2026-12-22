@@ -340,9 +340,15 @@ async fn copy_flow_303_requires_completion_identity_and_destination_readback() {
 async fn copy_flow_redirect_without_identity_stays_unconfirmed() {
     for (status, body) in [
         (303, Value::Null),
-        (303, json!({"status": "inProgress", "resourceId": "copy-id"})),
+        (
+            303,
+            json!({"status": "inProgress", "resourceId": "copy-id"}),
+        ),
         (303, json!({"status": "completed", "resourceId": " "})),
-        (303, json!({"location": "https://example.invalid/never-follow"})),
+        (
+            303,
+            json!({"location": "https://example.invalid/never-follow"}),
+        ),
         (302, json!({"status": "completed", "resourceId": "copy-id"})),
         (0, json!("redirect not exposed")),
     ] {

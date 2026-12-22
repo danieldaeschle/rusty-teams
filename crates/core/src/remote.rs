@@ -1338,7 +1338,10 @@ impl Remote for Graph {
         action: LibraryTransfer,
         cancelled: &std::sync::atomic::AtomicBool,
     ) -> Result<bool> {
-        Ok(Graph::transfer_library_item(self, parent, entry, destination, action, cancelled).await?)
+        Ok(
+            Graph::transfer_library_item(self, parent, entry, destination, action, cancelled)
+                .await?,
+        )
     }
 
     async fn upload_library_file(

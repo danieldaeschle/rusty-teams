@@ -91,7 +91,9 @@ impl<R: Remote> SyncEngine<R> {
         entry: &DriveEntry,
         cancelled: &std::sync::atomic::AtomicBool,
     ) -> Result<bool> {
-        self.remote.delete_library_item(folder, entry, cancelled).await
+        self.remote
+            .delete_library_item(folder, entry, cancelled)
+            .await
     }
 
     pub async fn library_destination(&self, folder: &DriveFolder) -> Result<DriveFolder> {
