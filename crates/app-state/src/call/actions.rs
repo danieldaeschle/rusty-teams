@@ -2187,7 +2187,8 @@ impl AppState {
     /// A channel meeting started here has no post yet: the calling service posts "Meeting
     /// started" once the call runs. Its id anchors the meeting chat and a later rejoin, which
     /// without it would start another meeting. Only a meeting we organize is ours: another
-    /// meeting running in the same channel keeps its own post.
+    /// meeting running in the same channel keeps its own post. A call held for another one is
+    /// anchored too, so its chat works once it is resumed.
     fn anchor_started_channel_meeting(
         &mut self,
         conversation_id: &str,
@@ -2207,9 +2208,10 @@ impl AppState {
         };
         let Some(target) = self
             .call
-            .as_mut()
-            .and_then(|call| call.meeting_target.as_mut())
-            .filter(|target| {
+            .iter_mut()
+            .chain(self.held_call.iter_mut())
+            .filter_map(|call| call.meeting_target.as_mut())
+            .find(|target| {
                 target.thread_id == conversation_id
                     && target.message_id.is_none()
                     && organized_by(meeting, &target.organizer_id)
@@ -3941,6 +3943,13 @@ mod tests {
                 state.apply_live_meeting(channel.into(), Some(mine("2")), cx);
                 let target = state.call.as_ref().unwrap().meeting_target.clone().unwrap();
                 assert_eq!(target.message_id.as_deref(), Some("1790000000000"));
+                // Held for another call before its post arrived: resuming finds the post.
+                let mut held = state.call.take().unwrap();
+                held.meeting_target.as_mut().unwrap().message_id = None;
+                state.held_call = Some(held);
+                state.apply_live_meeting(channel.into(), Some(mine("1790000000001")), cx);
+                let target = state.held_call.as_ref().unwrap().meeting_target.clone();
+                assert_eq!(target.unwrap().message_id.as_deref(), Some("1790000000001"));
             })
         });
     }
