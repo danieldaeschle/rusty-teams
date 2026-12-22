@@ -1786,7 +1786,26 @@ fn bot_messages() -> Vec<MessageRecord> {
             ]
         }),
     ));
+    messages.push(bot_card_message(
+        "full-width",
+        at(0, 16, 7),
+        &full_width_card(),
+    ));
     messages
+}
+
+/// A card asking for the full width as Teams documents it, with a stretched bar across it.
+fn full_width_card() -> serde_json::Value {
+    let (option, _, percent) = POLL_RESULTS[0];
+    serde_json::json!({
+        "type": "AdaptiveCard",
+        "msteams": {"width": "Full"},
+        "body": [
+            {"type": "TextBlock", "weight": "bolder", "text": "Weekly digest"},
+            {"type": "TextBlock", "wrap": true, "isSubtle": true, "text": format!("Full width card. Most votes: {option}, {percent}%.")},
+            {"type": "Image", "url": poll_bar_url(percent), "size": "stretch", "spacing": "small", "altText": format!("{percent}%")}
+        ]
+    })
 }
 
 /// A Forms-style poll result: per option its name, the votes and a stretched percentage bar image without a height.
