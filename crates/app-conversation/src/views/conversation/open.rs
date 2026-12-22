@@ -1282,7 +1282,7 @@ impl ConversationView {
             Ok(Err(error)) => self.fail_sync(generation, short_error(&error), cx),
             Err(error) => self.fail_sync(generation, short_error(&error), cx),
         }
-        self.rebuild(false, cx);
+        self.rebuild_in_background(cx);
         self.settle_progress(generation, cx);
     }
 
@@ -1554,7 +1554,7 @@ impl ConversationView {
                     return;
                 };
                 sync.receipts = false;
-                this.rebuild(false, cx);
+                this.rebuild_in_background(cx);
                 this.settle_progress(generation, cx);
             })
             .ok();
@@ -1615,8 +1615,8 @@ impl ConversationView {
         {
             if current.opening {
                 current.divider_read = true;
-            } else if current.first_unread.take().is_some() {
-                self.rebuild(false, cx);
+            } else if current.first_unread.is_some() {
+                self.drop_divider(cx);
             }
         }
     }

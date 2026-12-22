@@ -2851,6 +2851,31 @@ mod tests {
         });
     }
 
+    #[gpui_kit::test]
+    fn a_finished_fetch_shows_its_messages_without_building_on_the_ui_thread(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        cx.run_until_parked();
+        let shows = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let rows = view.read(cx).rows.borrow();
+                rows.iter().any(|row| row.key() == "fetched")
+            })
+        };
+        view.update(cx, |view, cx| {
+            let store = view.app.read(cx).store.clone();
+            let mut fetched = store.messages(&chat_id, None, 1).unwrap().remove(0);
+            fetched.message_id = "fetched".into();
+            fetched.created_at += chrono::Duration::minutes(1);
+            store.upsert_messages(&[fetched]).unwrap();
+            view.finish_fetch(view.sync_generation, Ok(Ok(())), cx);
+        });
+        assert!(!shows(cx));
+        cx.run_until_parked();
+        assert!(shows(cx));
+    }
+
     /// Opens the unread demo chat in an active window and returns whether the divider shows.
     fn divider_after_opening_unread(
         demo_sync: Option<std::time::Duration>,
@@ -3361,6 +3386,7 @@ mod tests {
             sync.receipts = true;
             sync.empty_cache = true;
             view.finish_fetch(view.sync_generation, Ok(Err(missing_thread())), cx);
+            view.rebuild(false, cx);
             let current = view.current.as_ref().unwrap();
             assert_eq!(current.quiet_retries, 0);
             assert!(!current.sync.running());
@@ -3372,6 +3398,7 @@ mod tests {
             assert!(view.app.read(cx).store.sync_state(PAIR).unwrap().is_none());
 
             view.finish_fetch(view.sync_generation, Ok(Ok(())), cx);
+            view.rebuild(false, cx);
             assert!(matches!(view.rows.borrow().as_slice(), [Row::LoadOlder]));
 
             view.current.as_mut().unwrap().sync.empty_cache = false;
