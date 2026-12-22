@@ -87,6 +87,7 @@ settings:
     preview_truncated: Es werden die ersten 256 KB angezeigt
     preview_binary: Diese Datei ist kein Klartext und kann hier nicht angezeigt werden.
     preview_error: Diese Datei konnte nicht gelesen werden.
+    open_folder_failed: Dieser Ordner konnte nicht geöffnet werden.
     version: Version
     platform: Plattform
     locale: Sprache und Zeitzone

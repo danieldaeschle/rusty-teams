@@ -85,6 +85,7 @@ settings:
     preview_truncated: 最初の 256 KB を表示しています
     preview_binary: このファイルはプレーン テキストではないため、ここではプレビューできません。
     preview_error: このファイルを読み込めませんでした。
+    open_folder_failed: このフォルダーを開けませんでした。
     version: バージョン
     platform: プラットフォーム
     locale: 言語とタイム ゾーン
