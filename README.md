@@ -223,6 +223,7 @@ Google Calendar refresh tokens use the OS keyring, keyed by account id; access t
 | Crate | Job |
 |---|---|
 | `app` | Binary `teams`: main window, sign-in, loaded orgs, quitting |
+| `app-agents-state` | Agent runs, MCP server state, proposals, activity center |
 | `app-state` | Session the window reads and writes: chats, rows, call actions |
 | `app-call-model` | Call window state: tiles, roster, stage, captions |
 | `app-conversation` | The open chat or channel: messages, posts, reactions, proposals |
@@ -238,8 +239,10 @@ Google Calendar refresh tokens use the OS keyring, keyed by account id; access t
 | `app-viewers` | Image, video and text viewer, Mermaid diagrams |
 | `app-cards` | Adaptive cards and task dialogs |
 | `app-widgets` | Shared views that read the app state: avatar, title bar, shortcuts |
-| `app-ui-kit` | Shared widgets: message text, layout, settings controls |
-| `app-base` | Theme, formatting, diagnostics, images, updater |
+| `app-ui-kit` | Theme, emoji, message text, layout, plain widgets |
+| `app-desktop` | Tray, badge, toasts, sounds, one running instance |
+| `app-demo` | Sample content of the demo |
+| `app-base` | Languages, formatting, diagnostics, downloads, updater |
 | `agents` | Local coding-agent CLIs: profiles, actions, running a prompt |
 | `core` | Sync engine, draft model, people ranking, cards |
 | `store` | SQLite cache, migrations, search, image file cache |

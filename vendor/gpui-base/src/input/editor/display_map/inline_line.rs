@@ -215,10 +215,14 @@ impl InputLine {
             },
         }
     }
-    /// How far the rows below this one move to the right to line up with the text at `ix`. In a
-    /// row that starts on the right the indent is on that side.
+    /// How far the rows below this one are indented to line up with the text at `ix`. Negative in
+    /// a row that starts on the right, where the indent is on that side.
     pub(crate) fn indent_width(&self, ix: usize) -> Pixels {
-        (self.x_for_index(ix) - self.x_for_index(0)).max(px(0.))
+        if self.starts_right() {
+            self.x_for_index(ix) - self.width
+        } else {
+            self.x_for_index(ix) - self.x_for_index(0)
+        }
     }
     /// The stretches that a range takes in this row, from left to right. Only right-to-left
     /// text can take more than one.

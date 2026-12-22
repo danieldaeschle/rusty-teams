@@ -94,7 +94,9 @@ fn every_listed_shortcut_resolves_to_its_action(cx: &mut TestAppContext) {
     for shortcut in SHORTCUTS {
         let contexts: &[&str] = match shortcut.scope {
             Scope::Global | Scope::OutsideComposer => &["AppShell"],
-            Scope::GlobalOverTextFields | Scope::OutsideTextFields => &["AppShell"],
+            Scope::GlobalOverTextFields
+            | Scope::OutsideTextFields
+            | Scope::OutsideMacTextFields => &["AppShell"],
             Scope::Composer => &["AppShell", "Composer"],
         };
         assert_eq!(
@@ -132,6 +134,17 @@ fn push_to_talk_is_not_bound_while_typing_in_a_text_field(cx: &mut TestAppContex
         bound_action(cx, "ctrl-space", &["AppShell", "Composer", "Input"]),
         None
     );
+}
+
+/// On a Mac, Option+Q types a character.
+#[gpui_kit::test]
+fn collapse_all_leaves_typing_alone_on_a_mac(cx: &mut TestAppContext) {
+    registered(cx);
+    let collapse = Some(action_for("Collapse all sections"));
+    let typing = bound_action(cx, "alt-q", &["AppShell", "Composer", "Input"]);
+    assert_eq!(bound_action(cx, "alt-q", &["AppShell"]), collapse);
+    assert_eq!(typing.is_none(), cfg!(target_os = "macos"));
+    assert!(typing.is_none() || typing == collapse);
 }
 
 #[gpui_kit::test]

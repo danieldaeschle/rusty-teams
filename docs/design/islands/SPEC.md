@@ -7,9 +7,9 @@ Referenced from `GUARDRAILS.md` (Look may differ from Teams; content and behavio
 Code anchors:
 
 - Shell: `crates/app/src/views/shell.rs` (`islands`, `Render for AppShell`)
-- Layout constants: `crates/app-ui-kit/src/layout.rs`
-- Theme apply + accessors: `crates/app-base/src/theme.rs`
-- Palette roles: `crates/app-base/src/theme/schemes.rs`
+- Layout constants: `crates/ui/ui-kit/src/layout.rs`
+- Theme apply + accessors: `crates/ui/ui-kit/src/theme.rs`
+- Palette roles: `crates/ui/ui-kit/src/theme/schemes.rs`
 
 This document codifies the current look. It is not a redesign brief.
 
@@ -31,7 +31,7 @@ Island row (left → right):
 
 Modals and peeks render above the shell (settings, shortcuts, forward, status, agent start, calendar event peek, profile card, and similar). An active call or meeting uses a dedicated call window; the main window stays free for chat. See `GUARDRAILS.md` and ADR 0001.
 
-Call window (`crates/app-call/src/views/call_view.rs`, `render_call_view`), inside the window's `ISLAND_GAP` inset:
+Call window (`crates/ui/call/src/views/call_view.rs`, `render_call_view`), inside the window's `ISLAND_GAP` inset:
 
 1. Toolbar island across the whole call: title, timer and status left, controls centred, Leave right. Selector `shell/islands/main/call-header`.
 2. Below it, `ISLAND_GAP` apart, one row: the stage island (banners at its top, then the stage) and the side panel islands (chat, transcript, people) to its right. The panels take at most 80 % of the row and never change the toolbar. In full screen the islands lose their radius and the toolbar hides with the other chrome.
@@ -50,11 +50,11 @@ Do not invent a second primary island beside the main slot, or a new chrome band
 
 A new surface type is allowed only when a feature change names it and this file is extended in the same change.
 
-Elevation helpers: `ElevatedSurface` in `crates/app-base/src/theme.rs` (`flyout_surface`, `nested_flyout_surface`, `dialog_surface`, `toast_surface`). Prefer those over ad-hoc shadows.
+Elevation helpers: `ElevatedSurface` in `crates/ui/ui-kit/src/theme.rs` (`flyout_surface`, `nested_flyout_surface`, `dialog_surface`, `toast_surface`). Prefer those over ad-hoc shadows.
 
 ## Measure
 
-Canonical values live in `crates/app-ui-kit/src/layout.rs` and theme apply. Do not introduce new spacing or radius literals in views.
+Canonical values live in `crates/ui/ui-kit/src/layout.rs` and theme apply. Do not introduce new spacing or radius literals in views.
 
 | Token | Value | Role |
 |-------|------:|------|
@@ -73,7 +73,7 @@ Gaps between islands use `ISLAND_GAP` only. New screens reuse these constants; t
 
 ## Colour
 
-Use palette roles from `Palette` in `crates/app-base/src/theme/schemes.rs`, exposed as `theme::…` helpers or GPUI theme tokens after `theme::apply`. Views must not hard-code raw hex for product chrome.
+Use palette roles from `Palette` in `crates/ui/ui-kit/src/theme/schemes.rs`, exposed as `theme::…` helpers or GPUI theme tokens after `theme::apply`. Views must not hard-code raw hex for product chrome.
 
 Core roles (non-exhaustive; prefer an existing role over inventing a hex):
 
