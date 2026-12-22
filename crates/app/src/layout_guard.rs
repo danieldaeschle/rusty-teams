@@ -295,7 +295,7 @@ pub(crate) mod frames {
     use crate::views::calendar_picker::{CALENDAR_PANE_TAG, MINI_MONTH_TAG};
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG,
-        CALENDAR_SPAN_BUTTON_TAG,
+        CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG,
     };
     const CHAT_FILTER_TAGS: &[&str] = &[FILTER_TAG, FILTER_PILLS_TAG];
     const CHAT_FILTER_OPEN_TAGS: &[&str] = &[FILTER_INPUT_TAG, FILTER_EMPTY_TAG];
@@ -5097,6 +5097,64 @@ pub(crate) mod frames {
             f32::from(button.size.width) >= needed,
             "view button {button:?} has no room for its icon, arrow and padding ({needed} px)"
         );
+    }
+
+    /// A colleague's calendar stands beside the own one. Both keep readable days in a narrow
+    /// window: the row of calendars scrolls sideways and stays inside the calendar.
+    #[gpui_kit::test]
+    fn a_ticked_colleague_makes_the_calendar_scroll_sideways(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1024.), px(640.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        let bounds = |visual: &mut VisualTestContext, tag: &'static str| {
+            collect(visual, Some(tag));
+            visual.debug_bounds(tag).expect(tag)
+        };
+        let panels = bounds(&mut visual, CALENDAR_PANELS_TAG);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width, "one calendar fits");
+
+        let state = visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx)
+        });
+        let person =
+            visual.update(|_, cx| state.read(cx).people_calendars.list.people[0].id.clone());
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.toggle_person_calendar(&person, cx))
+        });
+        visual.run_until_parked();
+        assert_eq!(bounds(&mut visual, CALENDAR_PANELS_TAG), panels);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert!(
+            days.size.width > panels.size.width,
+            "{days:?} in {panels:?}"
+        );
+
+        // Merged, everyone shares one grid, which fits.
+        let merge = |visual: &mut VisualTestContext, on: bool| {
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    state.update_calendar_prefs(|prefs| prefs.merge_people = on, cx)
+                })
+            });
+            visual.run_until_parked();
+        };
+        merge(&mut visual, true);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width);
+        merge(&mut visual, false);
+
+        // "Show this only" leaves one calendar, which fits again.
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.show_only_person_calendar(&person, cx))
+        });
+        visual.run_until_parked();
+        assert!(!visual.update(|_, cx| state.read(cx).own_calendars_shown()));
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width);
     }
 
     /// Opens Calls in the narrowest window at `zoom` and returns History's filters, each

@@ -138,6 +138,9 @@ pub struct CalendarPrefs {
     /// A click on a meeting opens its full details instead of the small card. Off by default, as
     /// Teams always opens the card first.
     pub open_expanded: bool,
+    /// People's calendars share one grid with the own calendar, as in Outlook. Off by default:
+    /// Teams shows them side by side.
+    pub merge_people: bool,
 }
 
 impl CalendarPrefs {

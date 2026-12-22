@@ -1127,6 +1127,32 @@ calendar:
     add_calendar: Додати календар
     my_calendars: Мої календарі
     outlook_groups: Групи
+    people_calendars: "Календарі людей"
+    show_this_only: "Показати лише цей"
+    hide_calendar: "Приховати цей календар"
+    people_not_saved: "Зміну не збережено у вашому обліковому записі."
+    person_not_loaded: "Не вдалося завантажити цей календар."
+    color: "Колір"
+    color_automatic: "Автоматично"
+    color_custom: "Власний"
+    color_hue: "Відтінок"
+    color_saturation: "Насиченість"
+    color_brightness: "Яскравість"
+    move_up: "Вгору"
+    move_down: "Вниз"
+    move_to: "Перемістити до"
+    rename_group: "Перейменувати"
+    delete_group: "Видалити"
+    delete_group_text: "Групу %{name} буде видалено."
+    new_group: "Нова група календарів"
+    group_name: "Назва групи"
+    arrange_by_name: "Упорядкувати за назвою"
+    add_from_directory: "Додати з каталогу"
+    add_from_directory_hint: "Виберіть людей зі своєї організації, щоб бачити їхні календарі."
+    add_other_calendar: "Інші календарі"
+    merge: "Об’єднати"
+    merge_tip: "Показати всі вибрані календарі в одному поданні"
+    split_tip: "Показати календарі поруч"
     outlook_no_access: Немає доступу
     show_all: Показати всі
     show_fewer: Показати менше

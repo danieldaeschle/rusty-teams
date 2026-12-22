@@ -17,6 +17,40 @@ use chatsvc::{
 use crate::CalendarState;
 use crate::runtime;
 
+fn own_calendars_shown(accounts: &CalendarAccounts) -> bool {
+    accounts.outlook_selected
+        || accounts.outlook_calendars.iter().any(|c| c.selected)
+        || accounts
+            .google_accounts
+            .iter()
+            .any(|account| account.calendars.iter().any(|c| c.selected))
+        || accounts
+            .caldav_accounts
+            .iter()
+            .any(|account| account.calendars.iter().any(|c| c.selected))
+        || accounts.ics_subscriptions.iter().any(|c| c.selected)
+}
+
+fn turn_own_calendars_off(accounts: &mut CalendarAccounts) {
+    accounts.outlook_selected = false;
+    for calendar in &mut accounts.outlook_calendars {
+        calendar.selected = false;
+    }
+    for account in &mut accounts.google_accounts {
+        for calendar in &mut account.calendars {
+            calendar.selected = false;
+        }
+    }
+    for account in &mut accounts.caldav_accounts {
+        for calendar in &mut account.calendars {
+            calendar.selected = false;
+        }
+    }
+    for subscription in &mut accounts.ics_subscriptions {
+        subscription.selected = false;
+    }
+}
+
 impl CalendarState {
     pub fn calendar_accounts(&self) -> CalendarAccounts {
         load_calendar_accounts(&self.store)
@@ -294,6 +328,21 @@ impl CalendarState {
         self.save_outlook_selection(&accounts, cx);
     }
 
+    /// Whether any calendar besides the people's calendars is on.
+    pub fn own_calendars_shown(&self) -> bool {
+        own_calendars_shown(&load_calendar_accounts(&self.store))
+    }
+
+    /// Turns every calendar off except the people's calendars, which have their own ticks.
+    pub fn hide_own_calendars(&mut self, cx: &mut Context<Self>) {
+        let mut accounts = load_calendar_accounts(&self.store);
+        if !own_calendars_shown(&accounts) {
+            return;
+        }
+        turn_own_calendars_off(&mut accounts);
+        self.save_outlook_selection(&accounts, cx);
+    }
+
     fn save_outlook_selection(&mut self, accounts: &CalendarAccounts, cx: &mut Context<Self>) {
         let _ = save_calendar_accounts(&self.store, accounts);
         self.refresh_calendar(cx);
@@ -478,4 +527,28 @@ async fn finish_google_connect(
     accounts.connect_google(account);
     save_calendar_accounts(&store, &accounts).map_err(|error| describe_store(&error))?;
     Ok(email)
+}
+
+#[cfg(test)]
+mod own_calendar_tests {
+    use super::*;
+
+    #[test]
+    fn turning_the_own_calendars_off_reaches_every_source() {
+        let mut accounts = CalendarAccounts {
+            outlook_calendars: vec![store::OutlookCalendarInfo::new(
+                "holidays", "Holidays", false,
+            )],
+            ics_subscriptions: vec![store::IcsSubscription {
+                id: "ics".into(),
+                url: "https://example.com/a.ics".into(),
+                summary: "Feed".into(),
+                selected: true,
+            }],
+            ..CalendarAccounts::default()
+        };
+        assert!(own_calendars_shown(&accounts));
+        turn_own_calendars_off(&mut accounts);
+        assert!(!own_calendars_shown(&accounts));
+    }
 }

@@ -635,6 +635,32 @@ calendar:
     add_calendar: Agenda toevoegen
     my_calendars: "Mijn agenda's"
     outlook_groups: Groepen
+    people_calendars: "Agenda's van personen"
+    show_this_only: "Alleen deze weergeven"
+    hide_calendar: "Deze agenda verbergen"
+    people_not_saved: "De wijziging is niet opgeslagen in je account."
+    person_not_loaded: "Deze agenda kan niet worden geladen."
+    color: "Kleur"
+    color_automatic: "Automatisch"
+    color_custom: "Aangepast"
+    color_hue: "Tint"
+    color_saturation: "Verzadiging"
+    color_brightness: "Helderheid"
+    move_up: "Omhoog"
+    move_down: "Omlaag"
+    move_to: "Verplaatsen naar"
+    rename_group: "Naam wijzigen"
+    delete_group: "Verwijderen"
+    delete_group_text: "De groep %{name} wordt verwijderd."
+    new_group: "Nieuwe agendagroep"
+    group_name: "Groepsnaam"
+    arrange_by_name: "Op naam rangschikken"
+    add_from_directory: "Toevoegen uit adreslijst"
+    add_from_directory_hint: "Selecteer personen uit je organisatie om hun agenda's te zien."
+    add_other_calendar: "Andere agenda's"
+    merge: "Samenvoegen"
+    merge_tip: "Alle geselecteerde agenda's in één weergave tonen"
+    split_tip: "Agenda's naast elkaar tonen"
     outlook_no_access: Geen toegang
     show_all: Alles tonen
     show_fewer: Minder tonen

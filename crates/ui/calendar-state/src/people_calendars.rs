@@ -1,0 +1,764 @@
+//! "People's calendars": colleagues from the Outlook calendar list, each drawn in its own
+//! block of days beside the user's calendar. The list and the ticks live in the account.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use chatsvc::outlook_people_calendars::{
+    PeopleGroup, PeopleList, PersonCalendar, add_people_calendars, arrange_people_by_name,
+    color_person_calendar, create_people_group, delete_people_group, move_person_calendar,
+    read_people_calendars, remove_person_calendar, rename_people_group, select_people_calendars,
+    step_people_group, step_person_calendar,
+};
+use chatsvc::{Calendar, CalendarEvent, CalendarSource, PersonSchedule, ScheduleItem, ShowAs};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
+use gpui_kit::Context;
+use tokio::sync::oneshot;
+
+use crate::CalendarState;
+use crate::call::schedule::{Invitee, attendee_for};
+use crate::call::week_grid::local_midnight;
+
+/// The list changes rarely: ask again at most this often.
+const LIST_REFRESH: Duration = Duration::from_secs(10 * 60);
+/// Graph's limit for one `getSchedule` request.
+const SCHEDULES_PER_REQUEST: usize = 20;
+const CACHE_KEY: &str = "people_calendars";
+
+/// The colours Teams offers for a calendar.
+pub const PERSON_COLORS: [u32; 15] = [
+    0x0000_78d4,
+    0x0000_cc6a,
+    0x00f7_630c,
+    0x00b1_46c2,
+    0x00fd_e300,
+    0x0003_8387,
+    0x00d1_3438,
+    0x0000_99bc,
+    0x00bf_0077,
+    0x0010_7c10,
+    0x008e_562e,
+    0x005c_2e91,
+    0x0069_797e,
+    0x00a4_262c,
+    0x0000_27b4,
+];
+
+type Range = (DateTime<Utc>, DateTime<Utc>);
+
+#[derive(Debug, Clone, Default)]
+pub struct PersonWeek {
+    pub events: Vec<CalendarEvent>,
+    /// The person's calendar did not load; the earlier events stay.
+    pub failed: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PeopleCalendars {
+    pub list: PeopleList,
+    weeks: HashMap<String, PersonWeek>,
+    listed: Option<Instant>,
+    /// Counts the user's ticks: a list asked for before the last one is out of date.
+    changes: u64,
+    /// Ticks on their way to the account, which still answers with the old ones.
+    saving: usize,
+    request: u64,
+}
+
+impl PeopleCalendars {
+    pub fn selected(&self) -> impl Iterator<Item = &PersonCalendar> {
+        self.list.people.iter().filter(|person| person.selected)
+    }
+
+    pub fn week(&self, id: &str) -> Option<&PersonWeek> {
+        self.weeks.get(id)
+    }
+
+    /// One colour per person, in list order. "Automatic" takes the colours nobody picked, so
+    /// people stay apart where their calendars share a grid. It goes by address, so a person
+    /// keeps the colour when the list is sorted.
+    pub fn colors(&self) -> Vec<u32> {
+        let people = &self.list.people;
+        let picked: Vec<u32> = people.iter().filter_map(|person| person.color).collect();
+        let mut free: Vec<u32> = PERSON_COLORS
+            .into_iter()
+            .filter(|color| !picked.contains(color))
+            .collect();
+        if free.is_empty() {
+            free = PERSON_COLORS.to_vec();
+        }
+        let mut automatic: Vec<usize> = (0..people.len())
+            .filter(|&index| people[index].color.is_none())
+            .collect();
+        automatic.sort_by(|&left, &right| people[left].email.cmp(&people[right].email));
+        let mut colors: Vec<u32> = people
+            .iter()
+            .map(|person| person.color.unwrap_or_default())
+            .collect();
+        for (place, index) in automatic.into_iter().enumerate() {
+            colors[index] = free[place % free.len()];
+        }
+        colors
+    }
+
+    fn add_demo(&mut self, added: &[Invitee]) {
+        for new in added {
+            let known = self
+                .list
+                .people
+                .iter_mut()
+                .find(|person| person.name == new.name);
+            if let Some(person) = known {
+                person.selected = true;
+                continue;
+            }
+            self.list.people.push(PersonCalendar {
+                id: format!("demo-{}", new.user_id),
+                name: new.name.clone(),
+                email: new.mail.clone().unwrap_or_default(),
+                color: None,
+                selected: true,
+                group: DEMO_PEOPLE.to_owned(),
+                order: String::new(),
+            });
+        }
+    }
+
+    fn list_due(&self) -> bool {
+        self.saving == 0
+            && self
+                .listed
+                .is_none_or(|listed| listed.elapsed() >= LIST_REFRESH)
+    }
+
+    /// Sets the ticks and returns what changed, for the account.
+    fn select(&mut self, on: impl Fn(&PersonCalendar) -> bool) -> Vec<(String, bool)> {
+        let mut changed = Vec::new();
+        for person in &mut self.list.people {
+            let wanted = on(person);
+            if person.selected != wanted {
+                person.selected = wanted;
+                changed.push((person.id.clone(), wanted));
+            }
+        }
+        changed
+    }
+}
+
+/// A change of the list on its way to the account.
+enum PeopleChange {
+    Ticks(Vec<(String, bool)>),
+    Color(String, Option<u32>),
+    Remove(String),
+    Step { id: String, up: bool },
+    Move { id: String, group: String },
+    Arrange(String),
+    NewGroup(String),
+    RenameGroup { group: String, name: String },
+    DeleteGroup(String),
+    StepGroup { group: String, up: bool },
+}
+
+impl PeopleChange {
+    async fn save(self, session: &session::Session) -> chatsvc::Result<()> {
+        match self {
+            PeopleChange::Ticks(changed) => select_people_calendars(session, &changed).await,
+            PeopleChange::Color(id, color) => color_person_calendar(session, &id, color).await,
+            PeopleChange::Remove(id) => remove_person_calendar(session, &id).await,
+            PeopleChange::Step { id, up } => step_person_calendar(session, &id, up).await,
+            PeopleChange::Move { id, group } => move_person_calendar(session, &id, &group).await,
+            PeopleChange::Arrange(group) => arrange_people_by_name(session, &group).await,
+            PeopleChange::NewGroup(name) => create_people_group(session, &name).await,
+            PeopleChange::RenameGroup { group, name } => {
+                rename_people_group(session, &group, &name).await
+            }
+            PeopleChange::DeleteGroup(group) => delete_people_group(session, &group).await,
+            PeopleChange::StepGroup { group, up } => step_people_group(session, &group, up).await,
+        }
+    }
+}
+
+/// A person's entries as read-only calendar events.
+fn person_events(person: &PersonCalendar, items: &[ScheduleItem]) -> Vec<CalendarEvent> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| CalendarEvent {
+            object_id: format!("person-{}-{index}", person.id),
+            subject: item
+                .subject
+                .clone()
+                .unwrap_or_else(|| status_text(item.show_as)),
+            start: item.start,
+            end: item.end,
+            show_as: item.show_as,
+            location: item.location.clone(),
+            source: CalendarSource::OutlookOther,
+            sources: vec![CalendarSource::OutlookOther],
+            account_id: Some("person".to_owned()),
+            calendar_id: Some(person.id.clone()),
+            ..CalendarEvent::default()
+        })
+        .collect()
+}
+
+fn status_text(show_as: ShowAs) -> String {
+    app_base::ui_locale::tr(match show_as {
+        ShowAs::Free => "calls.meeting.show_as_free",
+        ShowAs::Tentative => "calls.meeting.show_as_tentative",
+        ShowAs::OutOfOffice => "calls.meeting.show_as_out_of_office",
+        ShowAs::WorkingElsewhere => "calls.meeting.show_as_working_elsewhere",
+        ShowAs::Busy => "calls.meeting.show_as_busy",
+    })
+}
+
+fn person_week(person: &PersonCalendar, schedules: &[PersonSchedule]) -> Option<PersonWeek> {
+    let schedule = schedules
+        .iter()
+        .find(|schedule| schedule.email.eq_ignore_ascii_case(&person.email))?;
+    schedule.error.is_none().then(|| PersonWeek {
+        events: person_events(person, &schedule.items),
+        failed: false,
+    })
+}
+
+/// One result per person; `None` when that person's calendar did not load.
+async fn fetch_weeks(
+    calendar: &Calendar,
+    people: &[PersonCalendar],
+    (from, to): Range,
+) -> Vec<(String, Option<PersonWeek>)> {
+    let mut weeks = Vec::with_capacity(people.len());
+    for chunk in people.chunks(SCHEDULES_PER_REQUEST) {
+        let emails: Vec<String> = chunk.iter().map(|person| person.email.clone()).collect();
+        let schedules = match calendar.schedules(&emails, from, to).await {
+            Ok(schedules) => schedules,
+            Err(error) => {
+                crate::diagnostics::record(format!("calendar: people not loaded: {error}"));
+                Vec::new()
+            }
+        };
+        weeks.extend(
+            chunk
+                .iter()
+                .map(|person| (person.id.clone(), person_week(person, &schedules))),
+        );
+    }
+    weeks
+}
+
+impl CalendarState {
+    /// Reads the list when it is due and the ticked people's days of the visible range.
+    pub(crate) fn load_people_calendars(&mut self, range: Range, cx: &mut Context<Self>) {
+        let Some(engine) = self.engine(cx) else {
+            return;
+        };
+        if self.people_calendars.listed.is_none() && self.people_calendars.list.people.is_empty() {
+            self.people_calendars.list = cached_people(&self.store);
+        }
+        let known = self.people_calendars.list.people.clone();
+        let list_due = self.people_calendars.list_due();
+        self.people_calendars.request += 1;
+        let (request, changes) = (self.people_calendars.request, self.people_calendars.changes);
+        let receiver = crate::runtime::spawn(async move {
+            let session = engine.remote().session();
+            let listed = if list_due {
+                match read_people_calendars(session).await {
+                    Ok(people) => Some(people),
+                    Err(error) => {
+                        crate::diagnostics::record(format!(
+                            "calendar: people's calendars not listed: {error}"
+                        ));
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            let ticked: Vec<PersonCalendar> = listed
+                .as_ref()
+                .map_or(&known, |list| &list.people)
+                .iter()
+                .filter(|person| person.selected)
+                .cloned()
+                .collect();
+            let weeks = fetch_weeks(&Calendar::new(session), &ticked, range).await;
+            (listed, weeks)
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok((listed, weeks)) = receiver.await else {
+                return;
+            };
+            this.update(cx, |state, cx| {
+                let calendars = &mut state.people_calendars;
+                // A tick made meanwhile started its own load.
+                if calendars.request != request {
+                    return;
+                }
+                if let Some(people) = listed.filter(|_| calendars.changes == changes) {
+                    calendars.list = people;
+                    calendars.listed = Some(Instant::now());
+                    save_people(&state.store, &calendars.list);
+                }
+                for (id, week) in weeks {
+                    match week {
+                        Some(week) => {
+                            calendars.weeks.insert(id, week);
+                        }
+                        None => calendars.weeks.entry(id).or_default().failed = true,
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn toggle_person_calendar(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.select_people(|person| person.selected != (person.id == id), cx);
+    }
+
+    /// Group check box: everyone in the group on or off.
+    pub fn select_people_group(&mut self, group: &str, on: bool, cx: &mut Context<Self>) {
+        self.select_people(
+            |person| {
+                if person.group == group {
+                    on
+                } else {
+                    person.selected
+                }
+            },
+            cx,
+        );
+    }
+
+    /// "Show this only": this person stays, every other calendar goes off.
+    pub fn show_only_person_calendar(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.hide_own_calendars(cx);
+        self.select_people(|person| person.id == id, cx);
+    }
+
+    fn select_people(&mut self, on: impl Fn(&PersonCalendar) -> bool, cx: &mut Context<Self>) {
+        let changed = self.people_calendars.select(on);
+        if changed.is_empty() {
+            return;
+        }
+        self.people_calendars.changes += 1;
+        cx.notify();
+        if self.mode.demo {
+            self.load_calendar_week(cx);
+            return;
+        }
+        self.save_people_change(PeopleChange::Ticks(changed), cx);
+        self.load_calendar_week(cx);
+    }
+
+    /// `None` is "Automatic".
+    pub fn color_person_calendar(&mut self, id: &str, color: Option<u32>, cx: &mut Context<Self>) {
+        let people = &mut self.people_calendars.list.people;
+        let Some(person) = people
+            .iter_mut()
+            .find(|person| person.id == id && person.color != color)
+        else {
+            return;
+        };
+        person.color = color;
+        self.people_calendars.changes += 1;
+        cx.notify();
+        self.save_people_change(PeopleChange::Color(id.to_owned(), color), cx);
+    }
+
+    pub fn remove_person_calendar(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.people_calendars
+            .list
+            .people
+            .retain(|person| person.id != id);
+        self.people_calendars.weeks.remove(id);
+        self.people_calendars.changes += 1;
+        cx.notify();
+        self.save_people_change(PeopleChange::Remove(id.to_owned()), cx);
+    }
+
+    pub fn step_person_calendar(&mut self, id: &str, up: bool, cx: &mut Context<Self>) {
+        let id = id.to_owned();
+        self.change_people(
+            |list| list.step_person(&id, up),
+            PeopleChange::Step { id: id.clone(), up },
+            cx,
+        );
+    }
+
+    pub fn move_person_calendar(&mut self, id: &str, group: &str, cx: &mut Context<Self>) {
+        let change = PeopleChange::Move {
+            id: id.to_owned(),
+            group: group.to_owned(),
+        };
+        self.change_people(|list| list.move_person(id, group), change, cx);
+    }
+
+    pub fn arrange_people_by_name(&mut self, group: &str, cx: &mut Context<Self>) {
+        let change = PeopleChange::Arrange(group.to_owned());
+        self.change_people(|list| list.arrange_by_name(group), change, cx);
+    }
+
+    pub fn step_people_group(&mut self, group: &str, up: bool, cx: &mut Context<Self>) {
+        let change = PeopleChange::StepGroup {
+            group: group.to_owned(),
+            up,
+        };
+        self.change_people(|list| list.step_group(group, up), change, cx);
+    }
+
+    /// The account gives a new group its id, so it shows once it is saved.
+    pub fn create_people_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        let demo = self.mode.demo;
+        let change = PeopleChange::NewGroup(name.to_owned());
+        self.change_people(
+            |list| {
+                if demo {
+                    list.groups.push(PeopleGroup {
+                        guid: format!("demo-group-{}", list.groups.len()),
+                        name: name.to_owned(),
+                        custom: true,
+                        ..PeopleGroup::default()
+                    });
+                }
+            },
+            change,
+            cx,
+        );
+    }
+
+    pub fn rename_people_group(&mut self, group: &str, name: &str, cx: &mut Context<Self>) {
+        let change = PeopleChange::RenameGroup {
+            group: group.to_owned(),
+            name: name.to_owned(),
+        };
+        self.change_people(
+            |list| {
+                if let Some(known) = list.groups.iter_mut().find(|known| known.guid == group) {
+                    name.clone_into(&mut known.name);
+                }
+            },
+            change,
+            cx,
+        );
+    }
+
+    pub fn delete_people_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        let change = PeopleChange::DeleteGroup(group.to_owned());
+        self.change_people(
+            |list| list.groups.retain(|known| known.guid != group),
+            change,
+            cx,
+        );
+    }
+
+    /// Shows a change of the list at once and saves it.
+    fn change_people(
+        &mut self,
+        show: impl FnOnce(&mut PeopleList),
+        change: PeopleChange,
+        cx: &mut Context<Self>,
+    ) {
+        show(&mut self.people_calendars.list);
+        self.people_calendars.changes += 1;
+        cx.notify();
+        self.save_people_change(change, cx);
+    }
+
+    /// Saves a change the list already shows.
+    fn save_people_change(&mut self, change: PeopleChange, cx: &mut Context<Self>) {
+        if self.mode.demo {
+            return;
+        }
+        save_people(&self.store, &self.people_calendars.list);
+        let Some(engine) = self.engine(cx).filter(|_| !self.mode.read_only) else {
+            return;
+        };
+        // Everything but a tick can give an entry a new id, change key or order.
+        let list_again = !matches!(change, PeopleChange::Ticks(_));
+        self.people_calendars.saving += 1;
+        let saving =
+            crate::runtime::spawn(async move { change.save(engine.remote().session()).await });
+        cx.spawn(async move |this, cx| {
+            let saved = saving.await;
+            this.update(cx, |state, cx| {
+                state.people_calendars.saving -= 1;
+                let failed = match saved {
+                    Ok(Err(error)) => {
+                        crate::diagnostics::record(format!(
+                            "calendar: people's calendars not saved: {error}"
+                        ));
+                        state.raise_notice(
+                            app_base::ui_locale::tr("calendar.view.people_not_saved"),
+                            cx,
+                        );
+                        true
+                    }
+                    _ => false,
+                };
+                if failed || list_again {
+                    // Show what the account has.
+                    state.people_calendars.listed = None;
+                    state.load_calendar_week(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// "Add from directory": puts people on the list, ticked. Answers once the account has them.
+    pub fn add_people_calendars(
+        &mut self,
+        people: Vec<Invitee>,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Result<(), String>> {
+        let (sender, receiver) = oneshot::channel();
+        if self.mode.demo {
+            self.people_calendars.add_demo(&people);
+            self.load_calendar_week(cx);
+            let _ = sender.send(Ok(()));
+            return receiver;
+        }
+        let Some(engine) = self.engine(cx).filter(|_| !self.mode.read_only) else {
+            let _ = sender.send(Err(app_base::ui_locale::tr("calls.notice.not_connected")));
+            return receiver;
+        };
+        self.people_calendars.saving += 1;
+        let saving = crate::runtime::spawn(async move {
+            let session = engine.remote().session();
+            let graph = graph::Graph::new(session.clone());
+            let mut added = Vec::with_capacity(people.len());
+            for person in &people {
+                let looked_up = match person.mail {
+                    Some(_) => None,
+                    None => graph.user_mail(&person.user_id).await.ok().flatten(),
+                };
+                let found = attendee_for(person, looked_up)?;
+                added.push((found.name, found.address));
+            }
+            add_people_calendars(session, &added)
+                .await
+                .map_err(|error| {
+                    crate::diagnostics::record(format!("calendar: people not added: {error}"));
+                    app_base::ui_locale::tr("calendar.view.people_not_saved")
+                })
+        });
+        cx.spawn(async move |this, cx| {
+            let saved = saving.await;
+            this.update(cx, |state, cx| {
+                state.people_calendars.saving -= 1;
+                // Some can be added although another one failed.
+                state.people_calendars.changes += 1;
+                state.people_calendars.listed = None;
+                state.load_calendar_week(cx);
+            })
+            .ok();
+            if let Ok(outcome) = saved {
+                let _ = sender.send(outcome);
+            }
+        })
+        .detach();
+        receiver
+    }
+
+    pub(crate) fn load_demo_people(&mut self, monday: NaiveDate, offset: FixedOffset) {
+        let calendars = &mut self.people_calendars;
+        if calendars.list.people.is_empty() {
+            calendars.list = demo_list();
+        }
+        for person in calendars.list.people.clone() {
+            let events = person_events(&person, &demo_items(&person.id, monday, offset));
+            calendars.weeks.insert(
+                person.id,
+                PersonWeek {
+                    events,
+                    failed: false,
+                },
+            );
+        }
+    }
+}
+
+fn cached_people(store: &store::Store) -> PeopleList {
+    store
+        .meta(CACHE_KEY)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_people(store: &store::Store, people: &PeopleList) {
+    let saved = serde_json::to_string(people)
+        .map_err(|error| error.to_string())
+        .and_then(|text| {
+            store
+                .set_meta(CACHE_KEY, &text)
+                .map_err(|error| error.to_string())
+        });
+    if let Err(error) = saved {
+        log::warn!("people's calendars not cached: {error}");
+    }
+}
+
+const DEMO_PEOPLE: &str = "demo-people";
+
+fn demo_list() -> PeopleList {
+    PeopleList {
+        groups: vec![PeopleGroup {
+            guid: DEMO_PEOPLE.to_owned(),
+            ..PeopleGroup::default()
+        }],
+        people: demo_people(),
+    }
+}
+
+fn demo_people() -> Vec<PersonCalendar> {
+    [
+        ("mara", "Mara Lindqvist", Some(0x0000_78d4)),
+        ("jonas", "Jonas Ortega", Some(0x0000_cc6a)),
+        ("priya", "Priya Nair", None),
+        ("lena", "Lena Brandt", None),
+    ]
+    .into_iter()
+    .map(|(id, name, color)| PersonCalendar {
+        id: format!("demo-{id}"),
+        name: name.to_owned(),
+        email: format!("{}@example.com", name.to_lowercase().replace(' ', ".")),
+        color,
+        selected: false,
+        group: DEMO_PEOPLE.to_owned(),
+        order: String::new(),
+    })
+    .collect()
+}
+
+fn demo_items(id: &str, monday: NaiveDate, offset: FixedOffset) -> Vec<ScheduleItem> {
+    // Day, start minute, length, look, shared subject.
+    let slots: &[(i64, i64, i64, ShowAs, Option<&str>)] = match id {
+        "demo-mara" => &[
+            (0, 9 * 60, 90, ShowAs::Busy, None),
+            (1, 13 * 60, 60, ShowAs::Tentative, None),
+            (2, 10 * 60, 60, ShowAs::Busy, None),
+            (2, 10 * 60 + 30, 60, ShowAs::Tentative, None),
+            (3, 14 * 60, 30, ShowAs::Free, None),
+            (4, 9 * 60, 8 * 60, ShowAs::OutOfOffice, None),
+        ],
+        "demo-jonas" => &[
+            (0, 11 * 60, 60, ShowAs::Busy, Some("Release review")),
+            (1, 9 * 60, 120, ShowAs::WorkingElsewhere, None),
+            (3, 13 * 60, 120, ShowAs::Busy, Some("Vendor workshop")),
+        ],
+        _ => &[(1, 10 * 60, 60, ShowAs::Busy, None)],
+    };
+    slots
+        .iter()
+        .map(|&(day, minute, length, show_as, subject)| {
+            let start = local_midnight(monday + chrono::Duration::days(day), offset)
+                + chrono::Duration::minutes(minute);
+            ScheduleItem {
+                start,
+                end: start + chrono::Duration::minutes(length),
+                show_as,
+                subject: subject.map(str::to_owned),
+                location: None,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn calendars() -> PeopleCalendars {
+        PeopleCalendars {
+            list: demo_list(),
+            ..PeopleCalendars::default()
+        }
+    }
+
+    #[test]
+    fn only_real_changes_go_to_the_account() {
+        let mut people = calendars();
+        people.select(|person| person.id == "demo-mara" || person.id == "demo-jonas");
+        let changed = people.select(|person| person.id == "demo-priya");
+        assert_eq!(
+            changed,
+            [
+                ("demo-mara".to_owned(), false),
+                ("demo-jonas".to_owned(), false),
+                ("demo-priya".to_owned(), true)
+            ]
+        );
+        assert!(people.select(|person| person.id == "demo-priya").is_empty());
+        assert_eq!(people.selected().count(), 1);
+    }
+
+    #[test]
+    fn a_persons_entries_are_read_only_and_show_the_status_without_a_subject() {
+        let person = &demo_people()[1];
+        let monday = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
+        let offset = FixedOffset::east_opt(3600).unwrap();
+        let events = person_events(person, &demo_items(&person.id, monday, offset));
+        assert_eq!(events[0].subject, "Release review");
+        assert_eq!(events[1].subject, status_text(ShowAs::WorkingElsewhere));
+        assert!(events.iter().all(|event| event.source.is_read_only()));
+        assert_ne!(events[0].object_id, events[1].object_id);
+    }
+
+    #[test]
+    fn a_missing_or_refused_schedule_is_a_failure_not_an_empty_week() {
+        let person = &demo_people()[0];
+        let schedule = |error: Option<&str>| PersonSchedule {
+            email: person.email.to_uppercase(),
+            busy: Vec::new(),
+            items: Vec::new(),
+            error: error.map(str::to_owned),
+        };
+        assert!(person_week(person, &[schedule(None)]).is_some());
+        assert!(person_week(person, &[schedule(Some("not found"))]).is_none());
+        assert!(person_week(person, &[]).is_none());
+    }
+
+    #[test]
+    fn the_list_survives_a_restart() {
+        let store = store::Store::open_in_memory().unwrap();
+        assert_eq!(cached_people(&store), PeopleList::default());
+        save_people(&store, &demo_list());
+        assert_eq!(cached_people(&store), demo_list());
+    }
+
+    #[test]
+    fn the_list_is_not_read_while_a_tick_is_being_saved() {
+        let mut people = PeopleCalendars::default();
+        assert!(people.list_due());
+        people.saving = 1;
+        assert!(!people.list_due());
+    }
+
+    #[test]
+    fn automatic_colours_stay_apart_from_picked_ones_and_with_their_person() {
+        let mut people = calendars();
+        for person in &mut people.list.people {
+            person.color = None;
+        }
+        people.list.people[1].color = Some(PERSON_COLORS[0]);
+        let mut before = people.colors();
+        assert_eq!(before[1], PERSON_COLORS[0]);
+        // Lena moves up past Priya and takes the colour along.
+        people.list.step_person("demo-lena", true);
+        let after = people.colors();
+        assert_eq!((after[2], after[3]), (before[3], before[2]));
+        before.sort_unstable();
+        before.dedup();
+        assert_eq!(before.len(), 4);
+        // More people than colours.
+        people.list.people = vec![people.list.people[0].clone(); 20];
+        assert_eq!(people.colors().len(), 20);
+    }
+}
