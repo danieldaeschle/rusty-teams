@@ -139,10 +139,9 @@ fn restart(state: &Entity<AppState>, cx: &mut App) {
     let result = marker_path(&state.read(cx).account)
         .ok_or_else(|| std::io::Error::other("no data folder"))
         .and_then(|marker| {
-            if let Some(parent) = marker.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(&marker, b"")?;
+            let folder = marker.parent().unwrap_or(Path::new("."));
+            std::fs::create_dir_all(folder)?;
+            write_marker(folder, 0)?;
             let spawned = std::env::current_exe().and_then(|exe| {
                 std::process::Command::new(exe)
                     .args(app_base::start_flags::current_restart_arguments())
@@ -199,20 +198,13 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
         .as_ref()
         .or(leftover_file.as_ref())
         .and_then(|path| path.parent())?;
-    let marker_read = marker
+    let marker_text = marker
         .as_ref()
         .and_then(|path| std::fs::read_to_string(path).ok());
-    // No start has tried yet, so the saved context is the one of the account to sign out.
-    let first_start = marker_read
-        .as_deref()
-        .is_some_and(|text| attempts(text) == 0);
-    // Counted before anything is removed: a marker that stays must not look new again and take a
-    // later sign-in with it.
-    if first_start && let Err(error) = write_marker(data_dir, 1) {
-        app_base::diagnostics::record(format!("sign-out: not started, marker stuck: {error}"));
-        return Some("sign_out.incomplete");
-    }
-    let marker_text = marker_read.unwrap_or_default();
+    // Older builds leave an empty marker, which does not say whose context is there. It is the one
+    // of the account to sign out.
+    let unnamed = marker_text.as_deref() == Some("");
+    let marker_text = marker_text.unwrap_or_default();
     let leftover_read = leftover_file
         .as_ref()
         .map(|path| std::fs::read_to_string(path));
@@ -224,13 +216,13 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
     let parsed = parse_marker(&marker_text);
     let leftover = leftover_profiles(&leftover_text, &parsed.remaining, data_dir);
     // A new sign-out does not inherit the count of an older list of leftover profiles.
-    let attempt = if first_start {
-        1
-    } else {
-        parsed.attempts.max(parse_marker(&leftover_text).attempts) + 1
+    let earlier = match &marker {
+        Some(_) => parsed.attempts,
+        None => parse_marker(&leftover_text).attempts,
     };
+    let attempt = earlier + 1;
     app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
-    let successor = !first_start && successor_session_present(data_dir);
+    let successor = !unnamed && successor_session_present(data_dir);
 
     if leftover_file.is_some() && leftover.is_empty() && marker.is_none() {
         let failed =
@@ -397,25 +389,25 @@ fn split_outside_data_dir(
         .partition(|path| path.starts_with(data_dir))
 }
 
-/// Whether the saved context is newer than the sign-out. See [`write_marker`].
+/// Whether the saved context is another one than the sign-out was for. See [`write_marker`].
 fn successor_session_present(data_dir: &Path) -> bool {
     let context = data_dir.join(state::account_context::CONTEXT_FILE);
     let saved = saved_at(&context);
     context.exists() && (saved.is_none() || saved != saved_at(&data_dir.join(MARKER_FILE)))
 }
 
-/// The marker takes the time of the context that is still there, the one of the account to sign
-/// out. A context saved later has another time.
+/// The marker names the context of the account to sign out by its time: one saved later has
+/// another. Count and time arrive together, because a marker with the count alone would make the
+/// old context look like a later sign-in.
 fn write_marker(data_dir: &Path, attempts: u32) -> std::io::Result<()> {
     let marker = data_dir.join(MARKER_FILE);
-    std::fs::write(&marker, attempts.to_string())?;
-    match saved_at(&data_dir.join(state::account_context::CONTEXT_FILE)) {
-        Some(time) => std::fs::File::options()
-            .write(true)
-            .open(&marker)?
-            .set_modified(time),
-        None => Ok(()),
+    let staged = marker.with_extension("new");
+    std::fs::write(&staged, attempts.to_string())?;
+    if let Some(time) = saved_at(&data_dir.join(state::account_context::CONTEXT_FILE)) {
+        let file = std::fs::File::options().write(true).open(&staged)?;
+        file.set_modified(time)?;
     }
+    std::fs::rename(&staged, &marker)
 }
 
 fn saved_at(path: &Path) -> Option<std::time::SystemTime> {
@@ -831,6 +823,12 @@ mod tests {
         assert_eq!(from_old_marker, [profile]);
     }
 
+    fn saved_a_second_later(context: &std::path::Path) {
+        let later = super::saved_at(context).unwrap() + std::time::Duration::from_secs(1);
+        let file = std::fs::File::options().write(true).open(context).unwrap();
+        file.set_modified(later).unwrap();
+    }
+
     #[test]
     fn a_saved_account_context_counts_as_a_successor_session() {
         let root = tempfile::tempdir().unwrap();
@@ -845,33 +843,13 @@ mod tests {
             !successor_session_present(root.path()),
             "a failed start left the context of the account to sign out"
         );
-        let later = super::saved_at(&context).unwrap() + std::time::Duration::from_secs(1);
-        let file = std::fs::File::options().write(true).open(&context).unwrap();
-        file.set_modified(later).unwrap();
+        saved_a_second_later(&context);
         assert!(successor_session_present(root.path()));
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_marker_that_cannot_be_counted_removes_nothing() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let name = format!("sign-out-stuck-{}", std::process::id());
-        let account = store::account::Account::named(&name).unwrap();
-        let folder = account.data_local_dir().unwrap();
-        std::fs::create_dir_all(&folder).unwrap();
-        state::account_context::try_adopt_work(&account, "").unwrap();
-        let marker = folder.join("sign-out-pending");
-        std::fs::write(&marker, b"").unwrap();
-        std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o400)).unwrap();
-        let notice = super::finish_pending(&account);
-        let kept = folder.join("account-context.json").exists() && marker.exists();
-        std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!((notice, kept), (Some("sign_out.incomplete"), true));
-    }
-
-    /// A signed-in work account of its own with the sign-out marker `marker`. True when the start
-    /// left its files.
-    fn stays_after_a_start(name: &str, marker: &str) -> bool {
+    /// A signed-in work account of its own that `sign_out` leaves a marker for in the folder. True
+    /// when the start left its files.
+    fn stays_after_a_start(name: &str, sign_out: impl FnOnce(&std::path::Path)) -> bool {
         use state::account_context::{AccountContext, try_adopt_work};
         let name = format!("{name}-{}", std::process::id());
         let account = store::account::Account::named(&name).unwrap();
@@ -879,7 +857,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         try_adopt_work(&account, "").unwrap();
         std::fs::write(folder.join("orgs.json"), b"{}").unwrap();
-        std::fs::write(folder.join("sign-out-pending"), marker).unwrap();
+        sign_out(&folder);
         let notice = super::finish_pending(&account);
         let files = [
             folder.join("orgs.json").exists(),
@@ -897,12 +875,22 @@ mod tests {
 
     #[test]
     fn a_sign_out_removes_the_signed_in_account() {
-        assert!(!stays_after_a_start("sign-out-now", ""));
+        assert!(!stays_after_a_start("sign-out-now", |folder| {
+            super::write_marker(folder, 0).unwrap();
+        }));
+        assert!(!stays_after_a_start("sign-out-old-build", |folder| {
+            std::fs::write(folder.join("sign-out-pending"), "").unwrap();
+        }));
     }
 
     #[test]
-    fn a_retried_sign_out_leaves_a_later_sign_in() {
-        assert!(stays_after_a_start("sign-out-later", "1"));
+    fn a_sign_out_leaves_a_later_sign_in() {
+        for attempts in [0, 1] {
+            assert!(stays_after_a_start("sign-out-later", |folder| {
+                super::write_marker(folder, attempts).unwrap();
+                saved_a_second_later(&folder.join("account-context.json"));
+            }));
+        }
     }
 
     #[test]
