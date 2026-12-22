@@ -1954,6 +1954,7 @@ composer:
   voice_temp_failed: "Impossible de préparer le dossier temporaire privé pour l’enregistrement : %{detail}"
   voice_stopped_early: "L’enregistreur vocal s’est arrêté prématurément (%{detail})"
   voice_start_failed: "Impossible de démarrer l’enregistreur vocal (ffmpeg) : %{detail}"
+  voice_recording_active: "Modification en attente jusqu’à la fin de l’enregistrement vocal"
 fun_picker:
   popular: Populaires
   recent: Récemment utilisés

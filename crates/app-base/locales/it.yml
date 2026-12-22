@@ -1954,6 +1954,7 @@ composer:
   voice_temp_failed: "Impossibile preparare la cartella temporanea privata per la registrazione: %{detail}"
   voice_stopped_early: "Il registratore vocale si è interrotto in anticipo (%{detail})"
   voice_start_failed: "Impossibile avviare il registratore vocale (ffmpeg): %{detail}"
+  voice_recording_active: "Modifica in coda fino al termine della registrazione vocale"
 fun_picker:
   popular: Popolari
   recent: Usati di recente

@@ -1258,9 +1258,12 @@ impl Composer {
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_recording.is_some() {
             if let Some(edit) = draft.edit.as_ref() {
-            self.drop_pending_edits_for(&edit.message_id);
-        }
-        self.restore(&draft, window, cx);
+                self.drop_pending_edits_for(&edit.message_id);
+            }
+            self.restore(&draft, window, cx);
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(crate::i18n::tr("composer.voice_recording_active"), None, cx);
+            });
             return;
         }
         if self.editing.is_none() {
@@ -1578,7 +1581,7 @@ impl Composer {
         cx.notify();
     }
 
-    fn drop_pending_edits_for(&mut self, message_id: &str) {
+    pub fn drop_pending_edits_for(&mut self, message_id: &str) {
         let key = self.conversation_id.clone();
         if let Some(queue) = self.pending_restores.get_mut(&key) {
             queue.retain(|pending| {

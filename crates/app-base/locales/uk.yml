@@ -1954,6 +1954,7 @@ composer:
   voice_temp_failed: "Не вдалося підготувати приватну тимчасову теку для запису: %{detail}"
   voice_stopped_early: "Диктофон зупинився передчасно (%{detail})"
   voice_start_failed: "Не вдалося запустити диктофон (ffmpeg): %{detail}"
+  voice_recording_active: "Редагування в черзі до завершення голосового запису"
 fun_picker:
   popular: Популярні
   recent: Нещодавно використані

@@ -1954,6 +1954,7 @@ composer:
   voice_temp_failed: "Nie można przygotować prywatnego katalogu tymczasowego dla nagrania: %{detail}"
   voice_stopped_early: "Rejestrator głosowy zatrzymał się przedwcześnie (%{detail})"
   voice_start_failed: "Nie można uruchomić rejestratora głosowego (ffmpeg): %{detail}"
+  voice_recording_active: "Edycja czeka na zakończenie nagrania głosowego"
 fun_picker:
   popular: Popularne
   recent: Ostatnio używane

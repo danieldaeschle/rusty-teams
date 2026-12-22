@@ -1954,6 +1954,7 @@ composer:
   voice_temp_failed: "Nepodarilo sa pripraviť súkromný dočasný priečinok pre nahrávku: %{detail}"
   voice_stopped_early: "Hlasový záznamník sa predčasne zastavil (%{detail})"
   voice_start_failed: "Nepodarilo sa spustiť hlasový záznamník (ffmpeg): %{detail}"
+  voice_recording_active: "Úprava čaká na dokončenie hlasovej nahrávky"
 fun_picker:
   popular: Obľúbené
   recent: Nedávno použité

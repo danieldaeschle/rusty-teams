@@ -85,6 +85,9 @@ fn start_recorder(path: &PathBuf) -> std::io::Result<Child> {
         .spawn()
 }
 
+const MAX_VOICE_BYTES: u64 = 50 * 1024 * 1024;
+const MAX_VOICE_DURATION: Duration = Duration::from_secs(15 * 60);
+
 fn voice_card_id() -> String {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -269,6 +272,15 @@ impl Composer {
                         .map_err(|error| err_read.replace("%{detail}", &error.to_string()))?;
                         stopped?;
                     }
+                    let file_len = tokio::fs::metadata(&path)
+                        .await
+                        .map_err(|error| err_read.replace("%{detail}", &error.to_string()))?
+                        .len();
+                    if file_len > MAX_VOICE_BYTES {
+                        return Err(err_upload
+                            .replace("%{path}", &path.display().to_string())
+                            .replace("%{detail}", "recording exceeds 50 MiB limit"));
+                    }
                     let bytes = tokio::fs::read(&path)
                         .await
                         .map_err(|error| err_read.replace("%{detail}", &error.to_string()))?;
@@ -408,26 +420,31 @@ impl Composer {
                 });
                 cx.notify();
                 // Tick the visible elapsed timer every 500 ms while recording, and stop if
-                // ffmpeg exits early (e.g. missing or busy microphone).
-                cx.spawn(async move |this, cx| {
+                // ffmpeg exits early (e.g. missing or busy microphone) or reaches the max duration.
+                cx.spawn_in(window, async move |this, cx| {
                     loop {
                         cx.background_executor()
                             .timer(Duration::from_millis(500))
                             .await;
                         let status = this
-                            .update(cx, |composer, cx| {
+                            .update_in(cx, |composer, window, cx| {
                                 let session_gone = {
                                     let state = composer.app.read(cx);
                                     state.personal_session.is_none() || state.mode.read_only
                                 };
                                 if session_gone && composer.voice_recording.is_some() {
                                     composer.voice_recording = None;
+                                    composer.flush_pending_restore(window, cx);
                                     cx.notify();
                                     return Some(false);
                                 }
                                 let Some(recording) = composer.voice_recording.as_mut() else {
                                     return None;
                                 };
+                                if recording.started_at.elapsed() >= MAX_VOICE_DURATION {
+                                    composer.toggle_voice_recording(window, cx);
+                                    return Some(false);
+                                }
                                 let exited = recording
                                     .child
                                     .as_mut()
@@ -444,6 +461,7 @@ impl Composer {
                                             cx,
                                         );
                                     });
+                                    composer.flush_pending_restore(window, cx);
                                     cx.notify();
                                     return Some(false);
                                 }

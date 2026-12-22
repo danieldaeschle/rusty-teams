@@ -1359,9 +1359,7 @@ fn backfill_missing_previews(store: &Store, pending: &HashSet<String>) -> bool {
         let preview = teams_core::preview_text(&latest.body_html)
             .filter(|text| !text.trim().is_empty())
             .or_else(|| {
-                latest
-                    .attachments_json
-                    .contains("application/vnd.microsoft.card.audio")
+                (!teams_core::audio_notes(latest).is_empty())
                     .then(|| teams_core::AUDIO_PREVIEW.to_owned())
             })
             .or_else(|| {

@@ -1745,6 +1745,7 @@ composer:
   voice_temp_failed: "Could not prepare private temp directory for recording: %{detail}"
   voice_stopped_early: "Voice recorder stopped early (%{detail})"
   voice_start_failed: "Could not start voice recorder (ffmpeg): %{detail}"
+  voice_recording_active: "Edit queued until voice recording finishes"
   message_to: "Message %{name}"
   reply_in_thread: Reply in thread
   spelling:

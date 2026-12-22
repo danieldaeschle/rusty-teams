@@ -1954,6 +1954,7 @@ composer:
   voice_temp_failed: "녹음용 비공개 임시 폴더를 준비할 수 없습니다: %{detail}"
   voice_stopped_early: "음성 녹음기가 일찍 종료되었습니다(%{detail})"
   voice_start_failed: "음성 녹음기(ffmpeg)를 시작할 수 없습니다: %{detail}"
+  voice_recording_active: "음성 녹음이 끝날 때까지 수정이 대기됩니다"
 fun_picker:
   popular: "인기 항목"
   recent: "최근 사용"

@@ -1954,6 +1954,7 @@ composer:
   voice_temp_failed: "Kayıt için özel geçici klasör hazırlanamadı: %{detail}"
   voice_stopped_early: "Ses kaydedici erken durdu (%{detail})"
   voice_start_failed: "Ses kaydedici (ffmpeg) başlatılamadı: %{detail}"
+  voice_recording_active: "Ses kaydı bitene kadar düzenleme sıraya alındı"
 fun_picker:
   popular: Popüler
   recent: Son kullanılanlar

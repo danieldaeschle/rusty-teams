@@ -1954,6 +1954,7 @@ composer:
   voice_temp_failed: "Privates temporäres Verzeichnis für die Aufnahme konnte nicht erstellt werden: %{detail}"
   voice_stopped_early: "Sprachrekorder wurde vorzeitig beendet (%{detail})"
   voice_start_failed: "Sprachrekorder (ffmpeg) konnte nicht gestartet werden: %{detail}"
+  voice_recording_active: "Bearbeitung wird nach Ende der Sprachaufnahme geöffnet"
 fun_picker:
   popular: Beliebt
   recent: Zuletzt verwendet
