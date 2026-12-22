@@ -263,6 +263,7 @@ pub struct AppState {
     pub sign_in_host: Option<String>,
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
+    pub sync_progress: Option<crate::backend::SyncProgress>,
     pub mode: Mode,
     pub directory: Directory,
     pub collapsed: HashSet<String>,
@@ -586,6 +587,7 @@ impl AppState {
             sign_in_host: None,
             live: LiveState::Off,
             last_sync: None,
+            sync_progress: None,
             mode,
             directory: Directory::default(),
             collapsed: HashSet::new(),
@@ -2779,11 +2781,23 @@ impl AppState {
                 }
                 let first = self.last_sync.is_none();
                 self.last_sync = Some(at);
+                let cleared = self.sync_progress.take().is_some();
                 if !first {
+                    if cleared {
+                        cx.emit(AppEvent::Status);
+                        cx.notify();
+                    }
                     return;
                 }
                 self.refresh_saved(cx);
                 cx.emit(AppEvent::Status);
+            }
+            BackendEvent::SyncProgress(progress) => {
+                if self.sync_progress != progress {
+                    self.sync_progress = progress;
+                    cx.emit(AppEvent::Status);
+                    cx.notify();
+                }
             }
             BackendEvent::SwitchToPersonal { account } => {
                 if self.relaunching {

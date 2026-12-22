@@ -4,6 +4,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::widgets::icon;
+use crate::backend::SyncProgress;
 use crate::connection_banner::BannerText;
 use crate::theme;
 use app_ui_kit::layout::ISLAND_GAP;
@@ -74,4 +75,48 @@ pub(crate) fn banner_button(id: &'static str, label: String) -> Stateful<Div> {
         .text_color(theme::accent_text())
         .hover(|button| button.bg(theme::row_hover()))
         .child(label)
+}
+
+pub fn render_sync_progress_banner(progress: &SyncProgress, left: f32) -> impl IntoElement {
+    let percent = progress.percent();
+    let label = if progress.total > 0 {
+        format!(
+            "{} · {}/{} ({percent}%)",
+            progress.phase, progress.done, progress.total
+        )
+    } else {
+        progress.phase.clone()
+    };
+    h_flex()
+        .debug_selector(|| "shell/sync-progress-banner".into())
+        .flex_none()
+        .h(px(BANNER_HEIGHT))
+        .ml(px(left))
+        .mr(px(ISLAND_GAP))
+        .mb(px(ISLAND_GAP))
+        .px(px(12.))
+        .gap(px(8.))
+        .items_center()
+        .rounded(px(8.))
+        .bg(theme::accent().opacity(0.12))
+        .text_size(px(BANNER_TEXT_SIZE))
+        .text_color(theme::text())
+        .child(icon(IconName::Loader, BANNER_ICON_SIZE, theme::accent()))
+        .child(div().min_w_0().truncate().child(label))
+        .child(
+            div()
+                .ml_auto()
+                .w(px(96.))
+                .h(px(4.))
+                .rounded_full()
+                .bg(theme::surface_raised())
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(percent as f32 / 100.))
+                        .rounded_full()
+                        .bg(theme::accent()),
+                ),
+        )
 }

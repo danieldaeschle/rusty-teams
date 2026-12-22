@@ -18,7 +18,7 @@ use super::call_pop_out::on_share_view_keys;
 use super::calls_page::CallsPage;
 use super::chat_pop_out;
 use super::cold_start_email::ColdStartEmailPrompt;
-use super::connection_banner::render_connection_banner;
+use super::connection_banner::{render_connection_banner, render_sync_progress_banner};
 use super::conversation::{ConversationView, hosted_conversation};
 use super::dialog_overlay::render_task_dialog;
 use super::downloads_dialog::downloads_button;
@@ -1741,6 +1741,17 @@ impl Render for AppShell {
                         this.state.update(cx, |state, cx| state.leave_guest_org(cx))
                     }),
                 )
+                .into_any_element()
+            })
+            .or_else(|| {
+                state
+                    .sync_progress
+                    .as_ref()
+                    .filter(|_| !self.splash.is_up())
+                    .map(|progress| {
+                        render_sync_progress_banner(progress, rail_space(window_width))
+                            .into_any_element()
+                    })
             });
         let title_bar = render_title_bar(
             show_apps,

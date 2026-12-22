@@ -98,6 +98,23 @@ enum Resync {
     Full,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncProgress {
+    pub phase: String,
+    pub done: usize,
+    pub total: usize,
+}
+
+impl SyncProgress {
+    pub fn percent(&self) -> u8 {
+        if self.total == 0 {
+            0
+        } else {
+            ((self.done.min(self.total) * 100) / self.total) as u8
+        }
+    }
+}
+
 pub enum BackendEvent {
     Connection(ConnectionState),
     BrowserSignIn(BrowserSignInState),
@@ -119,6 +136,7 @@ pub enum BackendEvent {
         at: DateTime<Utc>,
         full: bool,
     },
+    SyncProgress(Option<SyncProgress>),
     LiveRetry(Arc<Notify>),
     Orgs(Vec<app_base::orgs::Org>),
     /// Opens the account's guest orgs on the home org's session.
@@ -174,6 +192,7 @@ impl BackendEvent {
             BackendEvent::Live(_) => "Live".into(),
             BackendEvent::Typing(_) => "Typing".into(),
             BackendEvent::Synced { .. } => "Synced".into(),
+            BackendEvent::SyncProgress(_) => "SyncProgress".into(),
             BackendEvent::LiveRetry(_) => "LiveRetry".into(),
             BackendEvent::Orgs(_) => "Orgs".into(),
             BackendEvent::Opener(_) => "Opener".into(),
