@@ -482,7 +482,7 @@ mod keys {
     #[gpui_kit::test]
     fn a_shortened_mention_keeps_its_position_after_a_draft_round_trip(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
-        let entry = crate::views::proposal_card::sample_entry(
+        let entry = app_widgets::views::proposal_parts::sample_entry(
             "@Aditya and @Aditya Kumar",
             &[("u1", "Aditya Kumar")],
             &[],
@@ -508,7 +508,7 @@ mod keys {
     #[gpui_kit::test]
     fn a_selected_middle_word_can_be_removed_from_a_person_mention(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
-        let entry = crate::views::proposal_card::sample_entry(
+        let entry = app_widgets::views::proposal_parts::sample_entry(
             "@Aditya Sameera Kumar Swami",
             &[("u1", "Aditya Sameera Kumar Swami")],
             &[],
@@ -544,7 +544,7 @@ mod keys {
 
     #[gpui_kit::test]
     fn shortening_a_person_mention_keeps_its_recipient(cx: &mut TestAppContext) {
-        use crate::views::proposal_card::sample_entry;
+        use app_widgets::views::proposal_parts::sample_entry;
 
         let mut typist = typist(cx);
         let entry = sample_entry("@Ada Marie Example", &[("u1", "Ada Marie Example")], &[]);
@@ -578,7 +578,7 @@ mod keys {
         cx: &mut TestAppContext,
     ) {
         let mut typist = typist(cx);
-        let entry = crate::views::proposal_card::sample_entry(
+        let entry = app_widgets::views::proposal_parts::sample_entry(
             "word@Ada Example and @Ada Example",
             &[("u1", "Ada Example")],
             &[],
@@ -605,7 +605,7 @@ mod keys {
     #[gpui_kit::test]
     fn multiple_missing_images_do_not_drop_the_mention(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
-        let entry = crate::views::proposal_card::sample_entry(
+        let entry = app_widgets::views::proposal_parts::sample_entry(
             "@Ada Example",
             &[("u1", "Ada Example")],
             &[],
@@ -633,7 +633,7 @@ mod keys {
     #[gpui_kit::test]
     fn a_pasted_image_before_a_mention_keeps_both_recipients(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
-        let entry = crate::views::proposal_card::sample_entry(
+        let entry = app_widgets::views::proposal_parts::sample_entry(
             "@Ada Example and @Bo Example",
             &[("u1", "Ada Example"), ("u2", "Bo Example")],
             &[],
@@ -663,7 +663,7 @@ mod keys {
     #[gpui_kit::test]
     fn partial_formatting_applies_to_the_whole_shortened_mention(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
-        let entry = crate::views::proposal_card::sample_entry(
+        let entry = app_widgets::views::proposal_parts::sample_entry(
             "@Ada Marie Example",
             &[("u1", "Ada Marie Example")],
             &[],
@@ -691,7 +691,7 @@ mod keys {
         cx: &mut TestAppContext,
     ) {
         let mut typist = typist(cx);
-        let entry = crate::views::proposal_card::sample_entry("@Ada", &[("u1", "Ada")], &[]);
+        let entry = app_widgets::views::proposal_parts::sample_entry("@Ada", &[("u1", "Ada")], &[]);
         load(&mut typist, &entry);
         typist.press("home");
         typist.press("right");
