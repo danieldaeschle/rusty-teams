@@ -81,8 +81,8 @@ pub fn personal_calling_realtime_config(ringable: bool, instance: InstanceNames)
         instance,
         forward_callbacks: true,
         ringable,
-        host: Some("go.trouter.skype.com".to_owned()),
-        default_host: "go.trouter.skype.com".to_owned(),
+        host: Some(chatsvc::realtime::PERSONAL_TROUTER_HOST.to_owned()),
+        default_host: chatsvc::realtime::PERSONAL_TROUTER_HOST.to_owned(),
         ..RealtimeConfig::personal()
     }
 }

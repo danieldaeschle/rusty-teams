@@ -191,7 +191,7 @@ impl CallLauncher {
                 return;
             };
             crate::diagnostics::record(
-                "calls: personal engine ready (go.trouter.skype.com / cpconv)",
+                "calls: personal engine ready (personal trouter / cpconv)",
             );
             engine.set_default_camera(running.default_camera.lock().expect("camera lock").clone());
             engine.set_default_mic(*running.default_mic.lock().expect("mic lock"));
@@ -240,7 +240,7 @@ impl CallLauncher {
                 return;
             };
             crate::diagnostics::record(
-                "calls: personal engine ready (go.trouter.skype.com / cpconv)",
+                "calls: personal engine ready (personal trouter / cpconv)",
             );
             engine.set_default_camera(running.default_camera.lock().expect("camera lock").clone());
             engine.set_default_mic(*running.default_mic.lock().expect("mic lock"));
