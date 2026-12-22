@@ -634,6 +634,13 @@ fn shift_enter_keeps_the_indent_and_enter_is_left_to_send() {
     assert_eq!(enter(&mut draft, 1, false), None);
     assert_eq!(enter(&mut draft, 1, true), Some(2));
     assert_eq!(draft.lines(), [LineKind::Indent(1), LineKind::Indent(1)]);
+    assert_eq!(enter(&mut draft, 0, true), Some(1));
+    assert_eq!(draft.text(), "\na\n");
+    assert_eq!(draft.lines(), vec![LineKind::Indent(1); 3]);
+    assert_eq!(
+        draft.trimmed().to_html(),
+        Draft::from_spans(&html_to_spans("<p style=\"margin-left:40px\">a</p>")).to_html()
+    );
 }
 
 #[test]
