@@ -601,12 +601,7 @@ impl Directory {
 
     pub fn move_targets(&self) -> Vec<(String, String)> {
         let favorites = self.favorites().map(|folder| {
-            let name = folder.name.trim();
-            let name = if name.is_empty() {
-                crate::sidebar_model::favorites_fallback_name()
-            } else {
-                name.to_owned()
-            };
+            let name = crate::sidebar_model::favorites_name(&folder.name);
             (folder.id.clone(), name)
         });
         favorites
@@ -944,7 +939,7 @@ pub fn card_image(url: &str) -> teams_core::ImageRef {
     }
 }
 
-/// Public https card images: the engine fetches them without a token, so their size is known and the
+/// Public https card images: the engine fetches them through Teams, so their size is known and the
 /// row is measured again once they are in (a picture without a height would otherwise keep the strip's).
 pub fn public_card_images(
     cards: &[teams_core::AdaptiveCard],
@@ -967,7 +962,7 @@ pub fn account_card_images(
         .map(card_image)
 }
 
-/// A public picture fetched without the account's token, so its size is known before it is drawn.
+/// A public picture fetched through the Teams proxy, so its size is known before it is drawn.
 pub fn fetch_public_image(engine: &Arc<Engine>, image: teams_core::ImageRef) -> Done {
     let engine = engine.clone();
     run(async move { engine.fetch_public_image(&image).await.map(|_| ()) })
@@ -1412,10 +1407,12 @@ mod tests {
         let mut directory = Directory::default();
         assert_eq!(directory.images_to_request(["a".to_owned()]), vec!["a"]);
         directory.mark_image_failed("a");
+        assert!(directory.image_in_cooldown("a"));
         assert!(directory.images_to_request(["a".to_owned()]).is_empty());
         directory
             .images_failed
             .insert("a".to_owned(), Instant::now() - IMAGE_RETRY_AFTER);
+        assert!(!directory.image_in_cooldown("a"));
         assert_eq!(directory.images_to_request(["a".to_owned()]), vec!["a"]);
     }
 

@@ -55,7 +55,8 @@ async fn save_file(
         DownloadSource::Library(file) => engine.download_library_file(file, write, progress).await,
     }
     .map_err(|error| short_error(&error))?;
-    part.finish().map_err(|error| short_error(&error))
+    part.finish_from(Some(&card.open_url))
+        .map_err(|error| short_error(&error))
 }
 
 async fn save_personal_file(
@@ -78,7 +79,9 @@ async fn save_personal_file(
         .await
         .map_err(|error| short_error(&error))?;
     part.write(&bytes).map_err(|error| short_error(&error))?;
-    let saved = part.finish().map_err(|error| short_error(&error))?;
+    let saved = part
+        .finish_from(Some(&card.open_url))
+        .map_err(|error| short_error(&error))?;
     let _ = events.send(DownloadEvent::Progress(100));
     Ok(saved)
 }

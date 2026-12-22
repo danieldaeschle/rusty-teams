@@ -16,7 +16,7 @@ use teams_core::{FileCard, FileKind, preview_language};
 mod markdown_preview;
 
 use self::markdown_preview::{MarkdownPreview, PreviewToggle, Source};
-use super::attachments::file_badge;
+use super::file_badge::file_badge;
 use crate::app_state::AppState;
 use crate::backend::Engine;
 use crate::channel_files::DownloadSource;
@@ -196,7 +196,7 @@ pub(super) fn too_large_text(max_bytes: u64) -> String {
 
 /// Cuts `text` into lines, with the `highlights` that fall inside each, rebased to the line.
 /// Highlights must be in order, as the highlighter returns them.
-pub(super) fn split_lines<T: Clone>(
+pub fn split_lines<T: Clone>(
     text: &str,
     highlights: &[(Range<usize>, T)],
 ) -> Vec<(String, Vec<(Range<usize>, T)>)> {
@@ -292,7 +292,7 @@ pub fn open_text_viewer(
 }
 
 /// A viewer already holding `bytes`, in a dialog; returns its list for the scrollbar test.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn open_with_text_for_test(bytes: Vec<u8>, window: &mut Window, cx: &mut App) -> ListState {
     let viewer = cx.new(|cx| {
         let mut viewer = TextViewer::loading(Rc::new(|_, _| {}), String::new(), cx.focus_handle());
