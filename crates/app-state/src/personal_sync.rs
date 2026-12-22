@@ -1329,6 +1329,44 @@ async fn fetch_changed_messages(
     read
 }
 
+async fn verify_older_history_owner(store: &Store, session: &Session) -> teams_core::Result<bool> {
+    let nonempty = |value: Option<String>| {
+        value
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+    };
+    let expected_account = nonempty(store.meta(PERSONAL_CACHE_ACCOUNT)?);
+    let expected_user =
+        nonempty(store.meta(PERSONAL_CACHE_USER)?).or(nonempty(store.meta(META_USER_ID)?));
+    let live_user = nonempty(store.meta(PERSONAL_CACHE_USER_LIVE)?);
+    if expected_account.is_none() && expected_user.is_none() {
+        return Err(teams_core::Error::Folders(
+            "personal cache owner is not verified yet".to_owned(),
+        ));
+    }
+    if let Some(account) = expected_account.as_deref() {
+        match check_personal_session(session, Some(account)).await {
+            PersonalAccountCheck::Match => {}
+            PersonalAccountCheck::Mismatch => return Ok(false),
+            PersonalAccountCheck::Unverified => {
+                return Err(teams_core::Error::Folders(
+                    "personal account could not be verified yet".to_owned(),
+                ));
+            }
+        }
+    }
+    if let (Some(expected), Some(live)) = (expected_user.as_deref(), live_user.as_deref()) {
+        if expected != live {
+            return Ok(false);
+        }
+    } else if expected_account.is_none() {
+        return Err(teams_core::Error::Folders(
+            "personal user identity could not be verified yet".to_owned(),
+        ));
+    }
+    Ok(true)
+}
+
 /// Loads one older page of messages for a personal chat on demand when the user scrolls up,
 /// storing the fetched messages in SQLite so future opens are served from cache.
 pub async fn load_older_personal(
@@ -1336,15 +1374,8 @@ pub async fn load_older_personal(
     store: Arc<Store>,
     conversation_id: String,
 ) -> teams_core::Result<Vec<store::MessageRecord>> {
-    let expected = store.meta(PERSONAL_CACHE_ACCOUNT).ok().flatten();
-    match check_personal_session(&session, expected.as_deref()).await {
-        PersonalAccountCheck::Match => {}
-        PersonalAccountCheck::Mismatch => return Ok(Vec::new()),
-        PersonalAccountCheck::Unverified => {
-            return Err(teams_core::Error::Folders(
-                "personal account could not be verified yet".to_owned(),
-            ));
-        }
+    if !verify_older_history_owner(&store, &session).await? {
+        return Ok(Vec::new());
     }
     let existing_state = store.sync_state(&conversation_id).ok().flatten();
     if let Some(state) = &existing_state
@@ -1361,14 +1392,8 @@ pub async fn load_older_personal(
         .and_then(|state| state.oldest_loaded);
     let transport = PersonalCookieTransport::new(&session);
     let page = fetch_messages_page(&transport, &conversation_id, cursor.as_deref()).await?;
-    match check_personal_session(&session, expected.as_deref()).await {
-        PersonalAccountCheck::Match => {}
-        PersonalAccountCheck::Mismatch => return Ok(Vec::new()),
-        PersonalAccountCheck::Unverified => {
-            return Err(teams_core::Error::Folders(
-                "personal account could not be verified yet".to_owned(),
-            ));
-        }
+    if !verify_older_history_owner(&store, &session).await? {
+        return Ok(Vec::new());
     }
     let records: Vec<_> = page
         .messages
