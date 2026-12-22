@@ -170,6 +170,10 @@ impl AttachmentInfo {
             .as_deref()
             .filter(|_| self.is_card())
             .and_then(AdaptiveCard::parse)
+            .map(|mut card| {
+                card.teams_app_id = self.teams_app_id.clone();
+                card
+            })
     }
 
     pub fn card_text(&self) -> Option<String> {
@@ -233,6 +237,18 @@ pub struct MentionInfo {
     pub group_kind: Option<GroupMentionKind>,
 }
 
+impl MentionInfo {
+    /// Only an application mention has a target that is neither a user nor a group.
+    pub(crate) fn bot_id(&self) -> Option<&str> {
+        if self.group || self.user_id.is_some() {
+            return None;
+        }
+        self.target_id
+            .as_deref()
+            .filter(|target_id| !target_id.contains(':'))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GroupMentionKind {
@@ -254,22 +270,51 @@ impl GroupMentionKind {
     }
 }
 
+impl MentionInfo {
+    /// The composer token for this stored mention. `text` is the name as it appears after `@`.
+    pub fn edit_input(&self, text: &str) -> Option<MentionInput> {
+        if let Some(user_id) = self.user_id.as_deref() {
+            return Some(MentionInput::user(user_id, text));
+        }
+        let target = self.target_id.as_deref()?;
+        match self.group_kind {
+            Some(GroupMentionKind::Channel) => Some(MentionInput::channel(target, text)),
+            Some(GroupMentionKind::Chat) => Some(MentionInput::everyone(target, text)),
+            // Team and tag mentions have no chatsvc ids at hand, so a channel edit that
+            // still carries them falls back to Graph PATCH and fails. Leave them as text
+            // until that save path exists.
+            Some(GroupMentionKind::Team) | Some(GroupMentionKind::Tag) => None,
+            None => self
+                .bot_id()
+                .map(|bot_id| MentionInput::bot(bot_id, None, text)),
+        }
+    }
+}
+
 pub fn attachments(record: &MessageRecord) -> Vec<AttachmentInfo> {
+    if matches!(record.attachments_json.trim(), "" | "[]") {
+        return Vec::new();
+    }
     let mut attachments: Vec<AttachmentInfo> =
         serde_json::from_str(&record.attachments_json).unwrap_or_default();
-    let mut seen_ids = HashSet::new();
-    attachments.retain(|attachment| {
-        attachment
-            .id
-            .as_ref()
-            .is_none_or(|id| seen_ids.insert(id.clone()))
-    });
+    if attachments.len() > 1 {
+        let mut seen_ids = HashSet::new();
+        attachments.retain(|attachment| {
+            attachment
+                .id
+                .as_ref()
+                .is_none_or(|id| seen_ids.insert(id.clone()))
+        });
+    }
     attachments
 }
 
 pub fn adaptive_cards(record: &MessageRecord) -> Vec<AdaptiveCard> {
-    attachments(record)
-        .iter()
+    adaptive_cards_from_attachments(&attachments(record))
+}
+
+pub fn adaptive_cards_from_attachments(all: &[AttachmentInfo]) -> Vec<AdaptiveCard> {
+    all.iter()
         .filter_map(AttachmentInfo::adaptive_card)
         .collect()
 }
@@ -282,10 +327,16 @@ pub fn card_texts(record: &MessageRecord) -> Vec<String> {
 }
 
 pub fn reactions(record: &MessageRecord) -> Vec<ReactionInfo> {
+    if matches!(record.reactions_json.trim(), "" | "[]") {
+        return Vec::new();
+    }
     serde_json::from_str(&record.reactions_json).unwrap_or_default()
 }
 
 pub fn mentions(record: &MessageRecord) -> Vec<MentionInfo> {
+    if matches!(record.mentions_json.trim(), "" | "[]") {
+        return Vec::new();
+    }
     let mut infos: Vec<MentionInfo> =
         serde_json::from_str(&record.mentions_json).unwrap_or_default();
     for (index, info) in infos.iter_mut().enumerate() {
@@ -355,15 +406,35 @@ fn inline_reply_quote(record: &MessageRecord) -> Option<QuoteInfo> {
     })
 }
 
+fn has_media_tag(html: &str) -> bool {
+    let bytes = html.as_bytes();
+    bytes
+        .windows(4)
+        .any(|window| window.eq_ignore_ascii_case(b"<img"))
+        || bytes
+            .windows(6)
+            .any(|window| window.eq_ignore_ascii_case(b"<video"))
+}
+
 pub fn images(record: &MessageRecord) -> Vec<ImageRef> {
     if record.deleted {
         return Vec::new();
     }
-    let fragment = Html::parse_fragment(&inline_forwards(
-        record,
-        record.body_html.clone(),
-        &no_forward_header,
-    ));
+    let html = if record
+        .attachments_json
+        .contains(crate::forwarded::FORWARDED_CONTENT_TYPE)
+    {
+        inline_forwards(record, record.body_html.clone(), &no_forward_header)
+    } else {
+        if !has_media_tag(&record.body_html) {
+            return Vec::new();
+        }
+        record.body_html.clone()
+    };
+    if !has_media_tag(&html) {
+        return Vec::new();
+    }
+    let fragment = Html::parse_fragment(&html);
     let mut found: Vec<ImageRef> = Vec::new();
     for element in fragment
         .root_element()
@@ -651,9 +722,15 @@ impl FileCard {
         if !(matches!(self.kind, FileKind::Image | FileKind::Video) || self.kind.is_document()) {
             return None;
         }
+        let url = crate::call_event::sharepoint_thumbnail_url(&self.open_url).or_else(|| {
+            (self.kind == FileKind::Image)
+                .then(|| chatsvc::personal::personal_file_url(&self.open_url))
+                .flatten()
+                .and_then(|url| chatsvc::personal::personal_image_url(&url))
+        })?;
         Some(ImageRef {
             id: format!("file-preview-{}", self.open_url),
-            url: crate::call_event::sharepoint_thumbnail_url(&self.open_url)?,
+            url,
             width: None,
             height: None,
             alt: Some(self.name.clone()),
@@ -663,7 +740,10 @@ impl FileCard {
 
 /// File attachments (`reference` type) with a name and a URL. `size` is rarely known; Graph does not send it for these.
 pub fn files(record: &MessageRecord) -> Vec<FileCard> {
-    let all = attachments(record);
+    files_from_attachments(&attachments(record))
+}
+
+pub fn files_from_attachments(all: &[AttachmentInfo]) -> Vec<FileCard> {
     all.iter()
         .filter(|attachment| attachment.is_file())
         .map(|attachment| FileCard {
@@ -1012,14 +1092,19 @@ pub(crate) fn quote_time(message_id: &str) -> Option<String> {
     )
 }
 
-pub fn user_mention_inputs(record: &MessageRecord) -> Vec<MentionInput> {
+/// The mentions of people and bots, to send back with an edit.
+pub fn editable_mention_inputs(record: &MessageRecord) -> Vec<MentionInput> {
     let infos = mentions(record);
     let mut inputs = Vec::new();
-    collect_user_mentions(&spans_with_mentions(record, &infos), &infos, &mut inputs);
+    collect_editable_mentions(&spans_with_mentions(record, &infos), &infos, &mut inputs);
     inputs
 }
 
-fn collect_user_mentions(spans: &[Span], infos: &[MentionInfo], inputs: &mut Vec<MentionInput>) {
+fn collect_editable_mentions(
+    spans: &[Span],
+    infos: &[MentionInfo],
+    inputs: &mut Vec<MentionInput>,
+) {
     for span in spans {
         match span {
             Span::Bold(children)
@@ -1034,22 +1119,23 @@ fn collect_user_mentions(spans: &[Span], infos: &[MentionInfo], inputs: &mut Vec
             | Span::Heading { children, .. }
             | Span::Quote { children, .. }
             | Span::BlockQuote(children)
-            | Span::Link { children, .. } => collect_user_mentions(children, infos, inputs),
+            | Span::Link { children, .. } => collect_editable_mentions(children, infos, inputs),
             Span::List { items, .. } => items
                 .iter()
-                .for_each(|item| collect_user_mentions(item, infos, inputs)),
+                .for_each(|item| collect_editable_mentions(item, infos, inputs)),
             Span::Table { rows, .. } => rows
                 .iter()
                 .flatten()
-                .for_each(|cell| collect_user_mentions(cell, infos, inputs)),
+                .for_each(|cell| collect_editable_mentions(cell, infos, inputs)),
             Span::Mention { name, id } => {
                 let parsed: Option<i64> = id.as_deref().and_then(|id| id.parse().ok());
-                let user_id = infos
+                let info = infos
                     .iter()
-                    .find(|info| parsed.is_some() && info.id == parsed)
-                    .and_then(|info| info.user_id.as_deref());
-                if let Some(user_id) = user_id {
+                    .find(|info| parsed.is_some() && info.id == parsed);
+                if let Some(user_id) = info.and_then(|info| info.user_id.as_deref()) {
                     inputs.push(MentionInput::user(user_id, name));
+                } else if let Some(bot_id) = info.and_then(MentionInfo::bot_id) {
+                    inputs.push(MentionInput::bot(bot_id, None, name));
                 }
             }
             _ => {}
@@ -1726,6 +1812,13 @@ mod tests {
             card("clip.mov", "https://example.com/clip.mov").preview(),
             None
         );
+        let ams = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example";
+        let ams_preview = card("shot.png", ams).preview().unwrap();
+        assert_eq!(
+            ams_preview.url,
+            "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example/views/original"
+        );
+        assert_eq!(card("report.pdf", ams).preview(), None);
     }
 
     #[test]
@@ -1971,6 +2064,19 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_keeps_a_bot_mention_but_not_a_group_mention() {
+        let json = r#"[
+            {"user_id":null,"name":"Wiki","id":0,"target_id":"bot-1"},
+            {"user_id":null,"name":"Everyone","id":1,"target_id":"19:g@thread.v2","group":true}
+        ]"#;
+        let html = r#"<at id="0">Wiki</at> and <at id="1">Everyone</at>"#;
+        assert_eq!(
+            editable_mention_inputs(&with_mentions(html, json)),
+            vec![MentionInput::bot("bot-1", None, "Wiki")]
+        );
+    }
+
+    #[test]
     fn edit_mentions_follow_the_merged_names() {
         let json = r#"[
             {"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
@@ -1979,11 +2085,67 @@ mod tests {
         ]"#;
         let html = r#"<at id="0">Ada</at> <at id="1">Lovelace</at> and <at id="2">Bob</at>"#;
         assert_eq!(
-            user_mention_inputs(&with_mentions(html, json)),
+            editable_mention_inputs(&with_mentions(html, json)),
             vec![
                 MentionInput::user("U1", "Ada Lovelace"),
                 MentionInput::user("U2", "Bob"),
             ]
+        );
+    }
+
+    #[test]
+    fn edit_input_keeps_channel_and_everyone_mentions() {
+        let channel = MentionInfo {
+            user_id: None,
+            name: "General".into(),
+            id: Some(0),
+            target_id: Some("19:channel".into()),
+            group: true,
+            group_kind: Some(GroupMentionKind::Channel),
+        };
+        assert_eq!(
+            channel.edit_input("General"),
+            Some(MentionInput::channel("19:channel", "General"))
+        );
+        let everyone = MentionInfo {
+            group_kind: Some(GroupMentionKind::Chat),
+            target_id: Some("19:chat".into()),
+            name: "Everyone".into(),
+            ..channel.clone()
+        };
+        assert_eq!(
+            everyone.edit_input("Everyone"),
+            Some(MentionInput::everyone("19:chat", "Everyone"))
+        );
+        let team = MentionInfo {
+            group_kind: Some(GroupMentionKind::Team),
+            target_id: Some("team-1".into()),
+            name: "Squad".into(),
+            ..channel.clone()
+        };
+        assert_eq!(team.edit_input("Squad"), None);
+        let tag = MentionInfo {
+            group_kind: Some(GroupMentionKind::Tag),
+            target_id: Some("tag-1".into()),
+            name: "Design".into(),
+            ..channel
+        };
+        assert_eq!(tag.edit_input("Design"), None);
+    }
+
+    #[test]
+    fn edit_input_keeps_a_bot_mention() {
+        let bot = MentionInfo {
+            user_id: None,
+            name: "Wiki".into(),
+            id: Some(0),
+            target_id: Some("bot-1".into()),
+            group: false,
+            group_kind: None,
+        };
+        assert_eq!(
+            bot.edit_input("Wiki"),
+            Some(MentionInput::bot("bot-1", None, "Wiki"))
         );
     }
 }

@@ -17,7 +17,7 @@ impl PartialEq for Journal {
 impl Eq for Journal {}
 
 impl Journal {
-    fn record(&mut self, range: Range<usize>, inserted: usize, text: &str) {
+    pub(super) fn record(&mut self, range: Range<usize>, inserted: usize, text: &str) {
         if range.is_empty() && inserted == 0 {
             return;
         }
@@ -66,6 +66,77 @@ impl Journal {
         }
         self.0
             .insert(position, (original_start..original_end, replacement));
+    }
+    /// `record` for each of `edits` in turn, in one pass over the journal. Each edit is a range
+    /// of the text before any of them and the length it inserts, in order with text between
+    /// them; `text` is the text after them all.
+    pub(super) fn record_all(
+        &mut self,
+        edits: impl IntoIterator<Item = (Range<usize>, usize)>,
+        text: &str,
+    ) {
+        let mut edits = edits
+            .into_iter()
+            .filter(|(range, inserted)| !range.is_empty() || *inserted > 0)
+            .peekable();
+        if edits.peek().is_none() {
+            return;
+        }
+        let mut recorded = std::mem::take(&mut self.0).into_iter().peekable();
+        let mut merged = Vec::with_capacity(recorded.len() + edits.size_hint().1.unwrap_or(0));
+        // How far the recorded edits and the new ones moved the text after the last one seen.
+        let (mut recorded_delta, mut new_delta) = (0isize, 0isize);
+        let current = |(original, replacement): &Edit, delta: isize| {
+            let start = (original.start as isize + delta) as usize;
+            start..start + replacement.len()
+        };
+        loop {
+            let next_recorded = recorded.peek().map(|edit| current(edit, recorded_delta));
+            let next_new = edits.peek().map(|(range, _)| range.clone());
+            // An edit touching others merges with them, as `record` merges it with each it
+            // touches. Recorded edits never touch each other.
+            let mut group = match (next_recorded, next_new) {
+                (None, None) => break,
+                (Some(range), Some(new)) if range.start <= new.start => range,
+                (Some(range), None) => range,
+                (_, Some(new)) => new,
+            };
+            let (original_delta, start_delta) = (recorded_delta, new_delta);
+            let mut touched = Vec::new();
+            let mut has_new = false;
+            loop {
+                if let Some(range) = recorded
+                    .peek()
+                    .map(|edit| current(edit, recorded_delta))
+                    .filter(|range| range.start <= group.end)
+                {
+                    let edit = recorded.next().expect("peeked");
+                    recorded_delta += edit.1.len() as isize - edit.0.len() as isize;
+                    group.end = group.end.max(range.end);
+                    touched.push(edit);
+                    continue;
+                }
+                if let Some((range, inserted)) =
+                    edits.next_if(|(range, _)| range.start <= group.end)
+                {
+                    new_delta += inserted as isize - range.len() as isize;
+                    group.end = group.end.max(range.end);
+                    has_new = true;
+                    continue;
+                }
+                break;
+            }
+            if !has_new {
+                merged.extend(touched);
+                continue;
+            }
+            let original = (group.start as isize - original_delta) as usize
+                ..(group.end as isize - recorded_delta) as usize;
+            let after = (group.start as isize + start_delta) as usize
+                ..(group.end as isize + new_delta) as usize;
+            merged.push((original, text[after].to_owned()));
+        }
+        self.0 = merged;
     }
 }
 
@@ -216,6 +287,102 @@ impl Draft {
         self.retarget_links(&auto_urls, &(start..start + replacement.len()));
         self.lines = vec![LineKind::Text; self.text.matches('\n').count() + 1];
         self.journal = Journal::default();
+    }
+
+    /// `replace_marker` for each of `edits` in turn, in one pass: a splice each would make
+    /// renumbering a long list quadratic. The ranges are of the text before any of them, in
+    /// order with text between them, and no range or replacement holds a line break. Returns
+    /// where `cursor` ends up.
+    pub(super) fn splice_each(&mut self, edits: &[(Range<usize>, String)], cursor: usize) -> usize {
+        // `replace_marker` leaves a marker that is already right alone.
+        let edits: Vec<&(Range<usize>, String)> = edits
+            .iter()
+            .filter(|(range, replacement)| self.text[range.clone()] != *replacement)
+            .collect();
+        if edits.is_empty() {
+            return cursor;
+        }
+        debug_assert!(edits.windows(2).all(|pair| pair[0].0.end < pair[1].0.start));
+        debug_assert!(edits.iter().all(|(range, replacement)| {
+            !self.text[range.clone()].contains('\n') && !replacement.contains('\n')
+        }));
+        // Where each replacement starts in the new text.
+        let mut starts = Vec::with_capacity(edits.len());
+        let mut text = String::with_capacity(
+            self.text.len()
+                + edits
+                    .iter()
+                    .map(|(_, replacement)| replacement.len())
+                    .sum::<usize>(),
+        );
+        let mut copied = 0;
+        for (range, replacement) in &edits {
+            text.push_str(&self.text[copied..range.start]);
+            starts.push(text.len());
+            text.push_str(replacement);
+            copied = range.end;
+        }
+        text.push_str(&self.text[copied..]);
+        // Where `position` ends up: unmoved before the first of `edits` that `passes` holds
+        // for, `inside` the last one it holds for, or shifted past it.
+        let moved = |position: usize, passes: &dyn Fn(&Range<usize>) -> bool, inside: bool| {
+            let count = edits.partition_point(|(range, _)| passes(range));
+            let Some(last) = count.checked_sub(1) else {
+                return position;
+            };
+            let (range, replacement) = &edits[last];
+            let after = starts[last] + replacement.len();
+            if position < range.end {
+                if inside { after } else { starts[last] }
+            } else {
+                after + position - range.end
+            }
+        };
+        // As `splice` maps them: a start at or in a replaced range moves past its text, an end
+        // in it moves before it, and `replace_marker` moves a cursor in it past the text.
+        let map_start = |position| moved(position, &|range| range.start <= position, true);
+        let map_end = |position| moved(position, &|range| range.start < position, false);
+        let cursor = moved(
+            cursor,
+            &|range| range.start < cursor || range.end <= cursor,
+            true,
+        );
+        let mut marks = Vec::with_capacity(self.marks.len());
+        for mark in std::mem::take(&mut self.marks) {
+            let (start, end) = (map_start(mark.range.start), map_end(mark.range.end));
+            // A mark across a replacement leaves it out, as `splice` does.
+            let mut from = start;
+            let first = starts.partition_point(|at| *at < start);
+            for (at, (_, replacement)) in starts[first..].iter().zip(&edits[first..]) {
+                if *at >= end {
+                    break;
+                }
+                if replacement.is_empty() {
+                    continue;
+                }
+                if from < *at {
+                    marks.push(Mark {
+                        range: from..*at,
+                        kind: mark.kind.clone(),
+                    });
+                }
+                from = at + replacement.len();
+            }
+            if from < end {
+                marks.push(Mark {
+                    range: from..end,
+                    kind: mark.kind,
+                });
+            }
+        }
+        self.text = text;
+        self.marks = marks;
+        self.normalize_marks();
+        let recorded = edits
+            .iter()
+            .map(|(range, replacement)| (range.clone(), replacement.len()));
+        self.journal.record_all(recorded, &self.text);
+        cursor
     }
 
     pub(super) fn splice(&mut self, range: Range<usize>, replacement: &str, kinds: &[MarkKind]) {

@@ -1,13 +1,14 @@
 use super::*;
 
+use super::AUTOLINK_TRAILING;
 use super::lines::numbered_marker;
-use super::shortcuts::{bare_url_at, fence_language, valid_inner};
+use super::shortcuts::{autolink_prefix, bare_url_at, fence_language, valid_inner};
 
 use super::FENCE;
-use super::LINK_AT;
 use super::MARKDOWN_INDENT;
 use super::PASTED_BULLETS;
 use super::PLAIN_LANGUAGE;
+use super::paste_colors;
 
 use std::ops::Range;
 
@@ -417,10 +418,13 @@ pub(super) fn parse_inline(source: &str) -> (String, Vec<Mark>) {
 }
 
 pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>, autolink: bool) {
-    let mut rest = source;
+    let mut scans = Scans::default();
+    let mut at = 0;
     let mut previous: Option<char> = None;
-    while let Some(character) = rest.chars().next() {
+    while let Some(character) = source[at..].chars().next() {
+        let rest = &source[at..];
         if autolink
+            && !no_link_at(source, at, &mut scans)
             && let Some(length) = bare_url_at(rest, previous)
             && let Some(url) = link_url(&rest[..length])
         {
@@ -431,10 +435,10 @@ pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>,
                 kind: MarkKind::Link(url),
             });
             previous = rest[..length].chars().next_back();
-            rest = &rest[length..];
+            at += length;
             continue;
         }
-        if let Some((inner, consumed, kind)) = inline_at(rest, previous) {
+        if let Some((inner, consumed, kind)) = inline_at(source, at, previous, &mut scans) {
             let start = text.len();
             match kind {
                 MarkKind::Code => text.push_str(inner),
@@ -446,29 +450,193 @@ pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>,
                 kind,
             });
             previous = rest[..consumed].chars().next_back();
-            rest = &rest[consumed..];
+            at += consumed;
             continue;
         }
         text.push(character);
         previous = Some(character);
-        rest = &rest[character.len_utf8()..];
+        at += character.len_utf8();
     }
 }
 
-/// A format starting at the beginning of `rest`: its inner text, the bytes it spans, its kind.
-pub(super) fn inline_at(rest: &str, previous: Option<char>) -> Option<(&str, usize, MarkKind)> {
+/// The next byte offset at or after a position where a search matches, remembered so that
+/// asking again from a later position before that match costs nothing. One `parse_into`
+/// asks from ever later positions, which keeps a line of many openers linear.
+#[derive(Default)]
+struct NextMatch {
+    searched: bool,
+    from: usize,
+    found: Option<usize>,
+}
+
+impl NextMatch {
+    fn at_or_after(
+        &mut self,
+        from: usize,
+        search: impl FnOnce(usize) -> Option<usize>,
+    ) -> Option<usize> {
+        let known =
+            self.searched && self.from <= from && self.found.is_none_or(|found| found >= from);
+        if !known {
+            self.searched = true;
+            self.from = from;
+            self.found = search(from);
+        }
+        self.found
+    }
+    /// The next character at or after `from` that `matches`.
+    fn char_at_or_after(
+        &mut self,
+        source: &str,
+        from: usize,
+        matches: impl Fn(char) -> bool,
+    ) -> Option<usize> {
+        self.at_or_after(from, |from| {
+            source[from..].find(matches).map(|offset| from + offset)
+        })
+    }
+}
+
+#[derive(Default)]
+struct Scans {
+    /// `]` or a line break: where a link label ends.
+    label_end: NextMatch,
+    /// Where a link URL starting at each byte ends; filled for the whole source at the first
+    /// link.
+    destination_ends: Option<Vec<usize>>,
+    /// An `_` that closes italics.
+    underscore_closer: NextMatch,
+    /// Whitespace: where a bare URL's word ends.
+    word_end: NextMatch,
+    /// A custom emoji placeholder.
+    custom_emoji: NextMatch,
+    /// A character that cannot be in a URL scheme.
+    scheme_end: NextMatch,
+    /// A character an autolink keeps at its end: not trailing punctuation or `)`.
+    kept_at_end: NextMatch,
+    /// Where the last link URL that `link_url` refused starts.
+    refused_url: Option<usize>,
+}
+
+/// A bare URL at `at` that `link_url` is sure to refuse, found without scanning its whole
+/// word: a long word of such URLs would otherwise be scanned once per URL.
+fn no_link_at(source: &str, at: usize, scans: &mut Scans) -> bool {
+    let Some(prefix) = autolink_prefix(&source[at..]) else {
+        return false;
+    };
+    let word_end = scans
+        .word_end
+        .char_at_or_after(source, at, char::is_whitespace)
+        .unwrap_or(source.len());
+    // A custom emoji is not trailing punctuation, so it ends up in the URL.
+    if scans
+        .custom_emoji
+        .char_at_or_after(source, at, |character| character == CUSTOM_EMOJI_MARK)
+        .is_some_and(|emoji| emoji < word_end)
+    {
+        return true;
+    }
+    if prefix != "www." {
+        return false;
+    }
+    // `www.a:b` reads as the scheme `www.a`, unless a port follows the colon or the colon is
+    // trailing punctuation dropped from the URL.
+    let Some(colon) = scans
+        .scheme_end
+        .char_at_or_after(source, at, |character| {
+            !(character.is_ascii_alphanumeric() || "+.-".contains(character))
+        })
+        .filter(|&end| source[end..].starts_with(':'))
+    else {
+        return false;
+    };
+    let after = colon + 1;
+    if source[after..].starts_with(|character: char| character.is_ascii_digit()) {
+        return false;
+    }
+    scans
+        .kept_at_end
+        .char_at_or_after(source, after, |character| {
+            !AUTOLINK_TRAILING.contains(character) && character != ')'
+        })
+        .is_some_and(|kept| kept < word_end)
+}
+
+impl Scans {
+    /// The `)` that ends a link URL starting at `start`, as `link_destination_end` finds it: the
+    /// first one outside balanced parentheses, before any whitespace, not at `start`. Computed
+    /// for every start in `source` in one pass from the end, so a line of many links, or of
+    /// openers whose URL never closes, stays linear.
+    fn destination_end(&mut self, source: &str, start: usize) -> Option<usize> {
+        let ends = self.destination_ends.get_or_insert_with(|| {
+            let mut ends = vec![NO_END; source.len() + 1];
+            let mut closes = Vec::new();
+            let mut next = NO_END;
+            for (index, character) in source.char_indices().rev() {
+                next = match character {
+                    ')' => {
+                        closes.push(index);
+                        index
+                    }
+                    '(' => closes.pop().map_or(NO_END, |close| ends[close + 1]),
+                    character if character.is_whitespace() => {
+                        closes.clear();
+                        NO_END
+                    }
+                    _ => next,
+                };
+                ends[index] = next;
+            }
+            ends
+        });
+        let end = ends[start];
+        (end != NO_END && end > start).then_some(end)
+    }
+}
+
+/// No URL end: whitespace or the end of the source comes first.
+const NO_END: usize = usize::MAX;
+
+/// A format starting at `at` in `source`: its inner text, the bytes it spans, its kind.
+fn inline_at<'a>(
+    source: &'a str,
+    at: usize,
+    previous: Option<char>,
+    scans: &mut Scans,
+) -> Option<(&'a str, usize, MarkKind)> {
+    let rest = &source[at..];
     if let Some(after) = rest.strip_prefix('`') {
         let end = after.find('`')?;
         let inner = &after[..end];
         return (!inner.trim().is_empty()).then_some((inner, end + 2, MarkKind::Code));
     }
     if rest.starts_with('[') {
-        let captures = LINK_AT.captures(rest)?;
-        let label = captures.get(1)?;
+        // `[label](url)`: a label without `]` or a line break, a URL without whitespace whose
+        // parentheses are balanced, both not empty.
+        let label_start = at + 1;
+        let label_end = scans
+            .label_end
+            .char_at_or_after(source, label_start, |character| {
+                character == ']' || character == '\n'
+            })?;
+        if label_end == label_start || !source[label_end..].starts_with("](") {
+            return None;
+        }
+        let url_start = label_end + 2;
+        let url_end = scans.destination_end(source, url_start)?;
+        // Openers sharing a label end share the URL too: one that `link_url` refused is not
+        // checked again for each of them.
+        if scans.refused_url == Some(url_start) {
+            return None;
+        }
+        let Some(url) = link_url(&source[url_start..url_end]) else {
+            scans.refused_url = Some(url_start);
+            return None;
+        };
         return Some((
-            label.as_str(),
-            captures.get(0)?.end(),
-            MarkKind::Link(link_url(&captures[2])?),
+            &source[label_start..label_end],
+            url_end + 1 - at,
+            MarkKind::Link(url),
         ));
     }
     for (marker, kind) in [("**", MarkKind::Bold), ("~~", MarkKind::Strike)] {
@@ -487,23 +655,30 @@ pub(super) fn inline_at(rest: &str, previous: Option<char>) -> Option<(&str, usi
         {
             return None;
         }
+        // A closer has no marker right before it and no word character or marker right after.
         let closes = |end: usize| {
-            let before = after[..end].chars().next_back();
-            let next = after[end + 1..].chars().next();
+            let before = source[..end].chars().next_back();
+            let next = source[end + 1..].chars().next();
             before != Some(marker)
                 && !next.is_some_and(|next| next.is_alphanumeric() || next == marker)
         };
+        let after_start = at + 1;
         // Like CommonMark, an `_` inside a word or a run (`AI__MCP__DEV`) is text, not a closer.
         let end = if marker == '_' {
-            after
-                .match_indices(marker)
-                .map(|(end, _)| end)
-                .find(|&end| closes(end))?
+            scans.underscore_closer.at_or_after(after_start, |from| {
+                source[from..]
+                    .match_indices(marker)
+                    .map(|(end, _)| from + end)
+                    .find(|&end| closes(end))
+            })?
         } else {
-            after.find(marker).filter(|&end| closes(end))?
+            source[after_start..]
+                .find(marker)
+                .map(|end| after_start + end)
+                .filter(|&end| closes(end))?
         };
-        let inner = &after[..end];
-        return valid_inner(inner).then_some((inner, end + 2, MarkKind::Italic));
+        let inner = &source[after_start..end];
+        return valid_inner(inner).then_some((inner, end + 1 - at, MarkKind::Italic));
     }
     None
 }
@@ -526,8 +701,11 @@ fn custom_emoji_key(name: &str, source: &str) -> Option<String> {
     Some(key)
 }
 
-fn cell_content(spans: &[Span]) -> (String, Vec<Mark>) {
-    let mut builder = SpanLines::default();
+fn cell_content(spans: &[Span], pasted: bool) -> (String, Vec<Mark>) {
+    let mut builder = SpanLines {
+        pasted,
+        ..SpanLines::default()
+    };
     builder.walk(spans, &LineKind::Text, &[]);
     let mut text = String::new();
     let mut marks = Vec::new();
@@ -554,6 +732,9 @@ struct SpanLines<'a> {
     mentions: Vec<(usize, usize, MentionInput)>,
     /// The sources of the images kept as an `IMAGE_SLOT` each, `None` when images are dropped.
     images: Option<Vec<String>>,
+    /// Clipboard HTML: colours snap to the Teams palettes or go, as the Teams compose box
+    /// pastes them.
+    pasted: bool,
 }
 
 impl SpanLines<'_> {
@@ -635,9 +816,32 @@ impl SpanLines<'_> {
                     background,
                     children,
                 } => {
+                    // Teams snaps each element's colour before nesting applies: a colour
+                    // that goes leaves the outer one, one that stays replaces it.
+                    let pasted = self.pasted;
+                    let color = color.and_then(|color| {
+                        if pasted {
+                            paste_colors::text_color(color)
+                        } else {
+                            Some(color)
+                        }
+                    });
+                    let background = background.and_then(|background| {
+                        if pasted {
+                            paste_colors::highlight(background)
+                        } else {
+                            Some(background)
+                        }
+                    });
                     let mut colored = marks.to_vec();
-                    colored.extend(color.map(MarkKind::Color));
-                    colored.extend(background.map(MarkKind::Highlight));
+                    if let Some(color) = color {
+                        colored.retain(|mark| !matches!(mark, MarkKind::Color(_)));
+                        colored.push(MarkKind::Color(color));
+                    }
+                    if let Some(background) = background {
+                        colored.retain(|mark| !matches!(mark, MarkKind::Highlight(_)));
+                        colored.push(MarkKind::Highlight(background));
+                    }
                     self.walk(children, kind, &colored)
                 }
                 Span::Code(text) => self.append(text, kind, &with(MarkKind::Code)),
@@ -650,19 +854,16 @@ impl SpanLines<'_> {
                     self.append(&label, kind, marks);
                     if !self.mention_info.is_empty()
                         && let Some(id) = id.as_deref().and_then(|id| id.parse::<i64>().ok())
-                        && let Some(user) = self
+                        && let Some(input) = self
                             .mention_info
                             .iter()
                             .find(|info| info.id == Some(id))
-                            .and_then(|info| info.user_id.as_deref())
+                            .and_then(|info| info.edit_input(name))
                         && let Some(line) = self.lines.last()
                         && let Some(before) = line.content.strip_suffix(&label)
                     {
-                        self.mentions.push((
-                            self.lines.len() - 1,
-                            before.len(),
-                            MentionInput::user(user, name),
-                        ));
+                        self.mentions
+                            .push((self.lines.len() - 1, before.len(), input));
                     }
                 }
                 Span::Rule if *kind == LineKind::Text => {
@@ -748,7 +949,11 @@ impl SpanLines<'_> {
                 } => {
                     let rows = rows
                         .iter()
-                        .map(|row| row.iter().map(|cell| cell_content(cell)).collect())
+                        .map(|row| {
+                            row.iter()
+                                .map(|cell| cell_content(cell, self.pasted))
+                                .collect()
+                        })
                         .collect();
                     self.lines.push(table_line(
                         Table::from_rich_rows(rows).with_header_rows(*header_rows),
@@ -768,7 +973,7 @@ impl SpanLines<'_> {
                         .get_or_insert_default()
                         .push(hosted_content_url.trim().to_owned());
                 }
-                Span::CustomEmoji { name, url } => {
+                Span::CustomEmoji { name, url, .. } => {
                     if let Some(key) = custom_emoji_key(name, url) {
                         self.append(
                             &CUSTOM_EMOJI_MARK.to_string(),
@@ -856,6 +1061,7 @@ impl Draft {
     pub fn from_pasted_html(html: &str) -> Option<PastedHtml> {
         let mut builder = SpanLines {
             images: Some(Vec::new()),
+            pasted: true,
             ..SpanLines::default()
         };
         builder.walk(&pasted_html_to_spans(html), &LineKind::Text, &[]);
@@ -885,8 +1091,8 @@ impl Draft {
         Draft::from_lines(&builder.finish())
     }
 
-    /// Resolve mentions while `<at>` spans are still distinct from literal `@name`s.
-    pub fn from_spans_with_user_mentions(
+    /// Resolve user and bot mentions while `<at>` spans are still distinct from literal `@name`s.
+    pub fn from_spans_with_mentions(
         spans: &[Span],
         infos: &[MentionInfo],
     ) -> (Draft, Vec<MentionInput>) {
@@ -1011,5 +1217,42 @@ impl DraftLine {
             }
         }
         self.content
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Scans;
+    use crate::markdown::link_destination_end;
+
+    /// Every string of up to seven of these characters, from every start: the ends found in one
+    /// pass match a scan from that start.
+    #[test]
+    fn destination_ends_match_a_scan_from_each_start() {
+        const CHARACTERS: [char; 5] = ['(', ')', 'a', ' ', 'é'];
+        let mut indices = Vec::new();
+        for length in 0..=7 {
+            indices.clear();
+            indices.resize(length, 0);
+            loop {
+                let source: String = indices.iter().map(|&index| CHARACTERS[index]).collect();
+                let mut scans = Scans::default();
+                for (start, _) in source.char_indices() {
+                    assert_eq!(
+                        scans.destination_end(&source, start),
+                        link_destination_end(source[start..].char_indices()).map(|end| start + end),
+                        "{source:?} from {start}"
+                    );
+                }
+                let Some(position) = indices
+                    .iter()
+                    .rposition(|&index| index + 1 < CHARACTERS.len())
+                else {
+                    break;
+                };
+                indices[position] += 1;
+                indices[position + 1..].fill(0);
+            }
+        }
     }
 }

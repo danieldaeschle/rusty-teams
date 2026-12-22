@@ -125,7 +125,7 @@ pub async fn exchange_code(
     pending: &AuthPending,
     code: &str,
 ) -> Result<TokenBundle> {
-    let client = reqwest::Client::new();
+    let client = super::http_client();
     let mut form = vec![
         ("code", code.to_owned()),
         ("client_id", oauth.client_id.clone()),
@@ -154,7 +154,7 @@ pub async fn exchange_code(
 }
 
 pub async fn refresh_access_token(oauth: &GoogleOAuth, refresh_token: &str) -> Result<TokenBundle> {
-    let client = reqwest::Client::new();
+    let client = super::http_client();
     let mut form = vec![
         ("client_id", oauth.client_id.clone()),
         ("grant_type", "refresh_token".to_owned()),
