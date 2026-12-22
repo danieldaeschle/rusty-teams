@@ -272,7 +272,7 @@ impl LoadedOrgs {
         };
         for guest in self.guests.iter_mut().filter(|guest| guest.open.is_none()) {
             let store = guest.state.read(cx).store.clone();
-            let mut open = opener.open(&guest.org.id, store);
+            let mut open = opener.open(&guest.org, store);
             if let Some(events) = SessionEvents::new(
                 open.events.take(),
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -396,8 +396,39 @@ impl LoadedOrgs {
         true
     }
 
+    /// The saved list of an earlier version does not know which orgs the account is a member of.
+    /// A sync started from it stops here, and [`Self::start_waiting`] starts it with the right
+    /// drive. A guest in a call keeps its sync until the next list or start.
+    fn take_guest_membership(&mut self, cx: &App) {
+        let changed: Vec<Org> = self
+            .home
+            .read(cx)
+            .orgs
+            .list
+            .iter()
+            .filter(|listed| {
+                self.guests
+                    .iter()
+                    .any(|guest| guest.org.id == listed.id && guest.org.member != listed.member)
+                    && !self.guest_busy(&listed.id, cx)
+            })
+            .cloned()
+            .collect();
+        for listed in changed {
+            if let Some(guest) = self
+                .guests
+                .iter_mut()
+                .find(|guest| guest.org.id == listed.id)
+            {
+                guest.org = listed;
+                guest.open = None;
+            }
+        }
+    }
+
     /// The org list, the sign-in marks and the watched orgs' new chats reach the home org only.
     fn share_account_orgs(&mut self, cx: &mut Context<Self>) {
+        self.take_guest_membership(cx);
         let loaded: HashSet<String> = self
             .guests
             .iter()
@@ -569,6 +600,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             guest,
+            member: false,
         }
     }
 

@@ -87,8 +87,8 @@ impl<R: Remote> SyncEngine<R> {
         self.download_image(key).await
     }
 
-    /// A public picture (a bot card's hero image, say), downloaded without the account's token so its size
-    /// is known before it is drawn. Refused for anything but https and for images only the account can load.
+    /// A public card picture, downloaded through the Teams image proxy, never directly from its host.
+    /// Refused for anything but https and for images only the account can load.
     /// Emits `ImagesChanged` once stored, like [`Self::fetch_image`].
     pub async fn fetch_public_image(&self, image: &ImageRef) -> Result<Option<PathBuf>> {
         let key = image.key();
@@ -109,8 +109,19 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     async fn download_public_image(&self, key: &str) -> Result<Option<PathBuf>> {
-        // `external_image` sends the request without a token, whatever the host.
-        let photo = self.remote.external_image(key).await?;
+        let photo = match self
+            .remote
+            .hosted_content(&chatsvc::card_image_proxy_url(key))
+            .await
+        {
+            Ok(photo) => photo,
+            // The proxy for pasted internet pictures also keeps the host from seeing the reader.
+            Err(_) => {
+                self.remote
+                    .hosted_content(&chatsvc::image_proxy_url(key))
+                    .await?
+            }
+        };
         let path = self.store_image(key, photo.bytes, photo.content_type)?;
         let _ = self.events.send(CoreEvent::ImagesChanged {
             keys: vec![key.to_owned()],

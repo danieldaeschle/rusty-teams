@@ -9,11 +9,11 @@ use crate::matte::{Matte, box_filter};
 pub(crate) const BACKGROUND_SCALE: usize = 4;
 const BLUR_RADIUS: usize = 3;
 const BLUR_PASSES: usize = 2;
-const ESTIMATE_REGULARISER: f32 = 0.005;
+pub(crate) const ESTIMATE_REGULARISER: f32 = 0.005;
 const DEBLEED_RADIUS: usize = 2;
 pub(crate) const MIN_FOREGROUND_ALPHA: f32 = 0.05;
-const WRAP_RADIUS: usize = 1;
-const WRAP_PASSES: usize = 2;
+pub(crate) const WRAP_RADIUS: usize = 1;
+pub(crate) const WRAP_PASSES: usize = 2;
 pub(crate) const WRAP_STRENGTH: f32 = 0.3;
 const MAX_BANDS: usize = 4;
 
@@ -388,20 +388,23 @@ pub fn composite(buffer: &mut I420Buffer, matte: &Matte, backdrop: Backdrop) {
         _ => None,
     };
     let reach = reach(picture.is_some());
-    let (chroma_matte, person) = std::thread::scope(|scope| {
-        let halved = scope.spawn(|| matte.halved());
-        let person = PersonGrid::new(matte, reach, picture.is_some());
-        (halved.join().expect("chroma matte"), person)
+    let mut halved = None;
+    let person = crate::blur_pool::scope(|scope| {
+        scope.spawn(|| halved = Some(matte.halved()));
+        PersonGrid::new(matte, reach, picture.is_some())
     });
+    let chroma_matte = halved.expect("chroma matte");
     let (plane_y, plane_u, plane_v) = buffer.data_mut();
     let layer = |index: usize| {
         picture.map(|picture| (picture.planes[index].as_slice(), &picture.soft[index]))
     };
-    let jobs = std::thread::scope(|scope| {
+    let mut blue_job = None;
+    let mut red_job = None;
+    let luma = crate::blur_pool::scope(|scope| {
         let (person, chroma_matte, layer) = (&person, &chroma_matte, &layer);
         let (blue, red) = (&*plane_u, &*plane_v);
-        let blue = scope.spawn(move || {
-            plane_job(
+        scope.spawn(|| {
+            blue_job = Some(plane_job(
                 blue,
                 stride_u,
                 chroma_matte,
@@ -409,10 +412,10 @@ pub fn composite(buffer: &mut I420Buffer, matte: &Matte, backdrop: Backdrop) {
                 person,
                 reach,
                 layer(1),
-            )
+            ));
         });
-        let red = scope.spawn(move || {
-            plane_job(
+        scope.spawn(|| {
+            red_job = Some(plane_job(
                 red,
                 stride_v,
                 chroma_matte,
@@ -420,9 +423,9 @@ pub fn composite(buffer: &mut I420Buffer, matte: &Matte, backdrop: Backdrop) {
                 person,
                 reach,
                 layer(2),
-            )
+            ));
         });
-        let luma = plane_job(
+        plane_job(
             plane_y,
             stride_y,
             matte,
@@ -430,17 +433,11 @@ pub fn composite(buffer: &mut I420Buffer, matte: &Matte, backdrop: Backdrop) {
             person,
             reach,
             layer(0),
-        );
-        [
-            luma,
-            blue.join().expect("blue job"),
-            red.join().expect("red job"),
-        ]
+        )
     });
-    let bands = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(MAX_BANDS);
-    std::thread::scope(|scope| {
+    let jobs = [luma, blue_job.expect("blue job"), red_job.expect("red job")];
+    let bands = crate::blur_pool::parallelism().min(MAX_BANDS);
+    crate::blur_pool::scope(|scope| {
         for (job, plane, stride, rows) in [
             (&jobs[0], plane_y, stride_y, height),
             (&jobs[1], plane_u, stride_u, chroma_height),

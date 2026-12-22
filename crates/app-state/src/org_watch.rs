@@ -216,14 +216,14 @@ pub(crate) async fn own_ids(home: &Session, tenants: &[chatsvc::Tenant]) -> Vec<
         .collect();
     let home_is_known = tenants
         .iter()
-        .any(|tenant| !tenant.guest && tenant.user_id.is_some());
+        .any(|tenant| tenant.home && tenant.user_id.is_some());
     if !home_is_known && let Some(home_id) = own_object_id(home).await {
         user_ids.push(home_id);
     }
     user_ids
 }
 
-async fn own_object_id(session: &Session) -> Option<String> {
+pub(crate) async fn own_object_id(session: &Session) -> Option<String> {
     match graph::Graph::new(session.clone()).me().await {
         Ok(user) => Some(user.id.to_ascii_lowercase()),
         Err(error) => {
@@ -355,6 +355,7 @@ mod tests {
             id: "bbbb".into(),
             name: "Guest Org".into(),
             guest: true,
+            member: false,
         }
     }
 

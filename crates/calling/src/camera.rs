@@ -2462,6 +2462,24 @@ mod tests {
         CameraFormat::new(Resolution::new(width, height), frame_format, fps)
     }
 
+    /// Guards the patch in `vendor/nokhwa-core`.
+    #[test]
+    fn an_unsupported_size_opens_at_the_rate_of_the_closest_supported_one() {
+        let closest = |wanted, offered: &[CameraFormat]| {
+            RequestedFormat::new::<RgbAFormat>(RequestedFormatType::Closest(wanted))
+                .fulfill(offered)
+        };
+        let wanted = format(1280, 720, FrameFormat::YUYV, 30);
+        let supported = format(1280, 800, FrameFormat::YUYV, 10);
+        let offered = [
+            format(640, 480, FrameFormat::YUYV, 30),
+            supported,
+            format(1280, 800, FrameFormat::MJPEG, 30),
+        ];
+        assert_eq!(closest(wanted, &offered), Some(supported));
+        assert_eq!(closest(wanted, &offered[2..]), None);
+    }
+
     #[test]
     fn a_c920_like_list_picks_hd_mjpeg_at_30_fps_over_slow_raw() {
         let formats = [
