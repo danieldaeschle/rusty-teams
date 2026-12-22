@@ -16,11 +16,23 @@ const BANNER_ICON_SIZE: f32 = 14.;
 /// `left` is the space the rail takes left of the islands, so the banner lines up with them.
 pub fn render_connection_banner(
     banner: BannerText,
+    sync_progress: Option<&SyncProgress>,
     left: f32,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_leave: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let has_leave = banner.leave.is_some();
+    let sync_label = sync_progress.map(|progress| {
+        let percent = progress.percent();
+        if progress.total > 0 {
+            format!(
+                "· {} {}/{} ({percent}%)",
+                progress.phase, progress.done, progress.total
+            )
+        } else {
+            format!("· {}", progress.phase)
+        }
+    });
     h_flex()
         .debug_selector(|| "shell/connection-banner".into())
         .flex_none()
@@ -41,6 +53,13 @@ pub fn render_connection_banner(
             theme::amber(),
         ))
         .child(div().min_w_0().truncate().child(banner.text))
+        .children(sync_label.map(|label| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme::text_muted())
+                .child(label)
+        }))
         .children(banner.detail.map(|detail| {
             div()
                 .flex_none()

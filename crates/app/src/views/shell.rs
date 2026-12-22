@@ -1720,6 +1720,7 @@ impl Render for AppShell {
             .map(|banner| {
                 render_connection_banner(
                     banner,
+                    state.sync_progress.as_ref(),
                     rail_space(window_width),
                     cx.listener(|this, _, _, cx| {
                         this.state.update(cx, |state, _| {
