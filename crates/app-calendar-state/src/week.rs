@@ -1403,9 +1403,9 @@ mod tests {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         let (app_state, app) = calendar_with(store, Mode::default(), cx);
+        let start = chrono::Utc::now() + chrono::Duration::days(14);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
-                let start = chrono::Utc::now() + chrono::Duration::days(14);
                 state.show_calendar_event(start, vec!["Later".into()], cx);
                 state.open_calendar(cx);
             });
@@ -1414,7 +1414,6 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| {
             app.update(cx, |state, cx| {
-                let start = chrono::Utc::now() + chrono::Duration::days(14);
                 let mut late = event("Later", CalendarSource::Outlook, 9);
                 late.start = start;
                 state.calendar_week.events = vec![late];
