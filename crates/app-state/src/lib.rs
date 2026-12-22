@@ -90,4 +90,6 @@ use app_base::{
     avatar_image, diagnostics, downloads, format, regional, runtime, schedule_time, support,
 };
 use app_demo::{demo_cards, demo_chart_cards, demo_clip, demo_gifs, demo_input_cards, demo_recap};
+#[cfg(windows)]
+use app_ui_kit::theme;
 use app_ui_kit::{emoticons, render};
