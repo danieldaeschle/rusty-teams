@@ -794,7 +794,6 @@ impl<M: InputModeKind> TextElement<M> {
             .zip(last_layout.lines.iter())
         {
             let mut offset = line_offset;
-            let alignment = last_layout.alignment_offset(line.longest_width);
             for (row, shaped) in line.wrapped_lines.iter().enumerate() {
                 let end = offset + shaped.len;
                 let start_ix = range.start.max(offset);
@@ -810,14 +809,21 @@ impl<M: InputModeKind> TextElement<M> {
                 } else {
                     Vec::new()
                 };
-                if newline {
+                if newline && line.right_edge.is_some() {
+                    // The row ends on the left, like the rows of letters around it.
+                    let cell_start = -last_layout.space_width;
+                    match spans.first_mut() {
+                        Some(first) if first.start == px(0.) => first.start = cell_start,
+                        _ => spans.insert(0, cell_start..px(0.)),
+                    }
+                } else if newline {
                     let cell_end = shaped.width + last_layout.space_width;
                     match spans.last_mut() {
                         Some(last) if last.end == shaped.width => last.end = cell_end,
                         _ => spans.push(shaped.width..cell_end),
                     }
                 }
-                let row_left = alignment + line.line_indent(row);
+                let row_left = line.row_left(row, last_layout);
                 let bottom = y + line.row_height(row, last_layout.line_height);
                 corners.extend(spans.into_iter().map(|span| Corners {
                     top_left: point(row_left + span.start, y),
@@ -2174,6 +2180,52 @@ impl<M: InputModeKind> TextElement<M> {
         out
     }
 
+    /// Starts the lines that are read from the right at the right edge, as in a sent message.
+    /// Code and block tokens (images) stay on the left.
+    fn align_right_to_left_lines(
+        state: &InputBaseState<M>,
+        layout: &LastLayout,
+        lines: &mut [LineLayout],
+    ) {
+        let Some(wrap_width) = layout.wrap_width.filter(|_| !state.is_code_editor()) else {
+            return;
+        };
+        let visible = layout.visible_range_offset.start..layout.visible_range_offset.end + 1;
+        let decorations = state.extras.range_decorations(&[visible]);
+        let covering = |style: RangeDecorationStyle, line_start: usize| {
+            decorations.iter().find(|decoration| {
+                let range = decoration.range();
+                decoration.style() == style && (range.start..=range.end).contains(&line_start)
+            })
+        };
+        let mut from_right = None;
+        for ((line, &row), &start) in lines
+            .iter_mut()
+            .zip(&layout.visible_buffer_lines)
+            .zip(&layout.visible_line_byte_offsets)
+        {
+            // A line without letters goes on like the one above it.
+            let reads_from_right = state
+                .row_reads_from_right(row)
+                .or(from_right)
+                .unwrap_or_else(|| state.reads_from_right_at(start));
+            from_right = Some(reads_from_right);
+            if !reads_from_right || covering(RangeDecorationStyle::Block, start).is_some() {
+                continue;
+            }
+            let end = start + line.len();
+            let holds_block = state.token_spans().iter().any(|span| {
+                span.token().is_block() && span.range().start >= start && span.range().end <= end
+            });
+            if holds_block {
+                continue;
+            }
+            // The quote bar stays on the left, and so does the gap beside it.
+            let gap = covering(RangeDecorationStyle::Bar, start).map_or(px(0.), |bar| bar.gap());
+            line.right_edge = Some(wrap_width - (line.first_indent - gap).max(px(0.)));
+        }
+    }
+
     fn paint_line_labels(
         &self,
         line: &LineLayout,
@@ -3046,7 +3098,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
         let whitespace_indicators =
             Self::layout_whitespace_indicators(&state, text_size, &text_style, window, cx);
 
-        let lines = Self::layout_lines(
+        let mut lines = Self::layout_lines(
             &state,
             &display_text,
             &last_layout,
@@ -3057,6 +3109,9 @@ impl<M: InputModeKind> Element for TextElement<M> {
             whitespace_indicators,
             window,
         );
+        if !is_empty {
+            Self::align_right_to_left_lines(state, &last_layout, &mut lines);
+        }
 
         let mut longest_line_width = wrap_width.unwrap_or(px(0.));
         // 1. Single line
