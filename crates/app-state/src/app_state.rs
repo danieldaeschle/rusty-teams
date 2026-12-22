@@ -1896,10 +1896,12 @@ impl AppState {
             if let Some(expected) = expected {
                 let generation = self.personal_realtime_generation;
                 cx.spawn(async move |this, cx| {
-                    let check =
+                    let check = app_base::runtime::spawn(async move {
                         crate::personal_sync::check_personal_session(&session, Some(&expected))
-                            .await;
-                    if check != session::PersonalAccountCheck::Match {
+                            .await
+                    })
+                    .await;
+                    if !matches!(check, Ok(session::PersonalAccountCheck::Match)) {
                         return;
                     }
                     let _ = this.update(cx, |state, cx| {

@@ -146,6 +146,7 @@ pub struct Directory {
     pub last_active: HashMap<String, String>,
     pub presence_cached: HashMap<String, PresenceKind>,
     pub presence_requested: HashMap<String, Instant>,
+    pub presence_retry: HashSet<String>,
     pub presence_pending: HashSet<String>,
     pub images: HashMap<String, ImageEntry>,
     pub images_requested: HashSet<String>,
@@ -513,7 +514,8 @@ impl Directory {
         };
         let fresh = |at: &Instant| now.duration_since(*at) < max_age;
         let known_fresh = self.presence.get(user_id).is_some_and(|(_, at)| fresh(at));
-        let asked_fresh = self.presence_requested.get(user_id).is_some_and(fresh);
+        let asked_fresh = !self.presence_retry.contains(user_id)
+            && self.presence_requested.get(user_id).is_some_and(fresh);
         !known_fresh && !asked_fresh
     }
 
@@ -543,12 +545,15 @@ impl Directory {
     pub fn mark_presence_requested(&mut self, user_ids: &[String], now: Instant) {
         for user_id in user_ids {
             self.presence_requested.insert(user_id.clone(), now);
+            self.presence_retry.remove(user_id);
         }
     }
 
     pub fn clear_presence_requested(&mut self, user_ids: &[String]) {
         for user_id in user_ids {
-            self.presence_requested.remove(user_id);
+            if self.presence_requested.contains_key(user_id) {
+                self.presence_retry.insert(user_id.clone());
+            }
         }
     }
 
