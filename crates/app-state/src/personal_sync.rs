@@ -1341,7 +1341,6 @@ async fn verify_older_history_owner(store: &Store, session: &Session) -> teams_c
     let expected_account = nonempty(store.meta(PERSONAL_CACHE_ACCOUNT)?);
     let expected_user =
         nonempty(store.meta(PERSONAL_CACHE_USER)?).or(nonempty(store.meta(META_USER_ID)?));
-    let live_user = nonempty(store.meta(PERSONAL_CACHE_USER_LIVE)?);
     if expected_account.is_none() && expected_user.is_none() {
         return Err(teams_core::Error::Folders(
             "personal cache owner is not verified yet".to_owned(),
@@ -1358,6 +1357,24 @@ async fn verify_older_history_owner(store: &Store, session: &Session) -> teams_c
             }
         }
     }
+    let live_user = if expected_account.is_none() {
+        // Teams-user-ID-only caches must verify the live user on the current session instead of
+        // trusting a persisted `personal.user.live` value from an earlier connection, and must
+        // retry discovery if startup probes failed.
+        match probe_personal_user_id(session).await {
+            Some(user) => {
+                let _ = store.set_meta(PERSONAL_CACHE_USER_LIVE, &user);
+                Some(user)
+            }
+            None => {
+                return Err(teams_core::Error::Folders(
+                    "personal user identity could not be verified yet".to_owned(),
+                ));
+            }
+        }
+    } else {
+        nonempty(store.meta(PERSONAL_CACHE_USER_LIVE)?)
+    };
     if let (Some(expected), Some(live)) = (expected_user.as_deref(), live_user.as_deref()) {
         if expected != live {
             return Ok(false);
@@ -1533,6 +1550,11 @@ async fn remember_personal_cache_account(store: &Store, session: &Session, expec
         .map(str::trim)
         .filter(|account| !account.is_empty());
     let live_user = probe_personal_user_id(session).await;
+    if live_user.is_none() {
+        // Clear any previous connection's live user id so a failed probe cannot authorize
+        // later writes using stale identity metadata.
+        let _ = store.set_meta(PERSONAL_CACHE_USER_LIVE, "");
+    }
     bind_personal_cache_identity(store, live_account, live_user.as_deref());
 }
 
