@@ -3,7 +3,7 @@ status: proposed
 date: 2026-12-21
 ---
 
-# ADR 0058: On Windows a call follows the mute button of a USB headset
+# ADR 0065: On Windows a call follows the mute button of a USB headset
 
 ## Context
 
