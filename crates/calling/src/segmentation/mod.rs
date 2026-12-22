@@ -1,4 +1,4 @@
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod embedded;
 pub mod model;
 pub mod runtime;
@@ -236,12 +236,12 @@ fn on_battery() -> bool {
     unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.ACLineStatus == 0
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn on_battery() -> bool {
     on_battery_in(std::path::Path::new("/sys/class/power_supply"))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn on_battery_in(supplies: &std::path::Path) -> bool {
     std::fs::read_dir(supplies)
         .into_iter()
@@ -256,6 +256,84 @@ fn on_battery_in(supplies: &std::path::Path) -> bool {
                 && read("scope").trim() != "Device"
                 && read("status").trim() == "Discharging"
         })
+}
+
+#[cfg(target_os = "macos")]
+fn on_battery() -> bool {
+    macos_power::on_battery()
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_power_source_is_battery(power_source: &str) -> bool {
+    matches!(power_source, "Battery Power" | "UPS Power")
+}
+
+#[cfg(target_os = "macos")]
+mod macos_power {
+    use std::ffi::{CStr, c_char, c_void};
+
+    const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOPSCopyPowerSourcesInfo() -> *const c_void;
+        fn IOPSGetProvidingPowerSourceType(snapshot: *const c_void) -> *const c_void;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: *const c_void);
+        fn CFStringGetCString(
+            the_string: *const c_void,
+            buffer: *mut c_char,
+            buffer_size: isize,
+            encoding: u32,
+        ) -> u8;
+    }
+
+    struct CfGuard(*const c_void);
+
+    impl Drop for CfGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    pub(super) fn on_battery() -> bool {
+        let snapshot = unsafe { IOPSCopyPowerSourcesInfo() };
+        if snapshot.is_null() {
+            return false;
+        }
+        let _guard = CfGuard(snapshot);
+        // Get-rule: IOPSGetProvidingPowerSourceType returns a borrowed CFStringRef.
+        let power_source = unsafe { IOPSGetProvidingPowerSourceType(snapshot) };
+        if power_source.is_null() {
+            return false;
+        }
+        let mut buffer = [0 as c_char; 64];
+        let copied = unsafe {
+            CFStringGetCString(
+                power_source,
+                buffer.as_mut_ptr(),
+                buffer.len() as isize,
+                CF_STRING_ENCODING_UTF8,
+            )
+        };
+        if copied == 0 {
+            return false;
+        }
+        let Ok(source) = (unsafe { CStr::from_ptr(buffer.as_ptr()) }).to_str() else {
+            return false;
+        };
+        super::macos_power_source_is_battery(source)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn on_battery() -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -355,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     fn a_wireless_peripheral_does_not_put_the_camera_in_battery_mode() {
         let supplies = tempfile::tempdir().unwrap();
         let battery = |name: &str| {
@@ -374,6 +452,22 @@ mod tests {
         assert!(on_battery_in(supplies.path()));
         std::fs::write(laptop.join("status"), "Charging\n").unwrap();
         assert!(!on_battery_in(supplies.path()));
+    }
+
+    #[test]
+    fn macos_power_source_detects_battery_and_ups() {
+        assert!(macos_power_source_is_battery("Battery Power"));
+        assert!(macos_power_source_is_battery("UPS Power"));
+        assert!(!macos_power_source_is_battery("AC Power"));
+        assert!(!macos_power_source_is_battery(""));
+    }
+
+    #[test]
+    #[cfg(embedded_onnxruntime)]
+    fn embedded_onnx_runtime_loads_and_offers_modnet() {
+        assert!(runtime::environment().is_some());
+        let available = rungs(true, runtime::gpu_available(), false);
+        assert!(available.iter().any(|rung| rung.spec == MODNET_SMALL));
     }
 
     #[test]
