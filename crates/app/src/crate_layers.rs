@@ -1,0 +1,109 @@
+//! Keeps the feature crates apart: an edit in one rebuilds every crate that depends on it.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+/// Below the features; every feature crate may use these.
+const SHARED: &[&str] = &[
+    "app-base",
+    "app-call-model",
+    "app-state",
+    "app-ui-kit",
+    "app-widgets",
+];
+
+/// Each feature crate and the other feature crates it may use.
+const FEATURES: &[(&str, &[&str])] = &[
+    ("app-viewers", &[]),
+    ("app-cards", &["app-viewers"]),
+    ("app-people", &[]),
+    ("app-agents", &[]),
+    ("app-calendar", &["app-people"]),
+    ("app-composer", &["app-people"]),
+    (
+        "app-conversation",
+        &[
+            "app-agents",
+            "app-cards",
+            "app-composer",
+            "app-people",
+            "app-viewers",
+        ],
+    ),
+    (
+        "app-call",
+        &["app-conversation", "app-people", "app-viewers"],
+    ),
+    ("app-notify", &[]),
+    ("app-sidebar", &["app-agents", "app-people"]),
+    ("app-settings", &["app-agents", "app-notify", "app-people"]),
+];
+
+fn crates_folder() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+/// The `app-*` crates a manifest names, in any dependency table.
+fn app_dependencies(name: &str) -> BTreeSet<String> {
+    let manifest = crates_folder().join(name).join("Cargo.toml");
+    let text = fs::read_to_string(&manifest).expect("read manifest");
+    let mut in_dependencies = false;
+    let mut found = BTreeSet::new();
+    for line in text.lines() {
+        if line.starts_with('[') {
+            in_dependencies = line.ends_with("dependencies]");
+        } else if in_dependencies && line.starts_with("app-") {
+            let end = line.find(['.', ' ', '=']).unwrap_or(line.len());
+            found.insert(line[..end].to_owned());
+        }
+    }
+    found
+}
+
+#[test]
+fn feature_crates_use_only_the_listed_feature_crates() {
+    let mut problems = Vec::new();
+    for (name, allowed) in FEATURES {
+        for dependency in app_dependencies(name) {
+            if !SHARED.contains(&dependency.as_str()) && !allowed.contains(&dependency.as_str()) {
+                problems.push(format!("{name} must not depend on {dependency}"));
+            }
+        }
+    }
+    for name in SHARED {
+        for dependency in app_dependencies(name) {
+            if !SHARED.contains(&dependency.as_str()) {
+                problems.push(format!(
+                    "{name} is below the features, not above {dependency}"
+                ));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "move the shared part to app-widgets, or go through views/app_hooks.rs:\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn every_app_crate_has_a_layer() {
+    let known: BTreeSet<&str> = SHARED
+        .iter()
+        .copied()
+        .chain(FEATURES.iter().map(|(name, _)| *name))
+        .chain(["app"])
+        .collect();
+    let unknown: Vec<String> = fs::read_dir(crates_folder())
+        .expect("read crates directory")
+        .map(|entry| entry.expect("directory entry"))
+        .filter(|entry| entry.path().join("Cargo.toml").is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("app") && !known.contains(name.as_str()))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "add these crates to a layer in crate_layers.rs: {unknown:?}"
+    );
+}

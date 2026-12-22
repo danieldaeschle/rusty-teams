@@ -417,13 +417,11 @@ impl Graph {
         Ok(decode_binary(download_url, answer)?.bytes)
     }
 
-    pub async fn delete_uploaded(&self, file: &UploadedFile) -> Result<()> {
-        self.drive_session(file.home_drive)?
-            .request(
-                Method::Delete,
-                &urls::drive_item(&file.drive_id, &file.item_id),
+    pub async fn delete_uploaded(&self, drive_id: &str, item_id: &str, etag: &str) -> Result<()> {
+        self.session()
+            .send(
+                delete_request(drive_id, item_id, etag),
                 &Scope::graph(FILES_SCOPE),
-                None,
             )
             .await?;
         Ok(())
@@ -479,6 +477,14 @@ fn share_error(error: session::Error) -> Error {
         }
         other => other.into(),
     }
+}
+
+fn delete_request(drive_id: &str, item_id: &str, etag: &str) -> Request {
+    let mut request = Request::delete(urls::drive_item(drive_id, item_id));
+    if !etag.is_empty() {
+        request.headers.push(("If-Match".into(), etag.into()));
+    }
+    request
 }
 
 /// A file in the home drive gets a specific-people link like Teams creates for a guest's chat
@@ -549,6 +555,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn discarding_an_upload_only_deletes_the_uploaded_version() {
+        let etag = r#""{GUID},2""#;
+        let request = delete_request("drive", "item", etag);
+        assert_eq!(request.method, Method::Delete);
+        assert_eq!(request.url, urls::drive_item("drive", "item"));
+        assert_eq!(request.headers, [("If-Match".to_owned(), etag.to_owned())]);
+    }
 
     #[test]
     fn etag_guid_is_the_part_between_braces() {

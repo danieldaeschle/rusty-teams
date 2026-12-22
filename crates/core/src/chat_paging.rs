@@ -69,6 +69,10 @@ impl ChatPaging {
         self.loading = false;
     }
 
+    pub fn cancel(&mut self) {
+        self.loading = false;
+    }
+
     pub fn adopt_continuation(&mut self, next_link: Option<String>) {
         let before = (self.next_link.clone(), self.exhausted);
         match next_link {

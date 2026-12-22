@@ -222,9 +222,21 @@ Google Calendar refresh tokens use the OS keyring, keyed by account id; access t
 
 | Crate | Job |
 |---|---|
-| `app` | GPUI desktop app, binary `teams` |
+| `app` | Binary `teams`: main window, sign-in, loaded orgs, quitting |
 | `app-state` | Session the window reads and writes: chats, rows, call actions |
 | `app-call-model` | Call window state: tiles, roster, stage, captions |
+| `app-conversation` | The open chat or channel: messages, posts, reactions, proposals |
+| `app-composer` | Message composer, toolbars, attachments |
+| `app-call` | Call and meeting windows, pre-join, calls page |
+| `app-calendar` | Calendar views, event dialog, meeting proposals |
+| `app-sidebar` | Rail, chat and channel list, activity panel, status menu |
+| `app-notify` | Notification center, toasts and call cards |
+| `app-settings` | Settings dialog |
+| `app-agents` | Agents panel, start dialog and settings |
+| `app-people` | Profile card, switcher, new chat, chat and channel menus |
+| `app-viewers` | Image, video and text viewer, Mermaid diagrams |
+| `app-cards` | Adaptive cards and task dialogs |
+| `app-widgets` | Shared views that read the app state: avatar, title bar, shortcuts |
 | `app-ui-kit` | Shared widgets: message text, layout, settings controls |
 | `app-base` | Theme, formatting, diagnostics, images, updater |
 | `agents` | Local coding-agent CLIs: profiles, actions, running a prompt |

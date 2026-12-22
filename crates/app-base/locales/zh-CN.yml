@@ -333,6 +333,11 @@ settings:
       detail: "日历的周视图、月视图和日期选取器均以这一天为每周的第一天"
       auto: "自动（%{day}）"
   chats:
+    customize_view: "自定义视图"
+    viewing_chats_channels: "查看聊天和频道"
+    viewing_chats_channels_detail: "选择聊天、团队和频道在侧栏中的显示方式。"
+    combined: "合并"
+    separate: "分开"
     channel_newest_first: "最新活动在前"
     channel_oldest_first: "最早的在前"
     channel_posts: "频道帖子"
@@ -2373,6 +2378,9 @@ attachments:
   upload_failed: "上传失败。"
   uploading: "正在上传 %{percent}%"
 card:
+  image_unavailable: "图片不可用"
+  unknown_app: "未知应用"
+  via_app: "通过 %{app}"
   collapse: "折叠"
   copy_code: "复制代码"
   expand_lines: "展开（还有 %{hidden} 行）"
