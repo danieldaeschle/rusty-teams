@@ -785,7 +785,7 @@ calls:
     room_available: "Dostupná"
     room_unavailable: "Nedostupná"
     rooms_series_hint: "Dostupnosť platí pre prvú schôdzu. Miestnosť môže odmietnuť sériu bez dátumu ukončenia."
-    rooms_not_booked: "Schôdza bola vytvorená, ale miestnosti nemusia byť rezervované: rezervovať ich môže iba Outlook. %{url}"
+    rooms_not_booked: "Schôdza bola vytvorená, ale neuložila sa do žiadneho kalendára Outlook, takže miestnosti nemusia byť rezervované. %{url}"
     teams_link_added: Odkaz na schôdzku Teams bol pridaný
     show_as: Zobraziť ako
     show_as_free: Voľný
