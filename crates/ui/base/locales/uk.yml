@@ -2626,6 +2626,7 @@ switcher:
   message_in_conversation: "у %{conversation}"
   group_channels: "Канали"
   group_chat_subtitle: "Груповий чат, учасників: %{count}"
+  group_chat_with_member: "Груповий чат, у якому є %{name}, учасників: %{count}"
   group_chats: "Чати"
   group_messages: "Повідомлення"
   group_people: "Люди"

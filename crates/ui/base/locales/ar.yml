@@ -2626,6 +2626,7 @@ switcher:
   message_in_conversation: "في %{conversation}"
   group_channels: "قنوات"
   group_chat_subtitle: "محادثة مجموعة، %{count} مشارك"
+  group_chat_with_member: "دردشة جماعية مع %{name}، %{count} مشاركين"
   group_chats: "محادثات"
   group_messages: "رسائل"
   group_people: "أشخاص"

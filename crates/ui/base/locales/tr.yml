@@ -2626,6 +2626,7 @@ switcher:
   message_in_conversation: "%{conversation} içinde"
   group_channels: Kanallar
   group_chat_subtitle: Grup sohbeti, %{count} katılımcı
+  group_chat_with_member: "%{name} ile grup sohbeti, %{count} katılımcı"
   group_chats: Sohbetler
   group_messages: İletiler
   group_people: Kişiler

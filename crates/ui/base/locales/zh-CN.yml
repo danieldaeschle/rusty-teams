@@ -2626,6 +2626,7 @@ switcher:
   message_in_conversation: "在 %{conversation} 中"
   group_channels: "频道"
   group_chat_subtitle: "群聊，%{count} 名参与者"
+  group_chat_with_member: "包含 %{name} 的群聊，%{count} 名参与者"
   group_chats: "聊天"
   group_messages: "消息"
   group_people: "人员"

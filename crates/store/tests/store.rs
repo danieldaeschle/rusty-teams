@@ -1489,6 +1489,50 @@ fn fts5_is_available_and_matches_prefixes_with_highlights() {
     assert_eq!(store.search_messages("budget", None, 1).unwrap().len(), 1);
 }
 
+#[test]
+fn a_better_match_comes_first_and_a_newer_one_wins_between_equals() {
+    let store = search_store();
+    let now = chrono::Utc::now();
+    let sent = |id: &str, days_ago: i64, body: &str| MessageRecord {
+        created_at: now - chrono::Duration::days(days_ago),
+        ..html_message("c1", id, 1, "Ada Example", body)
+    };
+    let long = "a long note about lunch, parking, badges and the plants that names the budget once";
+    store
+        .upsert_messages(&[
+            sent("long", 40, long),
+            sent("short-old", 60, "budget draft"),
+            sent("short-new", 0, "budget final"),
+            sent("other", 1, "lunch"),
+        ])
+        .unwrap();
+    assert_eq!(
+        ids_of(&store.best_messages("budget", 10).unwrap()),
+        ["short-new", "short-old", "long"]
+    );
+    assert_eq!(
+        ids_of(&store.best_messages("budget", 1).unwrap()),
+        ["short-new"]
+    );
+    assert!(store.best_messages("b", 10).unwrap().is_empty());
+}
+
+#[test]
+fn a_language_named_by_one_letter_finds_only_its_messages() {
+    let store = search_store();
+    let bodies = ["C# guide", "learn C++", "plan C", "coffee", "guide"];
+    let messages = bodies.map(|body| html_message("c1", body, 1, "Carl Example", body));
+    store.upsert_messages(&messages).unwrap();
+    let found = |query| {
+        let hits = store.best_messages(query, 10).unwrap();
+        ids_of(&hits).join(", ")
+    };
+    assert_eq!(found("c#"), "C# guide");
+    assert_eq!(found("(C++)"), "learn C++");
+    assert_eq!(found("c# gui"), "C# guide");
+    assert_eq!(found("c++ gui"), "");
+}
+
 fn ids_of(hits: &[store::SearchHit]) -> Vec<&str> {
     hits.iter().map(|hit| hit.message_id.as_str()).collect()
 }

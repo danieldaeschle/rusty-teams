@@ -2626,6 +2626,7 @@ switcher:
   message_in_conversation: "w: %{conversation}"
   group_channels: "Kanały"
   group_chat_subtitle: "Czat grupowy, uczestnicy: %{count}"
+  group_chat_with_member: "Czat grupowy, w którym jest %{name}, uczestnicy: %{count}"
   group_chats: "Czaty"
   group_messages: "Wiadomości"
   group_people: "Osoby"

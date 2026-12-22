@@ -2626,6 +2626,7 @@ switcher:
   message_in_conversation: "%{conversation}에서"
   group_channels: "채널"
   group_chat_subtitle: "그룹 채팅, 참가자 %{count}명"
+  group_chat_with_member: "%{name} 님이 있는 그룹 채팅, 참가자 %{count}명"
   group_chats: "채팅"
   group_messages: "메시지"
   group_people: "사용자"

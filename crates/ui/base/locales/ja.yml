@@ -2493,6 +2493,7 @@ shared_tab:
 switcher:
   group_channels: "チャネル"
   group_chat_subtitle: "グループ チャット、%{count} 人の参加者"
+  group_chat_with_member: "%{name} とのグループ チャット、%{count} 人の参加者"
   group_chats: "チャット"
   group_messages: "メッセージ"
   group_people: "ユーザー"
