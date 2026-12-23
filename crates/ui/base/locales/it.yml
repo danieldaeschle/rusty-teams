@@ -822,7 +822,16 @@ calls:
     room_unavailable: "Non disponibile"
     rooms_series_hint: "La disponibilità vale per la prima riunione. Una sala può rifiutare una serie senza data di fine."
     rooms_not_booked: "Riunione creata, ma nessun calendario di Outlook l'ha salvata: le sale potrebbero non essere prenotate. %{url}"
-    teams_link_added: Il collegamento alla riunione di Teams è stato aggiunto
+    optional_people: "Partecipanti facoltativi"
+    add_optional: "Aggiungi partecipante facoltativo"
+    reminder: "Promemoria"
+    reminder_off: "Nessun promemoria"
+    reminder_at_start: "All'ora dell'evento"
+    week_before: "%{count} settimana prima"
+    category: "Categoria"
+    category_none: "Nessuna categoria"
+    private: "Privato"
+    err_calendars: "Impossibile salvare la riunione in %{calendars}."
     show_as: Mostra come
     show_as_free: Disponibile
     show_as_working_elsewhere: Al lavoro altrove

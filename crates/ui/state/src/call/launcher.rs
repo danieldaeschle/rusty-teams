@@ -14,7 +14,7 @@ use calling::{
 };
 use session::{Session, SessionConfig, Transport};
 
-use super::schedule::{Invitee, MeetingDraft, attendee_for};
+use super::schedule::{Invitee, MeetingDraft, attendee_for, without_required};
 
 const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -478,14 +478,16 @@ impl CallLauncher {
     ) -> Result<chatsvc::NewEvent, String> {
         let session = self.ready_engine().await?.session();
         let graph = graph::Graph::new(session);
-        let mut attendees = Vec::with_capacity(draft.people.len());
-        for invitee in &draft.people {
+        let mut attendees = Vec::with_capacity(draft.people.len() + draft.optional_people.len());
+        for invitee in draft.people.iter().chain(&draft.optional_people) {
             let looked_up = match invitee.mail {
                 Some(_) => None,
                 None => graph.user_mail(&invitee.user_id).await.ok().flatten(),
             };
             attendees.push(attendee_for(invitee, looked_up)?);
         }
+        let optional_attendees = attendees.split_off(draft.people.len());
+        let optional_attendees = without_required(optional_attendees, &attendees);
         Ok(chatsvc::NewEvent {
             subject: draft.subject,
             start: draft.start,
@@ -495,6 +497,7 @@ impl CallLauncher {
             time_zone_name: draft.time_zone_name,
             day_shift: draft.day_shift,
             attendees,
+            optional_attendees,
             repeat: draft.repeat,
             details: draft.details,
             show_as: draft.show_as,
@@ -507,6 +510,7 @@ impl CallLauncher {
                 })
                 .collect(),
             location: draft.location,
+            options: draft.options,
         })
     }
 
@@ -522,16 +526,19 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
-    pub async fn create_meeting_with_join(
+    /// Writes the event with the Teams link it already has, or without one.
+    pub async fn create_resolved_meeting(
         &self,
-        event: chatsvc::NewEvent,
-        join_url: &str,
+        event: &chatsvc::NewEvent,
+        join_url: Option<&str>,
     ) -> Result<chatsvc::CreatedEvent, String> {
         let session = self.ready_engine().await?.session();
-        chatsvc::Calendar::new(&session)
-            .create_event_with_join(&event, join_url)
-            .await
-            .map_err(|error| error.to_string())
+        let calendar = chatsvc::Calendar::new(&session);
+        match join_url {
+            Some(join_url) => calendar.create_event_with_join(event, join_url).await,
+            None => calendar.create_event(event).await,
+        }
+        .map_err(|error| error.to_string())
     }
 
     pub async fn meeting_rooms(&self) -> Result<Vec<graph::MeetingRoom>, String> {

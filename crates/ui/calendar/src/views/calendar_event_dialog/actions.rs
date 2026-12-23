@@ -3,7 +3,7 @@
 use chatsvc::{
     CalendarSource, EventAttendee, EventChange, EventReminder, Reply, ResponseType, ShowAs,
 };
-use chrono::{Local, Utc};
+use chrono::{Duration, Local, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -14,6 +14,7 @@ use gpui_kit::*;
 use super::{EventPeek, reminder_label};
 use crate::CalendarState;
 use crate::call::can_forward;
+use crate::call::week_grid::{all_day_dates, is_effective_all_day};
 use crate::event_change::{can_change_own_copy, can_propose_time, toggled_category};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
@@ -59,9 +60,10 @@ fn confirm_delete(
 
 /// The invited people of a copied meeting, without the user and without anybody who has no
 /// address to invite.
-fn copied_people(attendees: &[EventAttendee], me: Option<&str>) -> Vec<Pick> {
+fn copied_people(attendees: &[EventAttendee], required: bool, me: Option<&str>) -> Vec<Pick> {
     attendees
         .iter()
+        .filter(|attendee| attendee.required == required)
         .filter(|attendee| me != Some(attendee.name.as_str()))
         .filter_map(|attendee| {
             let address = attendee.address.clone()?;
@@ -204,16 +206,25 @@ impl EventPeek {
             .into_any_element()
     }
 
-    /// The form has no all-day events and only one day, so those have no Duplicate.
+    /// The form has only one day, so longer events have no Duplicate.
     fn duplicate_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let event = &self.event;
-        let (start, end) = (
-            event.start.with_timezone(&Local).naive_local(),
-            event.end.with_timezone(&Local).naive_local(),
-        );
+        let all_day = is_effective_all_day(event, Local);
+        let (start, end) = if all_day {
+            let (first, after_last) = all_day_dates(event, Local);
+            // Only shown when the user turns All day off again.
+            let half_hour = Duration::minutes(30);
+            let morning = NaiveTime::MIN + Duration::hours(9);
+            let last = after_last - Duration::days(1);
+            (first.and_time(morning), last.and_time(morning + half_hour))
+        } else {
+            (
+                event.start.with_timezone(&Local).naive_local(),
+                event.end.with_timezone(&Local).naive_local(),
+            )
+        };
         let offered = !self.state.read(cx).mode.read_only
             && !event.source.is_read_only()
-            && !event.all_day
             && start.date() == end.date();
         offered.then(|| {
             Button::new("calendar-peek-duplicate")
@@ -223,14 +234,15 @@ impl EventPeek {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let state = this.state.clone();
                     let me = state.read(cx).directory.me.as_ref();
+                    let me = me.map(|me| me.display_name.as_str());
+                    let attendees = &this.event.attendees;
                     let copy = MeetingCopy {
                         title: this.event.subject.clone(),
-                        people: copied_people(
-                            &this.event.attendees,
-                            me.map(|me| me.display_name.as_str()),
-                        ),
+                        people: copied_people(attendees, true, me),
+                        optional_people: copied_people(attendees, false, me),
                         start,
                         end,
+                        all_day,
                         show_as: ShowAs::Busy,
                         details: this
                             .event
@@ -508,6 +520,7 @@ mod tests {
                 person("Me", Some("me@example.com")),
                 person("Room", None),
             ],
+            true,
             Some("Me"),
         );
         assert_eq!(people.len(), 1);

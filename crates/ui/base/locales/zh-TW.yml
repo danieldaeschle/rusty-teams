@@ -822,7 +822,16 @@ calls:
     room_unavailable: "無法使用"
     rooms_series_hint: "可用性僅針對第一次會議。會議室可能會拒絕沒有結束日期的系列會議。"
     rooms_not_booked: "會議已建立,但未儲存到任何 Outlook 行事曆,因此會議室可能未預訂。%{url}"
-    teams_link_added: 已加入 Teams 會議連結
+    optional_people: "選擇性出席者"
+    add_optional: "新增選擇性出席者"
+    reminder: "提醒"
+    reminder_off: "不要提醒我"
+    reminder_at_start: "事件發生時"
+    week_before: "%{count} 週前"
+    category: "類別"
+    category_none: "無類別"
+    private: "私人"
+    err_calendars: "無法將會議儲存到 %{calendars}。"
     show_as: 顯示為
     show_as_free: 空閒
     show_as_working_elsewhere: 在其他地方工作

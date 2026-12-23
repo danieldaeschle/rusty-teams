@@ -822,7 +822,16 @@ calls:
     room_unavailable: "不可用"
     rooms_series_hint: "可用性仅针对第一次会议。会议室可能会拒绝没有结束日期的系列会议。"
     rooms_not_booked: "会议已创建,但未保存到任何 Outlook 日历,因此会议室可能未预订。%{url}"
-    teams_link_added: 将添加 Teams 会议链接
+    optional_people: "可选与会者"
+    add_optional: "添加可选与会者"
+    reminder: "提醒"
+    reminder_off: "不提醒我"
+    reminder_at_start: "事件发生时"
+    week_before: "提前 %{count} 周"
+    category: "类别"
+    category_none: "无类别"
+    private: "私密"
+    err_calendars: "无法将会议保存到 %{calendars}。"
     show_as: 显示为
     show_as_free: 空闲
     show_as_working_elsewhere: 在其他地方工作

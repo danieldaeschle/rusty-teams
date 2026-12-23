@@ -97,7 +97,12 @@ pub fn calendar(app: &Entity<AppState>, cx: &mut App) -> Entity<CalendarState> {
     }
     let calendar = cx.new(|cx| CalendarState::new(app, cx));
     let slot = calendar.clone().into_any();
-    app.update(cx, |state, _| state.calendar = Some(slot));
+    app.update(cx, |state, _| {
+        state.calendar = Some(slot);
+        if state.mode.demo {
+            state.outlook_categories = week::demo_outlook_categories();
+        }
+    });
     calendar
 }
 

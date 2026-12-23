@@ -822,7 +822,16 @@ calls:
     room_unavailable: "Unavailable"
     rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
     rooms_not_booked: "Meeting created, but no Outlook calendar saved it, so its rooms may not be booked. %{url}"
-    teams_link_added: Teams meeting link is added
+    optional_people: "Optional attendees"
+    add_optional: "Add optional attendee"
+    reminder: "Reminder"
+    reminder_off: "Don't remind me"
+    reminder_at_start: "At time of event"
+    week_before: "%{count} week before"
+    category: "Category"
+    category_none: "No category"
+    private: "Private"
+    err_calendars: "The meeting could not be saved to %{calendars}."
     show_as: Show as
     show_as_free: Free
     show_as_working_elsewhere: Working elsewhere

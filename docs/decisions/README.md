@@ -86,6 +86,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0077](0077-prepare-the-meeting-join-in-the-preview.md) | Prepare the meeting join in the preview, connect media with the click |
 | [0078](0078-windows-converts-call-audio-for-other-output-formats.md) | Windows converts the call audio for output formats WebRTC does not open |
 | [0079](0079-gpu-compositor-recovery.md) | GPU camera compositor recovery, overlap serialization and observability |
+| [0081](0081-new-meeting-options.md) | What the new meeting form sends when an option is left alone |
 | [0082](0082-nightly-update-channel.md) | Nightly update channel follows the running build and never downgrades |
 | [0084](0084-notifications-inside-the-app-window.md) | Notifications inside the app window |
 

@@ -26,8 +26,8 @@ pub use other_calendars::{
 };
 pub use reminders::{Reminder, parse_reminders};
 pub use schedule::{
-    Attendee, CreatedEvent, NewEvent, Repeat, Reply, new_event_body, new_event_body_with_join,
-    parse_created_event,
+    Attendee, CreatedEvent, EventOptions, NewEvent, Repeat, Reply, all_day_zone, new_event_body,
+    new_event_body_with_join, parse_created_event,
 };
 
 const QUERY_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";

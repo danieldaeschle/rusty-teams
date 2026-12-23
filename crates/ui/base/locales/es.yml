@@ -577,7 +577,6 @@ calls:
     room_unavailable: "No disponible"
     rooms_series_hint: "La disponibilidad es para la primera reunión. Una sala puede rechazar una serie sin fecha de finalización."
     rooms_not_booked: "Reunión creada, pero no se guardó en ningún calendario de Outlook, así que es posible que las salas no estén reservadas. %{url}"
-    teams_link_added: Se añade el enlace de la reunión de Teams
 calendar:
   peek:
     all_day: Todo el día
