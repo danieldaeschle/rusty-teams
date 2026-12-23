@@ -702,25 +702,37 @@ impl AgentsSettings {
             let outcome = receiver
                 .await
                 .unwrap_or_else(|_| agents::ProbeOutcome::stopped(Err(tr("state.cancelled"))));
-            this.update(cx, |this, cx| {
-                // Also when another agent was opened since: the tested one may be running either
-                // way. The test's own result below stands.
-                if outcome.stop_unconfirmed {
-                    crate::agents::raise_notice(tr("agents.settings.test_stop_unconfirmed"), cx);
-                }
-                // Another agent was opened, or this one's command changed, since it started.
-                if this.probe_request != ticket {
-                    return;
-                }
-                this.probe = match outcome.result {
-                    Ok(line) => Probe::Found(line),
-                    Err(error) => Probe::Missing(localize_agent_message(&error)),
-                };
-                cx.notify();
-            })
-            .ok();
+            Self::finish_test(&this, ticket, outcome, cx);
         })
         .detach();
+    }
+
+    /// Shows a Test's result on the page it was started from.
+    fn finish_test(
+        this: &WeakEntity<Self>,
+        ticket: u64,
+        outcome: agents::ProbeOutcome<String>,
+        cx: &mut AsyncApp,
+    ) {
+        // Also when Settings was closed or another agent was opened since: the tested one may be
+        // running either way. The test's own result below stands.
+        if outcome.stop_unconfirmed {
+            cx.update(|cx| {
+                crate::agents::raise_notice(tr("agents.settings.test_stop_unconfirmed"), cx)
+            });
+        }
+        this.update(cx, |this, cx| {
+            // Another agent was opened, or this one's command changed, since it started.
+            if this.probe_request != ticket {
+                return;
+            }
+            this.probe = match outcome.result {
+                Ok(line) => Probe::Found(line),
+                Err(error) => Probe::Missing(localize_agent_message(&error)),
+            };
+            cx.notify();
+        })
+        .ok();
     }
 
     pub(super) fn current_agent(&self, cx: &App) -> Option<AgentProfile> {
@@ -1306,12 +1318,13 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        AgentEdit, AgentsSettings, EditEffect, KeyHome, apply_agent_edit, move_item,
+        AgentEdit, AgentsSettings, EditEffect, KeyHome, Probe, apply_agent_edit, move_item,
         set_agent_environment, set_agent_output, unique_id,
     };
     use crate::agents::AgentRuns;
-    use crate::app_state::{AppState, Mode};
-    use agents::{AgentBackend, AgentProfile, Environment, OutputFormat};
+    use crate::app_state::{AppHandle, AppState, Mode};
+    use crate::i18n::tr;
+    use agents::{AgentBackend, AgentProfile, Environment, OutputFormat, ProbeOutcome};
     use gpui_kit::component::input::InputState;
     use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
     use store::Store;
@@ -1481,6 +1494,49 @@ mod tests {
         let copilot = saved(cx);
         assert_eq!(copilot.mcp_config_flag, "--additional-mcp-config");
         assert!(copilot.uses_teams_mcp());
+    }
+
+    #[gpui_kit::test]
+    fn the_test_stop_warning_shows_after_settings_closed(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        cx.update(|cx| cx.set_global(AppHandle(app.clone())));
+        let runs = cx.new(|cx| AgentRuns::new(app.clone(), cx));
+        let answered = || ProbeOutcome {
+            result: Ok("agent 1.0".to_owned()),
+            stop_unconfirmed: true,
+        };
+        let warning = Some(tr("agents.settings.test_stop_unconfirmed"));
+        let take_notice = |cx: &mut TestAppContext| {
+            let text = app.read_with(cx, |state, _| {
+                state.notice.as_ref().map(|notice| notice.text.clone())
+            });
+            app.update(cx, |state, cx| state.dismiss_notice(cx));
+            text
+        };
+        let view = cx.new(|cx| AgentsSettings::new(runs.clone(), cx));
+        let settings = view.downgrade();
+
+        // The page still shows the tested agent: its answer stands beside the warning.
+        AgentsSettings::finish_test(&settings, 0, answered(), &mut cx.to_async());
+        let found = Probe::Found("agent 1.0".to_owned());
+        assert!(view.read_with(cx, |this, _| this.probe == found));
+        assert_eq!(take_notice(cx), warning);
+
+        // Another agent was opened since: the answer is dropped, the warning is not.
+        view.update(cx, |this, cx| this.go_back(cx));
+        AgentsSettings::finish_test(&settings, 0, answered(), &mut cx.to_async());
+        assert!(view.read_with(cx, |this, _| this.probe == Probe::Idle));
+        assert_eq!(take_notice(cx), warning);
+
+        // Settings was closed before the test returned: the warning still shows.
+        drop(view);
+        cx.run_until_parked();
+        assert!(settings.upgrade().is_none());
+        AgentsSettings::finish_test(&settings, 1, answered(), &mut cx.to_async());
+        assert_eq!(take_notice(cx), warning);
     }
 
     #[test]

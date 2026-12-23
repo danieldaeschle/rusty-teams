@@ -2557,6 +2557,7 @@ agent_run:
   agent_gone: "この実行のエージェントはもう存在しません"
   could_not_start: "エージェントを開始できませんでした: %{error}"
   could_not_open: "セッションを開けませんでした: %{error}"
+  handoff_not_saved: "セッションを開けませんでした: アプリはターミナルへの引き渡しを保存できませんでした - %{error}"
   not_from_app: "このセッションはこのアプリから開始されたものではありません。ターミナルで開いてください"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "%{time} に再開 - %{reason}"

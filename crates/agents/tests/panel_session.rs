@@ -490,6 +490,14 @@ while True:
         if "REJECT_FIRST" in text and len(memory) == 0:
             emit({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "temporary rate limit"}})
             continue
+        if "DIE_AFTER_COMMANDS" in text:
+            # Reports its commands on its own, as adapters do after a session opens, then dies
+            # before it takes up the question.
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "available_commands_update", "availableCommands": []}}})
+            sys.exit(1)
+        if "QUIET_ANSWER" in text:
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+            continue
         if "ECHO_PROMPT" in text:
             memory.append(text)
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"sid={session_id}|model={current_model}|prompt={text}"}}}})
@@ -1271,15 +1279,49 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
         other => panic!("expected completed action, got {other:?}"),
     }
     let mut reported = Vec::new();
-    let mut prompt_sent = false;
+    let mut prompt_sent = 0;
     while let Ok(update) = rx_k.try_recv() {
-        prompt_sent |= update == RunUpdate::PromptSent;
+        prompt_sent += usize::from(update == RunUpdate::PromptSent);
         if let RunUpdate::Event(RunEvent::SessionId(id)) = update {
             reported.push(id);
         }
     }
     assert_eq!(reported, ["acp-session-99"]);
-    assert!(prompt_sent);
+    // Its permission requests, answer and reply each show the agent had the prompt: told once.
+    assert_eq!(prompt_sent, 1);
+
+    // The prompt counts as taken once the agent answers it, also with nothing streamed before.
+    // Not when it rejects it, or dies after the write with only an update it sends unasked: the
+    // app keeps what the run carries (a wakeup, feedback on a draft).
+    for (prompt, taken) in [
+        ("QUIET_ANSWER", true),
+        ("REJECT_FIRST", false),
+        ("DIE_AFTER_COMMANDS", false),
+    ] {
+        let plan = build_invocation(
+            &default_acp_profile,
+            &answer_action,
+            prompt,
+            "sid-taken",
+            None,
+            None,
+        )
+        .unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (_stop, stop_rx) = oneshot::channel();
+        let out = run(plan, OutputFormat::Acp, tx, stop_rx).await;
+        assert_eq!(
+            matches!(out.status, RunStatus::Completed { .. }),
+            taken,
+            "{prompt}: {:?}",
+            out.status
+        );
+        let mut sent = 0;
+        while let Ok(update) = rx.try_recv() {
+            sent += usize::from(update == RunUpdate::PromptSent);
+        }
+        assert_eq!(sent, usize::from(taken), "{prompt}");
+    }
 
     // A session the agent cannot load again is not reported as one to resume.
     let no_load_profile = AgentProfile {

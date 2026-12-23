@@ -2747,6 +2747,7 @@ agent_run:
   agent_gone: "Der Agent dieser Ausführung existiert nicht mehr"
   could_not_start: "Agent konnte nicht gestartet werden: %{error}"
   could_not_open: "Sitzung konnte nicht geöffnet werden: %{error}"
+  handoff_not_saved: "Sitzung konnte nicht geöffnet werden: Die App konnte die Übergabe an das Terminal nicht speichern - %{error}"
   not_from_app: "Diese Sitzung wurde nicht aus dieser App gestartet, öffnen Sie sie in Ihrem Terminal"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "Wacht um %{time} auf - %{reason}"

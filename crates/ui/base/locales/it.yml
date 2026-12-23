@@ -2747,6 +2747,7 @@ agent_run:
   agent_gone: "L'agente di questa esecuzione non esiste più"
   could_not_start: "Impossibile avviare l'agente: %{error}"
   could_not_open: "Impossibile aprire la sessione: %{error}"
+  handoff_not_saved: "Impossibile aprire la sessione: l'app non è riuscita a salvare il trasferimento al terminale - %{error}"
   not_from_app: "Questa sessione non è stata avviata dall'app; aprila nel terminale"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "Si riattiva alle %{time} - %{reason}"

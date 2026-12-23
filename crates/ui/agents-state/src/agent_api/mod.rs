@@ -335,6 +335,30 @@ pub fn revoke_session_token(session_id: &str, cx: &App) {
     }
 }
 
+/// Resolves once the Teams MCP server has handled the calls that may write from these app
+/// sessions and had begun when it is awaited, see [`AgentHub::writes_settled`].
+pub fn writes_settled(session_ids: Vec<String>, cx: &App) -> impl Future<Output = ()> + use<> {
+    let hub = handle(cx).map(|api| api.read(cx).hub.clone());
+    async move {
+        let Some(hub) = hub else {
+            return;
+        };
+        for session_id in session_ids {
+            hub.writes_settled(&session_id).await;
+        }
+    }
+}
+
+/// A call that may write from `session_id`, as the server counts it while it handles one.
+#[cfg(test)]
+pub(crate) fn begin_write(session_id: &str, cx: &App) -> mcp::WriteInFlight {
+    handle(cx)
+        .expect("agent_api::init")
+        .read(cx)
+        .hub
+        .begin_write(session_id)
+}
+
 pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx).hub.set_app_sessions(sessions);

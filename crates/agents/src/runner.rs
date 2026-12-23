@@ -32,7 +32,9 @@ pub enum RunUpdate {
         /// in the first report: a second one brings it, unless the system cannot tell it.
         identity: Option<String>,
     },
-    /// An ACP agent loaded or opened its session and was sent the prompt. A command has the
+    /// An ACP agent loaded or opened its session and took up the prompt: it answered
+    /// `session/prompt` without an error, or reported work on it or asked a permission for it
+    /// first. Sent at most once, and not for a prompt that was only written. A command has the
     /// prompt once it started.
     PromptSent,
 }

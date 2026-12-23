@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -44,6 +44,13 @@ const PIXEL_PNG: [u8; 67] = [
 
 struct FakeSource {
     store: Arc<Store>,
+    held: Option<HeldWrite>,
+}
+
+/// Stops write_message at its first image until the test lets it go, as a slow write would be.
+struct HeldWrite {
+    entered: tokio::sync::mpsc::UnboundedSender<()>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
 }
 
 impl TeamsSource for FakeSource {
@@ -161,6 +168,11 @@ impl TeamsSource for FakeSource {
     }
 
     fn image_dimensions(&self, bytes: &[u8]) -> Option<(u32, u32)> {
+        // Called from the blocking task that makes the draft.
+        if let Some(held) = &self.held {
+            let _ = held.entered.send(());
+            let _ = held.release.lock().unwrap().recv();
+        }
         let word = |start: usize| {
             Some(u32::from_be_bytes(
                 bytes.get(start..start + 4)?.try_into().ok()?,
@@ -262,6 +274,15 @@ impl Harness {
     }
 
     async fn start_with(write: bool, calendar: bool, transcripts: bool) -> Harness {
+        Harness::start_holding(write, calendar, transcripts, None).await
+    }
+
+    async fn start_holding(
+        write: bool,
+        calendar: bool,
+        transcripts: bool,
+        held: Option<HeldWrite>,
+    ) -> Harness {
         let store = Arc::new(Store::open_in_memory().unwrap());
         seed(&store);
         let policy = AgentPolicy {
@@ -283,6 +304,7 @@ impl Harness {
             hub.clone(),
             Arc::new(FakeSource {
                 store: store.clone(),
+                held,
             }),
             0,
             TOKEN.to_owned(),
@@ -1226,6 +1248,66 @@ async fn a_run_neither_replaces_nor_withdraws_another_agents_draft() {
 }
 
 #[tokio::test]
+async fn a_write_holds_its_session_until_the_server_has_made_it_also_without_its_caller() {
+    let (entered, mut writing) = tokio::sync::mpsc::unbounded_channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let held = HeldWrite {
+        entered,
+        release: Mutex::new(released),
+    };
+    let harness = Harness::start_holding(true, false, false, Some(held)).await;
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([(
+            "mine".to_owned(),
+            Some("copilot".to_owned()),
+        )]));
+    let token = harness.hub.tokens().for_run("acp", "mine");
+    let run = harness.run_client(&token).await;
+    let write = CallToolRequestParams::new("write_message").with_arguments(
+        json!({
+            "conversation_id": ALLOWED_CHAT,
+            "text": "look",
+            "images": [image_argument(&PIXEL_PNG, "image/png")],
+        })
+        .as_object()
+        .cloned()
+        .unwrap(),
+    );
+    let call = tokio::spawn(async move { run.call_tool(write).await });
+    let long = std::time::Duration::from_secs(10);
+    tokio::time::timeout(long, writing.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    // The caller gives up on the call and its connection ends while the server makes the draft,
+    // as when the call fails in its transport: the server still makes it, so the session is not
+    // free yet.
+    call.abort();
+    harness.hub.tokens().revoke(&token);
+    let short = std::time::Duration::from_millis(200);
+    assert!(
+        tokio::time::timeout(short, harness.hub.writes_settled("mine"))
+            .await
+            .is_err()
+    );
+    assert!(harness.hub.pending_proposal(ALLOWED_CHAT).is_none());
+    tokio::time::timeout(long, harness.hub.writes_settled("other"))
+        .await
+        .unwrap();
+
+    // Once it is free, the draft is there.
+    release.send(()).unwrap();
+    tokio::time::timeout(long, harness.hub.writes_settled("mine"))
+        .await
+        .unwrap();
+    let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(proposal.writer.as_deref(), Some("session:mine"));
+    assert_eq!(proposal.images.len(), 1);
+}
+
+#[tokio::test]
 async fn a_second_server_on_the_same_port_reports_it_clearly() {
     let harness = Harness::start(true).await;
     let store = Arc::new(Store::open_in_memory().unwrap());
@@ -1233,7 +1315,7 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
     let hub = AgentHub::new(store.clone(), AgentPolicy::default(), ui);
     let result = mcp::start(
         hub,
-        Arc::new(FakeSource { store }),
+        Arc::new(FakeSource { store, held: None }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
     )

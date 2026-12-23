@@ -717,17 +717,93 @@ pub fn open_session_invocation(
     })
 }
 
+/// Windows Terminal's options that take a value, its own and those of `new-tab` and `split-pane`
+/// (learn.microsoft.com/windows/terminal/command-line-arguments).
+const WT_VALUE_OPTIONS: &[&str] = &[
+    "-w",
+    "--window",
+    "--pos",
+    "--size",
+    "-s",
+    "-p",
+    "--profile",
+    "-d",
+    "--startingDirectory",
+    "--title",
+    "--tabColor",
+    "--colorScheme",
+];
+
+/// Its options that take none, the subcommands that start a program, and `;`, which starts the
+/// next subcommand.
+const WT_WORDS: &[&str] = &[
+    "-M",
+    "--maximized",
+    "-F",
+    "--fullscreen",
+    "-f",
+    "--focus",
+    "-H",
+    "--horizontal",
+    "-V",
+    "--vertical",
+    "-D",
+    "--duplicate",
+    "--suppressApplicationTitle",
+    "--useApplicationTitle",
+    "--appendCommandLine",
+    "--inheritEnvironment",
+    "--reloadEnvironment",
+    "new-tab",
+    "nt",
+    "split-pane",
+    "sp",
+    ";",
+];
+
+/// Where the program a terminal command starts stands: the first word, or for Windows Terminal
+/// the first one after its own options and subcommands, so a value such as `--title WSL` is never
+/// taken for it. `None` when that cannot be told, as after a `wt.exe` option the app does not
+/// know, which may or may not take a value.
+fn terminal_program(template: &[String]) -> Option<usize> {
+    let first = template.first()?;
+    if crate::panel_session::normalized_program(first) != "wt" {
+        return Some(0);
+    }
+    let mut index = 1;
+    while let Some(token) = template.get(index) {
+        if token == "--" {
+            return (index + 1 < template.len()).then_some(index + 1);
+        }
+        // An option written with its value (`--title=WSL`).
+        let with_value = token
+            .split_once('=')
+            .is_some_and(|(name, _)| name.starts_with("--") && WT_VALUE_OPTIONS.contains(&name));
+        index += if with_value || WT_WORDS.contains(&token.as_str()) {
+            1
+        } else if WT_VALUE_OPTIONS.contains(&token.as_str()) {
+            // The next word is the value, even one that starts with a dash (`-w -1`).
+            2
+        } else if token.starts_with('-') {
+            return None;
+        } else {
+            return Some(index);
+        };
+    }
+    None
+}
+
 /// Where a terminal command gets the distro of a WSL agent: right after the `wsl.exe` it starts
-/// (after a leading `~`, which stays first). `None` when the agent does not run in WSL,
-/// the command starts no `wsl.exe`, or chooses a distro itself, which is then kept. Looked up in
-/// the command as written, so a folder that `{cwd}` renders is never taken for the program.
+/// (after a leading `~`, which stays first). `None` when the agent does not run in WSL, the
+/// program [`terminal_program`] finds is no `wsl.exe`, or the command chooses a distro itself,
+/// which is then kept. Looked up in the command as written, so a folder that `{cwd}` renders is
+/// never taken for the program.
 fn wsl_distro_position(template: &[String], environment: &Environment) -> Option<usize> {
     if !matches!(environment, Environment::Wsl { .. }) {
         return None;
     }
-    let wsl = template
-        .iter()
-        .position(|token| crate::panel_session::normalized_program(token) == "wsl")?;
+    let wsl = terminal_program(template)
+        .filter(|&at| crate::panel_session::normalized_program(&template[at]) == "wsl")?;
     let options = &template[wsl + 1..];
     // wsl.exe's own options end where the Linux command starts.
     let own = options
@@ -1257,6 +1333,81 @@ mod tests {
             args("wt.exe wsl.exe -e claude", Environment::Host, "/work"),
             ["wsl.exe", "-e", "claude"].map(String::from)
         );
+    }
+
+    #[test]
+    fn open_session_gives_the_distro_only_to_the_wsl_exe_the_terminal_starts() {
+        let mut profile = AgentProfile::claude_wsl();
+        profile.environment = Environment::Wsl {
+            distro: Some("Debian".to_string()),
+        };
+        let action = AgentAction::build_this("claude");
+        let args = |command: &str| {
+            let profile = AgentProfile {
+                open_session_command: command.to_owned(),
+                ..profile.clone()
+            };
+            open_session_invocation(&profile, &action, "sid-4")
+                .unwrap()
+                .args
+        };
+        // A tab titled like the program: the distro goes to wsl.exe, not to the terminal.
+        assert_eq!(
+            args("wt.exe --title WSL wsl.exe -e claude --resume {session_id}"),
+            [
+                "--title", "WSL", "wsl.exe", "-d", "Debian", "-e", "claude", "--resume", "sid-4"
+            ]
+            .map(String::from)
+        );
+        // Windows Terminal's options, their values and its subcommands come before the program.
+        assert_eq!(
+            args("wt.exe -w -1 --title=WSL nt -p Ubuntu --tabColor #009999 -- wsl.exe -e claude"),
+            [
+                "-w",
+                "-1",
+                "--title=WSL",
+                "nt",
+                "-p",
+                "Ubuntu",
+                "--tabColor",
+                "#009999",
+                "--",
+                "wsl.exe",
+                "-d",
+                "Debian",
+                "-e",
+                "claude"
+            ]
+            .map(String::from)
+        );
+        assert_eq!(
+            args(r"wt ; split-pane -H -s .4 C:\Windows\System32\wsl.exe ~ -e claude"),
+            [
+                ";",
+                "split-pane",
+                "-H",
+                "-s",
+                ".4",
+                r"C:\Windows\System32\wsl.exe",
+                "~",
+                "-d",
+                "Debian",
+                "-e",
+                "claude"
+            ]
+            .map(String::from)
+        );
+        // Nothing is added to a wsl.exe the terminal does not start: an option's value, an
+        // argument of another program, one after an option the app does not know (it may take a
+        // value), or one in another terminal, whose options the app does not know.
+        for command in [
+            "wt.exe --title wsl.exe cmd /k wsl.exe -e claude",
+            "wt.exe --newOption WSL wsl.exe -e claude",
+            "alacritty --title WSL -e wsl.exe -e claude",
+        ] {
+            let written: Vec<String> = split_command(command).into_iter().skip(1).collect();
+            assert_eq!(args(command), written, "{command}");
+        }
     }
 
     #[test]

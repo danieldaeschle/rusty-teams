@@ -431,11 +431,11 @@ pub struct AgentRuns {
     progress_unsaved: bool,
     wakeups: Vec<PendingWakeup>,
     /// Each session opened in a terminal, with its last run then. It is the user's until the app
-    /// starts another run in it: one whose agent started (`launched`), not one that only waits.
-    /// Saved, since the terminal outlives the app.
+    /// starts another run in it whose agent loaded it (`is_in_terminal`), not one that only
+    /// waits or only started. Saved, since the terminal outlives the app.
     in_terminal: HashMap<String, u64>,
     /// Sessions whose wakeup came due while they were in a terminal. It is kept, its timer is
-    /// spent, and it runs once the app starts a run in the session again.
+    /// spent, and it runs once a run the app starts in the session has the session again.
     held_wakeups: HashSet<String>,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
     /// The Teams tools token of each ACP run in progress, taken back when it ends.
@@ -490,7 +490,8 @@ impl AgentRuns {
             restored.kills,
         );
         if interrupted {
-            run_store::save_runs(&store, &runs);
+            // No run carries a wakeup yet (`arm_wakeups`).
+            run_store::save_runs(&store, &runs, &HashSet::new());
         }
         if runs.is_empty() && app.read(cx).mode.demo {
             runs = demo::runs(app.read(cx));
@@ -806,7 +807,11 @@ impl AgentRuns {
     /// Refused, with a notice, while an agent works in the session: this is the last look before
     /// the terminal starts, and the request may have waited for a stop. A run that has not started
     /// yet does not count. False too when the terminal could not be started.
-    fn open_terminal(&self, run: &AgentRun, cx: &mut App) -> bool {
+    ///
+    /// The session is the terminal's, and saved as such, before the terminal starts
+    /// (`mark_in_terminal`). Refused, with a notice, when that cannot be saved; taken back when
+    /// the terminal does not start.
+    fn open_terminal(&mut self, run: &AgentRun, cx: &mut Context<Self>) -> bool {
         let working = self.runs.iter().any(|other| {
             other.session_id == run.session_id && other.is_running() && !other.is_queued()
         });
@@ -825,9 +830,24 @@ impl AgentRuns {
             raise_notice(tr("agent_run.agent_changed"), cx);
             return false;
         }
-        let started = self.started_run_of(run);
-        let session_id = started.agent_session_id();
-        open_run_session(started, session_id.unwrap_or_default(), &self.settings, cx)
+        let session_id = run.session_id.clone();
+        let started = self.started_run_of(run).clone();
+        let before = match self.mark_in_terminal(&session_id, cx) {
+            Ok(before) => before,
+            Err(error) => {
+                raise_notice(
+                    tr_with("agent_run.handoff_not_saved", &[("error", error.as_str())]),
+                    cx,
+                );
+                return false;
+            }
+        };
+        let native_id = started.agent_session_id().unwrap_or_default();
+        if open_run_session(&started, native_id, &self.settings, cx) {
+            return true;
+        }
+        self.take_back_from_terminal(&session_id, before, cx);
+        false
     }
 
     pub fn for_conversation<'a>(
@@ -869,7 +889,8 @@ impl AgentRuns {
     }
 
     fn persist(&mut self, cx: &App) {
-        run_store::save_runs(&self.app.read(cx).store, &self.runs);
+        let store = &self.app.read(cx).store;
+        run_store::save_runs(store, &self.runs, &self.wakeup_carriers());
         mcp_bridge::set_app_sessions(self.app_sessions(), cx);
         self.progress_saved_at = Some(Instant::now());
         self.progress_unsaved = false;
@@ -1164,7 +1185,7 @@ impl AgentRuns {
         }
         self.open_when_stopped(run, cx, |runs, run, cx| {
             if runs.open_terminal(run, cx) {
-                runs.hand_to_terminal(&run.session_id, cx);
+                runs.terminal_started(&run.session_id, cx);
             }
         });
     }
@@ -1208,7 +1229,7 @@ impl AgentRuns {
         let waiting = self.lanes.drain_waiting(&run.session_id);
         // Before the handoff: the run that said when the agent wakes up then says that it waits.
         self.hold_drained_wakeups(&waiting);
-        self.hand_to_terminal(&run.session_id, cx);
+        self.terminal_started(&run.session_id, cx);
         for run_id in &waiting {
             if let Some(waiting_run) = self.run_mut(*run_id) {
                 waiting_run.pending_prompt = None;
@@ -1509,6 +1530,9 @@ impl AgentRuns {
                 }
             }
             let outcome = outcome.await.ok();
+            if let Ok(settled) = this.update(cx, |runs, cx| runs.writes_settled(run_id, cx)) {
+                settled.await;
+            }
             this.update(cx, |runs, cx| runs.finish(run_id, outcome, cx))
                 .ok();
         })
@@ -1554,10 +1578,35 @@ impl AgentRuns {
                 }
             }
             let outcome = outcome.await.ok();
+            if let Ok(settled) = this.update(cx, |runs, cx| runs.writes_settled(run_id, cx)) {
+                settled.await;
+            }
             this.update(cx, |runs, cx| runs.finish(run_id, outcome, cx))
                 .ok();
         })
         .detach();
+    }
+
+    /// Resolves once the Teams MCP server has handled the calls that may write from the run's
+    /// session and had begun when its agent ended. The run ends, and its session is free for the
+    /// next run, only then: a call whose connection failed, or whose agent was stopped or ended
+    /// in the middle of it, is still finished by the server, and its draft would replace the one
+    /// of a newer run.
+    fn writes_settled(&self, run_id: u64, cx: &App) -> impl Future<Output = ()> + use<> {
+        let session_ids = self
+            .get(run_id)
+            .map(|run| {
+                let mut ids = vec![run.session_id.clone()];
+                // Calls made before the agent named the session another id.
+                ids.extend(
+                    run.launch_session_id
+                        .clone()
+                        .filter(|id| *id != run.session_id),
+                );
+                ids
+            })
+            .unwrap_or_default();
+        mcp_bridge::writes_settled(session_ids, cx)
     }
 
     fn apply_update(&mut self, run_id: u64, update: RunUpdate, cx: &mut Context<Self>) {
@@ -1568,18 +1617,17 @@ impl AgentRuns {
                 identity,
             } => {
                 if let Some(run) = self.run_mut(run_id) {
-                    // A command has its prompt once it runs. An ACP agent has it only once its
-                    // session is loaded and the prompt sent (`PromptSent`).
+                    // A command has its prompt and its session once it runs. An ACP agent has
+                    // them only once its adapter loaded the session and took up the prompt
+                    // (`PromptSent`): its start alone takes nothing back from a terminal.
                     let accepted = !run.launched && !run.is_acp();
                     run.process_id = Some(process_id);
                     run.process_identity = identity;
                     run.launched = true;
-                    let session_id = run.session_id.clone();
                     self.persist(cx);
                     if accepted {
                         self.accept(run_id, cx);
                     }
-                    self.release_held_wakeup(&session_id, cx);
                 }
                 return;
             }
@@ -1611,7 +1659,7 @@ impl AgentRuns {
             }
             RunEvent::SessionId(session_id) if session_id != run.session_id => {
                 let previous = std::mem::replace(&mut run.session_id, session_id.clone());
-                self.move_lane(&previous, &session_id);
+                self.move_lane(&previous, &session_id, cx);
                 mcp_bridge::rename_session_tokens(&previous, &session_id, cx);
                 self.save_wakeups(cx);
                 self.persist(cx);
@@ -1621,7 +1669,7 @@ impl AgentRuns {
         cx.notify();
     }
 
-    fn move_lane(&mut self, from: &str, to: &str) {
+    fn move_lane(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
         for run_id in self.lanes.rename(from, to) {
             if let Some(run) = self.run_mut(run_id) {
                 run.session_id = to.to_owned();
@@ -1630,12 +1678,7 @@ impl AgentRuns {
                 }
             }
         }
-        // Also the copy a run carries, so that it still names the saved one.
-        for wakeup in self.wakeups.iter_mut().chain(self.woke_for.values_mut()) {
-            if wakeup.session_id == from {
-                wakeup.session_id = to.to_owned();
-            }
-        }
+        self.rename_wakeups(from, to, cx);
     }
 
     fn finish(&mut self, run_id: u64, outcome: Option<RunOutcome>, cx: &mut Context<Self>) {
@@ -1733,7 +1776,7 @@ impl AgentRuns {
         if !failed && let Some(wakeup) = self.woke_for.remove(&run_id) {
             self.drop_wakeup(&wakeup, cx);
         }
-        self.prune_finished(cx);
+        self.prune_finished();
         self.persist(cx);
         if failed_or_done {
             cx.emit(AgentRunsEvent::Finished(run_id));
@@ -1772,12 +1815,20 @@ impl AgentRuns {
         cx.notify();
     }
 
-    fn prune_finished(&mut self, cx: &mut Context<Self>) {
-        let finished = self.runs.iter().filter(|run| run.is_finished()).count();
+    /// Keeps the last [`run_store::RUNS_HISTORY_LIMIT`] finished runs, as `save_runs` does. A run
+    /// whose stop is not confirmed stays, and so does one that keeps a saved wakeup for Retry,
+    /// and neither takes a place: without its run that wakeup would have to run again by
+    /// itself, and fail again while no one asked for it.
+    fn prune_finished(&mut self) {
+        let carriers = self.wakeup_carriers();
+        let counted = |run: &AgentRun| {
+            run.is_finished() && !run.unconfirmed_stop && !carriers.contains(&run.id)
+        };
+        let finished = self.runs.iter().filter(|&run| counted(run)).count();
         let mut excess = finished.saturating_sub(run_store::RUNS_HISTORY_LIMIT);
         let mut pruned = Vec::new();
         self.runs.retain(|run| {
-            if excess > 0 && run.is_finished() && !run.unconfirmed_stop {
+            if excess > 0 && counted(run) {
                 excess -= 1;
                 pruned.push(run.id);
                 return false;
@@ -1785,7 +1836,7 @@ impl AgentRuns {
             true
         });
         for run_id in pruned {
-            self.forget_carried(run_id, cx);
+            self.forget_carried(run_id);
         }
     }
 
@@ -1954,12 +2005,17 @@ impl AgentRuns {
             Resend::Nothing => {}
         }
         // Nor the question in a session the user has in a terminal. A message to the inbox of
-        // the session goes to the agent there, and starts nothing beside it.
+        // the session goes to the agent there, and starts nothing beside it. One sent to the
+        // session after it went there was the user taking it back: Retry tries that again.
         let starts_in_session = run
             .sent_to
             .as_ref()
             .is_some_and(|target| target.inbox.is_none());
-        if starts_in_session && self.is_in_terminal(&run.session_id) {
+        let sent_since_handoff = self
+            .in_terminal
+            .get(&run.session_id)
+            .is_some_and(|&last| run.id > last);
+        if starts_in_session && !sent_since_handoff && self.is_in_terminal(&run.session_id) {
             return Err(tr("agent_run.retry_in_terminal"));
         }
         let options = StartOptions {
@@ -2626,7 +2682,7 @@ pub(super) mod tests {
                 let session_id = finished.session_id.clone();
                 runs.runs.push(finished);
                 runs.next_id = 3;
-                runs.hand_to_terminal(&session_id, cx);
+                runs.mark_in_terminal(&session_id, cx).unwrap();
                 // Queued in the session since, and not started yet.
                 runs.runs.push(AgentRun {
                     agent_id: "fake".to_owned(),
@@ -2656,6 +2712,115 @@ pub(super) mod tests {
             assert!(runs.wakeup_of(&session_id).is_some());
             assert!(runs.held_wakeups.contains(&session_id));
         });
+    }
+
+    #[gpui_kit::test]
+    fn an_acp_run_takes_its_session_back_from_a_terminal_only_once_it_loaded_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, runs) = setup(cx, "true");
+        let origin = acp_run(1, true, Some("native-1"));
+        let session_id = origin.session_id.clone();
+        // A message the user sent the session from a message action, once its adapter spawned.
+        let sent_back = |id: u64| AgentRun {
+            session_id: session_id.clone(),
+            state: RunState::Running,
+            launched: false,
+            sent_to: Some(SessionTarget {
+                session_id: session_id.clone(),
+                working_dir: std::env::temp_dir().to_string_lossy().into_owned(),
+                inbox: None,
+            }),
+            ..acp_run(id, true, Some("native-1"))
+        };
+        // No such process: nothing here stops it.
+        let started = || agents::RunUpdate::Started {
+            process_id: 999_999_999,
+            identity: None,
+        };
+        let wakeup = PendingWakeup {
+            due_at: Utc::now() + chrono::Duration::seconds(3600),
+            ..wakeup_of(&session_id)
+        };
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs.push(origin);
+                runs.next_id = 2;
+                runs.mark_in_terminal(&session_id, cx).unwrap();
+                // Its wakeup came due while the terminal had the session.
+                runs.wakeups.push(wakeup.clone());
+                runs.save_wakeups(cx);
+                runs.held_wakeups.insert(session_id.clone());
+                // The adapter of the message starts, and then fails `session/load`.
+                runs.runs.push(sent_back(2));
+                runs.next_id = 3;
+                runs.apply_update(2, started(), cx);
+                assert!(runs.is_in_terminal(&session_id));
+                assert!(runs.held_wakeups.contains(&session_id));
+                let failed = runs.run_mut(2).unwrap();
+                failed.state = RunState::Failed {
+                    message: "session/load failed".to_owned(),
+                    log: Vec::new(),
+                };
+                failed.process_id = None;
+                runs.persist(cx);
+                assert!(runs.is_in_terminal(&session_id));
+                assert_eq!(runs.wakeup_of(&session_id), Some(&wakeup));
+            })
+        });
+        // Also after a restart.
+        let reloaded = cx.update(|cx| cx.new(|cx| AgentRuns::new(app.clone(), cx)));
+        cx.update(|cx| assert!(reloaded.read(cx).is_in_terminal(&session_id)));
+        // Another message, whose adapter loads the session and takes up the prompt: the app has
+        // the session again, also in the store, and the held wakeup runs.
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs.push(sent_back(3));
+                runs.next_id = 4;
+                runs.apply_update(3, started(), cx);
+                assert!(runs.is_in_terminal(&session_id));
+                runs.apply_update(3, agents::RunUpdate::PromptSent, cx);
+                assert!(!runs.is_in_terminal(&session_id));
+                assert!(!runs.held_wakeups.contains(&session_id));
+                let done = runs.run_mut(3).unwrap();
+                done.state = RunState::Done;
+                done.process_id = None;
+                runs.persist(cx);
+            })
+        });
+        cx.update(|cx| {
+            let store = app.read(cx).store.clone();
+            assert!(super::wakeups::load_in_terminal(&store).is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn retry_of_a_message_sent_to_a_session_in_a_terminal_tries_again_to_take_it_back(
+        cx: &mut TestAppContext,
+    ) {
+        let (_app, runs) = setup(cx, "definitely-not-a-program --session-id {session_id}");
+        let origin = AgentRun {
+            agent_id: "fake".to_owned(),
+            action_id: "ask".to_owned(),
+            message_id: "m1".to_owned(),
+            ..finished_run(1)
+        };
+        let session_id = origin.session_id.clone();
+        let retried = cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs.push(origin);
+                runs.next_id = 2;
+                runs.mark_in_terminal(&session_id, cx).unwrap();
+                // Sent to the session since, and failed before its agent had the session: the
+                // terminal still has it, but Retry is the user's message again.
+                runs.runs.push(failed_continuation(2, &session_id));
+                runs.next_id = 3;
+                assert!(runs.is_in_terminal(&session_id));
+                runs.retry(2, cx).unwrap()
+            })
+        });
+        cx.update(|cx| assert!(runs.read(cx).get(2).unwrap().dismissed));
+        wait_until_finished(cx, &runs, retried);
     }
 
     #[gpui_kit::test]
@@ -2732,6 +2897,73 @@ pub(super) mod tests {
                 assert!(runs.app_session_ids().contains(&session_id));
                 runs.resume_when_idle(&session_id, held, cx);
                 assert!(runs.get(2).is_none());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_session_goes_to_a_terminal_only_once_the_app_saved_that(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        // A store that refuses to save which sessions are in a terminal, as a full disk would.
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        drop(Store::open(&path).unwrap());
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER refuse_in_terminal BEFORE INSERT ON meta
+                 WHEN NEW.key = 'agents.in_terminal' BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .unwrap();
+        let store = Arc::new(Store::open(&path).unwrap());
+        run_store::save_settings(&store, &fake_settings("true"));
+        let (app, runs) = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+            cx.set_global(crate::app_state::AppHandle(app.clone()));
+            let runs = cx.new(|cx| AgentRuns::new(app.clone(), cx));
+            (app, runs)
+        });
+        let finished = AgentRun {
+            agent_id: "fake".to_owned(),
+            ..finished_run(1)
+        };
+        let session_id = finished.session_id.clone();
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs.push(finished.clone());
+                runs.next_id = 2;
+                // Not opened: after a restart, the app would not know that a terminal has it.
+                runs.open_finished(&finished, cx);
+                assert!(!runs.is_in_terminal(&session_id));
+            })
+        });
+        let notice = cx.update(|cx| app.read(cx).notice.as_ref().map(|n| n.text.clone()));
+        let refused = super::tr_with("agent_run.handoff_not_saved", &[("error", "")]);
+        let notice = notice.unwrap();
+        assert!(notice.starts_with(&refused), "{notice}");
+        assert!(notice.contains("disk full"), "{notice}");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP TRIGGER refuse_in_terminal;")
+            .unwrap();
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                let terminal = runs.settings.agents[0].open_session_command.clone();
+                let no_terminal = "rusty-teams-no-such-terminal {session_id}".to_owned();
+                // Saved, and then taken back, also in the store: the terminal did not start.
+                runs.settings.agents[0].open_session_command = no_terminal.clone();
+                runs.open_finished(&finished, cx);
+                assert!(!runs.is_in_terminal(&session_id));
+                assert!(super::wakeups::load_in_terminal(&store).is_empty());
+                runs.settings.agents[0].open_session_command = terminal;
+                runs.open_finished(&finished, cx);
+                assert!(runs.is_in_terminal(&session_id));
+                // A second terminal that does not start leaves the session to the first one.
+                runs.settings.agents[0].open_session_command = no_terminal;
+                runs.open_finished(&finished, cx);
+                assert!(runs.is_in_terminal(&session_id));
+                let saved = super::wakeups::load_in_terminal(&store);
+                assert_eq!(saved.get(&session_id), Some(&1));
             })
         });
     }
@@ -2844,8 +3076,8 @@ pub(super) mod tests {
                         step: "Changes requested".to_owned(),
                     }],
                 );
-                runs.hand_to_terminal(&session_id, cx);
-                runs.hand_to_terminal("session-inbox", cx);
+                runs.mark_in_terminal(&session_id, cx).unwrap();
+                runs.mark_in_terminal("session-inbox", cx).unwrap();
                 let in_terminal = Err(tr("agent_run.retry_in_terminal"));
                 assert_eq!(runs.retry(2, cx), in_terminal);
                 assert_eq!(runs.retry(3, cx), Err(tr("agent_run.feedback_in_terminal")));
@@ -2895,30 +3127,26 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_run_that_leaves_the_history_gives_back_the_wakeup_it_carried(cx: &mut TestAppContext) {
-        let (_app, runs) = setup(cx, "definitely-not-a-program --session-id {session_id}");
+    fn a_run_that_keeps_a_wakeup_for_retry_stays_in_the_history(cx: &mut TestAppContext) {
+        let (app, runs) = setup(cx, "definitely-not-a-program --session-id {session_id}");
         let session_id = "session-woken".to_owned();
         let limit = run_store::RUNS_HISTORY_LIMIT as u64;
+        let wakeup = wakeup_of(&session_id);
         cx.update(|cx| {
             runs.update(cx, |runs, cx| {
                 runs.runs.push(failed_continuation(1, &session_id));
-                runs.runs.extend((2..limit).map(finished_run));
-                // The user sent the session a message since.
-                runs.runs.push(AgentRun {
-                    agent_id: "fake".to_owned(),
-                    action_id: "ask".to_owned(),
-                    session_id: session_id.clone(),
-                    ..finished_run(limit)
-                });
+                // Failed too, but after its agent had the wakeup: that one is no longer saved.
+                runs.runs.push(failed_continuation(2, "session-spent"));
+                runs.runs.extend((3..=limit + 1).map(finished_run));
                 runs.runs.push(AgentRun {
                     state: RunState::Running,
-                    ..finished_run(limit + 1)
+                    ..finished_run(limit + 2)
                 });
-                runs.next_id = limit + 2;
-                let wakeup = wakeup_of(&session_id);
+                runs.next_id = limit + 3;
                 runs.wakeups.push(wakeup.clone());
-                runs.woke_for.insert(1, wakeup);
-                // One more finished run: the woken one is the oldest, and goes.
+                runs.woke_for.insert(1, wakeup.clone());
+                runs.woke_for.insert(2, wakeup_of("session-spent"));
+                // One more finished run than the history holds.
                 let done = agents::RunOutcome {
                     status: agents::RunStatus::Completed {
                         final_text: "ok".to_owned(),
@@ -2926,20 +3154,83 @@ pub(super) mod tests {
                     exit_code: None,
                     stop_unconfirmed: false,
                 };
-                runs.finish(limit + 1, Some(done), cx);
-                assert!(runs.get(1).is_none());
-                assert!(runs.woke_for.is_empty());
+                runs.finish(limit + 2, Some(done), cx);
+                // The oldest run keeps its place and its Retry. The next one goes, and what it
+                // carried with it.
+                assert_eq!(runs.woke_for.get(&1), Some(&wakeup));
+                assert!(runs.get(2).is_none());
+                assert!(!runs.woke_for.contains_key(&2));
+                assert_eq!(runs.runs.len() as u64, limit + 1);
             })
         });
-        // Its wakeup was due: it wakes the agent of the session, without waiting for a restart.
-        cx.run_until_parked();
-        let woken = limit + 2;
         cx.update(|cx| {
-            let run = runs.read(cx).get(woken).unwrap();
-            assert_eq!(run.session_id, session_id);
-            assert_eq!(run.steps[0].1, "Woke up - PR 31");
+            let stored = run_store::load_runs(&app.read(cx).store);
+            assert!(stored.iter().any(|run| run.id == 1));
+            assert!(stored.iter().all(|run| run.id != 2));
         });
-        wait_until_finished(cx, &runs, woken);
+        // Nothing wakes the agent of the session by itself.
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let runs = runs.read(cx);
+            assert!(runs.get(limit + 3).is_none());
+            assert_eq!(runs.wakeup_of(&session_id), Some(&wakeup));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn runs_whose_stop_is_not_confirmed_take_no_place_in_the_history(cx: &mut TestAppContext) {
+        let (app, runs) = setup(cx, "definitely-not-a-program --session-id {session_id}");
+        let session_id = "session-woken".to_owned();
+        let limit = run_store::RUNS_HISTORY_LIMIT as u64;
+        let wakeup = wakeup_of(&session_id);
+        let (origin, woken) = (limit + 2, limit + 3);
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                // More of them than the history holds: one in the session, the others elsewhere.
+                runs.runs.push(AgentRun {
+                    unconfirmed_stop: true,
+                    session_id: session_id.clone(),
+                    ..finished_run(1)
+                });
+                runs.runs.extend((2..=limit + 1).map(|id| AgentRun {
+                    unconfirmed_stop: true,
+                    ..finished_run(id)
+                }));
+                // The run that asked for the wakeup, and the one it woke, which fails because
+                // that stop is still not confirmed.
+                runs.runs.push(AgentRun {
+                    agent_id: "fake".to_owned(),
+                    action_id: "ask".to_owned(),
+                    session_id: session_id.clone(),
+                    ..finished_run(origin)
+                });
+                runs.runs.push(AgentRun {
+                    state: RunState::Running,
+                    ..failed_continuation(woken, &session_id)
+                });
+                runs.next_id = woken + 1;
+                runs.wakeups.push(wakeup.clone());
+                runs.woke_for.insert(woken, wakeup.clone());
+                let failed = super::failed_outcome(tr("agent_run.stop_unconfirmed"));
+                runs.finish(woken, Some(failed), cx);
+                // Both stay, and the failed one keeps the wakeup for Retry.
+                assert!(runs.get(origin).is_some());
+                let failed = runs.get(woken).unwrap();
+                assert!(matches!(failed.state, RunState::Failed { .. }));
+                assert_eq!(runs.woke_for.get(&woken), Some(&wakeup));
+            })
+        });
+        cx.update(|cx| {
+            let stored = run_store::load_runs(&app.read(cx).store);
+            assert_eq!(stored.len() as u64, woken);
+        });
+        // Nothing wakes the agent again by itself, to fail the same way.
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let runs = runs.read(cx);
+            assert!(runs.get(woken + 1).is_none());
+            assert_eq!(runs.wakeup_of(&session_id), Some(&wakeup));
+        });
     }
 
     #[gpui_kit::test]
@@ -3004,6 +3295,58 @@ pub(super) mod tests {
             assert_eq!(run.steps[0].1, "Woke up - PR 31");
         });
         wait_until_finished(cx, &runs, 4);
+    }
+
+    #[gpui_kit::test]
+    fn a_wakeup_armed_before_its_session_takes_another_id_still_runs(cx: &mut TestAppContext) {
+        let (_app, runs) = setup(cx, "true");
+        let working = AgentRun {
+            agent_id: "fake".to_owned(),
+            action_id: "ask".to_owned(),
+            state: RunState::Running,
+            ..finished_run(1)
+        };
+        let session_id = working.session_id.clone();
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs.push(working);
+                runs.next_id = 2;
+                runs.lanes.admit(&session_id, 1);
+                // Its timer is armed with the id the session has now.
+                let wakeup = wakeup_of(&session_id);
+                let wakeup = mcp::Wakeup {
+                    session_id: wakeup.session_id,
+                    due_at: wakeup.due_at,
+                    prompt: wakeup.prompt,
+                    reason: wakeup.reason,
+                };
+                runs.schedule_wakeup(wakeup, cx);
+                // The agent names the session another id before the timer fires, and ends.
+                runs.apply_update(
+                    1,
+                    agents::RunUpdate::Event(agents::RunEvent::SessionId("renamed".to_owned())),
+                    cx,
+                );
+                let done = agents::RunOutcome {
+                    status: agents::RunStatus::Completed {
+                        final_text: "ok".to_owned(),
+                    },
+                    exit_code: None,
+                    stop_unconfirmed: false,
+                };
+                runs.finish(1, Some(done), cx);
+                assert!(runs.wakeup_of(&session_id).is_none());
+                assert!(runs.wakeup_of("renamed").is_some());
+            })
+        });
+        // The wakeup still wakes the agent, in the session under its new id.
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let run = runs.read(cx).get(2).unwrap();
+            assert_eq!(run.session_id, "renamed");
+            assert_eq!(run.steps[0].1, "Woke up - PR 31");
+        });
+        wait_until_finished(cx, &runs, 2);
     }
 
     #[gpui_kit::test]
@@ -3184,7 +3527,7 @@ pub(super) mod tests {
     fn an_agent_deleted_during_the_recovery_is_not_started_again(cx: &mut TestAppContext) {
         let (app, _runs) = setup(cx, "definitely-not-a-program --session-id {session_id}");
         let reloaded = cx.update(|cx| {
-            run_store::save_runs(&app.read(cx).store, &[running_run(5)]);
+            run_store::save_runs(&app.read(cx).store, &[running_run(5)], &Default::default());
             cx.new(|cx| AgentRuns::new(app.clone(), cx))
         });
         cx.update(|cx| {
@@ -3396,6 +3739,51 @@ pub(super) mod tests {
             let (third_started, _) = started_and_ended(cx, &runs, third);
             assert!(second_started >= first_ended);
             assert!(third_started >= second_ended);
+        }
+
+        #[gpui_kit::test]
+        fn a_session_is_free_only_once_the_mcp_server_has_made_what_its_run_writes(
+            cx: &mut TestAppContext,
+        ) {
+            let (app, runs) = setup(cx, "sh -c 'true' --session-id {session_id}");
+            cx.update(|cx| {
+                let store = app.read(cx).store.clone();
+                crate::agent_api::init(store, false, cx);
+            });
+            let (first, next, session_id, write) = cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    let first = runs
+                        .start_with("ask", "19:chat", "m1", "", StartOptions::default(), cx)
+                        .unwrap();
+                    let session_id = runs.get(first).unwrap().session_id.clone();
+                    // A write of the run that the server still makes after the agent has ended,
+                    // as when the agent was stopped or its call failed in its connection.
+                    let write = crate::agent_api::begin_write(&session_id, cx);
+                    let next = runs
+                        .start_with(
+                            "ask",
+                            "19:chat",
+                            "m1",
+                            "two",
+                            target_of(session_id.clone()),
+                            cx,
+                        )
+                        .unwrap();
+                    (first, next, session_id, write)
+                })
+            });
+            for _ in 0..50 {
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(cx.update(|cx| runs.read(cx).get(first).unwrap().is_running()));
+            assert_eq!(
+                lane_of(cx, &runs, &session_id),
+                Some((Some(first), vec![next]))
+            );
+            drop(write);
+            wait_until_finished(cx, &runs, first);
+            wait_until_finished(cx, &runs, next);
         }
 
         #[gpui_kit::test]
@@ -3786,7 +4174,7 @@ pub(super) mod tests {
             stored: Vec<AgentRun>,
         ) -> Entity<AgentRuns> {
             cx.update(|cx| {
-                run_store::save_runs(&app.read(cx).store, &stored);
+                run_store::save_runs(&app.read(cx).store, &stored, &Default::default());
                 cx.new(|cx| AgentRuns::new(app.clone(), cx))
             })
         }

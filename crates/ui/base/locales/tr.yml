@@ -2747,6 +2747,7 @@ agent_run:
   agent_gone: Bu çalıştırmanın agent'ı artık yok
   could_not_start: "Agent başlatılamadı: %{error}"
   could_not_open: "Oturum açılamadı: %{error}"
+  handoff_not_saved: "Oturum açılamadı: uygulama oturumun terminale aktarımını kaydedemedi - %{error}"
   not_from_app: Bu oturum bu uygulamadan başlatılmadı, terminalinizde açın
   wsl_distro: WSL - %{distro}
   wakes_up: "%{time} saatinde uyanır - %{reason}"

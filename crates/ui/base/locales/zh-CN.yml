@@ -2747,6 +2747,7 @@ agent_run:
   agent_gone: "本次运行使用的智能体已不存在"
   could_not_start: "无法启动智能体：%{error}"
   could_not_open: "无法打开会话：%{error}"
+  handoff_not_saved: "无法打开会话，因为应用无法保存对终端的移交：%{error}"
   not_from_app: "此会话并非从本应用启动，请在终端中打开"
   wsl_distro: "WSL · %{distro}"
   wakes_up: "将在 %{time} 唤醒 · %{reason}"

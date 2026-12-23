@@ -1197,6 +1197,15 @@ impl ConversationView {
         saved: Option<SavedPanelSession>,
         cx: &mut Context<Self>,
     ) {
+        // The answer may come late: another pane can take the session back too and open it in a
+        // terminal again first. The store holds that later handoff now, and it stays.
+        let store = self.app.read(cx).store.clone();
+        let saved = find_panel_session(&store, &key.0, &key.1)
+            .filter(|current| {
+                current.generation == generation
+                    && current.handoff_session_id.as_deref() == Some(session_id)
+            })
+            .or(saved);
         let still_fenced = saved.as_ref().is_some_and(|saved| {
             saved.generation != generation
                 || saved.handoff_session_id.as_deref() == Some(session_id)
@@ -2161,20 +2170,18 @@ impl ConversationView {
             },
         );
         cx.notify();
+        let app = self.app.downgrade();
         cx.spawn(async move |this, cx| {
             let outcome =
                 runtime::spawn(async move { agents::list_panel_models(&profile).await }).await;
+            // Also when the list is no longer wanted or its window was closed: the agent may be
+            // running either way.
+            if outcome.as_ref().is_ok_and(|listed| listed.stop_unconfirmed) {
+                let _ = app.update(cx, |state, cx| {
+                    state.raise_notice(tr("conversation.agents.models_stop_unconfirmed"), None, cx)
+                });
+            }
             let _ = this.update(cx, |this, cx| {
-                // Also when the list is no longer wanted: the agent may be running either way.
-                if outcome.as_ref().is_ok_and(|listed| listed.stop_unconfirmed) {
-                    this.app.update(cx, |state, cx| {
-                        state.raise_notice(
-                            tr("conversation.agents.models_stop_unconfirmed"),
-                            None,
-                            cx,
-                        )
-                    });
-                }
                 let matches = this
                     .agents_chat
                     .model_cache
@@ -6688,6 +6695,97 @@ mod tests {
                 );
                 // The pane shows the later handoff now: Continue here asks again for that one.
                 assert_eq!(this.agents_chat.handoff_number, 2);
+                assert_eq!(this.handed_off_session(cx).as_deref(), Some("sid-1"));
+                assert_eq!(
+                    this.app
+                        .read(cx)
+                        .notice
+                        .as_ref()
+                        .map(|notice| notice.text.clone()),
+                    Some(crate::i18n::tr(super::SESSION_ALREADY_HANDED_OFF_KEY))
+                );
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_late_take_back_answer_leaves_a_later_handoff_of_the_session_in_place(
+        cx: &mut TestAppContext,
+    ) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, store) = agent_mode_view(cx);
+        let key = ("chat".to_owned(), "mine".to_owned());
+        let write = |session_id: SessionIdWrite, handoff: HandoffWrite| PanelSessionWrite {
+            conversation_id: key.0.clone(),
+            agent_id: key.1.clone(),
+            generation: 4,
+            session_id,
+            context_sent: true,
+            handoff,
+            destination: None,
+            destination_version: 0,
+            turns: Vec::new(),
+        };
+        let hand_off = || {
+            crate::agents::store::commit_panel_handoff(
+                &store,
+                write(
+                    SessionIdWrite::Detach {
+                        expected: "sid-1".to_owned(),
+                    },
+                    HandoffWrite::Set("sid-1".to_owned()),
+                ),
+                "sid-1",
+            )
+            .unwrap()
+            .saved
+            .handoff_number
+        };
+        upsert_panel_session(
+            &store,
+            write(SessionIdWrite::Set("sid-1".to_owned()), HandoffWrite::Keep),
+        )
+        .unwrap();
+        let first = hand_off();
+        // Both panes take the first handoff back, and the store answers this one first.
+        let late = crate::agents::store::take_back_panel_session(
+            &store,
+            write(SessionIdWrite::Set("sid-1".to_owned()), HandoffWrite::Keep),
+            "sid-1",
+            first,
+        )
+        .unwrap();
+        assert_eq!(
+            late.as_ref().and_then(|saved| saved.session_id.as_deref()),
+            Some("sid-1")
+        );
+        // The other pane applies its answer and opens the session in a terminal again before
+        // this pane applies its own.
+        let second = hand_off();
+        assert_ne!(second, first);
+
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.agents_chat.loaded_key = Some(key.clone());
+                this.agents_chat.store_generation = 4;
+                this.agents_chat.handoff_session_id = Some("sid-1".to_owned());
+                this.agents_chat.handoff_number = first;
+                let fence = super::PanelSessionRegistry::key("mine", "sid-1");
+                cx.default_global::<super::PanelSessionRegistry>()
+                    .handed_off
+                    .insert(fence.clone());
+
+                this.apply_take_back(&key, 4, "sid-1", late, cx);
+                // The second terminal keeps the session: this pane neither runs it nor opens it
+                // in a terminal, and the handoff stays known to every pane.
+                assert_eq!(this.agents_chat.session_id, None);
+                assert_eq!(this.terminal_session_id(), None);
+                let registry = cx.default_global::<super::PanelSessionRegistry>();
+                assert!(registry.handed_off.contains(&fence));
+                assert!(!registry.rolled_back_handoffs.contains_key(&key));
+                // The pane shows the later handoff, for the user to confirm again.
+                assert_eq!(this.agents_chat.handoff_number, second);
                 assert_eq!(this.handed_off_session(cx).as_deref(), Some("sid-1"));
                 assert_eq!(
                     this.app

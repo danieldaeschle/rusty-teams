@@ -2747,6 +2747,7 @@ agent_run:
   agent_gone: "The agent of this run no longer exists"
   could_not_start: "Agent could not start: %{error}"
   could_not_open: "Could not open the session: %{error}"
+  handoff_not_saved: "Could not open the session: the app could not save the handoff to the terminal - %{error}"
   not_from_app: "This session was not started from this app, open it in your terminal"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "Wakes up at %{time} - %{reason}"

@@ -2747,6 +2747,7 @@ agent_run:
   agent_gone: "Agent tohto spustenia už neexistuje"
   could_not_start: "Agenta sa nepodarilo spustiť: %{error}"
   could_not_open: "Reláciu sa nepodarilo otvoriť: %{error}"
+  handoff_not_saved: "Reláciu sa nepodarilo otvoriť: aplikácia nemohla uložiť jej odovzdanie terminálu – %{error}"
   not_from_app: "Táto relácia nebola spustená z aplikácie, otvorte ju v termináli"
   wsl_distro: "WSL – %{distro}"
   wakes_up: "Prebudí sa o %{time} – %{reason}"

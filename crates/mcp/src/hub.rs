@@ -412,15 +412,43 @@ struct HubState {
     session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
     outcomes: Outcomes,
+    /// The calls that may write and are being handled, by the app session they came from. Each
+    /// has a number of its own, counted up in `next_write`.
+    writes: HashMap<String, BTreeSet<u64>>,
+    next_write: u64,
 }
 
 pub struct AgentHub {
     state: Mutex<HubState>,
     wake: Notify,
+    /// Told each time a call counted in `writes` has been handled.
+    write_done: Notify,
     proposal_permits: Arc<Semaphore>,
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
     tokens: AgentTokens,
+}
+
+/// A call that may write, counted by [`AgentHub::begin_write`] until this is dropped.
+pub struct WriteInFlight {
+    hub: Arc<AgentHub>,
+    session_id: String,
+    number: u64,
+}
+
+impl Drop for WriteInFlight {
+    fn drop(&mut self) {
+        {
+            let mut state = self.hub.lock();
+            if let Some(calls) = state.writes.get_mut(&self.session_id) {
+                calls.remove(&self.number);
+                if calls.is_empty() {
+                    state.writes.remove(&self.session_id);
+                }
+            }
+        }
+        self.hub.write_done.notify_waiters();
+    }
 }
 
 impl AgentHub {
@@ -431,6 +459,7 @@ impl AgentHub {
                 ..HubState::default()
             }),
             wake: Notify::new(),
+            write_done: Notify::new(),
             proposal_permits: Arc::new(Semaphore::new(PROPOSAL_PERMITS)),
             store,
             ui,
@@ -445,6 +474,46 @@ impl AgentHub {
 
     pub fn proposal_permits(&self) -> Arc<Semaphore> {
         self.proposal_permits.clone()
+    }
+
+    /// Counts a call that may write from the app session `session_id` until the guard is dropped,
+    /// when its handler has finished.
+    pub fn begin_write(self: &Arc<Self>, session_id: &str) -> WriteInFlight {
+        let mut state = self.lock();
+        let number = state.next_write;
+        state.next_write += 1;
+        state
+            .writes
+            .entry(session_id.to_owned())
+            .or_default()
+            .insert(number);
+        WriteInFlight {
+            hub: self.clone(),
+            session_id: session_id.to_owned(),
+            number,
+        }
+    }
+
+    /// Waits until every call that may write from the app session `session_id`, and that had
+    /// begun when the wait began, has been handled; one that begins later does not hold it. The
+    /// answer to a call does not tell that: the server finishes a call whose caller gave up or
+    /// lost its connection, and what it writes lands after the caller saw the call fail.
+    pub async fn writes_settled(&self, session_id: &str) {
+        let started = self.lock().next_write;
+        loop {
+            // Made before the check, so a call that ends in between still wakes it.
+            let done = self.write_done.notified();
+            let busy = self
+                .lock()
+                .writes
+                .get(session_id)
+                .and_then(|calls| calls.first())
+                .is_some_and(|first| *first < started);
+            if !busy {
+                return;
+            }
+            done.await;
+        }
     }
 
     /// The credential a run the app starts presents instead of the global token; it proves its session.
@@ -2777,6 +2846,35 @@ mod tests {
         let (events, next) = waiter.await.unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(next, events[0].seq);
+    }
+
+    #[tokio::test]
+    async fn a_session_settles_once_the_writes_it_had_begun_are_handled() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let long = Duration::from_secs(5);
+        let first = hub.begin_write("s1");
+        let other = hub.begin_write("s2");
+        let settled = hub.writes_settled("s1");
+        tokio::pin!(settled);
+        assert!(tokio::time::timeout(SHORT, &mut settled).await.is_err());
+        // A call that starts while it waits does not hold it, nor does another session's.
+        let later = hub.begin_write("s1");
+        drop(first);
+        tokio::time::timeout(long, &mut settled).await.unwrap();
+        // A wait that begins now waits for that call.
+        assert!(
+            tokio::time::timeout(SHORT, hub.writes_settled("s1"))
+                .await
+                .is_err()
+        );
+        drop(later);
+        tokio::time::timeout(long, hub.writes_settled("s1"))
+            .await
+            .unwrap();
+        drop(other);
+        tokio::time::timeout(long, hub.writes_settled("s2"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

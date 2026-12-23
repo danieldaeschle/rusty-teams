@@ -349,6 +349,7 @@ dependencies = [
  "image",
  "log",
  "mcp",
+ "rusqlite",
  "serde",
  "serde_json",
  "store",

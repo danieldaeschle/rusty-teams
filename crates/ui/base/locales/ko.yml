@@ -2747,6 +2747,7 @@ agent_run:
   agent_gone: "이 실행의 에이전트가 더 이상 존재하지 않습니다"
   could_not_start: "에이전트를 시작하지 못했습니다: %{error}"
   could_not_open: "세션을 열지 못했습니다: %{error}"
+  handoff_not_saved: "세션을 열지 못했습니다: 앱이 터미널로의 전환을 저장하지 못했습니다 - %{error}"
   not_from_app: "이 세션은 이 앱에서 시작되지 않았습니다. 터미널에서 여세요"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "%{time}에 깨어날 예정 - %{reason}"

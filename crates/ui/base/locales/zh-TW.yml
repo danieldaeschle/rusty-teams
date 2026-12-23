@@ -2747,6 +2747,7 @@ agent_run:
   agent_gone: "此執行的代理程式已不存在"
   could_not_start: "無法啟動代理程式：%{error}"
   could_not_open: "無法開啟工作階段：%{error}"
+  handoff_not_saved: "無法開啟工作階段，因為應用程式無法儲存對終端機的移交：%{error}"
   not_from_app: "此工作階段不是從本應用程式啟動的，請在終端機中開啟"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "將於 %{time} 喚醒 - %{reason}"

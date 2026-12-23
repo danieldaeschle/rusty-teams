@@ -2747,6 +2747,7 @@ agent_run:
   agent_gone: "الوكيل لهذا التشغيل لم يعد موجودًا"
   could_not_start: "تعذر بدء الوكيل: %{error}"
   could_not_open: "تعذر فتح الجلسة: %{error}"
+  handoff_not_saved: "تعذر فتح الجلسة: تعذر على التطبيق حفظ تسليمها إلى الطرفية - %{error}"
   not_from_app: "لم تبدأ هذه الجلسة من هذا التطبيق، افتحها في طرفيتك"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "يستيقظ في %{time} - %{reason}"

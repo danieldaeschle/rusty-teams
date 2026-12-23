@@ -260,7 +260,9 @@ pub async fn run_chat(
 /// run ends, and its session is free for the next run, only once what the call writes is there.
 /// Giving up on it does not end the write in the server, so its draft could still arrive later and
 /// replace the one of a newer run. The write tools are served by this app and end on their own:
-/// they do local work, and what they ask Teams has a time limit.
+/// they do local work, and what they ask Teams has a time limit. An answer that is an error of the
+/// connection can come before the write ends; the run then still waits for the server, in
+/// `AgentRuns::writes_settled`.
 async fn call_or_stop(
     asked: impl Future<Output = String>,
     writes: bool,

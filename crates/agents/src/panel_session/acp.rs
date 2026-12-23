@@ -1528,7 +1528,33 @@ fn failed_turn(
     )
 }
 
-/// `prompt_sent` hears [`RunUpdate::PromptSent`] once the prompt is written to the agent.
+/// True when a `session/update` shows the agent at work on a question: its answer, thoughts,
+/// tool calls or plan. Others, such as the commands it offers, may come before it reads one.
+fn is_turn_update(params: &Value) -> bool {
+    matches!(
+        params
+            .pointer("/update/sessionUpdate")
+            .and_then(Value::as_str),
+        Some(
+            "agent_message_chunk"
+                | "agent_thought_chunk"
+                | "tool_call"
+                | "tool_call_update"
+                | "plan"
+        )
+    )
+}
+
+/// Sends [`RunUpdate::PromptSent`] the first time it is called.
+fn report_prompt_taken(prompt_sent: &mut Option<&mpsc::UnboundedSender<RunUpdate>>) {
+    if let Some(updates) = prompt_sent.take() {
+        let _ = updates.send(RunUpdate::PromptSent);
+    }
+}
+
+/// `prompt_sent` hears [`RunUpdate::PromptSent`] once the agent took up the prompt: it answered
+/// `session/prompt` without an error, or reported work on it or asked a permission for it first.
+/// A prompt that was only written, and that the agent then failed or rejected, is not reported.
 #[allow(clippy::too_many_arguments)]
 async fn run_single_turn(
     proc: &mut AcpProcess,
@@ -1538,7 +1564,7 @@ async fn run_single_turn(
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
     allow_wakeups: bool,
-    prompt_sent: Option<&mpsc::UnboundedSender<RunUpdate>>,
+    mut prompt_sent: Option<&mpsc::UnboundedSender<RunUpdate>>,
 ) -> (PanelTurnOutcome, bool, bool) {
     let prompt_id = match proc
         .writer
@@ -1556,12 +1582,8 @@ async fn run_single_turn(
         )
         .await
     {
-        Ok(id) => {
-            if let Some(updates) = prompt_sent {
-                let _ = updates.send(RunUpdate::PromptSent);
-            }
-            id
-        }
+        // Written is not yet taken: the agent may still fail or refuse it.
+        Ok(id) => id,
         Err(WriteInterrupt::Interrupted { should_exit }) => {
             let _ = events.send(PanelSessionEvent::TurnInterrupted);
             return (
@@ -1678,6 +1700,8 @@ async fn run_single_turn(
                                     let keep_process = !saw_update;
                                     return failed_turn(error.message, &proc.session_id, events, keep_process);
                                 }
+                                // An answer, whatever it says, means the agent had the prompt.
+                                report_prompt_taken(&mut prompt_sent);
                                 let stop_reason = result
                                     .as_ref()
                                     .and_then(|val| val.get("stopReason"))
@@ -1740,6 +1764,13 @@ async fn run_single_turn(
                                 let cancel_permission = method == "session/request_permission"
                                     && (interrupt_requested
                                         || !is_for_session(&params, &proc.session_id));
+                                // A tool call of this session asks first: the agent works on the
+                                // prompt.
+                                if method == "session/request_permission"
+                                    && is_for_session(&params, &proc.session_id)
+                                {
+                                    report_prompt_taken(&mut prompt_sent);
+                                }
                                 let writer = &mut proc.writer;
                                 let reply = async move {
                                     if cancel_permission {
@@ -1802,6 +1833,9 @@ async fn run_single_turn(
                                 // others it holds.
                                 if method == "session/update" && is_for_session(&params, &proc.session_id) {
                                     saw_update = true;
+                                    if is_turn_update(&params) {
+                                        report_prompt_taken(&mut prompt_sent);
+                                    }
                                     handle_session_update(
                                         &params,
                                         &mut streamed_text,
@@ -2203,7 +2237,8 @@ pub(crate) async fn run_oneshot_action(
 
     let (panel_tx, mut panel_rx) = mpsc::unbounded_channel();
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
-    // Until the prompt is sent, the app keeps what it carries (a wakeup, feedback on a draft).
+    // Until the agent took up the prompt, the app keeps what it carries (a wakeup, feedback on a
+    // draft).
     let prompt_sent = events.clone();
     let forward = tokio::spawn(async move {
         while let Some(event) = panel_rx.recv().await {

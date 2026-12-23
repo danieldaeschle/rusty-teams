@@ -1535,6 +1535,12 @@ impl TeamsTools {
         if let Some(session_id) = caller.session_id() {
             self.writer(Some(session_id));
         }
+        // Counted until this handler ends, which it does also when its caller has given up or
+        // lost its connection: the app frees the session for its next run only then.
+        let _write = caller
+            .session_id()
+            .filter(|_| self.may_write(&tool))
+            .map(|session_id| self.hub.begin_write(session_id));
         let request = with_proven_session(request, caller);
         let mut response = self
             .tool_router
@@ -1721,6 +1727,16 @@ impl ServerHandler for TeamsTools {
 }
 
 impl TeamsTools {
+    /// Whether `tool` is one the server does not mark read-only, as clients read the mark.
+    fn may_write(&self, tool: &str) -> bool {
+        self.tool_router.get(tool).is_some_and(|tool| {
+            tool.annotations
+                .as_ref()
+                .and_then(|annotations| annotations.read_only_hint)
+                != Some(true)
+        })
+    }
+
     fn skills_served(&self) -> Result<(), ErrorData> {
         if self.read_only {
             return Err(ErrorData::new(

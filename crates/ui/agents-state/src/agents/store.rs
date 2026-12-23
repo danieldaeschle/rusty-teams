@@ -19,13 +19,12 @@ pub const PANEL_SESSIONS_LIMIT: usize = 50;
 pub const PANEL_TURNS_LIMIT: usize = 50;
 /// Reset fences are tiny and kept far longer than transcripts, so a transcript evicted by
 /// [`PANEL_SESSIONS_LIMIT`] still remembers that New chat cleared it.
+///
+/// Fences that still name a session handed to a terminal do not count here and are never dropped:
+/// once the transcript is evicted, the fence is all that lets the panel offer Continue here after
+/// a restart. A key holds one fence, and it names a handoff only while the user has neither taken
+/// the session back nor started a New chat there, so only the user's own handoffs add to them.
 pub const PANEL_GENERATIONS_LIMIT: usize = 1000;
-/// Fences that still name a session handed to a terminal are counted apart from the resets, so
-/// New chat in other chats never pushes one out: once the transcript is evicted, the fence is all
-/// that lets the panel offer Continue here after a restart. Past this many outstanding handoffs
-/// the oldest fence is dropped, and that chat's panel no longer knows its session went to a
-/// terminal (the terminal keeps the session).
-pub const PANEL_HANDOFF_FENCES_LIMIT: usize = 1000;
 
 static PANEL_SESSIONS_LOCK: Mutex<()> = Mutex::new(());
 /// Counts stored New chat resets, under [`PANEL_SESSIONS_LOCK`].
@@ -290,15 +289,15 @@ fn panel_generations_json(
             .cmp(&kept(left))
             .then(right.updated_at.cmp(&left.updated_at))
     });
-    // Resets and outstanding handoffs are trimmed apart, newest first in each.
-    let (mut resets, mut handoffs) = (0, 0);
+    // Only resets are trimmed, newest first. An outstanding handoff stays until Continue here,
+    // New chat or a rollback clears it.
+    let mut resets = 0;
     generations.retain(|entry| {
-        let (count, limit) = match entry.handoff_session_id {
-            Some(_) => (&mut handoffs, PANEL_HANDOFF_FENCES_LIMIT),
-            None => (&mut resets, PANEL_GENERATIONS_LIMIT),
-        };
-        *count += 1;
-        *count <= limit
+        if entry.handoff_session_id.is_some() {
+            return true;
+        }
+        resets += 1;
+        resets <= PANEL_GENERATIONS_LIMIT
     });
     serde_json::to_string(&generations).map_err(|error| error.to_string())
 }
@@ -1038,13 +1037,18 @@ pub fn load_runs(store: &Store) -> Vec<AgentRun> {
         .unwrap_or_default()
 }
 
-pub fn save_runs(store: &Store, runs: &[AgentRun]) {
-    let finished = runs.iter().filter(|run| run.is_finished()).count();
+/// Keeps the last [`RUNS_HISTORY_LIMIT`] finished runs. A run whose stop is not confirmed, and
+/// the runs `kept_apart`, stay whatever their number and take none of those places.
+pub fn save_runs(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) {
+    let counted = |run: &AgentRun| {
+        run.is_finished() && !run.unconfirmed_stop && !kept_apart.contains(&run.id)
+    };
+    let finished = runs.iter().filter(|&run| counted(run)).count();
     let mut skipped = finished.saturating_sub(RUNS_HISTORY_LIMIT);
     let kept: Vec<&AgentRun> = runs
         .iter()
-        .filter(|run| {
-            if skipped > 0 && run.is_finished() && !run.unconfirmed_stop {
+        .filter(|&run| {
+            if skipped > 0 && counted(run) {
                 skipped -= 1;
                 return false;
             }
@@ -1086,11 +1090,28 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         assert!(load_runs(&store).is_empty());
         let runs: Vec<AgentRun> = (0..60).map(finished_run).collect();
-        save_runs(&store, &runs);
+        save_runs(&store, &runs, &HashSet::new());
         let loaded = load_runs(&store);
         assert_eq!(loaded.len(), RUNS_HISTORY_LIMIT);
         assert_eq!(loaded[0].id, 10);
         assert_eq!(loaded[49], runs[59]);
+    }
+
+    #[test]
+    fn runs_kept_apart_take_no_place_in_the_history() {
+        let store = Store::open_in_memory().unwrap();
+        // More stops not confirmed than the history holds, then a run kept apart and others.
+        let mut runs: Vec<AgentRun> = (0..60)
+            .map(|id| AgentRun {
+                unconfirmed_stop: true,
+                ..finished_run(id)
+            })
+            .collect();
+        runs.extend((60..120).map(finished_run));
+        save_runs(&store, &runs, &HashSet::from([60]));
+        let loaded: Vec<u64> = load_runs(&store).iter().map(|run| run.id).collect();
+        // All of those stay, and the last fifty of the others.
+        assert_eq!(loaded, (0..61).chain(70..120).collect::<Vec<u64>>());
     }
 
     #[test]
@@ -1099,7 +1120,7 @@ mod tests {
         let mut running = finished_run(1);
         running.state = crate::agents::runs::RunState::Running;
         running.ended_at = None;
-        save_runs(&store, &[running, finished_run(2)]);
+        save_runs(&store, &[running, finished_run(2)], &HashSet::new());
         let stored = load_runs(&store);
         assert_eq!(stored.len(), 2);
         assert!(stored[0].is_running());
@@ -2096,28 +2117,90 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(taken.session_id.as_deref(), Some("sid-1"));
+    }
 
-        // Outstanding handoffs have a cap of their own, so the list stays bounded.
+    #[test]
+    fn newer_handoffs_elsewhere_do_not_push_out_an_outstanding_handoff() {
+        let store = Store::open_in_memory().unwrap();
+        let first = turn("t1", "Q1", "A1");
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[],
+                &[first.clone()],
+            ),
+        )
+        .unwrap();
+        let handoff = commit_panel_handoff(&store, detach("sid-1"), "sid-1")
+            .unwrap()
+            .saved
+            .handoff_number;
+        evict_all(&store);
+
+        // Since the handoff, sessions of more other chats went to a terminal than reset fences
+        // are kept, and New chat ran in as many.
+        let later = Utc::now() + chrono::Duration::seconds(1);
+        let fence = |conversation_id: String, handoff_session_id: Option<String>| PanelGeneration {
+            conversation_id,
+            agent_id: "claude".to_owned(),
+            generation: 1,
+            handoff_session_id,
+            handoff_number: 1,
+            updated_at: later,
+        };
         let mut fences = try_load_panel_generations(&store).unwrap();
-        fences.extend(
-            (0..=PANEL_HANDOFF_FENCES_LIMIT)
-                .map(|index| fence(format!("handed-{index}"), Some(format!("sid-{index}")))),
-        );
+        fences.extend((0..PANEL_GENERATIONS_LIMIT).flat_map(|index| {
+            [
+                fence(format!("handed-{index}"), Some(format!("sid-{index}"))),
+                fence(format!("reset-{index}"), None),
+            ]
+        }));
         store
             .set_meta(
                 PANEL_GENERATIONS_KEY,
                 &serde_json::to_string(&fences).unwrap(),
             )
             .unwrap();
-        reset_panel_session(&store, "chat-newer", "claude", 1, None, 0).unwrap();
+        let in_chat_2 = |mut write: PanelSessionWrite| {
+            write.conversation_id = "chat-2".to_owned();
+            write
+        };
+        upsert_panel_session(
+            &store,
+            in_chat_2(write(0, SessionIdWrite::Set("sid-2".to_owned()), &[], &[])),
+        )
+        .unwrap();
+        commit_panel_handoff(&store, in_chat_2(detach("sid-2")), "sid-2").unwrap();
+        reset_panel_session(&store, "chat-new", "claude", 1, None, 0).unwrap();
+
+        // Every outstanding handoff is kept; only the resets are trimmed.
         let fences = try_load_panel_generations(&store).unwrap();
         let handed_off = fences
             .iter()
             .filter(|entry| entry.handoff_session_id.is_some())
             .count();
-        assert_eq!(handed_off, PANEL_HANDOFF_FENCES_LIMIT);
+        assert_eq!(handed_off, PANEL_GENERATIONS_LIMIT + 2);
         assert_eq!(fences.len() - handed_off, PANEL_GENERATIONS_LIMIT);
-        assert_eq!(panel_generation(&fences, "chat-newer", "claude"), Some(1));
+        assert_eq!(panel_generation(&fences, "chat-new", "claude"), Some(1));
+
+        // After a restart the panel still knows the handoff, and Continue here resumes it.
+        let found = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(found.handoff_session_id.as_deref(), Some("sid-1"));
+        assert_eq!(found.handoff_number, handoff);
+        let taken = take_back_panel_session(
+            &store,
+            write(0, SessionIdWrite::Keep, &[first], &[]),
+            "sid-1",
+            found.handoff_number,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(taken.session_id.as_deref(), Some("sid-1"));
+        let found = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(found.session_id.as_deref(), Some("sid-1"));
+        assert_eq!(found.handoff_session_id, None);
     }
 
     #[test]
