@@ -230,7 +230,7 @@ pub(crate) mod frames {
     use crate::views::post_card::{
         POST_AVATAR_TAG, POST_BODY_TAG, POST_CARD_TAG, POST_FOOTER_AVATAR_TAG,
     };
-    use crate::views::proposal_card::{PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_THUMBNAILS};
+    use crate::views::proposal_card::{PROPOSAL_BUTTON_AREA, PROPOSAL_CARD, PROPOSAL_VIEW};
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
     use crate::views::settings_rows::select_selector;
@@ -352,8 +352,8 @@ pub(crate) mod frames {
     const IMPORTANCE_LABEL_INSET_X: f32 = 12.;
     const AGENT_TAGS: [&str; 4] = [
         PROPOSAL_CARD,
-        PROPOSAL_THUMBNAILS,
-        PROPOSAL_BUTTONS,
+        PROPOSAL_VIEW,
+        PROPOSAL_BUTTON_AREA,
         REACTION_PILL,
     ];
     const SETTINGS_TAGS: &[&str] = &[
