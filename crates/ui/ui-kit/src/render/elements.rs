@@ -6,7 +6,7 @@ use gpui_kit::*;
 
 use super::blocks::{Block, Inline, Script, StyleFlags, TableCell};
 use super::flow_text::{FlowSegment, FlowText};
-use super::hooks::jump_to_quoted;
+use super::hooks::quote_jump;
 use super::selectable::{Pill, SelectableRichText};
 use super::syntax::{self, Token};
 use crate::emoji::fluent;
@@ -134,12 +134,13 @@ fn render_block(
             .id(SharedString::from(format!("{id}-reply")))
             .w_full()
             .when_some(message_id.clone(), |quote, message_id| {
+                let jump = quote_jump();
                 quote
                     .cursor_pointer()
                     .hover(|quote| quote.bg(theme::row_hover()))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        jump_to_quoted(message_id.clone(), cx);
+                        jump(message_id.clone(), cx);
                     })
             })
             .px(px(8.))
