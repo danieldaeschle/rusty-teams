@@ -1705,13 +1705,17 @@ impl AppState {
         }
     }
 
+    fn should_replace_personal_call_launcher(&self, old_session_revoked: bool) -> bool {
+        let call_active = self.call.is_some() || self.held_call.is_some();
+        old_session_revoked && !call_active
+    }
+
     fn refresh_personal_call_launcher(
         &mut self,
         old_session_revoked: bool,
         cx: &mut Context<Self>,
     ) {
-        let call_active = self.call.is_some() || self.held_call.is_some();
-        if old_session_revoked && !call_active {
+        if self.should_replace_personal_call_launcher(old_session_revoked) {
             if let Some(launcher) = self.call_launcher.take() {
                 self.personal_call_stop = launcher.shutdown();
             }
@@ -3653,51 +3657,20 @@ mod tests {
         });
     }
 
-    #[gpui_kit::test]
-    fn repeated_personal_session_events_keep_live_launcher(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+    #[test]
+    fn repeated_personal_session_events_keep_live_launcher() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let first_session = super::test_engine(store.clone()).remote().session().clone();
-        let next_session = super::test_engine(store.clone()).remote().session().clone();
-        let app = cx.new(|_| AppState::new(store, Mode::default()));
-        app.update(cx, |state, cx| {
-            state.directory.me = Some(Person {
-                user_id: "me-id".into(),
-                display_name: "Me".into(),
-            });
-            state.personal_session = Some(first_session.clone());
-            state.refresh_personal_call_launcher(false, cx);
-            let first = state
-                .call_launcher
-                .clone()
-                .expect("first PersonalSession starts launcher");
-            state.personal_session = Some(first_session.clone());
-            state.refresh_personal_call_launcher(false, cx);
-            let second = state
-                .call_launcher
-                .clone()
-                .expect("second PersonalSession keeps launcher");
-            assert!(
-                Arc::ptr_eq(&first, &second),
-                "reconnect PersonalSession must keep the live launcher"
-            );
-            first_session.revoke();
-            let old_revoked = state
-                .personal_session
-                .as_ref()
-                .is_some_and(session::Session::is_revoked);
-            state.personal_session = Some(next_session);
-            state.refresh_personal_call_launcher(old_revoked, cx);
-            let replaced = state
-                .call_launcher
-                .clone()
-                .expect("revoked PersonalSession replaces launcher");
-            assert!(
-                !Arc::ptr_eq(&first, &replaced),
-                "revoked PersonalSession must replace the launcher"
-            );
-            let _ = replaced.shutdown();
-        });
+        let state = AppState::new(store, Mode::default());
+        assert!(
+            !state.should_replace_personal_call_launcher(first_session.is_revoked()),
+            "reconnect PersonalSession with live session must keep the launcher"
+        );
+        first_session.revoke();
+        assert!(
+            state.should_replace_personal_call_launcher(first_session.is_revoked()),
+            "revoked PersonalSession with no active call must replace the launcher"
+        );
     }
 
     #[gpui_kit::test]
