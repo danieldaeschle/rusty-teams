@@ -33,6 +33,9 @@ common:
   copied: Copied
   open_link: Open link
   copy_link: Copy link
+  open_in: "Open in"
+  open_in_app: "Open in Desktop App"
+  open_in_browser: "Open in Browser"
   preview: "Preview"
   search: "Search"
   unknown: "Unknown"
@@ -138,6 +141,7 @@ settings:
     diagnostics: "DIAGNOSTICS"
     install: "INSTALL"
     meetings_and_calls: "MEETINGS AND CALLS"
+    out_of_office: "OUT OF OFFICE"
     people: "PEOPLE"
     ringtones: "RINGTONES"
     server: "SERVER"
@@ -245,6 +249,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Asks before ⌘Q, Quit in the menu bar or closing the window ends a running call"
     ask_where_to_save: Always ask where to save files
     ask_where_to_save_detail: Shows a save dialog for each file you download. Off saves to your Downloads folder
+    away_after: Show me as Away after
+    away_after_detail: "How long without keyboard or mouse input before your status changes to Away. Never keeps you Available while the app runs, also when the screen is locked"
+    away_after_never: Never
     sign_in_browser: Teams session browser
     sign_in_browser_detail: "Teams runs in its own profile of this browser, hidden after sign-in. Automatic takes your default browser if it is Chromium- or Firefox-based. Changing it restarts the app."
     sign_in_browser_port_note: "This browser keeps a local debugging port open, which other programs on this computer can use to control your Teams session. A Chromium-based browser avoids that."
@@ -273,6 +280,11 @@ settings:
     behavior_auto: Auto-translate all messages
     behavior_never: Never translate
     never_translate: Never translate messages in these languages
+    out_of_office: Out of office
+    out_of_office_detail: Set your automatic replies and out of office message
+    out_of_office_on: Automatic replies are turned on
+    out_of_office_scheduled: "Scheduled: %{start} – %{end}"
+    schedule: Schedule
     spellcheck: Spell check
     spellcheck_detail: Underline misspelled words in the compose box
     spellcheck_languages: Languages
@@ -936,16 +948,23 @@ calls:
     show_more_people: "Show more people"
     show_speaker_only: "Show only active speaker"
   health:
+    bitrate: "Sent bitrate"
     cpu_banner: "Your computer is overloaded. Turning off video effects may help."
     encryption: "Encryption"
+    frame_rate: "Sent frame rate"
+    limited_bandwidth: "Bandwidth"
+    limited_by: "Limited by"
     measuring: "Measuring..."
     network: "Network"
     network_banner: "Your network is unstable. Turning off incoming video may help."
     quality: "Quality"
+    resolution: "Sent resolution"
+    screen_sharing: "Screen Sharing"
     secured: "Secured by Teams encryption"
     title: "Call health"
     turn_off_effects: "Turn off effects"
     turn_off_incoming: "Turn off incoming video"
+    video: "Video"
   hold:
     local_detail: "%{name} cannot hear you and you cannot hear them."
     remote_detail: "%{name} put the call on hold."
@@ -958,6 +977,7 @@ calls:
     without_video: "%{count} without video"
   mini:
     back_to_call: "Back to call"
+    hide: "Hide"
   options:
     attendee_camera: "Allow camera for attendees"
     attendee_mic: "Allow mic for attendees"
@@ -1374,6 +1394,7 @@ status:
   clear_after: Clear status message after
   show_when_messaged: Show when people message me
   clear_message: Clear message
+  schedule_out_of_office: Schedule out of office
 downloads:
   title: "Downloads"
   empty: "Files from chats and channels that you download appear here."
@@ -1523,6 +1544,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filter chat list by unread chats only"
     find_in_chat: "Find in chat"
     full_screen: "Full screen"
+    go_back: "Go back"
+    go_forward: "Go forward"
     go_to_a_specific_chat_or_channel: "Go to a specific chat or channel"
     go_to_compose_box: "Go to compose box"
     go_to_next_unread_conversation: "Go to next unread conversation"
@@ -1786,12 +1809,15 @@ proposal:
   minutes_ago: "%{count} min ago"
   hours_ago: "%{count} h ago"
   days_ago: "%{count} d ago"
+  return_to_posts: Return to the channel posts to edit this draft.
+  composer_busy: Finish or clear the current draft before editing this one.
   proposes_post: "%{agent} proposes a post"
   proposes_reply: "%{agent} proposes a reply"
   outdated: "%{agent}'s reply is outdated - you answered at %{time}"
   could_not_send: "Could not send - %{reason}"
   read_only: "read-only mode"
   not_connected: "not connected yet"
+  needs_review: "it needs your review now"
   mentions: "Mentions: %{names}"
   edit: Edit
   discard: Discard
@@ -2698,7 +2724,9 @@ team_page:
   owners: "Owners"
   search_placeholder: "Search for members"
 title_bar:
+  back: "Back"
   demo: "Demo"
+  forward: "Forward"
   read_only: "Read-only"
 transfer:
   consult_first: "Consult first"
@@ -2872,3 +2900,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "unexpected response: %{error}"
     launch: "launch failed: %{error}"
+out_of_office:
+  title: Out of office
+  turn_on: Turn on automatic replies
+  intro: "Set up a message to let others know you're on vacation or not available to reply. Your out of office status will also sync with your Outlook calendar."
+  message_label: "Out of office message"
+  message_info: "Your message will appear when people contact you in Teams or open your profile. It'll also be sent as an automatic reply in Outlook."
+  message_placeholder: Type your out of office message here
+  outside_org: Send replies outside my organization
+  contacts_only: "Only to my contacts"
+  all_outside: "All external senders"
+  external_placeholder: Type your out of office message for people outside your organization
+  time_period: Send replies only during a time period
+  start: Start
+  end: End
+  err_empty_message: Enter an automatic reply message
+  err_order: "End time should be later than Start time"
+  err_date: Choose a start and end date
+  err_time: Enter a valid start and end time
+  loading: "Loading out of office settings..."
+  load_failed: "Couldn't load out of office settings"
+  saving: "Saving..."
+  save_failed: "Couldn't save out of office settings"
+  conflict: "Out of office settings changed in Outlook. Reloaded the latest settings."

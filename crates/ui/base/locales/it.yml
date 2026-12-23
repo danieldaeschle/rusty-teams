@@ -33,6 +33,9 @@ common:
   copied: Copiato
   open_link: Apri link
   copy_link: Copia link
+  open_in: "Apri in"
+  open_in_app: "Apri nell'app desktop"
+  open_in_browser: "Apri nel browser"
   preview: Anteprima
   search: Cerca
   unknown: Sconosciuto
@@ -138,6 +141,7 @@ settings:
     diagnostics: DIAGNOSTICA
     install: INSTALLAZIONE
     meetings_and_calls: RIUNIONI E CHIAMATE
+    out_of_office: "FUORI SEDE"
     people: PERSONE
     ringtones: SUONERIE
     server: SERVER
@@ -245,6 +249,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Chiede conferma prima che ⌘Q, Esci nella barra dei menu o la chiusura della finestra terminino una chiamata in corso"
     ask_where_to_save: Chiedi sempre dove salvare i file
     ask_where_to_save_detail: "Mostra una finestra di salvataggio per ogni file scaricato. Se disattivato, salva nella cartella Download"
+    away_after: "Mostrami come Assente dopo"
+    away_after_detail: "Per quanto tempo senza usare tastiera o mouse prima che lo stato passi ad Assente. Mai ti mantiene Disponibile finché l'app è in esecuzione, anche con lo schermo bloccato"
+    away_after_never: "Mai"
     sign_in_browser: Browser della sessione di Teams
     sign_in_browser_detail: "Teams viene eseguito in un proprio profilo di questo browser, nascosto dopo l'accesso. Automatico usa il browser predefinito se è basato su Chromium o Firefox. La modifica riavvia l'app."
     sign_in_browser_port_note: Questo browser lascia aperta una porta di debug locale che altri programmi su questo computer possono usare per controllare la tua sessione di Teams. Un browser basato su Chromium evita questo problema.
@@ -273,6 +280,11 @@ settings:
     behavior_auto: Traduci automaticamente tutti i messaggi
     behavior_never: Non tradurre mai
     never_translate: Non tradurre mai i messaggi in queste lingue
+    out_of_office: "Fuori sede"
+    out_of_office_detail: "Imposta le risposte automatiche e il messaggio di fuori sede"
+    out_of_office_on: "Le risposte automatiche sono attivate"
+    out_of_office_scheduled: "Programmato: %{start} – %{end}"
+    schedule: "Programma"
     spellcheck: Controllo ortografico
     spellcheck_detail: Sottolinea le parole con errori ortografici nella casella di composizione
     spellcheck_languages: Lingue
@@ -936,16 +948,23 @@ calls:
     show_more_people: Mostra più persone
     show_speaker_only: Mostra solo chi sta parlando
   health:
+    bitrate: "Bitrate inviato"
     cpu_banner: Il computer è sovraccarico. Disattivare gli effetti video può aiutare.
     encryption: Crittografia
+    frame_rate: "Frequenza fotogrammi inviata"
+    limited_bandwidth: "Larghezza di banda"
+    limited_by: "Limitato da"
     measuring: Misurazione in corso...
     network: Rete
     network_banner: La rete è instabile. Disattivare il video in arrivo può aiutare.
     quality: Qualità
+    resolution: "Risoluzione inviata"
+    screen_sharing: "Condivisione schermo"
     secured: Protetto dalla crittografia di Teams
     title: Stato della chiamata
     turn_off_effects: Disattiva effetti
     turn_off_incoming: Disattiva video in arrivo
+    video: "Video"
   hold:
     local_detail: "%{name} non può sentirti e non puoi sentire la sua voce."
     remote_detail: "%{name} ha messo la chiamata in attesa."
@@ -958,6 +977,7 @@ calls:
     without_video: "%{count} senza video"
   mini:
     back_to_call: Torna alla chiamata
+    hide: Nascondi
   options:
     attendee_camera: Consenti la fotocamera ai partecipanti
     attendee_mic: Consenti il microfono ai partecipanti
@@ -1374,6 +1394,7 @@ status:
   clear_after: Cancella messaggio di stato dopo
   show_when_messaged: Mostra quando le persone mi inviano messaggi
   clear_message: Cancella messaggio
+  schedule_out_of_office: "Programma fuori sede"
 downloads:
   title: "Download"
   empty: "I file delle chat e dei canali che scarichi vengono visualizzati qui."
@@ -1523,6 +1544,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtra elenco chat: solo chat non lette"
     find_in_chat: Trova nella chat
     full_screen: Schermo intero
+    go_back: Torna indietro
+    go_forward: Vai avanti
     go_to_a_specific_chat_or_channel: Vai a una chat o un canale specifico
     go_to_compose_box: Vai alla casella di composizione
     go_to_next_unread_conversation: Vai alla conversazione non letta successiva
@@ -1786,12 +1809,15 @@ proposal:
   minutes_ago: "%{count} min fa"
   hours_ago: "%{count} h fa"
   days_ago: "%{count} g fa"
+  return_to_posts: "Torna ai post del canale per modificare questa bozza."
+  composer_busy: "Completa o cancella la bozza attuale prima di modificare questa."
   proposes_post: "%{agent} propone un post"
   proposes_reply: "%{agent} propone una risposta"
   outdated: "La risposta di %{agent} non è aggiornata - hai risposto alle %{time}"
   could_not_send: "Impossibile inviare - %{reason}"
   read_only: modalità di sola lettura
   not_connected: connessione non ancora attiva
+  needs_review: "ora serve la tua revisione"
   mentions: "Menzioni: %{names}"
   edit: Modifica
   discard: Scarta
@@ -2698,7 +2724,9 @@ team_page:
   owners: Proprietari
   search_placeholder: Cerca membri
 title_bar:
+  back: Indietro
   demo: Demo
+  forward: Avanti
   read_only: Sola lettura
 transfer:
   consult_first: Consulta prima
@@ -2872,3 +2900,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "risposta imprevista: %{error}"
     launch: "avvio non riuscito: %{error}"
+out_of_office:
+  title: "Fuori sede"
+  turn_on: "Attiva le risposte automatiche"
+  intro: "Imposta un messaggio per far sapere agli altri che sei in ferie o non disponibile a rispondere. Il tuo stato fuori sede verrà sincronizzato anche con il calendario di Outlook."
+  message_label: "Messaggio di fuori sede"
+  message_info: "Il tuo messaggio verrà visualizzato quando qualcuno ti contatta in Teams o apre il tuo profilo. Verrà inviato anche come risposta automatica in Outlook."
+  message_placeholder: "Scrivi qui il messaggio di fuori sede"
+  outside_org: "Invia risposte all'esterno della mia organizzazione"
+  contacts_only: "Solo ai miei contatti"
+  all_outside: "Tutti i mittenti esterni"
+  external_placeholder: "Scrivi il messaggio di fuori sede per le persone esterne alla tua organizzazione"
+  time_period: "Invia risposte solo durante un periodo di tempo"
+  start: "Inizio"
+  end: "Fine"
+  err_empty_message: "Inserisci un messaggio di risposta automatica"
+  err_order: "L'ora di fine dovrebbe essere successiva all'ora di inizio"
+  err_date: "Scegli una data di inizio e di fine"
+  err_time: "Inserisci un'ora di inizio e di fine valida"
+  loading: "Caricamento delle impostazioni di fuori sede..."
+  load_failed: "Impossibile caricare le impostazioni di fuori sede"
+  saving: "Salvataggio..."
+  save_failed: "Impossibile salvare le impostazioni di fuori sede"
+  conflict: "Le impostazioni di fuori sede sono cambiate in Outlook. Sono state ricaricate le impostazioni più recenti."

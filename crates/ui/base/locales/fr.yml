@@ -33,6 +33,9 @@ common:
   copied: Copié
   open_link: Ouvrir le lien
   copy_link: Copier le lien
+  open_in: "Ouvrir dans"
+  open_in_app: "Ouvrir dans l'application de bureau"
+  open_in_browser: "Ouvrir dans le navigateur"
   preview: "Aperçu"
   search: "Rechercher"
   unknown: "Inconnu"
@@ -138,6 +141,7 @@ settings:
     diagnostics: "DIAGNOSTICS"
     install: "INSTALLATION"
     meetings_and_calls: "RÉUNIONS ET APPELS"
+    out_of_office: "ABSENT DU BUREAU"
     people: "PERSONNES"
     ringtones: "SONNERIES"
     server: "SERVEUR"
@@ -245,6 +249,9 @@ settings:
     confirm_quit_in_call_detail_macos: Demande avant que ⌘Q, Quitter dans la barre des menus ou la fermeture de la fenêtre ne mettent fin à un appel en cours
     ask_where_to_save: Toujours demander où enregistrer les fichiers
     ask_where_to_save_detail: "Affiche une boîte de dialogue d'enregistrement pour chaque fichier téléchargé. Désactivé, les fichiers vont dans votre dossier Téléchargements"
+    away_after: "M'afficher comme Absent après"
+    away_after_detail: "Durée sans saisie au clavier ou à la souris avant que votre statut passe à Absent. Jamais vous laisse Disponible tant que l'application tourne, même écran verrouillé"
+    away_after_never: Jamais
     sign_in_browser: Navigateur de la session Teams
     sign_in_browser_detail: "Teams s'exécute dans son propre profil de ce navigateur, masqué après la connexion. Automatique prend votre navigateur par défaut s'il est basé sur Chromium ou Firefox. Le modifier redémarre l'application."
     sign_in_browser_port_note: "Ce navigateur garde ouvert un port de débogage local que d'autres programmes de cet ordinateur peuvent utiliser pour contrôler ta session Teams. Un navigateur basé sur Chromium évite cela."
@@ -273,6 +280,11 @@ settings:
     behavior_auto: Traduire automatiquement tous les messages
     behavior_never: Ne jamais traduire
     never_translate: Ne jamais traduire les messages dans ces langues
+    out_of_office: "Absent du bureau"
+    out_of_office_detail: "Définir vos réponses automatiques et votre message d'absence"
+    out_of_office_on: "Les réponses automatiques sont activées"
+    out_of_office_scheduled: "Planifié : %{start} – %{end}"
+    schedule: "Planifier"
     spellcheck: "Correction orthographique"
     spellcheck_detail: "Souligner les mots mal orthographiés dans la zone de rédaction"
     spellcheck_languages: "Langues"
@@ -936,16 +948,23 @@ calls:
     show_more_people: "Afficher plus de personnes"
     show_speaker_only: "Afficher uniquement l'orateur actif"
   health:
+    bitrate: "Débit envoyé"
     cpu_banner: "Votre ordinateur est surchargé. Désactiver les effets vidéo peut aider."
     encryption: "Chiffrement"
+    frame_rate: "Fréquence d'images envoyée"
+    limited_bandwidth: "Bande passante"
+    limited_by: "Limité par"
     measuring: "Mesure en cours..."
     network: "Réseau"
     network_banner: "Votre réseau est instable. Désactiver la vidéo entrante peut aider."
     quality: "Qualité"
+    resolution: "Résolution envoyée"
+    screen_sharing: "Partage d'écran"
     secured: "Sécurisé par le chiffrement de Teams"
     title: "État de l'appel"
     turn_off_effects: "Désactiver les effets"
     turn_off_incoming: "Désactiver la vidéo entrante"
+    video: "Vidéo"
   hold:
     local_detail: "%{name} ne peut pas vous entendre et vous ne pouvez pas l'entendre."
     remote_detail: "%{name} a mis l'appel en attente."
@@ -958,6 +977,7 @@ calls:
     without_video: "%{count} sans vidéo"
   mini:
     back_to_call: "Retour à l'appel"
+    hide: "Masquer"
   options:
     attendee_camera: "Autoriser la caméra pour les participants"
     attendee_mic: "Autoriser le micro pour les participants"
@@ -1374,6 +1394,7 @@ status:
   clear_after: "Effacer le message d'état après"
   show_when_messaged: Afficher quand des personnes m'écrivent
   clear_message: Effacer le message
+  schedule_out_of_office: "Planifier une absence"
 downloads:
   title: "Téléchargements"
   empty: "Les fichiers des chats et des canaux que vous téléchargez apparaissent ici."
@@ -1523,6 +1544,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtrer la liste des conversations : non lues uniquement"
     find_in_chat: "Rechercher dans la conversation"
     full_screen: "Plein écran"
+    go_back: "Revenir en arrière"
+    go_forward: "Avancer"
     go_to_a_specific_chat_or_channel: "Aller à une conversation ou un canal précis"
     go_to_compose_box: "Aller à la zone de rédaction"
     go_to_next_unread_conversation: "Aller à la prochaine conversation non lue"
@@ -1786,12 +1809,15 @@ proposal:
   minutes_ago: "il y a %{count} min"
   hours_ago: "il y a %{count} h"
   days_ago: "il y a %{count} j"
+  return_to_posts: "Revenez aux publications du canal pour modifier ce brouillon."
+  composer_busy: "Terminez ou effacez le brouillon actuel avant de modifier celui-ci."
   proposes_post: "%{agent} propose une publication"
   proposes_reply: "%{agent} propose une réponse"
   outdated: "La réponse de %{agent} n'est plus à jour : vous avez répondu à %{time}"
   could_not_send: "Impossible d'envoyer : %{reason}"
   read_only: "mode lecture seule"
   not_connected: "pas encore connecté"
+  needs_review: "votre vérification est maintenant nécessaire"
   mentions: "Mentions : %{names}"
   edit: Modifier
   discard: Abandonner
@@ -2698,7 +2724,9 @@ team_page:
   owners: "Propriétaires"
   search_placeholder: "Rechercher des membres"
 title_bar:
+  back: "Précédent"
   demo: "Démo"
+  forward: "Suivant"
   read_only: "Lecture seule"
 transfer:
   consult_first: "Consulter d'abord"
@@ -2872,3 +2900,27 @@ errors:
     devtools: "devtools : %{error}"
     parse: "réponse inattendue : %{error}"
     launch: "échec du lancement : %{error}"
+
+out_of_office:
+  title: "Absent du bureau"
+  turn_on: "Activer les réponses automatiques"
+  intro: "Configurez un message pour informer les autres que vous êtes en congé ou indisponible. Votre statut d'absence sera également synchronisé avec votre calendrier Outlook."
+  message_label: "Message d'absence"
+  message_info: "Votre message s'affichera lorsque quelqu'un vous contactera dans Teams ou ouvrira votre profil. Il sera également envoyé en réponse automatique dans Outlook."
+  message_placeholder: "Saisissez votre message d'absence ici"
+  outside_org: "Envoyer des réponses en dehors de mon organisation"
+  contacts_only: "Uniquement à mes contacts"
+  all_outside: "Tous les expéditeurs externes"
+  external_placeholder: "Saisissez votre message d'absence pour les personnes extérieures à votre organisation"
+  time_period: "Envoyer des réponses uniquement pendant une plage horaire"
+  start: "Début"
+  end: "Fin"
+  err_empty_message: "Saisissez un message de réponse automatique"
+  err_order: "L'heure de fin devrait être postérieure à l'heure de début"
+  err_date: "Choisissez une date de début et une date de fin"
+  err_time: "Saisissez une heure de début et une heure de fin valides"
+  loading: "Chargement des paramètres d'absence…"
+  load_failed: "Impossible de charger les paramètres d'absence"
+  saving: "Enregistrement…"
+  save_failed: "Impossible d'enregistrer les paramètres d'absence"
+  conflict: "Les paramètres d'absence ont été modifiés dans Outlook. Les derniers paramètres ont été rechargés."

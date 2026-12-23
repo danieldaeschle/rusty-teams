@@ -33,6 +33,9 @@ common:
   copied: 已复制
   open_link: 打开链接
   copy_link: 复制链接
+  open_in: "打开方式"
+  open_in_app: "在桌面应用中打开"
+  open_in_browser: "在浏览器中打开"
   preview: "试听"
   search: "搜索"
   unknown: "未知"
@@ -138,6 +141,7 @@ settings:
     diagnostics: "诊断"
     install: "安装"
     meetings_and_calls: "会议和通话"
+    out_of_office: "外出"
     people: "人员"
     ringtones: "铃声"
     server: "服务器"
@@ -245,6 +249,9 @@ settings:
     confirm_quit_in_call_detail_macos: "如果按 ⌘Q、在菜单栏中选择“退出”或关闭窗口会结束当前通话，先询问我"
     ask_where_to_save: 始终询问文件保存位置
     ask_where_to_save_detail: 每次下载文件时都显示保存对话框。关闭后，文件将保存到“下载”文件夹
+    away_after: "无操作多久后显示为离开"
+    away_after_detail: "没有键盘或鼠标输入多长时间后，你的状态变为“离开”。选择“从不”时，只要应用在运行，即使屏幕已锁定，也保持“有空”"
+    away_after_never: "从不"
     sign_in_browser: Teams 会话浏览器
     sign_in_browser_detail: "Teams 使用此浏览器的独立配置文件运行，登录后浏览器会隐藏。选择“自动”时，如果默认浏览器基于 Chromium 或 Firefox，就会使用该浏览器。更改此设置将重启应用。"
     sign_in_browser_port_note: "此浏览器会持续开放本地调试端口，此计算机上的其他程序可通过该端口控制你的 Teams 会话。使用基于 Chromium 的浏览器可避免这一情况。"
@@ -273,6 +280,11 @@ settings:
     behavior_auto: 自动翻译所有消息
     behavior_never: 从不翻译
     never_translate: 从不翻译以下语言的消息
+    out_of_office: "外出"
+    out_of_office_detail: "设置自动回复和外出消息"
+    out_of_office_on: "自动回复已开启"
+    out_of_office_scheduled: "已安排：%{start} – %{end}"
+    schedule: "安排"
     spellcheck: 拼写检查
     spellcheck_detail: 在撰写框中为拼写错误的单词添加下划线
     spellcheck_languages: 语言
@@ -936,16 +948,23 @@ calls:
     show_more_people: "显示更多人员"
     show_speaker_only: "仅显示当前发言人"
   health:
+    bitrate: "发送的比特率"
     cpu_banner: "计算机负载过高。可尝试关闭视频效果。"
     encryption: "加密"
+    frame_rate: "发送的帧速率"
+    limited_bandwidth: "带宽"
+    limited_by: "受限于"
     measuring: "正在测量…"
     network: "网络"
     network_banner: "网络不稳定。可尝试停止接收视频。"
     quality: "质量"
+    resolution: "发送的分辨率"
+    screen_sharing: "屏幕共享"
     secured: "受 Teams 加密保护"
     title: "通话运行状况"
     turn_off_effects: "关闭效果"
     turn_off_incoming: "停止接收视频"
+    video: "视频"
   hold:
     local_detail: "%{name} 听不到你的声音，你也听不到对方的声音。"
     remote_detail: "%{name} 已将通话置于保持状态。"
@@ -958,6 +977,7 @@ calls:
     without_video: "%{count} 人未开启视频"
   mini:
     back_to_call: "返回通话"
+    hide: "隐藏"
   options:
     attendee_camera: "允许与会者使用摄像头"
     attendee_mic: "允许与会者使用麦克风"
@@ -1374,6 +1394,7 @@ status:
   clear_after: 在以下时间后清除状态消息
   show_when_messaged: 在他人向我发送消息时显示
   clear_message: 清除消息
+  schedule_out_of_office: "安排外出"
 downloads:
   title: "下载"
   empty: "你从聊天和频道下载的文件会显示在这里。"
@@ -1523,6 +1544,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "在聊天列表中仅显示未读聊天"
     find_in_chat: "在聊天中查找"
     full_screen: "全屏"
+    go_back: "后退"
+    go_forward: "前进"
     go_to_a_specific_chat_or_channel: "转到指定聊天或频道"
     go_to_compose_box: "转到撰写框"
     go_to_next_unread_conversation: "转到下一个未读对话"
@@ -1786,12 +1809,15 @@ proposal:
   minutes_ago: "%{count} 分钟前"
   hours_ago: "%{count} 小时前"
   days_ago: "%{count} 天前"
+  return_to_posts: "请返回频道帖子以编辑此草稿。"
+  composer_busy: "请先完成或清除当前草稿，再编辑此草稿。"
   proposes_post: "%{agent} 建议发布帖子"
   proposes_reply: "%{agent} 建议这样回复"
   outdated: "你已于 %{time} 回复，%{agent} 的回复建议已过时"
   could_not_send: "无法发送：%{reason}"
   read_only: "只读模式"
   not_connected: "尚未连接"
+  needs_review: "现在需要你审核"
   mentions: "提及：%{names}"
   edit: 编辑
   discard: 放弃
@@ -2698,7 +2724,9 @@ team_page:
   owners: "所有者"
   search_placeholder: "搜索成员"
 title_bar:
+  back: "后退"
   demo: "演示"
+  forward: "前进"
   read_only: "只读"
 transfer:
   consult_first: "先咨询"
@@ -2872,3 +2900,26 @@ errors:
     devtools: "DevTools：%{error}"
     parse: "响应异常：%{error}"
     launch: "启动失败：%{error}"
+out_of_office:
+  title: "外出"
+  turn_on: "开启自动回复"
+  intro: "设置消息，让其他人知道你正在休假或无法回复。你的外出状态也会同步到 Outlook 日历。"
+  message_label: "外出消息"
+  message_info: "当人们在 Teams 中联系你或打开你的个人资料时，此消息会显示。它也会在 Outlook 中作为自动回复发送。"
+  message_placeholder: "在此输入外出消息"
+  outside_org: "向我的组织外发送回复"
+  contacts_only: "仅发送给我的联系人"
+  all_outside: "所有外部发件人"
+  external_placeholder: "输入给组织外人员的外出消息"
+  time_period: "仅在一段时间内发送回复"
+  start: "开始"
+  end: "结束"
+  err_empty_message: "请输入自动回复消息"
+  err_order: "结束时间应晚于开始时间"
+  err_date: "请选择开始和结束日期"
+  err_time: "请输入有效的开始和结束时间"
+  loading: "正在加载外出设置..."
+  load_failed: "无法加载外出设置"
+  saving: "正在保存..."
+  save_failed: "无法保存外出设置"
+  conflict: "外出设置已在 Outlook 中更改。已重新加载最新设置。"

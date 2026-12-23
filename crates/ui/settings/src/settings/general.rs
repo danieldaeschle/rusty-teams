@@ -1,4 +1,6 @@
-use app_base::ui_locale::tr_with;
+use std::time::Duration;
+
+use app_base::user_activity;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::Button,
@@ -12,11 +14,12 @@ use teams_core::{ChatSettingChange, TranslationBehavior};
 
 use super::account::{UP_ARROW, account_select};
 use crate::app_state::AppState;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::notify::NotificationCenter;
 use crate::notify::rules::Settings;
 use crate::theme;
-use crate::views::settings_rows::{Choice, caption, control_row, select, toggle_row};
+use crate::views::app_hooks::UserInputHandle;
+use crate::views::settings_rows::{Choice, caption, control_row, select, text_button, toggle_row};
 use crate::views::widgets::icon;
 
 const CHIP_HEIGHT: f32 = 24.;
@@ -93,6 +96,9 @@ pub fn render(
         })
         .child(confirm_quit_row(app, cx))
         .child(ask_where_row(app, cx))
+        .when(app.read(cx).mode.capabilities().work_presence, |rows| {
+            rows.child(away_after_row(app, cx))
+        })
         .children(external_browser_rows(app, sign_in_browser, cx))
         .children(install_rows(cx))
         .children(update_rows(cx))
@@ -112,6 +118,24 @@ pub fn render(
         .children(spellcheck_rows(app, cx))
         .child(caption(tr("settings.caption.translation")))
         .children(translation_rows(app, cx))
+        .when(app.read(cx).mode.capabilities().work_presence, |rows| {
+            let out_of_office_app = app.clone();
+            let detail = crate::out_of_office::summary_label(app.read(cx).out_of_office.as_ref());
+            rows.child(caption(tr("settings.caption.out_of_office")))
+                .child(control_row(
+                    tr("settings.general.out_of_office"),
+                    detail,
+                    text_button("settings-out-of-office", tr("settings.general.schedule"))
+                        .debug_selector(|| "settings-out-of-office".into())
+                        .on_click(move |_, window, cx| {
+                            crate::views::out_of_office_dialog::open_out_of_office_dialog(
+                                out_of_office_app.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                ))
+        })
 }
 
 fn spellcheck_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
@@ -302,6 +326,54 @@ fn ask_where_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
         app_base::downloads::save_ask_where(&store, !enabled);
         window.refresh();
     })
+}
+
+/// Local database, one value per account for every org (ADR 0066). Teams has no such setting;
+/// it always uses five minutes, the default here (#774). Applied at the next sample.
+fn away_after_row(app: &Entity<AppState>, cx: &App) -> Div {
+    let store = app.read(cx).store.clone();
+    let current = user_activity::load_away_after(&store);
+    let choice = |away_after: Option<Duration>| {
+        let store = store.clone();
+        Choice::new(
+            away_after_label(away_after),
+            away_after == current,
+            move |cx| {
+                user_activity::save_away_after(&store, away_after);
+                if let Some(input) = cx.try_global::<UserInputHandle>() {
+                    input.0.set_away_after(away_after);
+                }
+                cx.refresh_windows();
+            },
+        )
+    };
+    let choices = user_activity::AWAY_AFTER_MINUTES
+        .iter()
+        .map(|minutes| choice(Some(Duration::from_secs(minutes * 60))))
+        .chain([choice(None)])
+        .collect();
+    control_row(
+        tr("settings.general.away_after"),
+        tr("settings.general.away_after_detail"),
+        select(
+            "settings-away-after",
+            away_after_label(current),
+            false,
+            choices,
+        ),
+    )
+}
+
+fn away_after_label(away_after: Option<Duration>) -> String {
+    match away_after.map(|after| after.as_secs() / 60) {
+        Some(60) => tr("status.duration_1_hour"),
+        Some(120) => tr("status.duration_2_hours"),
+        Some(minutes) => tr_with(
+            "settings.calendar.minutes",
+            &[("count", &minutes.to_string())],
+        ),
+        None => tr("settings.general.away_after_never"),
+    }
 }
 
 /// Linux only: the application menu install and the install question. A packaged app only gets

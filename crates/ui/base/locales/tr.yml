@@ -33,6 +33,9 @@ common:
   copied: Kopyalandı
   open_link: Bağlantıyı aç
   copy_link: Bağlantıyı kopyala
+  open_in: "Şurada aç"
+  open_in_app: "Masaüstü uygulamasında aç"
+  open_in_browser: "Tarayıcıda aç"
   preview: Önizleme
   search: "Ara..."
   unknown: Bilinmiyor
@@ -138,6 +141,7 @@ settings:
     diagnostics: TANILAMA
     install: YÜKLEME
     meetings_and_calls: TOPLANTILAR VE ARAMALAR
+    out_of_office: "OFİS DIŞINDA"
     people: KİŞİLER
     ringtones: ZİL SESLERİ
     server: SUNUCU
@@ -245,6 +249,9 @@ settings:
     confirm_quit_in_call_detail_macos: ⌘Q, menü çubuğundaki Çık veya pencereyi kapatma devam eden bir aramayı sonlandırmadan önce sorar
     ask_where_to_save: Dosyaların nereye kaydedileceğini her zaman sor
     ask_where_to_save_detail: İndirdiğiniz her dosya için bir kaydetme penceresi gösterir. Kapalıyken İndirilenler klasörünüze kaydeder
+    away_after: "Beni Uzakta göstermeden önceki süre"
+    away_after_detail: "Durumunuz Uzakta olarak değişmeden önce klavye veya fare kullanılmadan geçen süre. Hiçbir zaman seçeneği, ekran kilitliyken bile uygulama çalıştığı sürece sizi Uygun tutar"
+    away_after_never: "Hiçbir zaman"
     sign_in_browser: Teams oturum tarayıcısı
     sign_in_browser_detail: Teams bu tarayıcının kendi profilinde çalışır ve oturum açtıktan sonra gizlenir. Otomatik, varsayılan tarayıcınız Chromium veya Firefox tabanlıysa onu kullanır. Değiştirmek uygulamayı yeniden başlatır.
     sign_in_browser_port_note: "Bu tarayıcı yerel bir hata ayıklama bağlantı noktasını açık tutar. Bu bilgisayardaki diğer programlar bu bağlantı noktasını kullanarak Teams oturumunuzu denetleyebilir. Chromium tabanlı bir tarayıcı kullanarak bunu önleyebilirsiniz."
@@ -273,6 +280,11 @@ settings:
     behavior_auto: Tüm iletileri otomatik çevir
     behavior_never: Hiçbir zaman çevirme
     never_translate: Bu dillerdeki iletileri hiçbir zaman çevirme
+    out_of_office: "Ofis dışında"
+    out_of_office_detail: "Otomatik yanıtları ve ofis dışında iletisini ayarla"
+    out_of_office_on: "Otomatik yanıtlar açık"
+    out_of_office_scheduled: "Planlandı: %{start} – %{end}"
+    schedule: "Planla"
     spellcheck: "Yazım denetimi"
     spellcheck_detail: "Yazma kutusunda yanlış yazılan sözcüklerin altını çiz"
     spellcheck_languages: "Diller"
@@ -936,16 +948,23 @@ calls:
     show_more_people: Daha fazla kişi göster
     show_speaker_only: Yalnızca etkin konuşmacıyı göster
   health:
+    bitrate: "Gönderilen bit hızı"
     cpu_banner: Bilgisayarınız aşırı yüklü. Görüntü efektlerini kapatmak yardımcı olabilir.
     encryption: Şifreleme
+    frame_rate: "Gönderilen kare hızı"
+    limited_bandwidth: "Bant genişliği"
+    limited_by: "Sınırlayan"
     measuring: Ölçülüyor...
     network: Ağ
     network_banner: Ağınız kararsız. Gelen görüntüyü kapatmak yardımcı olabilir.
     quality: Kalite
+    resolution: "Gönderilen çözünürlük"
+    screen_sharing: "Ekran paylaşımı"
     secured: Teams şifrelemesiyle korunuyor
     title: Arama durumu
     turn_off_effects: Efektleri kapat
     turn_off_incoming: Gelen görüntüyü kapat
+    video: "Video"
   hold:
     local_detail: "%{name} sizi duyamıyor, siz de onu duyamıyorsunuz."
     remote_detail: "%{name} aramayı beklemeye aldı."
@@ -958,6 +977,7 @@ calls:
     without_video: Görüntüsüz %{count} kişi
   mini:
     back_to_call: Aramaya dön
+    hide: Gizle
   options:
     attendee_camera: Katılımcılar için kameraya izin ver
     attendee_mic: Katılımcılar için mikrofona izin ver
@@ -1374,6 +1394,7 @@ status:
   clear_after: Durum iletisini şu süreden sonra temizle
   show_when_messaged: Kişiler bana ileti gönderdiğinde göster
   clear_message: İletiyi temizle
+  schedule_out_of_office: "Ofis dışında olmayı planla"
 downloads:
   title: "İndirilenler"
   empty: "Sohbetlerden ve kanallardan indirdiğiniz dosyalar burada görünür."
@@ -1523,6 +1544,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: Sohbet listesini yalnızca okunmamış sohbetlere göre filtrele
     find_in_chat: Sohbette bul
     full_screen: Tam ekran
+    go_back: "Geri git"
+    go_forward: "İleri git"
     go_to_a_specific_chat_or_channel: Belirli bir sohbete veya kanala git
     go_to_compose_box: Yazma kutusuna git
     go_to_next_unread_conversation: Sonraki okunmamış konuşmaya git
@@ -1786,12 +1809,15 @@ proposal:
   minutes_ago: "%{count} dk önce"
   hours_ago: "%{count} sa önce"
   days_ago: "%{count} gün önce"
+  return_to_posts: "Bu taslağı düzenlemek için kanal gönderilerine dönün."
+  composer_busy: "Bu taslağı düzenlemeden önce geçerli taslağı tamamlayın veya temizleyin."
   proposes_post: "%{agent} bir gönderi öneriyor"
   proposes_reply: "%{agent} bir yanıt öneriyor"
   outdated: "%{agent} yanıtı eskidi - %{time} saatinde siz yanıtladınız"
   could_not_send: Gönderilemedi - %{reason}
   read_only: "salt okunur mod"
   not_connected: "henüz bağlı değil"
+  needs_review: "artık incelemeniz gerekiyor"
   mentions: "Bahsetmeler: %{names}"
   edit: Düzenle
   discard: At
@@ -2698,7 +2724,9 @@ team_page:
   owners: Sahipler
   search_placeholder: Üye ara
 title_bar:
+  back: "Geri"
   demo: Demo
+  forward: "İleri"
   read_only: Salt okunur
 transfer:
   consult_first: Önce danış
@@ -2872,3 +2900,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "beklenmeyen yanıt: %{error}"
     launch: "başlatma başarısız oldu: %{error}"
+out_of_office:
+  title: "Ofis dışında"
+  turn_on: "Otomatik yanıtları aç"
+  intro: "Başkalarına tatilde olduğunuzu veya yanıt veremeyeceğinizi bildirmek için bir ileti ayarlayın. Ofis dışında durumunuz Outlook takviminizle de eşitlenir."
+  message_label: "Ofis dışında iletisi"
+  message_info: "İletiniz, kişiler Teams'te size ulaştığında veya profilinizi açtığında görünür. Ayrıca Outlook'ta otomatik yanıt olarak da gönderilir."
+  message_placeholder: "Ofis dışında iletini buraya yaz"
+  outside_org: "Kuruluşumun dışına yanıt gönder"
+  contacts_only: "Yalnızca kişilerime"
+  all_outside: "Tüm harici gönderenler"
+  external_placeholder: "Kuruluşunun dışındaki kişiler için ofis dışında iletini yaz"
+  time_period: "Yanıtları yalnızca belirli bir süre boyunca gönder"
+  start: "Başlangıç"
+  end: "Bitiş"
+  err_empty_message: "Otomatik yanıt iletisi gir"
+  err_order: "Bitiş saati başlangıç saatinden sonra olmalı"
+  err_date: "Başlangıç ve bitiş tarihi seç"
+  err_time: "Geçerli bir başlangıç ve bitiş saati gir"
+  loading: "Ofis dışında ayarları yükleniyor..."
+  load_failed: "Ofis dışında ayarları yüklenemedi"
+  saving: "Kaydediliyor..."
+  save_failed: "Ofis dışında ayarları kaydedilemedi"
+  conflict: "Ofis dışında ayarları Outlook'ta değişti. En son ayarlar yeniden yüklendi."

@@ -33,6 +33,9 @@ common:
   copied: 已複製
   open_link: 開啟連結
   copy_link: 複製連結
+  open_in: "開啟方式"
+  open_in_app: "在傳統型應用程式中開啟"
+  open_in_browser: "在瀏覽器中開啟"
   preview: "預覽"
   search: "搜尋"
   unknown: "未知"
@@ -138,6 +141,7 @@ settings:
     diagnostics: "診斷"
     install: "安裝"
     meetings_and_calls: "會議與通話"
+    out_of_office: "不在辦公室"
     people: "人員"
     ringtones: "鈴聲"
     server: "伺服器"
@@ -245,6 +249,9 @@ settings:
     confirm_quit_in_call_detail_macos: "當按下 ⌘Q、選單列的「結束」或關閉視窗將會掛斷進行中的通話時先確認"
     ask_where_to_save: 一律詢問檔案的儲存位置
     ask_where_to_save_detail: 每次下載檔案時顯示儲存對話方塊。關閉時直接存到「下載項目」資料夾
+    away_after: "無操作多久後顯示為離開"
+    away_after_detail: "沒有鍵盤或滑鼠輸入多久後，您的狀態會變為「離開」。選擇「永不」時，只要應用程式在執行，即使螢幕已鎖定，也會維持「有空」"
+    away_after_never: "永不"
     sign_in_browser: Teams 工作階段瀏覽器
     sign_in_browser_detail: "Teams 會在這個瀏覽器的獨立設定檔中執行，登入後會隱藏。選「自動」會使用您的預設瀏覽器（需為 Chromium 或 Firefox 核心）。變更後會重新啟動應用程式。"
     sign_in_browser_port_note: "此瀏覽器會保留本機偵錯連接埠開啟，這台電腦上的其他程式可能藉此控制您的 Teams 工作階段。改用 Chromium 核心瀏覽器可避免此情況。"
@@ -273,6 +280,11 @@ settings:
     behavior_auto: 自動翻譯所有訊息
     behavior_never: 永不翻譯
     never_translate: 永不翻譯這些語言的訊息
+    out_of_office: "不在辦公室"
+    out_of_office_detail: "設定自動回覆與不在辦公室訊息"
+    out_of_office_on: "自動回覆已開啟"
+    out_of_office_scheduled: "已排程：%{start} – %{end}"
+    schedule: "排程"
     spellcheck: 拼字檢查
     spellcheck_detail: 在撰寫方塊中為拼錯的單字加上底線
     spellcheck_languages: 語言
@@ -936,16 +948,23 @@ calls:
     show_more_people: "顯示更多人員"
     show_speaker_only: "僅顯示發言者"
   health:
+    bitrate: "傳送的位元速率"
     cpu_banner: "您的電腦負載過高，關閉視訊效果可能會有所幫助。"
     encryption: "加密"
+    frame_rate: "傳送的畫面播放速率"
+    limited_bandwidth: "頻寬"
+    limited_by: "受限於"
     measuring: "測量中..."
     network: "網路"
     network_banner: "您的網路連線不穩定，關閉接收視訊可能會有所幫助。"
     quality: "品質"
+    resolution: "傳送的解析度"
+    screen_sharing: "螢幕共用"
     secured: "已受 Teams 加密保護"
     title: "通話狀態"
     turn_off_effects: "關閉效果"
     turn_off_incoming: "關閉接收視訊"
+    video: "視訊"
   hold:
     local_detail: "%{name} 聽不到您的聲音，您也聽不到對方的聲音。"
     remote_detail: "%{name} 已將通話保留。"
@@ -958,6 +977,7 @@ calls:
     without_video: "%{count} 位未開啟視訊"
   mini:
     back_to_call: "返回通話"
+    hide: "隱藏"
   options:
     attendee_camera: "允許出席者使用攝影機"
     attendee_mic: "允許出席者使用麥克風"
@@ -1374,6 +1394,7 @@ status:
   clear_after: 在此時間後清除狀態訊息
   show_when_messaged: 當有人傳送訊息給我時顯示
   clear_message: 清除訊息
+  schedule_out_of_office: "排程不在辦公室"
 downloads:
   title: "下載項目"
   empty: "您從聊天和頻道下載的檔案會顯示在這裡。"
@@ -1523,6 +1544,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "只顯示未讀聊天以篩選聊天清單"
     find_in_chat: "在聊天中尋找"
     full_screen: "全螢幕"
+    go_back: "上一頁"
+    go_forward: "下一頁"
     go_to_a_specific_chat_or_channel: "前往特定聊天或頻道"
     go_to_compose_box: "移至撰寫方塊"
     go_to_next_unread_conversation: "前往下一個未讀對話"
@@ -1786,12 +1809,15 @@ proposal:
   minutes_ago: "%{count} 分鐘前"
   hours_ago: "%{count} 小時前"
   days_ago: "%{count} 天前"
+  return_to_posts: "請返回頻道貼文以編輯此草稿。"
+  composer_busy: "請先完成或清除目前的草稿，再編輯此草稿。"
   proposes_post: "%{agent} 建議發佈一則貼文"
   proposes_reply: "%{agent} 建議回覆"
   outdated: "%{agent} 的回覆已過時——您已在 %{time} 回應"
   could_not_send: "無法傳送 - %{reason}"
   read_only: "唯讀模式"
   not_connected: "尚未連線"
+  needs_review: "現在需要您審核"
   mentions: "提及：%{names}"
   edit: 編輯
   discard: 捨棄
@@ -2698,7 +2724,9 @@ team_page:
   owners: "擁有者"
   search_placeholder: "搜尋成員"
 title_bar:
+  back: "上一頁"
   demo: "示範"
+  forward: "下一頁"
   read_only: "唯讀"
 transfer:
   consult_first: "先諮詢對方"
@@ -2872,3 +2900,26 @@ errors:
     devtools: "DevTools：%{error}"
     parse: "非預期的回應：%{error}"
     launch: "啟動失敗：%{error}"
+out_of_office:
+  title: "不在辦公室"
+  turn_on: "開啟自動回覆"
+  intro: "設置訊息，以讓別人知道您正在度假或無法回覆。您的外出狀態將會一併同步至您的 Outlook 行事曆。"
+  message_label: "[不在辦公室] 訊息"
+  message_info: "當人們在 Teams 與您聯絡或開啟您的設定檔時，您的訊息就會顯示。它也會在 Outlook 中作為自動回覆傳送。"
+  message_placeholder: "在此輸入不在辦公室訊息"
+  outside_org: "傳送回覆至我的組織外"
+  contacts_only: "僅傳送給我的連絡人"
+  all_outside: "所有外部寄件者"
+  external_placeholder: "輸入給組織外人員的不在辦公室訊息"
+  time_period: "僅在一段時間內傳送回覆"
+  start: "開始"
+  end: "結束"
+  err_empty_message: "請輸入自動回覆訊息"
+  err_order: "結束時間應晚於開始時間"
+  err_date: "請選擇開始與結束日期"
+  err_time: "請輸入有效的開始與結束時間"
+  loading: "正在載入不在辦公室設定..."
+  load_failed: "無法載入不在辦公室設定"
+  saving: "正在儲存..."
+  save_failed: "無法儲存不在辦公室設定"
+  conflict: "不在辦公室設定已在 Outlook 中變更。已重新載入最新設定。"

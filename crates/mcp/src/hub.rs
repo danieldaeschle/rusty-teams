@@ -19,6 +19,8 @@ use crate::source::{MeetingDraft, ReactionInfo};
 const EVENT_CAPACITY: usize = 1000;
 const CAPTION_CAPACITY: usize = 2000;
 const PENDING_STATE: &str = "pending";
+/// Written, but not accepted yet: a restart does not bring it back.
+const STORED_STATE: &str = "stored";
 const PROPOSAL_PERMITS: usize = 4;
 const MAX_PENDING_MEETINGS: usize = 5;
 pub const MIN_WAKEUP_DELAY: Duration = Duration::from_secs(60);
@@ -44,6 +46,18 @@ pub struct ProposalMention {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalFile {
+    pub name: String,
+    /// Where the app read it. None when the agent sent the bytes itself.
+    pub path: Option<String>,
+    pub bytes: Arc<Vec<u8>>,
+}
+
+// The proposal's attachment rows already hold named blobs and are swept on resolution.
+const FILE_FORMAT: &str = "application/octet-stream";
+const UPLOAD_RUNNING: &str = "the files of your previous message in this conversation are still uploading; follow it with wait_for_event and write this one again after proposal_resolved. After proposal_held it waits for the user, and a new message would replace it";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProposalImage {
     pub name: String,
     pub mime_type: String,
@@ -64,6 +78,9 @@ pub struct Revision {
     pub original_text: String,
     #[serde(default)]
     pub mentions: Vec<ProposalMention>,
+    /// The names of its files. The files stay with its other attachments.
+    #[serde(default)]
+    pub files: Vec<String>,
     pub feedback: String,
     pub agent: Option<String>,
     pub session_id: Option<String>,
@@ -98,6 +115,7 @@ pub struct Proposal {
     pub text: String,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
+    pub files: Vec<ProposalFile>,
     pub free_writing_ask: Option<FreeWritingAsk>,
     pub agent: Option<String>,
     /// Who may write on in a granted window: the verified app session or the MCP connection.
@@ -105,6 +123,28 @@ pub struct Proposal {
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub direct: bool,
+}
+
+impl Proposal {
+    /// The text, or the file names of a draft that only has files.
+    pub fn summary(&self) -> String {
+        if !self.text.is_empty() {
+            return self.text.clone();
+        }
+        let names: Vec<&str> = self.files.iter().map(|file| file.name.as_str()).collect();
+        names.join(", ")
+    }
+}
+
+impl Revision {
+    /// As `Proposal::summary`.
+    pub fn summary(&self) -> String {
+        if self.original_text.is_empty() {
+            self.files.join(", ")
+        } else {
+            self.original_text.clone()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -115,6 +155,7 @@ pub struct NewProposal {
     pub subject: Option<String>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
+    pub files: Vec<ProposalFile>,
     pub free_writing_ask: Option<FreeWritingAsk>,
     pub agent: Option<String>,
     pub writer: Option<String>,
@@ -298,6 +339,11 @@ pub enum EventKind {
         message_id: String,
         reactions: Vec<ReactionInfo>,
     },
+    /// A message that was on its way out waits for the user after all.
+    ProposalHeld {
+        proposal_id: String,
+        conversation_id: String,
+    },
     FreeWritingChanged {
         conversation_id: String,
         until: Option<DateTime<Utc>>,
@@ -396,6 +442,9 @@ impl EventKind {
             | EventKind::ProposalResolved {
                 conversation_id, ..
             }
+            | EventKind::ProposalHeld {
+                conversation_id, ..
+            }
             | EventKind::ReactionResolved {
                 conversation_id, ..
             }
@@ -491,6 +540,8 @@ pub enum UiEvent {
 struct HubState {
     policy: AgentPolicy,
     pending: HashMap<String, Proposal>,
+    /// The pending draft of a conversation whose files are on their way up, by proposal id.
+    uploading: HashMap<String, String>,
     pending_reactions: HashMap<(String, String), ReactionProposal>,
     executing_reactions: HashSet<String>,
     events: VecDeque<Event>,
@@ -857,8 +908,11 @@ impl AgentHub {
         Ok(())
     }
 
-    pub fn add_proposal(&self, new: NewProposal) -> store::Result<Proposal> {
-        let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
+    pub fn add_proposal(&self, new: NewProposal) -> Result<Proposal, String> {
+        // The app may read files the agent itself may not, so the user sees them before they leave.
+        let direct = new.direct
+            && new.files.iter().all(|file| file.path.is_none())
+            && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         let proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
@@ -867,6 +921,7 @@ impl AgentHub {
             text: new.text,
             mentions: new.mentions,
             images: new.images,
+            files: new.files,
             free_writing_ask: new.free_writing_ask,
             agent: new.agent,
             writer: new.writer,
@@ -874,39 +929,73 @@ impl AgentHub {
             created_at: now_millis(),
             direct,
         };
-        self.store.insert_agent_proposal(&AgentProposalRecord {
-            id: proposal.id.clone(),
-            conversation_id: proposal.conversation_id.clone(),
-            reply_to_message_id: proposal.reply_to_message_id.clone(),
-            subject: proposal.subject.clone(),
-            text: proposal.text.clone(),
-            mentions: proposal
-                .mentions
-                .iter()
-                .map(|mention| AgentProposalMention {
-                    user_id: mention.user_id.clone(),
-                    name: mention.name.clone(),
-                })
-                .collect(),
-            images: proposal
-                .images
-                .iter()
-                .map(|image| AttachmentImage {
-                    name: image.name.clone(),
-                    format: image.mime_type.clone(),
-                    bytes: image.bytes.to_vec(),
-                    width: None,
-                    height: None,
-                })
-                .collect(),
-            agent: proposal.agent.clone(),
-            session_id: proposal.session_id.clone(),
-            writer: proposal.writer.clone(),
-            created_at: proposal.created_at,
-            state: PENDING_STATE.to_owned(),
-            resolved_at: None,
-        })?;
+        if is_uploading(&self.lock(), &proposal.conversation_id) {
+            return Err(UPLOAD_RUNNING.to_owned());
+        }
+        self.store_proposal(&proposal)?;
+        self.accept_stored(proposal)
+    }
+
+    /// Without the hub's lock, so that large files do not block the window while they are stored.
+    fn store_proposal(&self, proposal: &Proposal) -> Result<(), String> {
+        self.store
+            .insert_agent_proposal(&AgentProposalRecord {
+                id: proposal.id.clone(),
+                conversation_id: proposal.conversation_id.clone(),
+                reply_to_message_id: proposal.reply_to_message_id.clone(),
+                subject: proposal.subject.clone(),
+                text: proposal.text.clone(),
+                mentions: proposal
+                    .mentions
+                    .iter()
+                    .map(|mention| AgentProposalMention {
+                        user_id: mention.user_id.clone(),
+                        name: mention.name.clone(),
+                    })
+                    .collect(),
+                images: proposal
+                    .images
+                    .iter()
+                    .map(|image| AttachmentImage {
+                        name: image.name.clone(),
+                        format: image.mime_type.clone(),
+                        bytes: image.bytes.to_vec(),
+                        width: None,
+                        height: None,
+                    })
+                    .chain(proposal.files.iter().map(|file| AttachmentImage {
+                        name: file.path.as_ref().unwrap_or(&file.name).clone(),
+                        format: FILE_FORMAT.to_owned(),
+                        bytes: file.bytes.to_vec(),
+                        width: None,
+                        height: None,
+                    }))
+                    .collect(),
+                agent: proposal.agent.clone(),
+                session_id: proposal.session_id.clone(),
+                writer: proposal.writer.clone(),
+                created_at: proposal.created_at,
+                state: STORED_STATE.to_owned(),
+                resolved_at: None,
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    fn accept_stored(&self, proposal: Proposal) -> Result<Proposal, String> {
         let mut state = self.lock();
+        if is_uploading(&state, &proposal.conversation_id) {
+            drop(state);
+            // Only frees the space of its files. The next start does it when this fails.
+            let _ = self.store.set_agent_proposal_state(
+                &proposal.id,
+                Outcome::Superseded.state(),
+                Some(now_millis()),
+            );
+            return Err(UPLOAD_RUNNING.to_owned());
+        }
+        self.store
+            .set_agent_proposal_state(&proposal.id, PENDING_STATE, None)
+            .map_err(|error| error.to_string())?;
         let new_writer = scoped_writer(
             &state,
             proposal.writer.as_deref(),
@@ -965,10 +1054,96 @@ impl AgentHub {
                 same_writer,
             );
         }
+        if proposal.direct && !proposal.files.is_empty() {
+            // From now on, not only once the app starts the upload.
+            state
+                .uploading
+                .insert(proposal.conversation_id.clone(), proposal.id.clone());
+        }
         let _ = self.ui.send(UiEvent::ProposalChanged(proposal.clone()));
         drop(state);
         self.wake.notify_waiters();
         Ok(proposal)
+    }
+
+    pub fn may_upload(&self, proposal: &Proposal, target: store::OutboxTarget) -> bool {
+        may_upload(&self.lock(), proposal, target)
+    }
+
+    /// Keeps the draft in place until `queue_uploaded` or `hold`: a message the user writes
+    /// meanwhile does not make it stale, and the agent has to wait with the next one.
+    pub fn begin_upload(&self, proposal: &Proposal) -> bool {
+        let mut state = self.lock();
+        let conversation_id = &proposal.conversation_id;
+        let current = state
+            .pending
+            .get(conversation_id)
+            .is_some_and(|current| current.id == proposal.id);
+        if current {
+            state
+                .uploading
+                .insert(conversation_id.clone(), proposal.id.clone());
+        }
+        current
+    }
+
+    /// The draft waits for the user: it cannot go out on its own or its upload failed.
+    pub fn hold(&self, proposal_id: &str) {
+        let mut state = self.lock();
+        let Some(proposal) = state
+            .pending
+            .values_mut()
+            .find(|proposal| proposal.id == proposal_id)
+        else {
+            return;
+        };
+        let was_direct = std::mem::take(&mut proposal.direct);
+        let conversation_id = proposal.conversation_id.clone();
+        let was_uploading =
+            state.uploading.remove(&conversation_id).as_deref() == Some(proposal_id);
+        if was_direct || was_uploading {
+            push_event(
+                &mut state,
+                EventKind::ProposalHeld {
+                    proposal_id: proposal_id.to_owned(),
+                    conversation_id,
+                },
+            );
+            drop(state);
+            self.wake.notify_waiters();
+        }
+    }
+
+    /// An upload may finish after the user discarded the draft.
+    pub fn queue_uploaded(
+        &self,
+        proposal: &Proposal,
+        record: &store::OutboxRecord,
+    ) -> store::Result<bool> {
+        let mut state = self.lock();
+        let conversation_id = &record.conversation_id;
+        if conversation_id != &proposal.conversation_id
+            || !may_upload(&state, proposal, record.target)
+            || !self.store.queue_agent_proposal(&proposal.id, record)?
+        {
+            return Ok(false);
+        }
+        let current = state.pending.remove(conversation_id);
+        state.uploading.remove(conversation_id);
+        // `queue_agent_proposal` stored the sent state with the outbox row.
+        self.announce(
+            &mut state,
+            current.as_ref().unwrap_or(proposal),
+            Outcome::Sent,
+            None,
+            false,
+        );
+        let _ = self.ui.send(UiEvent::ProposalRemoved {
+            conversation_id: conversation_id.clone(),
+        });
+        drop(state);
+        self.wake.notify_waiters();
+        Ok(true)
     }
 
     pub fn resolve(&self, proposal_id: &str, outcome: Outcome) -> bool {
@@ -1016,6 +1191,11 @@ impl AgentHub {
             conversation_id: conversation_id.clone(),
             original_text: proposal.text.clone(),
             mentions: proposal.mentions.clone(),
+            files: proposal
+                .files
+                .iter()
+                .map(|file| file.name.clone())
+                .collect(),
             feedback: feedback.to_owned(),
             agent: proposal.agent.clone(),
             session_id: proposal.session_id.clone(),
@@ -1723,6 +1903,9 @@ impl AgentHub {
 
     fn stale_pending(&self, conversation_id: &str) {
         let mut state = self.lock();
+        if is_uploading(&state, conversation_id) {
+            return;
+        }
         let Some(proposal) = state.pending.remove(conversation_id) else {
             return;
         };
@@ -1804,6 +1987,18 @@ impl AgentHub {
         {
             eprintln!("mcp: could not store proposal state: {error}");
         }
+        self.announce(state, proposal, outcome, feedback, suppress_outcome);
+    }
+
+    /// Tells the agent what became of the draft, without storing its state.
+    fn announce(
+        &self,
+        state: &mut HubState,
+        proposal: &Proposal,
+        outcome: Outcome,
+        feedback: Option<String>,
+        suppress_outcome: bool,
+    ) {
         push_event(
             state,
             EventKind::ProposalResolved {
@@ -1863,6 +2058,29 @@ fn scoped_writer(
             .filter(|session_id| state.app_sessions.contains_key(*session_id))
             .map(|session_id| format!("session:{session_id}"))
     })
+}
+
+fn is_uploading(state: &HubState, conversation_id: &str) -> bool {
+    state
+        .pending
+        .get(conversation_id)
+        .is_some_and(|proposal| state.uploading.get(conversation_id) == Some(&proposal.id))
+}
+
+/// What the agent may write matters only as long as the user has not approved the draft.
+fn may_upload(state: &HubState, proposal: &Proposal, target: store::OutboxTarget) -> bool {
+    let kind = match target {
+        store::OutboxTarget::Flat => crate::ConversationKind::Chat,
+        store::OutboxTarget::Thread | store::OutboxTarget::Post => crate::ConversationKind::Channel,
+    };
+    let conversation_id = &proposal.conversation_id;
+    state
+        .pending
+        .get(conversation_id)
+        .is_some_and(|current| current.id == proposal.id)
+        && (!proposal.direct
+            || (effective_policy(state).can_write(kind, conversation_id)
+                && !needs_review(state, conversation_id, proposal.writer.as_deref())))
 }
 
 fn effective_policy(state: &HubState) -> AgentPolicy {
@@ -2002,7 +2220,42 @@ fn meeting_from_record(record: AgentMeetingRecord) -> MeetingProposal {
     }
 }
 
+/// The row holds the path of a file the app read itself. A bare file name has no separator.
+fn stored_file(attachment: AttachmentImage) -> ProposalFile {
+    let stored = attachment.name;
+    let (name, path) = match stored.rsplit_once(['/', '\\']) {
+        Some((_, name)) => (name.to_owned(), Some(stored)),
+        None => (stored, None),
+    };
+    ProposalFile {
+        name,
+        path,
+        bytes: Arc::new(attachment.bytes),
+    }
+}
+
+/// The pictures and the files among the stored attachments of a draft.
+pub fn stored_attachments(
+    attachments: Vec<AttachmentImage>,
+) -> (Vec<ProposalImage>, Vec<ProposalFile>) {
+    let mut images = Vec::new();
+    let mut files = Vec::new();
+    for attachment in attachments {
+        if attachment.format == FILE_FORMAT {
+            files.push(stored_file(attachment));
+        } else {
+            images.push(ProposalImage {
+                name: attachment.name,
+                mime_type: attachment.format,
+                bytes: Arc::new(attachment.bytes),
+            });
+        }
+    }
+    (images, files)
+}
+
 fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
+    let (images, files) = stored_attachments(record.images);
     Proposal {
         id: record.id,
         conversation_id: record.conversation_id,
@@ -2017,15 +2270,8 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
                 name: mention.name,
             })
             .collect(),
-        images: record
-            .images
-            .into_iter()
-            .map(|image| ProposalImage {
-                name: image.name,
-                mime_type: image.format,
-                bytes: Arc::new(image.bytes),
-            })
-            .collect(),
+        images,
+        files,
         free_writing_ask: None,
         agent: record.agent,
         writer: record.writer,
@@ -2713,6 +2959,300 @@ mod tests {
         assert_eq!(remaining[0].text, "Second");
         hub.clear_call_captions("channel", 2);
         assert!(hub.live_captions("channel").is_empty());
+    }
+
+    #[test]
+    fn a_direct_upload_stops_when_the_write_window_closes_or_the_draft_changes() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() + chrono::Duration::minutes(5),
+            None,
+            None,
+            false,
+        );
+        let mut draft = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".into(),
+                direct: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(draft.direct);
+        assert!(hub.may_upload(&draft, store::OutboxTarget::Flat));
+        hub.stop_free_writing("c1");
+        assert!(!hub.may_upload(&draft, store::OutboxTarget::Flat));
+        draft.direct = false; // The user can now review and send it.
+        assert!(hub.may_upload(&draft, store::OutboxTarget::Flat));
+        hub.set_policy(AgentPolicy::default());
+        assert!(hub.may_upload(&draft, store::OutboxTarget::Flat));
+        propose(&hub, "c1", "replacement");
+        assert!(!hub.may_upload(&draft, store::OutboxTarget::Flat));
+    }
+
+    fn propose_file(hub: &AgentHub, direct: bool) -> Proposal {
+        hub.add_proposal(NewProposal {
+            conversation_id: "c1".into(),
+            files: vec![ProposalFile {
+                name: "notes.md".into(),
+                path: None,
+                bytes: Arc::new(b"# Notes".to_vec()),
+            }],
+            direct,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn neither_the_agent_nor_the_user_cancels_a_running_upload() {
+        let policy = AgentPolicy {
+            review: false,
+            ..open_policy()
+        };
+        let (hub, mut ui, store) = hub_with(policy);
+        let report = propose_file(&hub, true);
+        ui.try_recv().unwrap();
+
+        let next = || NewProposal {
+            conversation_id: "c1".into(),
+            text: "here is the report".into(),
+            direct: true,
+            ..Default::default()
+        };
+        assert!(hub.add_proposal(next()).unwrap_err().contains("uploading"));
+        assert!(hub.begin_upload(&report));
+        assert!(hub.add_proposal(next()).unwrap_err().contains("uploading"));
+        hub.user_sent("c1");
+        hub.message_arrived("c1", "m1", true, Utc::now(), None, "mine");
+        assert_eq!(hub.pending_proposal("c1"), Some(report.clone()));
+        assert!(hub.may_upload(&report, store::OutboxTarget::Flat));
+        assert!(ui.try_recv().is_err());
+        let stored = store.pending_agent_proposals().unwrap();
+        assert_eq!(stored.len(), 1, "the refused message is not kept");
+        assert_eq!(stored[0].id, report.id);
+
+        propose(&hub, "c2", "another conversation goes on");
+    }
+
+    /// An agent that tries again would write up to 16 MiB each time.
+    #[test]
+    fn a_message_refused_during_an_upload_is_never_stored() {
+        let folder = tempfile::tempdir().unwrap();
+        let database = folder.path().join("teams.db");
+        let store = Arc::new(Store::open(&database).unwrap());
+        let (sender, _ui) = unbounded_channel();
+        let hub = AgentHub::new(store, open_policy(), sender);
+        let report = propose_file(&hub, false);
+        assert!(hub.begin_upload(&report));
+        let written = || {
+            std::fs::metadata(folder.path().join("teams.db-wal"))
+                .unwrap()
+                .len()
+        };
+        let before = written();
+        let refused = hub.add_proposal(NewProposal {
+            conversation_id: "c1".into(),
+            text: "x".repeat(1024 * 1024),
+            ..Default::default()
+        });
+        assert!(refused.unwrap_err().contains("uploading"));
+        assert_eq!(written(), before);
+    }
+
+    /// The app can close, or a write can fail, at any point after the message is stored.
+    #[test]
+    fn a_restart_keeps_the_upload_when_it_began_while_a_message_was_stored() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let report = propose_file(&hub, false);
+        let next = Proposal {
+            id: "next".into(),
+            text: "next".into(),
+            ..report.clone()
+        };
+        let restored = || {
+            let pending = store.pending_agent_proposals().unwrap();
+            pending
+                .into_iter()
+                .map(|record| record.id)
+                .collect::<Vec<_>>()
+        };
+        hub.store_proposal(&next).unwrap();
+        assert!(hub.begin_upload(&report));
+        assert_eq!(restored(), [report.id.clone()]);
+
+        let refused = hub.accept_stored(next);
+        assert!(refused.unwrap_err().contains("uploading"));
+        assert_eq!(restored(), [report.id]);
+        assert_eq!(store.agent_proposal_image_count("next").unwrap(), 0);
+    }
+
+    #[test]
+    fn the_agent_hears_that_a_failed_upload_waits_for_the_user() {
+        let policy = AgentPolicy {
+            review: false,
+            ..open_policy()
+        };
+        let (hub, _ui, _store) = hub_with(policy);
+        let held = |hub: &AgentHub| {
+            let (events, _) = hub.events_after(0, None);
+            let held = events
+                .into_iter()
+                .filter(|event| matches!(event.kind, EventKind::ProposalHeld { .. }));
+            held.count()
+        };
+        let report = propose_file(&hub, true);
+        hub.hold(&report.id);
+        assert_eq!(held(&hub), 1);
+        assert!(!hub.pending_proposal("c1").unwrap().direct);
+        assert!(hub.begin_upload(&report), "the user presses Send");
+        hub.hold(&report.id);
+        assert_eq!(held(&hub), 2, "a message refused meanwhile may wait for it");
+        hub.hold(&report.id);
+        assert_eq!(held(&hub), 2, "nothing was on its way");
+        propose(&hub, "c1", "next");
+        assert!(!hub.begin_upload(&report));
+    }
+
+    #[test]
+    fn an_upload_the_user_discards_frees_the_conversation() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let report = propose_file(&hub, false);
+        assert!(hub.begin_upload(&report));
+        assert!(hub.resolve(&report.id, Outcome::Discarded));
+        assert!(!hub.may_upload(&report, store::OutboxTarget::Flat));
+        propose(&hub, "c1", "next");
+    }
+
+    #[test]
+    fn the_writer_hears_that_its_uploaded_files_were_sent() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let report = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".into(),
+                files: vec![ProposalFile {
+                    name: "notes.md".into(),
+                    path: None,
+                    bytes: Arc::new(b"# Notes".to_vec()),
+                }],
+                writer: Some("connection:a".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(hub.begin_upload(&report));
+        let record = store::OutboxRecord {
+            id: "outgoing".into(),
+            conversation_id: "c1".into(),
+            target: store::OutboxTarget::Flat,
+            thread_root_id: None,
+            payload: "{}".into(),
+            images: Vec::new(),
+            state: store::OutboxState::Sending,
+            last_error: None,
+            created_at: now_millis(),
+        };
+        assert!(hub.queue_uploaded(&report, &record).unwrap());
+        let outcomes = hub.take_outcomes(&["connection:a".to_owned()]);
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].proposal_id, report.id);
+        assert_eq!(outcomes[0].outcome, "sent");
+    }
+
+    #[test]
+    fn a_held_message_shows_as_outdated_when_the_user_answers() {
+        let policy = AgentPolicy {
+            review: false,
+            ..open_policy()
+        };
+        let (hub, mut ui, _store) = hub_with(policy);
+        let message = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".into(),
+                text: "hi".into(),
+                direct: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(message.direct);
+        ui.try_recv().unwrap();
+        hub.hold(&message.id);
+        hub.user_sent("c1");
+        let UiEvent::ProposalStale(stale) = ui.try_recv().unwrap() else {
+            panic!("the message is outdated");
+        };
+        assert!(!stale.direct);
+    }
+
+    #[test]
+    fn files_survive_restart_and_only_the_current_draft_can_be_queued_once() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let proposal = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".into(),
+                files: vec![
+                    ProposalFile {
+                        name: "notes.md".into(),
+                        path: None,
+                        bytes: Arc::new(b"# Notes".to_vec()),
+                    },
+                    ProposalFile {
+                        name: "report.pdf".into(),
+                        path: Some(r"C:\Work\report.pdf".into()),
+                        bytes: Arc::new(b"%PDF".to_vec()),
+                    },
+                ],
+                ..Default::default()
+            })
+            .unwrap();
+        let (sender, _receiver) = unbounded_channel();
+        let restored = AgentHub::new(store.clone(), open_policy(), sender);
+        restored.restore_pending().unwrap();
+        assert_eq!(restored.pending_proposal("c1"), Some(proposal.clone()));
+        let record = store::OutboxRecord {
+            id: "outgoing".into(),
+            conversation_id: "c1".into(),
+            target: store::OutboxTarget::Flat,
+            thread_root_id: None,
+            payload: "{}".into(),
+            images: Vec::new(),
+            state: store::OutboxState::Sending,
+            last_error: None,
+            created_at: now_millis(),
+        };
+        let older = Proposal {
+            id: "older".to_owned(),
+            ..proposal.clone()
+        };
+        assert!(!restored.queue_uploaded(&older, &record).unwrap());
+        assert!(store.sending_outbox().unwrap().is_empty());
+        assert!(restored.queue_uploaded(&proposal, &record).unwrap());
+        assert!(!restored.queue_uploaded(&proposal, &record).unwrap());
+        assert_eq!(store.sending_outbox().unwrap(), vec![record]);
+        assert_eq!(store.agent_proposal_image_count(&proposal.id).unwrap(), 0);
+        assert!(store.pending_agent_proposals().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_revision_of_a_draft_without_text_names_its_files() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let file = |name: &str| ProposalFile {
+            name: name.into(),
+            path: None,
+            bytes: Arc::new(vec![1]),
+        };
+        let proposal = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".into(),
+                files: vec![file("notes.md"), file("report.pdf")],
+                ..Default::default()
+            })
+            .unwrap();
+        let revision = hub.request_revision(&proposal.id, "shorter").unwrap();
+        assert_eq!(revision.summary(), "notes.md, report.pdf");
+        assert_eq!(
+            revision.original_text, "",
+            "writing it yourself starts without text"
+        );
     }
 
     #[test]

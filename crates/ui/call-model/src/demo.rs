@@ -575,6 +575,10 @@ fn poor_network_health() -> CallHealth {
             jitter_ms: 38.,
             sent_kbps: 420.,
             received_kbps: 1180.,
+            video_sent_kbps: 380.,
+            video_fps: 15.,
+            video_width: 640,
+            video_height: 360,
             limitation: Limitation::Bandwidth,
         },
         transport: TransportDetails {

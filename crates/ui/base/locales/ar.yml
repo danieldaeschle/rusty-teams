@@ -33,6 +33,9 @@ common:
   copied: تم النسخ
   open_link: فتح الرابط
   copy_link: نسخ الرابط
+  open_in: "فتح في"
+  open_in_app: "فتح في تطبيق سطح المكتب"
+  open_in_browser: "فتح في المستعرض"
   preview: "معاينة"
   search: "بحث"
   unknown: "غير معروف"
@@ -138,6 +141,7 @@ settings:
     diagnostics: "التشخيصات"
     install: "تثبيت"
     meetings_and_calls: "الاجتماعات والمكالمات"
+    out_of_office: "خارج المكتب"
     people: "الأشخاص"
     ringtones: "نغمات الرنين"
     server: "الخادم"
@@ -245,6 +249,9 @@ settings:
     confirm_quit_in_call_detail_macos: "يسأل قبل أن يُنهي ⌘Q أو «إنهاء» في شريط القائمة أو إغلاق النافذة مكالمةً جارية"
     ask_where_to_save: اسأل دائماً عن مكان حفظ الملفات
     ask_where_to_save_detail: يعرض مربع حوار حفظ لكل ملف تنزّله. عند التعطيل يحفظ في مجلد التنزيلات
+    away_after: "إظهاري بحالة \"بالخارج\" بعد"
+    away_after_detail: "المدة دون استخدام لوحة المفاتيح أو الماوس قبل أن تتغير حالتك إلى \"بالخارج\". يُبقيك خيار \"أبدًا\" متاحًا ما دام التطبيق يعمل، حتى عند قفل الشاشة"
+    away_after_never: "أبدًا"
     sign_in_browser: متصفح جلسة Teams
     sign_in_browser_detail: "يعمل Teams في ملف خاص به في هذا المتصفح، مخفي بعد تسجيل الدخول. التلقائي يأخذ متصفحك الافتراضي إذا كان مبنيًا على Chromium أو Firefox. تغييره يعيد تشغيل التطبيق."
     sign_in_browser_port_note: "يحافظ هذا المتصفح على منفذ تصحيح محلي مفتوح، يمكن لبرامج أخرى على هذا الحاسوب استخدامه للتحكم في جلسة Teams الخاصة بك. متصفح مبني على Chromium يتجنب ذلك."
@@ -273,6 +280,11 @@ settings:
     behavior_auto: ترجمة تلقائية لجميع الرسائل
     behavior_never: لا تترجم أبداً
     never_translate: لا تترجم الرسائل بهذه اللغات
+    out_of_office: "خارج المكتب"
+    out_of_office_detail: "إعداد الردود التلقائية ورسالة خارج المكتب"
+    out_of_office_on: "الردود التلقائية قيد التشغيل"
+    out_of_office_scheduled: "مجدول: %{start} – %{end}"
+    schedule: "جدولة"
     spellcheck: فحص الإملاء
     spellcheck_detail: "ضع خطاً تحت الكلمات الخاطئة إملائياً في مربع الكتابة"
     spellcheck_languages: اللغات
@@ -936,16 +948,23 @@ calls:
     show_more_people: "إظهار المزيد من الأشخاص"
     show_speaker_only: "إظهار المتحدث النشط فقط"
   health:
+    bitrate: "معدل البت المُرسَل"
     cpu_banner: "حاسوبك محمّل بشكل زائد. قد يساعد إيقاف تأثيرات الفيديو."
     encryption: "التشفير"
+    frame_rate: "معدل الإطارات المُرسَل"
+    limited_bandwidth: "النطاق الترددي"
+    limited_by: "محدود بسبب"
     measuring: "جارٍ القياس..."
     network: "الشبكة"
     network_banner: "شبكة غير مستقرة. قد يساعد إيقاف الفيديو الوارد."
     quality: "الجودة"
+    resolution: "الدقة المُرسَلة"
+    screen_sharing: "مشاركة الشاشة"
     secured: "مؤمّن بتشفير Teams"
     title: "صحة المكالمة"
     turn_off_effects: "إيقاف التأثيرات"
     turn_off_incoming: "إيقاف الفيديو الوارد"
+    video: "الفيديو"
   hold:
     local_detail: "%{name} لا يستطيع سماعك وأنت لا تستطيع سماعه."
     remote_detail: "%{name} وضع المكالمة في وضع الانتظار."
@@ -958,6 +977,7 @@ calls:
     without_video: "%{count} بدون فيديو"
   mini:
     back_to_call: "العودة إلى المكالمة"
+    hide: "إخفاء"
   options:
     attendee_camera: "السماح بالكاميرا للحضور"
     attendee_mic: "السماح بالميكروفون للحضور"
@@ -1374,6 +1394,7 @@ status:
   clear_after: مسح رسالة الحالة بعد
   show_when_messaged: إظهار عندما يرسل لي الناس رسائل
   clear_message: مسح الرسالة
+  schedule_out_of_office: "جدولة خارج المكتب"
 downloads:
   title: "التنزيلات"
   empty: "تظهر الملفات التي تنزلها من المحادثات والقنوات هنا."
@@ -1523,6 +1544,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "تصفية قائمة المحادثات بالمحادثات غير المقروءة فقط"
     find_in_chat: "البحث في الدردشة"
     full_screen: "ملء الشاشة"
+    go_back: "الرجوع"
+    go_forward: "التقدم"
     go_to_a_specific_chat_or_channel: "الانتقال إلى دردشة أو قناة محددة"
     go_to_compose_box: "الانتقال إلى مربع التحرير"
     go_to_next_unread_conversation: "الانتقال إلى المحادثة غير المقروءة التالية"
@@ -1786,12 +1809,15 @@ proposal:
   minutes_ago: "منذ %{count} دقيقة"
   hours_ago: "منذ %{count} ساعة"
   days_ago: "منذ %{count} يوم"
+  return_to_posts: "ارجع إلى منشورات القناة لتعديل هذه المسودة."
+  composer_busy: "أكمل المسودة الحالية أو امسحها قبل تعديل هذه."
   proposes_post: "يقترح %{agent} منشورًا"
   proposes_reply: "يقترح %{agent} ردًا"
   outdated: "رد %{agent} قديم - أجبت في %{time}"
   could_not_send: "تعذّر الإرسال - %{reason}"
   read_only: "وضع القراءة فقط"
   not_connected: "غير متصل بعد"
+  needs_review: "يحتاج الآن إلى مراجعتك"
   mentions: "الإشارات: %{names}"
   edit: تعديل
   discard: تجاهل
@@ -2698,7 +2724,9 @@ team_page:
   owners: "المالكون"
   search_placeholder: "ابحث عن الأعضاء"
 title_bar:
+  back: "رجوع"
   demo: "عرض توضيحي"
+  forward: "تقدم"
   read_only: "للقراءة فقط"
 transfer:
   consult_first: "استشر أولاً"
@@ -2872,3 +2900,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "استجابة غير متوقعة: %{error}"
     launch: "فشل التشغيل: %{error}"
+out_of_office:
+  title: "خارج المكتب"
+  turn_on: "تشغيل الردود التلقائية"
+  intro: "قم بإعداد رسالة لإبلاغ الآخرين بأنك في إجازة أو غير متاح للرد. ستتم أيضًا مزامنة حالة خارج المكتب مع تقويم Outlook."
+  message_label: "رسالة خارج المكتب"
+  message_info: "ستظهر رسالتك عندما يتواصل معك الأشخاص في Teams أو يفتحون ملفك الشخصي. كما سيتم إرسالها كرد تلقائي في Outlook."
+  message_placeholder: "اكتب رسالة خارج المكتب هنا"
+  outside_org: "إرسال ردود إلى خارج مؤسستي"
+  contacts_only: "إلى جهات الاتصال الخاصة بي فقط"
+  all_outside: "جميع المرسلين الخارجيين"
+  external_placeholder: "اكتب رسالة خارج المكتب للأشخاص من خارج مؤسستك"
+  time_period: "إرسال الردود خلال فترة زمنية فقط"
+  start: "البداية"
+  end: "النهاية"
+  err_empty_message: "أدخل رسالة رد تلقائي"
+  err_order: "ينبغي أن يكون وقت الانتهاء لاحقًا لوقت البدء"
+  err_date: "اختر تاريخ البداية وتاريخ النهاية"
+  err_time: "أدخل وقت بداية ووقت نهاية صالحين"
+  loading: "جارٍ تحميل إعدادات خارج المكتب..."
+  load_failed: "تعذر تحميل إعدادات خارج المكتب"
+  saving: "جارٍ الحفظ..."
+  save_failed: "تعذر حفظ إعدادات خارج المكتب"
+  conflict: "تغيرت إعدادات خارج المكتب في Outlook. أُعيد تحميل أحدث الإعدادات."

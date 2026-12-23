@@ -237,8 +237,9 @@ pub(crate) mod frames {
     use crate::views::shell::chat_list_resize::CHAT_LIST_HANDLE_TAG;
     use crate::views::shell::{AppShell, LastViewWaits, Startup, bind_keys, install_globals};
     use crate::views::shortcuts::{
-        ClearChatFilters, FilterMutedChats, FindInChat, OpenActivity, OpenAgents, OpenCalendar,
-        OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab, OpenSaved,
+        ClearChatFilters, FilterMutedChats, FindInChat, GoBack, GoForward, OpenActivity,
+        OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab,
+        OpenSaved,
     };
     use crate::views::sidebar::SIDEBAR_SCROLL_DIVIDER;
     use crate::views::sidebar::chat_filter_bar::{
@@ -980,6 +981,168 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn back_and_forward_walk_the_visited_places(cx: &mut TestAppContext) {
+        let (window, state) = mount(cx);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let open = |visual: &mut VisualTestContext, selection: Selection| {
+            state.update(visual, |state, cx| state.select(selection, cx));
+            visual.run_until_parked();
+        };
+        let shown = |visual: &mut VisualTestContext| {
+            visual.executor().advance_clock(Duration::from_secs(1));
+            visual.run_until_parked();
+            let store = state.read_with(visual, |state, _| state.store.clone());
+            let view = reopen_view::load(&store).expect("saved view");
+            (view.tab, view.conversation_id)
+        };
+        let chat = "demo-chat-priya";
+        let channel = "demo-channel-1-1";
+        open(&mut visual, Selection::Chat(chat.to_owned()));
+        let at_chat = shown(&mut visual);
+        open(&mut visual, Selection::Channel(channel.to_owned()));
+        let at_channel = shown(&mut visual);
+        assert_eq!(at_channel.1.as_deref(), Some(channel));
+        visual.simulate_keystrokes("ctrl-shift-4");
+        assert_eq!(shown(&mut visual).0, "calendar");
+
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual), at_channel);
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual), at_chat);
+        visual.dispatch_action(GoForward);
+        assert_eq!(shown(&mut visual), at_channel);
+        visual.dispatch_action(GoForward);
+        assert_eq!(shown(&mut visual).0, "calendar");
+        // A new place after going back drops the places ahead.
+        visual.dispatch_action(GoBack);
+        visual.run_until_parked();
+        open(&mut visual, Selection::Chat(chat.to_owned()));
+        visual.dispatch_action(GoForward);
+        assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
+        // Saved is not a place: Back closes it and stays on the chat.
+        visual.simulate_keystrokes("ctrl-4");
+        visual.run_until_parked();
+        assert!(state.read_with(&visual, |state, _| state.quick_view.is_some()));
+        visual.dispatch_action(GoBack);
+        visual.run_until_parked();
+        assert!(state.read_with(&visual, |state, _| state.quick_view.is_none()));
+        assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
+        // Activity without an item opened is no place, as in the Teams web client: Calendar,
+        // Activity, Calendar again, then Back returns to the chat, not to Activity.
+        visual.simulate_keystrokes("ctrl-shift-4");
+        assert_eq!(shown(&mut visual).0, "calendar");
+        visual.simulate_keystrokes("ctrl-1");
+        assert_eq!(shown(&mut visual).0, "activity");
+        visual.simulate_keystrokes("ctrl-shift-4");
+        assert_eq!(shown(&mut visual).0, "calendar");
+        visual.dispatch_action(GoBack);
+        let back = shown(&mut visual);
+        assert_ne!(back.0, "activity");
+        assert_eq!(back.1.as_deref(), Some(chat));
+        // An item for another chat makes Activity a place, also when a later item opens the chat
+        // Activity was entered with: Back returns to the other chat.
+        let other = "demo-chat-jonas";
+        visual.simulate_keystrokes("ctrl-1");
+        assert_eq!(shown(&mut visual).0, "activity");
+        open(&mut visual, Selection::Chat(other.to_owned()));
+        let at_other = shown(&mut visual);
+        assert_eq!(
+            (at_other.0.as_str(), at_other.1.as_deref()),
+            ("activity", Some(other))
+        );
+        open(&mut visual, Selection::Chat(chat.to_owned()));
+        assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual), at_other);
+    }
+
+    /// Back that only closes a view on top: the arrow is on with nothing behind, and the channel
+    /// thread below stays open with Forward kept.
+    #[gpui_kit::test]
+    fn back_closes_a_view_on_top_and_keeps_the_thread_below(cx: &mut TestAppContext) {
+        let channel = "demo-channel-1-1";
+        let root = {
+            let store = Store::open_in_memory().expect("in-memory store");
+            demo::seed(&store);
+            let posts = store.messages(channel, None, 50).expect("demo posts");
+            let root = posts.iter().find(|post| post.reply_to_id.is_none());
+            root.expect("a demo post").message_id.clone()
+        };
+        let saved = last_view("channels", channel, Some(&root));
+        let (window, state) = mount_prepared(cx, false, |state, cx| {
+            state.update(cx, |state, _| {
+                state.selection = None;
+                reopen_view::save(&state.store, &saved);
+            })
+        });
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let shown = |visual: &mut VisualTestContext| {
+            visual.executor().advance_clock(Duration::from_secs(1));
+            visual.run_until_parked();
+            let store = state.read_with(visual, |state, _| state.store.clone());
+            reopen_view::load(&store).expect("saved view")
+        };
+        // The start reopened the thread; the saved view is written on the next change.
+        assert_eq!(
+            state.read_with(&visual, |state, _| state.selection.clone()),
+            Some(Selection::Channel(channel.to_owned()))
+        );
+
+        // Nothing behind the thread: the Back arrow still closes Saved.
+        visual.simulate_keystrokes("ctrl-4");
+        visual.run_until_parked();
+        let back = visual
+            .debug_bounds("shell/title-bar/back")
+            .expect("back arrow rendered");
+        visual.simulate_click(back.center(), Default::default());
+        visual.run_until_parked();
+        assert!(state.read_with(&visual, |state, _| state.quick_view.is_none()));
+
+        let chat = "demo-chat-priya";
+        state.update(&mut visual, |state, cx| {
+            state.select(Selection::Chat(chat.to_owned()), cx)
+        });
+        assert_eq!(shown(&mut visual).conversation_id.as_deref(), Some(chat));
+        visual.dispatch_action(GoBack);
+        visual.run_until_parked();
+        assert_eq!(shown(&mut visual), saved);
+        // Back closes a new chat and keeps the thread, with Forward still to the chat.
+        state.update(&mut visual, |state, cx| state.start_new_chat(cx));
+        visual.run_until_parked();
+        visual.dispatch_action(GoBack);
+        assert!(state.read_with(&visual, |state, _| !state.new_chat));
+        assert_eq!(shown(&mut visual), saved);
+        visual.dispatch_action(GoForward);
+        assert_eq!(shown(&mut visual).conversation_id.as_deref(), Some(chat));
+        // A new chat opened over Calendar: Back closes it and Calendar stays.
+        visual.dispatch_action(OpenCalendar);
+        assert_eq!(shown(&mut visual).tab, "calendar");
+        state.update(&mut visual, |state, cx| state.start_new_chat(cx));
+        visual.run_until_parked();
+        visual.dispatch_action(GoBack);
+        assert!(state.read_with(&visual, |state, _| !state.new_chat));
+        assert_eq!(shown(&mut visual).tab, "calendar");
+        // Forward with nowhere to go leaves the new chat open.
+        state.update(&mut visual, |state, cx| state.start_new_chat(cx));
+        visual.run_until_parked();
+        visual.dispatch_action(GoForward);
+        visual.run_until_parked();
+        assert!(state.read_with(&visual, |state, _| state.new_chat));
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual).tab, "calendar");
+        // Forward over a new chat closes it and lands on the next place, Calendar.
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual).conversation_id.as_deref(), Some(chat));
+        state.update(&mut visual, |state, cx| state.start_new_chat(cx));
+        visual.run_until_parked();
+        visual.dispatch_action(GoForward);
+        assert!(state.read_with(&visual, |state, _| !state.new_chat));
+        assert_eq!(shown(&mut visual).tab, "calendar");
+    }
+
+    #[gpui_kit::test]
     fn a_chat_that_is_gone_leaves_the_default_start(cx: &mut TestAppContext) {
         let (selection, kept) = reopen(cx, &last_view("chats", "19:gone", None));
         assert_eq!(selection, None);
@@ -1663,6 +1826,7 @@ pub(crate) mod frames {
     const TITLE_SEARCH: &str = "shell/title-bar/search";
     const TITLE_NEIGHBOURS: &[&str] = &[
         "shell/title-bar/leading",
+        "shell/title-bar/navigation",
         "shell/title-bar/mode-pill",
         "shell/title-bar/trailing",
         "shell/title-bar/update",
@@ -1719,8 +1883,36 @@ pub(crate) mod frames {
                     describe(search)
                 ));
             }
+            // A narrow title bar may hide the arrows so the search keeps its room.
+            let arrows = visual.debug_bounds("shell/title-bar/navigation");
+            if centered && arrows.is_none() {
+                found.push(format!(
+                    "@{width}x{height}: back and forward were not rendered"
+                ));
+            }
+            if let Some(arrows) = arrows {
+                let leading = visual
+                    .debug_bounds("shell/title-bar/leading")
+                    .expect("leading rendered");
+                if overlaps(arrows, leading) {
+                    found.push(format!(
+                        "@{width}x{height}: arrows {} overlap the leading items {}",
+                        describe(arrows),
+                        describe(leading)
+                    ));
+                }
+                // Teams puts Back and Forward right before the search field.
+                let arrows_to_search = f32::from(search.left() - arrows.right());
+                if !(0. ..=12.).contains(&arrows_to_search) {
+                    found.push(format!(
+                        "@{width}x{height}: arrows end {arrows_to_search:.1} px before the search"
+                    ));
+                }
+            }
             for neighbour in TITLE_NEIGHBOURS {
                 match visual.debug_bounds(neighbour) {
+                    // Checked above: a narrow title bar may hide the arrows.
+                    None if *neighbour == "shell/title-bar/navigation" => {}
                     None => found.push(format!("@{width}x{height}: {neighbour} was not rendered")),
                     Some(bounds) if overlaps(search, bounds) => found.push(format!(
                         "@{width}x{height}: search {} overlaps {neighbour} {}",
@@ -7331,6 +7523,198 @@ pub(crate) mod frames {
             .map(|(key, message)| format!("compact:{key}: {message}"))
             .collect();
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[gpui_kit::test]
+    fn out_of_office_opens_from_status_dialog_and_general_settings(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.request_status_message(cx));
+        });
+        collect(&mut visual, Some("status-message-schedule-oof"));
+        let schedule_link = visual
+            .debug_bounds("status-message-schedule-oof")
+            .expect("schedule out of office link in status message dialog");
+        visual.simulate_click(schedule_link.center(), Default::default());
+        collect(&mut visual, Some("out-of-office-form"));
+        assert!(
+            visual.debug_bounds("out-of-office-form").is_some(),
+            "out of office dialog opened from status message dialog"
+        );
+        let cancel = visual
+            .debug_bounds("out-of-office-cancel")
+            .expect("cancel button");
+        visual.simulate_click(cancel.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("out-of-office-form").is_none());
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.open_settings(SettingsSection::General, cx)
+            });
+        });
+        collect(&mut visual, Some(SETTINGS_BODY));
+        let settings_body = visual.debug_bounds(SETTINGS_BODY).expect("settings body");
+        visual.simulate_event(ScrollWheelEvent {
+            position: settings_body.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
+            ..Default::default()
+        });
+        collect(&mut visual, Some("settings-out-of-office"));
+        let settings_button = visual
+            .debug_bounds("settings-out-of-office")
+            .expect("out of office button in General settings");
+        visual.simulate_click(settings_button.center(), Default::default());
+        collect(&mut visual, Some("out-of-office-form"));
+        assert!(
+            visual.debug_bounds("out-of-office-form").is_some(),
+            "out of office dialog opened from General settings"
+        );
+        let toggle = visual
+            .debug_bounds("out-of-office-toggle")
+            .expect("toggle switch");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, None);
+        let save = visual
+            .debug_bounds("out-of-office-save")
+            .expect("save button");
+        visual.simulate_click(save.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(
+            visual.debug_bounds("out-of-office-error").is_none(),
+            "Save is off while there is no reply to send"
+        );
+        let toggle = visual
+            .debug_bounds("out-of-office-toggle")
+            .expect("toggle switch");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, None);
+        let toggle = visual
+            .debug_bounds("out-of-office-toggle")
+            .expect("toggle switch");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, None);
+        visual.simulate_input("Out for vacation");
+
+        let save = visual
+            .debug_bounds("out-of-office-save")
+            .expect("save button");
+        visual.simulate_click(save.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("out-of-office-form").is_none());
+        let saved = state.read_with(&visual, |state, _| {
+            (
+                state.out_of_office.clone(),
+                state.own_status.out_of_office,
+                state.own_status.out_of_office_note.clone(),
+            )
+        });
+        assert!(
+            saved
+                .0
+                .as_ref()
+                .is_some_and(|oof| oof.enabled && !oof.scheduled)
+        );
+        assert!(saved.1);
+        assert_eq!(saved.2.as_deref(), Some("Out for vacation"));
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                let entry = state
+                    .profiles
+                    .entry(crate::demo::DEMO_USER_ID.to_owned())
+                    .or_default();
+                entry.fetching = true;
+                entry.profile =
+                    crate::demo_profiles::profile(crate::demo::DEMO_USER_ID).map(Arc::new);
+                state.open_profile_card(crate::demo::DEMO_USER_ID, point(px(600.), px(200.)), cx);
+            });
+        });
+        collect(&mut visual, Some("profile-status"));
+        assert!(visual.debug_bounds("profile-status").is_some());
+        visual.simulate_keystrokes("escape");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("profile-status").is_none());
+
+        let future_start = chrono::Utc::now() + chrono::Duration::hours(24);
+        let future_end = future_start + chrono::Duration::hours(24);
+        visual.update(|_, cx| {
+            state.update(cx, |state, _| {
+                if let Some(oof) = &mut state.out_of_office {
+                    oof.start = future_start;
+                    oof.end = future_end;
+                }
+            });
+        });
+        let settings_button = visual
+            .debug_bounds("settings-out-of-office")
+            .expect("out of office button still reachable in General settings");
+        visual.simulate_click(settings_button.center(), Default::default());
+        collect(&mut visual, Some("out-of-office-form"));
+
+        let outside_org = visual
+            .debug_bounds("out-of-office-outside-org")
+            .expect("outside organization checkbox");
+        let scheduled = visual
+            .debug_bounds("out-of-office-scheduled")
+            .expect("scheduled checkbox");
+        assert!(
+            outside_org.top() < scheduled.top(),
+            "outside organization ({outside_org:?}) must appear above scheduled ({scheduled:?})"
+        );
+        visual.simulate_click(outside_org.center(), Default::default());
+        collect(&mut visual, None);
+        let scheduled = visual
+            .debug_bounds("out-of-office-scheduled")
+            .expect("scheduled checkbox");
+        visual.simulate_click(scheduled.center(), Default::default());
+        collect(&mut visual, Some("out-of-office-all-outside"));
+
+        visual.simulate_resize(size(px(640.), px(480.)));
+        let compact_tags = collect(&mut visual, Some("out-of-office-all-outside"));
+        let compact_window = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(640.), px(480.)),
+        };
+        let found: Vec<_> = violations(&compact_tags, compact_window, &GUARDED)
+            .into_iter()
+            .filter(|(key, _)| !key.starts_with("title-bar"))
+            .collect();
+        assert!(
+            found.is_empty(),
+            "layout violations at 640x480 with expanded out of office dialog: {found:?}"
+        );
+        let dialog0 = visual.debug_bounds("dialog-0").expect("dialog bounds");
+        assert!(
+            dialog0.right() <= compact_window.right() + px(TOLERANCE)
+                && dialog0.bottom() <= compact_window.bottom() + px(TOLERANCE),
+            "dialog {dialog0:?} overflows 640x480 window {compact_window:?}"
+        );
+
+        let save = visual
+            .debug_bounds("out-of-office-save")
+            .expect("save button");
+        visual.simulate_click(save.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("out-of-office-form").is_none());
+        let scheduled_saved = state.read_with(&visual, |state, _| {
+            (
+                state.out_of_office.clone(),
+                state.own_status.out_of_office,
+                state.own_status.out_of_office_note.clone(),
+            )
+        });
+        assert!(scheduled_saved.0.as_ref().is_some_and(|oof| {
+            oof.enabled
+                && oof.send_outside_org
+                && oof.scheduled
+                && oof.internal_message == "Out for vacation"
+        }));
+        assert!(!scheduled_saved.1);
+        assert_eq!(scheduled_saved.2, None);
     }
 }
 

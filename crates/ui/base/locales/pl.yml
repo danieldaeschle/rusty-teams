@@ -33,6 +33,9 @@ common:
   copied: Skopiowano
   open_link: Otwórz link
   copy_link: Kopiuj link
+  open_in: "Otwórz w"
+  open_in_app: "Otwórz w aplikacji klasycznej"
+  open_in_browser: "Otwórz w przeglądarce"
   preview: "Podgląd"
   search: "Szukaj"
   unknown: "Nieznane"
@@ -138,6 +141,7 @@ settings:
     diagnostics: "DIAGNOSTYKA"
     install: "INSTALACJA"
     meetings_and_calls: "SPOTKANIA I POŁĄCZENIA"
+    out_of_office: "POZA BIUREM"
     people: "OSOBY"
     ringtones: "DZWONKI"
     server: "SERWER"
@@ -245,6 +249,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Pyta, zanim ⌘Q, Zakończ na pasku menu lub zamknięcie okna przerwie trwające połączenie"
     ask_where_to_save: Zawsze pytaj, gdzie zapisać pliki
     ask_where_to_save_detail: Pokazuje okno zapisu dla każdego pobieranego pliku. Wyłączone zapisuje w folderze Pobrane
+    away_after: "Pokazuj mnie jako Nieobecny po"
+    away_after_detail: "Czas bez użycia klawiatury lub myszy, po którym status zmieni się na Nieobecny. Nigdy zachowuje status Dostępny, dopóki aplikacja działa, także przy zablokowanym ekranie"
+    away_after_never: "Nigdy"
     sign_in_browser: Przeglądarka sesji Teams
     sign_in_browser_detail: "Teams działa we własnym profilu tej przeglądarki, ukrytym po zalogowaniu. Automatycznie wybiera domyślną przeglądarkę, jeśli opiera się na Chromium lub Firefoksie. Zmiana uruchamia aplikację ponownie."
     sign_in_browser_port_note: "Ta przeglądarka utrzymuje otwarty lokalny port debugowania, przez który inne programy na tym komputerze mogą sterować Twoją sesją Teams. Przeglądarka oparta na Chromium tego unika."
@@ -273,6 +280,11 @@ settings:
     behavior_auto: Automatycznie tłumacz wszystkie wiadomości
     behavior_never: Nigdy nie tłumacz
     never_translate: Nigdy nie tłumacz wiadomości w tych językach
+    out_of_office: "Poza biurem"
+    out_of_office_detail: "Ustaw odpowiedzi automatyczne i wiadomość o nieobecności"
+    out_of_office_on: "Odpowiedzi automatyczne są włączone"
+    out_of_office_scheduled: "Zaplanowano: %{start} – %{end}"
+    schedule: "Zaplanuj"
     spellcheck: Sprawdzanie pisowni
     spellcheck_detail: Podkreślaj błędnie napisane słowa w polu tworzenia wiadomości
     spellcheck_languages: Języki
@@ -936,16 +948,23 @@ calls:
     show_more_people: "Pokaż więcej osób"
     show_speaker_only: "Pokaż tylko aktywnego mówcę"
   health:
+    bitrate: "Wysyłana szybkość transmisji"
     cpu_banner: "Komputer jest przeciążony. Wyłączenie efektów wideo może pomóc."
     encryption: "Szyfrowanie"
+    frame_rate: "Wysyłana liczba klatek"
+    limited_bandwidth: "Przepustowość"
+    limited_by: "Ograniczenie"
     measuring: "Pomiar..."
     network: "Sieć"
     network_banner: "Sieć jest niestabilna. Wyłączenie przychodzącego wideo może pomóc."
     quality: "Jakość"
+    resolution: "Wysyłana rozdzielczość"
+    screen_sharing: "Udostępnianie ekranu"
     secured: "Zabezpieczone szyfrowaniem Teams"
     title: "Stan połączenia"
     turn_off_effects: "Wyłącz efekty"
     turn_off_incoming: "Wyłącz przychodzące wideo"
+    video: "Wideo"
   hold:
     local_detail: "%{name} nie słyszy Cię, a Ty nie słyszysz tej osoby."
     remote_detail: "%{name} wstrzymuje połączenie."
@@ -958,6 +977,7 @@ calls:
     without_video: "Bez wideo: %{count}"
   mini:
     back_to_call: "Wróć do połączenia"
+    hide: "Ukryj"
   options:
     attendee_camera: "Zezwalaj uczestnikom na kamerę"
     attendee_mic: "Zezwalaj uczestnikom na mikrofon"
@@ -1374,6 +1394,7 @@ status:
   clear_after: Wyczyść komunikat o stanie po
   show_when_messaged: Pokazuj, gdy ktoś do mnie pisze
   clear_message: Wyczyść komunikat
+  schedule_out_of_office: "Zaplanuj nieobecność"
 downloads:
   title: "Pobrane"
   empty: "Pliki z czatów i kanałów, które pobierzesz, pojawią się tutaj."
@@ -1523,6 +1544,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtruj listę czatów: tylko nieprzeczytane"
     find_in_chat: "Znajdź w czacie"
     full_screen: "Pełny ekran"
+    go_back: "Przejdź wstecz"
+    go_forward: "Przejdź dalej"
     go_to_a_specific_chat_or_channel: "Przejdź do wybranego czatu lub kanału"
     go_to_compose_box: "Przejdź do pola tworzenia wiadomości"
     go_to_next_unread_conversation: "Przejdź do następnej nieprzeczytanej rozmowy"
@@ -1786,12 +1809,15 @@ proposal:
   minutes_ago: "%{count} min temu"
   hours_ago: "%{count} godz. temu"
   days_ago: "%{count} d temu"
+  return_to_posts: "Wróć do wpisów kanału, aby edytować tę wersję roboczą."
+  composer_busy: "Dokończ lub wyczyść bieżącą wersję roboczą, zanim zaczniesz edytować tę."
   proposes_post: "%{agent} proponuje wpis"
   proposes_reply: "%{agent} proponuje odpowiedź"
   outdated: "Odpowiedź od %{agent} jest nieaktualna - odpowiedź wysłano o %{time}"
   could_not_send: "Nie udało się wysłać - %{reason}"
   read_only: "tryb tylko do odczytu"
   not_connected: "jeszcze brak połączenia"
+  needs_review: "teraz wymaga Twojego sprawdzenia"
   mentions: "Wzmianki: %{names}"
   edit: Edytuj
   discard: Odrzuć
@@ -2698,7 +2724,9 @@ team_page:
   owners: "Właściciele"
   search_placeholder: "Szukaj członków"
 title_bar:
+  back: "Wstecz"
   demo: "Demo"
+  forward: "Dalej"
   read_only: "Tylko do odczytu"
 transfer:
   consult_first: "Najpierw skonsultuj"
@@ -2872,3 +2900,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "nieoczekiwana odpowiedź: %{error}"
     launch: "uruchomienie nie powiodło się: %{error}"
+out_of_office:
+  title: "Poza biurem"
+  turn_on: "Włącz odpowiedzi automatyczne"
+  intro: "Ustaw wiadomość, aby poinformować innych, że jesteś na urlopie lub nie możesz odpowiedzieć. Twój status poza biurem będzie też synchronizowany z kalendarzem Outlook."
+  message_label: "Wiadomość o nieobecności"
+  message_info: "Twoja wiadomość pojawi się, gdy ktoś skontaktuje się z Tobą w Teams lub otworzy Twój profil. Zostanie też wysłana jako automatyczna odpowiedź w Outlooku."
+  message_placeholder: "Wpisz tutaj wiadomość o nieobecności"
+  outside_org: "Wysyłaj odpowiedzi poza moją organizację"
+  contacts_only: "Tylko do moich kontaktów"
+  all_outside: "Wszyscy zewnętrzni nadawcy"
+  external_placeholder: "Wpisz wiadomość o nieobecności dla osób spoza organizacji"
+  time_period: "Wysyłaj odpowiedzi tylko w określonym przedziale czasu"
+  start: "Początek"
+  end: "Koniec"
+  err_empty_message: "Wpisz wiadomość odpowiedzi automatycznej"
+  err_order: "Godzina zakończenia powinna być późniejsza niż godzina rozpoczęcia"
+  err_date: "Wybierz datę rozpoczęcia i zakończenia"
+  err_time: "Wpisz prawidłową godzinę rozpoczęcia i zakończenia"
+  loading: "Ładowanie ustawień nieobecności..."
+  load_failed: "Nie udało się wczytać ustawień nieobecności"
+  saving: "Zapisywanie..."
+  save_failed: "Nie udało się zapisać ustawień nieobecności"
+  conflict: "Ustawienia nieobecności zmieniono w programie Outlook. Wczytano najnowsze ustawienia."

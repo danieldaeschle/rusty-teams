@@ -1289,6 +1289,9 @@ fn inline_custom_emoji(key: &str) -> String {
 
 pub fn seed_directory(state: &mut AppState) {
     state.own_status = crate::own_status::demo_status();
+    state.out_of_office = Some(crate::out_of_office::OutOfOfficeSettings::default_at(
+        Utc::now(),
+    ));
     state.own_email = DEMO_USER_EMAIL.to_owned();
     state.own_time_zone = Some(DEMO_TIME_ZONE.to_owned());
     state.translation.settings = Some(language_settings());
@@ -2094,6 +2097,16 @@ fn standup_messages() -> Vec<MessageRecord> {
             link_preview("https://example.com/checklist")
                 .map(|preview| preview.links_json())
                 .unwrap_or_default(),
+        ),
+        message(
+            "demo-chat-meeting-standup",
+            "su3a",
+            None,
+            priya,
+            at(0, 9, 51),
+            "<p>Slides: <a href=\"https://contoso.sharepoint.com/sites/demo/Standup-slides.pptx\">Standup slides</a></p>",
+            "[]",
+            false,
         ),
         message(
             "demo-chat-meeting-standup",
