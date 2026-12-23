@@ -624,7 +624,7 @@ impl Composer {
         }
         let uploaded = self.tray.remove(id);
         self.discard_uploaded(uploaded.into_iter().collect(), cx);
-        self.flush_pending_restore(window, cx);
+        self.flush_pending_restore_preserving_history(window, cx);
         self.schedule_draft_save(cx);
         cx.notify();
     }

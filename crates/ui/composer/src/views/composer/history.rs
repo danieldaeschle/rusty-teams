@@ -231,37 +231,7 @@ impl Composer {
         self.update_emoji(cx);
         self.update_mention(cx);
         if self.is_draft_blank(cx) {
-            let mut saved_history = std::mem::take(&mut self.history);
-            let saved_index = self.history_index;
-            let saved_mentions = self.mention_inputs.clone();
-            let flushed = self.flush_pending_restore(window, cx);
-            if !flushed {
-                self.history = saved_history;
-                self.history_index = saved_index;
-            } else if self.editing.is_none()
-                && self.reply.is_none()
-                && !self.has_attachments(cx)
-            {
-                // Keep the restored plain-text draft as its own history step between the
-                // current blank step and the preserved Redo branch so neither R nor Redo
-                // is lost (and without calling `record()`, which would truncate Redo).
-                for (id, mention) in saved_mentions {
-                    self.mention_inputs.entry(id).or_insert(mention);
-                }
-                if let Some(restored_step) = self.history.pop() {
-                    let insert_at = (saved_index + 1).min(saved_history.len());
-                    saved_history.insert(insert_at, restored_step);
-                    self.history = saved_history;
-                    self.history_index = insert_at;
-                } else {
-                    self.history = saved_history;
-                    self.history_index = saved_index;
-                }
-            } else if !saved_history.is_empty() {
-                // Keep the prior draft's undo/redo branch isolated so it is never lost or
-                // paired with the restored edit, reply target, or attachment tray.
-                self.stashed_history = Some((saved_history, saved_index, saved_mentions));
-            }
+            self.flush_pending_restore_preserving_history(window, cx);
         }
         self.schedule_draft_save(cx);
         cx.notify();
