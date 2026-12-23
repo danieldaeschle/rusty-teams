@@ -121,6 +121,10 @@ impl<R: Remote> SyncEngine<R> {
     pub async fn person_profile(&self, user_id: &str) -> Result<PersonProfile> {
         self.remote.person_profile(user_id).await
     }
+
+    pub async fn direct_report_counts(&self, user_ids: &[String]) -> Result<Vec<Option<usize>>> {
+        self.remote.direct_report_counts(user_ids).await
+    }
 }
 
 #[cfg(test)]

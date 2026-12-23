@@ -2906,6 +2906,15 @@ post_card:
   announcement: Duyuru
   post: Gönder
   post_in_channel: Kanalda gönderi paylaş
+org_office:
+  alone: "Bu kişi için yönetici veya ekip belirtilmemiş."
+  door: "%{name} ofisine git"
+  find_me: "Beni bul"
+  legend: "Parlak ekran: masasında. Fincan: uzakta. Soluk: çevrimdışı."
+  loading: "Ofis yükleniyor..."
+  open: "Ofis görünümünü aç"
+  profile: "Profil"
+  team_of: "%{count} kişilik ekip"
 profile_card:
   audio_call_with: "%{name} ile sesli arama başlat"
   contact: İletişim

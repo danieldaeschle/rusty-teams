@@ -2906,6 +2906,15 @@ post_card:
   announcement: "公告"
   post: "貼文"
   post_in_channel: "在頻道中張貼"
+org_office:
+  alone: "未列出此人的主管或團隊。"
+  door: "前往 %{name} 的辦公室"
+  find_me: "找到我"
+  legend: "螢幕亮起：在座位上。杯子：離開。變淡：離線。"
+  loading: "正在載入辦公室..."
+  open: "開啟辦公室檢視"
+  profile: "個人檔案"
+  team_of: "%{count} 人團隊"
 profile_card:
   audio_call_with: "與 %{name} 進行語音通話"
   contact: "聯絡資訊"

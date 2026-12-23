@@ -2906,6 +2906,15 @@ post_card:
   announcement: "Annonce"
   post: "Publication"
   post_in_channel: "Publier dans le canal"
+org_office:
+  alone: "Aucun responsable ni équipe n'est indiqué pour cette personne."
+  door: "Aller au bureau de %{name}"
+  find_me: "Me trouver"
+  legend: "Écran allumé : à son poste. Tasse : absent. Estompé : hors ligne."
+  loading: "Chargement du bureau..."
+  open: "Ouvrir la vue bureau"
+  profile: "Profil"
+  team_of: "Équipe de %{count}"
 profile_card:
   audio_call_with: "Démarrer un appel audio avec %{name}"
   contact: "Contact"

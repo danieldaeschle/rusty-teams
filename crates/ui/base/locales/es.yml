@@ -1033,3 +1033,12 @@ proposal:
 chat_pop_out:
   new_window: "Abrir en una ventana nueva"
   new_window_thread: "Abrir la conversación en una ventana nueva"
+org_office:
+  alone: "No hay responsable ni equipo indicados para esta persona."
+  door: "Ir a la oficina de %{name}"
+  find_me: "Encontrarme"
+  legend: "Pantalla encendida: en su puesto. Taza: ausente. Atenuado: sin conexión."
+  loading: "Cargando la oficina..."
+  open: "Abrir la vista de oficina"
+  profile: "Perfil"
+  team_of: "Equipo de %{count}"

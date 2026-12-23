@@ -2906,6 +2906,15 @@ post_card:
   announcement: "Ogłoszenie"
   post: "Wpis"
   post_in_channel: "Opublikuj w kanale"
+org_office:
+  alone: "Dla tej osoby nie podano przełożonego ani zespołu."
+  door: "Przejdź do biura: %{name}"
+  find_me: "Znajdź mnie"
+  legend: "Jasny ekran: przy biurku. Kubek: z dala. Wyblakłe: offline."
+  loading: "Ładowanie biura..."
+  open: "Otwórz widok biura"
+  profile: "Profil"
+  team_of: "Zespół: %{count}"
 profile_card:
   audio_call_with: "Rozpocznij połączenie audio z: %{name}"
   contact: "Kontakt"

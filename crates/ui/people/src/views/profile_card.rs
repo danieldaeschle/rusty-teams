@@ -15,7 +15,6 @@ use super::new_chat::Pick;
 use super::new_meeting_dialog::open_new_meeting_with;
 use super::widgets::icon;
 use crate::app_state::{AppEvent, AppHandle, AppState};
-use crate::data::{Presence, PresenceKind, presence_kind_of};
 use crate::people::resolve_names;
 use crate::presence_follow::{notify_when_available, turn_off_notifications};
 use crate::profile_model::{
@@ -31,6 +30,7 @@ const CARD_GAP: f32 = 12.;
 const CARD_MARGIN: f32 = 8.;
 const CLICK_OFFSET: f32 = 4.;
 const PHOTO_SIZE: f32 = 56.;
+pub const OFFICE_BUTTON_TAG: &str = "profile-open-office";
 const PERSON_ROW_AVATAR: f32 = 22.;
 const STATUS_LINES: usize = 3;
 const REPORTS_MAX_HEIGHT: f32 = 168.;
@@ -273,18 +273,9 @@ impl ProfileCard {
             .unwrap_or_else(|| tr("profile_card.unknown_person"))
     }
 
-    fn presence(&self, profile: Option<&PersonProfile>, cx: &App) -> Presence {
-        let directory = self.app.read(cx).directory.presence_of(&self.user_id);
-        match (directory, profile.and_then(|profile| profile.availability)) {
-            (Presence::Live(kind), _) if kind != PresenceKind::Unknown => directory,
-            (_, Some(availability)) => Presence::Live(presence_kind_of(availability)),
-            _ => directory,
-        }
-    }
-
     fn header(&self, profile: Option<&PersonProfile>, failed: bool, cx: &App) -> Div {
         let name = self.display_name(profile, cx);
-        let presence = self.presence(profile, cx);
+        let presence = self.app.read(cx).person_presence(&self.user_id);
         let directory = &self.app.read(cx).directory;
         let photo = with_presence(
             person_avatar(directory, Some(&self.user_id), &name, PHOTO_SIZE),
@@ -743,7 +734,33 @@ impl ProfileCard {
                 );
             }
         }
-        section
+        section.child(self.office_button(cx))
+    }
+
+    /// Our addition: the team drawn as a room, see `org_office`.
+    fn office_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        h_flex()
+            .id("profile-open-office")
+            .debug_selector(|| OFFICE_BUTTON_TAG.into())
+            .h(px(ACTION_HEIGHT))
+            .mt(px(4.))
+            .gap(px(6.))
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .bg(theme::popup_hover())
+            .hover(|button| button.opacity(0.9))
+            .text_size(px(12.5))
+            .text_color(theme::text_soft())
+            .child(icon(IconName::Building2, 14., theme::text_soft()))
+            .child(tr("org_office.open"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let user_id = this.user_id.clone();
+                this.app
+                    .update(cx, |state, cx| state.open_org_office(&user_id, cx));
+                this.close(cx);
+            }))
     }
 
     fn loading_sections(&self) -> Div {

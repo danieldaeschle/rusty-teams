@@ -2906,6 +2906,15 @@ post_card:
   announcement: Annuncio
   post: Post
   post_in_channel: Pubblica nel canale
+org_office:
+  alone: "Per questa persona non sono indicati né responsabile né team."
+  door: "Vai all'ufficio di %{name}"
+  find_me: "Trovami"
+  legend: "Schermo acceso: alla scrivania. Tazza: assente. Sbiadito: offline."
+  loading: "Caricamento dell'ufficio..."
+  open: "Apri la vista ufficio"
+  profile: "Profilo"
+  team_of: "Team di %{count}"
 profile_card:
   audio_call_with: "Avvia una chiamata audio con %{name}"
   contact: Contatto

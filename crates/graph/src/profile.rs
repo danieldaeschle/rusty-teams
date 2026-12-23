@@ -3,8 +3,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use session::{ApiResponse, Method, Request, Scope};
 
-use crate::client::Graph;
+use crate::client::{BATCH_SIZE, Graph};
 use crate::error::Result;
+use crate::page::Page;
 use crate::urls;
 
 const PROFILE_SCOPE: &str = "User.ReadBasic.All";
@@ -57,7 +58,44 @@ impl Graph {
         else {
             return Err(session::Error::api(0, &requests[0].url, Value::Null).into());
         };
+        let reports = self.all_reports(reports).await;
         parse_profile_details(&requests[0].url, profile, manager, reports)
+    }
+
+    /// The answer holds the first 100 people; larger teams go on behind next links. A page that
+    /// fails leaves the people found so far.
+    async fn all_reports(&self, answer: ApiResponse) -> Vec<OrgPerson> {
+        let Some(mut page) = reports_page(answer) else {
+            return Vec::new();
+        };
+        let mut reports = std::mem::take(&mut page.items);
+        while let Ok(Some(mut next)) = self.next_page(&page).await {
+            reports.append(&mut next.items);
+            page = next;
+        }
+        reports
+    }
+
+    /// How many people report to each user, in the order asked. `None` where the directory
+    /// does not say. Counts stop at one page, 100 people.
+    pub async fn direct_report_counts(&self, user_ids: &[String]) -> Result<Vec<Option<usize>>> {
+        let mut counts = Vec::with_capacity(user_ids.len());
+        for chunk in user_ids.chunks(BATCH_SIZE) {
+            let requests: Vec<Request> = chunk
+                .iter()
+                .map(|user_id| Request::get(urls::user_direct_reports(user_id)))
+                .collect();
+            let answers = self
+                .session()
+                .batch(&requests, &Scope::graph(PROFILE_SCOPE))
+                .await?;
+            counts.extend(
+                answers
+                    .into_iter()
+                    .map(|answer| reports_page(answer).map(|page| page.items.len())),
+            );
+        }
+        Ok(counts)
     }
 
     pub async fn user_mail(&self, user_id: &str) -> Result<Option<String>> {
@@ -84,7 +122,7 @@ fn parse_profile_details(
     url: &str,
     profile: ApiResponse,
     manager: ApiResponse,
-    reports: ApiResponse,
+    direct_reports: Vec<OrgPerson>,
 ) -> Result<ProfileDetails> {
     if !profile.is_success() {
         return Err(session::Error::api(profile.status, url, profile.body).into());
@@ -93,17 +131,18 @@ fn parse_profile_details(
         .is_success()
         .then(|| serde_json::from_value(manager.body).ok())
         .flatten();
-    let direct_reports = reports
-        .is_success()
-        .then(|| reports.body.get("value").cloned())
-        .flatten()
-        .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default();
     Ok(ProfileDetails {
         user: serde_json::from_value(profile.body)?,
         manager,
         direct_reports,
     })
+}
+
+fn reports_page(answer: ApiResponse) -> Option<Page<OrgPerson>> {
+    if !answer.is_success() {
+        return None;
+    }
+    Page::parse(answer.body, Scope::graph(PROFILE_SCOPE)).ok()
 }
 
 fn schedule_body(mail: &str, now: DateTime<Utc>) -> Value {
@@ -188,7 +227,7 @@ mod tests {
             "u",
             answer(200, profile),
             answer(200, manager),
-            answer(200, reports),
+            reports_page(answer(200, reports)).unwrap().items,
         )
         .unwrap();
         assert_eq!(details.user.display_name.as_deref(), Some("Ada Lovelace"));
@@ -207,11 +246,26 @@ mod tests {
             "u",
             answer(200, json!({"id": "u1"})),
             answer(404, json!({})),
-            answer(403, json!({})),
+            Vec::new(),
         )
         .unwrap();
         assert!(details.manager.is_none());
         assert!(details.direct_reports.is_empty());
+    }
+
+    #[test]
+    fn a_reports_page_keeps_its_next_link_and_a_refusal_is_no_page() {
+        let page = reports_page(answer(
+            200,
+            json!({
+                "value": [{"id": "r1"}, {"id": "r2"}],
+                "@odata.nextLink": "https://graph.microsoft.com/v1.0/next-page",
+            }),
+        ))
+        .unwrap();
+        assert_eq!(page.items.len(), 2);
+        assert!(page.next_link.is_some());
+        assert!(reports_page(answer(403, json!({}))).is_none());
     }
 
     #[test]
@@ -220,7 +274,7 @@ mod tests {
             "u",
             answer(404, json!({})),
             answer(200, json!({"id": "m"})),
-            answer(200, json!({"value": []})),
+            Vec::new(),
         );
         assert!(failed.is_err());
     }

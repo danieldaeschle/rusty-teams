@@ -3278,3 +3278,12 @@ out_of_office:
   saving: "Salvando..."
   save_failed: "Não foi possível salvar as configurações de ausência temporária"
   conflict: "As configurações de ausência temporária foram alteradas no Outlook. As configurações mais recentes foram recarregadas."
+org_office:
+  alone: "Não há gestor nem equipe registrados para esta pessoa."
+  door: "Ir para o escritório de %{name}"
+  find_me: "Encontrar-me"
+  legend: "Tela acesa: na mesa. Xícara: ausente. Esmaecido: offline."
+  loading: "Carregando o escritório..."
+  open: "Abrir a visão de escritório"
+  profile: "Perfil"
+  team_of: "Equipe de %{count}"

@@ -2906,6 +2906,15 @@ post_card:
   announcement: "Announcement"
   post: "Post"
   post_in_channel: "Post in channel"
+org_office:
+  alone: "No manager or team is listed for this person."
+  door: "Go to %{name}'s office"
+  find_me: "Find me"
+  legend: "Bright screen: at their desk. Cup: away. Faded: offline."
+  loading: "Loading the office..."
+  open: "Open office view"
+  profile: "Profile"
+  team_of: "Team of %{count}"
 profile_card:
   audio_call_with: "Start an audio call with %{name}"
   contact: "Contact"

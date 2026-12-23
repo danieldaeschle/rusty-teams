@@ -179,6 +179,8 @@ pub enum AppEvent {
     Calendar(CalendarRequest),
     Settings(crate::settings_section::SettingsSection),
     Profile,
+    /// Show the office of this person's team, or close it.
+    OrgOffice(Option<String>),
     Call,
     Ring,
     LiveMeeting,

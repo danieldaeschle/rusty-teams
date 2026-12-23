@@ -1018,3 +1018,12 @@ attachments:
 chat_pop_out:
   new_window: "Openen in nieuw venster"
   new_window_thread: "Gesprek openen in nieuw venster"
+org_office:
+  alone: "Voor deze persoon is geen manager of team bekend."
+  door: "Naar het kantoor van %{name}"
+  find_me: "Vind mij"
+  legend: "Helder scherm: aan het bureau. Kopje: afwezig. Vervaagd: offline."
+  loading: "Kantoor laden..."
+  open: "Kantoorweergave openen"
+  profile: "Profiel"
+  team_of: "Team van %{count}"

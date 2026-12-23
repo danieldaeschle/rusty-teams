@@ -2906,6 +2906,15 @@ post_card:
   announcement: "Oznámenie"
   post: "Príspevok"
   post_in_channel: "Pridať príspevok do kanála"
+org_office:
+  alone: "Pre túto osobu nie je uvedený nadriadený ani tím."
+  door: "Prejsť do kancelárie: %{name}"
+  find_me: "Nájsť ma"
+  legend: "Svietiaca obrazovka: pri stole. Šálka: preč. Vyblednuté: offline."
+  loading: "Načítava sa kancelária..."
+  open: "Otvoriť zobrazenie kancelárie"
+  profile: "Profil"
+  team_of: "Tím: %{count}"
 profile_card:
   audio_call_with: "Začať hlasový hovor s používateľom %{name}"
   contact: "Kontakt"

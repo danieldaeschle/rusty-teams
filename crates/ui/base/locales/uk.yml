@@ -2906,6 +2906,15 @@ post_card:
   announcement: "Оголошення"
   post: "Допис"
   post_in_channel: "Опублікувати в каналі"
+org_office:
+  alone: "Для цієї особи не вказано керівника чи команду."
+  door: "До офісу: %{name}"
+  find_me: "Знайти мене"
+  legend: "Яскравий екран: на місці. Чашка: відійшов. Блідо: не в мережі."
+  loading: "Завантаження офісу..."
+  open: "Відкрити вигляд офісу"
+  profile: "Профіль"
+  team_of: "Команда: %{count}"
 profile_card:
   audio_call_with: "Почати аудіовиклик із %{name}"
   contact: "Контакт"

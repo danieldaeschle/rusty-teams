@@ -8,5 +8,5 @@ use app_ui_kit::theme;
 use app_widgets::{active_locale, i18n};
 use state::{
     app_state, backend, call, channel_menu, chat_actions, data, demo, external_browser, notice,
-    out_of_office, people, presence_follow, profile_model, sidebar_model, team_admin,
+    org_office, out_of_office, people, presence_follow, profile_model, sidebar_model, team_admin,
 };

@@ -2581,6 +2581,15 @@ post_card:
   announcement: "アナウンス"
   post: "投稿"
   post_in_channel: "チャネルに投稿"
+org_office:
+  alone: "この人の上司もチームも登録されていません。"
+  door: "%{name} のオフィスへ移動"
+  find_me: "自分を表示"
+  legend: "明るい画面: 在席中。カップ: 離席中。薄い表示: オフライン。"
+  loading: "オフィスを読み込んでいます..."
+  open: "オフィス表示を開く"
+  profile: "プロフィール"
+  team_of: "%{count} 人のチーム"
 profile_card:
   audio_call_with: "%{name} と音声通話を開始"
   contact: "連絡先"

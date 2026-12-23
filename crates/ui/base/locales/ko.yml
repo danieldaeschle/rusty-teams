@@ -2906,6 +2906,15 @@ post_card:
   announcement: "알림"
   post: "게시"
   post_in_channel: "채널에 게시"
+org_office:
+  alone: "이 사람의 관리자나 팀이 등록되어 있지 않습니다."
+  door: "%{name}의 사무실로 이동"
+  find_me: "내 자리 찾기"
+  legend: "밝은 화면: 자리에 있음. 컵: 자리 비움. 흐리게: 오프라인."
+  loading: "사무실을 불러오는 중..."
+  open: "사무실 보기 열기"
+  profile: "프로필"
+  team_of: "%{count}명 팀"
 profile_card:
   audio_call_with: "%{name}에서 음성 통화 시작"
   contact: "연락처"

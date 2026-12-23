@@ -2906,6 +2906,15 @@ post_card:
   announcement: "公告"
   post: "帖子"
   post_in_channel: "在频道中发布"
+org_office:
+  alone: "未列出此人的经理或团队。"
+  door: "前往 %{name} 的办公室"
+  find_me: "找到我"
+  legend: "屏幕亮起：在座位上。杯子：离开。变淡：脱机。"
+  loading: "正在加载办公室..."
+  open: "打开办公室视图"
+  profile: "个人资料"
+  team_of: "%{count} 人团队"
 profile_card:
   audio_call_with: "向 %{name} 发起音频通话"
   contact: "联系方式"

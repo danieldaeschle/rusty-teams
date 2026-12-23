@@ -5,6 +5,7 @@ pub mod chat_menu;
 mod meeting_print;
 pub mod new_chat;
 pub mod new_meeting_dialog;
+pub mod org_office;
 pub mod out_of_office_dialog;
 pub mod profile_card;
 pub mod room_field;

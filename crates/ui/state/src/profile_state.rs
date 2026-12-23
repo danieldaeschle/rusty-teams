@@ -16,7 +16,10 @@ pub struct ProfileEntry {
     pub profile: Option<Arc<PersonProfile>>,
     pub fetching: bool,
     pub failed: bool,
-    fetched_at: Option<Instant>,
+    pub(crate) fetched_at: Option<Instant>,
+    /// How many people report to this person, known before their profile is.
+    pub(crate) reports: Option<usize>,
+    pub(crate) reports_asked: bool,
 }
 
 impl ProfileEntry {
@@ -222,6 +225,7 @@ impl AppState {
     }
 
     pub fn open_chat_with(&mut self, user_id: &str, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::OrgOffice(None));
         let times_left = self.times_left;
         self.with_one_on_one(user_id, cx, move |state, chat_id, cx| {
             state.show_started_chat(Selection::Chat(chat_id.to_owned()), times_left, cx)

@@ -2906,6 +2906,15 @@ post_card:
   announcement: "Ankündigung"
   post: "Beitrag"
   post_in_channel: "Im Kanal posten"
+org_office:
+  alone: "Für diese Person ist weder Führungskraft noch Team hinterlegt."
+  door: "Zum Büro von %{name}"
+  find_me: "Zu mir"
+  legend: "Heller Bildschirm: am Platz. Tasse: abwesend. Blass: offline."
+  loading: "Büro wird geladen..."
+  open: "Büroansicht öffnen"
+  profile: "Profil"
+  team_of: "Team mit %{count}"
 profile_card:
   audio_call_with: "Audioanruf mit %{name} starten"
   contact: "Kontakt"

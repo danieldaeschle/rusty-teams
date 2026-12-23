@@ -1712,6 +1712,78 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn the_org_office_seats_a_crowded_team_and_walks_between_rooms(cx: &mut TestAppContext) {
+        use crate::views::org_office::{DIALOG_TAG, DOOR_TAG, HEAD_TAG, desk_tag};
+        const LEA: &str = "demo-lea";
+        const OMAR: &str = "demo-omar";
+        const PRIYA: &str = "demo-priya";
+        const HENRIK: &str = "demo-henrik";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                for id in [LEA, OMAR, PRIYA, HENRIK] {
+                    // `fetching` keeps the demo loader, which runs on its own thread, out.
+                    let entry = state.profiles.entry(id.to_owned()).or_default();
+                    entry.fetching = true;
+                    entry.profile = crate::demo_profiles::profile(id).map(Arc::new);
+                }
+                state.open_org_office(LEA, cx);
+            })
+        });
+        let desk = |visual: &mut VisualTestContext, index: usize| {
+            visual.debug_bounds(Box::leak(desk_tag(index).into_boxed_str()))
+        };
+        let team = app.read_with(&visual, |state, _| state.team_size(OMAR));
+        assert!(team > 40);
+        collect(&mut visual, None);
+        let lea = app.read_with(&visual, |state, _| match state.org_office_of(LEA) {
+            ::state::org_office::OrgOffice::Room(room) => {
+                room.team.iter().position(|person| person.id == LEA)
+            }
+            _ => None,
+        });
+        let seat = desk(&mut visual, lea.expect("Lea in her team")).expect("Lea's desk");
+        let dialog = visual.debug_bounds(DIALOG_TAG).expect("office drawn");
+        assert!(seat.bottom() <= dialog.bottom(), "opens with Lea in view");
+        for (width, height) in [(640., 480.), (900., 700.), (1280., 800.)] {
+            visual.simulate_resize(size(px(width), px(height)));
+            collect(&mut visual, None);
+            let dialog = visual.debug_bounds(DIALOG_TAG).expect("office drawn");
+            assert!(dialog.left() >= px(0.) && dialog.right() <= px(width));
+            assert!(dialog.top() >= px(0.) && dialog.bottom() <= px(height));
+            let head = visual.debug_bounds(HEAD_TAG).expect("the manager's desk");
+            assert!(head.top() >= dialog.top() && head.bottom() <= dialog.bottom());
+            let desks: Vec<_> = (0..team)
+                .map(|index| desk(&mut visual, index).expect("a desk"))
+                .collect();
+            for (index, seat) in desks.iter().enumerate() {
+                assert!(seat.left() >= dialog.left() && seat.right() <= dialog.right());
+                for other in &desks[..index] {
+                    assert!(!seat.intersects(other), "desks overlap at {width}");
+                }
+            }
+        }
+
+        // Priya's room has a door up to Henrik, whose desks lead back down to her.
+        visual.update(|_, cx| app.update(cx, |state, cx| state.open_org_office(PRIYA, cx)));
+        collect(&mut visual, None);
+        let door = visual.debug_bounds(DOOR_TAG).expect("a door up");
+        visual.simulate_click(door.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(DOOR_TAG).is_none(), "Henrik is the top");
+        let priya = desk(&mut visual, 1).expect("Priya's desk");
+        assert!(desk(&mut visual, 2).is_none());
+        visual.simulate_click(priya.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(DOOR_TAG).is_some(), "back in her room");
+
+        visual.simulate_keystrokes("escape");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(DIALOG_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
     fn own_avatar_matches_the_teams_me_control(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);

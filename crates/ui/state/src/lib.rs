@@ -50,6 +50,7 @@ pub mod message_actions;
 pub mod notice;
 pub mod notify;
 pub mod org_actions;
+pub mod org_office;
 pub mod org_watch;
 pub mod out_of_office;
 pub mod outbox;
