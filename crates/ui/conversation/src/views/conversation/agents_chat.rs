@@ -16,7 +16,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Selectable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -4432,8 +4432,28 @@ impl ConversationView {
                 .map(|profile| profile.name.clone())
                 .unwrap_or_else(|| tr("conversation.agents.choose_agent"));
 
-            let (model_label, model_entries, refresh_choice) =
+            let (model_label, model_entries, refresh_choice, models_loading) =
                 self.build_model_selector(selected.as_ref(), cx);
+            // A menu keeps the items it opened with: one opened while the list loads would show
+            // none of the models that arrive. It opens once they are there.
+            let model_selector = if models_loading {
+                Button::new("agents-chat-model-loading")
+                    .outline()
+                    .w_full()
+                    .label(model_label)
+                    .icon(IconName::ChevronDown)
+                    .disabled(true)
+                    .into_any_element()
+            } else {
+                panel_dropdown(
+                    "agents-chat-model",
+                    model_label,
+                    model_entries,
+                    refresh_choice,
+                    Anchor::TopRight,
+                )
+                .into_any_element()
+            };
 
             Some(
                 h_flex()
@@ -4449,13 +4469,7 @@ impl ConversationView {
                         None,
                         Anchor::TopLeft,
                     )))
-                    .child(div().flex_1().min_w_0().child(panel_dropdown(
-                        "agents-chat-model",
-                        model_label,
-                        model_entries,
-                        refresh_choice,
-                        Anchor::TopRight,
-                    ))),
+                    .child(div().flex_1().min_w_0().child(model_selector)),
             )
         };
         let open_session_button = (can_open_terminal && !busy).then(|| {
@@ -4546,9 +4560,14 @@ impl ConversationView {
         &self,
         selected: Option<&agents::AgentProfile>,
         cx: &mut Context<Self>,
-    ) -> (String, Vec<MenuEntry>, Option<(String, Choice)>) {
+    ) -> (String, Vec<MenuEntry>, Option<(String, Choice)>, bool) {
         let Some(profile) = selected else {
-            return (tr("conversation.agents.model_default"), Vec::new(), None);
+            return (
+                tr("conversation.agents.model_default"),
+                Vec::new(),
+                None,
+                false,
+            );
         };
         let this = cx.entity();
         let agent_id = profile.id.clone();
@@ -4655,7 +4674,7 @@ impl ConversationView {
             ))
         };
 
-        (button_label, entries, refresh_choice)
+        (button_label, entries, refresh_choice, loading)
     }
 }
 
