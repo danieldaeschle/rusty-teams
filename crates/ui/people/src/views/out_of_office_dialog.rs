@@ -500,7 +500,8 @@ impl Render for OutOfOfficeForm {
             || self.saving
             || missing_snapshot
             || state.out_of_office_saving;
-        let schedule_disabled = busy || schedule_unresolved;
+        let fields_disabled = busy || !self.enabled;
+        let schedule_disabled = fields_disabled || schedule_unresolved;
         let selected_audience = match self.external_audience {
             ExternalAudience::All => 1,
             ExternalAudience::ContactsOnly | ExternalAudience::None => 0,
@@ -568,7 +569,7 @@ impl Render for OutOfOfficeForm {
                             .child(tr("out_of_office.intro")),
                     ),
             )
-            .when(self.enabled, |form| {
+            .map(|form| {
                 let info_tooltip = tr("out_of_office.message_info");
                 form.child(
                     v_flex()
@@ -583,7 +584,11 @@ impl Render for OutOfOfficeForm {
                                     div()
                                         .debug_selector(|| "out-of-office-message-label".into())
                                         .text_size(px(LABEL_SIZE))
-                                        .text_color(theme::text())
+                                        .text_color(if fields_disabled {
+                                            theme::text_muted()
+                                        } else {
+                                            theme::text()
+                                        })
                                         .child(tr("out_of_office.message_label")),
                                 )
                                 .child(
@@ -598,7 +603,7 @@ impl Render for OutOfOfficeForm {
                                         .child(icon(IconName::Info, 14., theme::text_muted())),
                                 ),
                         )
-                        .child(Self::message_box(&self.internal_input, busy)),
+                        .child(Self::message_box(&self.internal_input, fields_disabled)),
                 )
                 .child(
                     div()
@@ -606,7 +611,7 @@ impl Render for OutOfOfficeForm {
                         .child(
                             Checkbox::new("out-of-office-outside-org")
                                 .label(tr("out_of_office.outside_org"))
-                                .disabled(busy)
+                                .disabled(fields_disabled)
                                 .checked(self.send_outside_org)
                                 .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                     this.dirty = true;
@@ -623,7 +628,7 @@ impl Render for OutOfOfficeForm {
                             .gap(px(8.))
                             .child(
                                 RadioGroup::vertical("out-of-office-external-audience")
-                                    .disabled(busy)
+                                    .disabled(fields_disabled)
                                     .selected_index(Some(selected_audience))
                                     .child(
                                         Radio::new("out-of-office-contacts-only")
@@ -645,7 +650,7 @@ impl Render for OutOfOfficeForm {
                                         cx.notify();
                                     })),
                             )
-                            .child(Self::message_box(&self.external_input, busy)),
+                            .child(Self::message_box(&self.external_input, fields_disabled)),
                     )
                 })
                 .child(
@@ -654,7 +659,7 @@ impl Render for OutOfOfficeForm {
                         .child(
                             Checkbox::new("out-of-office-scheduled")
                                 .label(tr("out_of_office.time_period"))
-                                .disabled(busy)
+                                .disabled(fields_disabled)
                                 .checked(self.scheduled)
                                 .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                     this.dirty = true;

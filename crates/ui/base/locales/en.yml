@@ -2860,17 +2860,17 @@ out_of_office:
   turn_on: Turn on automatic replies
   intro: "Set up a message to let others know you're on vacation or not available to reply. Your out of office status will also sync with your Outlook calendar."
   message_label: "Out of office message"
-  message_info: "Your message will appear when people open your profile or reach out to you in Teams. This message will also be sent as an automatic reply in Outlook."
+  message_info: "Your message will appear when people contact you in Teams or open your profile. It'll also be sent as an automatic reply in Outlook."
   message_placeholder: Type your out of office message here
   outside_org: Send replies outside my organization
-  contacts_only: Contacts only
-  all_outside: Anyone outside my organization
+  contacts_only: "Only to my contacts"
+  all_outside: "All external senders"
   external_placeholder: Type your out of office message for people outside your organization
   time_period: Send replies only during a time period
   start: Start
   end: End
   err_empty_message: Enter an automatic reply message
-  err_order: End time must be after start time
+  err_order: "End time should be later than Start time"
   err_date: Choose a start and end date
   err_time: Enter a valid start and end time
   loading: "Loading out of office settings..."
