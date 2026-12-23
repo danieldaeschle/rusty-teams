@@ -325,6 +325,8 @@ settings:
     show_preview: İleti önizlemesini göster
     channel_mentions: Kanal @bahsetmeleri
     everyone_mentions: Sohbetteki herkese yönelik @bahsetmeler
+    in_app_only: "Bildirimleri yalnızca Rusty Teams içinde göster"
+    in_app_only_detail: "Kartlar ana pencerenin köşesinde görünür; ayrı pencere veya masaüstü bildirimi açılmaz. Yalnızca pencere ekrandayken görülür"
     personal_mentions: Kişisel @bahsetmeler
     show_preview_detail: "Kapalı: yalnızca \"Yeni ileti\""
     team_mentions: Ekip @bahsetmeleri

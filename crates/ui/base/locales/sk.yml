@@ -325,6 +325,8 @@ settings:
     show_preview: Zobraziť ukážku správy
     channel_mentions: "@zmienky kanála"
     everyone_mentions: "@zmienky všetkých v chate"
+    in_app_only: "Zobrazovať upozornenia iba v Rusty Teams"
+    in_app_only_detail: "Karty sa zobrazujú v rohu hlavného okna, bez vlastných okien a bez upozornení na ploche. Vidno ich iba vtedy, keď je okno na obrazovke"
     personal_mentions: "Osobné @zmienky"
     show_preview_detail: "Vypnuté: iba \"Nová správa\""
     team_mentions: "@zmienky tímu"

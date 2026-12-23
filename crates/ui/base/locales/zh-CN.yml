@@ -325,6 +325,8 @@ settings:
     show_preview: 显示消息预览
     channel_mentions: "@提及频道"
     everyone_mentions: "@提及聊天中的所有人"
+    in_app_only: "仅在 Rusty Teams 内显示通知"
+    in_app_only_detail: "卡片显示在主窗口的角落，不会打开单独的窗口，也没有桌面通知。仅当窗口显示在屏幕上时才能看到"
     personal_mentions: "@提及我"
     show_preview_detail: "关闭后仅显示“新消息”"
     team_mentions: "@提及团队"

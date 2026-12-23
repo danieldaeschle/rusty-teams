@@ -325,6 +325,8 @@ settings:
     show_preview: Mostrar prévia da mensagem
     channel_mentions: "@Menções ao canal"
     everyone_mentions: "@Menções a todos no chat"
+    in_app_only: "Mostrar notificações somente no Rusty Teams"
+    in_app_only_detail: "Os cartões aparecem no canto da janela principal, sem janelas próprias e sem notificações da área de trabalho. Visíveis somente enquanto a janela está na tela"
     personal_mentions: "@Menções pessoais"
     show_preview_detail: "Desativado: apenas \"Nova mensagem\""
     team_mentions: "@Menções à equipe"

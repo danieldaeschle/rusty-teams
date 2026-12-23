@@ -325,6 +325,8 @@ settings:
     show_preview: عرض معاينة الرسالة
     channel_mentions: "الإشارات في القنوات @"
     everyone_mentions: "الإشارات للجميع في الدردشة @"
+    in_app_only: "إظهار الإشعارات داخل Rusty Teams فقط"
+    in_app_only_detail: "تظهر البطاقات في زاوية النافذة الرئيسية، دون نوافذ خاصة بها ودون إشعارات سطح مكتب. لا تُرى إلا عندما تكون النافذة على الشاشة"
     personal_mentions: "الإشارات الشخصية @"
     show_preview_detail: "عند التعطيل: \"رسالة جديدة\" فقط"
     team_mentions: "الإشارات للفريق @"

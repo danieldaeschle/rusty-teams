@@ -303,6 +303,8 @@ settings:
     schedule_error: "Could not save the weekly pause."
     turn_off_all: Turn off all notifications
     turn_off_all_detail: "No toasts, desktop notifications, sounds, ringing, meeting reminders, or taskbar flashing. Unread badges stay"
+    in_app_only: Show notifications inside Rusty Teams only
+    in_app_only_detail: "Cards appear in the corner of the main window, with no windows of their own and no desktop notifications. Only seen while the window is on screen"
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"
     play_sounds: Play sounds with notifications

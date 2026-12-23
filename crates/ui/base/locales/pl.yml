@@ -325,6 +325,8 @@ settings:
     show_preview: Pokazuj podgląd wiadomości
     channel_mentions: "@wzmianki kanału"
     everyone_mentions: "@wzmianki wszystkich na czacie"
+    in_app_only: "Pokazuj powiadomienia tylko w Rusty Teams"
+    in_app_only_detail: "Karty pojawiają się w rogu głównego okna, bez osobnych okien i bez powiadomień pulpitu. Widoczne tylko wtedy, gdy okno jest na ekranie"
     personal_mentions: "Osobiste @wzmianki"
     show_preview_detail: "Wyłączone: tylko \"Nowa wiadomość\""
     team_mentions: "@wzmianki zespołu"
