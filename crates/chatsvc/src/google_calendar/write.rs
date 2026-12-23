@@ -17,15 +17,14 @@ pub struct GoogleEventDraft {
     /// Place shown instead of the join link, which is in the description too.
     pub location: Option<String>,
     pub join_url: Option<String>,
-    /// The iCal UID of the copies in other calendars. Without a join link nothing else tells
-    /// that they are one meeting.
-    pub ical_uid: Option<String>,
     pub repeat: Repeat,
     /// Shows the time as free. Google has no other Show as states for an event.
     pub transparent: bool,
     pub private: bool,
     /// `None` keeps the reminders of the Google calendar.
     pub reminder: Option<EventReminder>,
+    /// iCal UID of the copies in other calendars, for an event without a link to match them by.
+    pub shared_uid: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +34,9 @@ pub struct LocalTimes {
     pub iana_zone: String,
 }
 
+/// Private extended property with the `shared_uid`. It stays on the organizer's copy: as the
+/// event's `iCalUID`, the guests would get it from two organizers when Outlook invites them too.
+pub(super) const SHARED_UID_PROPERTY: &str = "rustyTeamsSharedUid";
 const TEAMS_HOST: &str = "teams.microsoft.com";
 const LOCAL_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 
@@ -59,11 +61,11 @@ impl From<&NewEvent> for GoogleEventDraft {
             details: event.details.clone(),
             location: event.location_line(),
             join_url: None,
-            ical_uid: None,
             repeat: event.repeat,
             transparent: event.show_as == ShowAs::Free,
             private: event.options.private,
             reminder: event.options.reminder,
+            shared_uid: None,
         }
     }
 }
@@ -184,9 +186,6 @@ pub fn google_event_body(draft: &GoogleEventDraft) -> Value {
     if !description.is_empty() {
         body["description"] = json!(description);
     }
-    if let Some(uid) = &draft.ical_uid {
-        body["iCalUID"] = json!(uid);
-    }
     if draft.transparent {
         body["transparency"] = json!("transparent");
     }
@@ -201,6 +200,9 @@ pub fn google_event_body(draft: &GoogleEventDraft) -> Value {
             }
         };
         body["reminders"] = json!({"useDefault": false, "overrides": overrides});
+    }
+    if let Some(uid) = &draft.shared_uid {
+        body["extendedProperties"] = json!({"private": {SHARED_UID_PROPERTY: uid}});
     }
     if let Some(rrule) = rrule_for_repeat(draft.repeat, series_start) {
         body["recurrence"] = json!([rrule]);
@@ -243,12 +245,28 @@ mod tests {
             details: "Notes".into(),
             location: None,
             join_url: Some("https://teams.microsoft.com/l/meetup-join/x".into()),
-            ical_uid: None,
             repeat,
             transparent: false,
             private: false,
             reminder: None,
+            shared_uid: None,
         }
+    }
+
+    #[test]
+    fn the_shared_uid_reads_back_and_is_not_sent_to_guests() {
+        let mut body = google_event_body(&GoogleEventDraft {
+            shared_uid: Some("outlook-uid".into()),
+            ..draft(Repeat::Never)
+        });
+        assert!(body.get("iCalUID").is_none());
+        body["id"] = json!("evt");
+        body["iCalUID"] = json!("evt@google.com");
+        let events =
+            crate::google_calendar::parse_google_events(&json!({"items": [body]}), None, None);
+        assert_eq!(events[0].ical_uid.as_deref(), Some("outlook-uid"));
+        let plain = google_event_body(&draft(Repeat::Never));
+        assert!(plain.get("extendedProperties").is_none());
     }
 
     #[test]

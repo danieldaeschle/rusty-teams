@@ -142,6 +142,7 @@ impl NewEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreatedEvent {
     pub id: String,
+    pub ical_uid: Option<String>,
     pub join_url: Option<String>,
     pub ical_uid: Option<String>,
 }
@@ -708,6 +709,10 @@ pub fn event_update_body(original: &NewEvent, edited: &NewEvent, current: &Value
 pub fn parse_created_event(body: &Value) -> Option<CreatedEvent> {
     Some(CreatedEvent {
         id: body.get("id")?.as_str()?.to_owned(),
+        ical_uid: body
+            .get("iCalUId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         join_url: body
             .pointer("/onlineMeeting/joinUrl")
             .and_then(Value::as_str)
@@ -1486,13 +1491,13 @@ mod tests {
 
     #[test]
     fn the_created_event_carries_its_id_and_join_link() {
-        let body = json!({"id": "AAMk", "iCalUId": "uid", "onlineMeeting": {"joinUrl": "https://teams.microsoft.com/meet/1"}});
+        let body = json!({"id": "AAMk", "iCalUId": "uid-1", "onlineMeeting": {"joinUrl": "https://example.invalid/join"}});
         assert_eq!(
             parse_created_event(&body),
             Some(CreatedEvent {
                 id: "AAMk".into(),
-                join_url: Some("https://teams.microsoft.com/meet/1".into()),
-                ical_uid: Some("uid".into()),
+                ical_uid: Some("uid-1".into()),
+                join_url: Some("https://example.invalid/join".into()),
             })
         );
         assert_eq!(parse_created_event(&json!({})), None);
