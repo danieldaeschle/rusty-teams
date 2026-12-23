@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -10,9 +10,9 @@ use store::Store;
 use super::runs::AgentRun;
 
 const RUNS_KEY: &str = "agents.runs";
-/// The last run this version of the app saved. An earlier version does not know the key: runs
-/// with a higher id are its own ([`load_last_run`]).
-const LAST_RUN_KEY: &str = "agents.last_run";
+/// [`SavedRuns`] of the last save. An earlier version of the app does not know the key, and
+/// leaves it as it is.
+const SAVED_RUNS_KEY: &str = "agents.saved_runs";
 const PANEL_SESSIONS_KEY: &str = "agents.panel_sessions";
 const UNCONFIRMED_PANEL_SESSIONS_KEY: &str = "agents.panel_unconfirmed_sessions";
 const PANEL_PROCESSES_KEY: &str = "agents.panel_processes";
@@ -1235,10 +1235,12 @@ pub fn load_runs(store: &Store) -> Vec<AgentRun> {
 /// of those places.
 /// False when the store refused.
 pub fn save_runs(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) -> bool {
-    let last = runs.iter().map(|run| run.id).max().unwrap_or(0).to_string();
+    let Ok(saved) = serde_json::to_string(&SavedRuns::of(runs)) else {
+        return false;
+    };
     kept_runs(runs, kept_apart).is_some_and(|json| {
         store
-            .set_metas(&[(RUNS_KEY, &json), (LAST_RUN_KEY, &last)])
+            .set_metas(&[(RUNS_KEY, &json), (SAVED_RUNS_KEY, &saved)])
             .is_ok()
     })
 }
@@ -1248,9 +1250,29 @@ pub fn save_runs_only(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64
     kept_runs(runs, kept_apart).is_some_and(|json| store.set_meta(RUNS_KEY, &json).is_ok())
 }
 
-/// `None` when this version saved no runs yet.
-pub fn load_last_run(store: &Store) -> Option<u64> {
-    store.meta(LAST_RUN_KEY).ok().flatten()?.parse().ok()
+/// The runs as this version of the app saved them last: what differs since was an earlier
+/// version's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedRuns {
+    /// The highest id. The runs after it are the earlier version's.
+    pub last: u64,
+    pub dismissed: BTreeSet<u64>,
+}
+
+impl SavedRuns {
+    pub fn of(runs: &[AgentRun]) -> Self {
+        let dismissed = runs.iter().filter(|run| run.dismissed);
+        SavedRuns {
+            last: runs.iter().map(|run| run.id).max().unwrap_or(0),
+            dismissed: dismissed.map(|run| run.id).collect(),
+        }
+    }
+
+    /// `None` when this version saved no runs yet.
+    pub fn load(store: &Store) -> Option<Self> {
+        let json = store.meta(SAVED_RUNS_KEY).ok().flatten()?;
+        serde_json::from_str(&json).ok()
+    }
 }
 
 fn kept_runs(runs: &[AgentRun], kept_apart: &HashSet<u64>) -> Option<String> {

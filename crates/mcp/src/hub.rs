@@ -2801,10 +2801,14 @@ fn may_upload(state: &HubState, proposal: &Proposal, target: store::OutboxTarget
     state
         .pending
         .get(conversation_id)
-        .is_some_and(|current| current.id == proposal.id)
-        && (!proposal.direct
-            || (effective_policy(state).can_write(kind, conversation_id)
-                && !needs_review(state, conversation_id, proposal.writer.as_deref())))
+        .filter(|current| current.id == proposal.id)
+        // Its writer as it is called now: the session may have got another id since the upload
+        // began, and holds its write window under that one.
+        .is_some_and(|current| {
+            !proposal.direct
+                || (effective_policy(state).can_write(kind, conversation_id)
+                    && !needs_review(state, conversation_id, current.writer.as_deref()))
+        })
 }
 
 fn effective_policy(state: &HubState) -> AgentPolicy {
@@ -3999,6 +4003,28 @@ mod tests {
         assert!(hub.may_upload(&draft, store::OutboxTarget::Flat));
         propose(&hub, "c1", "replacement");
         assert!(!hub.may_upload(&draft, store::OutboxTarget::Flat));
+    }
+
+    #[test]
+    fn a_direct_upload_goes_on_when_its_session_gets_another_id() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        hub.session_token("s1");
+        let writer = Some("session:s1".to_owned());
+        let until = Utc::now() + chrono::Duration::minutes(5);
+        hub.grant_free_writing("c1", until, writer.clone(), None, false);
+        let draft = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".into(),
+                direct: true,
+                writer,
+                session_id: Some("s1".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(hub.begin_upload(&draft));
+        assert!(hub.may_upload(&draft, store::OutboxTarget::Flat));
+        hub.rename_session("s1", "s2", true);
+        assert!(hub.may_upload(&draft, store::OutboxTarget::Flat));
     }
 
     fn propose_file(hub: &AgentHub, direct: bool) -> Proposal {

@@ -676,7 +676,11 @@ impl AgentRuns {
             VecDeque::from(restored.resume_queue),
             restored.kills,
         );
-        if interrupted {
+        // Also what an earlier version saved: from here on its runs are known.
+        let unknown = !runs.is_empty()
+            && !held_outdated
+            && run_store::SavedRuns::load(&store) != Some(run_store::SavedRuns::of(&runs));
+        if interrupted || unknown {
             // No run carries a wakeup yet (`arm_wakeups`).
             save_runs(&store, &runs, &HashSet::new());
         }
@@ -4129,20 +4133,29 @@ pub(super) mod tests {
             ..finished_run(3)
         };
         assert!(saved_there(&with(vec![renamed])).is_empty());
+        // The user dismissed its card there, or stopped a message before it started.
+        let mut dismissed = runs.clone();
+        dismissed[0].dismissed = true;
+        assert!(saved_there(&dismissed).is_empty());
+        let stopped = AgentRun {
+            id: 3,
+            state: RunState::Stopped,
+            ..not_started.clone()
+        };
+        assert!(saved_there(&with(vec![stopped])).is_empty());
         // Or it may have: run 3 has left the history.
         assert!(saved_there(&with(vec![not_started])).is_empty());
 
-        // The next start deletes it, before it saves the runs as its own.
+        // The next start deletes it, and knows that version's runs from then on: a wakeup held
+        // later is not taken for one from before them.
         cx.update(|cx| {
             let reloaded = cx.new(|cx| AgentRuns::new(app.clone(), cx));
             assert!(held().is_empty());
-            reloaded.update(cx, |runs, cx| {
-                assert!(runs.wakeup_of("session-1").is_none());
-                runs.persist(cx);
-            });
-            assert_eq!(run_store::load_last_run(&store), Some(4));
-            let again = cx.new(|cx| AgentRuns::new(app.clone(), cx));
-            assert!(again.read(cx).wakeup_of("session-1").is_none());
+            assert!(reloaded.read(cx).wakeup_of("session-1").is_none());
+            let saved = run_store::load_runs(&store);
+            let known = run_store::SavedRuns::load(&store);
+            assert_eq!(known, Some(run_store::SavedRuns::of(&saved)));
+            assert_eq!(known.unwrap().last, 4);
         });
     }
 

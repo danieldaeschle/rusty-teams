@@ -95,8 +95,8 @@ pub(super) fn load(store: &store::Store, runs: &[AgentRun]) -> Vec<PendingWakeup
 fn load_held(store: &store::Store, runs: &[AgentRun]) -> (Vec<PendingWakeup>, bool) {
     let mut held: Vec<PendingWakeup> = load_meta(store, HELD_WAKEUPS_KEY);
     let saved = held.len();
-    if let Some(last) = run_store::load_last_run(store) {
-        held.retain(|wakeup| !continued_by_earlier_version(runs, &wakeup.session_id, last));
+    if let Some(known) = run_store::SavedRuns::load(store) {
+        held.retain(|wakeup| !settled_by_earlier_version(runs, &wakeup.session_id, &known));
     }
     let outdated = held.len() != saved;
     (held, outdated)
@@ -111,21 +111,31 @@ pub(super) fn drop_outdated(store: &store::Store, runs: &[AgentRun]) -> bool {
             .is_ok_and(|json| store.set_meta(HELD_WAKEUPS_KEY, &json).is_ok())
 }
 
-/// An earlier version of the app went on with the session, or may have. It knew nothing of the
-/// wakeup held for it: the session may have asked for another one since, which is spent, or has
-/// none on purpose. The runs after `last`, the last one this version saved, are that version's.
-/// It numbers them without gaps, so a missing one has left its history: nobody knows its session.
-fn continued_by_earlier_version(runs: &[AgentRun], session_id: &str, last: u64) -> bool {
-    let since = || runs.iter().filter(|run| run.id > last);
-    let newest = since().map(|run| run.id).max().unwrap_or(last);
-    if since().count() as u64 != newest - last {
+/// An earlier version of the app went on with the session, or may have, or the user stopped or
+/// dismissed a run of it there, which cancels its wakeup. That version knew nothing of the one
+/// held for it: the session may also have asked for another one since, which is spent. The runs
+/// after those `known` are its own. It numbers them without gaps, so a missing one has left its
+/// history: nobody knows its session.
+fn settled_by_earlier_version(
+    runs: &[AgentRun],
+    session_id: &str,
+    known: &run_store::SavedRuns,
+) -> bool {
+    let since = || runs.iter().filter(|run| run.id > known.last);
+    let newest = since().map(|run| run.id).max().unwrap_or(known.last);
+    if since().count() as u64 != newest - known.last {
         return true;
     }
-    since().any(|run| {
-        let ran_in = |id: &str| id == session_id;
-        run.launched
-            && (ran_in(&run.session_id) || run.launch_session_id.as_deref().is_some_and(ran_in))
-    })
+    let of_session = |run: &&AgentRun| {
+        run.session_id == session_id || run.launch_session_id.as_deref() == Some(session_id)
+    };
+    since()
+        .filter(of_session)
+        .any(|run| run.launched || matches!(run.state, RunState::Stopped))
+        || runs
+            .iter()
+            .filter(of_session)
+            .any(|run| run.dismissed && !known.dismissed.contains(&run.id))
 }
 
 /// The values of `WAKEUPS_KEY` and `HELD_WAKEUPS_KEY`. Both are always saved together: a wakeup is

@@ -1569,6 +1569,7 @@ fn last_noted(hub: &AgentHub, writer: &str) -> Option<std::time::Instant> {
         conversation_id: ALLOWED_CHAT.to_owned(),
         original_text: String::new(),
         mentions: Vec::new(),
+        files: Vec::new(),
         feedback: String::new(),
         agent: None,
         session_id: None,
