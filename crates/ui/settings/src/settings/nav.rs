@@ -558,8 +558,13 @@ mod tests {
             "\n",
             include_str!("google_client_form.rs"),
         );
+        let general_source = concat!(
+            include_str!("general.rs"),
+            "\n",
+            include_str!("sign_in_browser_form.rs"),
+        );
         let pages = [
-            (SettingsSection::General, include_str!("general.rs")),
+            (SettingsSection::General, general_source),
             (
                 SettingsSection::Notifications,
                 include_str!("notifications.rs"),
