@@ -549,10 +549,10 @@ impl Render for OutOfOfficeForm {
                                                     this.error = None;
                                                     this.enabled = *checked;
                                                     if *checked {
-                                                        this.internal_input.update(
-                                                            cx,
-                                                            |input, cx| input.focus(window, cx),
-                                                        );
+                                                        this.internal_input
+                                                            .update(cx, |input, cx| {
+                                                                input.focus(window, cx)
+                                                            });
                                                     }
                                                     cx.notify();
                                                 },
