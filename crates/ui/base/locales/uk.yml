@@ -33,7 +33,9 @@ common:
   copied: Скопійовано
   open_link: Відкрити посилання
   copy_link: Копіювати посилання
+  open_in: "Відкрити в"
   open_in_app: "Відкрити в класичній програмі"
+  open_in_browser: "Відкрити у браузері"
   preview: "Попередній перегляд"
   search: "Пошук"
   unknown: "Невідомо"
