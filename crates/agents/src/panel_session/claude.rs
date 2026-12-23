@@ -14,13 +14,13 @@ use crate::panel_session::policy::{
     is_allowed_claude_tool,
 };
 use crate::panel_session::{
-    CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
-    PendingCancel, ProbeOutcome, SessionCommand, TurnReader, drain_queued_cancel, launcher_prefix,
-    normalized_model_override, race_callback_write, read_bounded_line, unwrap_launcher_command,
-    wrap_environment,
+    CallbackWrite, LAUNCHERS, PanelModelOption, PanelSessionConfig, PanelSessionEvent,
+    PanelTurnOutcome, PendingCancel, ProbeOutcome, SessionCommand, TurnReader, drain_queued_cancel,
+    launcher_prefix, normalized_model_override, normalized_program, race_callback_write,
+    read_bounded_line, unwrap_launcher_command, wrap_environment,
 };
 use crate::profile::AgentProfile;
-use crate::template::split_command;
+use crate::template::{placeholders_in, split_command};
 
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -96,15 +96,99 @@ impl ClaudeProcess {
     }
 }
 
-/// Where Claude Code stands in the command: after the first token when a launcher runs it
-/// (`npx -y @anthropic-ai/claude-code`, `pnpm dlx ...`).
-fn program_index(tokens: &[String]) -> usize {
-    let (program_idx, program) = unwrap_launcher_command(tokens);
-    if program.starts_with("claude") {
-        program_idx
-    } else {
-        0
+/// Programs that start the script or program named after them, besides the launchers the app can
+/// read. A version at the end of the name does not count (`python3.12`).
+const RUNNERS: [&str; 24] = [
+    "bash",
+    "cmd",
+    "deno",
+    "docker",
+    "fish",
+    "mise",
+    "nice",
+    "node",
+    "perl",
+    "pipx",
+    "podman",
+    "poetry",
+    "powershell",
+    "pwsh",
+    "py",
+    "python",
+    "ruby",
+    "sh",
+    "ssh",
+    "sudo",
+    "timeout",
+    "uv",
+    "wsl",
+    "zsh",
+];
+/// Their words that come before that name (`uv run`, `docker exec`).
+const RUNNER_WORDS: [&str; 4] = ["exec", "run", "tool", "x"];
+
+fn is_runner(token: &str) -> bool {
+    let name = normalized_program(token);
+    let unversioned = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    LAUNCHERS.contains(&name.as_str()) || RUNNERS.contains(&unversioned)
+}
+
+/// The start of the profile's command, which the panel's own arguments follow.
+struct CommandStart {
+    program: String,
+    /// What stands between that program and the panel's arguments.
+    prefix: Vec<String>,
+    /// Where the options of the command begin, at the earliest.
+    options_from: usize,
+}
+
+/// How to start Claude Code as the command does. A program the app does not know may be a wrapper,
+/// so the plain words after it are kept (`python wrapper.py`, `ccr code`), never an option: it
+/// could let the agent act unasked. Without its options a runner might start something else, so a
+/// command that has some before the script or program it runs is refused.
+fn command_start(tokens: &[String]) -> Result<CommandStart, String> {
+    let program = tokens
+        .first()
+        .cloned()
+        .filter(|token| !token.is_empty())
+        .unwrap_or_else(|| "claude".to_owned());
+    let (program_idx, name) = unwrap_launcher_command(tokens);
+    let mut prefix = launcher_prefix(tokens, program_idx);
+    let options_from = program_idx + 1;
+    if !matches!(name.as_str(), "claude" | "claude-code") {
+        let rest = tokens.get(options_from..).unwrap_or_default();
+        let is_placeholder = |token: &String| !placeholders_in(token).is_empty();
+        let count = rest
+            .iter()
+            .take_while(|token| !token.starts_with('-') && !is_placeholder(token))
+            .count();
+        let (words, rest) = rest.split_at(count);
+        let target = tokens.get(program_idx).unwrap_or(&program);
+        let last = words.last().unwrap_or(target);
+        // What a launcher runs could not be told.
+        let unread_launcher = LAUNCHERS.contains(&name.as_str());
+        // The last word past `run` and its like: a runner there still waits for a name.
+        let runs_unknown = std::iter::once(target)
+            .chain(words)
+            .rev()
+            .find(|word| !RUNNER_WORDS.contains(&word.as_str()))
+            .map_or(program_idx > 0, |word| is_runner(word));
+        // `mise x -- claude`: the program stands behind the `--`.
+        let more_behind = rest.first().is_some_and(|token| token == "--")
+            && rest.get(1).is_some_and(|token| !is_placeholder(token));
+        if unread_launcher || runs_unknown || more_behind {
+            let runner = if unread_launcher { target } else { last };
+            return Err(format!(
+                "the Agents panel cannot tell which script or program \"{runner}\" starts. Write its name right after \"{runner}\" in the agent's command, before any option"
+            ));
+        }
+        prefix.extend_from_slice(words);
     }
+    Ok(CommandStart {
+        program,
+        prefix,
+        options_from,
+    })
 }
 
 pub(crate) fn build_claude_panel_invocation(
@@ -113,14 +197,11 @@ pub(crate) fn build_claude_panel_invocation(
     resume: bool,
 ) -> Result<(Invocation, ProcessFiles), String> {
     let raw_tokens = split_command(&config.profile.command);
-    let program = raw_tokens
-        .first()
-        .cloned()
-        .filter(|token| !token.is_empty())
-        .unwrap_or_else(|| "claude".to_owned());
-
-    let program_index = program_index(&raw_tokens);
-    let mut args = launcher_prefix(&raw_tokens, program_index);
+    let CommandStart {
+        program,
+        prefix: mut args,
+        options_from,
+    } = command_start(&raw_tokens)?;
     args.extend([
         "-p".to_owned(),
         "--input-format".to_owned(),
@@ -159,7 +240,7 @@ pub(crate) fn build_claude_panel_invocation(
 
     // Forward only explicitly allowlisted safe user flags (e.g. --model, --effort).
     // When the panel overrides the model, drop any `--model` from the profile command so we don't duplicate it.
-    let mut index = program_index + 1;
+    let mut index = options_from;
     while index < raw_tokens.len() {
         let token = &raw_tokens[index];
         if ALLOWED_USER_VALUE_FLAGS.contains(&token.as_str()) {
@@ -217,13 +298,14 @@ pub(crate) fn build_claude_panel_invocation(
 /// Queries Claude Code's `initialize` control request for the live list of models supported
 /// by the user's current account.
 pub(crate) async fn list_models(profile: &AgentProfile) -> ProbeOutcome<Vec<PanelModelOption>> {
-    let raw_tokens = split_command(&profile.command);
-    let program = raw_tokens
-        .first()
-        .cloned()
-        .filter(|token| !token.is_empty())
-        .unwrap_or_else(|| "claude".to_owned());
-    let mut args = launcher_prefix(&raw_tokens, program_index(&raw_tokens));
+    let CommandStart {
+        program,
+        prefix: mut args,
+        ..
+    } = match command_start(&split_command(&profile.command)) {
+        Ok(start) => start,
+        Err(error) => return ProbeOutcome::stopped(Err(error)),
+    };
     args.extend([
         "-p".to_owned(),
         "--input-format".to_owned(),
@@ -1105,9 +1187,65 @@ mod tests {
                 "npx --cache /tmp/x -y @anthropic-ai/claude-code -p",
                 "-y @anthropic-ai/claude-code",
             ),
-            ("ccr code --model claude-haiku-4-5", ""),
+            // A wrapper keeps its plain words, never an option.
+            ("ccr code --model claude-haiku-4-5", "code"),
+            ("ccr code {prompt} more", "code"),
+            ("python3.12 /p/w.py -p {prompt}", "/p/w.py"),
+            ("uv run w.py -p", "run w.py"),
+            ("cmd.exe /c w.cmd -p", "/c w.cmd"),
+            ("npx -y my-wrapper code -p", "-y my-wrapper code"),
+            ("/bin/my-claude -p {prompt}", ""),
+            ("my-claude --dangerously-skip-permissions code -p", ""),
+            (
+                "python w.py --settings /s --dangerously-skip-permissions -p",
+                "w.py",
+            ),
         ] {
             assert_eq!(leading(command), expected, "{command}");
+        }
+    }
+
+    #[test]
+    fn a_wrapper_gets_the_allowed_options_of_the_command_once() {
+        let mut config = test_config(None);
+        config.profile.command =
+            "python w.py --yolo --model haiku --effort=low -p {prompt}".to_owned();
+        for (picked, model) in [(None, "haiku"), (Some("opus"), "opus")] {
+            config.model_override = picked.map(str::to_owned);
+            let (invocation, _) = build_claude_panel_invocation(&config, "sid-1", false).unwrap();
+            let args = invocation.args;
+            let count = |name: &str| args.iter().filter(|arg| *arg == name).count();
+            assert_eq!(
+                ["w.py", "--model", model, "--effort=low", "--yolo"].map(count),
+                [1, 1, 1, 1, 0]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_that_hides_what_it_starts_is_refused() {
+        for (command, runner) in [
+            ("python -u w.py -p {prompt}", "python"),
+            ("/usr/bin/node.exe --no-warnings w.js", "/usr/bin/node.exe"),
+            ("uv run --with x w.py -p", "run"),
+            ("uv run python -u w.py", "python"),
+            ("bun run --watch w.ts", "run"),
+            ("npx --what my-wrapper -p", "npx"),
+            ("env A=1 --what python w.py", "env"),
+            ("mise x -- claude -p", "x"),
+            ("bash {prompt}", "bash"),
+        ] {
+            let mut config = test_config(None);
+            config.profile.command = command.to_owned();
+            let error = build_claude_panel_invocation(&config, "sid-1", false)
+                .err()
+                .unwrap_or_else(|| panic!("{command} was not refused"));
+            assert!(
+                error.contains(&format!("right after \"{runner}\"")),
+                "{command}: {error}"
+            );
+            let listed = list_models(&config.profile).await.result;
+            assert_eq!(listed.unwrap_err(), error, "{command}");
         }
     }
 
