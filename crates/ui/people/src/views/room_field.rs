@@ -139,6 +139,13 @@ impl RoomField {
         (!text.is_empty()).then_some(text)
     }
 
+    /// Fills in a place that is not a picked room.
+    pub fn set_location(&mut self, place: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.query
+            .update(cx, |query, cx| query.set_value(place, window, cx));
+        self.open = false;
+    }
+
     pub fn set_people(&mut self, people: usize, cx: &mut Context<Self>) {
         if self.people != people {
             self.people = people;
@@ -299,12 +306,13 @@ impl RoomField {
         &mut self,
         _: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
             InputEvent::Change => {
-                self.open = true;
+                // A place filled in by the form opens no list.
+                self.open = self.query.focus_handle(cx).is_focused(window);
                 self.ignore_text = false;
                 self.highlighted = None;
                 self.scroll_to_top();

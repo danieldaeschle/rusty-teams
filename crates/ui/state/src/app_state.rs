@@ -369,6 +369,8 @@ pub struct AppState {
     pub own_email: String,
     pub own_time_zone: Option<String>,
     pub own_time_zone_requested: bool,
+    /// The mailbox's Outlook categories in their order. The calendar state reads them.
+    pub outlook_categories: Vec<graph::OutlookCategory>,
     pub status_menu_open: bool,
     pub status_message_request: bool,
     pub profiles: ProfileCache,
@@ -426,6 +428,7 @@ pub struct AppState {
     pub join_options: crate::call::JoinOptions,
     pub meeting_toasts: crate::call::MeetingToasts,
     pub demo_meetings: Vec<chatsvc::CalendarEvent>,
+    pub(crate) demo_edits: Vec<(String, crate::call::schedule::MeetingDraft)>,
     pub regional_prefs: crate::regional::RegionalPrefs,
     pub call_backgrounds: crate::call::BackgroundLibrary,
     pub(crate) preview_backgrounds_pending: bool,
@@ -685,6 +688,7 @@ impl AppState {
             own_email: String::new(),
             own_time_zone: None,
             own_time_zone_requested: false,
+            outlook_categories: Vec::new(),
             status_menu_open: false,
             status_message_request: false,
             profiles: ProfileCache::new(),
@@ -736,6 +740,7 @@ impl AppState {
             join_options: crate::call::JoinOptions::default(),
             meeting_toasts: crate::call::MeetingToasts::default(),
             demo_meetings: Vec::new(),
+            demo_edits: Vec::new(),
             regional_prefs,
             call_backgrounds: if mode.demo {
                 crate::call::demo_library()

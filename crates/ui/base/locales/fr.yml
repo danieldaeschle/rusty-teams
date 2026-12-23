@@ -303,6 +303,8 @@ settings:
     schedule_error: "Impossible d’enregistrer la pause hebdomadaire."
     turn_off_all: Désactiver toutes les notifications
     turn_off_all_detail: "Aucune bannière, notification du bureau, son, sonnerie, rappel de réunion ni clignotement de la barre des tâches. Les pastilles de messages non lus restent"
+    in_app_only: Afficher les notifications uniquement dans Rusty Teams
+    in_app_only_detail: "Les cartes apparaissent dans le coin de la fenêtre principale, sans fenêtre propre ni notification du bureau. Visibles seulement tant que la fenêtre est à l’écran"
     flash_taskbar: Faire clignoter la barre des tâches à la réception de notifications
     flash_taskbar_detail: "Pour les nouveaux messages, jusqu'à ce que vous ouvriez la fenêtre"
     play_sounds: Lire des sons avec les notifications
@@ -424,6 +426,9 @@ settings:
     all_chats: "Toutes les conversations"
     calendar: "Calendrier et réunions"
     calendar_detail: "Horaires, titres, organisateurs, liens de participation"
+    calendar_details: "Détails du calendrier"
+    calendar_details_detail: "Descriptions, participants, lieux et UID iCal ; le texte écrit par d'autres n'est pas fiable"
+    calendar_details_needs_calendar: "Activez d'abord Calendrier et réunions"
     channels: "Canaux"
     channels_selected: "%{count} sélectionnés"
     chats: "Conversations"
@@ -592,6 +597,9 @@ install:
   update_checking: Recherche de mises à jour…
   auto_updates: Mises à jour
   auto_updates_detail: Recherche les nouvelles versions. Une copie installée se met à jour elle-même ; les autres copies ouvrent la page des versions
+  nightly_updates: "Recevoir les versions nightly"
+  nightly_updates_detail: "Proposer aussi les versions nightly et préversions"
+  nightly_updates_stay_detail: "Reste sur cette version jusqu'à la sortie d'une version stable plus récente"
   update_available_title: Mise à jour disponible
   update_available_body: "Rusty Teams %{version} est disponible. Votre version : %{current}."
   update_now: Mettre à jour
@@ -817,8 +825,19 @@ calls:
     room_unavailable: "Non disponible"
     rooms_series_hint: "La disponibilité concerne la première réunion. Une salle peut refuser une série sans date de fin."
     rooms_not_booked: "Réunion créée, mais aucun calendrier Outlook ne l'a enregistrée : les salles ne sont peut-être pas réservées. %{url}"
-    teams_link_added: Le lien de réunion Teams est ajouté
+    optional_people: "Participants facultatifs"
+    add_optional: "Ajouter un participant facultatif"
+    reminder: "Rappel"
+    reminder_off: "Ne pas me le rappeler"
+    reminder_at_start: "Au moment de l'événement"
+    week_before: "%{count} semaine avant"
+    category: "Catégorie"
+    category_none: "Aucune catégorie"
+    private: "Privé"
+    err_calendars: "La réunion n'a pas pu être enregistrée dans %{calendars}."
     err_read_only: "Les réunions ne peuvent pas être planifiées en mode lecture seule."
+    err_edit_read_only: "Les réunions ne peuvent pas être modifiées en mode lecture seule."
+    err_edit_outdated: "Cette réunion a été modifiée ailleurs ou n'a pas pu être lue entièrement. Rouvrez-la, ou modifiez ses détails et ses participants dans Outlook."
     err_title: "Ajoutez un titre."
     err_date: "Choisissez une date."
     err_start: "Cette heure de début n'existe pas."
@@ -843,6 +862,8 @@ calls:
     show_as_tentative: "Provisoire"
     show_as_busy: "Occupé"
     show_as_out_of_office: "Absent du bureau"
+    edit_title: "Modifier la réunion"
+    send_update: "Envoyer la mise à jour"
   model:
     respond: "Répondre"
     size_small: "Petite"
@@ -1095,6 +1116,7 @@ calls:
     only_while_sharing: "Uniquement pendant un partage"
 calendar:
   peek:
+    edit: Modifier
     all_day: Toute la journée
     teams_meeting: Réunion Microsoft Teams
     google_meet: Google Meet
@@ -1224,6 +1246,20 @@ calendar:
     m12: Décembre
   dialog:
     request_cancelled: "La demande a été annulée."
+  actions:
+    reminder: "Rappel"
+    reminder_off: "Ne pas me le rappeler"
+    propose_time: "Proposer un nouvel horaire"
+    categorize: "Classer"
+    clear_categories: "Effacer toutes les catégories"
+    tentative_and_propose: "Provisoire et proposer un nouvel horaire"
+    decline_and_propose: "Refuser et proposer un nouvel horaire"
+    delete_title: "Supprimer \"%{title}\" ?"
+    duplicate: "Dupliquer"
+    err_read_only: "Mode lecture seule : réunion non modifiée"
+    err_failed: "Impossible de modifier la réunion"
+    note: "Répondre avec une note"
+    week_before: "1 semaine avant"
   forward:
     title: Transférer la réunion
     series_title: Transférer la série

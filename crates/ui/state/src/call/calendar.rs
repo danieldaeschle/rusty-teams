@@ -96,6 +96,21 @@ impl AppState {
         self.agenda_changed(cx);
     }
 
+    pub fn edit_agenda_event(
+        &mut self,
+        event_key: &str,
+        edit: impl Fn(&mut CalendarEvent),
+        cx: &mut Context<Self>,
+    ) {
+        self.calendar_events
+            .iter_mut()
+            .filter(|event| event.object_id == event_key)
+            .for_each(edit);
+        self.meeting_toasts.recheck();
+        self.calls_list.invalidate();
+        self.agenda_changed(cx);
+    }
+
     pub fn remove_agenda_event(&mut self, selected: &CalendarEvent, cx: &mut Context<Self>) {
         self.calendar_events
             .retain(|event| !same_source_event(event, selected));
@@ -176,6 +191,7 @@ impl AppState {
         if self.mode.demo {
             let mut events = demo_events(demo_anchor());
             events.extend(self.demo_meetings.iter().cloned());
+            self.apply_demo_edits(&mut events);
             crate::demo::add_organizer_addresses(&mut events);
             events.sort_by_key(|event| (event.start, event.end));
             self.apply_calendar(events, cx);

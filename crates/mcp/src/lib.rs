@@ -29,8 +29,9 @@ pub use settings::{
 };
 pub use source::{
     BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo, ImageInfo, ImageKind,
-    LinkInfo, Meeting, MeetingDraft, MentionInfo, MessageExtras, PersonAvailability, QuoteInfo,
-    ReactionInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    LinkInfo, Meeting, MeetingAttendee, MeetingDraft, MentionInfo, MessageExtras,
+    PersonAvailability, QuoteInfo, ReactionInfo, SourceError, SourceFuture, TeamsSource,
+    Transcript, TranscriptTurn,
 };
 pub use tokens::AgentTokens;
 pub use tools::PANEL_READ_ONLY_TOOLS;

@@ -6,9 +6,9 @@ use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
     Access, AgentHub, AgentPolicy, BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo,
-    ImageInfo, ImageKind, LinkInfo, Meeting, MeetingDraft, MeetingOutcome, MentionInfo,
-    MessageAction, MessageExtras, Outcome, PersonAvailability, QuoteInfo, ReactionInfo,
-    ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee, MeetingDraft, MeetingOutcome,
+    MentionInfo, MessageAction, MessageExtras, Outcome, PersonAvailability, QuoteInfo,
+    ReactionInfo, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -20,7 +20,8 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceExt};
 use serde_json::{Value, json};
 use store::{
-    ChannelReadState, ChannelRecord, ChatRecord, MemberRecord, MessageRecord, Store, TeamRecord,
+    ChannelReadState, ChannelRecord, ChatRecord, MemberRecord, MessageRecord, SavedRecording,
+    Store, TeamRecord,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -32,6 +33,8 @@ const CHANNEL: &str = "19:channel@thread.tacv2";
 const MEETING_CHAT: &str = "19:meeting_abc@thread.v2";
 const LIVE_MEETING_CHAT: &str = "19:meeting_live@thread.v2";
 const HIDDEN_MEETING_CHAT: &str = "19:meeting_hidden@thread.v2";
+/// Allowed in Settings > MCP but not cached yet.
+const NEW_MEETING_CHAT: &str = "19:meeting_new@thread.v2";
 const RICH_MESSAGE: &str = "m5";
 const RICH_IMAGE: &str = "0-1a2b3c4d";
 const PIXEL_PNG: [u8; 67] = [
@@ -45,6 +48,8 @@ const PIXEL_PNG: [u8; 67] = [
 struct FakeSource {
     store: Arc<Store>,
     held: Option<HeldWrite>,
+    /// The longest calendar interval the fake serves; longer reads fail.
+    calendar_limit: Option<chrono::Duration>,
 }
 
 /// Stops write_message at its first image until the test lets it go, as a slow write would be.
@@ -193,20 +198,79 @@ impl TeamsSource for FakeSource {
         matches!(emoji, "\u{1F44D}" | "\u{2764}")
     }
 
-    fn calendar(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> SourceFuture<'_, Vec<Meeting>> {
-        let meeting = Meeting {
-            title: "Sprint review".to_owned(),
-            start: Utc.with_ymd_and_hms(2026, 10, 7, 9, 0, 0).unwrap(),
-            end: Utc.with_ymd_and_hms(2026, 10, 7, 10, 0, 0).unwrap(),
+    fn calendar(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        include_details: bool,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
+        let meeting_on = |day: u32, title: &str, hour: u32, chat_id: &str| Meeting {
+            title: title.to_owned(),
+            start: Utc.with_ymd_and_hms(2026, 10, day, hour, 0, 0).unwrap(),
+            end: Utc.with_ymd_and_hms(2026, 10, day, hour + 1, 0, 0).unwrap(),
             all_day: false,
             organizer: Some("Ada Example".to_owned()),
             join_url: Some("https://teams.example/join".to_owned()),
-            meeting_chat_id: Some(MEETING_CHAT.to_owned()),
+            meeting_chat_id: Some(chat_id.to_owned()),
+            has_transcript: None,
+            recording_id: None,
+            id: None,
+            ical_uid: None,
+            event_type: None,
+            series: None,
+            series_master_id: None,
+            is_series_master: None,
+            cancelled: None,
+            last_modified: None,
+            time_zone: None,
+            show_as: None,
+            sensitivity: None,
+            location: None,
+            description: None,
+            attendees: Vec::new(),
         };
+        let meeting = |title: &str, hour: u32, chat_id: &str| meeting_on(7, title, hour, chat_id);
+        let meeting_between = |day: u32, title: &str, from: (u32, u32), to: (u32, u32)| Meeting {
+            start: Utc
+                .with_ymd_and_hms(2026, 10, day, from.0, from.1, 0)
+                .unwrap(),
+            end: Utc.with_ymd_and_hms(2026, 10, day, to.0, to.1, 0).unwrap(),
+            ..meeting_on(day, title, 9, MEETING_CHAT)
+        };
+        let meetings = vec![
+            meeting("Sprint review", 9, MEETING_CHAT),
+            meeting("Live sync", 11, LIVE_MEETING_CHAT),
+            meeting("Board meeting", 13, HIDDEN_MEETING_CHAT),
+            // Two occurrences of one recurring meeting on the same day share its chat.
+            meeting_on(8, "Sprint review", 9, MEETING_CHAT),
+            meeting_on(8, "Sprint review", 14, MEETING_CHAT),
+            // Back to back: the first one's recording becomes ready during the second.
+            meeting_on(12, "Sprint review", 9, MEETING_CHAT),
+            meeting_on(12, "Sprint review", 10, MEETING_CHAT),
+            meeting_on(12, "Kickoff", 13, NEW_MEETING_CHAT),
+            // A short occurrence, then a long one that starts five minutes after it ends.
+            meeting_between(14, "Sprint review", (9, 30), (10, 25)),
+            meeting_between(14, "Sprint review workshop", (10, 30), (18, 0)),
+            // A long occurrence that began more than the reach before the next one.
+            meeting_between(15, "Sprint review marathon", (0, 0), (9, 25)),
+            meeting_between(15, "Sprint review", (9, 30), (10, 30)),
+            // The next occurrence starts exactly the reach (6 h 30) after this one ends.
+            meeting_on(16, "Sprint review", 9, MEETING_CHAT),
+            meeting_between(16, "Sprint review late", (16, 30), (17, 30)),
+        ];
+        let too_wide = self.calendar_limit.is_some_and(|limit| end - start > limit);
         Box::pin(async move {
-            Ok(vec![meeting]
+            if too_wide {
+                return Err(SourceError::Failed("calendar interval too long".to_owned()));
+            }
+            Ok(meetings
                 .into_iter()
-                .filter(|meeting| meeting.start >= start && meeting.start < end)
+                // Like the Teams calendar view: every meeting that overlaps the interval.
+                .filter(|meeting| meeting.start < end && meeting.end > start)
+                .map(|meeting| match include_details {
+                    true => with_details(meeting),
+                    false => meeting,
+                })
                 .collect())
         })
     }
@@ -249,6 +313,7 @@ impl TeamsSource for FakeSource {
                 ));
             }
             Ok(Transcript {
+                recording_url: Some(recording_url("r1")),
                 recording_name: Some("Sprint review".to_owned()),
                 created_at: None,
                 turns: vec![TranscriptTurn {
@@ -259,6 +324,57 @@ impl TeamsSource for FakeSource {
                 }],
             })
         })
+    }
+
+    fn recording_transcript<'a>(
+        &'a self,
+        _meeting_chat_id: &'a str,
+        recording: SavedRecording,
+    ) -> SourceFuture<'a, Transcript> {
+        Box::pin(async move {
+            if recording.message_id.starts_with("gone") {
+                return Err(SourceError::Failed(
+                    "no access to the recording or its transcript".to_owned(),
+                ));
+            }
+            Ok(Transcript {
+                recording_url: Some(recording.url),
+                recording_name: recording.name,
+                // Transcripts are often created a day after the recording.
+                created_at: Some("2026-10-01T09:00:00Z".to_owned()),
+                turns: vec![TranscriptTurn {
+                    speaker: "Ada Example".to_owned(),
+                    start_seconds: 0.0,
+                    end_seconds: 1.0,
+                    text: format!("Recording {}", recording.message_id),
+                }],
+            })
+        })
+    }
+}
+
+fn with_details(meeting: Meeting) -> Meeting {
+    Meeting {
+        id: Some("evt-sprint".to_owned()),
+        ical_uid: Some("uid-sprint".to_owned()),
+        event_type: Some("occurrence".to_owned()),
+        series: Some(true),
+        series_master_id: Some("evt-sprint-master".to_owned()),
+        is_series_master: Some(false),
+        cancelled: Some(false),
+        last_modified: Some(Utc.with_ymd_and_hms(2026, 10, 1, 12, 0, 0).unwrap()),
+        time_zone: Some("Europe/Zurich".to_owned()),
+        show_as: Some("busy".to_owned()),
+        sensitivity: Some("private".to_owned()),
+        location: Some("Room A".to_owned()),
+        description: Some("Sprint agenda".to_owned()),
+        attendees: vec![MeetingAttendee {
+            name: "Ada Example".to_owned(),
+            address: Some("ada@example.com".to_owned()),
+            response: "accepted".to_owned(),
+            required: true,
+        }],
+        ..meeting
     }
 }
 
@@ -285,6 +401,37 @@ impl Harness {
         transcripts: bool,
         held: Option<HeldWrite>,
     ) -> Harness {
+        Harness::start_source(write, calendar, false, transcripts, None, held).await
+    }
+
+    async fn start_with_details(
+        write: bool,
+        calendar: bool,
+        calendar_details: bool,
+        transcripts: bool,
+    ) -> Harness {
+        Harness::start_limited(write, calendar, calendar_details, transcripts, None).await
+    }
+
+    async fn start_limited(
+        write: bool,
+        calendar: bool,
+        calendar_details: bool,
+        transcripts: bool,
+        calendar_limit: Option<chrono::Duration>,
+    ) -> Harness {
+        let limit = calendar_limit;
+        Harness::start_source(write, calendar, calendar_details, transcripts, limit, None).await
+    }
+
+    async fn start_source(
+        write: bool,
+        calendar: bool,
+        calendar_details: bool,
+        transcripts: bool,
+        calendar_limit: Option<chrono::Duration>,
+        held: Option<HeldWrite>,
+    ) -> Harness {
         let store = Arc::new(Store::open_in_memory().unwrap());
         seed(&store);
         let policy = AgentPolicy {
@@ -293,10 +440,12 @@ impl Harness {
                 ALLOWED_CHAT.to_owned(),
                 MEETING_CHAT.to_owned(),
                 LIVE_MEETING_CHAT.to_owned(),
+                NEW_MEETING_CHAT.to_owned(),
             ])),
             channels: Access::Selected(BTreeSet::from([CHANNEL.to_owned()])),
             write,
             calendar,
+            calendar_details,
             transcripts,
             ..AgentPolicy::default()
         };
@@ -307,6 +456,7 @@ impl Harness {
             Arc::new(FakeSource {
                 store: store.clone(),
                 held,
+                calendar_limit,
             }),
             0,
             TOKEN.to_owned(),
@@ -466,6 +616,115 @@ fn seed(store: &Store) {
             },
         ])
         .unwrap();
+}
+
+/// The finished recordings the transcript tests read. Kept out of `seed` so the other tests
+/// see only chat messages.
+fn store_recordings(store: &Store, recordings: &[MessageRecord]) {
+    store.upsert_messages(recordings).unwrap();
+}
+
+fn seed_recordings(store: &Store) {
+    store
+        .upsert_messages(&[
+            recording_event(
+                MEETING_CHAT,
+                "r1",
+                Utc.with_ymd_and_hms(2026, 10, 7, 10, 20, 0).unwrap(),
+            ),
+            recording_event(
+                MEETING_CHAT,
+                "r0",
+                Utc.with_ymd_and_hms(2026, 9, 30, 10, 20, 0).unwrap(),
+            ),
+            // Began at 8:35, before the scheduled start.
+            recording_event_lasting(
+                MEETING_CHAT,
+                "a0",
+                Utc.with_ymd_and_hms(2026, 10, 8, 8, 50, 0).unwrap(),
+                900,
+            ),
+            // Began at 9:10 in the first back-to-back occurrence, ready during the second.
+            recording_event_lasting(
+                MEETING_CHAT,
+                "b0",
+                Utc.with_ymd_and_hms(2026, 10, 12, 10, 5, 0).unwrap(),
+                3300,
+            ),
+            // Began at 9:45, still in the first one, close to the second one's start.
+            recording_event_lasting(
+                MEETING_CHAT,
+                "b1",
+                Utc.with_ymd_and_hms(2026, 10, 12, 10, 50, 0).unwrap(),
+                3900,
+            ),
+            recording_event(
+                MEETING_CHAT,
+                "a2",
+                Utc.with_ymd_and_hms(2026, 10, 8, 14, 40, 0).unwrap(),
+            ),
+            recording_event(
+                LIVE_MEETING_CHAT,
+                "gone1",
+                Utc.with_ymd_and_hms(2026, 9, 23, 11, 50, 0).unwrap(),
+            ),
+            recording_event(
+                LIVE_MEETING_CHAT,
+                "r2",
+                Utc.with_ymd_and_hms(2026, 9, 30, 11, 50, 0).unwrap(),
+            ),
+            recording_event(
+                HIDDEN_MEETING_CHAT,
+                "r3",
+                Utc.with_ymd_and_hms(2026, 10, 7, 13, 50, 0).unwrap(),
+            ),
+        ])
+        .unwrap();
+}
+
+fn recording_url(message_id: &str) -> String {
+    format!("https://contoso.sharepoint.com/{message_id}.mp4")
+}
+
+/// A stored "Recording is ready" event, as the engine saves it.
+fn recording_event(conversation_id: &str, message_id: &str, at: DateTime<Utc>) -> MessageRecord {
+    recording_event_lasting(conversation_id, message_id, at, 3600)
+}
+
+/// A recording that became ready at `at`, after `seconds` of recording.
+fn recording_event_lasting(
+    conversation_id: &str,
+    message_id: &str,
+    at: DateTime<Utc>,
+    seconds: u64,
+) -> MessageRecord {
+    MessageRecord {
+        conversation_id: conversation_id.to_owned(),
+        message_id: message_id.to_owned(),
+        created_at: at,
+        attachments_json: "[]".to_owned(),
+        reactions_json: "[]".to_owned(),
+        mentions_json: "[]".to_owned(),
+        links_json: "[]".to_owned(),
+        call_event_json: Some(
+            json!({
+                "phase": "RecordingSaved",
+                "call_type": "Meeting",
+                "call_id": "call-1",
+                "duration_seconds": seconds,
+                "initiator_id": null,
+                "initiator_name": null,
+                "participant_ids": [],
+                "recording": {
+                    "name": "Sprint review-20261007_102000-Meeting Recording.mp4",
+                    "url": recording_url(message_id),
+                    "organizer_id": null
+                }
+            })
+            .to_string(),
+        ),
+        ..MessageRecord::default()
+    }
 }
 
 async fn call(
@@ -1932,7 +2191,11 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
     let hub = AgentHub::new(store.clone(), AgentPolicy::default(), ui);
     let result = mcp::start(
         hub,
-        Arc::new(FakeSource { store, held: None }),
+        Arc::new(FakeSource {
+            store,
+            held: None,
+            calendar_limit: None,
+        }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
     )
@@ -1993,8 +2256,331 @@ async fn list_meetings_returns_the_window() {
 }
 
 #[tokio::test]
+async fn list_meetings_flags_meetings_with_a_finished_recording() {
+    let window = json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-08T00:00:00Z"});
+    let harness = Harness::start_with(true, true, true).await;
+    seed_recordings(&harness.store);
+    let client = harness.client().await;
+    let (is_error, body) = call(&client, "list_meetings", window.clone()).await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"][0]["has_transcript"], true);
+    assert_eq!(body["meetings"][0]["recording_id"], "r1");
+    // Only an older occurrence of the live sync was recorded.
+    assert_eq!(body["meetings"][1]["has_transcript"], false);
+    assert_eq!(body["meetings"][1]["recording_id"], Value::Null);
+    // A recorded meeting whose chat the user did not allow tells nothing.
+    assert_eq!(body["meetings"][2]["has_transcript"], Value::Null);
+    assert_eq!(body["meetings"][2]["recording_id"], Value::Null);
+
+    // Each occurrence of the recurring meeting keeps its own recording, including the one
+    // that finished before the scheduled start.
+    let (_, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-08T00:00:00Z", "end": "2026-10-09T00:00:00Z"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"][0]["recording_id"], "a0");
+    assert_eq!(body["meetings"][1]["recording_id"], "a2");
+
+    // The afternoon occurrence still owns its recording when the window stops before it.
+    let (_, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-08T00:00:00Z", "end": "2026-10-08T12:00:00Z"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meetings"][0]["recording_id"], "a0");
+
+    // A recording belongs to the occurrence it began in, not the one it became ready in.
+    // An allowed meeting chat that is not cached yet has no transcript, not "not checked".
+    let (_, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-12T00:00:00Z", "end": "2026-10-13T00:00:00Z"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"][0]["recording_id"], "b1");
+    assert_eq!(body["meetings"][1]["has_transcript"], false);
+    assert_eq!(body["meetings"][1]["recording_id"], Value::Null);
+    assert_eq!(body["meetings"][2]["has_transcript"], false);
+
+    // Listed alone, the second occurrence still leaves the first one's recording alone.
+    let (_, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-12T10:00:00Z", "end": "2026-10-12T11:00:00Z"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meetings"][0]["has_transcript"], false);
+
+    // has_transcript false for an allowed chat that is not cached yet: get_transcript can try.
+    let (is_error, body) = call(
+        &client,
+        "get_transcript",
+        json!({"meeting_chat_id": NEW_MEETING_CHAT}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(body.contains("no finished recording"), "{body}");
+
+    let harness = Harness::start_with(true, true, false).await;
+    let client = harness.client().await;
+    let (_, body) = call(&client, "list_meetings", window).await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"][0]["has_transcript"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_recording_announced_late_stays_with_the_meeting_it_began_in() {
+    // Began at 9:59 in the first of two back-to-back occurrences, half an hour long, but ready
+    // only at 10:32: ready time minus length is 10:02, in the second one.
+    let ready = recording_event_lasting(
+        MEETING_CHAT,
+        "late",
+        Utc.with_ymd_and_hms(2026, 10, 12, 10, 32, 0).unwrap(),
+        1800,
+    );
+    let mut began = ready.clone();
+    began.message_id = "late-start".to_owned();
+    began.created_at = Utc.with_ymd_and_hms(2026, 10, 12, 9, 59, 0).unwrap();
+    began.call_event_json = began
+        .call_event_json
+        .map(|event| event.replace("RecordingSaved", "RecordingStarted"));
+    for (recordings, first) in [
+        (vec![began, ready.clone()], json!("late")),
+        // Without the start event it cannot be told which one it belongs to.
+        (vec![ready], Value::Null),
+    ] {
+        let harness = Harness::start_with(true, true, true).await;
+        store_recordings(&harness.store, &recordings);
+        let client = harness.client().await;
+        let (is_error, body) = call(
+            &client,
+            "list_meetings",
+            json!({"start": "2026-10-12T00:00:00Z", "end": "2026-10-13T00:00:00Z"}),
+        )
+        .await;
+        assert!(!is_error, "{body}");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["meetings"][0]["recording_id"], first);
+        assert_eq!(body["meetings"][1]["recording_id"], Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn list_meetings_reads_neighbours_from_the_start_of_a_meeting_that_began_earlier() {
+    let harness = Harness::start_with(true, true, true).await;
+    store_recordings(
+        &harness.store,
+        // Began at 10:10 in the short occurrence, twenty minutes before the long one.
+        &[recording_event_lasting(
+            MEETING_CHAT,
+            "e0",
+            Utc.with_ymd_and_hms(2026, 10, 14, 10, 20, 0).unwrap(),
+            600,
+        )],
+    );
+    let client = harness.client().await;
+    // The window starts more than the reach after the short occurrence: it is read anyway,
+    // from the long meeting's own start, and keeps its recording.
+    let (is_error, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-14T17:00:00Z", "end": "2026-10-14T18:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meetings"][0]["title"], "Sprint review workshop");
+    assert_eq!(body["meetings"][0]["has_transcript"], false);
+    assert_eq!(body["meetings"][0]["recording_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn list_meetings_sees_a_neighbour_that_began_before_the_read() {
+    let harness = Harness::start_with(true, true, true).await;
+    store_recordings(
+        &harness.store,
+        // Began at 9:20, in the long occurrence, ten minutes before the next one.
+        &[recording_event_lasting(
+            MEETING_CHAT,
+            "m0",
+            Utc.with_ymd_and_hms(2026, 10, 15, 9, 30, 0).unwrap(),
+            600,
+        )],
+    );
+    let client = harness.client().await;
+    // The read starts at 3:00, after the long occurrence began: the calendar still returns it
+    // because it overlaps, so the recording stays with it.
+    let (is_error, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-15T09:30:00Z", "end": "2026-10-15T10:30:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meetings"][0]["title"], "Sprint review");
+    assert_eq!(body["meetings"][0]["has_transcript"], false);
+}
+
+#[tokio::test]
+async fn list_meetings_sees_a_neighbour_that_starts_exactly_at_the_reach() {
+    let harness = Harness::start_with(true, true, true).await;
+    let ready = recording_event_lasting(
+        MEETING_CHAT,
+        "b0",
+        Utc.with_ymd_and_hms(2026, 10, 16, 16, 10, 0).unwrap(),
+        600,
+    );
+    // Without its start event a recording this close to two meetings has no sure owner.
+    let mut began = ready.clone();
+    began.message_id = "b0-start".to_owned();
+    began.created_at = Utc.with_ymd_and_hms(2026, 10, 16, 16, 0, 0).unwrap();
+    began.call_event_json = began
+        .call_event_json
+        .map(|event| event.replace("RecordingSaved", "RecordingStarted"));
+    store_recordings(
+        &harness.store,
+        // Began at 16:00: six hours after the first occurrence ended, thirty minutes before the
+        // next one starts. Both bounds count, and the occurrence about to start wins.
+        &[began, ready],
+    );
+    let client = harness.client().await;
+    let owner = |body: &str| {
+        let body: Value = serde_json::from_str(body).unwrap();
+        body["meetings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|meeting| meeting["recording_id"] == "b0")
+            .map(|meeting| meeting["title"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // The window ends with the first occurrence: the next one starts right after the reach.
+    let (is_error, narrow) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-16T09:00:00Z", "end": "2026-10-16T10:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{narrow}");
+    assert!(owner(&narrow).is_empty(), "{narrow}");
+    // A window with both gives the recording to the same occurrence.
+    let (is_error, wide) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-16T00:00:00Z", "end": "2026-10-17T00:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{wide}");
+    assert_eq!(owner(&wide), ["Sprint review late"], "{wide}");
+}
+
+#[tokio::test]
+async fn list_meetings_still_lists_the_window_when_the_wider_read_fails() {
+    let harness =
+        Harness::start_limited(true, true, false, true, Some(chrono::Duration::days(1))).await;
+    seed_recordings(&harness.store);
+    let client = harness.client().await;
+    let (is_error, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-08T00:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    let meetings = body["meetings"].as_array().unwrap();
+    assert_eq!(meetings.len(), 3);
+    // Listed, but not checked: the recordings could not be attributed.
+    for meeting in meetings {
+        assert_eq!(meeting["has_transcript"], Value::Null);
+        assert_eq!(meeting["recording_id"], Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn get_transcript_reads_the_recording_of_one_occurrence() {
+    let harness = Harness::start_with(true, true, true).await;
+    seed_recordings(&harness.store);
+    let client = harness.client().await;
+    let (is_error, body) = call(
+        &client,
+        "get_transcript",
+        json!({"meeting_chat_id": MEETING_CHAT, "recording_id": "r0"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["turns"][0]["text"], "Recording r0");
+    assert_eq!(body["recording_id"], "r0");
+    assert_eq!(body["created_at"], "2026-09-30T10:20:00+00:00");
+
+    // A recording of another meeting chat, or a message that is no recording, is refused.
+    for recording_id in ["r2", "m1"] {
+        let (is_error, text) = call(
+            &client,
+            "get_transcript",
+            json!({"meeting_chat_id": MEETING_CHAT, "recording_id": recording_id}),
+        )
+        .await;
+        assert!(is_error);
+        assert!(text.contains("not a finished recording"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn list_meetings_shows_details_only_with_the_calendar_details_permission() {
+    let window = json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-08T00:00:00Z"});
+    let basic = Harness::start_with_details(true, true, false, false).await;
+    let (is_error, body) = call(&basic.client().await, "list_meetings", window.clone()).await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    let meeting = &body["meetings"][0];
+    assert_eq!(meeting["title"], "Sprint review");
+    assert!(meeting.get("ical_uid").is_none());
+    assert!(meeting.get("attendees").is_none());
+    assert!(meeting.get("description").is_none());
+
+    let detailed = Harness::start_with_details(true, true, true, false).await;
+    let (is_error, body) = call(&detailed.client().await, "list_meetings", window).await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    let meeting = &body["meetings"][0];
+    assert_eq!(meeting["id"], "evt-sprint");
+    assert_eq!(meeting["ical_uid"], "uid-sprint");
+    assert_eq!(meeting["event_type"], "occurrence");
+    assert_eq!(meeting["series"], true);
+    assert_eq!(meeting["series_master_id"], "evt-sprint-master");
+    assert_eq!(meeting["is_series_master"], false);
+    assert_eq!(meeting["cancelled"], false);
+    assert_eq!(meeting["last_modified"], "2026-10-01T12:00:00Z");
+    assert_eq!(meeting["time_zone"], "Europe/Zurich");
+    assert_eq!(meeting["show_as"], "busy");
+    assert_eq!(meeting["sensitivity"], "private");
+    assert_eq!(meeting["location"], "Room A");
+    assert_eq!(meeting["description"], "Sprint agenda");
+    assert_eq!(meeting["attendees"][0]["name"], "Ada Example");
+    assert_eq!(meeting["attendees"][0]["address"], "ada@example.com");
+    assert_eq!(meeting["attendees"][0]["response"], "accepted");
+    assert_eq!(meeting["attendees"][0]["required"], true);
+}
+
+#[tokio::test]
 async fn get_transcript_returns_turns_and_live_captions() {
     let harness = Harness::start_with(true, false, true).await;
+    seed_recordings(&harness.store);
     let client = harness.client().await;
     let (is_error, body) = call(
         &client,
@@ -2006,6 +2592,9 @@ async fn get_transcript_returns_turns_and_live_captions() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["turns"][0]["text"], "Welcome everyone");
     assert!(body["live_captions"].as_array().unwrap().is_empty());
+    // The recording the source read, found by its link, dates the transcript.
+    assert_eq!(body["recording_id"], "r1");
+    assert_eq!(body["created_at"], "2026-10-07T10:20:00+00:00");
 
     let (is_error, text) = call(
         &client,
@@ -2038,6 +2627,28 @@ async fn get_transcript_returns_turns_and_live_captions() {
     assert!(body["turns"].as_array().unwrap().is_empty());
     assert_eq!(body["live_captions"][0]["speaker"], "Bo");
     assert_eq!(body["live_captions"][0]["text"], "Hi all");
+
+    // A chosen older recording comes without the captions of the meeting running now.
+    let (is_error, body) = call(
+        &client,
+        "get_transcript",
+        json!({"meeting_chat_id": live_chat, "recording_id": "r2"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["recording_id"], "r2");
+    assert!(body["live_captions"].as_array().unwrap().is_empty());
+
+    // A chosen recording that cannot be read is an error, even while captions run.
+    let (is_error, text) = call(
+        &client,
+        "get_transcript",
+        json!({"meeting_chat_id": live_chat, "recording_id": "gone1"}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("no access"), "{text}");
 }
 
 #[tokio::test]

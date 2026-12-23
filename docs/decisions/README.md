@@ -63,6 +63,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0046](0046-capture-hook-runs-gain-and-noise-suppression.md) | The capture hook runs gain control and noise suppression |
 | [0047](0047-meeting-media-recovery.md) | Recover meeting media within the existing call |
 | [0048](0048-switching-meetings.md) | Wait for local media hold before switching meetings |
+| [0072](0072-editing-a-meeting-sends-only-the-changes.md) | Editing a meeting sends only the changes |
 | [0050](0050-firefox-profile-exempts-teams-from-tracking-protection.md) | The Firefox profile exempts the Teams sites from tracking protection |
 | [0051](0051-downloads-dialog-and-history.md) | Downloads dialog and saved-file history |
 | [0052](0052-linux-ui-font-follows-the-desktop.md) | The Linux UI font follows the desktop |
@@ -87,5 +88,9 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0077](0077-prepare-the-meeting-join-in-the-preview.md) | Prepare the meeting join in the preview, connect media with the click |
 | [0078](0078-windows-converts-call-audio-for-other-output-formats.md) | Windows converts the call audio for output formats WebRTC does not open |
 | [0079](0079-gpu-compositor-recovery.md) | GPU camera compositor recovery, overlap serialization and observability |
+| [0081](0081-new-meeting-options.md) | What the new meeting form sends when an option is left alone |
+| [0082](0082-nightly-update-channel.md) | Nightly update channel follows the running build and never downgrades |
+| [0083](0083-mcp-calendar-details-permission.md) | MCP calendar details have their own permission |
+| [0084](0084-notifications-inside-the-app-window.md) | Notifications inside the app window |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

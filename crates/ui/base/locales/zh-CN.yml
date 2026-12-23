@@ -325,6 +325,8 @@ settings:
     show_preview: 显示消息预览
     channel_mentions: "@提及频道"
     everyone_mentions: "@提及聊天中的所有人"
+    in_app_only: "仅在 Rusty Teams 内显示通知"
+    in_app_only_detail: "卡片显示在主窗口的角落，不会打开单独的窗口，也没有桌面通知。仅当窗口显示在屏幕上时才能看到"
     personal_mentions: "@提及我"
     show_preview_detail: "关闭后仅显示“新消息”"
     team_mentions: "@提及团队"
@@ -424,6 +426,9 @@ settings:
     all_chats: "所有聊天"
     calendar: "日历和会议"
     calendar_detail: "时间、标题、组织者、加入链接"
+    calendar_details: "日历详细信息"
+    calendar_details_detail: "说明、参与者、地点和 iCal UID；他人编写的文本不可信"
+    calendar_details_needs_calendar: "请先开启日历和会议"
     channels: "频道"
     channels_selected: "已选择 %{count} 个"
     chats: "聊天"
@@ -592,6 +597,9 @@ install:
   update_checking: 正在检查更新…
   auto_updates: 更新
   auto_updates_detail: 检查是否有新版本。已安装的副本可自行更新，其他副本会打开发布页面
+  nightly_updates: "接收 Nightly 版本"
+  nightly_updates_detail: "同时提供 Nightly 版本和预发布版本"
+  nightly_updates_stay_detail: "在更新的稳定版本发布前保持当前版本"
   update_available_title: 有可用更新
   update_available_body: "Rusty Teams %{version} 现已推出。你当前使用的是 %{current}。"
   update_now: 更新
@@ -817,14 +825,27 @@ calls:
     room_unavailable: "不可用"
     rooms_series_hint: "可用性仅针对第一次会议。会议室可能会拒绝没有结束日期的系列会议。"
     rooms_not_booked: "会议已创建,但未保存到任何 Outlook 日历,因此会议室可能未预订。%{url}"
-    teams_link_added: 将添加 Teams 会议链接
+    optional_people: "可选与会者"
+    add_optional: "添加可选与会者"
+    reminder: "提醒"
+    reminder_off: "不提醒我"
+    reminder_at_start: "事件发生时"
+    week_before: "提前 %{count} 周"
+    category: "类别"
+    category_none: "无类别"
+    private: "私密"
+    err_calendars: "无法将会议保存到 %{calendars}。"
     show_as: 显示为
     show_as_free: 空闲
     show_as_working_elsewhere: 在其他地方工作
     show_as_tentative: 暂定
     show_as_busy: 忙碌
     show_as_out_of_office: 外出
+    edit_title: "编辑会议"
+    send_update: "发送更新"
     err_read_only: "只读模式下无法安排会议。"
+    err_edit_read_only: "只读模式下无法编辑会议。"
+    err_edit_outdated: "此会议已在别处更改，或未能读取全部内容。请重新打开，或在 Outlook 中更改详细信息和人员。"
     err_title: "请添加标题。"
     err_date: "请选择日期。"
     err_start: "该开始时间不存在。"
@@ -1095,6 +1116,7 @@ calls:
     only_while_sharing: "仅在有人共享时可用"
 calendar:
   peek:
+    edit: "编辑"
     all_day: 全天
     teams_meeting: Microsoft Teams 会议
     google_meet: Google Meet
@@ -1224,6 +1246,20 @@ calendar:
     m12: 12月
   dialog:
     request_cancelled: "已取消请求。"
+  actions:
+    reminder: "提醒"
+    reminder_off: "不提醒我"
+    propose_time: "建议新时间"
+    categorize: "分类"
+    clear_categories: "清除所有类别"
+    tentative_and_propose: "暂定并建议新时间"
+    decline_and_propose: "拒绝并建议新时间"
+    delete_title: "删除\"%{title}\"?"
+    duplicate: "复制会议"
+    err_read_only: "只读模式：未更改会议"
+    err_failed: "无法更改会议"
+    note: "附带备注回复"
+    week_before: "1 周前"
   forward:
     title: 转发会议
     series_title: 转发系列会议

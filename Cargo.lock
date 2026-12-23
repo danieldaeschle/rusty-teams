@@ -347,6 +347,7 @@ dependencies = [
  "app-ui-kit",
  "chatsvc",
  "chrono",
+ "futures-util",
  "gpui-kit",
  "image",
  "log",

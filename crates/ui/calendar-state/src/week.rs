@@ -496,7 +496,9 @@ impl CalendarState {
             ));
             self.load_demo_people(monday);
             if let Some(app) = self.app.upgrade() {
-                events.extend(app.read(cx).demo_meetings.iter().cloned());
+                let state = app.read(cx);
+                events.extend(state.demo_meetings.iter().cloned());
+                state.apply_demo_edits(&mut events);
             }
             crate::demo::add_organizer_addresses(&mut events);
             events.retain(|event| event.end > from && event.start < to);
@@ -1072,8 +1074,15 @@ fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent])
         if event.series_master_id.is_none() {
             event.series_master_id = old.series_master_id.clone();
         }
-        if event.reminders.is_empty() {
+        // Google always sends the reminders: none means that they were turned off.
+        if event.reminders.is_empty() && event.source != CalendarSource::Google {
             event.reminders = old.reminders.clone();
+        }
+        if event.reminder.is_none() {
+            event.reminder = old.reminder;
+        }
+        if event.allow_time_proposals.is_none() {
+            event.allow_time_proposals = old.allow_time_proposals;
         }
         if event.source_link.is_none() {
             event.source_link = old.source_link.clone();
@@ -1229,6 +1238,8 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
                 dial_in: None,
                 response: *response,
                 categories: demo_categories(subject),
+                reminder: Some(chatsvc::EventReminder::MinutesBefore(15)),
+                allow_time_proposals: Some(true),
                 ..Default::default()
             }
         })
@@ -1250,6 +1261,19 @@ fn demo_categories(subject: &str) -> Vec<String> {
         _ => return Vec::new(),
     };
     vec![name.to_owned()]
+}
+
+/// The demo's categories as the mailbox would list them.
+pub(crate) fn demo_outlook_categories() -> Vec<graph::OutlookCategory> {
+    let mut categories: Vec<_> = demo_category_presets()
+        .into_iter()
+        .map(|(name, preset)| graph::OutlookCategory {
+            name,
+            preset: Some(preset),
+        })
+        .collect();
+    categories.sort_by(|one, other| one.name.cmp(&other.name));
+    categories
 }
 
 /// The demo's categories with their Outlook color presets.

@@ -325,6 +325,8 @@ settings:
     show_preview: Mostra anteprima messaggio
     channel_mentions: "@menzioni del canale"
     everyone_mentions: "@menzioni di tutti nella chat"
+    in_app_only: "Mostra le notifiche solo in Rusty Teams"
+    in_app_only_detail: "Le schede compaiono nell'angolo della finestra principale, senza finestre proprie e senza notifiche del desktop. Visibili solo finché la finestra è sullo schermo"
     personal_mentions: "@menzioni personali"
     show_preview_detail: "Disattivato: solo \"Nuovo messaggio\""
     team_mentions: "@menzioni del team"
@@ -424,6 +426,9 @@ settings:
     all_chats: Tutte le chat
     calendar: Calendario e riunioni
     calendar_detail: "Orari, titoli, organizzatori, link di partecipazione"
+    calendar_details: "Dettagli del calendario"
+    calendar_details_detail: "Descrizioni, partecipanti, luoghi e UID iCal; il testo scritto da altri non è attendibile"
+    calendar_details_needs_calendar: "Attiva prima Calendario e riunioni"
     channels: Canali
     channels_selected: "%{count} selezionati"
     chats: Chat
@@ -592,6 +597,9 @@ install:
   update_checking: Ricerca di aggiornamenti in corso...
   auto_updates: Aggiornamenti
   auto_updates_detail: Cerca nuove versioni. Una copia installata si aggiorna da sola; le altre copie aprono la pagina della versione
+  nightly_updates: "Ricevi le build nightly"
+  nightly_updates_detail: "Proponi anche le build nightly e le versioni preliminari"
+  nightly_updates_stay_detail: "Rimane su questa versione fino all'uscita di una versione stabile più recente"
   update_available_title: Aggiornamento disponibile
   update_available_body: "Rusty Teams %{version} è disponibile. Hai la versione %{current}."
   update_now: Aggiorna
@@ -817,14 +825,27 @@ calls:
     room_unavailable: "Non disponibile"
     rooms_series_hint: "La disponibilità vale per la prima riunione. Una sala può rifiutare una serie senza data di fine."
     rooms_not_booked: "Riunione creata, ma nessun calendario di Outlook l'ha salvata: le sale potrebbero non essere prenotate. %{url}"
-    teams_link_added: Il collegamento alla riunione di Teams è stato aggiunto
+    optional_people: "Partecipanti facoltativi"
+    add_optional: "Aggiungi partecipante facoltativo"
+    reminder: "Promemoria"
+    reminder_off: "Nessun promemoria"
+    reminder_at_start: "All'ora dell'evento"
+    week_before: "%{count} settimana prima"
+    category: "Categoria"
+    category_none: "Nessuna categoria"
+    private: "Privato"
+    err_calendars: "Impossibile salvare la riunione in %{calendars}."
     show_as: Mostra come
     show_as_free: Disponibile
     show_as_working_elsewhere: Al lavoro altrove
     show_as_tentative: Provvisorio
     show_as_busy: Occupato
     show_as_out_of_office: Fuori sede
+    edit_title: "Modifica riunione"
+    send_update: "Invia aggiornamento"
     err_read_only: Le riunioni non possono essere pianificate in modalità di sola lettura.
+    err_edit_read_only: "Le riunioni non possono essere modificate in modalità di sola lettura."
+    err_edit_outdated: "Questa riunione è stata modificata altrove o non è stato possibile leggerla per intero. Riaprila oppure modifica dettagli e persone in Outlook."
     err_title: Aggiungi un titolo.
     err_date: Scegli una data.
     err_start: Questa ora di inizio non esiste.
@@ -1095,6 +1116,7 @@ calls:
     only_while_sharing: Solo mentre qualcuno condivide
 calendar:
   peek:
+    edit: "Modifica"
     all_day: Tutto il giorno
     teams_meeting: Riunione di Microsoft Teams
     google_meet: Google Meet
@@ -1224,6 +1246,20 @@ calendar:
     m12: dicembre
   dialog:
     request_cancelled: La richiesta è stata annullata.
+  actions:
+    reminder: "Promemoria"
+    reminder_off: "Nessun promemoria"
+    propose_time: "Proponi nuovo orario"
+    categorize: "Categorizza"
+    clear_categories: "Cancella tutte le categorie"
+    tentative_and_propose: "Provvisorio e proponi nuovo orario"
+    decline_and_propose: "Rifiuta e proponi nuovo orario"
+    delete_title: "Eliminare \"%{title}\"?"
+    duplicate: "Duplica"
+    err_read_only: "Modalità di sola lettura: riunione non modificata"
+    err_failed: "Impossibile modificare la riunione"
+    note: "Rispondi con una nota"
+    week_before: "1 settimana prima"
   forward:
     title: Inoltra riunione
     series_title: Inoltra serie
