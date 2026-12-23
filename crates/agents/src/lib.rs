@@ -48,7 +48,7 @@ pub use profile::{AgentBackend, AgentProfile, Environment, OutputFormat, normali
 pub use runner::{
     RunOutcome, RunStatus, RunUpdate, probe, run, run_stop_invocation, run_stop_invocation_within,
 };
-pub use saved_process::ProcessStop;
+pub use saved_process::{LeftRunning, ProcessStop};
 pub use sessions::{
     ExternalSession, RunningSession, encode_project_dir, live_session_names, resolve_project_dir,
     running_sessions, scan_external_sessions,

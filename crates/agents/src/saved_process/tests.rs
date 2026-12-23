@@ -5,7 +5,7 @@ const BASE: u64 = 1_000 * SECOND;
 
 /// A system made up of processes `(id, parent, second of its start)`. Nothing real is looked at
 /// or ended.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Fake {
     runs: Vec<Seen>,
     /// The ids of those that cannot be ended.
@@ -22,8 +22,9 @@ struct Fake {
     waits: u32,
     /// The ids of those that exit on their own once the process with the other id ends.
     follow: Vec<(u32, u32)>,
-    /// What the app remembers of the stops of this system.
+    /// What the app remembers of the stops of this system, and what it saved of the last one.
     stops: Arc<Stops>,
+    left: LeftRunning,
     /// The looks that fail, by their number from 1.
     failing: Vec<u32>,
     looks: u32,
@@ -109,7 +110,7 @@ impl System for Fake {
 }
 
 /// The stop of the saved process 100, which started at second 100. What it leaves is known to the
-/// next one, as in the app.
+/// next one, as in the app, also when the app was started again since the last one.
 fn stop(mark: &SavedMark, since: u64, fake: &mut Fake) -> bool {
     let saved = SavedProcess {
         process_id: 100,
@@ -117,8 +118,21 @@ fn stop(mark: &SavedMark, since: u64, fake: &mut Fake) -> bool {
         since,
     };
     fake.waits = 0;
+    let mut restarted = fake.clone();
+    let json = serde_json::to_string(&fake.left).unwrap();
+    let left = serde_json::from_str(&json).unwrap();
+    let after_restart = Stops::default().end(&saved, &left, &mut restarted);
+
+    // Only what the app remembers.
     let stops = fake.stops.clone();
-    stops.end(&saved, fake)
+    let result = stops.end(&saved, &LeftRunning::default(), fake);
+    assert_eq!(after_restart, result, "after a restart of the app");
+    assert_eq!(
+        (&restarted.runs, &restarted.ended),
+        (&fake.runs, &fake.ended)
+    );
+    fake.left = result.clone().err().unwrap_or_default();
+    result.is_ok()
 }
 
 fn by_start() -> SavedMark {
@@ -348,11 +362,19 @@ fn a_windows_stop_during_another_one_waits_for_it() {
     // 100 is gone for the second one, and nothing shows by itself that 300 is of it.
     let mut later = Fake::of(&[(300, 200, 300)]);
     later.stay.push(300);
-    later.stops = fake.stops.clone();
-    let first = std::thread::spawn(move || stop(&by_start(), 0, &mut fake));
+    let stops = fake.stops.clone();
+    let end = |stops: &Stops, fake: &mut Fake| {
+        let saved = SavedProcess {
+            process_id: 100,
+            mark: by_start(),
+            since: 0,
+        };
+        stops.end(&saved, &LeftRunning::default(), fake)
+    };
+    let first = std::thread::spawn(move || end(&fake.stops.clone(), &mut fake));
     waiting.recv().unwrap();
-    assert!(!stop(&by_start(), 0, &mut later));
-    assert!(!first.join().unwrap());
+    assert!(end(&stops, &mut later).is_err());
+    assert!(first.join().unwrap().is_err());
 }
 
 /// A process that exits before it can be held may have lent its id to another program, whose child
@@ -409,6 +431,68 @@ fn nothing_of_a_saved_process_is_left_once_windows_started_again() {
             "{mark:?} among {processes:?}, started at {started}"
         );
         assert!(fake.ended.is_empty());
+    }
+}
+
+/// What an earlier stop left, when Windows may have started again since: its ids say nothing then.
+/// Without that, a stop that did not see what it left is never confirmed.
+#[test]
+fn a_windows_stop_goes_by_what_was_left_until_windows_started_again() {
+    let saw = |process| LeftRunning {
+        seen: vec![seen(process)],
+        unseen_since: None,
+    };
+    let unseen = || LeftRunning {
+        seen: Vec::new(),
+        unseen_since: Some(BASE + 500 * SECOND),
+    };
+    let app = std::process::id();
+    type Case<'a> = (&'a [(u32, u32, u64)], u64, LeftRunning, bool, &'a [u32]);
+    let cases: &[Case] = &[
+        // 300 lost its parent.
+        (&[(300, 200, 300)], 0, saw((300, 200, 300)), true, &[300]),
+        // 700 may be of 300, or of another program that had its id.
+        (&[(700, 300, 600)], 0, saw((300, 200, 300)), false, &[]),
+        (&[(700, 300, 910)], 900, saw((300, 200, 300)), true, &[]),
+        // The agent started this app.
+        (&[(app, 200, 300)], 0, saw((app, 200, 300)), true, &[]),
+        (
+            &[(100, 4, 100), (200, 100, 200)],
+            0,
+            unseen(),
+            false,
+            &[200, 100],
+        ),
+        (&[(300, 200, 300)], 0, unseen(), false, &[]),
+        // Within the minute that the clock may have been set back.
+        (&[(4, 0, 550)], 550, unseen(), false, &[]),
+        (&[(4, 0, 900), (700, 300, 910)], 900, unseen(), true, &[]),
+    ];
+    for (processes, started, left, stopped, ended) in cases {
+        for mark in [by_start(), by_session(), SavedMark::Unknown] {
+            let mut fake = Fake::of(processes);
+            fake.started = *started;
+            fake.named.push(100);
+            let saved = SavedProcess {
+                process_id: 100,
+                mark: mark.clone(),
+                since: BASE + 100 * SECOND,
+            };
+            let result = Stops::default().end(&saved, left, &mut fake);
+            // One that cannot be told is not ended.
+            let ended = match mark {
+                SavedMark::Unknown if processes[0].0 == 100 => &[],
+                _ => *ended,
+            };
+            assert_eq!(
+                (result.is_ok(), fake.ended.as_slice()),
+                (*stopped, ended),
+                "{mark:?} among {processes:?} after {left:?}"
+            );
+            if left.unseen_since.is_some() && !stopped {
+                assert_eq!(result.unwrap_err().unseen_since, left.unseen_since);
+            }
+        }
     }
 }
 
@@ -502,7 +586,7 @@ mod on_windows {
 
     async fn stop(process_id: u32, mark: ProcessMark<'_>) -> bool {
         let stop = kill_process_started_since(process_id, mark, None).unwrap();
-        stop.run(Duration::from_secs(30)).await
+        stop.run(Duration::from_secs(30)).await.is_ok()
     }
 
     /// Nothing is ended once the saved process is gone, as its id may have been another

@@ -72,6 +72,15 @@ impl ProcessTree {
             }
         }
     }
+
+    /// What still runs after an [`Self::end`] that failed, for a later stop. On Linux and macOS
+    /// that one needs nothing: the group's id is the command's.
+    pub(crate) fn left(&self) -> crate::LeftRunning {
+        #[cfg(unix)]
+        return crate::LeftRunning::default();
+        #[cfg(windows)]
+        crate::saved_process::left_among(|| self.job.as_ref()?.process_ids())
+    }
 }
 
 #[cfg(unix)]
@@ -108,8 +117,9 @@ mod job {
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+        JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
+        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+        TerminateJobObject,
     };
     use windows::Win32::System::Threading::{
         CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
@@ -253,6 +263,33 @@ mod job {
             Some(accounting.ActiveProcesses)
         }
 
+        /// The processes of the job. `None` when the system does not tell all of them.
+        pub(super) fn process_ids(&self) -> Option<Vec<u32>> {
+            const LIMIT: usize = 4096;
+            // A `JOBOBJECT_BASIC_PROCESS_ID_LIST` with room for more than one id: two counts of
+            // 32 bits, then the ids.
+            let mut list = vec![0usize; 1 + LIMIT];
+            // SAFETY: the job handle is open, and `list` is writable for the size passed.
+            unsafe {
+                QueryInformationJobObject(
+                    Some(self.handle()),
+                    JobObjectBasicProcessIdList,
+                    list.as_mut_ptr().cast(),
+                    std::mem::size_of_val(list.as_slice()) as u32,
+                    None,
+                )
+            }
+            .ok()?;
+            let counts = list[0] as u64;
+            let (assigned, listed) = (counts as u32, (counts >> 32) as usize);
+            (assigned as usize == listed)
+                .then(|| list[1..].get(..listed))
+                .flatten()?
+                .iter()
+                .map(|id| u32::try_from(*id).ok())
+                .collect()
+        }
+
         fn handle(&self) -> HANDLE {
             HANDLE(self.0.as_raw_handle())
         }
@@ -370,7 +407,36 @@ mod tests {
     #[tokio::test]
     async fn a_process_no_job_holds_is_not_confirmed_ended() {
         // What it started cannot be found once it is gone.
-        assert!(!ProcessTree { job: None }.end().await);
+        let tree = ProcessTree { job: None };
+        assert!(!tree.end().await);
+        // Nor is it later, although no process has the id.
+        assert!(!stop_of_a_gone_process(1, tree.left()).await);
+    }
+
+    /// The stop of a process that is gone (Windows gives out no such id), after one that left
+    /// `left`. Each test has a `run` of its own: the app remembers what the stops of one left.
+    #[cfg(windows)]
+    async fn stop_of_a_gone_process(run: u64, left: crate::LeftRunning) -> bool {
+        let since = std::time::SystemTime::now() - Duration::from_secs(run);
+        crate::kill_process_started_since(u32::MAX - 1, crate::ProcessMark::Unknown, Some(since))
+            .unwrap()
+            .after(left)
+            .run(Duration::from_secs(30))
+            .await
+            .is_ok()
+    }
+
+    /// What the job still held is all that tells of it after a restart of the app.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn what_a_job_still_held_is_ended_by_a_later_stop() {
+        let (tree, left) = left_behind().await;
+        let saved = serde_json::to_string(&tree.left()).unwrap();
+        assert!(stop_of_a_gone_process(2, crate::LeftRunning::default()).await);
+        assert!(runs(&left).await, "nothing else tells of it");
+        let saved = serde_json::from_str(&saved).unwrap();
+        assert!(stop_of_a_gone_process(3, saved).await);
+        assert_ends(&left).await;
     }
 
     #[cfg(unix)]

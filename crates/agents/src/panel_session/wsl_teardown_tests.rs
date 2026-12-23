@@ -662,11 +662,18 @@ async fn an_acp_action_reports_an_unconfirmed_stop_beside_its_result() {
             None
         };
         let running = run(plan, OutputFormat::Acp, tx, stop_rx);
-        tokio::time::timeout(Duration::from_secs(30), async {
+        let outcome = tokio::time::timeout(Duration::from_secs(30), async {
             tokio::join!(running, stopper).0
         })
         .await
-        .expect("the action ends")
+        .expect("the action ends");
+        // For the next stop, which may come after a restart of the app.
+        let mut left = false;
+        while let Ok(update) = rx.try_recv() {
+            left |= matches!(update, RunUpdate::StopFailed(_));
+        }
+        assert_eq!(left, outcome.stop_unconfirmed);
+        outcome
     }
 
     for stop_works in [true, false] {

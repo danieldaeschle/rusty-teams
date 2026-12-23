@@ -17,6 +17,7 @@ use crate::panel_session::{
 use crate::parse::{OutputParser, RunEvent};
 use crate::process_tree::ProcessTree;
 use crate::profile::OutputFormat;
+use crate::saved_process::LeftRunning;
 
 const STDERR_TAIL_LINES: usize = 20;
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -38,6 +39,9 @@ pub enum RunUpdate {
     /// asked for the client's files or terminals first. Sent at most once, and not for a prompt
     /// that was only written. A command has the prompt once it started.
     PromptSent,
+    /// The stop of the process failed: what it left, for the next one
+    /// ([`crate::ProcessStop::after`]). Sent before an outcome with `stop_unconfirmed`.
+    StopFailed(LeftRunning),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +136,15 @@ pub(crate) async fn announce_start(child: &Child, events: &mpsc::UnboundedSender
             identity: Some(identity),
         });
     }
+}
+
+/// Reports what a stop that was not confirmed left of `tree`. `None`: that is not known any more.
+pub(crate) fn report_left(tree: Option<&ProcessTree>, events: &mpsc::UnboundedSender<RunUpdate>) {
+    let left = tree.map_or_else(
+        || LeftRunning::unseen(std::time::SystemTime::now()),
+        ProcessTree::left,
+    );
+    let _ = events.send(RunUpdate::StopFailed(left));
 }
 
 /// When the system says `child` started: no later process with its id has the same.
@@ -423,6 +436,9 @@ async fn run_plan(
             let tree_ended = end_tree(Some(&tree), &[]).await;
             let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended && gone;
             process.ended(stopped);
+            if !stopped {
+                report_left(Some(&tree), &events);
+            }
             stdin_task.abort();
             stderr_task.abort();
             return RunOutcome {
@@ -459,6 +475,9 @@ async fn run_plan(
                 stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended && gone
             };
             process.ended(stopped);
+            if !stopped {
+                report_left(Some(&tree), &events);
+            }
             RunOutcome {
                 status: RunStatus::Completed { final_text },
                 exit_code,
@@ -478,6 +497,9 @@ async fn run_plan(
             let tree_ended = end_tree(Some(&tree), &[]).await && gone;
             let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended;
             process.ended(stopped);
+            if !stopped {
+                report_left(Some(&tree), &events);
+            }
             RunOutcome {
                 stop_unconfirmed: !stopped,
                 ..failed(message, tail, exit_code)

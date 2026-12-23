@@ -1,6 +1,6 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use agents::{AgentSettings, ProcessStop};
+use agents::{AgentSettings, LeftRunning, ProcessStop};
 
 use super::runs::AgentRun;
 use crate::runtime;
@@ -41,17 +41,32 @@ pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<ProcessSt
         let since = Some(run.started_at.into());
         run.process_id
             .and_then(|process_id| agents::kill_process_started_since(process_id, mark, since))
+            .map(|stop| stop.after(left_by_last_stop(run)))
     })
 }
 
-/// True when the stop, if one is needed, confirmed that the process is gone.
-pub async fn execute(stop: Option<ProcessStop>) -> bool {
+/// What the last stop of `run` left. One that failed and did not say, as in a record of an earlier
+/// version, may have left anything the process started until the run ended.
+fn left_by_last_stop(run: &AgentRun) -> LeftRunning {
+    match &run.stop_left {
+        Some(left) => left.clone(),
+        None if run.unconfirmed_stop => {
+            LeftRunning::unseen(run.ended_at.map_or_else(SystemTime::now, SystemTime::from))
+        }
+        None => LeftRunning::default(),
+    }
+}
+
+/// `Ok` when the stop, if one is needed, confirmed that the process is gone, otherwise what the
+/// next one has to know.
+pub async fn execute(stop: Option<ProcessStop>) -> Result<(), LeftRunning> {
     let Some(stop) = stop else {
-        return true;
+        return Ok(());
     };
     runtime::spawn(async move { stop.run(RETRY_TIMEOUT).await })
         .await
-        .unwrap_or(false)
+        // It broke off, so nothing tells what it did.
+        .unwrap_or_else(|_| Err(LeftRunning::unseen(SystemTime::now())))
 }
 
 #[cfg(test)]
@@ -61,6 +76,25 @@ mod tests {
     use super::super::fixtures::finished_run;
     use super::super::runs::LaunchedAs;
     use super::*;
+
+    #[test]
+    fn a_stop_that_failed_without_a_word_left_what_nothing_can_find() {
+        let mut run = finished_run(1);
+        assert_eq!(left_by_last_stop(&run), LeftRunning::default());
+        // Saved before that was recorded.
+        run.unconfirmed_stop = true;
+        let mut json = serde_json::to_value(&run).unwrap();
+        json.as_object_mut().unwrap().remove("stop_left").unwrap();
+        let run: AgentRun = serde_json::from_value(json).unwrap();
+        let unseen = LeftRunning::unseen(run.ended_at.unwrap().into());
+        assert_eq!(left_by_last_stop(&run), unseen);
+        // Marked at the start of the app: its first stop is still to come.
+        let run = AgentRun {
+            stop_left: Some(LeftRunning::default()),
+            ..run
+        };
+        assert_eq!(left_by_last_stop(&run), LeftRunning::default());
+    }
 
     #[test]
     fn a_process_on_this_computer_is_known_by_its_start() {

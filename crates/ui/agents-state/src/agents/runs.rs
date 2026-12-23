@@ -159,6 +159,11 @@ pub struct AgentRun {
     /// the session until it is.
     #[serde(default)]
     pub unconfirmed_stop: bool,
+    /// What the last stop left, saved for the next one, which may come after a restart of the
+    /// app. `None` with `unconfirmed_stop` is a stop that failed and did not say: nothing it left
+    /// can be found (`kills::left_by_last_stop`).
+    #[serde(default)]
+    pub stop_left: Option<agents::LeftRunning>,
     /// The run was stopped and shows as failed only because that stop is not confirmed. Once
     /// it is, the run is a stopped one again.
     #[serde(default)]
@@ -275,6 +280,12 @@ impl AgentRun {
             log: Vec::new(),
         };
         self.ended_at = Some(Utc::now());
+    }
+
+    /// The process of an earlier start of the app may still run, and its stop is still to come.
+    fn mark_stop_pending(&mut self) {
+        self.unconfirmed_stop = true;
+        self.stop_left.get_or_insert_default();
     }
 
     /// A stopped run whose stop is not confirmed: shown as a failure until it is.
@@ -581,7 +592,7 @@ impl AgentRuns {
                 // Persist ownership before scheduling asynchronous cleanup so another exit
                 // mid-recovery cannot lose track of an unconfirmed process.
                 if kill_ids.contains(&run.id) {
-                    run.unconfirmed_stop = true;
+                    run.mark_stop_pending();
                 }
             }
         }
@@ -773,9 +784,10 @@ impl AgentRuns {
         let session_id = run.session_id.clone();
         let stop = kills::launch_stop(&self.settings, &run);
         cx.spawn(async move |this, cx| {
-            let stopped = kills::execute(stop).await;
+            let stop = kills::execute(stop).await;
+            let stopped = stop.is_ok();
             this.update(cx, |runs, cx| {
-                runs.note_stop(run_id, stopped, cx);
+                runs.note_stop(run_id, stop, cx);
                 let still_resuming = runs.resuming.contains(&run_id)
                     && runs.get(run_id).is_some_and(AgentRun::is_running);
                 if still_resuming {
@@ -803,13 +815,25 @@ impl AgentRuns {
         .detach();
     }
 
-    /// Records whether the process of `run_id` is known to be gone.
-    fn note_stop(&mut self, run_id: u64, confirmed: bool, cx: &mut Context<Self>) {
+    /// Records whether the process of `run_id` is known to be gone, and what its stop left.
+    fn note_stop(
+        &mut self,
+        run_id: u64,
+        stop: Result<(), agents::LeftRunning>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(run) = self.run_mut(run_id) else {
             return;
         };
+        let confirmed = stop.is_ok();
+        let left = stop.err();
+        let left_changed = run.stop_left != left;
+        run.stop_left = left;
         // Nothing to take back, or already known and shown.
         if confirmed != run.unconfirmed_stop && (confirmed || run.state != RunState::Stopped) {
+            if left_changed {
+                self.persist(cx);
+            }
             return;
         }
         run.unconfirmed_stop = !confirmed;
@@ -865,10 +889,11 @@ impl AgentRuns {
                 results.push((run_id, kills::execute(stop).await));
             }
             this.update(cx, |runs, cx| {
-                for (run_id, confirmed) in &results {
-                    runs.note_stop(*run_id, *confirmed, cx);
+                let confirmed = results.iter().all(|(_, stop)| stop.is_ok());
+                for (run_id, stop) in results {
+                    runs.note_stop(run_id, stop, cx);
                 }
-                then(runs, results.iter().all(|(_, confirmed)| *confirmed), cx);
+                then(runs, confirmed, cx);
                 runs.finish_kill(&session_id, cx);
             })
             .ok();
@@ -1192,6 +1217,7 @@ impl AgentRuns {
             launched_as: None,
             native_session_id,
             unconfirmed_stop: false,
+            stop_left: None,
             failed_by_stop: false,
             ended_with: None,
         });
@@ -1352,9 +1378,9 @@ impl AgentRuns {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let confirmed = kills::execute(stop).await;
+            let stop = kills::execute(stop).await;
             this.update(cx, |runs, cx| {
-                runs.note_stop(run_id, confirmed, cx);
+                runs.note_stop(run_id, stop, cx);
                 runs.finish_kill(&session_id, cx);
             })
             .ok();
@@ -1865,6 +1891,13 @@ impl AgentRuns {
                 self.accept(run_id, cx);
                 return;
             }
+            RunUpdate::StopFailed(left) => {
+                if let Some(run) = self.run_mut(run_id) {
+                    run.stop_left = Some(left);
+                    self.persist(cx);
+                }
+                return;
+            }
         };
         let Some(run) = self.run_mut(run_id) else {
             return;
@@ -2090,7 +2123,7 @@ impl AgentRuns {
             if orphan_stop.is_some()
                 && let Some(run) = self.run_mut(run_id)
             {
-                run.unconfirmed_stop = true;
+                run.mark_stop_pending();
             }
             self.finish(
                 run_id,
@@ -2513,6 +2546,8 @@ pub(super) mod tests {
                 let run = runs.get(1).unwrap();
                 assert_eq!(run.state, RunState::Stopped);
                 assert!(run.unconfirmed_stop);
+                // No stop failed yet, so its process alone tells what it started.
+                assert_eq!(run.stop_left, Some(agents::LeftRunning::default()));
                 assert_eq!(run.process_id, Some(7));
                 let stored = run_store::load_runs(&app.read(cx).store);
                 assert!(stored.iter().any(|run| run.id == 1 && run.unconfirmed_stop));
@@ -3761,7 +3796,7 @@ pub(super) mod tests {
                 // Interrupted by the next exit, and its stop confirmed at the start after it.
                 resumed.mark_interrupted();
                 resumed.unconfirmed_stop = true;
-                runs.note_stop(2, true, cx);
+                runs.note_stop(2, Ok(()), cx);
                 assert!(matches!(
                     runs.get(2).unwrap().state,
                     RunState::Failed { ref message, .. } if *message == tr("agent_run.interrupted")
@@ -4211,13 +4246,23 @@ pub(super) mod tests {
 
     #[gpui_kit::test]
     fn a_stop_that_is_not_confirmed_is_reported_and_remembered(cx: &mut TestAppContext) {
-        let (_app, runs) = setup(cx, "true");
+        let (app, runs) = setup(cx, "true");
         cx.update(|cx| {
             runs.update(cx, |runs, cx| {
                 let mut run = finished_run(1);
                 run.state = RunState::Running;
                 run.process_id = Some(7);
                 runs.runs.push(run);
+                let left = |second| {
+                    let at = std::time::UNIX_EPOCH + Duration::from_secs(second);
+                    agents::LeftRunning::unseen(at)
+                };
+                // As the next start of the app reads it.
+                let saved = |cx: &super::App| {
+                    let run = run_store::load_runs(&app.read(cx).store).remove(0);
+                    (run.unconfirmed_stop, run.stop_left)
+                };
+                runs.apply_update(1, agents::RunUpdate::StopFailed(left(1)), cx);
                 let outcome = agents::RunOutcome {
                     status: agents::RunStatus::Stopped,
                     exit_code: None,
@@ -4228,6 +4273,12 @@ pub(super) mod tests {
                 assert!(run.unconfirmed_stop);
                 assert_eq!(run.process_id, Some(7));
                 assert!(matches!(run.state, RunState::Failed { .. }));
+                assert_eq!(saved(cx), (true, Some(left(1))));
+                // Tried again: the last stop knows best, until one is confirmed.
+                runs.note_stop(1, Err(left(2)), cx);
+                assert_eq!(saved(cx), (true, Some(left(2))));
+                runs.note_stop(1, Ok(()), cx);
+                assert_eq!(saved(cx), (false, None));
             })
         });
     }

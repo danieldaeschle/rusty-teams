@@ -17,7 +17,9 @@ use crate::panel_session::{
     kill_child_process, note_stop_unconfirmed, spawn_stderr_collector, stop_unconfirmed,
 };
 use crate::process_tree::ProcessTree;
-use crate::runner::{command_for, run_stop_invocation, run_stop_invocation_within};
+use crate::runner::{
+    RunUpdate, command_for, report_left, run_stop_invocation, run_stop_invocation_within,
+};
 
 /// How long an agent may take to exit by itself once its stdin is closed.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
@@ -36,6 +38,9 @@ pub(super) struct AgentChild {
     /// on purpose.
     pub(super) tree: Option<ProcessTree>,
     pub(super) process: PanelProcess,
+    /// Hears what a failed stop left. Only a message action stops that again; a panel session is
+    /// not used any more then.
+    pub(super) updates: Option<mpsc::UnboundedSender<RunUpdate>>,
 }
 
 impl AgentChild {
@@ -73,6 +78,7 @@ impl AgentChild {
             stderr_task,
             wsl_stop,
             tree,
+            updates: None,
         };
         Ok((agent, stdin, stdout))
     }
@@ -110,6 +116,9 @@ impl AgentChild {
         let confirmed =
             stop_in_distro(self.wsl_stop.as_ref(), sessions).await && tree_ended && gone;
         self.process.ended(confirmed);
+        if !confirmed && let Some(updates) = &self.updates {
+            report_left(self.tree.as_ref(), updates);
+        }
         self.stderr_task.abort();
         confirmed
     }

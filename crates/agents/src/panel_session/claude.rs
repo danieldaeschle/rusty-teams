@@ -175,7 +175,20 @@ fn command_start(tokens: &[String]) -> Result<CommandStart, String> {
             .map_or(program_idx > 0, |word| is_runner(word));
         // `mise x -- claude`: the program stands behind the `--`.
         let more_behind = rest.first().is_some_and(|token| token == "--")
-            && rest.get(1).is_some_and(|token| !is_placeholder(token));
+            && rest
+                .get(1)
+                .is_some_and(|token| !token.starts_with('-') && !is_placeholder(token));
+        // `ssh host "claude --yolo"`: the runner splits that word, and the option would pass.
+        let hides_option = words.iter().any(|word| {
+            word.split_whitespace()
+                .skip(1)
+                .any(|part| part.starts_with('-'))
+        });
+        if hides_option {
+            return Err(format!(
+                "the Agents panel cannot pass on the options inside \"{last}\". Write the program in the agent's command without quotes around its options"
+            ));
+        }
         if unread_launcher || runs_unknown || more_behind {
             let runner = if unread_launcher { target } else { last };
             return Err(format!(
@@ -1195,6 +1208,7 @@ mod tests {
             ("cmd.exe /c w.cmd -p", "/c w.cmd"),
             ("npx -y my-wrapper code -p", "-y my-wrapper code"),
             ("/bin/my-claude -p {prompt}", ""),
+            ("my-claude -- -p {prompt}", ""),
             ("my-claude --dangerously-skip-permissions code -p", ""),
             (
                 "python w.py --settings /s --dangerously-skip-permissions -p",
@@ -1220,6 +1234,14 @@ mod tests {
                 [1, 1, 1, 1, 0]
             );
         }
+    }
+
+    #[test]
+    fn a_word_that_hides_options_is_refused() {
+        let mut config = test_config(None);
+        config.profile.command = r#"ssh box "claude --mcp-config my.json" -p"#.to_owned();
+        let error = build_claude_panel_invocation(&config, "sid-1", false).err();
+        assert!(error.is_some_and(|error| error.contains("options inside")));
     }
 
     #[tokio::test]

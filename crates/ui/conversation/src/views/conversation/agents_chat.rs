@@ -202,7 +202,7 @@ pub(super) fn follow_panel_store(store: &Arc<store::Store>, cx: &mut App) {
         cx.spawn(async move |cx| {
             let mut confirmed = true;
             for process in &left.processes {
-                confirmed &= crate::agents::kills::execute(process.stop()).await;
+                confirmed &= crate::agents::kills::execute(process.stop()).await.is_ok();
             }
             cx.update(|cx| {
                 cx.default_global::<PanelSessionRegistry>()
@@ -3670,10 +3670,13 @@ impl ConversationView {
             .as_ref()
             .expect("live session created above");
         let fresh_prompt = build_fresh_fallback_prompt(&chat, &chat_id, &thread, &history, &prompt);
-        let mut told: message_context::GivenMessages = thread_with_ids
-            .iter()
-            .map(|(id, message)| (id.clone(), Some(message.text.clone())))
-            .collect();
+        let mut told = message_context::ToldMessages {
+            recent: thread_with_ids
+                .iter()
+                .map(|(id, message)| (id.clone(), Some(message.text.clone())))
+                .collect(),
+            ..Default::default()
+        };
         let turn_prompt = if live.stateful {
             let changed = if self.agents_chat.sent_initial_context {
                 let (changed, changes_told) = message_context::changed_messages(
@@ -3681,7 +3684,7 @@ impl ConversationView {
                     &chat_id,
                     &self.agents_chat.given_messages,
                 );
-                told.extend(changes_told);
+                told.changed = changes_told;
                 changed
             } else {
                 agents::ChangedMessages::default()
@@ -4271,7 +4274,7 @@ impl ConversationView {
         chat_id: &str,
         agent_id: &str,
         failed_prefix: &str,
-        told: message_context::GivenMessages,
+        told: message_context::ToldMessages,
         outcome: agents::PanelTurnOutcome,
         timed_out: bool,
         hard_timed_out: bool,
@@ -4352,7 +4355,7 @@ impl ConversationView {
                 turn.answer = AgentsAnswer::ready(final_text);
                 if context_kept {
                     self.agents_chat.sent_initial_context = true;
-                    self.agents_chat.given_messages.extend(told);
+                    told.add_to(&mut self.agents_chat.given_messages);
                 }
                 self.persist_agents_chat_tracked(chat_id, agent_id, cx);
             }
@@ -4369,7 +4372,7 @@ impl ConversationView {
                 turn.answer = AgentsAnswer::stopped(effective_partial, timed_out);
                 if context_kept && had_partial {
                     self.agents_chat.sent_initial_context = true;
-                    self.agents_chat.given_messages.extend(told);
+                    told.add_to(&mut self.agents_chat.given_messages);
                 } else if context_kept && timed_out {
                     // On an unacknowledged timeout before any output the agent may or may not
                     // have read the messages. Forgetting what was sent makes the next prompt

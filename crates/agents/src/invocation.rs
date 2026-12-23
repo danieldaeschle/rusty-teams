@@ -1,14 +1,12 @@
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
-#[cfg(any(windows, test))]
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::action::AgentAction;
 use crate::panel_session::policy::AcpPermissionPolicy;
 use crate::profile::{AgentProfile, Environment, OutputFormat};
 use crate::saved_process::ProcessStop;
 #[cfg(windows)]
-use crate::saved_process::{SavedMark, SavedProcess};
+use crate::saved_process::{LeftRunning, SavedMark, SavedProcess};
 use crate::template::{UnknownPlaceholder, Values, placeholders_in, render, split_command};
 
 pub(crate) const WSL_PROGRAM: &str = "wsl.exe";
@@ -33,7 +31,9 @@ macro_rules! run_limit_function {
 /// environment from the start (see [`wsl_tracked_launch_args`]), so the agent, the shell that
 /// started it and anything they spawned are found even after the Windows `wsl.exe` launcher is
 /// gone. One that hides its environment is found by its `run_limit`; without that mark it is
-/// another program of the user (`ssh-agent` hides its own too) and does not hold the stop. Only
+/// another program of the user (`ssh-agent` hides its own too) and does not hold the stop. Nor
+/// does one that runs as another user now, such as a service started with `sudo`: it takes no
+/// signal, and would hold every later stop. Only
 /// the 19 digits a mark has are looked for, so a shell that cannot count that far matches nothing
 /// by it. Each match is frozen (`SIGSTOP`, so it cannot fork away) and then killed. The scan is
 /// repeated until one finds nothing, at least twice 0.3 s apart so a launch that was still
@@ -43,7 +43,7 @@ macro_rules! run_limit_function {
 /// looks: what it finds is left running, never frozen and forgotten.
 const WSL_TRACKED_STOP_SCRIPT: &str = concat!(
     run_limit_function!(),
-    r#"[ -n "$1" ] || exit 2; m="RUSTY_TEAMS_RUN=$1"; l=$(run_limit "$1") && l=$((l * 1024)); case "$l" in 4??????????????????) ;; *) l=$m;; esac; gone() { [ -e "/proc/$1" ] || return 0; st=; read -r st <"/proc/$1/stat" 2>/dev/null || { [ -e "/proc/$1" ] && return 1; return 0; }; case "$st" in *") Z "*|*") X "*) return 0;; esac; return 1; }; mine() { st=; read -r st 2>/dev/null <"/proc/$1/stat"; case "$st" in *") Z "*|*") X "*) ;; *" $l "*) return 0;; esac; tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qxF -- "$m"; }; command -v tr >/dev/null 2>&1 || exit 3; command -v grep >/dev/null 2>&1 || exit 3; fail=0; r=0; while :; do ps=; for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue; mine "$p" || continue; [ "$r" -ge 5 ] && exit 1; kill -STOP "$p" 2>/dev/null; ps="$ps $p"; done; [ -z "$ps" ] && [ "$r" -gt 0 ] && exit "$fail"; for p in $ps; do kill -9 "$p" 2>/dev/null; done; for p in $ps; do i=0; until gone "$p"; do [ "$i" -ge 20 ] && { fail=1; break; }; sleep 0.1; i=$((i+1)); done; done; r=$((r+1)); sleep 0.3; done"#
+    r#"[ -n "$1" ] || exit 2; m="RUSTY_TEAMS_RUN=$1"; l=$(run_limit "$1") && l=$((l * 1024)); case "$l" in 4??????????????????) ;; *) l=$m;; esac; gone() { [ -e "/proc/$1" ] || return 0; st=; read -r st <"/proc/$1/stat" 2>/dev/null || { [ -e "/proc/$1" ] && return 1; return 0; }; case "$st" in *") Z "*|*") X "*) return 0;; esac; return 1; }; mine() { st=; read -r st 2>/dev/null <"/proc/$1/stat"; case "$st" in *") Z "*|*") X "*) ;; *" $l "*) kill -0 "$1" 2>/dev/null && return 0;; esac; tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qxF -- "$m"; }; command -v tr >/dev/null 2>&1 || exit 3; command -v grep >/dev/null 2>&1 || exit 3; fail=0; r=0; while :; do ps=; for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue; mine "$p" || continue; [ "$r" -ge 5 ] && exit 1; kill -STOP "$p" 2>/dev/null; ps="$ps $p"; done; [ -z "$ps" ] && [ "$r" -gt 0 ] && exit "$fail"; for p in $ps; do kill -9 "$p" 2>/dev/null; done; for p in $ps; do i=0; until gone "$p"; do [ "$i" -ge 20 ] && { fail=1; break; }; sleep 0.1; i=$((i+1)); done; done; r=$((r+1)); sleep 0.3; done"#
 );
 /// The environment variable that tags every process of one WSL agent launch.
 const WSL_RUN_MARKER: &str = "RUSTY_TEAMS_RUN";
@@ -608,18 +608,21 @@ pub fn kill_process_started_since(
         return None;
     }
     #[cfg(windows)]
-    let stop = ProcessStop::Windows(SavedProcess {
-        process_id,
-        mark: match mark {
-            // A start that is no file time is no mark.
-            ProcessMark::Identity(start) => {
-                start.parse().map_or(SavedMark::Unknown, SavedMark::Start)
-            }
-            ProcessMark::SessionId(session_id) => SavedMark::SessionId(session_id.to_owned()),
-            ProcessMark::Unknown => SavedMark::Unknown,
+    let stop = ProcessStop::Windows(
+        SavedProcess {
+            process_id,
+            mark: match mark {
+                // A start that is no file time is no mark.
+                ProcessMark::Identity(start) => {
+                    start.parse().map_or(SavedMark::Unknown, SavedMark::Start)
+                }
+                ProcessMark::SessionId(session_id) => SavedMark::SessionId(session_id.to_owned()),
+                ProcessMark::Unknown => SavedMark::Unknown,
+            },
+            since: since.map_or(0, file_time),
         },
-        since: since.map_or(0, file_time),
-    });
+        LeftRunning::default(),
+    );
     #[cfg(not(windows))]
     let stop = {
         let _ = since;
@@ -629,8 +632,7 @@ pub fn kill_process_started_since(
 }
 
 /// `time` as a Windows file time: 100 ns steps since 1601.
-#[cfg(any(windows, test))]
-fn file_time(time: SystemTime) -> u64 {
+pub(crate) fn file_time(time: SystemTime) -> u64 {
     const UNIX_EPOCH_SECONDS: u64 = 11_644_473_600;
     let since_epoch = time.duration_since(UNIX_EPOCH).unwrap_or_default();
     let since_1601 = Duration::from_secs(UNIX_EPOCH_SECONDS) + since_epoch;
@@ -2094,7 +2096,7 @@ mod tests {
         let process_id = child.id().unwrap();
         let stop = async |mark| {
             let stop = kill_process_started_since(process_id, mark, None).unwrap();
-            stop.run(std::time::Duration::from_secs(60)).await
+            stop.run(std::time::Duration::from_secs(60)).await.is_ok()
         };
         // Alive and nothing to know it by: not stopped, and not reported as stopped.
         assert!(!stop(ProcessMark::Unknown).await);

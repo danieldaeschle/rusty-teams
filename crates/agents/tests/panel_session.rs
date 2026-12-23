@@ -2102,12 +2102,15 @@ async fn a_replay_the_answer_to_session_load_cuts_in_two_is_never_the_answer() {
         }
         // A message action goes the same way, but not by an echo, and the reply counts as taken.
         let told = told && !asked.contains(&"user PROMPT");
-        assert_eq!(
-            run_outcome.status,
-            RunStatus::Completed {
-                final_text: if told { "new answer" } else { "" }.to_owned()
-            },
-            "{name}"
+        let expected = if told {
+            "new answer"
+        } else {
+            "could not be told"
+        };
+        assert!(
+            matches!(&run_outcome.status, RunStatus::Completed { final_text } if final_text.contains(expected)),
+            "{name}: {:?}",
+            run_outcome.status
         );
         let updates = drained(&mut run_rx);
         assert!(updates.contains(&RunUpdate::PromptSent), "{name}");

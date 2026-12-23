@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 #[cfg(any(windows, test))]
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+
+use serde::{Deserialize, Serialize};
 
 use crate::Invocation;
 
@@ -16,52 +18,118 @@ pub enum ProcessStop {
     Helper(Invocation),
     /// A process on this Windows computer.
     #[cfg(windows)]
-    Windows(SavedProcess),
+    Windows(SavedProcess, LeftRunning),
 }
 
 impl ProcessStop {
-    /// True once the process and what it started are confirmed gone. A helper command gets a
-    /// second attempt, for at most `retry`.
-    pub async fn run(&self, retry: Duration) -> bool {
+    /// The same stop, after one that failed and left `left`. Linux, macOS and WSL need nothing of
+    /// it: they find all of a process by its group or its tag, whoever is gone.
+    pub fn after(self, left: LeftRunning) -> Self {
         match self {
             Self::Helper(stop) => {
-                crate::run_stop_invocation(stop).await
-                    || crate::run_stop_invocation_within(stop, retry).await
+                let _ = left;
+                Self::Helper(stop)
             }
             #[cfg(windows)]
-            Self::Windows(saved) => {
-                let saved = saved.clone();
+            Self::Windows(saved, _) => Self::Windows(saved, left),
+        }
+    }
+
+    /// `Ok` once the process and what it started are confirmed gone, otherwise what the next stop
+    /// has to know ([`Self::after`]). A helper command gets a second attempt, for at most `retry`.
+    pub async fn run(&self, retry: Duration) -> Result<(), LeftRunning> {
+        match self {
+            Self::Helper(stop) => {
+                let ended = crate::run_stop_invocation(stop).await
+                    || crate::run_stop_invocation_within(stop, retry).await;
+                ended.then_some(()).ok_or_else(LeftRunning::default)
+            }
+            #[cfg(windows)]
+            Self::Windows(saved, left) => {
+                let (saved, earlier) = (saved.clone(), left.clone());
                 tokio::task::spawn_blocking(move || {
-                    STOPS.end(&saved, &mut system::Windows::default())
+                    STOPS.end(&saved, &earlier, &mut system::Windows::default())
                 })
                 .await
-                .unwrap_or(false)
+                .unwrap_or_else(|_| Err(left.clone()))
             }
         }
     }
+}
+
+/// What a failed stop on Windows left running, as far as it saw. Kept with the process it was for:
+/// the next stop may come after a restart of the app, and does not find by itself what lost its
+/// parent since. The default is for a process that no stop was tried on yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftRunning {
+    /// Those that may still run or have started something the stop did not see.
+    seen: Vec<Seen>,
+    /// The file time at which a stop failed without seeing what was left. Only a start of Windows
+    /// since then shows that nothing is.
+    unseen_since: Option<u64>,
+}
+
+impl LeftRunning {
+    /// A stop failed no later than `at`, and nothing tells what it left.
+    pub fn unseen(at: SystemTime) -> Self {
+        Self {
+            seen: Vec::new(),
+            unseen_since: Some(crate::invocation::file_time(at)),
+        }
+    }
+}
+
+/// The processes with the ids that `ids` tells, which is asked after each look: one of them that
+/// is not in the look started since.
+#[cfg(windows)]
+pub(crate) fn left_among(ids: impl Fn() -> Option<Vec<u32>>) -> LeftRunning {
+    let mut system = system::Windows::default();
+    let seen = (0..10).find_map(|_| {
+        let all = system.look()?;
+        let seen = ids()?
+            .into_iter()
+            .map(|id| holder_of(id, &all).copied())
+            .collect::<Option<Vec<Seen>>>()?;
+        Some(seen)
+    });
+    seen.map_or_else(
+        || LeftRunning::unseen(SystemTime::now()),
+        |seen| LeftRunning {
+            seen,
+            unseen_since: None,
+        },
+    )
 }
 
 /// The stops of saved processes on Windows since the app started.
 #[cfg(windows)]
 static STOPS: std::sync::LazyLock<Stops> = std::sync::LazyLock::new(Stops::default);
 
-/// What the last stop of each saved process left running, as far as it saw. Its parent may be gone
-/// at the next stop, which would not find it any more.
+/// What the last stop of each saved process left. A stop that was asked for while another one ran
+/// was not told of it.
 #[cfg(any(windows, test))]
 #[derive(Default)]
-struct Stops(Mutex<HashMap<SavedProcess, Arc<Mutex<Vec<Seen>>>>>);
+struct Stops(Mutex<HashMap<SavedProcess, Arc<Mutex<LeftRunning>>>>);
 
 #[cfg(any(windows, test))]
 impl Stops {
-    /// True once `saved` and what it started are gone. One stop of it runs at a time: another one
-    /// meanwhile (the user's Retry) waits, and goes on with what the first one left.
-    fn end<S: System>(&self, saved: &SavedProcess, system: &mut S) -> bool {
-        let left = locked(&self.0).entry(saved.clone()).or_default().clone();
+    /// `Ok` once `saved` and what it started are gone, otherwise what is left. One stop of it runs
+    /// at a time: another one meanwhile (the user's Retry) waits, and goes on with what the first
+    /// one left. The first one since the app started goes on with `earlier`.
+    fn end<S: System>(
+        &self,
+        saved: &SavedProcess,
+        earlier: &LeftRunning,
+        system: &mut S,
+    ) -> Result<(), LeftRunning> {
+        let left = locked(&self.0)
+            .entry(saved.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(earlier.clone())))
+            .clone();
         let mut left = locked(&left);
         let result = saved.end(&left, system);
-        let ended = result.is_ok();
-        *left = result.err().unwrap_or_default();
-        ended
+        *left = result.clone().err().unwrap_or_default();
+        result
     }
 }
 
@@ -101,8 +169,7 @@ pub struct SavedProcess {
 
 /// A process in one look at the system. Windows keeps the id of a parent that is gone, and gives
 /// ids to other processes later: a process is told by its id and its start together.
-#[cfg(any(windows, test))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Seen {
     id: u32,
     parent: u32,
@@ -130,12 +197,42 @@ trait System {
 
 #[cfg(any(windows, test))]
 impl SavedProcess {
-    /// Ends the process and what it started, and `known`: what an earlier stop of it saw running.
-    /// `Ok` once none of them runs, otherwise what the next stop has to know: those of them that
-    /// may still run or have started something this one did not see.
-    fn end<S: System>(&self, known: &[Seen], system: &mut S) -> Result<(), Vec<Seen>> {
-        let all = look_in_time(system).ok_or(known)?;
-        let holder = holder_of(self.process_id, &all);
+    /// Ends the process and what it started, and what is `left` of that from an earlier stop of
+    /// it. `Ok` once none of them runs, otherwise what the next stop has to know.
+    fn end<S: System>(&self, left: &LeftRunning, system: &mut S) -> Result<(), LeftRunning> {
+        let Some(all) = look_in_time(system) else {
+            return Err(left.clone());
+        };
+        // Nothing from before Windows last started runs, and its id says nothing now.
+        let known: Vec<Seen> = left
+            .seen
+            .iter()
+            .copied()
+            .filter(|known| !before_last_start(known.start, &all, system))
+            // A list of what a job held may name this app.
+            .filter(|known| !(is_this_app(known) && all.contains(known)))
+            .collect();
+        let unseen_since = left
+            .unseen_since
+            .filter(|at| !before_last_start(*at, &all, system));
+        match (self.end_seen(&known, &all, system), unseen_since) {
+            (Ok(()), None) => Ok(()),
+            (ended, unseen_since) => Err(LeftRunning {
+                seen: ended.err().unwrap_or_default(),
+                unseen_since,
+            }),
+        }
+    }
+
+    /// [`Self::end`] for what this stop sees, `all` at first, and for `known`. Otherwise those of
+    /// them that may still run or have started something this one did not see.
+    fn end_seen<S: System>(
+        &self,
+        known: &[Seen],
+        all: &[Seen],
+        system: &mut S,
+    ) -> Result<(), Vec<Seen>> {
+        let holder = holder_of(self.process_id, all);
         let is_saved = match (&self.mark, holder) {
             (_, None) => false,
             (SavedMark::Start(start), Some(holder)) => holder.start == *start,

@@ -658,6 +658,7 @@ impl AgentRuns {
             launched_as: None,
             native_session_id: self.native_session_of(session_id),
             unconfirmed_stop: false,
+            stop_left: None,
             failed_by_stop: false,
             ended_with: None,
             ..origin

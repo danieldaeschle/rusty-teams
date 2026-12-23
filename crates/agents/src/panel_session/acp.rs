@@ -32,7 +32,7 @@ use crate::panel_session::{
 use crate::parse::RunEvent;
 use crate::process_tree::ProcessTree;
 use crate::profile::{AgentProfile, Environment};
-use crate::runner::{RunOutcome, RunStatus, RunUpdate, announce_start, command_for};
+use crate::runner::{RunOutcome, RunStatus, RunUpdate, announce_start, command_for, report_left};
 use crate::template::{placeholders_in, render_some, split_command};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -2099,6 +2099,11 @@ async fn run_single_turn(
                                         );
                                     }
                                     Some("end_turn" | "max_tokens" | "max_turn_requests") => {
+                                        // An action did its work all the same: failing it would
+                                        // invite to run it twice.
+                                        if replaying && streamed_text.is_empty() {
+                                            streamed_text = "The agent finished, but its answer could not be told from the old conversation, which it sent again. Open the session to read it.".to_owned();
+                                        }
                                         let _ = events.send(PanelSessionEvent::TurnCompleted {
                                             final_text: streamed_text.clone(),
                                         });
@@ -2447,6 +2452,9 @@ pub(crate) async fn run_oneshot_action(
         let gone = kill_child_process(&mut child).await;
         let tree_ended = end_tree(Some(&tree), &[]).await;
         let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended && gone;
+        if !stopped {
+            report_left(Some(&tree), &events);
+        }
         return RunOutcome {
             status: RunStatus::Failed {
                 message: "cannot attach to ACP agent pipes".to_owned(),
@@ -2482,6 +2490,7 @@ pub(crate) async fn run_oneshot_action(
             wsl_stop: plan.stop.clone(),
             tree: Some(tree),
             process: PanelProcess::default(),
+            updates: Some(events.clone()),
         }
     };
 

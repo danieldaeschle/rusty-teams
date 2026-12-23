@@ -125,6 +125,25 @@ pub fn preview_prompt(
 /// loads late counts as a change.
 pub type GivenMessages = HashMap<String, Option<String>>;
 
+/// What one question tells the session of the chat's messages.
+#[derive(Default)]
+pub struct ToldMessages {
+    /// The recent messages, which every prompt may carry.
+    pub recent: GivenMessages,
+    /// What [`changed_messages`] says about those given before.
+    pub changed: GivenMessages,
+}
+
+impl ToldMessages {
+    /// Once the agent has them. A session that started in place of the one that was asked has
+    /// nothing `given` yet and got no changes either, only the recent messages.
+    pub fn add_to(mut self, given: &mut GivenMessages) {
+        self.changed.retain(|id, _| given.contains_key(id));
+        given.extend(self.recent);
+        given.extend(self.changed);
+    }
+}
+
 /// Newest non-deleted messages of a chat, oldest-first, capped at [`THREAD_LIMIT`].
 pub fn recent_thread(state: &AppState, conversation_id: &str) -> Vec<ThreadMessage> {
     recent_thread_with_ids(state, conversation_id)
@@ -202,6 +221,7 @@ fn thread_messages(state: &AppState, records: &[MessageRecord]) -> Vec<(String, 
 /// What changed in the messages a session was `given`, and the entries of `given` to replace once
 /// the agent has been told. A message counts as deleted only when its stored row says so: one the
 /// store does not have is left out.
+/// When the store cannot be read, `given` stays as it is, so that a change is told later.
 /// With nothing `given` (a restored session) it is not known which messages the session saw, so
 /// the deleted ones among the recent messages are named.
 pub fn changed_messages(
@@ -226,12 +246,10 @@ pub fn changed_messages(
     } else {
         // By id, not from the recent messages: an older one can be edited too.
         let ids: Vec<String> = given.keys().cloned().collect();
-        let mut records: Vec<MessageRecord> = state
-            .store
-            .messages_by_id(conversation_id, &ids)
-            .unwrap_or_default()
-            .into_values()
-            .collect();
+        let Ok(records) = state.store.messages_by_id(conversation_id, &ids) else {
+            return (ChangedMessages::default(), given.clone());
+        };
+        let mut records: Vec<MessageRecord> = records.into_values().collect();
         records.sort_by(|a, b| (a.created_at, &a.message_id).cmp(&(b.created_at, &b.message_id)));
         records
     };
@@ -489,7 +507,19 @@ mod tests {
 
         // Told only once the turn reached the agent: until then it is found again.
         assert_eq!(changed_messages(&state, "19:chat", &given).0, changed);
-        given.extend(told);
+        // A session that started afresh instead did not get them.
+        let mut fresh = GivenMessages::new();
+        let told_now = ToldMessages {
+            recent: GivenMessages::from([("m9".to_owned(), None)]),
+            changed: told.clone(),
+        };
+        told_now.add_to(&mut fresh);
+        assert_eq!(fresh.into_keys().collect::<Vec<_>>(), ["m9"]);
+        ToldMessages {
+            changed: told,
+            ..Default::default()
+        }
+        .add_to(&mut given);
         let (changed, _) = changed_messages(&state, "19:chat", &given);
         assert_eq!(changed, ChangedMessages::default());
 
