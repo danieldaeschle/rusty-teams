@@ -245,6 +245,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Pergunta antes que ⌘Q, Encerrar na barra de menus ou fechar a janela encerre uma chamada em andamento"
     ask_where_to_save: Sempre perguntar onde salvar arquivos
     ask_where_to_save_detail: Mostra uma caixa de diálogo para salvar cada arquivo baixado. Desativado salva na pasta Downloads
+    away_after: "Mostrar-me como Ausente após"
+    away_after_detail: "Quanto tempo sem usar o teclado ou o mouse antes de seu status mudar para Ausente. Nunca mantém você como Disponível enquanto o aplicativo estiver aberto, mesmo com a tela bloqueada"
+    away_after_never: "Nunca"
     sign_in_browser: Navegador da sessão do Teams
     sign_in_browser_detail: "O Teams é executado em um perfil próprio deste navegador, oculto após o login. Automático usa seu navegador padrão se for baseado em Chromium ou Firefox. Alterar isso reinicia o app."
     sign_in_browser_port_note: "Este navegador mantém aberta uma porta de depuração local, que outros programas neste computador podem usar para controlar sua sessão do Teams. Um navegador baseado em Chromium evita isso."
