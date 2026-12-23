@@ -563,11 +563,19 @@ pub fn message_body_with_trailing_room(
             Block::Image { url } => elements.extend(placed_view(url, id)),
             Block::Table { header, rows } => {
                 let table_id = format!("{id}-table-{index}");
-                elements.push(render_table(*header, rows, &table_id, own, cx, &|url| {
-                    let width =
-                        table_image_width(url, images, local_images, sent_previews, directory)?;
-                    Some((placed_view(url, &table_id)?, width))
-                }));
+                elements.push(render_table(
+                    *header,
+                    rows,
+                    &table_id,
+                    own,
+                    false,
+                    cx,
+                    &|url| {
+                        let width =
+                            table_image_width(url, images, local_images, sent_previews, directory)?;
+                        Some((placed_view(url, &table_id)?, width))
+                    },
+                ));
             }
             _ => {}
         }

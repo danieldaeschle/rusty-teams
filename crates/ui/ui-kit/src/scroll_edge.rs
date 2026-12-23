@@ -1,10 +1,14 @@
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme;
+use crate::widgets::symbol;
 
 pub const EDGE_THICKNESS: f32 = 1.;
 const SCROLLED_THRESHOLD: f32 = 0.5;
+const MORE_MARK_SIZE: f32 = 18.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeRule {
@@ -61,6 +65,108 @@ pub fn with_top_edge(
         .when(visible, |area| {
             area.child(edge_divider(tag).absolute().top_0().left_0().right_0())
         })
+}
+
+/// An area that scrolls up and down and marks its lower edge while there is more below.
+#[derive(IntoElement)]
+pub struct ScrollToEnd {
+    id: ElementId,
+    tag: &'static str,
+    content: AnyElement,
+}
+
+/// The scroll position belongs to `id`; `tag` names the mark.
+pub fn scroll_to_end(
+    id: impl Into<ElementId>,
+    tag: &'static str,
+    content: impl IntoElement,
+) -> ScrollToEnd {
+    ScrollToEnd {
+        id: id.into(),
+        tag,
+        content: content.into_any_element(),
+    }
+}
+
+impl RenderOnce for ScrollToEnd {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window
+            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::default())
+            .read(cx)
+            .clone();
+        // The scrollbar keeps its state under the nearest id, so each area needs its own.
+        v_flex()
+            .id(SharedString::from(format!("{}-area", self.id)))
+            .relative()
+            .w_full()
+            .min_h_0()
+            .child(
+                div()
+                    .id(self.id)
+                    .w_full()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&handle)
+                    .child(self.content),
+            )
+            .vertical_scrollbar(&handle)
+            .child(more_mark(&handle, Axis::Vertical, self.tag))
+    }
+}
+
+/// Marks the edge behind which a scroll area hides the rest; gone at the end. Place it after the
+/// area: it is laid out later, so even the first frame knows how much there is to scroll.
+pub fn more_mark(handle: &ScrollHandle, axis: Axis, tag: &'static str) -> impl IntoElement {
+    let handle = handle.clone();
+    canvas(
+        move |bounds, window, cx| {
+            let shown = bounds.intersect(&window.content_mask().bounds);
+            if !content_hidden_after(&handle, axis) || shown.is_empty() {
+                return None;
+            }
+            let mut mark = edge_mark(axis, shown.size, tag).into_any_element();
+            mark.prepaint_as_root(shown.origin, shown.size.into(), window, cx);
+            Some(mark)
+        },
+        |_, mark, window, cx| {
+            if let Some(mut mark) = mark {
+                mark.paint(window, cx);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn content_hidden_after(handle: &ScrollHandle, axis: Axis) -> bool {
+    let (offset, max_offset) = (scroll_offset(handle), handle.max_offset());
+    f32::from(max_offset.along(axis) + offset.along(axis)) > SCROLLED_THRESHOLD
+}
+
+fn edge_mark(axis: Axis, size: Size<Pixels>, tag: &'static str) -> Div {
+    let (area, arrow, line) = match axis {
+        Axis::Vertical => (v_flex(), "keyboard_arrow_down", div().w_full().h(px(1.))),
+        Axis::Horizontal => (h_flex(), "chevron_right", div().h_full().w(px(1.))),
+    };
+    area.w(size.width)
+        .h(size.height)
+        .justify_end()
+        .items_center()
+        .child(
+            div()
+                .debug_selector(move || tag.into())
+                .block_mouse_except_scroll()
+                .size(px(MORE_MARK_SIZE))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(theme::accent())
+                .child(symbol(arrow, 14., theme::on_accent())),
+        )
+        .child(line.flex_none().bg(theme::accent()))
 }
 
 #[cfg(test)]

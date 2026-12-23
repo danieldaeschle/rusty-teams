@@ -12,7 +12,7 @@ use teams_core::{Draft, OBJECT_MARK};
 
 use crate::agent_api::{ProposalEntry, ProposalPicture, ProposalStatus, agent_label};
 use crate::i18n::{tr, tr_with};
-use crate::render::render_blocks;
+use crate::render::render_blocks_in_full;
 use crate::theme;
 use crate::views::attachment_tray::{
     Classification, Destination, OutgoingImage, classify, inline_image,
@@ -23,6 +23,7 @@ use crate::views::proposal_parts::{
 };
 #[cfg(test)]
 use crate::views::proposal_parts::{picture_files, sample_entry, sample_png};
+use crate::views::scroll_edge::scroll_to_end;
 use crate::views::widgets::icon;
 
 const CARD_MARGIN_X: f32 = 20.;
@@ -34,13 +35,33 @@ const SLIM_BAR_INSET: f32 = 6.;
 pub const SLIM_BAR_HEIGHT: f32 = BUTTON_HEIGHT + 2. * SLIM_BAR_INSET;
 const BODY_LINE_HEIGHT: f32 = 20.;
 const BODY_MAX_LINES: f32 = 12.;
+const BODY_MIN_LINES: f32 = 3.;
+const BUTTON_GAP: f32 = 8.;
+/// Rows of buttons that a long draft leaves room for; more of them scroll.
+const BUTTON_ROWS_KEPT: f32 = 3.;
+/// What the header, the paddings and the gaps take of the card.
+const FRAME_HEIGHT: f32 = 2. * CARD_PADDING + BUTTON_HEIGHT + 2. * CARD_GAP;
+const ASKED_LINE_HEIGHT: f32 = 18.;
+/// Fits the asked permission in a narrow window; the end of a long reason scrolls.
+const ASKED_MAX_HEIGHT: f32 = 3. * ASKED_LINE_HEIGHT;
+/// Keeps the text clear of the scrollbar.
+const SCROLLBAR_ROOM: f32 = 14.;
 const QUOTE_BAR_WIDTH: f32 = 2.;
 const THUMBNAIL_HEIGHT: f32 = 48.;
 const THUMBNAIL_MAX_WIDTH: f32 = 120.;
-const THUMBNAIL_MIN_WIDTH: f32 = 16.;
 const THUMBNAIL_RADIUS: f32 = 6.;
 pub const PROPOSAL_CARD: &str = "shell/islands/main/proposal-card";
+/// The visible part of what will be sent, and all of it.
+pub const PROPOSAL_VIEW: &str = "shell/islands/main/proposal-card/view";
+pub const PROPOSAL_CONTENT: &str = "shell/islands/main/proposal-card/content";
+pub const PROPOSAL_MORE: &str = "shell/islands/main/proposal-card/more";
+/// The visible part of the write permission that the agent asks for, and all of it.
+pub const PROPOSAL_ASKED: &str = "shell/islands/main/proposal-card/asked";
+pub const PROPOSAL_ASKED_TEXT: &str = "shell/islands/main/proposal-card/asked-text";
+pub const PROPOSAL_MORE_ASKED: &str = "shell/islands/main/proposal-card/more-asked";
+pub const PROPOSAL_MORE_BUTTONS: &str = "shell/islands/main/proposal-card/more-buttons";
 pub const PROPOSAL_THUMBNAILS: &str = "shell/islands/main/proposal-card/thumbnails";
+pub const PROPOSAL_BUTTON_AREA: &str = "shell/islands/main/proposal-card/button-area";
 pub const PROPOSAL_BUTTONS: &str = "shell/islands/main/proposal-card/buttons";
 
 pub type AllowAction = Rc<dyn Fn(u32, &mut Window, &mut App)>;
@@ -65,7 +86,7 @@ pub const FREE_WRITING_CHOICES: [u32; 3] = [15, 60, 240];
 pub const FREE_WRITING_BAR: &str = "shell/islands/main/free-writing-bar";
 pub const REVISION_BAR: &str = "shell/islands/main/revision-bar";
 const REVISION_ORIGINAL_MAX_HEIGHT: f32 = 120.;
-/// Share of the window a draft card may take; the draft text is clipped first.
+/// Share of the window a draft card may take.
 pub const MAX_HEIGHT_SHARE: f32 = 0.6;
 
 pub fn free_writing_choices(asked: u32) -> Vec<u32> {
@@ -130,14 +151,19 @@ fn free_writing_offer(
             )
         };
         div()
+            .w_full()
+            .pr(px(SCROLLBAR_ROOM))
             .text_size(px(12.))
+            .line_height(px(ASKED_LINE_HEIGHT))
             .text_color(theme::text_muted())
+            .debug_selector(|| PROPOSAL_ASKED_TEXT.into())
             .child(text)
     });
     Some(FreeWritingOffer {
         asked,
         chips: h_flex()
             .ml_auto()
+            .flex_wrap()
             .items_center()
             .gap(px(6.))
             .child(
@@ -371,7 +397,7 @@ fn thumbnail_size(dimensions: Option<(u32, u32)>) -> (f32, f32) {
 fn thumbnails(pictures: &[ProposalPicture]) -> Div {
     h_flex()
         .w_full()
-        .overflow_hidden()
+        .flex_wrap()
         .gap(px(CARD_GAP))
         .debug_selector(|| PROPOSAL_THUMBNAILS.into())
         .children(pictures.iter().map(|picture| {
@@ -380,7 +406,7 @@ fn thumbnails(pictures: &[ProposalPicture]) -> Div {
             div()
                 .w(px(width))
                 .h(px(height))
-                .min_w(px(THUMBNAIL_MIN_WIDTH))
+                .flex_none()
                 .overflow_hidden()
                 .rounded(px(THUMBNAIL_RADIUS))
                 .bg(theme::surface_raised())
@@ -422,12 +448,32 @@ fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Opti
     }
 }
 
+/// How much of the content a card of this height shows at once.
+fn view_height(card: f32) -> f32 {
+    let buttons = BUTTON_ROWS_KEPT * (BUTTON_HEIGHT + BUTTON_GAP);
+    (card - FRAME_HEIGHT - buttons).clamp(
+        BODY_LINE_HEIGHT * BODY_MIN_LINES,
+        BODY_LINE_HEIGHT * BODY_MAX_LINES,
+    )
+}
+
+/// A part of the card as high as its content, which scrolls beyond `max_height`.
+fn scrolling_part(id: SharedString, more_tag: &'static str, max_height: f32, content: Div) -> Div {
+    v_flex()
+        .flex_none()
+        .max_h(px(max_height))
+        .child(scroll_to_end(id, more_tag, content))
+}
+
+/// Everything that is sent scrolls in one area. The asked permission and the buttons stay below
+/// it; the buttons scroll on their own where a small window has no room for all of them.
 pub fn render(
     entry: &ProposalEntry,
     quote: Option<String>,
     actions: CardActions,
     feedback: Option<&FeedbackField>,
     now: DateTime<Utc>,
+    max_height: Pixels,
     cx: &App,
 ) -> Div {
     let stale = matches!(entry.status, ProposalStatus::Stale { .. });
@@ -487,21 +533,20 @@ pub fn render(
             .text_size(px(16.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_strong())
-            .when(stale, |subject| subject.opacity(0.6))
             .child(subject)
     });
     let labels = entry.mention_labels.clone();
-    let body = div()
-        .id("proposal-text")
+    let draft = v_flex()
+        .id("proposal-draft")
         .w_full()
-        .max_h(px(BODY_LINE_HEIGHT * BODY_MAX_LINES))
-        .overflow_y_scroll()
+        .gap(px(CARD_GAP))
         .text_size(px(14.))
         .line_height(px(BODY_LINE_HEIGHT))
-        .when(stale, |body| body.opacity(0.6))
-        .child(render_blocks(&entry.body, "proposal-body", false, cx))
-        .when(!labels.is_empty(), |body| {
-            body.tooltip(move |window, cx| {
+        .when(stale, |draft| draft.opacity(0.6))
+        .children(subject)
+        .child(render_blocks_in_full(&entry.body, "proposal-body", cx))
+        .when(!labels.is_empty(), |draft| {
+            draft.tooltip(move |window, cx| {
                 Tooltip::new(tr_with(
                     "proposal.mentions",
                     &[("names", &labels.join(", "))],
@@ -517,6 +562,18 @@ pub fn render(
         Some(offer) => (offer.asked, Some(offer.chips)),
         None => (None, None),
     };
+    let asked = asked.filter(|_| feedback.is_none());
+    let asked_room = asked.as_ref().map_or(0., |_| ASKED_MAX_HEIGHT + CARD_GAP);
+    let view = view_height(f32::from(max_height) - asked_room);
+    let least_height = px(FRAME_HEIGHT + view + asked_room + BUTTON_HEIGHT);
+    let content = v_flex()
+        .w_full()
+        .pr(px(SCROLLBAR_ROOM))
+        .gap(px(CARD_GAP))
+        .debug_selector(|| PROPOSAL_CONTENT.into())
+        .children(quote)
+        .child(draft)
+        .children(images);
     let chips_shown = allow_chips.is_some();
     let session = entry
         .proposal
@@ -524,11 +581,10 @@ pub fn render(
         .clone()
         .filter(|session_id| open_session_available(session_id, cx));
     let buttons = h_flex()
-        .flex_none()
         .w_full()
         .flex_wrap()
         .items_center()
-        .gap(px(8.))
+        .gap(px(BUTTON_GAP))
         .debug_selector(|| PROPOSAL_BUTTONS.into())
         .when(!stale, |row| {
             row.child(card_button(
@@ -577,8 +633,23 @@ pub fn render(
                 .child(tr("agents.run.open_session"))
                 .on_click(move |_, window, cx| open_session(&session_id, window, cx))
         }));
+    // A draft that replaces another one starts at its first line.
+    let scroll_id = |part: &str| SharedString::from(format!("{part}-{}", entry.proposal.id));
+    let buttons = match feedback {
+        // Not in a scroll area, which would cut off the focus ring of the field.
+        Some(field) => {
+            feedback_row(field, agent_label(entry.proposal.agent.as_deref())).into_any_element()
+        }
+        None => scroll_to_end(
+            scroll_id("proposal-buttons"),
+            PROPOSAL_MORE_BUTTONS,
+            buttons,
+        )
+        .into_any_element(),
+    };
     v_flex()
         .flex_none()
+        .max_h(max_height.max(least_height))
         .mx(px(CARD_MARGIN_X))
         .mb(px(CARD_MARGIN_BOTTOM))
         .p(px(CARD_PADDING))
@@ -587,18 +658,29 @@ pub fn render(
         .bg(theme::row_hover())
         .debug_selector(|| PROPOSAL_CARD.into())
         .child(header.flex_none())
-        .children(quote.map(|quote| quote.flex_none()))
-        .children(subject.map(|subject| subject.flex_none()))
-        .child(body.flex_shrink(1.).min_h_0().overflow_hidden())
-        .children(images.map(|images| images.flex_none()))
-        .map(|card| match feedback {
-            Some(field) => card.child(feedback_row(
-                field,
-                agent_label(entry.proposal.agent.as_deref()),
-            )),
-            None => card.children(asked).child(buttons),
-        })
+        .child(
+            scrolling_part(scroll_id("proposal-content"), PROPOSAL_MORE, view, content)
+                .debug_selector(|| PROPOSAL_VIEW.into()),
+        )
+        .children(asked.map(|asked| {
+            scrolling_part(
+                scroll_id("proposal-asked"),
+                PROPOSAL_MORE_ASKED,
+                ASKED_MAX_HEIGHT,
+                asked,
+            )
+            .debug_selector(|| PROPOSAL_ASKED.into())
+        }))
+        .child(
+            v_flex()
+                .min_h(px(BUTTON_HEIGHT))
+                .debug_selector(|| PROPOSAL_BUTTON_AREA.into())
+                .child(buttons),
+        )
 }
+
+#[cfg(test)]
+mod layout_tests;
 
 #[cfg(test)]
 mod tests {
