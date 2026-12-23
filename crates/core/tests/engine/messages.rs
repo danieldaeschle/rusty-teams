@@ -860,6 +860,60 @@ async fn editing_chat_delivery_options_saves_important_and_restores_standard() {
 }
 
 #[tokio::test]
+async fn editing_with_importance_retains_body_and_subject_when_refresh_fails() {
+    use store::MessageImportance;
+
+    let fake = Arc::new(Fake::default());
+    let mut original = message(1, 1, "<p>before</p>");
+    original.subject = Some("Old subject".into());
+    fake.set_chat_messages(vec![original]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chat_message_error_after_edit.lock().unwrap() = Some(1);
+
+    engine
+        .edit_post_with_importance(
+            CHAT,
+            "m0001",
+            "<p>after</p>",
+            &[],
+            Some("New subject"),
+            Some(MessageImportance::High),
+        )
+        .await
+        .unwrap();
+    let messages = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap();
+    let message = &messages["m0001"];
+    assert_eq!(message.body_html, "<p>after</p>");
+    assert_eq!(message.subject.as_deref(), Some("New subject"));
+    assert_eq!(message.importance, MessageImportance::High);
+
+    *fake.chat_message_error_after_edit.lock().unwrap() = Some(2);
+    engine
+        .edit_post_with_importance(
+            CHAT,
+            "m0001",
+            "<p>again</p>",
+            &[],
+            Some(""),
+            Some(MessageImportance::Normal),
+        )
+        .await
+        .unwrap();
+    let messages = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap();
+    let message = &messages["m0001"];
+    assert_eq!(message.body_html, "<p>again</p>");
+    assert_eq!(message.subject, None);
+    assert_eq!(message.importance, MessageImportance::Normal);
+}
+
+#[tokio::test]
 async fn editing_chat_delivery_options_syncs_an_explicit_standard_reset() {
     use store::MessageImportance;
 

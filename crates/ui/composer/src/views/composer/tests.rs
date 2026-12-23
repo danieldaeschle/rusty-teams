@@ -3837,10 +3837,22 @@ two https://c.d"
     fn editing_chat_delivery_options_allows_saving_an_attachment_only_message(
         cx: &mut TestAppContext,
     ) {
-        use super::super::EditPreview;
+        use std::{cell::Cell, rc::Rc};
+
+        use super::super::{ComposerEvent, EditPreview};
 
         let mut typist = typist(cx);
         let composer = typist.composer.clone();
+        let submitted = Rc::new(Cell::new(false));
+        let seen = submitted.clone();
+        typist.act(|_, cx| {
+            cx.subscribe(&composer, move |_, event: &ComposerEvent, _| {
+                if matches!(event, ComposerEvent::Submit(_)) {
+                    seen.set(true);
+                }
+            })
+            .detach();
+        });
         typist.act(|window, cx| {
             composer.update(cx, |composer, cx| {
                 let mut outgoing = composer.compose(cx);
@@ -3859,6 +3871,8 @@ two https://c.d"
                 assert!(outgoing.files.is_empty());
             });
         });
+        typist.press("enter");
+        assert!(submitted.get());
     }
 
     #[gpui_kit::test]

@@ -1075,7 +1075,7 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         subject: Option<&str>,
     ) -> Result<()> {
-        let clear_subject = self
+        let (clear_subject, _) = self
             .write_edited_post(conversation_id, message_id, html, mentions, subject, None)
             .await?;
         self.refresh_edited_post(conversation_id, message_id, clear_subject, None)
@@ -1106,13 +1106,17 @@ impl<R: Remote> SyncEngine<R> {
         subject: Option<&str>,
         importance: Option<store::MessageImportance>,
     ) -> Result<()> {
-        let previous = importance.and_then(|_| {
-            self.store
-                .messages_by_id(conversation_id, &[message_id.to_owned()])
-                .ok()?
-                .remove(message_id)
-        });
-        let clear_subject = self
+        let previous = match self
+            .store
+            .messages_by_id(conversation_id, &[message_id.to_owned()])
+        {
+            Ok(mut messages) => messages.remove(message_id),
+            Err(error) => {
+                self.report(format!("cannot read message before editing: {error}"));
+                None
+            }
+        };
+        let (clear_subject, mut confirmed) = self
             .write_edited_post(
                 conversation_id,
                 message_id,
@@ -1126,13 +1130,15 @@ impl<R: Remote> SyncEngine<R> {
             .refresh_edited_post(conversation_id, message_id, clear_subject, importance)
             .await;
         if !matches!(refreshed, Ok(Some(_)))
-            && let (Some(previous), Some(importance)) = (previous, importance)
-            && self
-                .store
-                .update_confirmed_importance(&previous, importance)
-                .unwrap_or(false)
+            && let Some(previous) = previous
         {
-            self.announce(conversation_id, true);
+            if confirmed.importance == store::MessageImportance::Unspecified {
+                confirmed.importance = previous.importance;
+            }
+            match self.store.update_confirmed_edit(&previous, &confirmed) {
+                Ok(changed) => self.announce(conversation_id, changed),
+                Err(error) => self.report(format!("cannot cache confirmed edit: {error}")),
+            }
         }
         Ok(())
     }
@@ -1145,7 +1151,7 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         subject: Option<&str>,
         importance: Option<store::MessageImportance>,
-    ) -> Result<bool> {
+    ) -> Result<(bool, MessageRecord)> {
         let conversation = self.resolve(conversation_id).await?;
         let (mut html, mentions) = match conversation {
             Conversation::Chat => {
@@ -1160,17 +1166,19 @@ impl<R: Remote> SyncEngine<R> {
         let latest = self
             .fetch_single_message(conversation, conversation_id, message_id)
             .await?;
-        let record = message_record(conversation_id, &latest)
+        let mut record = message_record(conversation_id, &latest)
             .filter(|record| !record.deleted)
             .ok_or(Error::Unsupported(
                 "editing a deleted or unavailable message",
             ))?;
         let preserved = crate::stored::edit_preserved(&record);
+        record.body_html = preserved.wrap_body_html(&html);
         if !preserved.quote_html.is_empty() {
             html = format!("{}{html}", preserved.quote_html);
         }
         html.push_str(&preserved.images_html);
         let importance = if let Some(importance) = importance {
+            record.importance = importance;
             Some(importance.graph_value())
         } else if record.importance == store::MessageImportance::Unspecified {
             self.store
@@ -1186,11 +1194,12 @@ impl<R: Remote> SyncEngine<R> {
             importance,
             ..Default::default()
         };
-        let subject = edited_subject(subject, record.subject);
+        let subject = edited_subject(subject, record.subject.take());
+        record.subject = subject.clone().filter(|subject| !subject.is_empty());
         self.remote
             .edit_message(&target, &html, &mentions, &extras, subject.as_deref())
             .await?;
-        Ok(subject.as_deref() == Some(""))
+        Ok((subject.as_deref() == Some(""), record))
     }
 
     async fn refresh_edited_post(
@@ -1200,12 +1209,16 @@ impl<R: Remote> SyncEngine<R> {
         clear_subject: bool,
         confirmed_importance: Option<store::MessageImportance>,
     ) -> Result<Option<MessageRecord>> {
-        if clear_subject {
+        let mut refreshed = self
+            .refresh_message_with_importance(conversation_id, message_id, confirmed_importance)
+            .await?;
+        if clear_subject && let Some(record) = &mut refreshed {
             self.store
                 .clear_message_subject(conversation_id, message_id)?;
+            record.subject = None;
+            self.announce(conversation_id, true);
         }
-        self.refresh_message_with_importance(conversation_id, message_id, confirmed_importance)
-            .await
+        Ok(refreshed)
     }
 
     pub async fn soft_delete_message(&self, conversation_id: &str, message_id: &str) -> Result<()> {

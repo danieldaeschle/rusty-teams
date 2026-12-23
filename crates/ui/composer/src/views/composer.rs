@@ -508,7 +508,7 @@ impl Composer {
         }
         let value = input.read(cx).value();
         if submitted_text(event, &value).is_some()
-            || (is_plain_enter(event) && self.has_attachments(cx))
+            || (is_plain_enter(event) && (self.has_attachments(cx) || self.can_send(cx)))
         {
             self.submit_current(window, cx);
         }

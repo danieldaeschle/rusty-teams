@@ -1940,6 +1940,8 @@ fn display_names_prefer_members_then_latest_sender_name() {
             sent_by("m3", 3, "user-sam", Some("Sam New")),
             sent_by("m4", 4, "user-sam", None),
             sent_by("m5", 5, "user-blank", Some("")),
+            sent_by("m6", 6, "user-sam", Some("\t?\t")),
+            sent_by("m7", 7, "user-sam", Some("\u{2003}Unknown User\u{2003}")),
         ])
         .unwrap();
     let wanted: Vec<String> = ["user-ada", "user-sam", "user-blank", "user-none"]
@@ -1950,6 +1952,48 @@ fn display_names_prefer_members_then_latest_sender_name() {
     assert_eq!(names["user-ada"], "Ada Example");
     assert_eq!(names["user-sam"], "Sam New");
     assert!(store.display_names(&[]).unwrap().is_empty());
+}
+
+#[test]
+fn confirmed_edit_does_not_overwrite_a_newer_cached_message() {
+    let store = Store::open_in_memory().unwrap();
+    let previous = message("chat", "m1", 1);
+    store
+        .upsert_messages(std::slice::from_ref(&previous))
+        .unwrap();
+    let mut newer = previous.clone();
+    newer.body_html = "newer".into();
+    store.upsert_messages(std::slice::from_ref(&newer)).unwrap();
+    let mut confirmed = previous.clone();
+    confirmed.body_html = "confirmed".into();
+    assert!(!store.update_confirmed_edit(&previous, &confirmed).unwrap());
+    assert_eq!(
+        store.messages_by_id("chat", &["m1".into()]).unwrap()["m1"].body_html,
+        "newer"
+    );
+}
+
+#[test]
+fn confirmed_edit_updates_search_index() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("chat", "Example", None)])
+        .unwrap();
+    let mut previous = message("chat", "m1", 1);
+    previous.body_html = "before".into();
+    store
+        .upsert_messages(std::slice::from_ref(&previous))
+        .unwrap();
+    let mut confirmed = previous.clone();
+    confirmed.body_html = "after".into();
+    assert!(store.update_confirmed_edit(&previous, &confirmed).unwrap());
+    assert!(
+        store
+            .search_messages("before", None, 10)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.search_messages("after", None, 10).unwrap().len(), 1);
 }
 
 #[test]

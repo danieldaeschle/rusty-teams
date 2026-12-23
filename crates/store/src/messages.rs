@@ -140,25 +140,37 @@ impl Store {
         Ok(())
     }
 
-    pub fn update_confirmed_importance(
+    pub fn update_confirmed_edit(
         &self,
         previous: &MessageRecord,
-        importance: MessageImportance,
+        confirmed: &MessageRecord,
     ) -> Result<bool> {
-        let updated = self.lock()?.execute(
-            "UPDATE messages SET importance = ?3
+        let body = plain_text(&confirmed.body_html);
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let updated = transaction.execute(
+            "UPDATE messages SET body_html = ?3, attachments_json = ?4, subject = ?5, importance = ?6
              WHERE conversation_id = ?1 AND message_id = ?2 AND NOT deleted
-             AND edited_at IS ?4 AND body_html = ?5
-             AND coalesce(importance, 'normal') = ?6 AND coalesce(importance, 'normal') <> ?3",
+             AND edited_at IS ?7 AND body_html = ?8 AND attachments_json = ?9
+             AND subject IS ?10 AND coalesce(importance, 'normal') = ?11",
             params![
                 previous.conversation_id,
                 previous.message_id,
-                importance.graph_value(),
+                confirmed.body_html,
+                confirmed.attachments_json,
+                confirmed.subject,
+                confirmed.importance.graph_value(),
                 previous.edited_at.map(|time| time.timestamp_millis()),
                 previous.body_html,
+                previous.attachments_json,
+                previous.subject,
                 previous.importance.graph_value(),
             ],
         )?;
+        if updated > 0 {
+            index_message(&transaction, previous, &body)?;
+        }
+        transaction.commit()?;
         Ok(updated > 0)
     }
 
@@ -590,22 +602,21 @@ impl Store {
         }
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(
-            "SELECT value, COALESCE(
-                 (SELECT display_name FROM chat_members
-                  WHERE user_id = value AND trim(display_name) NOT IN ('', '?', ?2) LIMIT 1),
-                 (SELECT sender_name FROM messages
-                  WHERE sender_id = value AND trim(sender_name) NOT IN ('', '?', ?2)
-                  ORDER BY created_at DESC LIMIT 1))
-             FROM json_each(?1)",
+            "SELECT name FROM (
+                 SELECT display_name AS name, 0 AS priority, 0 AS time FROM chat_members WHERE user_id = ?1
+                 UNION ALL
+                 SELECT sender_name, 1, created_at FROM messages WHERE sender_id = ?1
+             ) WHERE name IS NOT NULL ORDER BY priority, time DESC",
         )?;
-        let ids = serde_json::to_string(user_ids).unwrap_or_else(|_| "[]".to_owned());
-        let rows = statement.query_map(params![ids, UNKNOWN_USER_NAME], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-        })?;
         let mut names = HashMap::new();
-        for row in rows {
-            if let (user_id, Some(name)) = row? {
-                names.insert(user_id, name);
+        for user_id in user_ids {
+            let rows = statement.query_map([user_id], |row| row.get::<_, String>(0))?;
+            for name in rows {
+                let name = name?;
+                if !matches!(name.trim(), "" | "?" | UNKNOWN_USER_NAME) {
+                    names.insert(user_id.clone(), name);
+                    break;
+                }
             }
         }
         Ok(names)
