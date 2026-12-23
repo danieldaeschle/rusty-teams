@@ -1407,12 +1407,13 @@ async fn channel_mentions_use_team_cards_and_the_exact_thread_when_graph_needs_l
     );
     let calls = fake.calls();
     assert!(calls.contains(&format!("cards {CHANNEL}")));
-    let rosters: Vec<_> = calls
-        .iter()
-        .filter_map(|c| c.strip_prefix("full roster "))
-        .collect();
-    assert!(!rosters.is_empty());
-    assert!(rosters.iter().all(|id| *id == "private"));
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("full roster "))
+            .collect::<Vec<_>>(),
+        ["full roster private"]
+    );
     assert!(!calls.iter().any(|call| call.starts_with("search ")));
 }
 
@@ -1478,6 +1479,94 @@ async fn channel_mentions_restore_known_names_only_for_confirmed_member_ids() {
     let found = engine.mention_candidates(CHANNEL, "ada", 8).await.unwrap();
     assert!(matches!(found.as_slice(), [MentionCandidate::Person(p)] if p.user_id == "user-ada"));
     assert!(!fake.calls().iter().any(|call| call.starts_with("search ")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn channel_mentions_deliver_the_final_roster_to_a_replacement_query() {
+    use std::time::Duration;
+    let mut fake = Fake::default();
+    fake.roster_delay = Duration::from_secs(8);
+    let fake = Arc::new(fake);
+    let engine = channel_engine(&fake).await;
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"quiet","displayName":"Design Studio"})).unwrap(),
+    ]);
+    let (sender, preview) = tokio::sync::oneshot::channel();
+    let first = engine.mention_candidates(CHANNEL, "d", 8);
+    let current = engine.mention_candidates_with_preview(CHANNEL, "des", 8, Some(sender));
+    let started = tokio::time::Instant::now();
+    let check = async {
+        let rows = preview.await.unwrap();
+        assert_eq!(started.elapsed(), Duration::from_secs(3));
+        assert!(matches!(rows.as_slice(), [MentionCandidate::Tag { .. }]));
+    };
+    let (_, final_rows, _) = tokio::join!(biased; first, current, check);
+    assert!(
+        final_rows
+            .unwrap()
+            .iter()
+            .any(|row| row.to_mention() == MentionInput::user("quiet", "Design Studio"))
+    );
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|c| c.starts_with("roster "))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn channel_mention_prefetch_retries_partial_names_after_fifteen_seconds() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"quiet","displayName":"Ada Artist"})).unwrap(),
+        serde_json::from_value(json!({"userId":"unknown","displayName":null})).unwrap(),
+    ]);
+    engine.prefetch_channel_mentions(CHANNEL).await;
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"unknown","displayName":"Recovered"})).unwrap(),
+    ]);
+    assert!(
+        engine
+            .mention_candidates(CHANNEL, "recovered", 8)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    tokio::time::advance(std::time::Duration::from_secs(15)).await;
+    let found = engine
+        .mention_candidates(CHANNEL, "recovered", 8)
+        .await
+        .unwrap();
+    assert!(matches!(found.as_slice(), [MentionCandidate::Person(p)] if p.user_id == "unknown"));
+}
+
+#[tokio::test]
+async fn channel_mention_prefetch_warms_both_sources_before_typing() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"quiet","displayName":"Ada Artist"})).unwrap(),
+    ]);
+    engine.prefetch_channel_mentions(CHANNEL).await;
+    let requests = || {
+        fake.calls()
+            .into_iter()
+            .filter(|c| c.starts_with("roster ") || c.starts_with("tags "))
+            .count()
+    };
+    assert_eq!(requests(), 2);
+    for query in ["@", "a", "ada"] {
+        let found = engine.mention_candidates(CHANNEL, query, 8).await.unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|c| c.to_mention() == MentionInput::user("quiet", "Ada Artist"))
+        );
+    }
+    assert_eq!(requests(), 2);
 }
 
 #[tokio::test]
@@ -1592,6 +1681,20 @@ async fn channel_mentions_find_tags_and_quiet_members_before_searching_aliases()
             .filter(|call| call.starts_with("search "))
             .collect::<Vec<_>>(),
         ["search ada"]
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("roster "))
+            .count(),
+        1
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("tags "))
+            .count(),
+        1
     );
 }
 
