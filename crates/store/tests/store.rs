@@ -1497,6 +1497,32 @@ fn folders_and_pinned_channels_are_replaced_in_order() {
 }
 
 #[test]
+fn preserving_folders_keeps_the_section_icon() {
+    let store = Store::open_in_memory().unwrap();
+    let folder = FolderRecord {
+        id: "work".into(),
+        name: "Work".into(),
+        kind: "UserCreated".into(),
+        expanded: true,
+        conversation_ids: Vec::new(),
+        emoji: Some("rocket".into()),
+    };
+    store
+        .replace_folders_preserving_expanded(&[folder])
+        .unwrap();
+    let folders = store.folders().unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].emoji.as_deref(), Some("rocket"));
+    store.set_folder_expanded("work", false).unwrap();
+    store
+        .replace_folders_preserving_expanded(&folders)
+        .unwrap();
+    let folders = store.folders().unwrap();
+    assert_eq!(folders[0].emoji.as_deref(), Some("rocket"));
+    assert!(!folders[0].expanded, "the local collapse is kept");
+}
+
+#[test]
 fn counts_messages_after_a_time_from_others() {
     let store = Store::open_in_memory().unwrap();
     let mut mine = message("c", "m3", 3);
