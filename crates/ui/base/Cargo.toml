@@ -10,6 +10,7 @@ doctest = false
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
