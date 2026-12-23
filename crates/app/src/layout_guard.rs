@@ -6506,13 +6506,18 @@ pub(crate) mod frames {
 
     const SHARE_ENTIRE_SCREEN_ROW: &str = "popup-menu/item-4/label";
 
+    /// How the user answers whether to present in place of somebody else.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Reply {
+        Click(&'static str),
+        Enter,
+        /// Clicks "present" after somebody else took over, and again on the new question.
+        ClickAfterAChange,
+    }
+
     /// Picks "entire screen" while `presenter` shares, answers the question with `answer`, and
     /// returns whether a share started.
-    fn share_over(
-        cx: &mut TestAppContext,
-        presenter: Option<&str>,
-        answer: Option<&'static str>,
-    ) -> bool {
+    fn share_over(cx: &mut TestAppContext, presenter: Option<&str>, answer: Option<Reply>) -> bool {
         let (mut call_window, app) = open_share_menu(cx, false);
         let (handle, mut control) = call_channel();
         call_window.update(|_, cx| {
@@ -6529,13 +6534,32 @@ pub(crate) mod frames {
         };
         let screen = row(&mut call_window, SHARE_ENTIRE_SCREEN_ROW);
         call_window.simulate_click(screen.center(), Default::default());
-        collect(&mut call_window, answer);
+        collect(&mut call_window, answer.map(|_| PRESENT_INSTEAD_TAG));
         let asked = call_window.debug_bounds(PRESENT_INSTEAD_TAG).is_some();
         assert_eq!(asked, answer.is_some());
         if let Some(answer) = answer {
             assert!(!started(), "the share started before the answer");
-            let button = row(&mut call_window, answer);
-            call_window.simulate_click(button.center(), Default::default());
+            let click = |window: &mut VisualTestContext, tag| {
+                let button = row(window, tag);
+                window.simulate_click(button.center(), Default::default());
+            };
+            match answer {
+                Reply::Click(tag) => click(&mut call_window, tag),
+                Reply::Enter => call_window.simulate_keystrokes("enter"),
+                Reply::ClickAfterAChange => {
+                    call_window.update(|_, cx| {
+                        app.update(cx, |state, _| {
+                            let call = state.call.as_mut().unwrap();
+                            call.model
+                                .apply(CallUpdate::ScreenShare(Some("8:orgid:guard-2".into())));
+                        })
+                    });
+                    click(&mut call_window, PRESENT_INSTEAD_TAG);
+                    collect(&mut call_window, Some(PRESENT_INSTEAD_TAG));
+                    assert!(!started(), "nobody asked about the new presenter");
+                    click(&mut call_window, PRESENT_INSTEAD_TAG);
+                }
+            }
             collect(&mut call_window, None);
             assert!(call_window.debug_bounds(PRESENT_INSTEAD_TAG).is_none());
         }
@@ -6552,7 +6576,21 @@ pub(crate) mod frames {
         assert!(share_over(
             cx,
             Some("8:orgid:guard-1"),
-            Some(PRESENT_INSTEAD_TAG)
+            Some(Reply::Click(PRESENT_INSTEAD_TAG))
+        ));
+    }
+
+    #[gpui_kit::test]
+    fn enter_says_yes_to_sharing_over_a_presenter(cx: &mut TestAppContext) {
+        assert!(share_over(cx, Some("8:orgid:guard-1"), Some(Reply::Enter)));
+    }
+
+    #[gpui_kit::test]
+    fn a_new_presenter_is_asked_about_again(cx: &mut TestAppContext) {
+        assert!(share_over(
+            cx,
+            Some("8:orgid:guard-1"),
+            Some(Reply::ClickAfterAChange)
         ));
     }
 
@@ -6561,7 +6599,7 @@ pub(crate) mod frames {
         assert!(!share_over(
             cx,
             Some("8:orgid:guard-1"),
-            Some(PRESENT_CANCEL_TAG)
+            Some(Reply::Click(PRESENT_CANCEL_TAG))
         ));
     }
 

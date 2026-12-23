@@ -627,8 +627,7 @@ pub(super) fn resend_refused_descriptions(s: &mut DriveState, timeline: &Timelin
                         if sending_share && let Some(request_id) = request_id {
                             s.share_takeover.note_share_request(request_id);
                         }
-                        s.share_takeover
-                            .drop_pending_share_request(refusal.request_id);
+                        s.share_takeover.repeat_share_request(refusal.request_id);
                     }
                     None => timeline.record(
                         "updateMediaDescriptions skipped",

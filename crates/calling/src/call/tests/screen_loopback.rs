@@ -848,27 +848,27 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
     let local_rx_counters = Arc::new(VideoCounters::default());
     let local_rx_router = VideoRouter::default();
     local_rx_router.set(&share_mid, Some(VideoKey::Screen));
-    let mut local_rx_track = None;
-    timeout(Duration::from_secs(5), async {
-        while let Some((mid, track)) = local_tracks_rx.recv().await {
+    let local_rx_track = timeout(Duration::from_secs(5), async {
+        loop {
+            let (mid, track) = local_tracks_rx.recv().await.expect("the peer is open");
             if mid.as_deref() == Some(share_mid.as_str()) {
-                local_rx_track = Some(track);
-                break;
+                return track;
             }
         }
     })
     .await
-    .ok();
-    let local_pump = local_rx_track.map(|track| {
-        spawn_video_pump(
-            track,
-            share_mid.clone(),
-            local_rx_router,
-            local_hub.clone(),
-            local_rx_counters.clone(),
-        )
-    });
-    for _ in 0..10 {
+    .expect("Phase 2: no track for the remote share");
+    let local_pump = spawn_video_pump(
+        local_rx_track,
+        share_mid.clone(),
+        local_rx_router,
+        local_hub.clone(),
+        local_rx_counters.clone(),
+    );
+    for _ in 0..200 {
+        if local_rx_counters.received.load(Ordering::Relaxed) >= 3 {
+            break;
+        }
         let mut frame = I420Buffer::new(WIDTH, HEIGHT);
         let (y, u, v) = frame.data_mut();
         y.fill(180);
@@ -877,6 +877,11 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
         remote_sink.push(frame);
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    let shown = local_rx_counters.received.load(Ordering::Relaxed);
+    assert!(
+        shown >= 3,
+        "Phase 2: only {shown} frames of the remote share arrived"
+    );
 
     // Phase 3: Local clicks Share to take presentation back on the reused share_mid!
     local_video.start_share(&screen_source).unwrap();
@@ -989,9 +994,7 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
     let after_received = remote_counters.received.load(Ordering::Relaxed);
 
     remote_pump.abort();
-    if let Some(pump) = local_pump {
-        pump.abort();
-    }
+    local_pump.abort();
     relay.abort();
     local_video.stop_all();
     local_pc.close();

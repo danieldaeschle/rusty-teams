@@ -1409,10 +1409,9 @@ pub(super) async fn on_callback(
                                 }
                                 end_share(s, options, live, control, timeline, end);
                             }
+                            let old_link = s.media_links.get("updateMediaDescriptions").cloned();
                             if !on_pending {
-                                let old = s.media_links.get("updateMediaDescriptions").cloned();
                                 s.media_links.extend(renegotiation.links.clone());
-                                follow_description_link(s, old.as_ref(), false, timeline);
                             }
                             let (session, leg_links) =
                                 if let Some(pending) = s.next.as_mut().filter(|_| on_pending) {
@@ -1449,6 +1448,8 @@ pub(super) async fn on_callback(
                                 absorb_answered_links(leg_links, extra, timeline, keys);
                             }
                             if !on_pending {
+                                // The answer's response can name a newer link than the offer.
+                                follow_description_link(s, old_link.as_ref(), false, timeline);
                                 remember_share_mids(&mut s.layout_plan, &answered.remote);
                                 if s.layout == Layout::OneToOne {
                                     prune_non_share_direct_mids(

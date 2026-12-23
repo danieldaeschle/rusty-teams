@@ -70,6 +70,9 @@ pub(super) struct ShareTakeover {
     /// Share request IDs echoed as sending in the roster during the current
     /// live share, preserved across superseded commits and rollbacks.
     confirmed_requests: BTreeSet<u32>,
+    /// Requests whose answer got lost and that a newer one repeats. The mixer may have taken them,
+    /// so the roster can still show one as sending.
+    unanswered_requests: BTreeSet<u32>,
     active_content_session: Option<TrackedContentShare>,
     replacing_content_session: Option<String>,
     replacing_active_share: bool,
@@ -133,6 +136,7 @@ impl ShareTakeover {
         self.rollback_request_id = None;
         self.pending_share_requests.clear();
         self.confirmed_requests.clear();
+        self.unanswered_requests.clear();
         self.pending_hold_recheck = false;
         self.deferred_content_share = None;
     }
@@ -145,6 +149,7 @@ impl ShareTakeover {
         self.rollback_request_id = None;
         self.pending_share_requests.clear();
         self.confirmed_requests.clear();
+        self.unanswered_requests.clear();
         self.pending_hold_recheck = false;
         self.deferred_content_share = None;
     }
@@ -156,6 +161,7 @@ impl ShareTakeover {
         self.rollback_request_id = None;
         self.pending_share_requests.clear();
         self.confirmed_requests.clear();
+        self.unanswered_requests.clear();
     }
 
     pub(super) fn note_share_request(&mut self, request_id: u32) {
@@ -172,6 +178,7 @@ impl ShareTakeover {
         }
         if self.active_request_id == Some(request_id) {
             self.rollback_request_id = None;
+            self.unanswered_requests.clear();
         } else if let Some(previous) = &mut self.rollback_request_id
             && previous.is_none_or(|prev| request_id > prev)
         {
@@ -216,6 +223,27 @@ impl ShareTakeover {
         }
         self.pending_share_requests.remove(&request_id);
         false
+    }
+
+    /// A newer request went out in place of `request_id`. If only its answer got lost, the roster
+    /// can still confirm it.
+    pub(super) fn repeat_share_request(&mut self, request_id: u32) {
+        if self.pending_share_requests.contains(&request_id) {
+            self.unanswered_requests.insert(request_id);
+        }
+        self.drop_pending_share_request(request_id);
+    }
+
+    /// The roster shows an unanswered request as sending, so the mixer has the share. Newer
+    /// requests that fail fall back to it.
+    fn adopt_unanswered_request(&mut self, request_id: u32) {
+        match &mut self.rollback_request_id {
+            Some(previous) if previous.is_none_or(|previous| request_id > previous) => {
+                *previous = Some(request_id);
+            }
+            None if self.active_request_id.is_none() => self.active_request_id = Some(request_id),
+            _ => {}
+        }
     }
 
     /// Whether anything of a local share is still remembered.
@@ -301,6 +329,9 @@ impl ShareTakeover {
 
         for id in roster.own_sending_share_request_ids(own_mri, own_endpoint_id, own_participant_id)
         {
+            if self.unanswered_requests.remove(&id) {
+                self.adopt_unanswered_request(id);
+            }
             if self.active_request_id == Some(id)
                 || self.pending_share_requests.contains(&id)
                 || self.rollback_request_id == Some(Some(id))

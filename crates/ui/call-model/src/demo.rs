@@ -726,6 +726,9 @@ async fn speak_until_hangup(
                     if sharer.take().is_some() && std::mem::take(&mut sharing) {
                         control.send(CallUpdate::ScreenShare(None));
                     }
+                    if matches!(scene, DemoScene::Whiteboard | DemoScene::Document) {
+                        control.send(CallUpdate::Whiteboard(None));
+                    }
                     control.send(CallUpdate::LocalShare(Some(source)));
                     if share_sound {
                         control.send(CallUpdate::ShareSound(true));
@@ -1092,6 +1095,34 @@ mod tests {
         mris.sort();
         mris.dedup();
         assert_eq!(mris.len(), 12);
+    }
+
+    /// The next share must not ask about a presenter who was replaced already.
+    #[tokio::test]
+    async fn a_share_over_a_document_takes_it_away() {
+        let (mut handle, control) = call_channel();
+        let script = DemoCall::Meeting {
+            guests: demo_guests(3),
+            lobby: false,
+            organizer: false,
+        };
+        let call = tokio::spawn(run_demo_call(control, script, DemoScene::Document));
+        let mut next_content = async || {
+            loop {
+                let update = tokio::time::timeout(Duration::from_secs(20), handle.updates.recv());
+                if let Some(CallUpdate::Whiteboard(share)) = update.await.expect("no content") {
+                    return share;
+                }
+            }
+        };
+        assert!(next_content().await.is_some());
+        let source = demo_share_sources().remove(0);
+        handle
+            .commands
+            .send(CallCommand::StartShare(source))
+            .unwrap();
+        assert!(next_content().await.is_none());
+        call.abort();
     }
 
     #[test]

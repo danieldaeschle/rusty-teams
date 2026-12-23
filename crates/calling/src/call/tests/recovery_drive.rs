@@ -25,6 +25,10 @@ struct MeetingTab {
     requests: Arc<std::sync::Mutex<Vec<String>>>,
     missed_mute: bool,
     gated_md: Option<Arc<GatedMd>>,
+    /// Every answer to a description from this request ID on gets lost.
+    lost_md_from: Option<u64>,
+    /// The new description link in the response to a media answer.
+    answer_md_link: Option<&'static str>,
 }
 
 impl Transport for MeetingTab {
@@ -36,6 +40,8 @@ impl Transport for MeetingTab {
         let requests = self.requests.clone();
         let missed_mute = self.missed_mute;
         let gated_md = self.gated_md.clone();
+        let lost_md_from = self.lost_md_from;
+        let answer_md_link = self.answer_md_link;
         Box::pin(async move {
             let TabChannel {
                 control,
@@ -69,8 +75,27 @@ impl Transport for MeetingTab {
                         });
                         continue;
                     }
+                    if let Some(first) = lost_md_from
+                        && script.contains(UPDATE_MD)
+                        && update_md_bodies(std::slice::from_ref(&script))
+                            .iter()
+                            .any(|body| {
+                                body["UpdateMediaDescriptions"]["mediaDescriptions"]["requestId"]
+                                    .as_u64()
+                                    .is_some_and(|id| id >= first)
+                            })
+                    {
+                        command.respond(Ok(json!({
+                            "result": {"value": {"results": [{"status": 500, "body": {}}]}}
+                        })));
+                        continue;
+                    }
                     let body = if script.contains("/trap/tokens") {
                         json!({"tokens":[{"username":"demo","password":"demo"}],"expires":3600})
+                    } else if let Some(link) =
+                        answer_md_link.filter(|_| script.contains(MEDIA_ANSWER))
+                    {
+                        json!({"links": {"updateMediaDescriptions": link}})
                     } else if script.contains("/epconv") {
                         json!({
                             "conversationController":"https://teams.microsoft.com/join",
@@ -1963,6 +1988,59 @@ async fn a_lost_answer_does_not_end_the_share() {
     );
 }
 
+/// Every answer gets lost, but the others see the share: the roster shows the first request only
+/// after the second one is out. The share must outlive the last resend.
+#[tokio::test]
+async fn a_share_the_roster_shows_late_outlives_lost_answers() {
+    let tab = MeetingTab {
+        lost_md_from: Some(2),
+        ..Default::default()
+    };
+    let mut phase = 0u8;
+    let mut all_sent = None;
+    let (updates, _) =
+        run_meeting_share_scenario_with_tab(false, tab, |s, cb_tx, commands, _, requests| {
+            let sent = update_md_bodies(&requests.lock().unwrap()).len();
+            match phase {
+                0 => {
+                    commands
+                        .send(CallCommand::StartShare(share_source()))
+                        .unwrap();
+                    phase = 1;
+                }
+                1 if sent >= 2 => {
+                    let own = share_member(
+                        2,
+                        &s.participant.endpoint_id,
+                        &s.participant.participant_id,
+                        "sendonly",
+                        101,
+                        Some(2),
+                    );
+                    let members = json!({ (s.own_mri.clone()): own });
+                    cb_tx
+                        .send(roster_push(s.links.call_id(), 1, 2, members))
+                        .unwrap();
+                    phase = 2;
+                }
+                2 if sent >= 4 => {
+                    let since = *all_sent.get_or_insert_with(Instant::now);
+                    if since.elapsed() > Duration::from_millis(500) {
+                        assert!(s.local_video.share_live(), "the share ended");
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+            false
+        })
+        .await;
+    assert!(
+        !updates.contains(&CallUpdate::Notice(SHARE_REFUSED_NOTICE.into())),
+        "the user was told that nobody sees the share"
+    );
+}
+
 /// Both start at once and Teams picks Bo. Our share ends and nothing starts it again.
 #[tokio::test]
 async fn a_lost_simultaneous_start_is_not_repeated() {
@@ -2331,6 +2409,52 @@ async fn a_stop_survives_a_new_link_of_the_mixer() {
                     .unwrap()
                     .iter()
                     .any(|request| request.contains(NEW_LINK) && request.contains("recvonly"));
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// The response to our answer can name a new link too. A start that is still under way goes there.
+#[tokio::test]
+async fn a_start_survives_a_new_link_after_our_answer() {
+    const NEW_LINK: &str = "https://teams.microsoft.com/new-md";
+    let release = Arc::new(tokio::sync::Notify::new());
+    let tab = MeetingTab {
+        gated_md: Some(Arc::new(GatedMd {
+            request_id: 2,
+            status: 200,
+            body: json!({}),
+            release: release.clone(),
+        })),
+        answer_md_link: Some(NEW_LINK),
+        ..Default::default()
+    };
+    let mut phase = 0u8;
+    run_meeting_share_scenario_with_tab(false, tab, |s, callbacks, commands, _, requests| {
+        let requests = requests.lock().unwrap();
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if !update_md_bodies(&requests).is_empty() => {
+                let answer = conference_answer_sdp(s.offered.as_ref().expect("meeting offer"));
+                let mut offer = direct_offer(&answer, "sendrecv");
+                offer.path = format!("callAgent/{}/1/call/mediaRenegotiation/", s.links.call_id());
+                callbacks.send(offer).unwrap();
+                // The page sends one request at a time, so the answer waits for the start.
+                release.notify_one();
+                phase = 2;
+            }
+            2 => {
+                return requests
+                    .iter()
+                    .any(|request| request.contains(NEW_LINK) && request.contains("sendonly"));
             }
             _ => {}
         }
