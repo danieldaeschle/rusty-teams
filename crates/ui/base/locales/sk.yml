@@ -325,6 +325,8 @@ settings:
     show_preview: Zobraziť ukážku správy
     channel_mentions: "@zmienky kanála"
     everyone_mentions: "@zmienky všetkých v chate"
+    in_app_only: "Zobrazovať upozornenia iba v Rusty Teams"
+    in_app_only_detail: "Karty sa zobrazujú v rohu hlavného okna, bez vlastných okien a bez upozornení na ploche. Vidno ich iba vtedy, keď je okno na obrazovke"
     personal_mentions: "Osobné @zmienky"
     show_preview_detail: "Vypnuté: iba \"Nová správa\""
     team_mentions: "@zmienky tímu"
@@ -595,6 +597,9 @@ install:
   update_checking: Kontrolujú sa aktualizácie...
   auto_updates: Aktualizácie
   auto_updates_detail: Vyhľadávať nové vydania. Nainštalovaná verzia sa aktualizuje sama; ostatné kópie otvoria stránku vydaní.
+  nightly_updates: "Prijímať zostavenia nightly"
+  nightly_updates_detail: "Ponúkať aj zostavenia nightly a predbežné vydania"
+  nightly_updates_stay_detail: "Zostane na tejto verzii, kým nevyjde novšie stabilné vydanie"
   update_available_title: Je dostupná aktualizácia
   update_available_body: "Je dostupná verzia Rusty Teams %{version}. Momentálne používate verziu %{current}."
   update_now: Aktualizovať

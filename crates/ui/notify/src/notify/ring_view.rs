@@ -33,19 +33,26 @@ pub struct RingView {
     app: Entity<AppState>,
     center: Entity<NotificationCenter>,
     ring_id: u64,
+    embedded: bool,
     _subscription: Subscription,
 }
 
 impl RingView {
     pub fn new(center: Entity<NotificationCenter>, ring_id: u64, cx: &mut Context<Self>) -> Self {
-        let app = center.read(cx).app().clone();
+        let app = center.read(cx).home().clone();
         let subscription = cx.observe(&app, |_, _, cx| cx.notify());
         RingView {
             app,
             center,
             ring_id,
+            embedded: false,
             _subscription: subscription,
         }
+    }
+
+    pub fn embedded(mut self) -> Self {
+        self.embedded = true;
+        self
     }
 }
 
@@ -97,7 +104,9 @@ impl Render for RingView {
         let Some(entry) = state.rings.get(self.ring_id).cloned() else {
             return div().size_full().bg(theme::popup()).into_any_element();
         };
-        window.set_window_title(&format!("{}: {}", entry.caller_name(), entry.subtitle()));
+        if !self.embedded {
+            window.set_window_title(&format!("{}: {}", entry.caller_name(), entry.subtitle()));
+        }
         let ends_current = state.call.is_some();
         let avatar = caller_avatar(state, &entry);
         let ring_id = self.ring_id;
