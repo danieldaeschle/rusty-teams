@@ -227,16 +227,21 @@ pub fn adopt_personal(account: &Account, account_key: impl Into<String>) -> Acco
 
 /// Persist the personal path and propagate a failed write, so an automatic switch does not
 /// relaunch into the unchanged work context when the state folder is unwritable.
+///
+/// `signed_in` names the account that the personal profile was last signed in with, so that the
+/// start checks it. Without it the profile may sign in any account: the typed email can be
+/// another alias than the name the page reports.
 pub fn try_adopt_personal(
     account: &Account,
     account_key: impl Into<String>,
+    signed_in: Option<String>,
 ) -> std::io::Result<AccountContext> {
     save_adopted(
         AccountContext::path(account).as_deref(),
         AccountContext {
             context: TeamsContext::Personal,
             account_key: account_key.into(),
-            personal_account: None,
+            personal_account: signed_in,
         },
     )
 }

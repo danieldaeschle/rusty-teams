@@ -2826,7 +2826,8 @@ impl AppState {
         }
         self.relaunching = true;
         let adopted = if start == ColdStart::Personal {
-            crate::account_context::try_adopt_personal(&self.account, email.to_owned())
+            let signed_in = (kept == Some(true)).then(|| email.trim().to_owned());
+            crate::account_context::try_adopt_personal(&self.account, email.to_owned(), signed_in)
         } else {
             crate::account_context::try_adopt_work(&self.account, email.to_owned())
         };
