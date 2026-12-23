@@ -1351,7 +1351,11 @@ impl Composer {
             subject: self.post_subject_text(cx),
             mentions,
             reply: self.reply.clone(),
-            edit: self.editing.clone(),
+            // Without the subject field, as in a thread, the edit must leave the post's title alone.
+            edit: self.editing.clone().map(|edit| EditPreview {
+                post: edit.post && self.post_layout(),
+                ..edit
+            }),
             link_preview: self.link.shown().filter(|_| attachments_apply).cloned(),
             images: if attachments_apply {
                 self.tray.images_in(&image_ids)
@@ -1407,6 +1411,12 @@ impl Composer {
 
     pub fn is_editing(&self) -> bool {
         self.editing.is_some()
+    }
+
+    pub fn is_editing_message(&self, message_id: &str) -> bool {
+        self.editing
+            .as_ref()
+            .is_some_and(|edit| edit.scheduled.is_none() && edit.message_id == message_id)
     }
 
     pub fn is_editing_post(&self) -> bool {

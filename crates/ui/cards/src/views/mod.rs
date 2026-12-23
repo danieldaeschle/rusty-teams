@@ -1,6 +1,8 @@
 pub mod adaptive_card;
 pub mod card_carousel;
 pub mod card_code_block;
+#[cfg(test)]
+mod card_column_tests;
 pub mod card_icon;
 pub mod card_input;
 #[cfg(test)]

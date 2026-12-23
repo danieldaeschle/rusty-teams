@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use chatsvc::{Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs};
-use chrono::{DateTime, Duration, FixedOffset, Local, NaiveDate, Offset, Utc, Weekday};
+use chrono::{DateTime, Duration, Local, NaiveDate, Utc, Weekday};
 use gpui_kit::Context;
 
 use crate::CalendarState;
@@ -480,8 +480,7 @@ impl CalendarState {
             return;
         }
         let start = self.calendar_start();
-        let offset = Local::now().offset().fix();
-        let (from, to) = dates_range(&self.calendar_dates(), offset);
+        let (from, to) = dates_range(&self.calendar_dates(), Local);
         if self.mode.demo {
             let mut events = demo_events(demo_anchor());
             // Demo meetings sit Monday to Friday of the week the grid shows.
@@ -489,7 +488,7 @@ impl CalendarState {
             let dates = self.calendar_dates();
             let anchor = dates.get(6).or(dates.last()).copied().unwrap_or(start);
             let monday = week_start(anchor, Weekday::Mon);
-            events.extend(demo_week(monday, offset));
+            events.extend(demo_week(monday));
             events.extend(demo_other_calendars(
                 &store::load_calendar_accounts(&self.store),
                 monday,
@@ -1068,7 +1067,7 @@ fn demo_show_as(subject: &str, response: ResponseType) -> ShowAs {
     }
 }
 
-fn demo_week(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
+fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
     let slots: [(&str, &str, i64, i64, i64, ResponseType); 8] = [
         (
             "Team standup",
@@ -1140,7 +1139,7 @@ fn demo_week(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
         .enumerate()
         .map(|(index, (subject, organizer, day, minute, length, response))| {
             let start =
-                local_midnight(monday + Duration::days(*day), offset) + Duration::minutes(*minute);
+                local_midnight(monday + Duration::days(*day), Local) + Duration::minutes(*minute);
             CalendarEvent {
                 object_id: format!("demo-week-{index}"),
                 subject: (*subject).to_owned(),
@@ -1255,7 +1254,7 @@ mod tests {
     use std::sync::Arc;
 
     use chatsvc::{CalendarEvent, CalendarSource};
-    use chrono::{Offset as _, TimeZone, Utc};
+    use chrono::{TimeZone, Utc};
     use gpui_kit::TestAppContext;
     use store::Store;
 
@@ -1324,10 +1323,9 @@ mod tests {
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 let date = chrono::Local::now().date_naive() + chrono::Duration::days(21);
-                let offset = chrono::Local::now().offset().fix();
                 let start = state.calendar_span_start(date);
                 state.calendar_week.start = Some(start);
-                let (from, to) = dates_range(&state.calendar_dates(), offset);
+                let (from, to) = dates_range(&state.calendar_dates(), chrono::Local);
                 state.calendar_week.start = None;
                 let mut cached = event("review", CalendarSource::Outlook, 9);
                 cached.start = from + chrono::Duration::hours(30);
@@ -1640,8 +1638,7 @@ mod tests {
         let (_app_state, app) = calendar_with(store.clone(), Mode::default(), cx);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
-                let offset = chrono::Local::now().offset().fix();
-                let (from, to) = dates_range(&state.calendar_dates(), offset);
+                let (from, to) = dates_range(&state.calendar_dates(), chrono::Local);
                 let mut cached = event("standup", CalendarSource::Outlook, 9);
                 cached.start = from + chrono::Duration::hours(9);
                 cached.end = cached.start + chrono::Duration::minutes(15);
@@ -1764,9 +1761,11 @@ mod tests {
             app.update(cx, |state, cx| {
                 state.open_calendar(cx);
                 let dates = state.calendar_dates();
-                let offset = chrono::Local::now().offset().fix();
-                let days =
-                    crate::call::week_grid::week_days(&state.calendar_week.events, &dates, offset);
+                let days = crate::call::week_grid::week_days(
+                    &state.calendar_week.events,
+                    &dates,
+                    chrono::Local,
+                );
                 let blocks: usize = days.iter().map(|day| day.blocks.len()).sum();
                 assert!(
                     blocks >= 8,

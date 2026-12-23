@@ -27,6 +27,7 @@ use crate::notify::LateArrivals;
 use crate::profile_state::{ProfileCache, ProfileRequest};
 use crate::translation::TranslationState;
 use crate::typing::TypingState;
+use crate::work_sign_out::WorkSignOut;
 use calling::meeting::LiveMeeting;
 
 const COLLAPSED_META_KEY: &str = "ui.collapsed_sections";
@@ -175,6 +176,13 @@ pub enum AppEvent {
     Refresh,
 }
 
+/// A work email typed at the cold-start prompt while another work account is signed in here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColdStartAccountChange {
+    pub typed: String,
+    pub signed_in: String,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Mode {
     pub demo: bool,
@@ -210,6 +218,9 @@ pub struct AppState {
     /// One relaunch per session: the sync and realtime loops can both ask for one before
     /// `cx.quit()` runs, and two children would race for the same WebView2 profile.
     relaunching: bool,
+    /// Set while the cold-start prompt has to ask: the typed work email names another account
+    /// than the one signed in on this device. The prompt takes it.
+    pub cold_start_account_change: Option<ColdStartAccountChange>,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     pub custom_emoji: Vec<String>,
@@ -532,6 +543,7 @@ impl AppState {
             #[cfg(windows)]
             task_dialog_host: None,
             relaunching: false,
+            cold_start_account_change: None,
             store,
             engine: None,
             custom_emoji: if mode.demo {
@@ -2429,7 +2441,9 @@ impl AppState {
                 self.connection = connection;
                 if self.connection == ConnectionState::Online {
                     // The account that signed in works: the next refusal may retry SSO off again.
-                    crate::account_context::clear_os_sso_refused(&self.account);
+                    if self.mode.context == crate::account_context::TeamsContext::Work {
+                        crate::account_context::clear_os_sso_refused(&self.account);
+                    }
                     cx.emit(AppEvent::Calendar(CalendarRequest::CameOnline));
                 }
                 self.refresh_connection_banner(cx);
@@ -2777,24 +2791,70 @@ impl AppState {
         realm: session::RealmKind,
         cx: &mut Context<Self>,
     ) {
-        if std::mem::replace(&mut self.relaunching, true) {
+        if self.relaunching {
             return;
         }
+        // What an unfinished removal left is still the old account's, so without an answer about
+        // the typed email the app asks too.
+        let unfinished = WorkSignOut::path(&self.account).is_some_and(|path| path.exists());
+        let realm = match realm {
+            session::RealmKind::Unknown if unfinished => session::RealmKind::Work,
+            realm => realm,
+        };
+        // The kept work profile would sign its own account in again, whatever was typed (#782), so
+        // that account is signed out first, and only after a yes. A `--database` cache does not
+        // say who is signed in there.
+        if self.database.is_none()
+            && !crate::account_context::work_profile_is_shared(self.account.name())
+            && let Some(signed_in) = other_work_account(
+                &self.own_email,
+                &self.store.meta("me_upn").ok().flatten().unwrap_or_default(),
+                realm,
+                email,
+            )
+        {
+            self.cold_start_account_change = Some(ColdStartAccountChange {
+                typed: email.to_owned(),
+                signed_in,
+            });
+            cx.notify();
+            return;
+        }
+        self.relaunching = true;
         let adopted = match realm {
             session::RealmKind::Personal => {
                 crate::account_context::try_adopt_personal(&self.account, email.to_owned())
+                    .map(|_| ())
             }
             session::RealmKind::Work | session::RealmKind::Unknown => {
-                crate::account_context::try_adopt_work(&self.account, email.to_owned())
+                crate::account_context::try_adopt_work(&self.account, email.to_owned()).map(|_| ())
             }
         };
         match adopted {
-            Ok(_) => self.relaunch_process(cx, "cold start email", true, true),
+            Ok(()) => self.relaunch_process(cx, "cold start email", true, true),
             Err(error) => {
                 self.relaunch_failed(cx, "cold start email", &error.to_string());
             }
         }
     }
+}
+
+/// The email of the work account in the cache when `typed` is a work email of another one. The
+/// cache knows it by its address and by its sign-in name, which can differ. A lookup that failed
+/// (`Unknown`) names no account, so nobody is asked to sign out for it.
+fn other_work_account(
+    email: &str,
+    sign_in_name: &str,
+    realm: session::RealmKind,
+    typed: &str,
+) -> Option<String> {
+    let typed = typed.trim().to_lowercase();
+    let is_typed = |known: &str| known.trim().to_lowercase() == typed;
+    (realm == session::RealmKind::Work
+        && !email.trim().is_empty()
+        && !is_typed(email)
+        && !is_typed(sign_in_name))
+    .then(|| email.trim().to_owned())
 }
 
 /// The personal account a slot last used, from the handoff name or the typed personal email.
@@ -2862,6 +2922,13 @@ impl AppState {
             return;
         }
         app_base::diagnostics::record("connection: switching account, back to the email prompt");
+        // The saved context goes, and with it what keeps an older request from acting.
+        if let Some(request) = WorkSignOut::path(&self.account)
+            && let Err(error) = WorkSignOut::leave_for_prompt(&request, self.mode.context)
+        {
+            self.relaunch_failed(cx, "switch account", &error.to_string());
+            return;
+        }
         let previous = crate::account_context::AccountContext::path(&self.account)
             .map(|path| crate::account_context::AccountContext::load(&path))
             .as_ref()
@@ -2896,13 +2963,7 @@ impl AppState {
             browser.stop();
         }
         let mut command = std::process::Command::new(executable);
-        command.args(app_base::start_flags::current_context_switch_arguments(
-            keep_endpoint,
-            drop_database,
-        ));
-        if let Some(link) = self.pending_link_to_keep() {
-            command.arg(app_base::orgs::OPEN_LINK_FLAG).arg(link);
-        }
+        command.args(self.context_switch_arguments(keep_endpoint, drop_database));
         command.env(
             app_base::updater::RELAUNCH_ENV,
             std::process::id().to_string(),
@@ -2911,6 +2972,22 @@ impl AppState {
             Ok(_) => cx.quit(),
             Err(error) => self.relaunch_failed(cx, reason, &error.to_string()),
         }
+    }
+
+    /// The arguments of a start that reads its context from the file, with a message link that is
+    /// still waiting for its chat.
+    pub fn context_switch_arguments(
+        &self,
+        keep_endpoint: bool,
+        drop_database: bool,
+    ) -> Vec<std::ffi::OsString> {
+        let mut arguments =
+            app_base::start_flags::current_context_switch_arguments(keep_endpoint, drop_database);
+        if let Some(link) = self.pending_link_to_keep() {
+            arguments.push(app_base::orgs::OPEN_LINK_FLAG.into());
+            arguments.push(link.into());
+        }
+        arguments
     }
 
     fn relaunch_failed(&mut self, cx: &mut Context<Self>, reason: &'static str, error: &str) {
@@ -3730,6 +3807,71 @@ mod tests {
                 assert!(state.collapsed.is_empty());
             })
         });
+    }
+
+    #[test]
+    fn only_another_work_email_than_the_cached_one_names_another_account() {
+        use session::RealmKind::{Personal, Unknown, Work};
+        let ada = "Ada@Contoso.example";
+        let bob = "bob@contoso.example";
+        let other = |email, realm, typed| {
+            super::other_work_account(email, "ada@corp.example", realm, typed)
+        };
+        assert_eq!(other("", Work, bob), None);
+        assert_eq!(other(ada, Work, " ada@contoso.example "), None);
+        assert_eq!(other(ada, Work, "Ada@corp.example"), None);
+        assert_eq!(other(ada, Work, bob).as_deref(), Some(ada));
+        assert_eq!(other(ada, Unknown, bob), None);
+        assert_eq!(other(ada, Personal, bob), None);
+    }
+
+    #[gpui_kit::test]
+    fn another_signed_in_work_account_is_asked_about_before_anything_is_saved(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let account = store::account::Account::named("cold-start-test-asks").unwrap();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.account = account.clone();
+                state.own_email = "ada@contoso.example".to_owned();
+                state.finish_cold_start_email("bob@contoso.example", session::RealmKind::Work, cx);
+                assert_eq!(
+                    state.cold_start_account_change,
+                    Some(super::ColdStartAccountChange {
+                        typed: "bob@contoso.example".to_owned(),
+                        signed_in: "ada@contoso.example".to_owned(),
+                    })
+                );
+                assert!(!state.relaunching, "the prompt takes another email");
+            })
+        });
+        assert!(!account.data_local_dir().unwrap().exists());
+    }
+
+    #[gpui_kit::test]
+    fn an_unfinished_removal_is_asked_about_when_the_lookup_fails(cx: &mut TestAppContext) {
+        use crate::work_sign_out::WorkSignOut;
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let name = format!("cold-start-unfinished-{}", std::process::id());
+        let account = store::account::Account::named(&name).unwrap();
+        let request = WorkSignOut::path(&account).unwrap();
+        WorkSignOut::new("").save(&request).unwrap();
+        let asked = cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.account = account.clone();
+                state.own_email = "ada@contoso.example".to_owned();
+                let unknown = session::RealmKind::Unknown;
+                state.finish_cold_start_email("bob@contoso.example", unknown, cx);
+                state.cold_start_account_change.is_some() && !state.relaunching
+            })
+        });
+        std::fs::remove_dir_all(account.data_local_dir().unwrap()).unwrap();
+        assert!(asked);
     }
 
     #[gpui_kit::test]

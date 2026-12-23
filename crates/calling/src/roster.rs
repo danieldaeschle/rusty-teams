@@ -42,7 +42,7 @@ pub(crate) fn snapshot_counts(snapshot: &Value) -> (usize, Option<u64>) {
 }
 
 /// The answer leaves people out: it lists at most the joiner while the meeting counts more
-/// (seen in channel meetings, docs/decisions/0060), or it was given to someone waiting in the lobby, who sees
+/// (seen in channel meetings, docs/decisions/0062), or it was given to someone waiting in the lobby, who sees
 /// nobody in the call. What `totalParticipants` counts is not documented: it may include
 /// people a roster never lists (phone, overflow, streaming). So a total above the listed
 /// count does not make an answer partial when it lists other people. With only the joiner
@@ -778,10 +778,15 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         .flat_map(|endpoint| audio_streams(endpoint))
         .filter_map(|stream| source_id(&stream["sourceId"]))
         .collect();
-    let role = ROLE_KEYS
-        .iter()
-        .filter_map(|key| participant[*key].as_str())
-        .find_map(MeetingRole::parse);
+    // Reduced updates can omit the role too.
+    let role = if ROLE_KEYS.iter().all(|key| participant.get(*key).is_none()) {
+        previous.and_then(|member| member.role)
+    } else {
+        ROLE_KEYS
+            .iter()
+            .filter_map(|key| participant[*key].as_str())
+            .find_map(MeetingRole::parse)
+    };
     Member {
         mri: mri.to_owned(),
         display_name,
@@ -1042,6 +1047,29 @@ mod tests {
         assert!(roster.apply(&delta(json!({"ana": person}))));
         assert_eq!(roster.entries().len(), 1);
         assert!(!roster.entries()[0].on_hold);
+    }
+
+    #[test]
+    fn a_role_stays_until_an_update_names_another_one() {
+        let mut roster = Roster::default();
+        let mut person = participant("Ana", 1, ACTIVE, false, 201);
+        person["meetingRole"] = json!("attendee");
+        roster.apply(&delta(json!({"ana": person})));
+        let mut role_after = |version: u64, change: Value| {
+            let mut update = json!({"version": version, "state": "active"});
+            update
+                .as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            roster.apply(&delta(json!({"ana": update})));
+            roster.entries()[0].role
+        };
+        assert_eq!(role_after(2, json!({})), Some(MeetingRole::Attendee));
+        assert_eq!(
+            role_after(3, json!({"role": "presenter"})),
+            Some(MeetingRole::Presenter)
+        );
+        assert_eq!(role_after(4, json!({"meetingRole": null})), None);
     }
 
     #[test]

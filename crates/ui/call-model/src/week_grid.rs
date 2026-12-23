@@ -2,7 +2,7 @@ use chatsvc::{CalendarEvent, ResponseType, ShowAs};
 
 pub use crate::calendar_prefs::WeekendWorkWeek;
 use chrono::{
-    DateTime, Datelike, Duration, FixedOffset, Months, NaiveDate, NaiveTime, Utc, Weekday,
+    DateTime, Datelike, Duration, Months, NaiveDate, NaiveTime, Offset, TimeZone, Utc, Weekday,
 };
 
 pub const MINUTES_PER_DAY: i64 = 24 * 60;
@@ -197,32 +197,51 @@ pub fn work_week_for(today: NaiveDate, layout: &WeekLayout) -> NaiveDate {
     }
 }
 
-pub fn local_midnight(date: NaiveDate, offset: FixedOffset) -> DateTime<Utc> {
-    date.and_hms_opt(0, 0, 0)
-        .and_then(|local| local.and_local_timezone(offset).single())
-        .map(|local| local.with_timezone(&Utc))
-        .unwrap_or_else(|| date.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc())
+/// When `date` starts in `zone`, with the offset of that date (a time zone with daylight
+/// saving time has two). A daylight saving switch at midnight skips or repeats it: the day
+/// then starts when the clock jumps past midnight, or at the first midnight.
+pub fn local_midnight<Tz: TimeZone + Copy>(date: NaiveDate, zone: Tz) -> DateTime<Utc> {
+    let midnight = date.and_time(NaiveTime::MIN);
+    if let Some(start) = zone.from_local_datetime(&midnight).earliest() {
+        return start.with_timezone(&Utc);
+    }
+    // The clock jumps at the instant that would have been midnight by the offset before the
+    // switch, however long the skipped stretch; a day before, that offset still holds.
+    let before = zone
+        .offset_from_utc_datetime(&(midnight - Duration::days(1)))
+        .fix();
+    (midnight - Duration::seconds(before.local_minus_utc().into())).and_utc()
 }
 
 /// UTC range from the first date's midnight to the midnight after the last date.
-pub fn dates_range(dates: &[NaiveDate], offset: FixedOffset) -> (DateTime<Utc>, DateTime<Utc>) {
+pub fn dates_range<Tz: TimeZone + Copy>(
+    dates: &[NaiveDate],
+    zone: Tz,
+) -> (DateTime<Utc>, DateTime<Utc>) {
     let first = dates.first().copied().unwrap_or_default();
     let last = dates.last().copied().unwrap_or(first);
     (
-        local_midnight(first, offset),
-        local_midnight(last + Duration::days(1), offset),
+        local_midnight(first, zone),
+        local_midnight(last + Duration::days(1), zone),
     )
 }
 
-pub fn week_range(
+pub fn week_range<Tz: TimeZone + Copy>(
     start: NaiveDate,
     days: i64,
-    offset: FixedOffset,
+    zone: Tz,
 ) -> (DateTime<Utc>, DateTime<Utc>) {
     (
-        local_midnight(start, offset),
-        local_midnight(start + Duration::days(days), offset),
+        local_midnight(start, zone),
+        local_midnight(start + Duration::days(days), zone),
     )
+}
+
+/// Minutes from `date`'s midnight to `time` on the wall clock of `zone`, within the day.
+fn wall_minute<Tz: TimeZone + Copy>(time: DateTime<Utc>, date: NaiveDate, zone: Tz) -> i64 {
+    (time.with_timezone(&zone).naive_local() - date.and_time(NaiveTime::MIN))
+        .num_minutes()
+        .clamp(0, MINUTES_PER_DAY)
 }
 
 /// Position of a Google calendar in the calendar list; Outlook is 0.
@@ -348,12 +367,12 @@ pub fn shown_in_calendar(event: &CalendarEvent) -> bool {
 
 /// True all-day events, plus timed blocks that cover whole local days
 /// (Google holidays/week markers as 00:00→00:00, or multi-day 00:00→23:59).
-pub fn is_effective_all_day(event: &CalendarEvent, offset: FixedOffset) -> bool {
+pub fn is_effective_all_day<Tz: TimeZone + Copy>(event: &CalendarEvent, zone: Tz) -> bool {
     if event.all_day {
         return true;
     }
-    let start = event.start.with_timezone(&offset);
-    let end = event.end.with_timezone(&offset);
+    let start = event.start.with_timezone(&zone);
+    let end = event.end.with_timezone(&zone);
     if start.time() != NaiveTime::MIN || end <= start {
         return false;
     }
@@ -365,15 +384,18 @@ pub fn is_effective_all_day(event: &CalendarEvent, offset: FixedOffset) -> bool 
         && end.time() >= NaiveTime::from_hms_opt(23, 59, 0).unwrap()
 }
 
-pub fn all_day_dates(event: &CalendarEvent, offset: FixedOffset) -> (NaiveDate, NaiveDate) {
+pub fn all_day_dates<Tz: TimeZone + Copy>(
+    event: &CalendarEvent,
+    zone: Tz,
+) -> (NaiveDate, NaiveDate) {
     let (start, end) = if event.all_day {
         let nearest_midnight = |time: DateTime<Utc>| (time + Duration::hours(12)).date_naive();
         (nearest_midnight(event.start), nearest_midnight(event.end))
     } else {
-        let end = event.end.with_timezone(&offset);
+        let end = event.end.with_timezone(&zone);
         let end_day = end.date_naive();
         (
-            event.start.with_timezone(&offset).date_naive(),
+            event.start.with_timezone(&zone).date_naive(),
             if end.time() == NaiveTime::MIN {
                 end_day
             } else {
@@ -384,15 +406,18 @@ pub fn all_day_dates(event: &CalendarEvent, offset: FixedOffset) -> (NaiveDate, 
     (start, end.max(start + Duration::days(1)))
 }
 
-pub fn week_days(
+/// The shown days with their all-day events and timed blocks. A block sits at its own time
+/// on the wall clock of `zone`, also on a date on the other side of a daylight saving switch
+/// and on the day of the switch, so it lines up with the hour labels.
+pub fn week_days<Tz: TimeZone + Copy>(
     events: &[CalendarEvent],
     dates: &[NaiveDate],
-    offset: FixedOffset,
+    zone: Tz,
 ) -> Vec<WeekDay> {
     dates
         .iter()
         .map(|&date| {
-            let (day_start, day_end) = week_range(date, 1, offset);
+            let (day_start, day_end) = week_range(date, 1, zone);
             let mut all_day = Vec::new();
             let mut spans = Vec::new();
             for (index, event) in events.iter().enumerate() {
@@ -400,7 +425,7 @@ pub fn week_days(
                     continue;
                 }
                 if event.all_day {
-                    let (first, end) = all_day_dates(event, offset);
+                    let (first, end) = all_day_dates(event, zone);
                     if first <= date && date < end {
                         all_day.push(index);
                     }
@@ -409,12 +434,31 @@ pub fn week_days(
                 if event.end <= day_start || event.start >= day_end {
                     continue;
                 }
-                if is_effective_all_day(event, offset) {
+                if is_effective_all_day(event, zone) {
                     all_day.push(index);
                     continue;
                 }
-                let start_minute = (event.start.max(day_start) - day_start).num_minutes();
-                let end_minute = (event.end.min(day_end) - day_start).num_minutes();
+                // Strictly before: where a switch skips midnight, the day starts at 01:00, and a
+                // meeting at that instant sits in the 01:00 row.
+                let start_minute = if event.start < day_start {
+                    0
+                } else {
+                    wall_minute(event.start, date, zone)
+                };
+                let end_minute = if event.end >= day_end {
+                    MINUTES_PER_DAY
+                } else {
+                    wall_minute(event.end, date, zone)
+                };
+                // On the day the clock goes back, a meeting across the repeated hour can end
+                // at an earlier wall-clock time than it starts: it keeps its real length.
+                let end_minute = if end_minute > start_minute {
+                    end_minute
+                } else {
+                    let length =
+                        (event.end.min(day_end) - event.start.max(day_start)).num_minutes();
+                    (start_minute + length).min(MINUTES_PER_DAY)
+                };
                 spans.push((index, start_minute, end_minute.max(start_minute + 1)));
             }
             WeekDay {
@@ -561,7 +605,7 @@ pub fn all_day_lanes(bars: &[AllDayBar]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
+    use chrono::{FixedOffset, TimeZone};
 
     use super::*;
 
@@ -998,5 +1042,131 @@ mod tests {
         assert_eq!(event_look(&away), EventLook::OutOfOffice);
         assert_eq!(event_look(&elsewhere), EventLook::Busy);
         assert_eq!(event_look(&event(9, 0, 30)), EventLook::Busy);
+    }
+
+    /// A meeting from `start` to `end` on the wall clock of `zone` on `date`.
+    fn meeting_in<Tz: TimeZone + Copy>(
+        zone: Tz,
+        date: NaiveDate,
+        start: (u32, u32),
+        end: (u32, u32),
+    ) -> CalendarEvent {
+        let at = |(hour, minute): (u32, u32)| {
+            zone.from_local_datetime(&date.and_hms_opt(hour, minute, 0).unwrap())
+                .earliest()
+                .unwrap()
+                .to_utc()
+        };
+        CalendarEvent {
+            start: at(start),
+            end: at(end),
+            ..event(0, 0, 0)
+        }
+    }
+
+    fn date(year: i32, month: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, day).unwrap()
+    }
+
+    fn block_minutes(days: &[WeekDay]) -> Vec<(i64, i64)> {
+        days.iter()
+            .flat_map(|day| &day.blocks)
+            .map(|block| (block.start_minute, block.end_minute))
+            .collect()
+    }
+
+    #[test]
+    fn a_meeting_sits_at_its_own_time_on_either_side_of_a_daylight_saving_switch() {
+        // Rome switches to summer time on 28 March 2027 and back on 31 October.
+        let rome = chrono_tz::Europe::Rome;
+        let dates = [
+            date(2027, 3, 26),
+            date(2027, 3, 28),
+            date(2027, 4, 5),
+            date(2027, 10, 31),
+            date(2027, 12, 6),
+        ];
+        for date in dates {
+            let meeting = meeting_in(rome, date, (10, 0), (11, 0));
+            let days = week_days(&[meeting], &[date], rome);
+            assert_eq!(block_minutes(&days), [(600, 660)], "{date}");
+        }
+        // The hour the switch skips is not a row of its own: 01:30 to 03:30 is one hour
+        // long but covers the rows from 01:30 to 03:30.
+        let switch = date(2027, 3, 28);
+        let across = meeting_in(rome, switch, (1, 30), (3, 30));
+        assert_eq!(across.end - across.start, Duration::hours(1));
+        let days = week_days(&[across], &[switch], rome);
+        assert_eq!(block_minutes(&days), [(90, 210)]);
+        // The week loaded around the switch starts and ends at the local midnights.
+        assert_eq!(
+            dates_range(&run(date(2027, 3, 22), 7), rome),
+            (
+                Utc.with_ymd_and_hms(2027, 3, 21, 23, 0, 0).unwrap(),
+                Utc.with_ymd_and_hms(2027, 3, 28, 22, 0, 0).unwrap(),
+            )
+        );
+    }
+
+    #[test]
+    fn a_meeting_across_the_repeated_hour_keeps_its_real_length() {
+        // Rome goes back from 03:00 to 02:00 on 31 October 2027. From 02:45 summer time
+        // to 02:15 winter time is half an hour that ends at an earlier wall-clock time.
+        let rome = chrono_tz::Europe::Rome;
+        let switch = date(2027, 10, 31);
+        let across = CalendarEvent {
+            start: Utc.with_ymd_and_hms(2027, 10, 31, 0, 45, 0).unwrap(),
+            end: Utc.with_ymd_and_hms(2027, 10, 31, 1, 15, 0).unwrap(),
+            ..event(0, 0, 0)
+        };
+        let days = week_days(&[across], &[switch], rome);
+        assert_eq!(block_minutes(&days), [(165, 195)]);
+    }
+
+    #[test]
+    fn a_whole_days_block_across_a_switch_is_all_day_in_the_zone() {
+        // Midnight on 24 March (winter time) to 23:59 on 28 March (summer time).
+        let rome = chrono_tz::Europe::Rome;
+        let block = CalendarEvent {
+            start: Utc.with_ymd_and_hms(2027, 3, 23, 23, 0, 0).unwrap(),
+            end: Utc.with_ymd_and_hms(2027, 3, 28, 21, 59, 0).unwrap(),
+            ..event(0, 0, 0)
+        };
+        assert!(is_effective_all_day(&block, rome));
+        assert_eq!(
+            all_day_dates(&block, rome),
+            (date(2027, 3, 24), date(2027, 3, 29))
+        );
+        // With the start's offset for both ends, the end reads 22:59.
+        assert!(!is_effective_all_day(
+            &block,
+            FixedOffset::east_opt(3600).unwrap()
+        ));
+    }
+
+    #[test]
+    fn a_day_whose_midnight_a_switch_skips_starts_when_the_clock_resumes() {
+        // Santiago moves its clocks from 00:00 to 01:00 on 6 September 2026.
+        let santiago = chrono_tz::America::Santiago;
+        let day = date(2026, 9, 6);
+        assert_eq!(
+            local_midnight(day, santiago),
+            Utc.with_ymd_and_hms(2026, 9, 6, 4, 0, 0).unwrap()
+        );
+        let meetings = [
+            meeting_in(santiago, day, (1, 0), (1, 30)),
+            meeting_in(santiago, day, (9, 0), (9, 30)),
+        ];
+        let days = week_days(&meetings, &[day], santiago);
+        assert_eq!(block_minutes(&days), [(60, 90), (540, 570)]);
+    }
+
+    #[test]
+    fn a_day_a_switch_skips_whole_starts_and_ends_when_the_clock_jumps() {
+        // Samoa went from 29 to 31 December 2011: the 30th never began there.
+        let apia = chrono_tz::Pacific::Apia;
+        let jump = Utc.with_ymd_and_hms(2011, 12, 30, 10, 0, 0).unwrap();
+        assert_eq!(local_midnight(date(2011, 12, 30), apia), jump);
+        assert_eq!(local_midnight(date(2011, 12, 31), apia), jump);
     }
 }

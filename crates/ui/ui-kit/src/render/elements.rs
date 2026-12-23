@@ -193,6 +193,7 @@ fn render_code(language: Option<&str>, code: &str, id: String, own: bool, cx: &A
         .into_iter()
         .map(|(range, token)| (range, token_style(token)))
         .collect();
+    let (highlights, fonts) = code_emoji_fonts(code, highlights);
     let numbers = (1..=code.split('\n').count())
         .map(|number| number.to_string())
         .collect::<Vec<_>>()
@@ -223,11 +224,14 @@ fn render_code(language: Option<&str>, code: &str, id: String, own: bool, cx: &A
                 .pr(px(10.))
                 .whitespace_nowrap()
                 .debug_selector(|| CODE_LINES_TAG.into())
-                .child(SelectableRichText::new(
-                    ElementId::Name(id.clone().into()),
-                    code.to_owned(),
-                    highlights,
-                )),
+                .child(
+                    SelectableRichText::new(
+                        ElementId::Name(id.clone().into()),
+                        code.to_owned(),
+                        highlights,
+                    )
+                    .font_overrides(fonts),
+                ),
         );
     let body = CodeBody {
         id: ElementId::Name(format!("{id}-body").into()),
@@ -406,6 +410,7 @@ impl RenderOnce for CodeBody {
 }
 
 fn render_code_line(code: &str, id: String, own: bool, cx: &App) -> AnyElement {
+    let (highlights, fonts) = code_emoji_fonts(code, Vec::new());
     h_flex()
         .w_full()
         .child(
@@ -422,11 +427,14 @@ fn render_code_line(code: &str, id: String, own: bool, cx: &App) -> AnyElement {
                 .text_size(px(12.5))
                 .line_height(relative(1.5))
                 .text_color(code_text(own))
-                .child(SelectableRichText::new(
-                    ElementId::Name(id.into()),
-                    code.to_owned(),
-                    Vec::new(),
-                )),
+                .child(
+                    SelectableRichText::new(
+                        ElementId::Name(id.into()),
+                        code.to_owned(),
+                        highlights,
+                    )
+                    .font_overrides(fonts),
+                ),
         )
         .into_any_element()
 }
@@ -1129,6 +1137,19 @@ pub fn emoji_text(text: impl Into<SharedString>) -> StyledText {
         .with_font_family_overrides(families)
 }
 
+/// The emoji of a code block or code line in the color emoji font, over its syntax colors. As in
+/// inline code they keep their color; the code font is the parent's, so the rest keeps it.
+/// `highlights` are split at the emoji: a font override reaches only a run inside it.
+fn code_emoji_fonts(code: &str, highlights: TextStyles) -> (TextStyles, TextFamilies) {
+    let glyphs = emoji_glyph_ranges(code);
+    let highlights = split_highlights(highlights, &glyphs, code.len());
+    let fonts = glyphs
+        .into_iter()
+        .map(|range| (range, SharedString::from(theme::EMOJI_FONT_FAMILY)))
+        .collect();
+    (highlights, fonts)
+}
+
 /// The font is set per run, so the empty highlights are needed: they give every emoji a run of
 /// its own.
 fn emoji_text_styles(text: &str) -> (TextStyles, TextFamilies) {
@@ -1265,44 +1286,134 @@ pub fn split_highlights(
         .collect()
 }
 
-fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement {
-    let mono = code_font(cx);
-    let emoji_family = SharedString::from(theme::EMOJI_FONT_FAMILY);
-    let keycaps = keycap_ranges(&inline.text);
-    // Emoji drawn as glyphs: not under a Teams picture, and not in inline code, which keeps its
-    // monospace font (keycaps there as before).
-    let glyphs: Vec<_> = emoji_glyph_ranges(&inline.text)
+/// Emoji drawn as glyphs, not under a Teams picture. Inline code included: they keep their color
+/// inside the code pill.
+fn emoji_glyphs(inline: &Inline) -> Vec<std::ops::Range<usize>> {
+    emoji_glyph_ranges(&inline.text)
         .into_iter()
         .filter(|range| {
-            inline.segments.iter().all(|segment| {
-                let pictured = segment.emoji.is_some() && segment.range == *range;
-                let in_code = segment.style.code
-                    && segment.range.start <= range.start
-                    && range.end <= segment.range.end
-                    && !keycaps.contains(range);
-                !pictured && !in_code
+            !inline.segments.iter().any(|segment| {
+                segment.emoji.is_some()
+                    && segment.range.start < range.end
+                    && range.start < segment.range.end
             })
         })
-        .collect();
-    let mut font_overrides: Vec<_> = inline
+        .collect()
+}
+
+/// The font family of each part of `inline` that has one, sorted and without overlaps: monospace
+/// for inline code around its emoji, the emoji font for emoji glyphs and Teams pictures.
+fn inline_font_overrides(
+    inline: &Inline,
+    glyphs: &[std::ops::Range<usize>],
+    mono: SharedString,
+    emoji_family: SharedString,
+) -> Vec<(std::ops::Range<usize>, SharedString)> {
+    let pictures: Vec<_> = inline
         .segments
         .iter()
-        .filter(|segment| segment.style.code)
-        .map(|segment| (segment.range.clone(), mono.clone()))
+        .filter(|segment| segment.emoji.is_some())
+        .map(|segment| segment.range.clone())
+        .collect();
+    let mut overrides: Vec<_> = inline
+        .segments
+        .iter()
+        .filter(|segment| segment.style.code && segment.emoji.is_none())
+        .flat_map(|segment| cut_out(segment.range.clone(), glyphs))
+        .map(|range| (range, mono.clone()))
         .chain(
             glyphs
                 .iter()
+                .chain(&pictures)
                 .map(|range| (range.clone(), emoji_family.clone())),
         )
-        .chain(
-            inline
-                .segments
-                .iter()
-                .filter(|segment| segment.emoji.is_some())
-                .map(|segment| (segment.range.clone(), emoji_family.clone())),
-        )
         .collect();
-    font_overrides.sort_by_key(|(range, _)| range.start);
+    overrides.sort_by_key(|(range, _)| range.start);
+    overrides
+}
+
+/// The cuts that touch `range`. `cuts` are sorted and do not overlap, as `emoji_glyph_ranges`
+/// gives them, so a binary search finds both ends.
+fn cuts_in<'a>(
+    range: &std::ops::Range<usize>,
+    cuts: &'a [std::ops::Range<usize>],
+) -> &'a [std::ops::Range<usize>] {
+    let first = cuts.partition_point(|cut| cut.end <= range.start);
+    let last = cuts.partition_point(|cut| cut.start < range.end);
+    &cuts[first..last.max(first)]
+}
+
+/// The parts of `range` outside every one of `cuts`, in one pass over the cuts inside it.
+fn cut_out(
+    range: std::ops::Range<usize>,
+    cuts: &[std::ops::Range<usize>],
+) -> Vec<std::ops::Range<usize>> {
+    let mut parts = Vec::new();
+    let mut start = range.start;
+    for cut in cuts_in(&range, cuts) {
+        if start < cut.start {
+            parts.push(start..cut.start);
+        }
+        start = start.max(cut.end);
+    }
+    if start < range.end {
+        parts.push(start..range.end);
+    }
+    parts
+}
+
+/// The pieces of flowed text (`FlowText`) with their fonts: each segment split at the emoji
+/// glyphs, which take the emoji font, in inline code too.
+fn flow_segments(
+    inline: &Inline,
+    glyphs: &[std::ops::Range<usize>],
+    own: bool,
+    mono: SharedString,
+    emoji_family: SharedString,
+) -> Vec<FlowSegment> {
+    inline
+        .segments
+        .iter()
+        .flat_map(|segment| {
+            // Flowed text draws no inline images: an emoji glyph stays visible there.
+            let highlight = match segment.emoji {
+                Some(_) if is_placeholder(inline, segment) => HighlightStyle {
+                    color: Some(transparent_black()),
+                    ..Default::default()
+                },
+                _ => highlight_for(segment.style, own),
+            };
+            let piece = |range, family| FlowSegment {
+                range,
+                highlight,
+                family,
+                scale: segment.style.font_scale(),
+                raise: segment.style.baseline_raise(),
+            };
+            if segment.emoji.is_some() {
+                return vec![piece(segment.range.clone(), Some(emoji_family.clone()))];
+            }
+            let family = segment.style.code.then(|| mono.clone());
+            let mut pieces: Vec<_> = cut_out(segment.range.clone(), glyphs)
+                .into_iter()
+                .map(|range| piece(range, family.clone()))
+                .chain(cuts_in(&segment.range, glyphs).iter().filter_map(|glyph| {
+                    let range =
+                        glyph.start.max(segment.range.start)..glyph.end.min(segment.range.end);
+                    (!range.is_empty()).then(|| piece(range, Some(emoji_family.clone())))
+                }))
+                .collect();
+            pieces.sort_by_key(|piece| piece.range.start);
+            pieces
+        })
+        .collect()
+}
+
+fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement {
+    let mono = code_font(cx);
+    let emoji_family = SharedString::from(theme::EMOJI_FONT_FAMILY);
+    let glyphs = emoji_glyphs(inline);
+    let font_overrides = inline_font_overrides(inline, &glyphs, mono.clone(), emoji_family.clone());
     // Teams' own pictures, then Fluent Emoji 3D for the emoji drawn as glyphs that have one.
     let inline_images: Vec<_> = inline
         .emoji()
@@ -1347,28 +1458,7 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
         .iter()
         .any(|segment| segment.style.is_flowed())
     {
-        let segments = inline
-            .segments
-            .iter()
-            .map(|segment| FlowSegment {
-                range: segment.range.clone(),
-                // Flowed text draws no inline images: an emoji glyph stays visible there.
-                highlight: match segment.emoji {
-                    Some(_) if is_placeholder(inline, segment) => HighlightStyle {
-                        color: Some(transparent_black()),
-                        ..Default::default()
-                    },
-                    _ => highlight_for(segment.style, own),
-                },
-                family: if segment.emoji.is_some() {
-                    Some(SharedString::from(theme::EMOJI_FONT_FAMILY))
-                } else {
-                    segment.style.code.then(|| mono.clone())
-                },
-                scale: segment.style.font_scale(),
-                raise: segment.style.baseline_raise(),
-            })
-            .collect();
+        let segments = flow_segments(inline, &glyphs, own, mono, emoji_family);
         return div()
             .w_full()
             .text_color(theme::text())
@@ -1567,15 +1657,198 @@ mod tests {
     use gpui_kit::{FontWeight, Rgba, black, rgb, transparent_black};
 
     use super::{
-        ColumnWidth, IMAGE_CELL_MIN, MIN_CONTRAST, column_widths, contrast, emoji_glyph_ranges,
-        emoji_label_runs, emoji_text_styles, hide_ranges, keycap_ranges, line_and_word_width,
+        ColumnWidth, IMAGE_CELL_MIN, MIN_CONTRAST, code_emoji_fonts, column_widths, contrast,
+        cut_out, emoji_glyph_ranges, emoji_glyphs, emoji_label_runs, emoji_text_styles,
+        flow_segments, hide_ranges, inline_font_overrides, keycap_ranges, line_and_word_width,
         readable, shrink_factors, split_highlights,
     };
     use crate::render::TableCell;
+    use crate::render::blocks::{EMOJI_PLACEHOLDER, Inline, Segment, StyleFlags};
 
     /// Ten pixels a character.
     fn tens(text: &str) -> Vec<(char, f32)> {
         text.chars().map(|ch| (ch, 10.)).collect()
+    }
+
+    /// Sent text: plain `before`, then `code` as inline code.
+    fn with_code(before: &str, code: &str) -> Inline {
+        let segment = |range, code| Segment {
+            range,
+            style: StyleFlags {
+                code,
+                ..StyleFlags::default()
+            },
+            link: None,
+            emoji: None,
+        };
+        Inline {
+            text: format!("{before}{code}"),
+            segments: vec![
+                segment(0..before.len(), false),
+                segment(before.len()..before.len() + code.len(), true),
+            ],
+        }
+    }
+
+    #[test]
+    fn emoji_in_inline_code_take_the_emoji_font_and_the_code_font_goes_around_them() {
+        let inline = with_code("Hi 😀 \u{263A} ", "code 😀 1\u{FE0F}\u{20E3} meow");
+        let glyphs = emoji_glyphs(&inline);
+        let fonts: Vec<_> = inline_font_overrides(&inline, &glyphs, "Mono".into(), "Emoji".into())
+            .into_iter()
+            .map(|(range, family)| (&inline.text[range], family.to_string()))
+            .collect();
+        let fonts: Vec<_> = fonts
+            .iter()
+            .map(|(text, family)| (*text, family.as_str()))
+            .collect();
+        assert_eq!(
+            fonts,
+            [
+                ("😀", "Emoji"),
+                ("code ", "Mono"),
+                ("😀", "Emoji"),
+                (" ", "Mono"),
+                ("1\u{FE0F}\u{20E3}", "Emoji"),
+                (" meow", "Mono"),
+            ]
+        );
+    }
+
+    /// Each piece with a font, as the text it covers and the font.
+    fn named<'a>(
+        inline: &'a Inline,
+        pieces: impl IntoIterator<Item = (std::ops::Range<usize>, Option<String>)>,
+    ) -> Vec<(&'a str, String)> {
+        pieces
+            .into_iter()
+            .filter_map(|(range, family)| Some((&inline.text[range], family?)))
+            .collect()
+    }
+
+    #[test]
+    fn a_teams_picture_in_inline_code_takes_only_the_emoji_font() {
+        let mut inline = with_code("Hi ", "a 😀 ");
+        let start = inline.text.len();
+        inline.text.push_str(EMOJI_PLACEHOLDER);
+        inline.segments.push(Segment {
+            range: start..inline.text.len(),
+            style: StyleFlags {
+                code: true,
+                ..StyleFlags::default()
+            },
+            link: None,
+            emoji: Some("https://example.invalid/e.png".into()),
+        });
+        let glyphs = emoji_glyphs(&inline);
+        let overrides = inline_font_overrides(&inline, &glyphs, "Mono".into(), "Emoji".into());
+        assert!(
+            overrides
+                .windows(2)
+                .all(|pair| pair[0].0.end <= pair[1].0.start)
+        );
+        let fonts = named(
+            &inline,
+            overrides
+                .into_iter()
+                .map(|(range, family)| (range, Some(family.to_string()))),
+        );
+        assert_eq!(
+            fonts,
+            [
+                ("a ", "Mono".into()),
+                ("😀", "Emoji".into()),
+                (" ", "Mono".into()),
+                (EMOJI_PLACEHOLDER, "Emoji".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_emoji_that_overlaps_a_teams_picture_gets_no_second_font_run() {
+        let mut inline = with_code("Hi ", "a");
+        let start = inline.text.len();
+        inline.text.push('\u{1F44B}');
+        inline.segments.push(Segment {
+            range: start..inline.text.len(),
+            style: StyleFlags::default(),
+            link: None,
+            emoji: Some("https://example.invalid/e.png".into()),
+        });
+        // The skin tone joins the picture's emoji to one grapheme that is longer than the picture.
+        inline.text.push('\u{1F3FD}');
+        assert!(emoji_glyphs(&inline).is_empty());
+    }
+
+    #[test]
+    fn flowed_text_splits_at_emoji_and_gives_them_the_emoji_font() {
+        let mut inline = with_code("Hi 😀 x", "code 😅 meow");
+        inline.segments[0].style.script = Some(crate::render::blocks::Script::Super);
+        let glyphs = emoji_glyphs(&inline);
+        let pieces = flow_segments(&inline, &glyphs, false, "Mono".into(), "Emoji".into());
+        assert!(
+            pieces
+                .windows(2)
+                .all(|pair| pair[0].range.end == pair[1].range.start)
+        );
+        assert_eq!(
+            pieces.last().map(|piece| piece.range.end),
+            Some(inline.text.len())
+        );
+        let fonts = named(
+            &inline,
+            pieces
+                .into_iter()
+                .map(|piece| (piece.range, piece.family.map(|family| family.to_string()))),
+        );
+        assert_eq!(
+            fonts,
+            [
+                ("😀", "Emoji".into()),
+                ("code ", "Mono".into()),
+                ("😅", "Emoji".into()),
+                (" meow", "Mono".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn cut_out_keeps_the_gaps_between_cuts_inside_the_range() {
+        let cuts = [0..2, 4..6, 6..8, 12..14, 20..22];
+        // Cuts at both edges, touching cuts, and cuts outside the range.
+        assert_eq!(cut_out(4..14, &cuts), [8..12]);
+        assert_eq!(cut_out(3..16, &cuts), [3..4, 8..12, 14..16]);
+        assert_eq!(cut_out(1..5, &cuts), [2..4]);
+        assert_eq!(cut_out(14..20, &cuts), [14..20]);
+        assert_eq!(cut_out(4..8, &cuts), Vec::<std::ops::Range<usize>>::new());
+        assert_eq!(cut_out(30..40, &cuts), [30..40]);
+    }
+
+    #[test]
+    fn a_long_code_span_full_of_emoji_keeps_every_gap_in_the_code_font() {
+        let code = "x😀".repeat(2_000);
+        let inline = with_code("Hi ", &code);
+        let glyphs = emoji_glyphs(&inline);
+        let overrides = inline_font_overrides(&inline, &glyphs, "Mono".into(), "Emoji".into());
+        assert_eq!(overrides.len(), 4_000);
+        assert!(
+            overrides
+                .windows(2)
+                .all(|pair| pair[0].0.end == pair[1].0.start)
+        );
+        assert!(
+            overrides
+                .iter()
+                .enumerate()
+                .all(|(index, (range, family))| {
+                    let (text, font) = if index % 2 == 0 {
+                        ("x", "Mono")
+                    } else {
+                        ("😀", "Emoji")
+                    };
+                    &inline.text[range.clone()] == text && family.as_ref() == font
+                })
+        );
     }
 
     #[test]
@@ -1737,6 +2010,46 @@ mod tests {
                 (4, text, FontWeight::BOLD),
             ])
         );
+    }
+
+    #[test]
+    fn emoji_in_a_code_block_take_the_emoji_font_and_keep_their_syntax_color() {
+        let code = "let s = \"hi 😀👍🏽\"; // ✔ done";
+        let string = code.find('"').unwrap()..code.rfind('"').unwrap() + 1;
+        let color = HighlightStyle {
+            font_style: Some(gpui_kit::FontStyle::Italic),
+            ..Default::default()
+        };
+        let (highlights, fonts) = code_emoji_fonts(code, vec![(string.clone(), color)]);
+        let set: Vec<_> = fonts
+            .iter()
+            .map(|(range, _)| &code[range.clone()])
+            .collect();
+        assert_eq!(set, ["😀", "👍🏽"]);
+        assert!(
+            fonts
+                .iter()
+                .all(|(_, family)| family.as_ref() == theme::EMOJI_FONT_FAMILY)
+        );
+        // Every emoji is a run of its own, and the string keeps its color around and on them.
+        for (glyph, _) in &fonts {
+            assert!(highlights.iter().any(|(range, _)| range == glyph));
+        }
+        assert!(highlights.iter().all(|(range, style)| {
+            let in_string = string.start <= range.start && range.end <= string.end;
+            (*style == color) == in_string
+        }));
+        assert!(
+            highlights
+                .windows(2)
+                .all(|pair| pair[0].0.end == pair[1].0.start)
+        );
+    }
+
+    #[test]
+    fn a_code_line_without_emoji_keeps_only_the_code_font() {
+        let (highlights, fonts) = code_emoji_fonts("cargo t ✔ ☺", Vec::new());
+        assert!(highlights.is_empty() && fonts.is_empty());
     }
 
     #[test]
