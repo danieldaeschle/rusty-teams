@@ -3,7 +3,6 @@ use std::time::Instant;
 use calling::{IncomingRing, RingSignal, RingState};
 use chrono::{DateTime, Utc};
 
-
 #[derive(Debug, Clone)]
 pub struct RingEntry {
     pub ring: IncomingRing,

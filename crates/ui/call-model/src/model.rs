@@ -899,8 +899,7 @@ impl CallModel {
             };
             let entry_user_id = user_id_from_mri(&entry.mri);
             let matched_index = self.tiles.iter().position(|tile| {
-                tile.mri == entry.mri
-                    || (entry_user_id.is_some() && tile.user_id == entry_user_id)
+                tile.mri == entry.mri || (entry_user_id.is_some() && tile.user_id == entry_user_id)
             });
             match matched_index {
                 Some(index) => {
@@ -941,8 +940,7 @@ impl CallModel {
         let listed = |mri: &str| {
             let mri_user = user_id_from_mri(mri);
             entries.iter().any(|entry| {
-                entry.mri == mri
-                    || (mri_user.is_some() && user_id_from_mri(&entry.mri) == mri_user)
+                entry.mri == mri || (mri_user.is_some() && user_id_from_mri(&entry.mri) == mri_user)
             })
         };
         if self

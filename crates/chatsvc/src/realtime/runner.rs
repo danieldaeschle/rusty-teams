@@ -173,9 +173,8 @@ impl Attached {
     }
 }
 
-static PENDING_CLEANUPS: std::sync::LazyLock<
-    std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
-> = std::sync::LazyLock::new(Default::default);
+static PENDING_CLEANUPS: std::sync::LazyLock<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>> =
+    std::sync::LazyLock::new(Default::default);
 
 /// Registers a cleanup task (from `Attached::drop` or a dropped page-runner `Realtime`) so
 /// `wait_pending_cleanup()` can await it before a replacement attaches to the same page global.
@@ -209,8 +208,8 @@ impl Drop for Attached {
         let stop_expression = self.stop_expression.clone();
         let script_identifier = self.script_identifier.clone();
         let cleanup = handle.spawn(async move {
-            let _ = tokio::time::timeout(STOP_STEP_TIMEOUT, control.evaluate(&stop_expression))
-                .await;
+            let _ =
+                tokio::time::timeout(STOP_STEP_TIMEOUT, control.evaluate(&stop_expression)).await;
             let _ = tokio::time::timeout(
                 STOP_STEP_TIMEOUT,
                 control.remove_injected_script(&script_identifier),

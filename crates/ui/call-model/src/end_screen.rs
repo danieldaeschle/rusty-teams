@@ -3,7 +3,6 @@ use chatsvc::sounds::CallTone;
 
 use super::model::{ActiveCall, CallKind};
 
-
 pub fn dismiss_label() -> &'static str {
     crate::i18n::tr_static("calls.model.dismiss")
 }

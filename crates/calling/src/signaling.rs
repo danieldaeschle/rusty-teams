@@ -208,8 +208,7 @@ fn is_backend_host(host: &str, personal: bool) -> bool {
     host.len() > BACKEND_SUFFIX.len()
         && host.ends_with(BACKEND_SUFFIX)
         && !(personal
-            && (host == "api.flightproxy.skype.com"
-                || host.ends_with(".flightproxy.skype.com")))
+            && (host == "api.flightproxy.skype.com" || host.ends_with(".flightproxy.skype.com")))
         && !host.starts_with('.')
         && !host.contains("..")
         && host.bytes().all(|byte| {
@@ -2052,8 +2051,11 @@ mod tests {
             PERSONAL_CPCONV_URL
         );
         assert_eq!(
-            routed_url_with_base("https://api.flightproxy.skype.com/api/v2/cp/cc-x/y", FLIGHTPROXY_CP)
-                .unwrap(),
+            routed_url_with_base(
+                "https://api.flightproxy.skype.com/api/v2/cp/cc-x/y",
+                FLIGHTPROXY_CP
+            )
+            .unwrap(),
             "https://api.flightproxy.skype.com/api/v2/cp/cc-x/y"
         );
         assert!(routed_url("https://evil.skype.com.example/x").is_err());
