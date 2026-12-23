@@ -325,6 +325,8 @@ settings:
     show_preview: عرض معاينة الرسالة
     channel_mentions: "الإشارات في القنوات @"
     everyone_mentions: "الإشارات للجميع في الدردشة @"
+    in_app_only: "إظهار الإشعارات داخل Rusty Teams فقط"
+    in_app_only_detail: "تظهر البطاقات في زاوية النافذة الرئيسية، دون نوافذ خاصة بها ودون إشعارات سطح مكتب. لا تُرى إلا عندما تكون النافذة على الشاشة"
     personal_mentions: "الإشارات الشخصية @"
     show_preview_detail: "عند التعطيل: \"رسالة جديدة\" فقط"
     team_mentions: "الإشارات للفريق @"
@@ -417,6 +419,9 @@ settings:
     up_stay: "البقاء في مربع الكتابة"
   mcp:
     add_channel: "+ إضافة قناة"
+    calendar_details: "تفاصيل التقويم"
+    calendar_details_detail: "الأوصاف والحضور والمواقع ومعرّفات iCal؛ النصوص التي كتبها آخرون غير موثوقة"
+    calendar_details_needs_calendar: "شغّل التقويم والاجتماعات أولاً"
     add_chat: "+ إضافة دردشة"
     added: "تمت الإضافة"
     all: "الكل"
@@ -605,6 +610,9 @@ install:
   up_to_date: Rusty Teams محدّث
   update_failed: "فشل التحقق من التحديث: %{detail}"
   download_failed: "فشل تنزيل التحديث: %{detail}"
+  nightly_updates: "تلقي الإصدارات الليلية"
+  nightly_updates_detail: "عرض الإصدارات الليلية والتجريبية أيضًا"
+  nightly_updates_stay_detail: "يبقى على هذا الإصدار حتى صدور إصدار مستقر أحدث"
 calls:
   notice:
     not_connected: لم يتم الاتصال بـ Teams بعد
@@ -820,7 +828,16 @@ calls:
     room_unavailable: "غير متاحة"
     rooms_series_hint: "يُعرض التوفر للاجتماع الأول فقط. قد ترفض الغرفة سلسلة ليس لها تاريخ انتهاء."
     rooms_not_booked: "تم إنشاء الاجتماع، لكن لم يحفظه أي تقويم Outlook، لذا قد لا تكون الغرف محجوزة. %{url}"
-    teams_link_added: تم إضافة رابط اجتماع Teams
+    optional_people: "الحضور الاختياريون"
+    add_optional: "إضافة حاضر اختياري"
+    reminder: "تذكير"
+    reminder_off: "عدم تذكيري"
+    reminder_at_start: "في وقت الحدث"
+    week_before: "قبل %{count} أسبوع"
+    category: "الفئة"
+    category_none: "بلا فئة"
+    private: "خاص"
+    err_calendars: "تعذر حفظ الاجتماع في %{calendars}."
     show_as: إظهار كـ
     show_as_free: متاح
     show_as_working_elsewhere: يعمل في مكان آخر
@@ -1227,6 +1244,20 @@ calendar:
     m12: ديسمبر
   dialog:
     request_cancelled: "تم إلغاء الطلب."
+  actions:
+    reminder: "تذكير"
+    reminder_off: "عدم تذكيري"
+    propose_time: "اقتراح وقت جديد"
+    categorize: "تصنيف"
+    clear_categories: "مسح كل الفئات"
+    tentative_and_propose: "مبدئي مع اقتراح وقت جديد"
+    decline_and_propose: "رفض مع اقتراح وقت جديد"
+    delete_title: "هل تريد حذف \"%{title}\"؟"
+    duplicate: "تكرار"
+    err_read_only: "وضع القراءة فقط: لم يتغير الاجتماع"
+    err_failed: "تعذر تغيير الاجتماع"
+    note: "الرد مع ملاحظة"
+    week_before: "قبل أسبوع واحد"
   forward:
     title: إعادة توجيه الاجتماع
     series_title: إعادة توجيه السلسلة

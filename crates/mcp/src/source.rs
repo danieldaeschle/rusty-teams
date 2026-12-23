@@ -27,6 +27,43 @@ pub struct Meeting {
     pub organizer: Option<String>,
     pub join_url: Option<String>,
     pub meeting_chat_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ical_uid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series_master_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_series_master: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancelled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_modified: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_as: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attendees: Vec<MeetingAttendee>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MeetingAttendee {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    pub response: String,
+    pub required: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -191,6 +228,7 @@ pub trait TeamsSource: Send + Sync + 'static {
         &self,
         _start: DateTime<Utc>,
         _end: DateTime<Utc>,
+        _include_details: bool,
     ) -> SourceFuture<'_, Vec<Meeting>> {
         Box::pin(async { Err(SourceError::Unsupported("calendar")) })
     }

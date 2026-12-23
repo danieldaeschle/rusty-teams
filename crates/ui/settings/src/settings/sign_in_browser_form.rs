@@ -8,11 +8,11 @@ use gpui_kit::*;
 
 use browser::{BrowserPathError, InstalledBrowser, SignInBrowser};
 
+use crate::i18n::tr;
+use crate::theme;
 use crate::views::settings_rows::{
     Choice, ROW_INSET, control_row, select, stacked_field, text_button,
 };
-use crate::i18n::tr;
-use crate::theme;
 
 static INSTALLED: LazyLock<Vec<InstalledBrowser>> = LazyLock::new(browser::installed_browsers);
 static AUTOMATIC: LazyLock<Option<String>> =

@@ -35,6 +35,11 @@ impl CalendarState {
             };
             this.update(cx, |state, cx| match result {
                 Ok(categories) => {
+                    let shared = categories.clone();
+                    state.update_app(cx, |app, cx| {
+                        app.outlook_categories = shared;
+                        cx.notify();
+                    });
                     state.category_presets = categories
                         .into_iter()
                         .filter_map(|category| Some((category.name, category.preset?)))

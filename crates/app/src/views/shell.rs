@@ -54,7 +54,7 @@ use crate::call::{CallMedia, CallWindows};
 use crate::chat_filter::ChatFilterPill;
 use crate::nav_history::{Direction, NavHistory};
 use crate::notice::NoticeAction;
-use crate::notify::NotificationCenter;
+use crate::notify::{InAppNotifications, NotificationCenter};
 use crate::reopen_view::{self, LastView};
 use crate::settings::{SettingsDialog, SettingsDialogEvent};
 use crate::settings_section::SettingsSection;
@@ -197,6 +197,9 @@ fn watch_releases(running_tag: &'static str, cx: &mut App) {
     if !app_base::release_signature::required() {
         return;
     }
+    if !crate::linux_update::nightly(cx) {
+        crate::linux_update::clear_staged_prerelease();
+    }
     cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(release_feed::FIRST_CHECK_DELAY)
@@ -212,8 +215,13 @@ fn watch_releases(running_tag: &'static str, cx: &mut App) {
             let Some(paths) = updater::current_paths() else {
                 return;
             };
-            let fetch = cx.update(|cx| release_feed::fetch_update(running_tag, paths, cx));
+            let include_prereleases = cx.update(|cx| crate::linux_update::nightly(cx));
+            let fetch = cx.update(|cx| {
+                release_feed::fetch_update(running_tag, include_prereleases, paths, cx)
+            });
             match fetch.await {
+                Ok(Some(_))
+                    if cx.update(|cx| crate::linux_update::discard_unallowed_staged(cx)) => {}
                 Ok(Some(tag)) => {
                     log::info!("release {tag} downloaded, installs once the app is idle")
                 }
@@ -300,6 +308,7 @@ pub struct AppShell {
     conversation: Entity<ConversationView>,
     switcher: Option<Entity<Switcher>>,
     notifications: Entity<NotificationCenter>,
+    in_app_notifications: Entity<InAppNotifications>,
     _call_windows: Entity<CallWindows>,
     forward_dialog: Option<Entity<ForwardDialog>>,
     lightbox: Option<Lightbox>,
@@ -642,6 +651,10 @@ impl AppShell {
                 (notifications, call_windows)
             }
         };
+        let in_app_notifications = {
+            let center = notifications.clone();
+            cx.new(|cx| InAppNotifications::new(center, cx))
+        };
         let user_input = cx.global::<UserInputHandle>().0.clone();
         let escape_observation = cx.observe_keystrokes(|this, event, _, cx| {
             this.user_input.touch();
@@ -700,6 +713,7 @@ impl AppShell {
             conversation,
             switcher: None,
             notifications,
+            in_app_notifications,
             _call_windows: call_windows,
             forward_dialog: None,
             lightbox: None,
@@ -858,11 +872,25 @@ impl AppShell {
         ) {
             return;
         }
+        if updater::updates_disabled() {
+            return;
+        }
+        let include_prereleases = crate::linux_update::nightly(cx);
+        let running_tag = app_base::version::release_tag();
+        if !include_prereleases {
+            crate::linux_update::clear_staged_prerelease();
+        }
         let Some(paths) = updater::current_paths() else {
             return;
         };
         if self.update == UpdateStatus::UpToDate {
-            if !updater::check(&paths) {
+            if !updater::check(&paths)
+                || crate::linux_update::discard_unallowed_staged(cx)
+                || running_tag.is_some_and(|tag| {
+                    app_base::release_feed::staged_update(&paths, tag, include_prereleases)
+                        .is_none()
+                })
+            {
                 return;
             }
             self.update = UpdateStatus::Ready;
@@ -873,6 +901,21 @@ impl AppShell {
             return;
         }
         if self.update != UpdateStatus::Ready {
+            return;
+        }
+        let demo_ready =
+            self.state.read(cx).mode.demo && std::env::var_os(DEMO_UPDATE_VARIABLE).is_some();
+        if !demo_ready
+            && (!paths.update_exe.exists()
+                || !paths.version_file.exists()
+                || crate::linux_update::discard_unallowed_staged(cx)
+                || running_tag.is_some_and(|tag| {
+                    app_base::release_feed::staged_update(&paths, tag, include_prereleases)
+                        .is_none()
+                }))
+        {
+            self.update = UpdateStatus::UpToDate;
+            cx.notify();
             return;
         }
         let conversation = self.conversation.read(cx);
@@ -920,6 +963,24 @@ impl AppShell {
         let Some(paths) = updater::current_paths() else {
             return;
         };
+        let demo_ready =
+            self.state.read(cx).mode.demo && std::env::var_os(DEMO_UPDATE_VARIABLE).is_some();
+        let include_prereleases = crate::linux_update::nightly(cx);
+        let running_tag = app_base::version::release_tag();
+        if !demo_ready
+            && (updater::updates_disabled()
+                || !paths.update_exe.exists()
+                || !paths.version_file.exists()
+                || crate::linux_update::discard_unallowed_staged(cx)
+                || running_tag.is_some_and(|tag| {
+                    app_base::release_feed::staged_update(&paths, tag, include_prereleases)
+                        .is_none()
+                }))
+        {
+            self.update = UpdateStatus::UpToDate;
+            cx.notify();
+            return;
+        }
         self.update = UpdateStatus::Installing;
         cx.notify();
         let open_link = self
@@ -930,12 +991,22 @@ impl AppShell {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    updater::install_and_relaunch(&paths, open_link.as_deref())
+                    if demo_ready {
+                        updater::install_and_relaunch(&paths, open_link.as_deref()).map(|()| true)
+                    } else {
+                        app_base::release_feed::install_allowed_staged(
+                            &paths,
+                            running_tag,
+                            include_prereleases,
+                            open_link.as_deref(),
+                        )
+                    }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => cx.quit(),
+                    Ok(true) => cx.quit(),
+                    Ok(false) => this.update = UpdateStatus::UpToDate,
                     Err(message) => this.update = UpdateStatus::Failed(message),
                 }
                 cx.notify();
@@ -2100,6 +2171,7 @@ impl Render for AppShell {
             .children(self.agent_dialog.clone())
             .children(self.settings_dialog.clone())
             .children(self.profile_card.clone())
+            .child(self.in_app_notifications.clone())
             .child(crate::frame_log::probe("last"))
     }
 }

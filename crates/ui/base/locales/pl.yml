@@ -325,6 +325,8 @@ settings:
     show_preview: Pokazuj podgląd wiadomości
     channel_mentions: "@wzmianki kanału"
     everyone_mentions: "@wzmianki wszystkich na czacie"
+    in_app_only: "Pokazuj powiadomienia tylko w Rusty Teams"
+    in_app_only_detail: "Karty pojawiają się w rogu głównego okna, bez osobnych okien i bez powiadomień pulpitu. Widoczne tylko wtedy, gdy okno jest na ekranie"
     personal_mentions: "Osobiste @wzmianki"
     show_preview_detail: "Wyłączone: tylko \"Nowa wiadomość\""
     team_mentions: "@wzmianki zespołu"
@@ -424,6 +426,9 @@ settings:
     all_chats: "Wszystkie czaty"
     calendar: "Kalendarz i spotkania"
     calendar_detail: "Godziny, tytuły, organizatorzy, linki do dołączenia"
+    calendar_details: "Szczegóły kalendarza"
+    calendar_details_detail: "Opisy, uczestnicy, lokalizacje i identyfikatory iCal; tekst napisany przez innych jest niezaufany"
+    calendar_details_needs_calendar: "Najpierw włącz Kalendarz i spotkania"
     channels: "Kanały"
     channels_selected: "Wybrane: %{count}"
     chats: "Czaty"
@@ -592,6 +597,9 @@ install:
   update_checking: Sprawdzanie aktualizacji...
   auto_updates: Aktualizacje
   auto_updates_detail: Sprawdzaj nowe wydania. Zainstalowana kopia aktualizuje się sama, inne kopie otwierają stronę wydania
+  nightly_updates: "Otrzymuj kompilacje nightly"
+  nightly_updates_detail: "Proponuj także kompilacje nightly i wersje wstępne"
+  nightly_updates_stay_detail: "Pozostaje na tej wersji do czasu wydania nowszej wersji stabilnej"
   update_available_title: Dostępna aktualizacja
   update_available_body: "Dostępna jest wersja Rusty Teams %{version}. Masz %{current}."
   update_now: Aktualizuj
@@ -820,7 +828,16 @@ calls:
     room_unavailable: "Niedostępna"
     rooms_series_hint: "Dostępność dotyczy pierwszego spotkania. Sala może odrzucić serię bez daty zakończenia."
     rooms_not_booked: "Utworzono spotkanie, ale nie zapisano go w żadnym kalendarzu Outlook, więc sale mogą nie być zarezerwowane. %{url}"
-    teams_link_added: Dodano link do spotkania w Teams
+    optional_people: "Uczestnicy opcjonalni"
+    add_optional: "Dodaj uczestnika opcjonalnego"
+    reminder: "Przypomnienie"
+    reminder_off: "Nie przypominaj mi"
+    reminder_at_start: "W momencie wydarzenia"
+    week_before: "%{count} tydzień przed"
+    category: "Kategoria"
+    category_none: "Brak kategorii"
+    private: "Prywatne"
+    err_calendars: "Nie udało się zapisać spotkania w: %{calendars}."
     show_as: Pokaż jako
     show_as_free: Wolny
     show_as_working_elsewhere: Pracuję w innym miejscu
@@ -1227,6 +1244,20 @@ calendar:
     m12: Grudzień
   dialog:
     request_cancelled: "Żądanie zostało anulowane."
+  actions:
+    reminder: "Przypomnienie"
+    reminder_off: "Nie przypominaj mi"
+    propose_time: "Zaproponuj nowy czas"
+    categorize: "Kategoryzuj"
+    clear_categories: "Wyczyść wszystkie kategorie"
+    tentative_and_propose: "Wstępnie zaakceptuj i zaproponuj nowy czas"
+    decline_and_propose: "Odrzuć i zaproponuj nowy czas"
+    delete_title: "Usunąć \"%{title}\"?"
+    duplicate: "Duplikuj"
+    err_read_only: "Tryb tylko do odczytu: spotkanie nie zostało zmienione"
+    err_failed: "Nie można zmienić spotkania"
+    note: "Odpowiedz z notatką"
+    week_before: "1 tydzień wcześniej"
   forward:
     title: Prześlij dalej spotkanie
     series_title: Prześlij dalej serię

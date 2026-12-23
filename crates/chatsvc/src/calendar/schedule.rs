@@ -2,17 +2,19 @@ use chrono::{DateTime, Datelike, NaiveDateTime, Utc, Weekday};
 use serde_json::{Value, json};
 use session::{GRAPH, Method, Request, Scope};
 
-use super::{Calendar, ShowAs};
+use super::{Calendar, EventReminder, ShowAs};
 use crate::cards::CardTransport;
 use crate::error::{Error, Result};
 use crate::messages::encode;
 
 pub(super) const CALENDARS_SCOPE: &str = "Calendars.ReadWrite";
-const GRAPH_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+pub(super) const GRAPH_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 const GRAPH_DATE_FORMAT: &str = "%Y-%m-%d";
-const TIME_ZONE: &str = "UTC";
+pub(super) const TIME_ZONE: &str = "UTC";
+/// What Exchange calls a mailbox zone it has no name for. Graph does not take it back.
+const UNNAMED_TIME_ZONE: &str = "Customized Time Zone";
 const ONLINE_PROVIDER: &str = "teamsForBusiness";
-const NOT_FOUND: u16 = 404;
+pub(super) const NOT_FOUND: u16 = 404;
 const WORK_WEEK: [Weekday; 5] = [
     Weekday::Mon,
     Weekday::Tue,
@@ -76,6 +78,31 @@ pub struct Attendee {
     pub address: String,
 }
 
+/// What the user can set on a new event besides its people, place and time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventOptions {
+    /// The event covers whole days: its times are midnights, the end is the day after the last.
+    pub all_day: bool,
+    pub teams_meeting: bool,
+    /// `None` leaves the reminder to the calendar's own default.
+    pub reminder: Option<EventReminder>,
+    /// Outlook category names.
+    pub categories: Vec<String>,
+    pub private: bool,
+}
+
+impl Default for EventOptions {
+    fn default() -> Self {
+        EventOptions {
+            all_day: false,
+            teams_meeting: true,
+            reminder: None,
+            categories: Vec::new(),
+            private: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewEvent {
     pub subject: String,
@@ -88,6 +115,7 @@ pub struct NewEvent {
     /// meeting on weekdays keeps the user's weekdays when the zones fall on other dates.
     pub day_shift: i64,
     pub attendees: Vec<Attendee>,
+    pub optional_attendees: Vec<Attendee>,
     pub repeat: Repeat,
     pub details: String,
     pub show_as: ShowAs,
@@ -95,6 +123,7 @@ pub struct NewEvent {
     pub rooms: Vec<Attendee>,
     /// Typed place that is not a room of the organization.
     pub location: Option<String>,
+    pub options: EventOptions,
 }
 
 impl NewEvent {
@@ -113,6 +142,7 @@ impl NewEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreatedEvent {
     pub id: String,
+    pub ical_uid: Option<String>,
     pub join_url: Option<String>,
 }
 
@@ -150,7 +180,24 @@ fn day_name(weekday: Weekday) -> &'static str {
     }
 }
 
+/// The mailbox zone an all-day event is written in. `None` when the mailbox has none that Graph
+/// takes: the computer's zone is used then.
+pub fn all_day_zone(mailbox_zone: Option<&str>) -> Option<&str> {
+    mailbox_zone.filter(|name| *name != UNNAMED_TIME_ZONE)
+}
+
 fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Value {
+    if event.options.all_day {
+        // Graph wants midnights. In a zone other than the mailbox's the day would be moved.
+        let time_zone = all_day_zone(event.time_zone_name.as_deref())
+            .map(str::to_owned)
+            .or_else(|| iana_time_zone::get_timezone().ok())
+            .unwrap_or_else(|| TIME_ZONE.to_owned());
+        return json!({
+            "dateTime": local.format(GRAPH_TIME_FORMAT).to_string(),
+            "timeZone": time_zone,
+        });
+    }
     match &event.time_zone_name {
         Some(time_zone_name)
             if event.repeat != Repeat::Never
@@ -181,6 +228,12 @@ fn attendees(event: &NewEvent) -> Value {
         .attendees
         .iter()
         .map(|attendee| entry(attendee, "required"))
+        .chain(
+            event
+                .optional_attendees
+                .iter()
+                .map(|attendee| entry(attendee, "optional")),
+        )
         .chain(event.rooms.iter().map(|room| entry(room, "resource")))
         .collect()
 }
@@ -232,22 +285,48 @@ fn recurrence(repeat: Repeat, start: NaiveDateTime, day_shift: i64) -> Option<Va
     }))
 }
 
-pub fn new_event_body(event: &NewEvent) -> Value {
+/// Everything but the details and the online meeting.
+fn common_body(event: &NewEvent) -> Value {
+    let options = &event.options;
     let mut body = json!({
         "subject": event.subject,
         "start": graph_time(event, event.local_start, event.start),
         "end": graph_time(event, event.local_end, event.end),
         "attendees": attendees(event),
-        "isOnlineMeeting": true,
-        "onlineMeetingProvider": ONLINE_PROVIDER,
         "showAs": event.show_as.graph_value(),
     });
     set_locations(&mut body, event);
-    if !event.details.trim().is_empty() {
-        body["body"] = json!({"contentType": "text", "content": event.details});
+    if options.all_day {
+        body["isAllDay"] = json!(true);
+    }
+    match options.reminder {
+        Some(EventReminder::Off) => body["isReminderOn"] = json!(false),
+        Some(EventReminder::MinutesBefore(minutes)) => {
+            body["isReminderOn"] = json!(true);
+            body["reminderMinutesBeforeStart"] = json!(minutes);
+        }
+        None => {}
+    }
+    if !options.categories.is_empty() {
+        body["categories"] = json!(options.categories);
+    }
+    if options.private {
+        body["sensitivity"] = json!("private");
     }
     if let Some(recurrence) = recurrence(event.repeat, event.local_start, event.day_shift) {
         body["recurrence"] = recurrence;
+    }
+    body
+}
+
+pub fn new_event_body(event: &NewEvent) -> Value {
+    let mut body = common_body(event);
+    body["isOnlineMeeting"] = json!(event.options.teams_meeting);
+    if event.options.teams_meeting {
+        body["onlineMeetingProvider"] = json!(ONLINE_PROVIDER);
+    }
+    if !event.details.trim().is_empty() {
+        body["body"] = json!({"contentType": "text", "content": event.details});
     }
     body
 }
@@ -259,21 +338,11 @@ pub fn new_event_body_with_join(event: &NewEvent, join_url: &str) -> Value {
         details.push_str("\n\n");
     }
     details.push_str(join_url);
-    let mut body = json!({
-        "subject": event.subject,
-        "start": graph_time(event, event.local_start, event.start),
-        "end": graph_time(event, event.local_end, event.end),
-        "attendees": attendees(event),
-        "body": {"contentType": "text", "content": details},
-        "isOnlineMeeting": false,
-        "showAs": event.show_as.graph_value(),
-    });
-    set_locations(&mut body, event);
+    let mut body = common_body(event);
+    body["body"] = json!({"contentType": "text", "content": details});
+    body["isOnlineMeeting"] = json!(false);
     if event.location_line().is_none() {
         body["location"] = json!({"displayName": join_url});
-    }
-    if let Some(recurrence) = recurrence(event.repeat, event.local_start, event.day_shift) {
-        body["recurrence"] = recurrence;
     }
     body
 }
@@ -281,6 +350,10 @@ pub fn new_event_body_with_join(event: &NewEvent, join_url: &str) -> Value {
 pub fn parse_created_event(body: &Value) -> Option<CreatedEvent> {
     Some(CreatedEvent {
         id: body.get("id")?.as_str()?.to_owned(),
+        ical_uid: body
+            .get("iCalUId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         join_url: body
             .pointer("/onlineMeeting/joinUrl")
             .and_then(Value::as_str)
@@ -292,13 +365,13 @@ fn events_url() -> String {
     format!("{GRAPH}/v1.0/me/events")
 }
 
-fn event_item_url(event_id: &str) -> String {
+pub(super) fn event_item_url(event_id: &str) -> String {
     format!("{}/{}", events_url(), encode(event_id))
 }
 
 // Include `body` — series occurrences often have an empty bodyPreview while the
 // full HTML agenda lives in body.content (body_preview_text already falls back).
-const EVENT_DETAIL_SELECT: &str = "id,subject,body,bodyPreview,location,attendees,type,seriesMasterId,isOnlineMeeting,onlineMeeting,organizer,isAllDay,isCancelled";
+const EVENT_DETAIL_SELECT: &str = "id,subject,body,bodyPreview,location,attendees,type,seriesMasterId,isOnlineMeeting,onlineMeeting,organizer,isAllDay,isCancelled,iCalUId,lastModifiedDateTime,originalStartTimeZone,sensitivity,showAs,isReminderOn,reminderMinutesBeforeStart,categories,allowNewTimeProposals";
 
 fn event_details_url(event_id: &str) -> String {
     format!(
@@ -308,7 +381,7 @@ fn event_details_url(event_id: &str) -> String {
     )
 }
 
-fn reply_url(event_id: &str, reply: Reply) -> String {
+pub(super) fn reply_url(event_id: &str, reply: Reply) -> String {
     format!("{}/{}", event_item_url(event_id), reply.action())
 }
 
@@ -324,7 +397,7 @@ fn lookup_url(ical_uid: &str) -> String {
     )
 }
 
-fn api_error(answer: session::ApiResponse, url: &str) -> Error {
+pub(super) fn api_error(answer: session::ApiResponse, url: &str) -> Error {
     Error::Session(session::Error::api(answer.status, url, answer.body))
 }
 
@@ -561,7 +634,7 @@ impl<T: CardTransport> Calendar<T> {
             .await
     }
 
-    async fn graph_event_id(&self, ical_uid: &str) -> Result<String> {
+    pub(super) async fn graph_event_id(&self, ical_uid: &str) -> Result<String> {
         let url = lookup_url(ical_uid);
         let answer = self
             .transport
@@ -655,12 +728,122 @@ mod tests {
                 name: "Mara Lindqvist".into(),
                 address: "mara@example.invalid".into(),
             }],
+            optional_attendees: Vec::new(),
             repeat,
             details: String::new(),
             show_as: ShowAs::Busy,
             rooms: Vec::new(),
             location: None,
+            options: EventOptions::default(),
         }
+    }
+
+    fn with_options(options: EventOptions) -> NewEvent {
+        NewEvent {
+            options,
+            ..event(Repeat::Never)
+        }
+    }
+
+    #[test]
+    fn untouched_options_send_nothing_but_the_teams_meeting() {
+        let body = new_event_body(&event(Repeat::Never));
+        assert_eq!(body["isOnlineMeeting"], true);
+        for key in [
+            "isAllDay",
+            "isReminderOn",
+            "reminderMinutesBeforeStart",
+            "categories",
+            "sensitivity",
+        ] {
+            assert!(body.get(key).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn options_go_out_in_both_bodies() {
+        let event = with_options(EventOptions {
+            reminder: Some(EventReminder::MinutesBefore(0)),
+            categories: vec!["Blue category".into()],
+            private: true,
+            ..Default::default()
+        });
+        for body in [
+            new_event_body(&event),
+            new_event_body_with_join(&event, "https://teams.example.invalid/join"),
+        ] {
+            assert_eq!(body["isReminderOn"], true);
+            assert_eq!(body["reminderMinutesBeforeStart"], 0);
+            assert_eq!(body["categories"], json!(["Blue category"]));
+            assert_eq!(body["sensitivity"], "private");
+        }
+        let silent = new_event_body(&with_options(EventOptions {
+            reminder: Some(EventReminder::Off),
+            ..Default::default()
+        }));
+        assert_eq!(silent["isReminderOn"], false);
+        assert!(silent.get("reminderMinutesBeforeStart").is_none());
+    }
+
+    #[test]
+    fn an_event_without_a_teams_meeting_names_no_provider() {
+        let body = new_event_body(&with_options(EventOptions {
+            teams_meeting: false,
+            ..Default::default()
+        }));
+        assert_eq!(body["isOnlineMeeting"], false);
+        assert!(body.get("onlineMeetingProvider").is_none());
+    }
+
+    #[test]
+    fn an_all_day_event_runs_from_midnight_to_midnight_in_the_mailbox_zone() {
+        let midnight = local(2026, 10, 14, 0, 0);
+        let next = local(2026, 10, 15, 0, 0);
+        let body = new_event_body(&NewEvent {
+            start: midnight.and_utc(),
+            end: next.and_utc(),
+            local_start: midnight,
+            local_end: next,
+            time_zone_name: Some("Pacific Standard Time".into()),
+            ..with_options(EventOptions {
+                all_day: true,
+                ..Default::default()
+            })
+        });
+        assert_eq!(body["isAllDay"], true);
+        assert_eq!(
+            body["start"],
+            json!({"dateTime": "2026-10-14T00:00:00", "timeZone": "Pacific Standard Time"})
+        );
+        assert_eq!(
+            body["end"],
+            json!({"dateTime": "2026-10-15T00:00:00", "timeZone": "Pacific Standard Time"})
+        );
+        let unnamed = new_event_body(&NewEvent {
+            time_zone_name: Some(UNNAMED_TIME_ZONE.into()),
+            ..with_options(EventOptions {
+                all_day: true,
+                ..Default::default()
+            })
+        });
+        assert_ne!(unnamed["start"]["timeZone"], UNNAMED_TIME_ZONE);
+    }
+
+    #[test]
+    fn optional_attendees_are_marked_optional() {
+        let body = new_event_body(&NewEvent {
+            optional_attendees: vec![Attendee {
+                name: "Jonas".into(),
+                address: "jonas@example.invalid".into(),
+            }],
+            ..event(Repeat::Never)
+        });
+        assert_eq!(body["attendees"][0]["type"], "required");
+        assert_eq!(body["attendees"][1]["type"], "optional");
+        assert_eq!(
+            body["attendees"][1]["emailAddress"]["address"],
+            "jonas@example.invalid"
+        );
     }
 
     fn room(number: u32) -> Attendee {
@@ -890,12 +1073,12 @@ mod tests {
 
     #[test]
     fn the_created_event_carries_its_id_and_join_link() {
-        let body =
-            json!({"id": "AAMk", "onlineMeeting": {"joinUrl": "https://example.invalid/join"}});
+        let body = json!({"id": "AAMk", "iCalUId": "uid-1", "onlineMeeting": {"joinUrl": "https://example.invalid/join"}});
         assert_eq!(
             parse_created_event(&body),
             Some(CreatedEvent {
                 id: "AAMk".into(),
+                ical_uid: Some("uid-1".into()),
                 join_url: Some("https://example.invalid/join".into()),
             })
         );

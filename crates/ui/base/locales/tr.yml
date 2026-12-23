@@ -325,6 +325,8 @@ settings:
     show_preview: İleti önizlemesini göster
     channel_mentions: Kanal @bahsetmeleri
     everyone_mentions: Sohbetteki herkese yönelik @bahsetmeler
+    in_app_only: "Bildirimleri yalnızca Rusty Teams içinde göster"
+    in_app_only_detail: "Kartlar ana pencerenin köşesinde görünür; ayrı pencere veya masaüstü bildirimi açılmaz. Yalnızca pencere ekrandayken görülür"
     personal_mentions: Kişisel @bahsetmeler
     show_preview_detail: "Kapalı: yalnızca \"Yeni ileti\""
     team_mentions: Ekip @bahsetmeleri
@@ -424,6 +426,9 @@ settings:
     all_chats: Tüm sohbetler
     calendar: Takvim ve toplantılar
     calendar_detail: Saatler, başlıklar, düzenleyenler, katılma bağlantıları
+    calendar_details: "Takvim ayrıntıları"
+    calendar_details_detail: "Açıklamalar, katılımcılar, konumlar ve iCal UID'leri; başkalarının yazdığı metin güvenilmezdir"
+    calendar_details_needs_calendar: "Önce Takvim ve toplantıları açın"
     channels: Kanallar
     channels_selected: "%{count} seçili"
     chats: Sohbetler
@@ -592,6 +597,9 @@ install:
   update_checking: Güncellemeler denetleniyor...
   auto_updates: Güncellemeler
   auto_updates_detail: Yeni sürümleri ara. Yüklü bir kopya kendini günceller; diğer kopyalar sürüm sayfasını açar
+  nightly_updates: "Nightly derlemelerini al"
+  nightly_updates_detail: "Nightly ve ön sürümleri de öner"
+  nightly_updates_stay_detail: "Daha yeni bir kararlı sürüm çıkana kadar bu sürümde kalır"
   update_available_title: Güncelleme mevcut
   update_available_body: Rusty Teams %{version} kullanılabilir. Sizdeki sürüm %{current}.
   update_now: Güncelle
@@ -820,7 +828,16 @@ calls:
     room_unavailable: "Uygun değil"
     rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
     rooms_not_booked: "Toplantı oluşturuldu, ancak hiçbir Outlook takvimine kaydedilmedi; bu yüzden odalar ayrılmamış olabilir. %{url}"
-    teams_link_added: Teams toplantı bağlantısı eklendi
+    optional_people: "İsteğe bağlı katılımcılar"
+    add_optional: "İsteğe bağlı katılımcı ekle"
+    reminder: "Anımsatıcı"
+    reminder_off: "Bana anımsatma"
+    reminder_at_start: "Etkinlik zamanında"
+    week_before: "%{count} hafta önce"
+    category: "Kategori"
+    category_none: "Kategori yok"
+    private: "Özel"
+    err_calendars: "Toplantı şuraya kaydedilemedi: %{calendars}."
     show_as: Şöyle göster
     show_as_free: Boş
     show_as_working_elsewhere: Başka yerde çalışıyor
@@ -1227,6 +1244,20 @@ calendar:
     m12: Aralık
   dialog:
     request_cancelled: İstek iptal edildi.
+  actions:
+    reminder: "Anımsatıcı"
+    reminder_off: "Bana anımsatma"
+    propose_time: "Yeni zaman öner"
+    categorize: "Kategorilere ayır"
+    clear_categories: "Tüm kategorileri temizle"
+    tentative_and_propose: "Belirsiz olarak yanıtla ve yeni zaman öner"
+    decline_and_propose: "Reddet ve yeni zaman öner"
+    delete_title: "\"%{title}\" silinsin mi?"
+    duplicate: "Çoğalt"
+    err_read_only: "Salt okunur mod: toplantı değiştirilmedi"
+    err_failed: "Toplantı değiştirilemedi"
+    note: "Notla yanıtla"
+    week_before: "1 hafta önce"
   forward:
     title: "Toplantıyı ilet"
     series_title: "Seriyi ilet"

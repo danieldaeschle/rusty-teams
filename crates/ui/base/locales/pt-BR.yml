@@ -325,6 +325,8 @@ settings:
     show_preview: Mostrar prévia da mensagem
     channel_mentions: "@Menções ao canal"
     everyone_mentions: "@Menções a todos no chat"
+    in_app_only: "Mostrar notificações somente no Rusty Teams"
+    in_app_only_detail: "Os cartões aparecem no canto da janela principal, sem janelas próprias e sem notificações da área de trabalho. Visíveis somente enquanto a janela está na tela"
     personal_mentions: "@Menções pessoais"
     show_preview_detail: "Desativado: apenas \"Nova mensagem\""
     team_mentions: "@Menções à equipe"
@@ -417,6 +419,9 @@ settings:
     up_stay: "Permanecer na caixa de composição"
   mcp:
     add_channel: "+ Adicionar canal"
+    calendar_details: "Detalhes do calendário"
+    calendar_details_detail: "Descrições, participantes, locais e UIDs do iCal; textos de outras pessoas não são confiáveis"
+    calendar_details_needs_calendar: "Ative Calendário e reuniões primeiro"
     add_chat: "+ Adicionar chat"
     added: "Adicionado"
     all: "Todos"
@@ -605,6 +610,9 @@ install:
   up_to_date: O Rusty Teams está atualizado
   update_failed: "Falha ao verificar atualizações: %{detail}"
   download_failed: "Falha ao baixar a atualização: %{detail}"
+  nightly_updates: "Receber versões nightly"
+  nightly_updates_detail: "Oferecer também versões nightly e de pré-lançamento"
+  nightly_updates_stay_detail: "Permanece nesta versão até sair uma versão estável mais recente"
 calls:
   notice:
     not_connected: Ainda não conectado ao Teams
@@ -820,7 +828,16 @@ calls:
     room_unavailable: "Indisponível"
     rooms_series_hint: "A disponibilidade é da primeira reunião. Uma sala pode recusar uma série sem data de término."
     rooms_not_booked: "Reunião criada, mas nenhum calendário do Outlook a salvou, então as salas podem não estar reservadas. %{url}"
-    teams_link_added: O link de reunião do Teams foi adicionado
+    optional_people: "Participantes opcionais"
+    add_optional: "Adicionar participante opcional"
+    reminder: "Lembrete"
+    reminder_off: "Não me lembrar"
+    reminder_at_start: "No horário do evento"
+    week_before: "%{count} semana antes"
+    category: "Categoria"
+    category_none: "Sem categoria"
+    private: "Particular"
+    err_calendars: "Não foi possível salvar a reunião em %{calendars}."
     show_as: "Mostrar como"
     show_as_free: "Disponível"
     show_as_working_elsewhere: "Trabalhando em outro lugar"
@@ -1227,6 +1244,20 @@ calendar:
     m12: Dezembro
   dialog:
     request_cancelled: "A solicitação foi cancelada."
+  actions:
+    reminder: "Lembrete"
+    reminder_off: "Não me lembrar"
+    propose_time: "Propor novo horário"
+    categorize: "Categorizar"
+    clear_categories: "Limpar todas as categorias"
+    tentative_and_propose: "Provisório e propor novo horário"
+    decline_and_propose: "Recusar e propor novo horário"
+    delete_title: "Excluir \"%{title}\"?"
+    duplicate: "Duplicar"
+    err_read_only: "Modo somente leitura: reunião não alterada"
+    err_failed: "Não foi possível alterar a reunião"
+    note: "Responder com uma nota"
+    week_before: "1 semana antes"
   forward:
     title: "Encaminhar reunião"
     series_title: "Encaminhar série"

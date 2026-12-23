@@ -4,7 +4,7 @@ date: 2026-12-23
 superseded-by:
 ---
 
-# ADR 0081: Every screen share ends the same way
+# ADR 0085: Every screen share ends the same way
 
 ## Context
 

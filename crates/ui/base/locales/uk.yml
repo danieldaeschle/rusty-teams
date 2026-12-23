@@ -325,6 +325,8 @@ settings:
     show_preview: Показувати попередній перегляд повідомлення
     channel_mentions: "@Згадки каналу"
     everyone_mentions: "@Згадки всіх у чаті"
+    in_app_only: "Показувати сповіщення лише в Rusty Teams"
+    in_app_only_detail: "Картки з'являються в кутку головного вікна, без окремих вікон і без сповіщень робочого столу. Їх видно, лише поки вікно на екрані"
     personal_mentions: "Особисті @згадки"
     show_preview_detail: "Вимкнено: лише «Нове повідомлення»"
     team_mentions: "@Згадки команди"
@@ -424,6 +426,9 @@ settings:
     all_chats: "Усі чати"
     calendar: "Календар і наради"
     calendar_detail: "Час, назви, організатори, посилання для приєднання"
+    calendar_details: "Деталі календаря"
+    calendar_details_detail: "Описи, учасники, місця й ідентифікатори iCal; текст, написаний іншими, не є надійним"
+    calendar_details_needs_calendar: "Спочатку ввімкніть Календар і наради"
     channels: "Канали"
     channels_selected: "Вибрано: %{count}"
     chats: "Чати"
@@ -592,6 +597,9 @@ install:
   update_checking: Перевірка оновлень...
   auto_updates: Оновлення
   auto_updates_detail: Шукати нові випуски. Встановлена копія оновлюється сама; інші копії відкривають сторінку випуску
+  nightly_updates: "Отримувати збірки nightly"
+  nightly_updates_detail: "Також пропонувати збірки nightly та попередні випуски"
+  nightly_updates_stay_detail: "Залишатиметься на цій версії, доки не вийде новіший стабільний випуск"
   update_available_title: Доступне оновлення
   update_available_body: "Доступна версія Rusty Teams %{version}. У вас %{current}."
   update_now: Оновити
@@ -820,7 +828,16 @@ calls:
     room_unavailable: "Недоступна"
     rooms_series_hint: "Доступність указано для першої наради. Кімната може відхилити серію без дати завершення."
     rooms_not_booked: "Нараду створено, але її не збережено в жодному календарі Outlook, тому кімнати можуть бути не заброньовані. %{url}"
-    teams_link_added: Посилання на нараду Teams додано
+    optional_people: "Необов'язкові учасники"
+    add_optional: "Додати необов'язкового учасника"
+    reminder: "Нагадування"
+    reminder_off: "Не нагадувати"
+    reminder_at_start: "Під час події"
+    week_before: "За %{count} тиж."
+    category: "Категорія"
+    category_none: "Без категорії"
+    private: "Приватно"
+    err_calendars: "Не вдалося зберегти нараду в %{calendars}."
     show_as: Показувати як
     show_as_free: Вільно
     show_as_working_elsewhere: Працюю в іншому місці
@@ -1227,6 +1244,20 @@ calendar:
     m12: Грудень
   dialog:
     request_cancelled: "Запит скасовано."
+  actions:
+    reminder: "Нагадування"
+    reminder_off: "Не нагадувати"
+    propose_time: "Запропонувати новий час"
+    categorize: "Категоризувати"
+    clear_categories: "Очистити всі категорії"
+    tentative_and_propose: "Під питанням і запропонувати новий час"
+    decline_and_propose: "Відхилити й запропонувати новий час"
+    delete_title: "Видалити \"%{title}\"?"
+    duplicate: "Дублювати"
+    err_read_only: "Режим лише читання: нараду не змінено"
+    err_failed: "Не вдалося змінити нараду"
+    note: "Відповісти з приміткою"
+    week_before: "За 1 тиждень"
   forward:
     title: "Переслати нараду"
     series_title: "Переслати серію"

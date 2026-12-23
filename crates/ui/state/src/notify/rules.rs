@@ -75,6 +75,9 @@ impl Corner {
 pub struct Settings {
     /// Master switch: no toast, desktop notification, sound, flash, ring or reminder at all.
     pub all_off: bool,
+    /// Toasts, ring and meeting cards show inside the main window, never as windows of their own
+    /// or as desktop notifications.
+    pub in_app_only: bool,
     pub account: NotificationAccountSettings,
     pub corner: Corner,
     pub flash: bool,
@@ -88,6 +91,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             all_off: false,
+            in_app_only: false,
             account: NotificationAccountSettings::default(),
             corner: Corner::BottomRight,
             flash: true,
@@ -548,6 +552,18 @@ mod tests {
         assert!(!meeting_start_sound(&off, false));
         assert!(!should_flash(&off, true, false));
         assert!(should_flash(&Settings::default(), true, false));
+    }
+
+    #[test]
+    fn keeping_notifications_in_the_app_still_shows_and_sounds_them() {
+        let in_app = Settings {
+            in_app_only: true,
+            ..Settings::default()
+        };
+        assert_eq!(
+            decide(&in_app, &group(), Environment::default()),
+            decide(&Settings::default(), &group(), Environment::default())
+        );
     }
 
     #[test]

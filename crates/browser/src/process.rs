@@ -562,12 +562,10 @@ fn browser_listener_pid(platform: Platform, port: u16) -> Result<String, Browser
 
 /// A known browser process image, including a renamed binary inside a browser app bundle.
 fn is_browser_image(image_name: &str) -> bool {
-    is_chrome_image(image_name)
-        || is_firefox_image(image_name)
-        || {
-            let trimmed = image_name.trim().trim_matches('"');
-            crate::config::Engine::classify(Path::new(trimmed)).is_some()
-        }
+    is_chrome_image(image_name) || is_firefox_image(image_name) || {
+        let trimmed = image_name.trim().trim_matches('"');
+        crate::config::Engine::classify(Path::new(trimmed)).is_some()
+    }
 }
 
 pub(crate) fn kill_pid(platform: Platform, pid: &str) -> Result<(), BrowserError> {
