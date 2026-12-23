@@ -12,7 +12,7 @@ use crate::error::{Error, Result};
 use crate::external_image::external_image_url;
 use crate::hidden_chats::cleared_until_ms;
 use crate::links::LinkPreview;
-use crate::mapping::message_record;
+use crate::mapping::{message_record, outgoing_mentions_json};
 use crate::markdown::markdown_to_html;
 use crate::mentions::{MentionInput, apply_mentions, ensure_allowed_in_chat};
 use crate::notes_chat::is_notes_chat;
@@ -1173,6 +1173,7 @@ impl<R: Remote> SyncEngine<R> {
             ))?;
         let preserved = crate::stored::edit_preserved(&record);
         record.body_html = preserved.wrap_body_html(&html);
+        record.mentions_json = outgoing_mentions_json(&mentions);
         if !preserved.quote_html.is_empty() {
             html = format!("{}{html}", preserved.quote_html);
         }

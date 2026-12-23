@@ -914,6 +914,57 @@ async fn editing_with_importance_retains_body_and_subject_when_refresh_fails() {
 }
 
 #[tokio::test]
+async fn editing_mentions_survive_a_failed_refresh() {
+    let fake = Arc::new(Fake::default());
+    let mut original = message(1, 1, "<p>Hello <at id=\"0\">Old</at></p>");
+    original.mentions = serde_json::from_value(json!([{
+        "id": 0, "mentionText": "Old",
+        "mentioned": {"user": {"id": "old-user", "displayName": "Old"}}
+    }]))
+    .unwrap();
+    fake.set_chat_messages(vec![original]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chat_message_error_after_edit.lock().unwrap() = Some(1);
+
+    let new_mention = MentionInput::user("new-user", "New");
+    engine
+        .edit_post_confirmed(
+            CHAT,
+            "m0001",
+            "<p>Hello @New</p>",
+            std::slice::from_ref(&new_mention),
+            None,
+        )
+        .await
+        .unwrap();
+    let records = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap();
+    let record = &records["m0001"];
+    assert_eq!(
+        teams_core::editable_mention_inputs(record),
+        vec![new_mention]
+    );
+    assert_eq!(
+        teams_core::mentions(record)[0].user_id.as_deref(),
+        Some("new-user")
+    );
+
+    *fake.chat_message_error_after_edit.lock().unwrap() = Some(2);
+    engine
+        .edit_post_confirmed(CHAT, "m0001", "<p>No mentions</p>", &[], None)
+        .await
+        .unwrap();
+    let records = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap();
+    assert!(teams_core::mentions(&records["m0001"]).is_empty());
+}
+
+#[tokio::test]
 async fn editing_chat_delivery_options_syncs_an_explicit_standard_reset() {
     use store::MessageImportance;
 

@@ -1944,9 +1944,16 @@ fn display_names_prefer_members_then_latest_sender_name() {
             sent_by("m7", 7, "user-sam", Some("\u{2003}Unknown User\u{2003}")),
         ])
         .unwrap();
-    let wanted: Vec<String> = ["user-ada", "user-sam", "user-blank", "user-none"]
-        .map(str::to_owned)
-        .to_vec();
+    let wanted: Vec<String> = [
+        "user-ada",
+        "user-sam",
+        "user-blank",
+        "user-none",
+        "user-sam",
+        "user-none",
+    ]
+    .map(str::to_owned)
+    .to_vec();
     let names = store.display_names(&wanted).unwrap();
     assert_eq!(names.len(), 2);
     assert_eq!(names["user-ada"], "Ada Example");
@@ -1970,6 +1977,26 @@ fn confirmed_edit_does_not_overwrite_a_newer_cached_message() {
     assert_eq!(
         store.messages_by_id("chat", &["m1".into()]).unwrap()["m1"].body_html,
         "newer"
+    );
+}
+
+#[test]
+fn confirmed_edit_does_not_overwrite_newer_mention_metadata() {
+    let store = Store::open_in_memory().unwrap();
+    let previous = message("chat", "m1", 1);
+    store
+        .upsert_messages(std::slice::from_ref(&previous))
+        .unwrap();
+    let mut newer = previous.clone();
+    newer.mentions_json = r#"[{"user_id":"newer","name":"Newer","id":0}]"#.into();
+    store.upsert_messages(std::slice::from_ref(&newer)).unwrap();
+    let mut confirmed = previous.clone();
+    confirmed.body_html = "confirmed".into();
+    confirmed.mentions_json = r#"[{"user_id":"confirmed","name":"Confirmed","id":0}]"#.into();
+    assert!(!store.update_confirmed_edit(&previous, &confirmed).unwrap());
+    assert_eq!(
+        store.messages_by_id("chat", &["m1".into()]).unwrap()["m1"].mentions_json,
+        newer.mentions_json
     );
 }
 

@@ -149,10 +149,10 @@ impl Store {
         let mut connection = self.lock()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let updated = transaction.execute(
-            "UPDATE messages SET body_html = ?3, attachments_json = ?4, subject = ?5, importance = ?6
+            "UPDATE messages SET body_html = ?3, attachments_json = ?4, subject = ?5, importance = ?6, mentions_json = ?12
              WHERE conversation_id = ?1 AND message_id = ?2 AND NOT deleted
              AND edited_at IS ?7 AND body_html = ?8 AND attachments_json = ?9
-             AND subject IS ?10 AND coalesce(importance, 'normal') = ?11",
+             AND subject IS ?10 AND coalesce(importance, 'normal') = ?11 AND mentions_json = ?13",
             params![
                 previous.conversation_id,
                 previous.message_id,
@@ -165,6 +165,8 @@ impl Store {
                 previous.attachments_json,
                 previous.subject,
                 previous.importance.graph_value(),
+                confirmed.mentions_json,
+                previous.mentions_json,
             ],
         )?;
         if updated > 0 {
@@ -601,20 +603,29 @@ impl Store {
             return Ok(HashMap::new());
         }
         let connection = self.read()?;
-        let mut statement = connection.prepare_cached(
-            "SELECT name FROM (
-                 SELECT display_name AS name, 0 AS priority, 0 AS time FROM chat_members WHERE user_id = ?1
-                 UNION ALL
-                 SELECT sender_name, 1, created_at FROM messages WHERE sender_id = ?1
-             ) WHERE name IS NOT NULL ORDER BY priority, time DESC",
+        let mut members = connection.prepare_cached(
+            "SELECT display_name FROM chat_members WHERE user_id = ?1 AND display_name IS NOT NULL",
+        )?;
+        let mut senders = connection.prepare_cached(
+            "SELECT sender_name FROM messages WHERE sender_id = ?1 AND sender_name IS NOT NULL
+             ORDER BY created_at DESC",
         )?;
         let mut names = HashMap::new();
+        let mut seen = HashSet::new();
         for user_id in user_ids {
-            let rows = statement.query_map([user_id], |row| row.get::<_, String>(0))?;
-            for name in rows {
-                let name = name?;
-                if !matches!(name.trim(), "" | "?" | UNKNOWN_USER_NAME) {
-                    names.insert(user_id.clone(), name);
+            if !seen.insert(user_id) {
+                continue;
+            }
+            for statement in [&mut members, &mut senders] {
+                let rows = statement.query_map([user_id], |row| row.get::<_, String>(0))?;
+                for name in rows {
+                    let name = name?;
+                    if !matches!(name.trim(), "" | "?" | UNKNOWN_USER_NAME) {
+                        names.insert(user_id.clone(), name);
+                        break;
+                    }
+                }
+                if names.contains_key(user_id) {
                     break;
                 }
             }
