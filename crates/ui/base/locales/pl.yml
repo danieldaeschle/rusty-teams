@@ -1228,7 +1228,7 @@ agents:
     note: "Agenci dostają wiadomość, jej nadawcę i do 20 wcześniejszych wiadomości. Bez Twojej zgody nic nie trafia do Teams."
     on_this_computer: NA TYM KOMPUTERZE
     scan_again: Wyszukaj ponownie
-    no_cli_found: "Żadne CLI Claude, Copilot, Codex, Cursor ani Antigravity nie czeka na dodanie."
+    no_cli_found: "Żadne CLI Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness ani Hermes Agent nie czeka na dodanie."
     agents_header: AGENCI
     actions_header: AKCJE - W TEJ KOLEJNOŚCI W MENU
     write_with: Pisz za pomocą
