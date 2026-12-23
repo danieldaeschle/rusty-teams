@@ -556,11 +556,7 @@ impl Composer {
         let table = self.draft.table(self.table_line(id, cx)?)?;
         let lines = table.cell_draft(cell).slice(selection);
         let text = Draft::from_lines(&lines).plain_text();
-        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
-            text.clone(),
-            lines.clone(),
-        ));
-        self.copied = Some((text, lines));
+        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(text, lines));
         Some(input)
     }
 
@@ -1043,11 +1039,7 @@ impl Composer {
             marks: Vec::new(),
         }];
         let text = Draft::from_lines(&lines).plain_text();
-        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
-            text.clone(),
-            lines.clone(),
-        ));
-        self.copied = Some((text, lines));
+        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(text, lines));
         true
     }
 

@@ -2276,6 +2276,27 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn copy_and_paste_keeps_a_link_only_with_its_clipboard_metadata(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("Minutes");
+        typist.press("secondary-a ctrl-k");
+        typist.type_text("https://example.org/old");
+        typist.press("enter secondary-a secondary-c backspace secondary-v");
+        assert_eq!(
+            typist.draft().link_in(0..7).as_deref(),
+            Some("https://example.org/old")
+        );
+
+        typist.press("secondary-a backspace");
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("Minutes".into()));
+        typist.press("secondary-v");
+        assert_eq!(typist.value(), "Minutes");
+        assert!(typist.draft().marks().is_empty());
+    }
+
+    #[gpui_kit::test]
     fn copy_and_paste_inside_the_composer_keeps_formatting(cx: &mut TestAppContext) {
         use teams_core::{FormatState, MarkKind};
 
