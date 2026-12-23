@@ -73,6 +73,14 @@ const EVENT_TYPES: &[EventType] = &[
         payload_schema: reaction_proposal_payload,
     },
     EventType {
+        name: "teams.message_change_resolved",
+        title: "Message change resolved",
+        description: "The user accepted, discarded or replaced a proposed message edit, deletion or reaction removal.",
+        kind: "message_change_resolved",
+        conversation_filter: true,
+        payload_schema: message_change_payload,
+    },
+    EventType {
         name: "teams.reaction_changed",
         title: "Reaction changed",
         description: "The reactions on one of the user's own recent messages changed.",
@@ -175,6 +183,20 @@ fn reaction_proposal_payload() -> Value {
             "outcome": {"type": "string"}
         },
         "required": ["proposal_id", "conversation_id", "message_id", "outcome"]
+    })
+}
+
+fn message_change_payload() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "proposal_id": {"type": "string"},
+            "conversation_id": {"type": "string"},
+            "message_id": {"type": "string"},
+            "action": {"type": "string"},
+            "outcome": {"type": "string"}
+        },
+        "required": ["proposal_id", "conversation_id", "message_id", "action", "outcome"]
     })
 }
 
@@ -447,6 +469,8 @@ pub fn poll_result_for(
             None,
         ));
     }
+    // A poll means the connection is still there, even when the answer is empty.
+    hub.note_poll(writers);
     let epoch = hub.events_epoch().to_owned();
     let current = hub.events_cursor();
     let cursor = match params.cursor {
@@ -840,6 +864,60 @@ mod tests {
         assert_eq!(events[0]["data"]["outcome"], "revision_requested");
         // Delivering it by poll counts as seen, so a later tool call does not repeat it.
         assert!(hub.take_outcomes(&["connection:a".to_owned()]).is_empty());
+    }
+
+    #[test]
+    fn feedback_for_another_writer_does_not_pin_the_cursor() {
+        let hub = hub();
+        let start = hub.events_cursor();
+        let other = hub
+            .add_proposal(crate::hub::NewProposal {
+                conversation_id: "c1".to_owned(),
+                text: "hi".to_owned(),
+                writer: Some("connection:b".to_owned()),
+                ..crate::hub::NewProposal::default()
+            })
+            .unwrap();
+        hub.request_revision(&other.id, "shorter").unwrap();
+        let mine = ["connection:a".to_owned()];
+        let first = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.proposal_resolved",
+                "cursor": cursor_from_seq(hub.events_epoch(), start)
+            }),
+            Utc::now(),
+            &mine,
+        )
+        .unwrap()
+        .0;
+        assert!(first["events"].as_array().unwrap().is_empty());
+        let second = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.proposal_resolved",
+                "cursor": first["cursor"]
+            }),
+            Utc::now(),
+            &mine,
+        )
+        .unwrap()
+        .0;
+        assert!(second["events"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn polling_keeps_the_connection_listening() {
+        let hub = hub();
+        let writers = vec!["connection:a".to_owned()];
+        poll_result_for(
+            &hub,
+            &json!({"name": "teams.message_received", "cursor": null}),
+            Utc::now(),
+            &writers,
+        )
+        .unwrap();
+        assert!(hub.listening(&writers[0]));
     }
 
     #[test]

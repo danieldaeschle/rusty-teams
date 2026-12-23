@@ -1114,6 +1114,18 @@ impl AgentHub {
             .filter(|deadline| *deadline > Instant::now())
     }
 
+    /// Whether this writer polled or called in within the listening window.
+    pub fn listening(&self, writer: &str) -> bool {
+        self.lock().outcomes.listening(writer, Instant::now())
+    }
+
+    /// A poll proves the connection is still listening, even when nothing is delivered.
+    pub fn note_poll(&self, writers: &[String]) {
+        let mut state = self.lock();
+        state.outcomes.touch(writers, Instant::now());
+        self.save_outcomes(&state);
+    }
+
     /// Marks the poll-delivered proposal outcomes as seen, the same as the legacy tool response
     /// does, so a poll-only client neither repeats the work nor lets another writer take over.
     pub fn poll_delivered(&self, proposal_ids: &[&str], writers: &[String]) {
@@ -1545,13 +1557,18 @@ impl AgentHub {
             .events
             .iter()
             .filter(|event| event.seq > since)
-            .filter(|event| revision_addressed_to(event, &state, writers))
             .map(|event| ScannedEvent {
                 event: event.clone(),
-                visibility: match event.kind.visible_to_events(&self.store, &policy) {
-                    Ok(true) => EventVisibility::Visible,
-                    Ok(false) => EventVisibility::Hidden,
-                    Err(()) => EventVisibility::Unknown,
+                // Feedback addressed to another writer is hidden, not skipped: the scan must
+                // still move past it or an empty poll would report truncation forever.
+                visibility: if !revision_addressed_to(event, &state, writers) {
+                    EventVisibility::Hidden
+                } else {
+                    match event.kind.visible_to_events(&self.store, &policy) {
+                        Ok(true) => EventVisibility::Visible,
+                        Ok(false) => EventVisibility::Hidden,
+                        Err(()) => EventVisibility::Unknown,
+                    }
                 },
             })
             .collect();
