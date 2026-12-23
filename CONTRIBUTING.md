@@ -46,6 +46,7 @@ Open a PR ready for review once it is done, not as a draft: a draft is not revie
 | Issue first | A `feat` PR links an issue labelled `status: accepted`. Any link counts, `Closes` is not needed |
 | Screenshot | A change to UI code (`views/`, `settings/` and `agents/` in `app` and the feature crates, toasts and call cards in `notify/`, `crates/ui/ui-kit/src/`, `locales/`) shows the changed area with demo data, or ticks "No visible change" with a reason |
 | Tests | What ran and what did not. A change under `crates/` or `vendor/` names the app version and the OS with its version (`Tested: 0.6.1 on Linux (Fedora 43)`, not only `on Linux`). A change to Windows-only code says whether it was built on Windows |
+| Affects | A change under `crates/` or `vendor/` says on which systems the app changes: `Affects: all`, or a list (`Affects: Linux, macOS`). The triage bot sets the `platform:` labels from it |
 | Review | At least two independent reviews, each finding fixed or answered |
 | Scope | No planning folders (`openspec/`, `.specify/`, `.kiro/`). A change to `vendor/` says why in the description |
 | Open PRs | At most 5 open PRs, drafts included |
@@ -66,7 +67,7 @@ Labels say only what GitHub does not show on its own. Review state (approved, ch
 | `priority: P1` | Next release: an important feature is broken, or the app clearly differs from Teams | Maintainers, triage bot |
 | `priority: P2` | Normal: the default for accepted work | Maintainers, triage bot |
 | `priority: P3` | Some day: nice to have, or a large feature without a plan (the backlog) | Maintainers, triage bot |
-| `area: …`, `platform: …`, `distro: …`, `desktop: …`, `wm: …`, `version: …` | Where it happens. The version label is the minor release a bug was reported on | Triage bot, maintainers |
+| `area: …`, `platform: …`, `distro: …`, `desktop: …`, `wm: …`, `version: …` | Where it happens. On a PR the platform labels say which systems the change affects, all three for `Affects: all`. The version label is the minor release a bug was reported on | Triage bot, maintainers |
 | `deviation` | The app behaves differently from Teams where [GUARDRAILS.md](GUARDRAILS.md) says it must match | Maintainers |
 | `good first issue`, `help wanted` | A good start for new contributors, or a change we would like someone to pick up | Maintainers |
 | `gate: no visual`, `gate: skip` | PR gate overrides | Maintainers only |

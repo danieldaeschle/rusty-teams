@@ -3,11 +3,12 @@
 Run by .github/workflows/triage.yml. It reads the item through the API and never
 checks out or runs code from a pull request.
 
-Type and priority are set once, when the item is opened. An edit of an issue updates its
+Type and priority are set once, when the item is opened. An edit updates its
 version label (`version: <major>.<minor>`, one per minor release), the "needs info" request
 this script made itself, and the area, platform, distro, desktop and wm labels. Of those it
 changes only what the edited text says differently from the text before, so an edit never
-undoes a maintainer's correction. Only labels that already exist in the repository are added.
+undoes a maintainer's correction. A pull request gets its platform labels from the `Affects:`
+line of its description, and only without one from its title and paths. Only labels that already exist in the repository are added.
 
 Locally: `python3 .github/scripts/triage.py --dry-run <number>`.
 That prints the decision and changes nothing on GitHub. It decides as if the item
@@ -320,7 +321,9 @@ def linux_facts(environment: Environment) -> tuple[list[str], list[str], list[st
     return distros, desktops, sessions
 
 
-def text_labels(title: str, environment: Environment, is_pull_request: bool, files: list[str]) -> list[str]:
+def text_labels(
+    title: str, environment: Environment, is_pull_request: bool, files: list[str], affected: list[str] | None = None
+) -> list[str]:
     """The area, platform, distro, desktop and wm labels the text names."""
     labels: list[str] = []
     scope = title_scope(title)
@@ -333,6 +336,10 @@ def text_labels(title: str, environment: Environment, is_pull_request: bool, fil
     distros, desktops, sessions = linux_facts(environment)
     if distros or desktops or sessions:
         labels.append("platform: linux")
+    if affected is not None:
+        # The author said it. "not only Linux" in a title is no reason for a label.
+        labels = [label for label in labels if label_group(label) != "platform"]
+        labels.extend(f"platform: {name}" for name in affected)
     if "platform: linux" in labels:
         labels.extend(f"distro: {name}" for name in distros)
         labels.extend(f"desktop: {name}" for name in desktops)
@@ -389,7 +396,10 @@ def decide(
         if decision.issue_type:
             decision.remove.extend(label for label in ("bug", "enhancement") if label in labels)
 
-    add = text_labels(title, environment, is_pull_request, files)
+    def affected(text: str) -> list[str] | None:
+        return os_version.affected_platforms(text) if is_pull_request else None
+
+    add = text_labels(title, environment, is_pull_request, files, affected(body))
     distros, desktops, sessions = linux_facts(environment)
 
     version = None if is_pull_request else app_version(title + "\n" + (body or ""))
@@ -423,7 +433,8 @@ def decide(
         before = add
         if previous:
             old_title, old_body = previous
-            before = text_labels(old_title, environment_of(old_title, old_body, is_pull_request), is_pull_request, files)
+            old_environment = environment_of(old_title, old_body, is_pull_request)
+            before = text_labels(old_title, old_environment, is_pull_request, files, affected(old_body))
         add, outdated = edited_labels(before, add)
         decision.remove.extend(label for label in outdated if label in labels)
     elif decision.missing:
@@ -626,11 +637,11 @@ def apply(github: GitHub, number: int, node_id: str | None, comments: list[dict]
 
 
 def text_before_edit(event: dict) -> tuple[str, str] | None:
-    """The title and body before the edit in an `issues` event, None when neither changed."""
+    """The title and body before the edit in an `issues` or pull request event, None when neither changed."""
     changes = event.get("changes") or {}
     if "title" not in changes and "body" not in changes:
         return None
-    issue = event.get("issue") or {}
+    issue = event.get("issue") or event.get("pull_request") or {}
     return tuple(((changes[key].get("from") if key in changes else issue.get(key)) or "") for key in ("title", "body"))
 
 

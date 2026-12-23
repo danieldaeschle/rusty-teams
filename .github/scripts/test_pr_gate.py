@@ -8,6 +8,7 @@ from pr_gate import LABEL_ACCEPTED, LABEL_NO_VISUAL, ChangedFile, PullRequest, c
 GOOD_BODY = """## Summary
 
 A sent image no longer blinks after sending.
+Affects: all
 
 ## Problem
 
@@ -227,8 +228,24 @@ class GateTests(unittest.TestCase):
         template = (Path(__file__).parents[1] / "pull_request_template.md").read_text(encoding="utf-8")
         self.assertIn(f"\n{pr_gate.TESTED_PLACEHOLDER}\n", template)
         self.assertEqual(parse_sections(template)["tests"], "")
+        self.assertIn(f"\n{pr_gate.AFFECTS_PLACEHOLDER}\n", template)
+        self.assertNotIn("Affects", parse_sections(template)["summary"])
         body = GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).", pr_gate.TESTED_PLACEHOLDER)
         self.assertIn("Tests", missing_keys(make(body=body)))
+
+    def test_an_app_change_says_which_systems_it_affects(self):
+        for line in ("", "Affects: PLATFORMS", "Affects: none", "Affects: not Linux", "<!-- Affects: all -->"):
+            body = GOOD_BODY.replace("Affects: all", line)
+            self.assertIn("Affects", missing_keys(make(body=body)), line)
+            self.assertEqual(check(make(body=body, files=[ChangedFile("CONTRIBUTING.md", 1, 1)])), [], line)
+        old = make(body=GOOD_BODY.replace("Affects: all", ""))
+        old.created_at = "2026-12-23T12:00:00Z"
+        self.assertEqual(check(old), [])
+
+    def test_older_prs_read_their_own_rule_in_the_comment(self):
+        old = make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).", ""))
+        old.created_at = "2026-12-10T12:00:00Z"
+        self.assertNotIn("distribution", " ".join(check(old)))
 
     def test_docs_and_ci_skip_the_tested_line(self):
         body = GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).\n", "")
@@ -374,10 +391,11 @@ class DocumentationTests(unittest.TestCase):
             *(f"{directory}/`" for directory in pr_gate.UI_DIRECTORIES),
             *(f"`## {name}`" for name in pr_gate.REQUIRED_SECTIONS),
             pr_gate.TESTED_EXAMPLE,
+            pr_gate.AFFECTS_EXAMPLE,
         )
 
     def test_contributing_matches_gate(self):
-        self.assert_mentions("CONTRIBUTING.md", *self.shared_values(), pr_gate.TESTED_EXAMPLE)
+        self.assert_mentions("CONTRIBUTING.md", *self.shared_values(), pr_gate.TESTED_EXAMPLE, pr_gate.AFFECTS_EXAMPLE)
 
 
 

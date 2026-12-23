@@ -62,6 +62,9 @@ TESTED_ON_PATTERN = re.compile(
 SYSTEM_VERSION_SINCE = datetime(2026, 12, 24, tzinfo=timezone.utc)
 # The line the PR template starts with. Left as it is, it says nothing, so it does not fill the section.
 TESTED_PLACEHOLDER = "Tested: APP_VERSION on OS_AND_VERSION"
+# The triage bot sets the `platform:` labels from this line.
+AFFECTS_EXAMPLE = "Affects: Linux, macOS"
+AFFECTS_PLACEHOLDER = "Affects: PLATFORMS"
 # Open pull requests from before this instant keep the old Tests rule.
 TESTED_ON_SINCE = datetime(2026, 11, 30, tzinfo=timezone.utc)
 
@@ -119,7 +122,7 @@ def parse_sections(body: str) -> dict[str, str]:
     current_heading = None
     current_lines: list[str] = []
     for line in strip_comments(body).splitlines():
-        if line.strip() == TESTED_PLACEHOLDER:
+        if line.strip() in (TESTED_PLACEHOLDER, AFFECTS_PLACEHOLDER):
             continue
         heading = SECTION_HEADING_PATTERN.match(line)
         if heading:
@@ -154,14 +157,13 @@ def non_empty_lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if line.strip()]
 
 
+def changes_app(pull_request: PullRequest) -> bool:
+    return any(changed.path.startswith(("crates/", "vendor/")) for changed in pull_request.files)
+
+
 def needs_tested_line(pull_request: PullRequest) -> bool:
     """App and vendor diffs opened on or after TESTED_ON_SINCE name the version and OS."""
-    app_change = any(
-        path.startswith("crates/") or path.startswith("vendor/") for path in (changed.path for changed in pull_request.files)
-    )
-    if not app_change:
-        return False
-    return opened_since(pull_request, TESTED_ON_SINCE)
+    return changes_app(pull_request) and opened_since(pull_request, TESTED_ON_SINCE)
 
 
 def opened_since(pull_request: PullRequest, instant: datetime) -> bool:
@@ -372,10 +374,17 @@ def check(pull_request: PullRequest) -> list[str]:
     tests = find_section(sections, "Tests") or ""
     with_version = opened_since(pull_request, SYSTEM_VERSION_SINCE)
     if tests and needs_tested_line(pull_request) and not names_tested_system(tests, with_version):
-        hint = " `on Linux` alone is not enough: name the distribution and its version." if with_version else ""
         missing.append(
             f"**Tests**: name the app version and the OS with its version, for example `{TESTED_EXAMPLE}`, "
-            f"`Tested: 0.6.1 on Windows 11` or `Tested: 0.6.1 on macOS 26`.{hint}"
+            "`Tested: 0.6.1 on Windows 11` or `Tested: 0.6.1 on macOS 26`. "
+            "`on Linux` alone is not enough: name the distribution and its version."
+            if with_version
+            else "**Tests**: name the app version and where you tested, for example `Tested: 0.6.1 on Linux`."
+        )
+    if with_version and changes_app(pull_request) and not os_version.affected_platforms(pull_request.body):
+        missing.append(
+            f"**Affects**: say on which systems the app changes, for example `Affects: all` or `{AFFECTS_EXAMPLE}`. "
+            "The `platform:` labels come from this line."
         )
     touches_windows = any(patch_touches_windows(changed.patch, changed.path) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
     if tests and touches_windows and "windows" not in tests.lower():

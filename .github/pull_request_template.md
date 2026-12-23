@@ -13,6 +13,11 @@
 
 - [ ] No visible change:
 
+<!-- On which systems does the app change for the user? `all`, or a list such as `Linux, macOS`. The platform labels come from this line.
+     Needed for a change under crates/ or vendor/. Any other change: delete the line. -->
+
+Affects: PLATFORMS
+
 ---
 
 <details><summary>Review</summary>

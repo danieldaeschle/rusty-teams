@@ -1,6 +1,6 @@
 import unittest
 
-from os_version import starts_with_versioned_system
+from os_version import affected_platforms, names_distribution_version, starts_with_versioned_system
 
 ENOUGH = """
 Linux (Fedora 43)
@@ -95,6 +95,37 @@ class SystemVersionTests(unittest.TestCase):
     def test_the_next_line_does_not_count(self):
         for text in ("Linux\n\nFedora 43 was not tested", "macOS\n\n12 tests passed", "Fedora\n5 passed"):
             self.assertFalse(starts_with_versioned_system(text), text)
+
+    def test_triage_reads_the_form_and_the_client_block_of_the_app(self):
+        for line in (
+            "Linux Slackware 15.0, XFCE, X11",
+            "- OS: Linux (Red Hat Enterprise Linux 10.1), x86_64",
+            "- OS: Linux (Oracle Linux Server 10.1), x86_64",
+            "- OS: Linux (Fedora Asahi Remix 43), aarch64",
+            "- OS: Linux (Debian forky), x86_64",
+        ):
+            self.assertTrue(names_distribution_version(line), line)
+        for line in ("Linux, XFCE, X11", "- OS: linux (x86_64)", "It broke on Linux after update 3"):
+            self.assertFalse(names_distribution_version(line), line)
+
+
+class AffectsTests(unittest.TestCase):
+    def test_the_line_names_the_systems(self):
+        for line, expected in (
+            ("Affects: all", ["linux", "windows", "macos"]),
+            ("**Affects:** Windows only.", ["windows"]),
+            ("- Affects: macOS and Linux", ["linux", "macos"]),
+            ("Affects: `Linux`, Windows, and macOS", ["linux", "windows", "macos"]),
+            ("Affects: none", []),
+        ):
+            self.assertEqual(affected_platforms(f"Text\r\n{line}\r\nmore".replace("\r\n", "\n")), expected, line)
+
+    def test_anything_else_is_no_answer(self):
+        for text in ("", "Affects: PLATFORMS", "Affects: not Linux", "This affects: Linux", "<!-- Affects: all -->", "Affects: Linux users"):
+            self.assertIsNone(affected_platforms(text), text)
+
+    def test_windows_line_ends(self):
+        self.assertEqual(affected_platforms("a\r\nAffects: macOS\r\nb"), ["macos"])
 
 
 if __name__ == "__main__":

@@ -428,6 +428,31 @@ class PullRequestTests(unittest.TestCase):
         decision = decide("perf(sidebar): skip a layout pass", "", [], True)
         self.assertEqual(decision.add, ["area: chat"])
 
+    def test_the_affects_line_decides_the_platform_labels(self):
+        title = "fix(calls): a call has sound, not only on Linux"
+        platforms = lambda decision: {label for label in decision.add if label.startswith("platform: ")}  # noqa: E731
+        every = {"platform: linux", "platform: windows", "platform: macos"}
+        for body, expected in (
+            ("Affects: all", every),
+            ("Affects: Windows", {"platform: windows"}),
+            ("Affects: none", set()),
+            ("", {"platform: linux"}),
+        ):
+            self.assertEqual(platforms(decide(title, body, [], True, ["crates/calling/src/loopback.rs"])), expected, body)
+
+    def test_an_edited_affects_line_moves_the_platform_labels(self):
+        title = "fix(calls): a call has sound again"
+        decision = decide(
+            title, "Affects: Windows, macOS", ["platform: linux", "platform: macos"], True, [], opened=False,
+            previous=(title, "Affects: Linux, macOS"),
+        )
+        self.assertEqual(decision.add, ["platform: windows"])
+        self.assertEqual(decision.remove, ["platform: linux"])
+
+    def test_the_text_before_a_pull_request_edit(self):
+        event = {"changes": {"body": {"from": "old"}}, "pull_request": {"title": "fix: a", "body": "new"}}
+        self.assertEqual(triage.text_before_edit(event), ("fix: a", "old"))
+
     def test_pull_request_gets_no_kind_label(self):
         self.assertEqual(decide("feat!: new settings file", "", [], True).add, [])
         self.assertEqual(decide("fix: sent image no longer blinks", "", [], True).add, [])
