@@ -977,6 +977,24 @@ async fn the_partner_of_a_bot_chat_is_offered_once_as_a_bot() {
     assert!(matches!(&found[0], MentionCandidate::Bot { .. }));
 }
 #[tokio::test]
+async fn a_member_without_a_name_takes_it_from_their_messages() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(vec![message(1, 1, "<p>a</p>")]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut record = engine.store().chat(CHAT).unwrap().unwrap();
+    record.kind = "oneOnOne".into();
+    record.members = vec![store::MemberRecord {
+        user_id: Some("user-ada".into()),
+        display_name: graph::UNKNOWN_USER_NAME.into(),
+    }];
+    engine.store().upsert_chats(&[record]).unwrap();
+    let found = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Ada Example"]);
+    let found = engine.mention_candidates(CHAT, "ada", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Ada Example"]);
+}
+#[tokio::test]
 async fn an_edit_sends_the_app_id_of_a_bot_mention() {
     let fake = Arc::new(Fake::default());
     *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
