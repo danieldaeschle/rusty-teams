@@ -1270,7 +1270,7 @@ agents:
     mcp_flag: "MCP config flag"
     mcp_flag_hint: "Passes the Teams MCP endpoint to the agent. Empty = none."
     teams_tools: "Teams tools"
-    teams_tools_detail: "Message actions of this agent can read your chats and draft replies."
+    teams_tools_detail: "Message actions of this agent can read your chats and draft replies. Without review, they can also send, edit and delete messages, react, and create meetings as you."
     model: "Model"
     model_hint: "Pick a loaded model, or type an id. Leave the URL or key field to reload."
     models_many: "%{count} models"

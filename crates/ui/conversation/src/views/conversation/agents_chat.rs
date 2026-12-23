@@ -515,17 +515,20 @@ impl PanelSessionRegistry {
 
     /// Another pane's New chat for the key is not stored yet.
     fn reset_pending_elsewhere(&self, key: &(String, String), pane: EntityId) -> bool {
-        self.newest_reset_elsewhere(key, pane).is_some()
+        self.resets_elsewhere(key, pane).next().is_some()
     }
 
-    /// The token of the New chat another pane clicked last for the key, while it is not stored.
-    fn newest_reset_elsewhere(&self, key: &(String, String), pane: EntityId) -> Option<u64> {
-        self.resets
-            .get(key)?
-            .pending
-            .iter()
-            .rev()
-            .find(|(_, resetting_pane)| *resetting_pane != pane)
+    /// The tokens of the New chats other panes clicked for the key that are not stored yet.
+    fn resets_elsewhere(
+        &self,
+        key: &(String, String),
+        pane: EntityId,
+    ) -> impl Iterator<Item = u64> {
+        let pending = self.resets.get(key).map(|state| state.pending.iter());
+        pending
+            .into_iter()
+            .flatten()
+            .filter(move |(_, resetting_pane)| *resetting_pane != pane)
             .map(|(token, _)| *token)
     }
 
@@ -702,6 +705,25 @@ fn retire_with(
     }));
 }
 
+/// What a click on "Open in terminal" agreed to open. A change of it before the terminal starts
+/// calls the click off.
+#[derive(PartialEq)]
+struct TerminalTarget {
+    command: String,
+    open_session_command: String,
+    /// With the default WSL distro by its name: the session is in the one it was then.
+    environment: agents::Environment,
+}
+
+fn terminal_target(cx: &App) -> Option<TerminalTarget> {
+    let profile = crate::agents::chat_agent_profile(cx)?;
+    Some(TerminalTarget {
+        command: profile.command,
+        open_session_command: profile.open_session_command,
+        environment: profile.environment.resolved(),
+    })
+}
+
 /// A fresh, non-zero generation token for New chat.
 fn new_generation_token() -> u64 {
     let bytes = uuid::Uuid::new_v4();
@@ -847,9 +869,9 @@ pub(super) struct AgentsChatPane {
 struct PanelSnapshot {
     seq: u64,
     session: Option<SavedPanelSession>,
-    /// Turns in `session` the store has not confirmed yet, with their generation. A restore marks
+    /// Turns in `session` the store has not confirmed yet, with their generations. A restore marks
     /// them uncommitted, so a later save still adds them if this write fails.
-    pending: HashMap<String, u64>,
+    pending: HashMap<String, Vec<u64>>,
     /// The native session the store confirmed holding. An optimistic snapshot can name a session
     /// whose save is still queued (and may fail): a restore must not treat that one as stored.
     confirmed_session_id: Option<String>,
@@ -871,10 +893,11 @@ struct AgentsChatTurn {
     id: String,
     /// True once the store is known to hold this turn.
     committed: bool,
-    /// The store generation the turn belongs to: the one it was asked in, or the newer one of a
-    /// New chat in another pane that its answer was still running for. A settled turn of an older
-    /// generation was cleared with its chat, whether or not its save was confirmed.
-    generation: u64,
+    /// The store generations the turn belongs to: the one it was asked in, and those of the New
+    /// chats in other panes that its answer was still running for. Any of these can still fail,
+    /// and then the one the store took last counts. A settled turn of no such generation was
+    /// cleared with its chat, whether or not its save was confirmed.
+    generations: Vec<u64>,
     prompt: String,
     answer: AgentsAnswer,
 }
@@ -884,7 +907,7 @@ impl AgentsChatTurn {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             committed: false,
-            generation,
+            generations: vec![generation],
             prompt,
             answer: AgentsAnswer::Streaming {
                 text: String::new(),
@@ -907,7 +930,7 @@ impl AgentsChatTurn {
         Self {
             id: turn.id,
             committed: true,
-            generation,
+            generations: vec![generation],
             prompt: turn.prompt,
             answer,
         }
@@ -1269,7 +1292,7 @@ impl ConversationView {
                     Some(PanelTurnWrite {
                         turn: turn.saved()?,
                         committed: turn.committed,
-                        generation: turn.generation,
+                        generations: turn.generations.clone(),
                     })
                 })
                 .collect(),
@@ -1518,6 +1541,20 @@ impl ConversationView {
             });
             return;
         }
+        // The distro is read before the address of the shown session is compared: should the user
+        // make another one the default in between, the addresses differ.
+        let authorized_target = terminal_target(cx);
+        if crate::agents::chat_agent_profile(cx)
+            .is_some_and(|profile| profile.destination() != self.agents_chat.loaded_destination)
+        {
+            // Nothing told the pane that the agent runs elsewhere now: the session is not there.
+            self.sync_agents_chat_selection(cx);
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr("agent_run.agent_changed"), None, cx)
+            });
+            cx.notify();
+            return;
+        }
         self.harvest_closed_sessions(cx);
         if cx
             .default_global::<PanelSessionRegistry>()
@@ -1559,13 +1596,6 @@ impl ConversationView {
         );
         let epoch = self.agents_chat.generation;
         let key = self.agents_chat.loaded_key.clone();
-        let authorized_target = crate::agents::chat_agent_profile(cx).map(|profile| {
-            (
-                profile.command,
-                profile.open_session_command,
-                profile.environment,
-            )
-        });
         self.agents_chat.handoff_pending = Some(epoch);
         self.agents_chat.handoff_seq += 1;
         let handoff_seq = self.agents_chat.handoff_seq;
@@ -1697,7 +1727,7 @@ impl ConversationView {
                             Some(PanelTurnWrite {
                                 turn: turn.saved()?,
                                 committed: turn.committed,
-                                generation: turn.generation,
+                                generations: turn.generations.clone(),
                             })
                         })
                         .collect(),
@@ -1841,13 +1871,7 @@ impl ConversationView {
                 this.sync_reset_generation(cx);
                 let cleared = this.terminal_session_id().as_deref() != Some(session_id.as_str());
                 let reset_pending = this.reset_pending_elsewhere(cx);
-                let target_changed = crate::agents::chat_agent_profile(cx).map(|profile| {
-                    (
-                        profile.command,
-                        profile.open_session_command,
-                        profile.environment,
-                    )
-                }) != authorized_target;
+                let target_changed = terminal_target(cx) != authorized_target;
                 let already_gone = {
                     let registry = cx.default_global::<PanelSessionRegistry>();
                     registry.retired.contains_key(&registry_key)
@@ -1886,7 +1910,15 @@ impl ConversationView {
                         rx,
                     };
                 }
-                if !crate::agents::open_panel_session(&agent_id, &session_id, cx) {
+                let opened = authorized_target.as_ref().is_some_and(|target| {
+                    crate::agents::open_panel_session(
+                        &agent_id,
+                        &session_id,
+                        &target.environment,
+                        cx,
+                    )
+                });
+                if !opened {
                     let rx = fenced.then(|| {
                         let (tx, rx) = tokio::sync::oneshot::channel();
                         this.enqueue_panel_persist(
@@ -2491,21 +2523,20 @@ impl ConversationView {
     /// Called right before a running answer settles, however it ends. An answer New chat in
     /// another pane did not cut off stays, unlike those that were settled before it. The pane may
     /// not know of that New chat yet: one that is stored is adopted now, while the answer still
-    /// counts as running; for one that is not stored yet the turn notes that it belongs to it.
+    /// counts as running; for each that is not stored yet the turn notes that it belongs to it too.
     fn settling_agents_chat_turn(&mut self, cx: &Context<Self>) {
         self.sync_reset_generation(cx);
         let Some(key) = &self.agents_chat.loaded_key else {
             return;
         };
-        let Some(token) = cx
-            .try_global::<PanelSessionRegistry>()
-            .and_then(|registry| registry.newest_reset_elsewhere(key, cx.entity_id()))
-        else {
+        let Some(registry) = cx.try_global::<PanelSessionRegistry>() else {
             return;
         };
-        for turn in &mut self.agents_chat.turns {
-            if turn.answer.is_running() {
-                turn.generation = token;
+        for token in registry.resets_elsewhere(key, cx.entity_id()) {
+            for turn in &mut self.agents_chat.turns {
+                if turn.answer.is_running() {
+                    turn.generations.push(token);
+                }
             }
         }
     }
@@ -2916,9 +2947,9 @@ impl ConversationView {
             snapshot_seq
         };
         for turn in &mut self.agents_chat.turns {
-            if let Some(generation) = pending.get(&turn.id) {
+            if let Some(generations) = pending.get(&turn.id) {
                 turn.committed = false;
-                turn.generation = *generation;
+                turn.generations.clone_from(generations);
             }
         }
         // The store may not hold a reset another pane queued yet.
@@ -3205,12 +3236,12 @@ impl ConversationView {
             }
             if turn.answer.is_running() {
                 // The question being answered stays last, below anything another view saved.
-                turn.generation = committed.generation;
+                turn.generations = vec![committed.generation];
                 running.push(turn);
                 continue;
             }
             if cleared_elsewhere {
-                if turn.generation != committed.generation {
+                if !turn.generations.contains(&committed.generation) {
                     continue;
                 }
                 // The reset erased the copy a save stored before it.
@@ -3302,7 +3333,7 @@ impl ConversationView {
                 Some(PanelTurnWrite {
                     turn: turn.saved()?,
                     committed: turn.committed,
-                    generation: turn.generation,
+                    generations: turn.generations.clone(),
                 })
             })
             .collect();
@@ -3356,7 +3387,7 @@ impl ConversationView {
             .turns
             .iter()
             .filter(|turn| !turn.committed)
-            .map(|turn| (turn.turn.id.clone(), turn.generation))
+            .map(|turn| (turn.turn.id.clone(), turn.generations.clone()))
             .collect();
         self.agents_chat.session_snapshots.insert(
             key.clone(),
@@ -5306,7 +5337,7 @@ mod tests {
         AgentsChatTurn {
             id: question.to_owned(),
             committed: false,
-            generation: 0,
+            generations: vec![0],
             prompt: question.to_owned(),
             answer,
         }
@@ -5592,7 +5623,7 @@ mod tests {
                 turns: vec![PanelTurnWrite {
                     turn: saved_turn("t-earlier", "earlier"),
                     committed: false,
-                    generation: 0,
+                    generations: vec![0],
                 }],
             },
         );
@@ -5684,7 +5715,7 @@ mod tests {
                 turns: vec![PanelTurnWrite {
                     turn: saved_turn("t-earlier", "earlier"),
                     committed: true,
-                    generation: 0,
+                    generations: vec![0],
                 }],
             },
         )
@@ -5910,7 +5941,7 @@ mod tests {
                 .map(|(id, committed)| PanelTurnWrite {
                     turn: saved_turn(id, id),
                     committed,
-                    generation: 0,
+                    generations: vec![0],
                 })
                 .collect();
             upsert_panel_session(
@@ -5978,7 +6009,7 @@ mod tests {
                 .map(|(id, committed)| PanelTurnWrite {
                     turn: saved_turn(id, id),
                     committed,
-                    generation: 0,
+                    generations: vec![0],
                 })
                 .collect();
             upsert_panel_session(
@@ -6430,7 +6461,7 @@ mod tests {
                 turns: vec![PanelTurnWrite {
                     turn: saved_turn("t-secret", "Confidential question"),
                     committed: false,
-                    generation: 0,
+                    generations: vec![0],
                 }],
             },
         );
@@ -6902,6 +6933,69 @@ mod tests {
         assert!(ids(&view, cx).is_empty());
     }
 
+    /// Two other panes clicked New chat while the answer ran, and only one of the two is stored.
+    #[gpui_kit::test]
+    fn an_answer_that_outlives_two_new_chats_stays_whichever_of_them_fails(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::EntityId;
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, store) = agent_mode_view(cx);
+        let chat_id = cx.update(|cx| view.read(cx).copilot_chat_id().unwrap());
+        let key = (chat_id.clone(), "mine".to_owned());
+        let ids = |view: &gpui_kit::Entity<ConversationView>, cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let turns = &view.read(cx).agents_chat.turns;
+                turns.iter().map(|turn| turn.id.clone()).collect::<Vec<_>>()
+            })
+        };
+        for (round, tokens, taken) in [(1, [42, 43], 42), (2, [52, 53], 53)] {
+            let id = format!("running-{round}");
+            let answer = AgentsAnswer::Streaming {
+                text: "as far as it".to_owned(),
+                step: None,
+            };
+            cx.update(|cx| {
+                view.update(cx, |this, cx| {
+                    this.restore_agents_chat_if_needed(cx);
+                    this.agents_chat.turns = vec![
+                        turn("settled", AgentsAnswer::ready("old".to_owned())),
+                        turn(&id, answer),
+                    ];
+                    let registry = cx.default_global::<super::PanelSessionRegistry>();
+                    for (pane, token) in tokens.into_iter().enumerate() {
+                        let pane = EntityId::from(u64::MAX - pane as u64);
+                        registry.begin_reset(key.clone(), token, pane);
+                    }
+                    crate::agents::store::reset_panel_session(
+                        &store, &chat_id, "mine", taken, None, 0,
+                    )
+                    .unwrap();
+                    let epoch = this.agents_chat.generation;
+                    this.settle_agents_chat_failed(epoch, round, &id, "no".to_owned(), cx);
+                })
+            });
+            cx.run_until_parked();
+            let stored = super::find_panel_session(&store, &chat_id, "mine").unwrap();
+            assert_eq!(stored.generation, taken);
+            let prompts = stored.turns.iter().map(|turn| turn.id.as_str());
+            assert_eq!(prompts.collect::<Vec<_>>(), [id.as_str()]);
+            for token in tokens {
+                cx.update(|cx| {
+                    view.update(cx, |this, cx| {
+                        let stored = (token == taken).then_some((token, round));
+                        cx.default_global::<super::PanelSessionRegistry>()
+                            .settle_reset(&key, token, stored);
+                        this.sync_reset_generation(cx);
+                    })
+                });
+                cx.run_until_parked();
+            }
+            assert_eq!(ids(&view, cx), [id]);
+        }
+    }
+
     #[gpui_kit::test]
     fn the_text_of_an_answer_is_stored_when_its_agent_fails(cx: &mut TestAppContext) {
         let _guard = crate::i18n::locale_test_lock();
@@ -7053,7 +7147,7 @@ mod tests {
                 this.new_agents_chat(cx);
                 let generation = this.agents_chat.store_generation;
                 this.agents_chat.turns.push(super::AgentsChatTurn {
-                    generation,
+                    generations: vec![generation],
                     ..turn("third", streaming())
                 });
             });
@@ -7258,6 +7352,34 @@ mod tests {
                         .handing_off
                         .contains(&super::PanelSessionRegistry::key("mine", "sid-shared"))
                 );
+            });
+        });
+    }
+
+    /// The user made another WSL distro the default, which the app hears of at the click.
+    #[gpui_kit::test]
+    fn a_session_of_another_distro_is_not_opened_in_a_terminal(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, _store) = agent_mode_view(cx);
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.restore_agents_chat_if_needed(cx);
+                let now = this.agents_chat.loaded_destination.clone();
+                this.agents_chat.loaded_destination = Some("cli#0@Before".to_owned());
+                this.agents_chat.session_id = Some("sid-1".to_owned());
+                this.open_agents_chat_in_terminal("mine".to_owned(), "sid-1".to_owned(), cx);
+                // The pane shows the chat of the agent as it runs now, and says why.
+                assert_eq!(this.agents_chat.loaded_destination, now);
+                assert_eq!(this.agents_chat.session_id, None);
+                let notice = this.app.read(cx).notice.as_ref();
+                assert_eq!(
+                    notice.map(|notice| notice.text.clone()),
+                    Some(crate::i18n::tr("agent_run.agent_changed"))
+                );
+                assert_eq!(this.agents_chat.handoff_pending, None);
+                let registry = cx.default_global::<super::PanelSessionRegistry>();
+                assert!(registry.handing_off.is_empty());
             });
         });
     }

@@ -1239,7 +1239,7 @@ agents:
     command_hint_acp: "启动 ACP 服务器的命令。问题通过 session/prompt 发送，而不是 {prompt}。"
     insecure_http_blocked: "未加载模型：%{url} 使用未加密的 http://，会在网络上暴露 API 密钥。请使用 https://，或仅对此计算机 (localhost) 使用 http://。"
     teams_tools: "Teams 工具"
-    teams_tools_detail: "此智能体的消息操作可以读取你的聊天并起草回复。"
+    teams_tools_detail: "此智能体的消息操作可以读取你的聊天并起草回复。免审核时，还能以你的身份发送、编辑和删除消息，添加表情回应以及创建会议。"
     output_acp: "ACP - 实时步骤和会话"
     answer_with: "使用 %{name} 回复"
     new_action: 新操作

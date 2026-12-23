@@ -1263,6 +1263,17 @@ impl AgentRuns {
             .find(|profile| profile.id == action.agent_id)
             .cloned()
             .ok_or_else(|| tr("agent_run.action_agent_gone"))?;
+        // Another run left this id and what it wrote is still stored under it: a new run of the
+        // id would get that at the next start, and the other one what this run writes.
+        if let Some(target) = &options.session
+            && (self.rename_unsaved || self.rename_unstored)
+            && self
+                .runs
+                .iter()
+                .any(|run| run.renamed_from.contains(&target.session_id))
+        {
+            return Err(tr("agent_run.still_working"));
+        }
         let context = message_context::build(self.app.read(cx), conversation_id, message_id)
             .ok_or_else(|| tr("agent_run.message_gone"))?;
         let chosen_working_dir = options
@@ -3750,6 +3761,20 @@ pub(super) mod tests {
                 // Nor is it stored by something else meanwhile.
                 assert!(!runs.save_wakeups(cx));
                 assert!(runs.mark_opening("named", cx).is_err());
+                // No other run gets the id that is left while things are stored under it.
+                let options = StartOptions {
+                    session: Some(SessionTarget {
+                        session_id: "launched".to_owned(),
+                        working_dir: String::new(),
+                        inbox: None,
+                    }),
+                    ..StartOptions::default()
+                };
+                let action = runs.settings.actions[0].id.clone();
+                assert_eq!(
+                    runs.start_with(&action, "19:chat", "m1", "", options, cx),
+                    Err(super::tr("agent_run.still_working"))
+                );
             });
             crate::agent_api::mark_revision_delivered("19:chat", "p1", cx);
         });

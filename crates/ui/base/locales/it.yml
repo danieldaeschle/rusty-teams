@@ -1270,7 +1270,7 @@ agents:
     mcp_flag: Opzione di configurazione MCP
     mcp_flag_hint: "Passa l'endpoint MCP di Teams all'agente. Vuoto = nessuno."
     teams_tools: "Strumenti Teams"
-    teams_tools_detail: "Le azioni sui messaggi di questo agente possono leggere le tue chat e preparare bozze di risposta."
+    teams_tools_detail: "Le azioni sui messaggi di questo agente possono leggere le tue chat e preparare bozze di risposta. Senza revisione possono anche inviare, modificare ed eliminare messaggi, reagire e creare riunioni a nome tuo."
     model: Modello
     model_hint: Scegli un modello caricato oppure digita un ID. Esci dal campo URL o chiave per ricaricare.
     models_many: "%{count} modelli"

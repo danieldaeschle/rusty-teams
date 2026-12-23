@@ -464,8 +464,9 @@ struct HubState {
     /// The id a session goes on under, by the one it had ([`AgentHub::rename_session`]): a call
     /// that was being handled meanwhile still writes as the old one.
     renamed_sessions: HashMap<String, String>,
-    /// The new ids the app has not saved its runs with yet ([`AgentHub::rename_session`]).
-    unsaved_sessions: HashSet<String>,
+    /// By new id: the one the app last saved the session's run with, as long as it has not saved
+    /// it with the new one ([`AgentHub::rename_session`]).
+    unsaved_sessions: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
     outcomes: Outcomes,
     /// Not all that was stored could be read at the start ([`AgentHub::restore_pending`]):
@@ -654,13 +655,15 @@ impl AgentHub {
     /// next one as another agent's. [`AgentHub::store_session`] stores it.
     ///
     /// `saved` is false when the app could not save the run with the new id yet. Nothing is stored
-    /// under that id until [`AgentHub::runs_saved`]: a restart would not find whose it is.
+    /// under that id until [`AgentHub::runs_saved`]: a restart would not find whose it is. What
+    /// changes meanwhile is stored under the id the saved run has ([`stored_owner`]).
     pub fn rename_session(&self, from: &str, to: &str, saved: bool) {
         let mut guard = self.lock();
         let state = &mut *guard;
-        state.unsaved_sessions.remove(from);
-        if !saved {
-            state.unsaved_sessions.insert(to.to_owned());
+        let known = state.unsaved_sessions.remove(from);
+        let known = known.unwrap_or_else(|| from.to_owned());
+        if !saved && known != to {
+            state.unsaved_sessions.insert(to.to_owned(), known);
         }
         let ids = state.session_tokens.values_mut();
         for session in ids.chain(state.renamed_sessions.values_mut()) {
@@ -903,10 +906,11 @@ impl AgentHub {
     }
 
     fn save_free_writing(&self, state: &HubState) -> bool {
-        if !state.unsaved_sessions.is_empty() {
-            return false;
+        let mut grants = state.free_writing.clone();
+        for grant in grants.values_mut() {
+            stored_owner(state, &mut grant.holder, &mut None);
         }
-        let Ok(json) = serde_json::to_string(&state.free_writing) else {
+        let Ok(json) = serde_json::to_string(&grants) else {
             return false;
         };
         let stored = self.store.set_meta(FREE_WRITING_KEY, &json);
@@ -917,10 +921,11 @@ impl AgentHub {
     }
 
     fn save_revisions(&self, state: &HubState) -> bool {
-        if !state.unsaved_sessions.is_empty() {
-            return false;
+        let mut revisions = state.revisions.clone();
+        for revision in revisions.values_mut() {
+            stored_owner(state, &mut revision.writer, &mut revision.session_id);
         }
-        let Ok(json) = serde_json::to_string(&state.revisions) else {
+        let Ok(json) = serde_json::to_string(&revisions) else {
             return false;
         };
         let stored = self.store.set_meta(REVISIONS_KEY, &json);
@@ -951,10 +956,11 @@ impl AgentHub {
     }
 
     fn save_outcomes(&self, state: &HubState) -> bool {
-        if !state.unsaved_sessions.is_empty() {
-            return false;
+        let mut unseen = state.outcomes.unseen().to_vec();
+        for outcome in &mut unseen {
+            stored_owner(state, &mut outcome.writer, &mut outcome.session_id);
         }
-        let Ok(json) = serde_json::to_string(state.outcomes.unseen()) else {
+        let Ok(json) = serde_json::to_string(&unseen) else {
             return false;
         };
         let stored = self.store.set_meta(OUTCOMES_KEY, &json);
@@ -2302,7 +2308,7 @@ fn session_saved(
         None => session_id,
     };
     match owner {
-        Some(session_id) if state.unsaved_sessions.contains(session_id) => {
+        Some(session_id) if state.unsaved_sessions.contains_key(session_id) => {
             Err(SESSION_NOT_SAVED.to_owned())
         }
         _ => Ok(()),
@@ -2372,6 +2378,16 @@ fn rename_owner(
     }
     *session_id = Some(to.to_owned());
     true
+}
+
+/// In a copy that is about to be stored: names the owner by the id the app last saved its run
+/// with, which a restart finds it by.
+fn stored_owner(state: &HubState, writer: &mut Option<String>, session_id: &mut Option<String>) {
+    for (now, known) in &state.unsaved_sessions {
+        if rename_owner(writer, session_id, now, known) {
+            return;
+        }
+    }
 }
 
 /// A writer whose token proves an app session may not replace what another writer left waiting.
@@ -4049,25 +4065,55 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_stored_for_a_renamed_session_before_the_app_saved_its_run() {
+    fn a_renamed_session_is_stored_under_its_old_id_until_the_app_saved_its_run() {
         let (hub, _ui, store) = hub_with(open_policy());
+        let restarted = || {
+            let (sender, _receiver) = unbounded_channel();
+            let hub = AgentHub::new(store.clone(), open_policy(), sender);
+            hub.restore_pending().unwrap();
+            hub
+        };
+        let owner = |hub: &AgentHub, conversation_id: &str| {
+            let revision = hub.revision(conversation_id).unwrap();
+            (revision.writer.unwrap(), revision.session_id)
+        };
         let asked = write_as(&hub, "c1", "session:launched");
+        let other = write_as(&hub, "c3", "session:other");
         hub.request_revision(&asked.id, "shorter").unwrap();
-        let before = store.meta(REVISIONS_KEY).unwrap();
-        hub.rename_session("launched", "named", false);
+        let until = Utc::now() + chrono::Duration::hours(1);
+        let holder = |id: &str| Some(format!("session:{id}"));
+        hub.grant_free_writing("c1", until, holder("launched"), None, false);
+        // Named twice before the app could save the run.
+        hub.rename_session("launched", "resumed", false);
+        hub.rename_session("resumed", "named", false);
         assert!(hub.session_in_use("named") && !hub.session_in_use("launched"));
-        hub.mark_revision_delivered("c1", &asked.id);
-        assert_eq!(store.meta(REVISIONS_KEY).unwrap(), before);
         assert_eq!(
             try_write_as(&hub, "c2", "session:named"),
             Err(SESSION_NOT_SAVED.to_owned())
         );
-        // Others go on.
-        write_as(&hub, "c3", "session:other");
+
+        // Another session's draft is closed meanwhile: what the user asked for it is stored.
+        hub.request_revision(&other.id, "longer").unwrap();
+        let early = restarted();
+        assert!(early.pending_proposal("c3").is_none());
+        assert_eq!(early.revision("c3").unwrap().feedback, "longer");
+        assert_eq!(owner(&early, "c3").0, "session:other");
+        assert_eq!(early.take_outcomes(&["session:other".to_owned()]).len(), 1);
+        // The saved run knows its session by the old id only.
+        assert_eq!(owner(&early, "c1").0, "session:launched");
+        assert_eq!(
+            early.take_outcomes(&["session:launched".to_owned()]).len(),
+            1
+        );
+        assert_eq!(early.free_writing("c1").unwrap().holder, holder("launched"));
+
         hub.runs_saved();
         assert!(hub.store_session("named"));
-        assert!(hub.revision("c1").unwrap().delivered);
-        assert_ne!(store.meta(REVISIONS_KEY).unwrap(), before);
+        let late = restarted();
+        let named = ("session:named".to_owned(), Some("named".to_owned()));
+        assert_eq!(owner(&late, "c1"), named);
+        assert_eq!(late.take_outcomes(&["session:named".to_owned()]).len(), 1);
+        assert_eq!(late.free_writing("c1").unwrap().holder, holder("named"));
         write_as(&hub, "c2", "session:named");
     }
 

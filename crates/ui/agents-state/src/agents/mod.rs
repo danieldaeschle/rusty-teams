@@ -288,7 +288,14 @@ pub fn can_open_panel_session(agent_id: &str, session_id: Option<&str>, cx: &App
         && runs_handle(cx).is_some_and(|runs| runs.read(cx).settings().can_open_session(agent_id))
 }
 
-pub fn open_panel_session(agent_id: &str, session_id: &str, cx: &mut App) -> bool {
+/// Opens a terminal on the panel's session, in `environment`: the one the caller checked the
+/// session to be in.
+pub fn open_panel_session(
+    agent_id: &str,
+    session_id: &str,
+    environment: &Environment,
+    cx: &mut App,
+) -> bool {
     let Some(settings) = runs_handle(cx).map(|runs| runs.read(cx).settings().clone()) else {
         return false;
     };
@@ -296,6 +303,7 @@ pub fn open_panel_session(agent_id: &str, session_id: &str, cx: &mut App) -> boo
         agent_id,
         agents::ANSWER_WORKING_DIR,
         session_id,
+        Some(environment),
         &settings,
         cx,
     )
@@ -312,29 +320,41 @@ fn open_run_session(
     settings: &AgentSettings,
     cx: &mut App,
 ) -> bool {
-    spawn_open_session(&run.agent_id, &run.working_dir, session_id, settings, cx)
+    spawn_open_session(
+        &run.agent_id,
+        &run.working_dir,
+        session_id,
+        None,
+        settings,
+        cx,
+    )
 }
 
 fn spawn_open_session(
     agent_id: &str,
     working_dir: &str,
     session_id: &str,
+    environment: Option<&Environment>,
     settings: &AgentSettings,
     cx: &mut App,
 ) -> bool {
-    let Some(profile) = settings
+    let Some(mut profile) = settings
         .agents
         .iter()
         .find(|profile| profile.id == agent_id)
+        .cloned()
     else {
         raise_notice(tr("agent_run.agent_gone"), cx);
         return false;
     };
+    if let Some(environment) = environment {
+        profile.environment = environment.clone();
+    }
     let action = AgentAction {
         working_dir: working_dir.to_owned(),
         ..AgentAction::default()
     };
-    let spawned = agents::open_session_invocation(profile, &action, session_id)
+    let spawned = agents::open_session_invocation(&profile, &action, session_id)
         .map_err(|error| errors::describe_invocation(&error))
         .and_then(|invocation| {
             let mut command = std::process::Command::new(&invocation.program);

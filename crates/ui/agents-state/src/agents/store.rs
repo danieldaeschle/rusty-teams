@@ -128,10 +128,11 @@ pub struct PanelTurnWrite {
     /// or a save returned it). A committed turn the store no longer holds was trimmed by the turn
     /// limit or cleared by New chat, and is not added back.
     pub committed: bool,
-    /// The generation of the chat the turn belongs to: the one it was asked in, or the New chat
-    /// its answer outlived. A save that finds a newer generation stored adds only turns of that
-    /// one: the others were answered before New chat, which cleared them.
-    pub generation: u64,
+    /// The generations of the chat the turn belongs to: the one it was asked in, and every New
+    /// chat its answer outlived (which of them is stored was not known then). A save that finds a
+    /// newer generation stored adds only turns of that one: the others were answered before New
+    /// chat, which cleared them.
+    pub generations: Vec<u64>,
 }
 
 /// One view's save of its transcript, merged into the stored record by turn identity.
@@ -783,7 +784,7 @@ fn merge_panel_write(
         let mut turns: Vec<SavedPanelTurn> = write
             .turns
             .into_iter()
-            .filter(|turn| !stale || turn.generation == generation)
+            .filter(|turn| !stale || turn.generations.contains(&generation))
             .map(|write| write.turn)
             .collect();
         retain_latest_turns(&mut turns);
@@ -917,7 +918,7 @@ fn merge_panel_write(
         // was stored before it.
         write
             .turns
-            .retain(|turn| turn.generation == existing.generation);
+            .retain(|turn| turn.generations.contains(&existing.generation));
         for turn in &mut write.turns {
             turn.committed = false;
         }
@@ -1348,12 +1349,12 @@ mod tests {
                 .map(|turn| PanelTurnWrite {
                     turn: turn.clone(),
                     committed: true,
-                    generation,
+                    generations: vec![generation],
                 })
                 .chain(started.iter().map(|turn| PanelTurnWrite {
                     turn: turn.clone(),
                     committed: false,
-                    generation,
+                    generations: vec![generation],
                 }))
                 .collect(),
         }
@@ -1364,7 +1365,7 @@ mod tests {
     fn outliving(turns: &[SavedPanelTurn]) -> PanelSessionWrite {
         let mut save = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], turns);
         for turn in &mut save.turns {
-            turn.generation = 7;
+            turn.generations.push(7);
         }
         save
     }

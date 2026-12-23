@@ -1270,7 +1270,7 @@ agents:
     mcp_flag: MCP yapılandırma bayrağı
     mcp_flag_hint: Teams MCP uç noktasını agent'a iletir. Boş = yok.
     teams_tools: "Teams araçları"
-    teams_tools_detail: "Bu agent'ın mesaj eylemleri sohbetlerinizi okuyabilir ve yanıt taslakları hazırlayabilir."
+    teams_tools_detail: "Bu agent'ın mesaj eylemleri sohbetlerinizi okuyabilir ve yanıt taslakları hazırlayabilir. İnceleme olmadan sizin adınıza mesaj gönderebilir, düzenleyebilir ve silebilir, tepki verebilir ve toplantı oluşturabilir."
     model: Model
     model_hint: Yüklenen bir modeli seçin veya bir kimlik yazın. Yeniden yüklemek için URL veya anahtar alanından çıkın.
     models_many: "%{count} model"
