@@ -141,6 +141,7 @@ settings:
     diagnostics: "التشخيصات"
     install: "تثبيت"
     meetings_and_calls: "الاجتماعات والمكالمات"
+    out_of_office: "خارج المكتب"
     people: "الأشخاص"
     ringtones: "نغمات الرنين"
     server: "الخادم"
@@ -255,6 +256,17 @@ settings:
     sign_in_browser_detail: "يعمل Teams في ملف خاص به في هذا المتصفح، مخفي بعد تسجيل الدخول. التلقائي يأخذ متصفحك الافتراضي إذا كان مبنيًا على Chromium أو Firefox. تغييره يعيد تشغيل التطبيق."
     sign_in_browser_port_note: "يحافظ هذا المتصفح على منفذ تصحيح محلي مفتوح، يمكن لبرامج أخرى على هذا الحاسوب استخدامه للتحكم في جلسة Teams الخاصة بك. متصفح مبني على Chromium يتجنب ذلك."
     sign_in_browser_automatic: تلقائي
+    sign_in_browser_other: متصفح آخر…
+    sign_in_browser_path: مسار المتصفح
+    sign_in_browser_path_detail: "مسار ملف تنفيذي لمتصفح مبني على Firefox أو Chromium، أو حزمة ‎.app‎ على macOS. استخدمه لمتصفح على قرص آخر أو خارج المجلدات المفحوصة."
+    sign_in_browser_path_placeholder: مسار ملف المتصفح التنفيذي أو حزمة ‎.app‎
+    sign_in_browser_path_use: استخدم هذا المتصفح
+    sign_in_browser_path_empty: أدخل مسار متصفح.
+    sign_in_browser_path_not_found: لم يُعثر على متصفح في هذا المسار.
+    sign_in_browser_path_not_executable: لا يمكن تشغيل الملف في هذا المسار.
+    sign_in_browser_path_unsupported: هذا ليس متصفحًا مدعومًا مبنيًا على Chromium أو Firefox.
+    sign_in_browser_path_save_failed: تعذّر حفظ اختيار المتصفح.
+    sign_in_browser_restart_failed: تعذّرت إعادة تشغيل التطبيق لاستخدام المتصفح الجديد.
     external_browser: افتح الروابط وتسجيل الدخول لجوجل بـ
     external_browser_detail: لا يغيّر متصفح جلسة Teams.
     external_browser_system: الافتراضي للنظام
@@ -268,6 +280,11 @@ settings:
     behavior_auto: ترجمة تلقائية لجميع الرسائل
     behavior_never: لا تترجم أبداً
     never_translate: لا تترجم الرسائل بهذه اللغات
+    out_of_office: "خارج المكتب"
+    out_of_office_detail: "إعداد الردود التلقائية ورسالة خارج المكتب"
+    out_of_office_on: "الردود التلقائية قيد التشغيل"
+    out_of_office_scheduled: "مجدول: %{start} – %{end}"
+    schedule: "جدولة"
     spellcheck: فحص الإملاء
     spellcheck_detail: "ضع خطاً تحت الكلمات الخاطئة إملائياً في مربع الكتابة"
     spellcheck_languages: اللغات
@@ -1387,6 +1404,7 @@ status:
   clear_after: مسح رسالة الحالة بعد
   show_when_messaged: إظهار عندما يرسل لي الناس رسائل
   clear_message: مسح الرسالة
+  schedule_out_of_office: "جدولة خارج المكتب"
 downloads:
   title: "التنزيلات"
   empty: "تظهر الملفات التي تنزلها من المحادثات والقنوات هنا."
@@ -2943,3 +2961,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "استجابة غير متوقعة: %{error}"
     launch: "فشل التشغيل: %{error}"
+out_of_office:
+  title: "خارج المكتب"
+  turn_on: "تشغيل الردود التلقائية"
+  intro: "قم بإعداد رسالة لإبلاغ الآخرين بأنك في إجازة أو غير متاح للرد. ستتم أيضًا مزامنة حالة خارج المكتب مع تقويم Outlook."
+  message_label: "رسالة خارج المكتب"
+  message_info: "ستظهر رسالتك عندما يتواصل معك الأشخاص في Teams أو يفتحون ملفك الشخصي. كما سيتم إرسالها كرد تلقائي في Outlook."
+  message_placeholder: "اكتب رسالة خارج المكتب هنا"
+  outside_org: "إرسال ردود إلى خارج مؤسستي"
+  contacts_only: "إلى جهات الاتصال الخاصة بي فقط"
+  all_outside: "جميع المرسلين الخارجيين"
+  external_placeholder: "اكتب رسالة خارج المكتب للأشخاص من خارج مؤسستك"
+  time_period: "إرسال الردود خلال فترة زمنية فقط"
+  start: "البداية"
+  end: "النهاية"
+  err_empty_message: "أدخل رسالة رد تلقائي"
+  err_order: "ينبغي أن يكون وقت الانتهاء لاحقًا لوقت البدء"
+  err_date: "اختر تاريخ البداية وتاريخ النهاية"
+  err_time: "أدخل وقت بداية ووقت نهاية صالحين"
+  loading: "جارٍ تحميل إعدادات خارج المكتب..."
+  load_failed: "تعذر تحميل إعدادات خارج المكتب"
+  saving: "جارٍ الحفظ..."
+  save_failed: "تعذر حفظ إعدادات خارج المكتب"
+  conflict: "تغيرت إعدادات خارج المكتب في Outlook. أُعيد تحميل أحدث الإعدادات."

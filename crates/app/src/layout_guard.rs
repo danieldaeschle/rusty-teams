@@ -7524,6 +7524,198 @@ pub(crate) mod frames {
             .collect();
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
+
+    #[gpui_kit::test]
+    fn out_of_office_opens_from_status_dialog_and_general_settings(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.request_status_message(cx));
+        });
+        collect(&mut visual, Some("status-message-schedule-oof"));
+        let schedule_link = visual
+            .debug_bounds("status-message-schedule-oof")
+            .expect("schedule out of office link in status message dialog");
+        visual.simulate_click(schedule_link.center(), Default::default());
+        collect(&mut visual, Some("out-of-office-form"));
+        assert!(
+            visual.debug_bounds("out-of-office-form").is_some(),
+            "out of office dialog opened from status message dialog"
+        );
+        let cancel = visual
+            .debug_bounds("out-of-office-cancel")
+            .expect("cancel button");
+        visual.simulate_click(cancel.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("out-of-office-form").is_none());
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.open_settings(SettingsSection::General, cx)
+            });
+        });
+        collect(&mut visual, Some(SETTINGS_BODY));
+        let settings_body = visual.debug_bounds(SETTINGS_BODY).expect("settings body");
+        visual.simulate_event(ScrollWheelEvent {
+            position: settings_body.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
+            ..Default::default()
+        });
+        collect(&mut visual, Some("settings-out-of-office"));
+        let settings_button = visual
+            .debug_bounds("settings-out-of-office")
+            .expect("out of office button in General settings");
+        visual.simulate_click(settings_button.center(), Default::default());
+        collect(&mut visual, Some("out-of-office-form"));
+        assert!(
+            visual.debug_bounds("out-of-office-form").is_some(),
+            "out of office dialog opened from General settings"
+        );
+        let toggle = visual
+            .debug_bounds("out-of-office-toggle")
+            .expect("toggle switch");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, None);
+        let save = visual
+            .debug_bounds("out-of-office-save")
+            .expect("save button");
+        visual.simulate_click(save.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(
+            visual.debug_bounds("out-of-office-error").is_none(),
+            "Save is off while there is no reply to send"
+        );
+        let toggle = visual
+            .debug_bounds("out-of-office-toggle")
+            .expect("toggle switch");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, None);
+        let toggle = visual
+            .debug_bounds("out-of-office-toggle")
+            .expect("toggle switch");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, None);
+        visual.simulate_input("Out for vacation");
+
+        let save = visual
+            .debug_bounds("out-of-office-save")
+            .expect("save button");
+        visual.simulate_click(save.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("out-of-office-form").is_none());
+        let saved = state.read_with(&visual, |state, _| {
+            (
+                state.out_of_office.clone(),
+                state.own_status.out_of_office,
+                state.own_status.out_of_office_note.clone(),
+            )
+        });
+        assert!(
+            saved
+                .0
+                .as_ref()
+                .is_some_and(|oof| oof.enabled && !oof.scheduled)
+        );
+        assert!(saved.1);
+        assert_eq!(saved.2.as_deref(), Some("Out for vacation"));
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                let entry = state
+                    .profiles
+                    .entry(crate::demo::DEMO_USER_ID.to_owned())
+                    .or_default();
+                entry.fetching = true;
+                entry.profile =
+                    crate::demo_profiles::profile(crate::demo::DEMO_USER_ID).map(Arc::new);
+                state.open_profile_card(crate::demo::DEMO_USER_ID, point(px(600.), px(200.)), cx);
+            });
+        });
+        collect(&mut visual, Some("profile-status"));
+        assert!(visual.debug_bounds("profile-status").is_some());
+        visual.simulate_keystrokes("escape");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("profile-status").is_none());
+
+        let future_start = chrono::Utc::now() + chrono::Duration::hours(24);
+        let future_end = future_start + chrono::Duration::hours(24);
+        visual.update(|_, cx| {
+            state.update(cx, |state, _| {
+                if let Some(oof) = &mut state.out_of_office {
+                    oof.start = future_start;
+                    oof.end = future_end;
+                }
+            });
+        });
+        let settings_button = visual
+            .debug_bounds("settings-out-of-office")
+            .expect("out of office button still reachable in General settings");
+        visual.simulate_click(settings_button.center(), Default::default());
+        collect(&mut visual, Some("out-of-office-form"));
+
+        let outside_org = visual
+            .debug_bounds("out-of-office-outside-org")
+            .expect("outside organization checkbox");
+        let scheduled = visual
+            .debug_bounds("out-of-office-scheduled")
+            .expect("scheduled checkbox");
+        assert!(
+            outside_org.top() < scheduled.top(),
+            "outside organization ({outside_org:?}) must appear above scheduled ({scheduled:?})"
+        );
+        visual.simulate_click(outside_org.center(), Default::default());
+        collect(&mut visual, None);
+        let scheduled = visual
+            .debug_bounds("out-of-office-scheduled")
+            .expect("scheduled checkbox");
+        visual.simulate_click(scheduled.center(), Default::default());
+        collect(&mut visual, Some("out-of-office-all-outside"));
+
+        visual.simulate_resize(size(px(640.), px(480.)));
+        let compact_tags = collect(&mut visual, Some("out-of-office-all-outside"));
+        let compact_window = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(640.), px(480.)),
+        };
+        let found: Vec<_> = violations(&compact_tags, compact_window, &GUARDED)
+            .into_iter()
+            .filter(|(key, _)| !key.starts_with("title-bar"))
+            .collect();
+        assert!(
+            found.is_empty(),
+            "layout violations at 640x480 with expanded out of office dialog: {found:?}"
+        );
+        let dialog0 = visual.debug_bounds("dialog-0").expect("dialog bounds");
+        assert!(
+            dialog0.right() <= compact_window.right() + px(TOLERANCE)
+                && dialog0.bottom() <= compact_window.bottom() + px(TOLERANCE),
+            "dialog {dialog0:?} overflows 640x480 window {compact_window:?}"
+        );
+
+        let save = visual
+            .debug_bounds("out-of-office-save")
+            .expect("save button");
+        visual.simulate_click(save.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("out-of-office-form").is_none());
+        let scheduled_saved = state.read_with(&visual, |state, _| {
+            (
+                state.out_of_office.clone(),
+                state.own_status.out_of_office,
+                state.own_status.out_of_office_note.clone(),
+            )
+        });
+        assert!(scheduled_saved.0.as_ref().is_some_and(|oof| {
+            oof.enabled
+                && oof.send_outside_org
+                && oof.scheduled
+                && oof.internal_message == "Out for vacation"
+        }));
+        assert!(!scheduled_saved.1);
+        assert_eq!(scheduled_saved.2, None);
+    }
 }
 
 #[test]

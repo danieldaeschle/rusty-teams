@@ -9,6 +9,7 @@ use teams_core::MentionInput;
 
 use super::{ConversationView, ReactionAttempt, ReactionChange};
 use crate::agent_api::{self, ProposalEntry};
+use crate::agent_direct::files_refusal;
 use crate::i18n::tr;
 use crate::rows::reaction_glyph;
 use crate::views::attachment_tray::Destination;
@@ -188,6 +189,11 @@ impl ConversationView {
             return;
         };
         let (images, files) = mcp::stored_attachments(stored);
+        // Send would drop the files, and the revision with them is gone once it is loaded.
+        if let Some(reason) = files_refusal(self.app.read(cx), &conversation_id, &files) {
+            self.show_notice(&reason, cx);
+            return;
+        }
         let pictures = images
             .into_iter()
             .map(|image| (image.name, image.bytes.to_vec()))
@@ -353,6 +359,10 @@ impl ConversationView {
         cx: &App,
     ) -> Result<(), String> {
         let state = self.app.read(cx);
+        let proposal = &entry.proposal;
+        if let Some(reason) = files_refusal(state, &proposal.conversation_id, &proposal.files) {
+            return Err(reason);
+        }
         if state.mode.read_only || !agent_api::owns_store(&state.store, cx) {
             return Err(tr("proposal.read_only"));
         }
@@ -679,7 +689,7 @@ mod tests {
 
     use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
     use mcp::{AgentHub, NewProposal, ProposalFile};
-    use store::{ChannelRecord, Store, TeamRecord};
+    use store::{ChannelRecord, ChatRecord, MemberRecord, Store, TeamRecord};
     use teams_core::{AnnouncementBanner, BannerBackground, Draft};
 
     use super::ConversationView;
@@ -775,6 +785,68 @@ mod tests {
                 assert!(view.pending_proposal(cx).is_none(), "an empty post");
                 assert_eq!(view.subject.read(cx).value().as_ref(), "Release 43");
                 assert!(!composer.read(cx).is_empty(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_draft_with_files_stays_on_its_card_in_a_chat_with_an_outsider(cx: &mut TestAppContext) {
+        const CHAT: &str = "19:mixed@thread.v2";
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (sender, _ui) = tokio::sync::mpsc::unbounded_channel();
+        AgentHub::new(store.clone(), Default::default(), sender)
+            .add_proposal(NewProposal {
+                conversation_id: CHAT.into(),
+                text: "The report".into(),
+                files: vec![ProposalFile {
+                    name: "report.md".into(),
+                    path: None,
+                    bytes: Arc::new(b"# Report".to_vec()),
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        cx.update(|cx| agent_api::init(store.clone(), true, cx));
+        let app = cx.new(|_| {
+            let mode = Mode {
+                demo: true,
+                ..Default::default()
+            };
+            let mut state = AppState::new(store, mode);
+            state.sidebar.chats = vec![ChatRecord {
+                id: CHAT.into(),
+                kind: "group".into(),
+                members: vec![MemberRecord {
+                    user_id: Some("ann".into()),
+                    display_name: "Ann".into(),
+                }],
+                ..Default::default()
+            }];
+            state.directory.external.insert("ann".into(), None);
+            state.selection = Some(Selection::Chat(CHAT.into()));
+            state
+        });
+        let (window, view) = cx.update(|cx| {
+            let app = app.clone();
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.edit_proposal(window, cx);
+                assert!(view.pending_proposal(cx).is_some());
+                assert!(view.composer.read(cx).is_empty(cx));
+            });
+            app.update(cx, |app, _| app.directory.external.clear());
+            view.update(cx, |view, cx| {
+                view.edit_proposal(window, cx);
+                assert!(view.pending_proposal(cx).is_none());
+                assert!(!view.composer.read(cx).is_empty(cx));
             });
         })
         .unwrap();

@@ -26,6 +26,15 @@ use teams_core::{AdaptiveCard, JumpPlan, LinkPreview, WindowDirection, is_notes_
 /// How long an opened conversation may take to build its rows before the skeleton shows.
 const SKELETON_AFTER: Duration = Duration::from_millis(150);
 
+/// Idle only when the last sample was idle too, so the next active sample retries the read.
+pub(super) fn user_active(cx: &App) -> bool {
+    cx.try_global::<UserInputHandle>()
+        .is_none_or(|input| input.0.active_now())
+        || cx
+            .try_global::<UserActive>()
+            .is_some_and(|active| *active.0.borrow())
+}
+
 impl ConversationView {
     pub(super) fn open(
         &mut self,
@@ -1593,17 +1602,10 @@ impl ConversationView {
             }
             Selection::Channel(channel_id) => channel_unread(&state.sidebar, channel_id),
         };
-        // Refuse only when the last sample was idle too, so the next active sample retries the read.
-        let user_active = cx
-            .try_global::<UserInputHandle>()
-            .is_none_or(|input| input.0.active_now())
-            || cx
-                .try_global::<UserActive>()
-                .is_some_and(|active| *active.0.borrow());
         let Some(plan) = plan_read(
             self.window_active,
             self.covered,
-            user_active,
+            user_active(cx),
             unread,
             trigger,
         ) else {
