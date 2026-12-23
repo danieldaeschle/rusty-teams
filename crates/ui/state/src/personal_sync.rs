@@ -23,6 +23,7 @@ use teams_core::native::{
 };
 use teams_core::{CoreEvent, chat_record, message_record};
 
+use crate::account_context::{AccountContext, TeamsContext};
 use crate::backend::{BackendEvent, ConnectionState, EventSender};
 
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
@@ -1704,6 +1705,24 @@ pub(crate) fn kept_sign_in_is(store: &Store, typed: &str) -> Option<bool> {
     Some(account.is_some_and(|account| session::personal_accounts_match(&account, typed)))
 }
 
+/// The account a personal start signs in: the handoff name, else the one the profile was last
+/// signed in with. The typed email counts only until somebody has signed in: that sign-in may have
+/// ended in another account. `None` for a work start.
+pub fn login_hint(store: &Store, context: &AccountContext) -> Option<String> {
+    if context.context != TeamsContext::Personal {
+        return None;
+    }
+    let handoff = context.personal_account.as_deref().map(str::trim);
+    if let Some(account) = handoff.filter(|account| account.contains('@')) {
+        return Some(account.to_owned());
+    }
+    match meta_text(store, PERSONAL_CACHE_ACCOUNT_LIVE) {
+        Some(live) => live.contains('@').then_some(live),
+        None if meta_text(store, META_USER_ID).is_some() => None,
+        None => context.typed_email().map(str::to_owned),
+    }
+}
+
 /// Binds the cache to the session that owns it. A cache that already names another user keeps
 /// that owner, even when the previous account name was never saved.
 pub(crate) fn bind_personal_cache_identity(
@@ -2171,6 +2190,44 @@ mod tests {
     use store::{ChatRecord, MemberRecord, MessageRecord};
 
     use super::*;
+
+    #[test]
+    fn the_typed_email_names_the_personal_sign_in_until_somebody_has_signed_in() {
+        let store = Store::open_in_memory().unwrap();
+        let mut context = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: "grace@example.test".to_owned(),
+            personal_account: None,
+        };
+        let hint = |context: &AccountContext| login_hint(&store, context);
+        assert_eq!(hint(&context).as_deref(), Some("grace@example.test"));
+
+        store.set_meta(META_USER_ID, "user-1").unwrap();
+        assert_eq!(hint(&context), None);
+        store
+            .set_meta(PERSONAL_CACHE_ACCOUNT_LIVE, "ada@example.test")
+            .unwrap();
+        assert_eq!(hint(&context).as_deref(), Some("ada@example.test"));
+
+        context.personal_account = Some(" joan@example.test ".to_owned());
+        assert_eq!(hint(&context).as_deref(), Some("joan@example.test"));
+
+        context.context = TeamsContext::Work;
+        assert_eq!(hint(&context), None);
+    }
+
+    #[test]
+    fn a_personal_start_without_an_email_names_nobody() {
+        let store = Store::open_in_memory().unwrap();
+        for account_key in ["", "not-a-mail"] {
+            let context = AccountContext {
+                context: TeamsContext::Personal,
+                account_key: account_key.to_owned(),
+                personal_account: None,
+            };
+            assert_eq!(login_hint(&store, &context), None);
+        }
+    }
 
     #[test]
     fn a_kept_sign_in_is_known_by_the_account_seen_last() {

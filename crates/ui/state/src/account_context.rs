@@ -129,15 +129,6 @@ impl AccountContext {
         key.contains('@').then_some(key)
     }
 
-    /// The account a personal start signs in: the handoff name, else the typed email.
-    pub fn personal_login_hint(&self) -> Option<&str> {
-        self.personal_account
-            .as_deref()
-            .map(str::trim)
-            .filter(|account| account.contains('@'))
-            .or_else(|| self.typed_email())
-    }
-
     /// Empties a typed email in the file at `path` and keeps the rest of the context. Once a
     /// sign-in has finished that email names nobody: the sign-in may have ended in another account.
     pub fn forget_typed_email(path: &Path) -> std::io::Result<()> {

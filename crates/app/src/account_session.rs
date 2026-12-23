@@ -40,7 +40,7 @@ pub struct AccountSession {
     #[cfg(windows)]
     os_sso: bool,
     #[cfg(windows)]
-    login_hint: Option<String>,
+    account_context: AccountContext,
     presence: presence_link::Unregister,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     browser: Option<crate::linux_browser::BrowserHost>,
@@ -175,9 +175,7 @@ impl AccountSession {
             #[cfg(windows)]
             os_sso,
             #[cfg(windows)]
-            login_hint: (context == TeamsContext::Personal)
-                .then(|| account_context.personal_login_hint().map(str::to_owned))
-                .flatten(),
+            account_context,
             presence: presence_link::Unregister::default(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: None,
@@ -244,6 +242,13 @@ impl AccountSession {
         self.events = Some(receiver);
     }
 
+    /// Names the account to the first page of a personal start (ADR 0031).
+    #[cfg(windows)]
+    fn login_hint(&self) -> Arc<dyn Fn() -> Option<String> + Send + Sync> {
+        let (store, context) = (self.store.clone(), self.account_context.clone());
+        Arc::new(move || state::personal_sync::login_hint(&store, &context))
+    }
+
     #[cfg(windows)]
     fn transport(
         &mut self,
@@ -263,7 +268,7 @@ impl AccountSession {
             let transport = webview::start(webview::HostConfig {
                 user_data_folder,
                 os_sso: self.os_sso,
-                login_hint: self.login_hint.clone(),
+                login_hint: self.login_hint(),
                 window_title: sign_in_title,
                 log: |line| app_base::diagnostics::record(line),
                 apps: match self.context {

@@ -43,14 +43,17 @@ const LOGIN_PROMPT_INTERVAL: Duration = Duration::from_secs(600);
 const WINDOW_WIDTH: i32 = 1100;
 const WINDOW_HEIGHT: i32 = 800;
 
-#[derive(Debug, Clone)]
+pub type LoginHint = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
+#[derive(Clone)]
 pub struct HostConfig {
     pub user_data_folder: PathBuf,
     /// OS single sign-on for the sign-in webview. Off once a consumer token was refused, so the
     /// account picker shows instead of the Windows account signing in again.
     pub os_sso: bool,
-    /// The account that the first page signs in, when one is known.
-    pub login_hint: Option<String>,
+    /// The account that the first page signs in, when one is known. Read at every start of the
+    /// views: the sign-in may have ended in another account than the one named before.
+    pub login_hint: LoginHint,
     pub window_title: String,
     pub log: fn(&str),
     /// Work or personal surface(s) this host opens and parks (ADR 0031).
@@ -214,8 +217,8 @@ fn create_windows(title: &str, apps: &[App]) -> windows::core::Result<HashMap<Ap
 }
 
 fn load(shared: &Rc<Shared>) {
-    let login_hint = shared.config.login_hint.as_deref();
-    match create_views(shared, |app| app.start_url_for(login_hint)) {
+    let login_hint = (shared.config.login_hint)();
+    match create_views(shared, |app| app.start_url_for(login_hint.as_deref())) {
         Ok(()) => shared.state.send_modify(|state| {
             state.ready = true;
             state.failure = None;
@@ -824,10 +827,11 @@ fn wake_views(shared: &Rc<Shared>, full: Option<App>) {
     shared.waking.set(true);
     let outcome = create_views(shared, |app| {
         if Some(app) == full {
-            app.start_url_for(shared.config.login_hint.as_deref())
+            app.start_url(false)
         } else {
-            app.park_url(false).to_owned()
+            app.park_url(false)
         }
+        .to_owned()
     });
     shared.waking.set(false);
     match outcome {
