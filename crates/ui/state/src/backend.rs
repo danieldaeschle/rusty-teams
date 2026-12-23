@@ -1067,10 +1067,10 @@ async fn refresh_loop(
                     clock.record(resync, started, true, false);
                     continue;
                 }
-                let folders = engine.refresh_folders().await;
+                let folder_list = engine.refresh_folder_list().await;
                 // A guest org's refusal has its own sign-in window.
                 if open_guest.is_none() {
-                    let error = folders.as_ref().err().map(ToString::to_string);
+                    let error = folder_list.as_ref().err().map(ToString::to_string);
                     let read = folder_login.read_ended(error.as_deref(), Instant::now());
                     if let Some(line) = read.line {
                         crate::diagnostics::record(line);
@@ -1087,8 +1087,10 @@ async fn refresh_loop(
                         let _ = events.send(BackendEvent::Connection(state));
                     }
                 }
+                let folders = engine.finish_folder_refresh(folder_list).await;
                 let folder_chats = engine.fill_folder_chats().await;
                 if let Err(error) = &folder_chats {
+                    folder_login.sync_failed(&error.to_string());
                     crate::diagnostics::record(format!("sync: folder chats unavailable: {error}"));
                 }
                 // A transient folder-chat failure must shorten the next full read the same
