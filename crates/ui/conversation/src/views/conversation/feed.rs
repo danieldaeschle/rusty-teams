@@ -10,7 +10,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
+use crate::app_state::Selection;
 use crate::chat_settings_actions::ChannelPostOrder;
+use crate::sidebar_model::{ChannelKind, channel_kind_of};
 
 use super::{ConversationView, ViewMode};
 use crate::i18n::tr;
@@ -48,8 +50,21 @@ impl ConversationView {
                 .is_some_and(|current| current.mode == ViewMode::ThreadList)
     }
 
+    pub(super) fn channel_kind(&self, cx: &App) -> ChannelKind {
+        match self.current.as_ref().map(|current| &current.selection) {
+            Some(Selection::Channel(channel_id)) => {
+                channel_kind_of(&self.app.read(cx).sidebar, channel_id)
+            }
+            _ => ChannelKind::Posts,
+        }
+    }
+
+    /// A Threads channel reads like a chat, the newest at the bottom, whatever the setting says.
     pub(super) fn channel_post_order(&self, cx: &App) -> ChannelPostOrder {
-        self.app.read(cx).channel_post_order
+        match self.channel_kind(cx) {
+            ChannelKind::Threads => ChannelPostOrder::OldestFirst,
+            ChannelKind::Posts => self.app.read(cx).channel_post_order,
+        }
     }
 
     pub(super) fn feed_newest_first(&self, cx: &App) -> bool {

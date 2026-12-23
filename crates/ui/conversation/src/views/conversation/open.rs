@@ -15,7 +15,7 @@ use crate::rows::{
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
-use crate::sidebar_model::{ChannelKind, channel_kind_of, channel_unread};
+use crate::sidebar_model::channel_unread;
 use crate::views::app_hooks::{UserActive, UserInputHandle};
 use chrono::{DateTime, Local, Utc};
 use std::collections::{HashMap, HashSet};
@@ -979,12 +979,7 @@ impl ConversationView {
             missing_thread: current.missing_thread,
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
-            channel_kind: match &current.selection {
-                Selection::Channel(channel_id) => {
-                    channel_kind_of(&self.app.read(cx).sidebar, channel_id)
-                }
-                Selection::Chat(_) => ChannelKind::Posts,
-            },
+            channel_kind: self.channel_kind(cx),
         })
     }
     pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {

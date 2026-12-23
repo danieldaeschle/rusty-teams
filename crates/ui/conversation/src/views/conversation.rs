@@ -1302,7 +1302,7 @@ impl ConversationView {
             AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.refresh_rows(cx),
             AppEvent::ChatSettings => {
-                let order = self.channel_post_order(cx);
+                let order = self.app.read(cx).channel_post_order;
                 let order_changed = order != self.last_channel_post_order;
                 self.last_channel_post_order = order;
                 if order_changed {
