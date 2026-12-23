@@ -440,6 +440,33 @@ pub(crate) struct ScannedEvent {
     pub visibility: EventVisibility,
 }
 
+/// Whether the event may reach these writers: revision feedback only goes to the connection it
+/// was addressed to, so another connection that can read the conversation cannot take over the work.
+fn revision_addressed_to(event: &Event, state: &HubState, writers: Option<&[String]>) -> bool {
+    let (
+        EventKind::ProposalResolved {
+            proposal_id,
+            conversation_id,
+            outcome: Outcome::RevisionRequested,
+            ..
+        },
+        Some(writers),
+    ) = (&event.kind, writers)
+    else {
+        return true;
+    };
+    state
+        .revisions
+        .get(conversation_id)
+        .is_some_and(|revision| {
+            revision.proposal_id == *proposal_id
+                && revision
+                    .writer
+                    .as_ref()
+                    .is_some_and(|writer| writers.contains(writer))
+        })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiEvent {
     ProposalChanged(Proposal),
@@ -1087,6 +1114,12 @@ impl AgentHub {
             .filter(|deadline| *deadline > Instant::now())
     }
 
+    /// Marks the poll-delivered proposal outcomes as seen, the same as the legacy tool response
+    /// does, so a poll-only client neither repeats the work nor lets another writer take over.
+    pub fn poll_delivered(&self, proposal_ids: &[&str], writers: &[String]) {
+        self.forget_outcomes(proposal_ids, writers);
+    }
+
     /// The writer a revision belongs to, also for one saved before writers were stored.
     pub fn revision_writer(&self, revision: &Revision) -> Option<String> {
         scoped_writer(
@@ -1495,8 +1528,13 @@ impl AgentHub {
 
     /// Events after `since` with their strict visibility, plus whether the ring buffer had
     /// already dropped events the caller asked for. Events with a failed lookup are returned as
-    /// `Unknown` so the subscription can decide whether they are in scope.
-    pub(crate) fn events_since(&self, since: u64) -> (Vec<ScannedEvent>, bool) {
+    /// `Unknown` so the subscription can decide whether they are in scope. `writers` narrows
+    /// revision feedback to the connection it was addressed to, as the wait tool does.
+    pub(crate) fn events_since(
+        &self,
+        since: u64,
+        writers: Option<&[String]>,
+    ) -> (Vec<ScannedEvent>, bool) {
         let state = self.lock();
         let policy = effective_policy(&state);
         let dropped = state
@@ -1507,6 +1545,7 @@ impl AgentHub {
             .events
             .iter()
             .filter(|event| event.seq > since)
+            .filter(|event| revision_addressed_to(event, &state, writers))
             .map(|event| ScannedEvent {
                 event: event.clone(),
                 visibility: match event.kind.visible_to_events(&self.store, &policy) {
@@ -1660,27 +1699,7 @@ impl AgentHub {
             .iter()
             .filter(|event| event.seq > cursor)
             .filter(|event| event.kind.visible(&policy))
-            .filter(|event| match (&event.kind, writers) {
-                (
-                    EventKind::ProposalResolved {
-                        proposal_id,
-                        conversation_id,
-                        outcome: Outcome::RevisionRequested,
-                        ..
-                    },
-                    Some(writers),
-                ) => state
-                    .revisions
-                    .get(conversation_id)
-                    .is_some_and(|revision| {
-                        revision.proposal_id == *proposal_id
-                            && revision
-                                .writer
-                                .as_ref()
-                                .is_some_and(|writer| writers.contains(writer))
-                    }),
-                _ => true,
-            })
+            .filter(|event| revision_addressed_to(event, &state, writers))
             .cloned()
             .collect();
         (events, state.last_seq.max(cursor))

@@ -423,6 +423,7 @@ pub fn poll_result_for(
     hub: &AgentHub,
     params: &Value,
     now: DateTime<Utc>,
+    writers: &[String],
 ) -> Result<CustomResult, ErrorData> {
     let params: PollParams = serde_json::from_value(params.clone()).map_err(|error| {
         ErrorData::invalid_params(format!("invalid events/poll params: {error}"), None)
@@ -481,7 +482,7 @@ pub fn poll_result_for(
             now.checked_sub_signed(age)
                 .unwrap_or(DateTime::<Utc>::MIN_UTC)
         });
-    let (scanned, mut truncated) = hub.events_since(since);
+    let (scanned, mut truncated) = hub.events_since(since, Some(writers));
     let mut matching = Vec::new();
     let mut next_seq = since;
     let mut first_expired_seq = None;
@@ -498,15 +499,16 @@ pub fn poll_result_for(
             next_seq = event.seq;
             continue;
         }
-        if cutoff.is_some_and(|cutoff| event.at < cutoff) {
-            // Expired occurrences never block replay behind a lookup failure. Truncation is
-            // decided later against the final cursor, after capping.
-            first_expired_seq.get_or_insert(event.seq);
-            next_seq = event.seq;
-            continue;
-        }
+        // Definite denials come before the age cutoff: an expired event must not change
+        // `truncated` for a subscription that may not see it.
+        let expired = cutoff.is_some_and(|cutoff| event.at < cutoff);
         match item.visibility {
             EventVisibility::Hidden => {
+                next_seq = event.seq;
+                continue;
+            }
+            EventVisibility::Unknown if expired => {
+                // Not definitely visible and too old to replay; do not block later occurrences.
                 next_seq = event.seq;
                 continue;
             }
@@ -530,11 +532,22 @@ pub fn poll_result_for(
                     next_seq = event.seq;
                     continue;
                 }
+                Err(()) if expired => {
+                    next_seq = event.seq;
+                    continue;
+                }
                 Err(()) => {
                     truncated = true;
                     break;
                 }
             }
+        }
+        if expired {
+            // Expired occurrences never block replay. Truncation is decided later against the
+            // final cursor, after capping.
+            first_expired_seq.get_or_insert(event.seq);
+            next_seq = event.seq;
+            continue;
         }
         next_seq = event.seq;
         matching.push(event);
@@ -551,6 +564,22 @@ pub fn poll_result_for(
     if first_expired_seq.is_some_and(|seq| seq <= next_seq) {
         truncated = true;
     }
+    // A delivered outcome is seen, so a poll-only client does not get the same revision again
+    // from a later tool call and no other writer takes the work over.
+    let delivered: Vec<&str> = matching
+        .iter()
+        .filter_map(|event| match &event.kind {
+            EventKind::ProposalResolved {
+                proposal_id,
+                outcome: crate::hub::Outcome::RevisionRequested,
+                ..
+            } => Some(proposal_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    if !delivered.is_empty() {
+        hub.poll_delivered(&delivered, writers);
+    }
     Ok(poll_result(
         matching,
         event_type.name,
@@ -563,6 +592,7 @@ pub fn handle_custom(
     request: &CustomRequest,
     hub: &AgentHub,
     supported: bool,
+    writers: &[String],
 ) -> Result<CustomResult, ErrorData> {
     if !supported {
         return Err(ErrorData::new(
@@ -579,7 +609,7 @@ pub fn handle_custom(
                 .ok()
                 .flatten()
                 .unwrap_or_else(|| json!({}));
-            poll_result_for(hub, &params, Utc::now())
+            poll_result_for(hub, &params, Utc::now(), writers)
         }
         other => Err(ErrorData::new(
             ErrorCode::METHOD_NOT_FOUND,
@@ -654,6 +684,7 @@ mod tests {
                 "maxEvents": 10
             }),
             Utc::now(),
+            &[],
         )
         .unwrap()
         .0;
@@ -669,6 +700,7 @@ mod tests {
             &hub,
             &json!({"name": "teams.message_received", "cursor": next}),
             Utc::now(),
+            &[],
         )
         .unwrap()
         .0;
@@ -692,6 +724,7 @@ mod tests {
                 "maxEvents": 2
             }),
             Utc::now(),
+            &[],
         )
         .unwrap()
         .0;
@@ -705,6 +738,7 @@ mod tests {
                 "cursor": first["cursor"]
             }),
             Utc::now(),
+            &[],
         )
         .unwrap()
         .0;
@@ -717,12 +751,13 @@ mod tests {
     fn poll_validates_name_arguments_and_cursor() {
         let hub = hub();
         let error =
-            poll_result_for(&hub, &json!({"name": "teams.missing"}), Utc::now()).unwrap_err();
+            poll_result_for(&hub, &json!({"name": "teams.missing"}), Utc::now(), &[]).unwrap_err();
         assert_eq!(error.code, ErrorCode(NOT_FOUND_CODE));
         let error = poll_result_for(
             &hub,
             &json!({"name": "teams.message_received", "arguments": {"bad": 1}, "cursor": "seq:0"}),
             Utc::now(),
+            &[],
         )
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
@@ -730,6 +765,7 @@ mod tests {
             &hub,
             &json!({"name": "teams.message_received", "cursor": "nope"}),
             Utc::now(),
+            &[],
         )
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
@@ -748,6 +784,7 @@ mod tests {
                 "maxAgeMs": 0
             }),
             Utc::now() + chrono::Duration::seconds(1),
+            &[],
         )
         .unwrap()
         .0;
@@ -762,10 +799,47 @@ mod tests {
                 "maxAgeMs": u64::MAX
             }),
             Utc::now(),
+            &[],
         )
         .unwrap()
         .0;
         assert_eq!(huge["truncated"], false);
+    }
+
+    #[test]
+    fn revision_feedback_only_reaches_the_writer_that_asked() {
+        let hub = hub();
+        let start = hub.events_cursor();
+        let proposal = hub
+            .add_proposal(crate::hub::NewProposal {
+                conversation_id: "c1".to_owned(),
+                text: "hi".to_owned(),
+                writer: Some("connection:a".to_owned()),
+                ..crate::hub::NewProposal::default()
+            })
+            .unwrap();
+        hub.request_revision(&proposal.id, "shorter").unwrap();
+        let poll = |writers: &[String]| {
+            poll_result_for(
+                &hub,
+                &json!({
+                    "name": "teams.proposal_resolved",
+                    "cursor": cursor_from_seq(hub.events_epoch(), start)
+                }),
+                Utc::now(),
+                writers,
+            )
+            .unwrap()
+            .0
+        };
+        let other = poll(&["connection:b".to_owned()]);
+        assert!(other["events"].as_array().unwrap().is_empty());
+        let mine = poll(&["connection:a".to_owned()]);
+        let events = mine["events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["data"]["outcome"], "revision_requested");
+        // Delivering it by poll counts as seen, so a later tool call does not repeat it.
+        assert!(hub.take_outcomes(&["connection:a".to_owned()]).is_empty());
     }
 
     #[test]
@@ -782,6 +856,7 @@ mod tests {
                 "cursor": cursor_from_seq(hub.events_epoch(), start)
             }),
             Utc::now(),
+            &[],
         )
         .unwrap()
         .0;
@@ -795,6 +870,7 @@ mod tests {
                 "cursor": first["cursor"]
             }),
             Utc::now(),
+            &[],
         )
         .unwrap()
         .0;
@@ -827,6 +903,7 @@ mod tests {
                 "maxAgeMs": 60_000
             }),
             now,
+            &[],
         )
         .unwrap()
         .0;
@@ -845,6 +922,7 @@ mod tests {
                 "maxAgeMs": 60_000
             }),
             now,
+            &[],
         )
         .unwrap()
         .0;
@@ -865,6 +943,7 @@ mod tests {
             &restarted,
             &json!({"name": "teams.message_received", "cursor": old_cursor}),
             Utc::now(),
+            &[],
         )
         .unwrap()
         .0;
@@ -876,6 +955,7 @@ mod tests {
             &restarted,
             &json!({"name": "teams.message_received", "cursor": fresh}),
             Utc::now(),
+            &[],
         )
         .unwrap()
         .0;
@@ -896,6 +976,7 @@ mod tests {
                 "cursor": cursor_from_seq(hub.events_epoch(), start)
             }),
             Utc::now(),
+            &[],
         )
         .unwrap()
         .0;
@@ -911,6 +992,7 @@ mod tests {
                 "maxAgeMs": 10_000_000_000_000_000u64
             }),
             Utc::now(),
+            &[],
         );
         assert!(huge.is_ok());
     }
@@ -927,6 +1009,7 @@ mod tests {
                 "cursor": crate::events::tests::cursor_from_seq(hub.events_epoch(), start)
             }),
             Utc::now(),
+            &[],
         )
         .unwrap_err();
         assert_eq!(error.code, ErrorCode(FORBIDDEN_CODE));
@@ -938,6 +1021,7 @@ mod tests {
                 "cursor": null
             }),
             Utc::now(),
+            &[],
         )
         .unwrap_err();
         assert_eq!(invalid.code, ErrorCode::INVALID_PARAMS);
@@ -988,6 +1072,7 @@ mod tests {
                 "cursor": cursor_from_seq(hub.events_epoch(), start)
             }),
             Utc::now(),
+            &[],
         )
         .unwrap()
         .0;
@@ -1002,6 +1087,7 @@ mod tests {
                 "cursor": cursor_from_seq(hub.events_epoch(), start)
             }),
             Utc::now(),
+            &[],
         )
         .unwrap_err();
         assert_eq!(hidden.code, ErrorCode(FORBIDDEN_CODE));
@@ -1015,6 +1101,7 @@ mod tests {
             &hub,
             &json!({"name": "teams.message_received", "cursor": null}),
             Utc::now(),
+            &[],
         )
         .unwrap()
         .0;

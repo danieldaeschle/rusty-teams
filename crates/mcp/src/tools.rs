@@ -1606,7 +1606,7 @@ impl ServerHandler for TeamsTools {
     ) -> Result<CustomResult, ErrorData> {
         let supported = supports_cache_hints(&context);
         if request.method.starts_with("events/") {
-            return crate::events::handle_custom(&request, &self.hub, supported);
+            return crate::events::handle_custom(&request, &self.hub, supported, &self.writers());
         }
         Err(crate::skills::unknown_request(&request.method))
     }
