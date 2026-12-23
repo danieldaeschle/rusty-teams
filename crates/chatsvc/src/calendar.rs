@@ -11,12 +11,14 @@ use crate::cards::{CardTransport, DEFAULT_MT_REGION, SessionCardTransport, space
 use crate::error::{Error, Result};
 
 mod availability;
+mod event_change;
 mod merge;
 mod other_calendars;
 mod reminders;
 mod schedule;
 
-pub use availability::{BusyTime, PersonSchedule, parse_schedules};
+pub use availability::{BusyTime, PersonSchedule, ScheduleItem, parse_schedules};
+pub use event_change::{EventChange, EventReminder, ProposedTime};
 pub use merge::{HomeCalendar, merge_calendar_events, normalize_join_url, same_meeting};
 pub use other_calendars::{
     OtherCalendar, missing_permission, parse_graph_events, parse_group_calendars,
@@ -24,8 +26,8 @@ pub use other_calendars::{
 };
 pub use reminders::{Reminder, parse_reminders};
 pub use schedule::{
-    Attendee, CreatedEvent, NewEvent, Repeat, Reply, event_update_body, new_event_body,
-    new_event_body_with_join, parse_created_event, split_event_body,
+    Attendee, CreatedEvent, EventOptions, NewEvent, Repeat, Reply, all_day_zone, event_update_body,
+    new_event_body, new_event_body_with_join, parse_created_event, split_event_body,
 };
 
 const QUERY_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
@@ -148,6 +150,11 @@ pub struct CalendarEvent {
     pub calendar_name: Option<String>,
     /// Outlook category names, first one colors the event.
     pub categories: Vec<String>,
+    /// The user's own Outlook reminder. `None` until the event's details are read.
+    pub reminder: Option<EventReminder>,
+    /// Whether the organizer lets invited people propose another time. `None` until the details
+    /// are read.
+    pub allow_time_proposals: Option<bool>,
 }
 
 impl CalendarEvent {
@@ -201,6 +208,8 @@ impl Default for CalendarEvent {
             web_link: None,
             calendar_name: None,
             categories: Vec::new(),
+            reminder: None,
+            allow_time_proposals: None,
         }
     }
 }
@@ -481,13 +490,29 @@ fn categories(entry: &Value) -> Vec<String> {
 }
 
 fn show_as(entry: &Value) -> ShowAs {
-    match text(entry, "showAs").as_deref() {
-        Some("Free") => ShowAs::Free,
-        Some("Tentative") => ShowAs::Tentative,
-        Some("Oof") => ShowAs::OutOfOffice,
-        Some("WorkingElsewhere") => ShowAs::WorkingElsewhere,
+    // Teams writes "Oof", Graph "oof".
+    match text(entry, "showAs")
+        .map(|value| value.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("free") => ShowAs::Free,
+        Some("tentative") => ShowAs::Tentative,
+        Some("oof") => ShowAs::OutOfOffice,
+        Some("workingelsewhere") => ShowAs::WorkingElsewhere,
         _ => ShowAs::Busy,
     }
+}
+
+fn reminder(entry: &Value) -> Option<EventReminder> {
+    if !entry.get("isReminderOn")?.as_bool()? {
+        return Some(EventReminder::Off);
+    }
+    let minutes = entry.get("reminderMinutesBeforeStart")?.as_u64()?;
+    Some(EventReminder::MinutesBefore(u32::try_from(minutes).ok()?))
+}
+
+fn allow_time_proposals(entry: &Value) -> Option<bool> {
+    entry.get("allowNewTimeProposals")?.as_bool()
 }
 
 fn location_text(entry: &Value) -> Option<String> {
@@ -705,6 +730,14 @@ pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
     if let Some(html) = body_html_text(entry) {
         event.body_html = Some(html);
     }
+    if entry.get("showAs").is_some_and(Value::is_string) {
+        event.show_as = show_as(entry);
+    }
+    if entry.get("categories").is_some_and(Value::is_array) {
+        event.categories = categories(entry);
+    }
+    event.reminder = reminder(entry).or(event.reminder);
+    event.allow_time_proposals = allow_time_proposals(entry).or(event.allow_time_proposals);
     if series_flag(entry) {
         event.series = true;
     }
@@ -741,6 +774,22 @@ pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
             event.join_url = Some(url);
             event.online = true;
         }
+    }
+}
+
+/// Title and times of an event read from Graph. The calendar grid takes them from the listing, a
+/// form that opens for an edit needs those of right now.
+pub fn apply_event_schedule(event: &mut CalendarEvent, entry: &Value) {
+    let moment = |key: &str| {
+        let utc = entry.pointer(&format!("/{key}/timeZone"))?.as_str()? == "UTC";
+        utc.then(|| time(entry.get(key)?, "dateTime")).flatten()
+    };
+    if let Some(subject) = text(entry, "subject") {
+        event.subject = subject;
+    }
+    if let (Some(start), Some(end)) = (moment("start"), moment("end")) {
+        event.start = start;
+        event.end = end;
     }
 }
 
@@ -781,6 +830,8 @@ fn parse_event(entry: &Value) -> Option<CalendarEvent> {
         web_link: None,
         calendar_name: None,
         categories: categories(entry),
+        reminder: reminder(entry),
+        allow_time_proposals: allow_time_proposals(entry),
     })
 }
 
@@ -808,6 +859,33 @@ mod tests {
     }
 
     #[test]
+    fn details_bring_the_users_own_settings_and_keep_what_they_leave_out() {
+        let mut event = CalendarEvent::default();
+        apply_event_details(
+            &mut event,
+            &serde_json::json!({
+                "showAs": "oof",
+                "isReminderOn": true,
+                "reminderMinutesBeforeStart": 15,
+                "categories": ["Blue category"],
+                "allowNewTimeProposals": false,
+            }),
+        );
+        let read = event.clone();
+        assert_eq!(read.show_as, ShowAs::OutOfOffice);
+        assert_eq!(read.reminder, Some(EventReminder::MinutesBefore(15)));
+        assert_eq!(read.categories, ["Blue category"]);
+        assert_eq!(read.allow_time_proposals, Some(false));
+        apply_event_details(&mut event, &serde_json::json!({"bodyPreview": ""}));
+        assert_eq!(event, read);
+        apply_event_details(
+            &mut event,
+            &serde_json::json!({"isReminderOn": false, "reminderMinutesBeforeStart": 15}),
+        );
+        assert_eq!(event.reminder, Some(EventReminder::Off));
+    }
+
+    #[test]
     fn meet_now_join_url_prefers_the_join_link() {
         let body = serde_json::json!({"value": {
             "links": {"join": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_a%40thread.v2/0"},
@@ -826,6 +904,28 @@ mod tests {
     use session::Scope;
 
     use super::*;
+
+    #[test]
+    fn an_edit_opens_with_the_times_the_server_has_now() {
+        let mut event = CalendarEvent {
+            subject: "Old".into(),
+            ..Default::default()
+        };
+        let entry = serde_json::json!({
+            "subject": "Moved",
+            "start": {"dateTime": "2026-12-24T09:00:00.0000000", "timeZone": "UTC"},
+            "end": {"dateTime": "2026-12-24T10:30:00.0000000", "timeZone": "UTC"},
+        });
+        apply_event_schedule(&mut event, &entry);
+        assert_eq!(event.subject, "Moved");
+        assert_eq!(event.start.to_rfc3339(), "2026-12-24T09:00:00+00:00");
+        assert_eq!(event.end.to_rfc3339(), "2026-12-24T10:30:00+00:00");
+        // A time in another zone, or half an answer, changes nothing.
+        let before = (event.start, event.end);
+        let local = serde_json::json!({"start": {"dateTime": "2026-01-01T09:00:00", "timeZone": "W. Europe Standard Time"}});
+        apply_event_schedule(&mut event, &local);
+        assert_eq!((event.start, event.end), before);
+    }
 
     #[test]
     fn rooms_are_not_attendees() {

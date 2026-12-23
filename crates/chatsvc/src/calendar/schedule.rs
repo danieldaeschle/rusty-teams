@@ -2,17 +2,19 @@ use chrono::{DateTime, Datelike, NaiveDateTime, Utc, Weekday};
 use serde_json::{Value, json};
 use session::{GRAPH, Method, Request, Scope};
 
-use super::{Calendar, ShowAs, body_html_text};
+use super::{Calendar, EventReminder, ShowAs, body_html_text};
 use crate::cards::CardTransport;
 use crate::error::{Error, Result};
 use crate::messages::encode;
 
 pub(super) const CALENDARS_SCOPE: &str = "Calendars.ReadWrite";
-const GRAPH_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+pub(super) const GRAPH_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 const GRAPH_DATE_FORMAT: &str = "%Y-%m-%d";
-const TIME_ZONE: &str = "UTC";
+pub(super) const TIME_ZONE: &str = "UTC";
+/// What Exchange calls a mailbox zone it has no name for. Graph does not take it back.
+const UNNAMED_TIME_ZONE: &str = "Customized Time Zone";
 const ONLINE_PROVIDER: &str = "teamsForBusiness";
-const NOT_FOUND: u16 = 404;
+pub(super) const NOT_FOUND: u16 = 404;
 const WORK_WEEK: [Weekday; 5] = [
     Weekday::Mon,
     Weekday::Tue,
@@ -76,6 +78,31 @@ pub struct Attendee {
     pub address: String,
 }
 
+/// What the user can set on a new event besides its people, place and time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventOptions {
+    /// The event covers whole days: its times are midnights, the end is the day after the last.
+    pub all_day: bool,
+    pub teams_meeting: bool,
+    /// `None` leaves the reminder to the calendar's own default.
+    pub reminder: Option<EventReminder>,
+    /// Outlook category names.
+    pub categories: Vec<String>,
+    pub private: bool,
+}
+
+impl Default for EventOptions {
+    fn default() -> Self {
+        EventOptions {
+            all_day: false,
+            teams_meeting: true,
+            reminder: None,
+            categories: Vec::new(),
+            private: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewEvent {
     pub subject: String,
@@ -88,15 +115,35 @@ pub struct NewEvent {
     /// meeting on weekdays keeps the user's weekdays when the zones fall on other dates.
     pub day_shift: i64,
     pub attendees: Vec<Attendee>,
+    pub optional_attendees: Vec<Attendee>,
     pub repeat: Repeat,
     pub details: String,
     pub show_as: ShowAs,
+    /// Rooms to book: each gets the invitation as a resource.
+    pub rooms: Vec<Attendee>,
+    /// Typed place that is not a room of the organization.
+    pub location: Option<String>,
+    pub options: EventOptions,
+}
+
+impl NewEvent {
+    /// The rooms and the typed place as one line, as Outlook shows them.
+    pub fn location_line(&self) -> Option<String> {
+        let names: Vec<&str> = self
+            .rooms
+            .iter()
+            .map(|room| room.name.as_str())
+            .chain(self.location.as_deref())
+            .collect();
+        (!names.is_empty()).then(|| names.join("; "))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreatedEvent {
     pub id: String,
     pub join_url: Option<String>,
+    pub ical_uid: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,7 +180,24 @@ fn day_name(weekday: Weekday) -> &'static str {
     }
 }
 
+/// The mailbox zone an all-day event is written in. `None` when the mailbox has none that Graph
+/// takes: the computer's zone is used then.
+pub fn all_day_zone(mailbox_zone: Option<&str>) -> Option<&str> {
+    mailbox_zone.filter(|name| *name != UNNAMED_TIME_ZONE)
+}
+
 fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Value {
+    if event.options.all_day {
+        // Graph wants midnights. In a zone other than the mailbox's the day would be moved.
+        let time_zone = all_day_zone(event.time_zone_name.as_deref())
+            .map(str::to_owned)
+            .or_else(|| iana_time_zone::get_timezone().ok())
+            .unwrap_or_else(|| TIME_ZONE.to_owned());
+        return json!({
+            "dateTime": local.format(GRAPH_TIME_FORMAT).to_string(),
+            "timeZone": time_zone,
+        });
+    }
     match &event.time_zone_name {
         Some(time_zone_name)
             if event.repeat != Repeat::Never
@@ -150,6 +214,47 @@ fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Val
             "dateTime": utc.format(GRAPH_TIME_FORMAT).to_string(),
             "timeZone": TIME_ZONE,
         }),
+    }
+}
+
+fn attendees(event: &NewEvent) -> Value {
+    let entry = |attendee: &Attendee, kind: &str| {
+        json!({
+            "type": kind,
+            "emailAddress": {"address": attendee.address, "name": attendee.name},
+        })
+    };
+    event
+        .attendees
+        .iter()
+        .map(|attendee| entry(attendee, "required"))
+        .chain(
+            event
+                .optional_attendees
+                .iter()
+                .map(|attendee| entry(attendee, "optional")),
+        )
+        .chain(event.rooms.iter().map(|room| entry(room, "resource")))
+        .collect()
+}
+
+/// Graph keeps `location` and `locations` in step, so only one of them is sent.
+fn set_locations(body: &mut Value, event: &NewEvent) {
+    let mut locations: Vec<Value> = event
+        .rooms
+        .iter()
+        .map(|room| json!({"displayName": room.name, "locationEmailAddress": room.address}))
+        .chain(
+            event
+                .location
+                .iter()
+                .map(|place| json!({"displayName": place})),
+        )
+        .collect();
+    match locations.len() {
+        0 => {}
+        1 => body["location"] = locations.remove(0),
+        _ => body["locations"] = Value::Array(locations),
     }
 }
 
@@ -180,24 +285,52 @@ fn recurrence(repeat: Repeat, start: NaiveDateTime, day_shift: i64) -> Option<Va
     }))
 }
 
-pub fn new_event_body(event: &NewEvent) -> Value {
+fn set_reminder(body: &mut Value, reminder: Option<EventReminder>) {
+    match reminder {
+        Some(EventReminder::Off) => body["isReminderOn"] = json!(false),
+        Some(EventReminder::MinutesBefore(minutes)) => {
+            body["isReminderOn"] = json!(true);
+            body["reminderMinutesBeforeStart"] = json!(minutes);
+        }
+        None => {}
+    }
+}
+
+/// Everything but the details and the online meeting.
+fn common_body(event: &NewEvent) -> Value {
+    let options = &event.options;
     let mut body = json!({
         "subject": event.subject,
         "start": graph_time(event, event.local_start, event.start),
         "end": graph_time(event, event.local_end, event.end),
-        "attendees": event.attendees.iter().map(|attendee| json!({
-            "type": "required",
-            "emailAddress": {"address": attendee.address, "name": attendee.name},
-        })).collect::<Vec<_>>(),
-        "isOnlineMeeting": true,
-        "onlineMeetingProvider": ONLINE_PROVIDER,
+        "attendees": attendees(event),
         "showAs": event.show_as.graph_value(),
     });
-    if !event.details.trim().is_empty() {
-        body["body"] = json!({"contentType": "text", "content": event.details});
+    set_locations(&mut body, event);
+    if options.all_day {
+        body["isAllDay"] = json!(true);
+    }
+    set_reminder(&mut body, options.reminder);
+    if !options.categories.is_empty() {
+        body["categories"] = json!(options.categories);
+    }
+    if options.private {
+        body["sensitivity"] = json!("private");
     }
     if let Some(recurrence) = recurrence(event.repeat, event.local_start, event.day_shift) {
         body["recurrence"] = recurrence;
+    }
+    body
+}
+
+pub fn new_event_body(event: &NewEvent) -> Value {
+    let mut body = common_body(event);
+    body["isOnlineMeeting"] = json!(event.options.teams_meeting);
+    if event.options.teams_meeting {
+        body["onlineMeetingProvider"] = json!(ONLINE_PROVIDER);
+    }
+    if !event.details.trim().is_empty() {
+        body["body"] = json!({"contentType": "text", "content": event.details});
     }
     body
 }
@@ -209,21 +342,11 @@ pub fn new_event_body_with_join(event: &NewEvent, join_url: &str) -> Value {
         details.push_str("\n\n");
     }
     details.push_str(join_url);
-    let mut body = json!({
-        "subject": event.subject,
-        "start": graph_time(event, event.local_start, event.start),
-        "end": graph_time(event, event.local_end, event.end),
-        "attendees": event.attendees.iter().map(|attendee| json!({
-            "type": "required",
-            "emailAddress": {"address": attendee.address, "name": attendee.name},
-        })).collect::<Vec<_>>(),
-        "location": {"displayName": join_url},
-        "body": {"contentType": "text", "content": details},
-        "isOnlineMeeting": false,
-        "showAs": event.show_as.graph_value(),
-    });
-    if let Some(recurrence) = recurrence(event.repeat, event.local_start, event.day_shift) {
-        body["recurrence"] = recurrence;
+    let mut body = common_body(event);
+    body["body"] = json!({"contentType": "text", "content": details});
+    body["isOnlineMeeting"] = json!(false);
+    if event.location_line().is_none() {
+        body["location"] = json!({"displayName": join_url});
     }
     body
 }
@@ -432,14 +555,18 @@ fn text_to_html(text: &str) -> String {
     )
 }
 
-fn attendee_addresses(event: &NewEvent) -> Vec<String> {
-    let mut addresses: Vec<String> = event
-        .attendees
-        .iter()
-        .map(|attendee| attendee.address.to_lowercase())
-        .collect();
-    addresses.sort();
-    addresses
+/// The people of the form with their role. Rooms are left out: the form only adds them.
+fn people_of(event: &NewEvent) -> Vec<(String, &'static str)> {
+    let with_role = |people: &[Attendee], role: &'static str| -> Vec<(String, &'static str)> {
+        people
+            .iter()
+            .map(|person| (person.address.to_lowercase(), role))
+            .collect()
+    };
+    let mut people = with_role(&event.attendees, "required");
+    people.extend(with_role(&event.optional_attendees, "optional"));
+    people.sort();
+    people
 }
 
 fn graph_attendee_address(attendee: &Value) -> Option<String> {
@@ -455,29 +582,48 @@ fn graph_attendee_address(attendee: &Value) -> Option<String> {
 /// optional ones; removed people go, added people come in as required. Someone the form opened with
 /// who is gone from the server was removed elsewhere and stays removed.
 fn merged_attendees(original: &NewEvent, edited: &NewEvent, server: &[Value]) -> Value {
-    let shown = attendee_addresses(original);
-    let kept = attendee_addresses(edited);
+    let shown = people_of(original);
+    let kept = people_of(edited);
+    let role_in = |people: &[(String, &'static str)], address: &str| {
+        let found = people.iter().find(|(known, _)| known == address);
+        found.map(|(_, role)| *role)
+    };
     let mut merged: Vec<Value> = server
         .iter()
         .filter(|attendee| match graph_attendee_address(attendee) {
-            Some(address) => !shown.contains(&address) || kept.contains(&address),
+            Some(address) => {
+                role_in(&shown, &address).is_none() || role_in(&kept, &address).is_some()
+            }
             None => true,
         })
         .map(|attendee| {
+            let moved = graph_attendee_address(attendee).and_then(|address| {
+                let role = role_in(&kept, &address)?;
+                (role_in(&shown, &address)? != role).then(|| json!(role))
+            });
             json!({
-                "type": attendee.get("type").cloned().unwrap_or_else(|| json!("required")),
+                "type": moved
+                    .or_else(|| attendee.get("type").cloned())
+                    .unwrap_or_else(|| json!("required")),
                 "emailAddress": attendee.get("emailAddress").cloned().unwrap_or(Value::Null),
             })
         })
         .collect();
     let on_server: Vec<String> = server.iter().filter_map(graph_attendee_address).collect();
-    for attendee in &edited.attendees {
-        let address = attendee.address.to_lowercase();
-        if !shown.contains(&address) && !on_server.contains(&address) {
-            merged.push(json!({
-                "type": "required",
-                "emailAddress": {"address": attendee.address, "name": attendee.name},
-            }));
+    let invited = [
+        (&edited.attendees, "required"),
+        (&edited.optional_attendees, "optional"),
+        (&edited.rooms, "resource"),
+    ];
+    for (attendees, role) in invited {
+        for attendee in attendees {
+            let address = attendee.address.to_lowercase();
+            if role_in(&shown, &address).is_none() && !on_server.contains(&address) {
+                merged.push(json!({
+                    "type": role,
+                    "emailAddress": {"address": attendee.address, "name": attendee.name},
+                }));
+            }
         }
     }
     Value::Array(merged)
@@ -527,12 +673,25 @@ pub fn event_update_body(original: &NewEvent, edited: &NewEvent, current: &Value
     if edited.show_as != original.show_as {
         patch["showAs"] = json!(edited.show_as.graph_value());
     }
-    if attendee_addresses(edited) != attendee_addresses(original) {
+    if people_of(edited) != people_of(original) || !edited.rooms.is_empty() {
         let on_server = current.get("attendees").and_then(Value::as_array)?;
-        if on_server.is_empty() && !original.attendees.is_empty() {
+        if on_server.is_empty() && !people_of(original).is_empty() {
             return None;
         }
         patch["attendees"] = merged_attendees(original, edited, on_server);
+    }
+    if edited.location != original.location || !edited.rooms.is_empty() {
+        patch["location"] = json!({"displayName": ""});
+        set_locations(&mut patch, edited);
+        if patch.get("locations").is_some() {
+            patch.as_object_mut()?.remove("location");
+        }
+    }
+    if edited.options.reminder != original.options.reminder {
+        set_reminder(&mut patch, edited.options.reminder);
+    }
+    if edited.options.categories != original.options.categories {
+        patch["categories"] = json!(edited.options.categories);
     }
     if edited.details.trim() != original.details.trim() {
         let tail = join_tail(original, current)?;
@@ -553,6 +712,10 @@ pub fn parse_created_event(body: &Value) -> Option<CreatedEvent> {
             .pointer("/onlineMeeting/joinUrl")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        ical_uid: body
+            .get("iCalUId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     })
 }
 
@@ -560,13 +723,13 @@ fn events_url() -> String {
     format!("{GRAPH}/v1.0/me/events")
 }
 
-fn event_item_url(event_id: &str) -> String {
+pub(super) fn event_item_url(event_id: &str) -> String {
     format!("{}/{}", events_url(), encode(event_id))
 }
 
 // Include `body` — series occurrences often have an empty bodyPreview while the
 // full HTML agenda lives in body.content (body_preview_text already falls back).
-const EVENT_DETAIL_SELECT: &str = "id,subject,body,bodyPreview,location,attendees,type,seriesMasterId,isOnlineMeeting,onlineMeeting,organizer,isAllDay,isCancelled";
+const EVENT_DETAIL_SELECT: &str = "id,subject,start,end,body,bodyPreview,location,attendees,type,seriesMasterId,isOnlineMeeting,onlineMeeting,organizer,isAllDay,isCancelled,showAs,isReminderOn,reminderMinutesBeforeStart,categories,allowNewTimeProposals";
 
 fn event_details_url(event_id: &str) -> String {
     format!(
@@ -576,7 +739,7 @@ fn event_details_url(event_id: &str) -> String {
     )
 }
 
-fn reply_url(event_id: &str, reply: Reply) -> String {
+pub(super) fn reply_url(event_id: &str, reply: Reply) -> String {
     format!("{}/{}", event_item_url(event_id), reply.action())
 }
 
@@ -592,7 +755,7 @@ fn lookup_url(ical_uid: &str) -> String {
     )
 }
 
-fn api_error(answer: session::ApiResponse, url: &str) -> Error {
+pub(super) fn api_error(answer: session::ApiResponse, url: &str) -> Error {
     Error::Session(session::Error::api(answer.status, url, answer.body))
 }
 
@@ -884,7 +1047,7 @@ impl<T: CardTransport> Calendar<T> {
             .await
     }
 
-    async fn graph_event_id(&self, ical_uid: &str) -> Result<String> {
+    pub(super) async fn graph_event_id(&self, ical_uid: &str) -> Result<String> {
         let url = lookup_url(ical_uid);
         let answer = self
             .transport
@@ -978,10 +1141,170 @@ mod tests {
                 name: "Mara Lindqvist".into(),
                 address: "mara@example.invalid".into(),
             }],
+            optional_attendees: Vec::new(),
             repeat,
             details: String::new(),
             show_as: ShowAs::Busy,
+            rooms: Vec::new(),
+            location: None,
+            options: EventOptions::default(),
         }
+    }
+
+    fn with_options(options: EventOptions) -> NewEvent {
+        NewEvent {
+            options,
+            ..event(Repeat::Never)
+        }
+    }
+
+    #[test]
+    fn untouched_options_send_nothing_but_the_teams_meeting() {
+        let body = new_event_body(&event(Repeat::Never));
+        assert_eq!(body["isOnlineMeeting"], true);
+        for key in [
+            "isAllDay",
+            "isReminderOn",
+            "reminderMinutesBeforeStart",
+            "categories",
+            "sensitivity",
+        ] {
+            assert!(body.get(key).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn options_go_out_in_both_bodies() {
+        let event = with_options(EventOptions {
+            reminder: Some(EventReminder::MinutesBefore(0)),
+            categories: vec!["Blue category".into()],
+            private: true,
+            ..Default::default()
+        });
+        for body in [
+            new_event_body(&event),
+            new_event_body_with_join(&event, "https://teams.example.invalid/join"),
+        ] {
+            assert_eq!(body["isReminderOn"], true);
+            assert_eq!(body["reminderMinutesBeforeStart"], 0);
+            assert_eq!(body["categories"], json!(["Blue category"]));
+            assert_eq!(body["sensitivity"], "private");
+        }
+        let silent = new_event_body(&with_options(EventOptions {
+            reminder: Some(EventReminder::Off),
+            ..Default::default()
+        }));
+        assert_eq!(silent["isReminderOn"], false);
+        assert!(silent.get("reminderMinutesBeforeStart").is_none());
+    }
+
+    #[test]
+    fn an_event_without_a_teams_meeting_names_no_provider() {
+        let body = new_event_body(&with_options(EventOptions {
+            teams_meeting: false,
+            ..Default::default()
+        }));
+        assert_eq!(body["isOnlineMeeting"], false);
+        assert!(body.get("onlineMeetingProvider").is_none());
+    }
+
+    #[test]
+    fn an_all_day_event_runs_from_midnight_to_midnight_in_the_mailbox_zone() {
+        let midnight = local(2026, 10, 14, 0, 0);
+        let next = local(2026, 10, 15, 0, 0);
+        let body = new_event_body(&NewEvent {
+            start: midnight.and_utc(),
+            end: next.and_utc(),
+            local_start: midnight,
+            local_end: next,
+            time_zone_name: Some("Pacific Standard Time".into()),
+            ..with_options(EventOptions {
+                all_day: true,
+                ..Default::default()
+            })
+        });
+        assert_eq!(body["isAllDay"], true);
+        assert_eq!(
+            body["start"],
+            json!({"dateTime": "2026-10-14T00:00:00", "timeZone": "Pacific Standard Time"})
+        );
+        assert_eq!(
+            body["end"],
+            json!({"dateTime": "2026-10-15T00:00:00", "timeZone": "Pacific Standard Time"})
+        );
+        let unnamed = new_event_body(&NewEvent {
+            time_zone_name: Some(UNNAMED_TIME_ZONE.into()),
+            ..with_options(EventOptions {
+                all_day: true,
+                ..Default::default()
+            })
+        });
+        assert_ne!(unnamed["start"]["timeZone"], UNNAMED_TIME_ZONE);
+    }
+
+    #[test]
+    fn optional_attendees_are_marked_optional() {
+        let body = new_event_body(&NewEvent {
+            optional_attendees: vec![Attendee {
+                name: "Jonas".into(),
+                address: "jonas@example.invalid".into(),
+            }],
+            ..event(Repeat::Never)
+        });
+        assert_eq!(body["attendees"][0]["type"], "required");
+        assert_eq!(body["attendees"][1]["type"], "optional");
+        assert_eq!(
+            body["attendees"][1]["emailAddress"]["address"],
+            "jonas@example.invalid"
+        );
+    }
+
+    fn room(number: u32) -> Attendee {
+        Attendee {
+            name: format!("Room {number}"),
+            address: format!("room{number}@example.invalid"),
+        }
+    }
+
+    #[test]
+    fn a_room_is_invited_as_a_resource_and_is_the_location() {
+        let event = NewEvent {
+            rooms: vec![room(1)],
+            ..event(Repeat::Never)
+        };
+        for body in [
+            new_event_body(&event),
+            new_event_body_with_join(&event, "https://teams.example.invalid/join"),
+        ] {
+            assert_eq!(body["attendees"][0]["type"], "required");
+            assert_eq!(
+                body["attendees"][1],
+                json!({"type": "resource", "emailAddress": {"address": "room1@example.invalid", "name": "Room 1"}})
+            );
+            assert_eq!(
+                body["location"],
+                json!({"displayName": "Room 1", "locationEmailAddress": "room1@example.invalid"})
+            );
+            assert!(body.get("locations").is_none());
+        }
+    }
+
+    #[test]
+    fn several_places_go_out_as_locations_and_a_typed_one_invites_nobody() {
+        let event = NewEvent {
+            rooms: vec![room(1), room(2)],
+            location: Some("Lobby".into()),
+            ..event(Repeat::Never)
+        };
+        let body = new_event_body(&event);
+        assert_eq!(body["attendees"].as_array().unwrap().len(), 3);
+        assert_eq!(body["locations"].as_array().unwrap().len(), 3);
+        assert_eq!(body["locations"][2], json!({"displayName": "Lobby"}));
+        assert!(body.get("location").is_none());
+        assert_eq!(
+            event.location_line().as_deref(),
+            Some("Room 1; Room 2; Lobby")
+        );
     }
 
     #[test]
@@ -1055,6 +1378,7 @@ mod tests {
         );
         assert!(body.get("recurrence").is_none());
         assert!(body.get("body").is_none());
+        assert!(body.get("location").is_none());
     }
 
     #[test]
@@ -1162,12 +1486,13 @@ mod tests {
 
     #[test]
     fn the_created_event_carries_its_id_and_join_link() {
-        let body = json!({"id": "AAMk", "onlineMeeting": {"joinUrl": "https://teams.microsoft.com/meet/1"}});
+        let body = json!({"id": "AAMk", "iCalUId": "uid", "onlineMeeting": {"joinUrl": "https://teams.microsoft.com/meet/1"}});
         assert_eq!(
             parse_created_event(&body),
             Some(CreatedEvent {
                 id: "AAMk".into(),
                 join_url: Some("https://teams.microsoft.com/meet/1".into()),
+                ical_uid: Some("uid".into()),
             })
         );
         assert_eq!(parse_created_event(&json!({})), None);

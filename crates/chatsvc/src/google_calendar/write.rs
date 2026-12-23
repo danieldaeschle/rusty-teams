@@ -1,7 +1,7 @@
 use chrono::Datelike;
 use serde_json::{Value, json};
 
-use crate::calendar::{Attendee, NewEvent, Repeat, Reply, ShowAs};
+use crate::calendar::{Attendee, EventReminder, NewEvent, Repeat, Reply, ShowAs};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoogleEventDraft {
@@ -9,12 +9,23 @@ pub struct GoogleEventDraft {
     pub start: chrono::DateTime<chrono::Utc>,
     pub end: chrono::DateTime<chrono::Utc>,
     pub local: Option<LocalTimes>,
+    /// The event covers whole days, `start` and `end` are UTC midnights of its dates.
+    pub all_day: bool,
     pub attendees: Vec<Attendee>,
+    pub optional_attendees: Vec<Attendee>,
     pub details: String,
+    /// Place shown instead of the join link, which is in the description too.
+    pub location: Option<String>,
     pub join_url: Option<String>,
+    /// The iCal UID of the copies in other calendars. Without a join link nothing else tells
+    /// that they are one meeting.
+    pub ical_uid: Option<String>,
     pub repeat: Repeat,
     /// Shows the time as free. Google has no other Show as states for an event.
     pub transparent: bool,
+    pub private: bool,
+    /// `None` keeps the reminders of the Google calendar.
+    pub reminder: Option<EventReminder>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +35,7 @@ pub struct LocalTimes {
     pub iana_zone: String,
 }
 
+const TEAMS_HOST: &str = "teams.microsoft.com";
 const LOCAL_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 
 impl From<&NewEvent> for GoogleEventDraft {
@@ -34,12 +46,24 @@ impl From<&NewEvent> for GoogleEventDraft {
             end: event.end,
             local: iana_time_zone::get_timezone()
                 .ok()
+                .filter(|_| !event.options.all_day)
                 .and_then(|iana_zone| local_times(event, iana_zone)),
-            attendees: event.attendees.clone(),
+            all_day: event.options.all_day,
+            optional_attendees: event.optional_attendees.clone(),
+            attendees: event
+                .attendees
+                .iter()
+                .chain(&event.rooms)
+                .cloned()
+                .collect(),
             details: event.details.clone(),
+            location: event.location_line(),
             join_url: None,
+            ical_uid: None,
             repeat: event.repeat,
             transparent: event.show_as == ShowAs::Free,
+            private: event.options.private,
+            reminder: event.options.reminder,
         }
     }
 }
@@ -84,14 +108,27 @@ pub fn rrule_for_repeat(repeat: Repeat, start: chrono::NaiveDateTime) -> Option<
 }
 
 pub fn google_event_body(draft: &GoogleEventDraft) -> Value {
-    let mut description = draft.details.clone();
-    if let Some(join_url) = &draft.join_url {
-        if !description.is_empty() {
-            description.push_str("\n\n");
+    // Reading the event back takes the first Teams link of the location, then of the description.
+    // A typed place with a link in it would be taken for the meeting, so it moves below the link.
+    let (place, linked_place) = match draft.location.as_deref() {
+        Some(place) if draft.join_url.is_some() && place.contains(TEAMS_HOST) => {
+            (None, Some(place))
         }
-        description.push_str(join_url);
-    }
+        place => (place, None),
+    };
+    let join_url = draft.join_url.as_deref();
+    let details = Some(draft.details.as_str()).filter(|details| !details.is_empty());
+    let parts = if draft.location.is_some() {
+        [join_url, linked_place, details]
+    } else {
+        [details, join_url, None]
+    };
+    let description = parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
     let (start, end) = match &draft.local {
+        _ if draft.all_day => (
+            json!({"date": draft.start.date_naive().to_string()}),
+            json!({"date": draft.end.date_naive().to_string()}),
+        ),
         Some(local) => (
             json!({
                 "dateTime": local.start.format(LOCAL_TIME_FORMAT).to_string(),
@@ -117,23 +154,53 @@ pub fn google_event_body(draft: &GoogleEventDraft) -> Value {
         .local
         .as_ref()
         .map_or(draft.start.naive_utc(), |local| local.start);
+    let guest = |attendee: &Attendee, optional: bool| {
+        let mut guest = json!({"email": attendee.address, "displayName": attendee.name});
+        if optional {
+            guest["optional"] = json!(true);
+        }
+        guest
+    };
+    let guests: Vec<Value> = draft
+        .attendees
+        .iter()
+        .map(|attendee| guest(attendee, false))
+        .chain(
+            draft
+                .optional_attendees
+                .iter()
+                .map(|attendee| guest(attendee, true)),
+        )
+        .collect();
     let mut body = json!({
         "summary": draft.subject,
         "start": start,
         "end": end,
-        "attendees": draft.attendees.iter().map(|attendee| json!({
-            "email": attendee.address,
-            "displayName": attendee.name,
-        })).collect::<Vec<_>>(),
+        "attendees": guests,
     });
-    if let Some(join_url) = &draft.join_url {
-        body["location"] = json!(join_url);
+    if let Some(location) = place.or(join_url) {
+        body["location"] = json!(location);
     }
     if !description.is_empty() {
         body["description"] = json!(description);
     }
+    if let Some(uid) = &draft.ical_uid {
+        body["iCalUID"] = json!(uid);
+    }
     if draft.transparent {
         body["transparency"] = json!("transparent");
+    }
+    if draft.private {
+        body["visibility"] = json!("private");
+    }
+    if let Some(reminder) = draft.reminder {
+        let overrides = match reminder {
+            EventReminder::Off => json!([]),
+            EventReminder::MinutesBefore(minutes) => {
+                json!([{"method": "popup", "minutes": minutes}])
+            }
+        };
+        body["reminders"] = json!({"useDefault": false, "overrides": overrides});
     }
     if let Some(rrule) = rrule_for_repeat(draft.repeat, series_start) {
         body["recurrence"] = json!([rrule]);
@@ -167,15 +234,67 @@ mod tests {
                 .with_ymd_and_hms(2026, 11, 11, 9, 30, 0)
                 .unwrap(),
             local: None,
+            all_day: false,
+            optional_attendees: Vec::new(),
             attendees: vec![Attendee {
                 name: "Mara".into(),
                 address: "mara@example.com".into(),
             }],
             details: "Notes".into(),
+            location: None,
             join_url: Some("https://teams.microsoft.com/l/meetup-join/x".into()),
+            ical_uid: None,
             repeat,
             transparent: false,
+            private: false,
+            reminder: None,
         }
+    }
+
+    #[test]
+    fn an_all_day_event_has_dates_and_no_times() {
+        let day = |day| {
+            chrono::Utc
+                .with_ymd_and_hms(2026, 11, day, 0, 0, 0)
+                .unwrap()
+        };
+        let body = google_event_body(&GoogleEventDraft {
+            start: day(11),
+            end: day(12),
+            all_day: true,
+            ..draft(Repeat::Weekly)
+        });
+        assert_eq!(body["start"], json!({"date": "2026-11-11"}));
+        assert_eq!(body["end"], json!({"date": "2026-11-12"}));
+        assert_eq!(body["recurrence"][0], "RRULE:FREQ=WEEKLY;BYDAY=WE");
+    }
+
+    #[test]
+    fn private_reminder_and_optional_guests_are_sent_only_when_set() {
+        let plain = google_event_body(&draft(Repeat::Never));
+        assert!(plain.get("visibility").is_none());
+        assert!(plain.get("reminders").is_none());
+        assert!(plain["attendees"][0].get("optional").is_none());
+        let body = google_event_body(&GoogleEventDraft {
+            private: true,
+            reminder: Some(EventReminder::MinutesBefore(30)),
+            optional_attendees: vec![Attendee {
+                name: "Jonas".into(),
+                address: "jonas@example.com".into(),
+            }],
+            ..draft(Repeat::Never)
+        });
+        assert_eq!(body["visibility"], "private");
+        assert_eq!(
+            body["reminders"],
+            json!({"useDefault": false, "overrides": [{"method": "popup", "minutes": 30}]})
+        );
+        assert_eq!(body["attendees"][1]["optional"], true);
+        let silent = google_event_body(&GoogleEventDraft {
+            reminder: Some(EventReminder::Off),
+            ..draft(Repeat::Never)
+        });
+        assert_eq!(silent["reminders"]["overrides"], json!([]));
     }
 
     #[test]
@@ -227,6 +346,50 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_place_wins_over_the_join_link_as_location() {
+        let body = google_event_body(&GoogleEventDraft {
+            location: Some("Room 1".into()),
+            ..draft(Repeat::Never)
+        });
+        assert_eq!(body["location"], "Room 1");
+        assert!(
+            body["description"]
+                .as_str()
+                .unwrap()
+                .contains("teams.microsoft.com")
+        );
+    }
+
+    #[test]
+    fn the_event_reads_back_its_own_join_link_whatever_was_typed() {
+        let other = "https://teams.microsoft.com/l/meetup-join/other";
+        for (location, details) in [
+            (None, format!("Before: {other}")),
+            (Some("Room 1"), format!("Before: {other}")),
+            (Some(other), "Notes".to_owned()),
+        ] {
+            let mut body = google_event_body(&GoogleEventDraft {
+                location: location.map(str::to_owned),
+                details: details.clone(),
+                ..draft(Repeat::Never)
+            });
+            body["id"] = json!("evt");
+            let events = crate::google_calendar::parse_google_events(
+                &json!({"items": [body.clone()]}),
+                None,
+                None,
+            );
+            assert_eq!(
+                events[0].join_url.as_deref(),
+                Some("https://teams.microsoft.com/l/meetup-join/x")
+            );
+            let description = body["description"].as_str().unwrap();
+            assert!(description.contains(&details));
+            assert!(description.contains(other) || location != Some(other));
+        }
+    }
+
+    #[test]
     fn weekdays_rrule_and_rsvp_query() {
         assert_eq!(
             rrule_for_repeat(
@@ -259,9 +422,13 @@ mod tests {
             time_zone_name: Some("W. Europe Standard Time".into()),
             day_shift: 0,
             attendees: Vec::new(),
+            optional_attendees: Vec::new(),
             repeat: Repeat::Weekly,
             details: String::new(),
             show_as: ShowAs::Busy,
+            rooms: Vec::new(),
+            location: None,
+            options: Default::default(),
         };
         let local = local_times(&event, "America/Los_Angeles".into()).unwrap();
         assert_eq!(local.start.to_string(), "2026-10-14 11:00:00");

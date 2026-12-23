@@ -70,6 +70,10 @@ settings:
     music_mode_detail: "エコー キャンセルは維持し、それ以外はオフにします"
     report: "通話ごとにテスト レポートを保存する"
     report_detail: "仮名化され、このコンピューターにのみ保存されます"
+    no_second_ringer: "なし"
+    second_ringer: "セカンダリ着信音デバイス"
+    second_ringer_detail: "着信時にこのデバイスでも着信音を鳴らします"
+    second_ringer_missing: "%{device}（未接続）"
     soft_focus_high: "高"
     soft_focus_low: "低"
     soft_focus_medium: "中"
@@ -319,6 +323,10 @@ settings:
     channel_posts_detail: "チャネルの [投稿] フィードでの投稿の並び順"
     density: メッセージの表示間隔
     read_receipts: 開封確認メッセージ
+    status_icons: "メッセージの状態アイコン"
+    status_icons_detail: "自分のメッセージの送信済みと既読の表示方法"
+    status_icons_teams: "Teams (丸いチェックと目)"
+    status_icons_ticks: "チェック マーク"
     message_actions: 右クリックでメッセージ アクションを表示する
     muted_section: ミュートした項目を専用のセクションに表示する
     enter_to: "メッセージの入力中に Enter キーを押すと"
@@ -464,6 +472,7 @@ sign_out:
   title: "サインアウトしますか?"
   body: "%{app} が再起動し、このデバイスからこのアカウント (サインイン情報、キャッシュされたチャット、下書き、アプリの設定) を削除します。チャットは Teams に残ります。"
   in_call: "まだ通話中です。サインアウトすると通話が切断されます。"
+  other_account: "%{typed} としてサインインすると、先に %{signed_in} がこのデバイスからサインアウトされます。"
   demo: "デモ モードではサインアウトできません。"
   custom_session: "--database または --endpoint を付けて実行している場合はサインアウトできません。"
   incomplete: "サインアウトが完了しませんでした。もう一度試すにはアプリを再起動してください。"
@@ -541,9 +550,11 @@ install:
   open_release: リリースを開く
   up_to_date: Rusty Teams は最新です
   update_failed: "更新を確認できませんでした: %{detail}"
+  download_failed: "更新をダウンロードできませんでした: %{detail}"
 calls:
   notice:
     not_connected: まだ Teams に接続していません
+    already_in_call: "すでに通話中です"
     call_elsewhere: "別の組織ですでに通話中です"
     read_only: 読み取り専用モードでは通話はオフです
     not_callable: このチャットでは通話できません
@@ -737,7 +748,18 @@ calls:
     repeat: 繰り返し
     details: 詳細
     details_placeholder: 詳細を追加
-    teams_link_added: Teams 会議のリンクが追加されます
+    location: "場所"
+    location_placeholder: "会議室または場所を追加"
+    rooms: "会議室"
+    rooms_suggested: "候補"
+    rooms_browse: "すべての会議室を参照"
+    rooms_loading: "会議室を読み込んでいます…"
+    rooms_failed: "会議室を読み込めませんでした。場所は入力できます。"
+    rooms_none: "会議室が見つかりません。場所は入力できます。"
+    room_available: "空き"
+    room_unavailable: "空きなし"
+    rooms_series_hint: "空き状況は最初の会議のものです。終了日のない定期的な会議は、会議室に辞退されることがあります。"
+    rooms_not_booked: "会議を作成しましたが、Outlook の予定表には保存されていないため、会議室は予約されていない可能性があります。%{url}"
     show_as: 予定の公開方法
     show_as_free: 空き時間
     show_as_working_elsewhere: 他の場所で作業中
@@ -772,12 +794,11 @@ calls:
     layout_speaker: "スピーカー"
     layout_content: "コンテンツにフォーカス"
     in_this_call: "この通話の参加者"
+    in_this_meeting: "この会議の参加者"
     group_organizers: "開催者"
     group_presenters: "発表者"
     group_attendees: "出席者"
     role_organizer: "開催者"
-    role_presenter: "発表者"
-    role_attendee: "出席者"
     level_good: "良好"
     level_poor: "やや悪い"
     level_bad: "悪い"
@@ -1069,6 +1090,32 @@ calendar:
     add_calendar: 予定表を追加
     my_calendars: 自分の予定表
     outlook_groups: グループ
+    people_calendars: "ユーザーの予定表"
+    show_this_only: "これのみを表示"
+    hide_calendar: "この予定表を非表示"
+    people_not_saved: "変更をアカウントに保存できませんでした。"
+    person_not_loaded: "この予定表を読み込めませんでした。"
+    color: "色"
+    color_automatic: "自動"
+    color_custom: "カスタム"
+    color_hue: "色相"
+    color_saturation: "彩度"
+    color_brightness: "明るさ"
+    move_up: "上へ移動"
+    move_down: "下へ移動"
+    move_to: "移動先"
+    rename_group: "名前の変更"
+    delete_group: "削除"
+    delete_group_text: "グループ %{name} が削除されます。"
+    new_group: "新しい予定表グループ"
+    group_name: "グループ名"
+    arrange_by_name: "名前順に並べ替え"
+    add_from_directory: "ディレクトリから追加"
+    add_from_directory_hint: "組織のユーザーを選択して予定表を表示します。"
+    add_other_calendar: "その他の予定表"
+    merge: "統合"
+    merge_tip: "選択したすべての予定表を1つのビューに表示"
+    split_tip: "予定表を並べて表示"
     outlook_no_access: アクセス権なし
     show_all: すべて表示
     show_fewer: 表示を減らす
@@ -1133,7 +1180,7 @@ agents:
     note: "エージェントには、メッセージ、その送信者、それ以前の最大 20 件のメッセージが渡されます。あなたの操作なしに Teams に送信されるものはありません。"
     on_this_computer: このコンピューター上
     scan_again: 再スキャン
-    no_cli_found: "追加を待っている Claude、Copilot、Codex、Cursor、Antigravity の CLI はありません。"
+    no_cli_found: "追加を待っている Claude、Copilot、Codex、Cursor、Antigravity、DeepSeek Harness、Hermes Agent の CLI はありません。"
     agents_header: エージェント
     actions_header: アクション - メニューにこの順で表示
     write_with: 文章作成に使う
@@ -1384,6 +1431,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "チャット リストをチャットのみでフィルター"
     filter_chat_list_by_meeting_chats_only: "チャット リストを会議チャットのみでフィルター"
     filter_chat_list_by_muted_chats_only: "チャット リストをミュートしたチャットのみでフィルター"
+    mark_all_as_read: すべて既読にする
+    collapse_all_sections: すべてのセクションを折りたたむ
     filter_chat_list_by_unread_chats_only: "チャット リストを未読のチャットのみでフィルター"
     find_in_chat: "チャット内を検索"
     full_screen: "全画面表示"
@@ -1732,6 +1781,7 @@ composer:
     add_someone: "チャットにユーザーを追加"
     channel: "チャネル"
     everyone: "チャットの全員に通知"
+    not_in_chat: "このチャットにいません"
     suggestions: "候補"
     tag: "タグ"
     team: "チーム"
@@ -2473,6 +2523,7 @@ shared_tab:
 switcher:
   group_channels: "チャネル"
   group_chat_subtitle: "グループ チャット、%{count} 人の参加者"
+  group_chat_with_member: "%{name} とのグループ チャット、%{count} 人の参加者"
   group_chats: "チャット"
   group_messages: "メッセージ"
   group_people: "ユーザー"

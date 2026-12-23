@@ -1,5 +1,6 @@
 use chatsvc::{
-    CalendarEvent, CalendarSource, Repeat, ResponseType, apply_event_details, split_event_body,
+    CalendarEvent, CalendarSource, EventAttendee, EventOptions, Repeat, ResponseType,
+    apply_event_details, apply_event_schedule, split_event_body,
 };
 use chrono::{DateTime, NaiveTime, TimeZone, Timelike, Utc};
 use gpui_kit::Context;
@@ -42,6 +43,10 @@ impl MeetingEdit {
             details: values.details.clone(),
             show_as: values.show_as,
             people: values.people.clone(),
+            optional_people: values.optional_people.clone(),
+            rooms: Vec::new(),
+            location: values.location.clone(),
+            options: values.options.clone(),
         }
     }
 
@@ -93,18 +98,22 @@ pub fn edit_for(event: &CalendarEvent, zone: &impl TimeZone) -> MeetingEdit {
         .as_deref()
         .map(str::to_lowercase)
         .unwrap_or_default();
-    let people = event
-        .attendees
-        .iter()
-        .filter_map(|attendee| {
-            let address = attendee.address.clone()?;
-            (address.to_lowercase() != organizer).then(|| Invitee {
-                user_id: String::new(),
-                name: attendee.name.clone(),
-                mail: Some(address),
+    let people = |required: bool| {
+        let shown = event
+            .attendees
+            .iter()
+            .filter(|attendee| attendee.required == required);
+        shown
+            .filter_map(|attendee| {
+                let address = attendee.address.clone()?;
+                (address.to_lowercase() != organizer).then(|| Invitee {
+                    user_id: String::new(),
+                    name: attendee.name.clone(),
+                    mail: Some(address),
+                })
             })
-        })
-        .collect();
+            .collect()
+    };
     MeetingEdit {
         event_id: event.object_id.clone(),
         lookup_uid: event.ical_uid.clone().filter(|_| !event.series),
@@ -116,7 +125,18 @@ pub fn edit_for(event: &CalendarEvent, zone: &impl TimeZone) -> MeetingEdit {
             repeat: Repeat::Never,
             details,
             show_as: event.show_as,
-            people,
+            people: people(true),
+            optional_people: people(false),
+            // Booked rooms stay with the meeting; the form can only add one.
+            rooms: Vec::new(),
+            location: event.location.clone(),
+            options: EventOptions {
+                all_day: false,
+                teams_meeting: event.online,
+                reminder: event.reminder,
+                categories: event.categories.clone(),
+                private: false,
+            },
         },
         original_start: event.start,
         original_end: event.end,
@@ -130,6 +150,29 @@ fn apply_to(event: &mut CalendarEvent, draft: &MeetingDraft) {
     event.end = draft.end;
     event.show_as = draft.show_as;
     event.body_html = Some(format!("<div>{}</div>", draft.details));
+    event.reminder = draft.options.reminder;
+    event.categories = draft.options.categories.clone();
+    let rooms = draft.rooms.iter().map(|room| room.name.clone());
+    event.location = rooms
+        .chain(draft.location.clone())
+        .reduce(|line, place| format!("{line}; {place}"));
+    let invited = |person: &Invitee, required: bool| {
+        let known = event
+            .attendees
+            .iter()
+            .find(|attendee| attendee.address.is_some() && attendee.address == person.mail);
+        EventAttendee {
+            name: person.name.clone(),
+            address: person.mail.clone(),
+            response: known.map_or(ResponseType::NotResponded, |attendee| attendee.response),
+            required,
+        }
+    };
+    let required = draft.people.iter().map(|person| invited(person, true));
+    let optional = draft.optional_people.iter();
+    event.attendees = required
+        .chain(optional.map(|person| invited(person, false)))
+        .collect();
 }
 
 impl AppState {
@@ -168,6 +211,7 @@ impl AppState {
             // A body cleared elsewhere must not leave the old one in the form.
             event.body_html = None;
             apply_event_details(&mut event, &details);
+            apply_event_schedule(&mut event, &details);
             Ok(event)
         });
         cx.spawn(async move |_, _| {

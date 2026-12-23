@@ -7,8 +7,8 @@ const GUIDE_WIDTH: usize = 160;
 const FILTER_RADIUS: usize = 3;
 const FILTER_EPSILON: f32 = 3e-3;
 pub(crate) const CHROMA_WEIGHT: f32 = 2.;
-const MATTE_LOW: f32 = 0.2;
-const MATTE_HIGH: f32 = 0.8;
+const MATTE_LOW: f32 = 0.25;
+const MATTE_HIGH: f32 = 0.55;
 const SURE_PERSON: f32 = 0.95;
 const SURE_BACKGROUND: f32 = 0.05;
 pub(crate) const CERTAINTY_RAMP: f32 = 0.05;
@@ -128,7 +128,7 @@ fn smooth_step(value: f32, low: f32, high: f32) -> f32 {
 /// A straight edge moves inward by about one cell at 320px, while narrow spikes
 /// lose support on both sides. A cap cannot grow the mask into the room.
 pub fn tighten_edges(mask: &mut Mask) {
-    if mask.is_empty() || mask.matte {
+    if mask.is_empty() || mask.matte || mask.tight {
         return;
     }
     let radius = mask.width.div_ceil(160);

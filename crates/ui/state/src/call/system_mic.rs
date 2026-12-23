@@ -1,5 +1,6 @@
 //! A call follows the mute switch of the system microphone: the keyboard's mic-mute key and
 //! the desktop's volume controls flip it. Linux only; the other systems have no watcher here.
+//! On Windows the Phone Mute button of the call microphone's USB headset toggles the call's mute.
 
 use std::collections::HashMap;
 
@@ -13,6 +14,9 @@ use crate::app_state::AppState;
 pub struct SystemMic {
     #[cfg(target_os = "linux")]
     watch: Option<app_base::linux_mic_mute::MicMuteWatch>,
+    /// With the call it was started for: a press must never reach another call.
+    #[cfg(windows)]
+    headset: Option<(u64, app_desktop::windows_headset::HeadsetWatch)>,
     /// The switch as last read; a call that starts later mutes when it is on.
     system_muted: bool,
     /// Calls muted by this switch, with the number of outstanding Mute acknowledgements.
@@ -27,6 +31,26 @@ enum Restore {
 }
 
 impl SystemMic {
+    /// Shows the active call's mute state on the headset.
+    pub(super) fn show_mute(&self, muted: bool) {
+        #[cfg(windows)]
+        if let Some((_, headset)) = &self.headset {
+            headset.set_muted(muted);
+        }
+        #[cfg(not(windows))]
+        let _ = muted;
+    }
+
+    /// The call switched microphones: follow the headset that holds the new one.
+    pub(super) fn follow_microphone(&self, choice: &calling::DeviceChoice) {
+        #[cfg(windows)]
+        if let Some((_, headset)) = &self.headset {
+            headset.set_microphone(endpoint(choice));
+        }
+        #[cfg(not(windows))]
+        let _ = choice;
+    }
+
     pub(super) fn saw_mute(&mut self, id: u64, muted: bool) {
         if let Some(pending) = self.by_switch.get_mut(&id) {
             if muted && *pending > 0 {
@@ -81,6 +105,7 @@ impl AppState {
                 .chain(&self.held_call)
                 .any(|call| call.id == *id)
         });
+        self.follow_headset(cx);
         if self.system_mic.system_muted {
             self.apply_system_mic(true, false);
             return;
@@ -111,6 +136,55 @@ impl AppState {
             .detach();
         }
         #[cfg(not(target_os = "linux"))]
+        let _ = cx;
+    }
+
+    /// Starts following the buttons of the call microphone's headset. Each call gets a watch of
+    /// its own, so a press that is still on its way cannot unmute the call that comes back.
+    pub(super) fn follow_headset(&mut self, cx: &mut Context<Self>) {
+        // A demo call has no microphone, and a test must not depend on the host's.
+        if self.mode.demo || cfg!(test) {
+            return;
+        }
+        #[cfg(windows)]
+        {
+            let Some((call_id, muted)) = self.call.as_ref().map(|call| (call.id, call.model.muted))
+            else {
+                return;
+            };
+            if let Some((_, headset)) = self
+                .system_mic
+                .headset
+                .as_ref()
+                .filter(|(watched, _)| *watched == call_id)
+            {
+                headset.set_microphone(endpoint(&self.call_input));
+                headset.set_muted(muted);
+                return;
+            }
+            let (headset, mut events) =
+                app_desktop::windows_headset::watch(endpoint(&self.call_input), muted);
+            let id = headset.id();
+            self.system_mic.headset = Some((call_id, headset));
+            cx.spawn(async move |this, cx| {
+                while events.recv().await.is_some() {
+                    let alive = this.update(cx, |state, cx| {
+                        let watched = state.system_mic.headset.as_ref();
+                        if watched.is_some_and(|(_, headset)| headset.id() == id)
+                            && state.call.as_ref().is_some_and(|call| call.id == call_id)
+                        {
+                            crate::diagnostics::record("calls: headset mute button".to_owned());
+                            state.toggle_call_mute(cx);
+                        }
+                    });
+                    if alive.is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
+        }
+        #[cfg(not(windows))]
         let _ = cx;
     }
 
@@ -151,6 +225,15 @@ impl AppState {
             crate::diagnostics::record(format!("calls: system microphone switch -> {command:?}"));
             self.send_call_command(calling::CallCommand::Mute(command));
         }
+    }
+}
+
+/// The endpoint id of a chosen microphone, None for the system default.
+#[cfg(windows)]
+fn endpoint(choice: &calling::DeviceChoice) -> Option<String> {
+    match choice {
+        calling::DeviceChoice::SystemDefault => None,
+        calling::DeviceChoice::Device(id) => Some(id.clone()),
     }
 }
 

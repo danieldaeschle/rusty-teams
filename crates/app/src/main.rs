@@ -42,7 +42,9 @@ use app_sidebar::chat_filter;
 use app_ui_kit::render;
 use app_ui_kit::{appearance, theme, window_corners, zoom};
 use app_viewers::{mermaid, video_player};
-use app_widgets::{active_appearance, active_locale, i18n, keyboard_layout, main_window};
+use app_widgets::{
+    active_appearance, active_locale, i18n, keyboard_layout, main_window, nav_history,
+};
 #[cfg(windows)]
 use state::webview_sign_in;
 use state::{
@@ -297,6 +299,10 @@ fn main() {
             return;
         }
         sign_out_notice = sign_out::finish_pending(&account);
+        // A browser of its own cannot sign in with the email the change is for.
+        if sign_out_notice.is_none() && arguments.endpoint.is_none() {
+            sign_out_notice = sign_out::finish_account_change(&account);
+        }
     } else if let Some(link) = &arguments.open_link {
         // Demo and test databases skip the single-instance claim, which would queue the link.
         single_instance::queue_command(&RemoteCommand::OpenLink(link.clone()).encode());

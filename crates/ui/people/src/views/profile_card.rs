@@ -20,7 +20,7 @@ use crate::people::resolve_names;
 use crate::presence_follow::{notify_when_available, turn_off_notifications};
 use crate::profile_model::{
     ContactKind, ContactRow, StatusBox, contact_rows, has_organization, local_time_label,
-    mailto_url, status_box, status_line, work_location_label,
+    mailto_url, overlay_own_status, status_box, status_line, work_location_label,
 };
 use crate::theme::{self, ElevatedSurface as _};
 
@@ -350,13 +350,14 @@ impl ProfileCard {
 
     fn status_box(&self, status: &StatusBox) -> AnyElement {
         let (background, foreground) = if status.out_of_office {
-            (theme::amber().opacity(0.12), theme::amber())
+            (theme::out_of_office().opacity(0.12), theme::out_of_office())
         } else {
             (theme::surface(), theme::text_soft())
         };
         let full_text = status.text.clone();
         div()
             .id("profile-status")
+            .debug_selector(|| "profile-status".into())
             .w_full()
             .px(px(10.))
             .py(px(8.))
@@ -880,9 +881,13 @@ impl Render for ProfileCard {
         if self.dismissed {
             return div().into_any_element();
         }
-        let entry_state = self
-            .app
-            .read(cx)
+        let state = self.app.read(cx);
+        let is_me = state
+            .directory
+            .me
+            .as_ref()
+            .is_some_and(|me| me.user_id == self.user_id);
+        let mut entry_state = state
             .profiles
             .get(&self.user_id)
             .map(|entry| EntryState {
@@ -893,6 +898,12 @@ impl Render for ProfileCard {
                 profile: None,
                 failed: false,
             });
+        if is_me
+            && let Some(profile) = entry_state.profile.as_deref()
+            && (state.mode.demo || !state.own_status.availability.is_empty())
+        {
+            entry_state.profile = Some(Arc::new(overlay_own_status(profile, &state.own_status)));
+        }
         let profile = entry_state.profile.clone();
         let header = self.header(profile.as_deref(), entry_state.failed, cx);
         let body = self.body(entry_state, cx);

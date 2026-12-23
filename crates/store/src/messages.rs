@@ -4,9 +4,10 @@ use chrono::{DateTime, Utc};
 use rusqlite::{OptionalExtension, Row, TransactionBehavior, params, params_from_iter};
 
 use crate::error::Result;
-use crate::models::{MessageImportance, MessageRecord, RecentScope, UNKNOWN_USER_NAME};
+use crate::models::{MessageImportance, MessageRecord, RecentScope, SyncState, UNKNOWN_USER_NAME};
 use crate::search::index_message;
 use crate::store::Store;
+use crate::sync_state::{read_sync_state, write_sync_state};
 use crate::text::plain_text;
 use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_millis};
 
@@ -32,6 +33,65 @@ impl Store {
     pub fn upsert_older_messages(&self, messages: &[MessageRecord]) -> Result<HashSet<String>> {
         self.upsert_message_changes(messages, true)
             .map(|changes| changes.kept)
+    }
+
+    /// Upserts `messages` and updates `sync_state` for `conversation_id` in one SQLite write
+    /// transaction so a failed cursor write rolls back the messages too. `prior_newest` and
+    /// `prior_oldest` are read before inserting `messages`. Returns what `update_state` returns
+    /// and the committed changes, as [`Store::upsert_message_changes`] gives them.
+    pub fn upsert_messages_with_sync_state<T>(
+        &self,
+        conversation_id: &str,
+        messages: &[MessageRecord],
+        keep_newer: bool,
+        update_state: impl FnOnce(&mut SyncState, Option<DateTime<Utc>>, Option<DateTime<Utc>>) -> T,
+    ) -> Result<(T, MessageChanges)> {
+        let plain_bodies: Vec<String> = messages
+            .iter()
+            .map(|message| {
+                if message.deleted {
+                    String::new()
+                } else {
+                    plain_text(&message.body_html)
+                }
+            })
+            .collect();
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (prior_newest, prior_oldest): (Option<i64>, Option<i64>) = transaction.query_row(
+            "SELECT MAX(created_at), MIN(created_at) FROM messages WHERE conversation_id = ?1",
+            [conversation_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let prior_newest = optional_from_millis(prior_newest);
+        let prior_oldest = optional_from_millis(prior_oldest);
+        let mut changes = MessageChanges::default();
+        let mut written: HashMap<(&str, &str), (bool, MessageRecord)> = HashMap::new();
+        if !messages.is_empty() {
+            upsert_messages_in_tx(
+                &transaction,
+                messages,
+                &plain_bodies,
+                keep_newer,
+                &mut written,
+                &mut changes.kept,
+            )?;
+        }
+        let before = read_sync_state(&transaction, conversation_id)?;
+        let mut state = before.clone().unwrap_or_default();
+        let result = update_state(&mut state, prior_newest, prior_oldest);
+        if before.as_ref() != Some(&state) {
+            write_sync_state(&transaction, conversation_id, &state)?;
+        }
+        transaction.commit()?;
+        for (_, (added, record)) in written {
+            if added {
+                changes.added.push(record);
+            } else {
+                changes.updated.push(record);
+            }
+        }
+        Ok((result, changes))
     }
 
     /// The actual committed changes, including merged optional metadata. Unchanged rows
@@ -61,109 +121,14 @@ impl Store {
         // Reserve the WAL writer before the first read so another connection cannot
         // commit a newer snapshot that would make our transaction fail on promotion.
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        {
-            let mut stored_row = transaction.prepare_cached(
-                "SELECT deleted, edited_at, sender_name, body_html FROM messages
-                 WHERE conversation_id = ?1 AND message_id = ?2",
-            )?;
-            let mut upsert = transaction.prepare_cached(&format!(
-                "INSERT INTO messages ({MESSAGE_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
-                 ON CONFLICT (conversation_id, message_id) DO UPDATE SET
-                    reply_to_id = excluded.reply_to_id, sender_id = excluded.sender_id,
-                    sender_name = excluded.sender_name, created_at = excluded.created_at,
-                    edited_at = excluded.edited_at, deleted = excluded.deleted, body_html = excluded.body_html,
-                    attachments_json = excluded.attachments_json, reactions_json = excluded.reactions_json,
-                    mentions_json = excluded.mentions_json,
-                    sender_application_id = excluded.sender_application_id,
-                    subject = COALESCE(excluded.subject, messages.subject),
-                    importance = COALESCE(excluded.importance, messages.importance),
-                    call_event_json = excluded.call_event_json,
-                    links_json = CASE WHEN excluded.links_json IN ('', '[]')
-                        THEN messages.links_json ELSE excluded.links_json END
-                 WHERE messages.reply_to_id IS NOT excluded.reply_to_id
-                    OR messages.sender_id IS NOT excluded.sender_id
-                    OR messages.sender_name IS NOT excluded.sender_name
-                    OR messages.created_at IS NOT excluded.created_at
-                    OR messages.edited_at IS NOT excluded.edited_at
-                    OR messages.deleted IS NOT excluded.deleted
-                    OR messages.body_html IS NOT excluded.body_html
-                    OR messages.attachments_json IS NOT excluded.attachments_json
-                    OR messages.reactions_json IS NOT excluded.reactions_json
-                    OR messages.mentions_json IS NOT excluded.mentions_json
-                    OR messages.sender_application_id IS NOT excluded.sender_application_id
-                    OR (excluded.subject IS NOT NULL AND messages.subject IS NOT excluded.subject)
-                    OR (excluded.importance IS NOT NULL AND messages.importance IS NOT excluded.importance)
-                    OR messages.call_event_json IS NOT excluded.call_event_json
-                    OR (excluded.links_json NOT IN ('', '[]') AND messages.links_json IS NOT excluded.links_json)
-                 RETURNING {MESSAGE_COLUMNS}"
-            ))?;
-            for (message, body) in messages.iter().zip(&plain_bodies) {
-                let stored: Option<(bool, Option<i64>, Option<String>, String)> = stored_row
-                    .query_row(
-                        params![message.conversation_id, message.message_id],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                    )
-                    .optional()?;
-                if keep_newer
-                    && stored.as_ref().is_some_and(|(deleted, edited_at, _, _)| {
-                        newer_than(*deleted, *edited_at, message)
-                    })
-                {
-                    changes.kept.insert(message.message_id.clone());
-                    continue;
-                }
-                let search_unchanged =
-                    stored
-                        .as_ref()
-                        .is_some_and(|(deleted, _, sender_name, body_html)| {
-                            *deleted == message.deleted
-                                && (message.deleted
-                                    || (sender_name.as_deref().unwrap_or_default()
-                                        == message.sender_name.as_deref().unwrap_or_default()
-                                        && *body_html == message.body_html))
-                        });
-                let committed = upsert
-                    .query_row(
-                        params![
-                            message.conversation_id,
-                            message.message_id,
-                            message.reply_to_id,
-                            message.sender_id,
-                            message.sender_name,
-                            to_millis(message.created_at),
-                            optional_to_millis(message.edited_at),
-                            message.deleted,
-                            message.body_html,
-                            message.attachments_json,
-                            message.reactions_json,
-                            message.mentions_json,
-                            message.sender_application_id,
-                            message.links_json,
-                            message.subject,
-                            message.call_event_json,
-                            message.importance.stored(),
-                        ],
-                        message_from_row,
-                    )
-                    .optional()?;
-                if let Some(record) = committed {
-                    let key = (
-                        message.conversation_id.as_str(),
-                        message.message_id.as_str(),
-                    );
-                    match written.entry(key) {
-                        Entry::Occupied(mut entry) => entry.get_mut().1 = record,
-                        Entry::Vacant(entry) => {
-                            entry.insert((stored.is_none(), record));
-                        }
-                    }
-                }
-                if !search_unchanged {
-                    index_message(&transaction, message, body)?;
-                }
-            }
-        }
+        upsert_messages_in_tx(
+            &transaction,
+            messages,
+            &plain_bodies,
+            keep_newer,
+            &mut written,
+            &mut changes.kept,
+        )?;
         transaction.commit()?;
         for (_, (added, record)) in written {
             if added {
@@ -382,6 +347,14 @@ impl Store {
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(messages)
+    }
+
+    pub fn newest_message_at(&self, conversation_id: &str) -> Result<Option<DateTime<Utc>>> {
+        let connection = self.read()?;
+        let newest = connection
+            .prepare_cached("SELECT MAX(created_at) FROM messages WHERE conversation_id = ?1")?
+            .query_row([conversation_id], |row| row.get(0))?;
+        Ok(optional_from_millis(newest))
     }
 
     /// Oldest-first page of the `limit` oldest messages strictly newer than `after`.
@@ -663,6 +636,118 @@ impl Store {
 /// Whether the stored row (`deleted`, `edited_at` in milliseconds) is a later version than
 /// `listed`: edited later, or deleted while `listed` is not. Without a version column, changes that
 /// touch neither (reactions) cannot be ordered.
+fn upsert_messages_in_tx<'a>(
+    transaction: &rusqlite::Transaction<'_>,
+    messages: &'a [MessageRecord],
+    plain_bodies: &[String],
+    keep_newer: bool,
+    written: &mut HashMap<(&'a str, &'a str), (bool, MessageRecord)>,
+    kept: &mut HashSet<String>,
+) -> Result<()> {
+    let mut stored_row = transaction.prepare_cached(
+        "SELECT deleted, edited_at, sender_name, body_html FROM messages
+         WHERE conversation_id = ?1 AND message_id = ?2",
+    )?;
+    let mut upsert = transaction.prepare_cached(&format!(
+        "INSERT INTO messages ({MESSAGE_COLUMNS})
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+         ON CONFLICT (conversation_id, message_id) DO UPDATE SET
+            reply_to_id = excluded.reply_to_id, sender_id = excluded.sender_id,
+            sender_name = excluded.sender_name, created_at = excluded.created_at,
+            edited_at = excluded.edited_at, deleted = excluded.deleted, body_html = excluded.body_html,
+            attachments_json = excluded.attachments_json, reactions_json = excluded.reactions_json,
+            mentions_json = excluded.mentions_json,
+            sender_application_id = excluded.sender_application_id,
+            subject = COALESCE(excluded.subject, messages.subject),
+            importance = COALESCE(excluded.importance, messages.importance),
+            call_event_json = excluded.call_event_json,
+            links_json = CASE WHEN excluded.links_json IN ('', '[]')
+                THEN messages.links_json ELSE excluded.links_json END
+         WHERE messages.reply_to_id IS NOT excluded.reply_to_id
+            OR messages.sender_id IS NOT excluded.sender_id
+            OR messages.sender_name IS NOT excluded.sender_name
+            OR messages.created_at IS NOT excluded.created_at
+            OR messages.edited_at IS NOT excluded.edited_at
+            OR messages.deleted IS NOT excluded.deleted
+            OR messages.body_html IS NOT excluded.body_html
+            OR messages.attachments_json IS NOT excluded.attachments_json
+            OR messages.reactions_json IS NOT excluded.reactions_json
+            OR messages.mentions_json IS NOT excluded.mentions_json
+            OR messages.sender_application_id IS NOT excluded.sender_application_id
+            OR (excluded.subject IS NOT NULL AND messages.subject IS NOT excluded.subject)
+            OR (excluded.importance IS NOT NULL AND messages.importance IS NOT excluded.importance)
+            OR messages.call_event_json IS NOT excluded.call_event_json
+            OR (excluded.links_json NOT IN ('', '[]') AND messages.links_json IS NOT excluded.links_json)
+         RETURNING {MESSAGE_COLUMNS}"
+    ))?;
+    for (message, body) in messages.iter().zip(plain_bodies) {
+        let stored: Option<(bool, Option<i64>, Option<String>, String)> = stored_row
+            .query_row(
+                params![message.conversation_id, message.message_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+        if keep_newer
+            && stored
+                .as_ref()
+                .is_some_and(|(deleted, edited_at, _, _)| newer_than(*deleted, *edited_at, message))
+        {
+            kept.insert(message.message_id.clone());
+            continue;
+        }
+        let search_unchanged =
+            stored
+                .as_ref()
+                .is_some_and(|(deleted, _, sender_name, body_html)| {
+                    *deleted == message.deleted
+                        && (message.deleted
+                            || (sender_name.as_deref().unwrap_or_default()
+                                == message.sender_name.as_deref().unwrap_or_default()
+                                && *body_html == message.body_html))
+                });
+        let committed = upsert
+            .query_row(
+                params![
+                    message.conversation_id,
+                    message.message_id,
+                    message.reply_to_id,
+                    message.sender_id,
+                    message.sender_name,
+                    to_millis(message.created_at),
+                    optional_to_millis(message.edited_at),
+                    message.deleted,
+                    message.body_html,
+                    message.attachments_json,
+                    message.reactions_json,
+                    message.mentions_json,
+                    message.sender_application_id,
+                    message.links_json,
+                    message.subject,
+                    message.call_event_json,
+                    message.importance.stored(),
+                ],
+                message_from_row,
+            )
+            .optional()?;
+        if let Some(record) = committed {
+            let key = (
+                message.conversation_id.as_str(),
+                message.message_id.as_str(),
+            );
+            match written.entry(key) {
+                Entry::Occupied(mut entry) => entry.get_mut().1 = record,
+                Entry::Vacant(entry) => {
+                    entry.insert((stored.is_none(), record));
+                }
+            }
+        }
+        if !search_unchanged {
+            index_message(transaction, message, body)?;
+        }
+    }
+    Ok(())
+}
+
 fn newer_than(deleted: bool, edited_at: Option<i64>, listed: &MessageRecord) -> bool {
     (deleted && !listed.deleted) || edited_at > optional_to_millis(listed.edited_at)
 }

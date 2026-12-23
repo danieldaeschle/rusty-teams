@@ -45,7 +45,15 @@ Delegate a message to a coding-agent CLI. Hover a message, click the robot butto
 | Claude Code (WSL) | WSL default distro | Claude stream-json | `wt.exe wsl.exe --cd {cwd} -e claude --resume {session_id}` |
 | Claude Code (Windows) | Windows | Claude stream-json | `wt.exe -d {cwd} claude --resume {session_id}` |
 | Copilot CLI (WSL) | WSL default distro | Copilot JSON | `wt.exe wsl.exe --cd {cwd} -e copilot --resume {session_id}` |
+| DeepSeek Harness | This computer | Plain text | empty |
+| Hermes Agent | This computer | Plain text | empty |
 | Custom | Windows | Plain text | empty |
+
+DeepSeek Harness and Hermes Agent take no MCP config file flag. To let them reply inside
+Teams, add the app's `teams` MCP server (Streamable HTTP; URL and token in Settings > MCP)
+to the CLI's own configuration: Hermes Agent's MCP server settings, or an
+`@deepseek-ai/dsh-mcp-client` row with `serverName: teams`, transport `streamable-http` and
+the `Authorization: Bearer <token>` header in the DeepSeek Harness profile the command uses.
 
 ## Message permissions
 

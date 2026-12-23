@@ -16,7 +16,9 @@ pub mod prejoin;
 pub mod record_load;
 pub mod reminder;
 pub mod remote_command;
+pub mod rooms;
 pub mod schedule;
+pub mod second_ringer;
 pub mod share_actions;
 pub mod speed_dial;
 pub mod system_mic;
@@ -64,7 +66,11 @@ pub use recording_menu::{RecordAction, RecordingChip, record_actions, recording_
 pub use reminder::{MeetingToasts, ReminderPhase, subtitle as meeting_subtitle};
 pub use report::load_enabled as load_report_enabled;
 pub use ring::{MissedCall, RingEntry, Rings};
-pub use schedule::{FormValues, Invitee, can_forward, default_window, draft_from_form};
+pub use rooms::{RoomList, RoomStatus, RoomStatuses, suggested_rooms};
+pub use schedule::{
+    FormValues, Invitee, all_day_window, can_forward, default_window, draft_from_form, form_window,
+    only_optional,
+};
 pub use share_actions::{PanStep, ZoomStep};
 pub use share_view::{SHARE_MOTION_META_KEY, SHARE_STANDOUT_META_KEY, ShareStage, load_flag};
 pub use speed_dial::SpeedDialEntry;
@@ -73,6 +79,6 @@ pub use stage_split::{
     GRID_PADDING, STRIP_GAP, SpeakerSplit, StripSplit, TILE_GAP, gallery_page, measured_stage,
     speaker_split, strip_split, video_wants,
 };
-pub use target::{is_echo_chat, plan_for_chat};
+pub use target::{has_group_room, is_echo_chat, plan_for_chat};
 pub use transcript::clock_label;
 pub use view_settings::{CallLayout, ViewSettings};

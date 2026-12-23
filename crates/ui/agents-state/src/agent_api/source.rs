@@ -361,8 +361,12 @@ fn new_event(draft: MeetingDraft, names: Vec<Option<String>>) -> NewEvent {
                 address,
             })
             .collect(),
+        optional_attendees: Vec::new(),
         repeat: Repeat::Never,
         details: draft.description,
         show_as: ShowAs::Busy,
+        rooms: Vec::new(),
+        location: None,
+        options: Default::default(),
     }
 }

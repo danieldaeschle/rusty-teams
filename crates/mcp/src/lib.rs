@@ -1,4 +1,5 @@
 mod auth;
+mod events;
 mod hub;
 pub mod install;
 mod meetings;
@@ -14,7 +15,8 @@ mod tools;
 pub use hub::{
     AgentHub, CaptionLine, Event, EventKind, FreeWriting, FreeWritingAsk, MeetingOutcome,
     MeetingProposal, MessageAction, NewProposal, NewReactionProposal, Outcome, Proposal,
-    ProposalImage, ProposalMention, ReactionOutcome, ReactionProposal, Revision, UiEvent, Wakeup,
+    ProposalFile, ProposalImage, ProposalMention, ReactionOutcome, ReactionProposal, Revision,
+    UiEvent, Wakeup, stored_attachments,
 };
 pub use outcomes::{LISTEN_WINDOW, UnseenOutcome};
 pub use policy::{Access, AgentPolicy, ConversationKind, DEFAULT_PORT};
