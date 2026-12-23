@@ -1245,6 +1245,9 @@ agents:
     actions_header: AÇÕES - NESTA ORDEM NO MENU
     write_with: Escrever com
     rewrite_hint: Reescreva no compositor e na ilha do assistente de chat. O Microsoft Copilot precisa da licença.
+    rewrite_hint_composer: Reescreva apenas no compositor. O Microsoft Copilot precisa da licença.
+    show_agents: Mostrar Agentes em vez do Copilot nos chats
+    show_agents_detail: "Abra um painel de Agentes no cabeçalho do chat. O Escrever com então só altera o botão do compositor."
     answer_with: "Responder com %{name}"
     new_action: Nova ação
     custom_agent: Agente personalizado
@@ -1711,6 +1714,23 @@ conversation:
     suggest_open: "Quais são os itens em aberto?"
     suggest_summary: "Resumir este chat"
     unavailable: "%{name} precisa de uma conta conectada."
+  agents:
+    close: "Fechar Agentes"
+    choose_agent: "Escolha um agente"
+    failed: "O agente %{name} não conseguiu responder:"
+    greeting: "Pergunte a um agente sobre este chat"
+    mcp_unavailable: "As ferramentas do Teams não estão disponíveis, então esta resposta usa apenas as mensagens do chat: %{error}"
+    message_to: "Pergunte a %{name} sobre este chat"
+    no_agents: "Nenhum agente configurado ainda. Adicione um em Configurações > Agentes."
+    note: "As respostas ficam neste painel. Nada é enviado para o chat."
+    open: "Abrir Agentes"
+    reading: "O agente %{name} está lendo o chat ..."
+    stopped: "O agente parou."
+    suggest_decisions: "Que decisões foram tomadas?"
+    suggest_open: "Quais são os itens em aberto?"
+    suggest_summary: "Resumir este chat"
+    timed_out: "O agente demorou demais e foi interrompido."
+    title: "Agentes"
   notes:
     text: "Este chat é só para você... com você. Use-o para rascunhos, envie arquivos para você mesmo ou conheça um pouco melhor os recursos do chat."
     title: "Este é o seu espaço"
