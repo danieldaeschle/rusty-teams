@@ -141,6 +141,7 @@ settings:
     diagnostics: "DIAGNÓSTICO"
     install: "INSTALAR"
     meetings_and_calls: "REUNIÕES E CHAMADAS"
+    out_of_office: "AUSÊNCIA TEMPORÁRIA"
     people: "PESSOAS"
     ringtones: "TOQUES"
     server: "SERVIDOR"
@@ -255,6 +256,17 @@ settings:
     sign_in_browser_detail: "O Teams é executado em um perfil próprio deste navegador, oculto após o login. Automático usa seu navegador padrão se for baseado em Chromium ou Firefox. Alterar isso reinicia o app."
     sign_in_browser_port_note: "Este navegador mantém aberta uma porta de depuração local, que outros programas neste computador podem usar para controlar sua sessão do Teams. Um navegador baseado em Chromium evita isso."
     sign_in_browser_automatic: Automático
+    sign_in_browser_other: Outro navegador…
+    sign_in_browser_path: Caminho do navegador
+    sign_in_browser_path_detail: "Caminho para um executável de navegador baseado em Firefox ou Chromium, ou um pacote .app do macOS. Use isto para um navegador em outro disco ou fora das pastas verificadas."
+    sign_in_browser_path_placeholder: Caminho para o executável do navegador ou pacote .app
+    sign_in_browser_path_use: Usar este navegador
+    sign_in_browser_path_empty: Digite um caminho de navegador.
+    sign_in_browser_path_not_found: Nenhum navegador encontrado neste caminho.
+    sign_in_browser_path_not_executable: O arquivo neste caminho não pode ser executado.
+    sign_in_browser_path_unsupported: Este não é um navegador compatível baseado em Chromium ou Firefox.
+    sign_in_browser_path_save_failed: Não foi possível salvar a escolha do navegador.
+    sign_in_browser_restart_failed: Não foi possível reiniciar o app para usar o novo navegador.
     external_browser: Abrir links e login do Google com
     external_browser_detail: Não altera o navegador da sessão do Teams.
     external_browser_system: Padrão do sistema
@@ -268,6 +280,11 @@ settings:
     behavior_auto: Traduzir todas as mensagens automaticamente
     behavior_never: Nunca traduzir
     never_translate: Nunca traduzir mensagens nestes idiomas
+    out_of_office: Ausência temporária
+    out_of_office_detail: Configure suas respostas automáticas e a mensagem de ausência temporária
+    out_of_office_on: As respostas automáticas estão ativadas
+    out_of_office_scheduled: "Agendado: %{start} – %{end}"
+    schedule: Agendar
     spellcheck: "Verificação ortográfica"
     spellcheck_detail: "Sublinhar palavras com erros ortográficos na caixa de composição"
     spellcheck_languages: "Idiomas"
@@ -590,6 +607,9 @@ install:
   up_to_date: O Rusty Teams está atualizado
   update_failed: "Falha ao verificar atualizações: %{detail}"
   download_failed: "Falha ao baixar a atualização: %{detail}"
+  nightly_updates: "Receber versões nightly"
+  nightly_updates_detail: "Oferecer também versões nightly e de pré-lançamento"
+  nightly_updates_stay_detail: "Permanece nesta versão até sair uma versão estável mais recente"
 calls:
   notice:
     not_connected: Ainda não conectado ao Teams
@@ -1209,6 +1229,20 @@ calendar:
     m12: Dezembro
   dialog:
     request_cancelled: "A solicitação foi cancelada."
+  actions:
+    reminder: "Lembrete"
+    reminder_off: "Não me lembrar"
+    propose_time: "Propor novo horário"
+    categorize: "Categorizar"
+    clear_categories: "Limpar todas as categorias"
+    tentative_and_propose: "Provisório e propor novo horário"
+    decline_and_propose: "Recusar e propor novo horário"
+    delete_title: "Excluir \"%{title}\"?"
+    duplicate: "Duplicar"
+    err_read_only: "Modo somente leitura: reunião não alterada"
+    err_failed: "Não foi possível alterar a reunião"
+    note: "Responder com uma nota"
+    week_before: "1 semana antes"
   forward:
     title: "Encaminhar reunião"
     series_title: "Encaminhar série"
@@ -1379,6 +1413,7 @@ status:
   clear_after: "Limpar mensagem de status após"
   show_when_messaged: "Mostrar quando as pessoas me enviarem uma mensagem"
   clear_message: "Limpar mensagem"
+  schedule_out_of_office: Agendar ausência temporária
 downloads:
   title: "Downloads"
   empty: "Os arquivos de chats e canais que você baixar aparecem aqui."
@@ -2884,3 +2919,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "resposta inesperada: %{error}"
     launch: "falha ao iniciar: %{error}"
+out_of_office:
+  title: Ausência temporária
+  turn_on: Ativar respostas automáticas
+  intro: "Configure uma mensagem para avisar que você está de férias ou indisponível para responder. Seu status de ausência temporária também será sincronizado com seu calendário do Outlook."
+  message_label: "Mensagem de ausência temporária"
+  message_info: "Sua mensagem aparecerá quando as pessoas entrarem em contato com você no Teams ou abrirem seu perfil. Ela também será enviada como resposta automática no Outlook."
+  message_placeholder: Digite aqui sua mensagem de ausência temporária
+  outside_org: Enviar respostas para fora da minha organização
+  contacts_only: "Somente para meus contatos"
+  all_outside: "Todos os remetentes externos"
+  external_placeholder: Digite sua mensagem de ausência temporária para pessoas fora da sua organização
+  time_period: Enviar respostas somente durante um período
+  start: Início
+  end: Término
+  err_empty_message: Insira uma mensagem de resposta automática
+  err_order: "O horário de término deve ser posterior ao horário de início"
+  err_date: Escolha uma data de início e de término
+  err_time: Insira um horário de início e de término válido
+  loading: "Carregando configurações de ausência temporária..."
+  load_failed: "Não foi possível carregar as configurações de ausência temporária"
+  saving: "Salvando..."
+  save_failed: "Não foi possível salvar as configurações de ausência temporária"
+  conflict: "As configurações de ausência temporária foram alteradas no Outlook. As configurações mais recentes foram recarregadas."

@@ -105,7 +105,7 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         agent_api::hold_for_review(&conversation_id, cx);
         return;
     };
-    if let Some(reason) = files_refusal(state.read(cx), &entry) {
+    if let Some(reason) = files_refusal(state.read(cx), &conversation_id, &entry.proposal.files) {
         agent_api::hold_for_review(&conversation_id, cx);
         agent_api::fail_proposal(&conversation_id, reason, cx);
         return;
@@ -156,9 +156,12 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
 }
 
 /// Why the draft's files cannot go to this conversation: the composer refuses them there too.
-fn files_refusal(state: &AppState, entry: &ProposalEntry) -> Option<String> {
-    let refused = !entry.proposal.files.is_empty()
-        && state.chat_has_external_member(&entry.proposal.conversation_id);
+pub(crate) fn files_refusal(
+    state: &AppState,
+    conversation_id: &str,
+    files: &[mcp::ProposalFile],
+) -> Option<String> {
+    let refused = !files.is_empty() && state.chat_has_external_member(conversation_id);
     refused.then(|| tr("attachments.files_external"))
 }
 
@@ -403,6 +406,7 @@ mod tests {
     use store::{ChatRecord, MemberRecord, MessageRecord, OutboxTarget, Store};
 
     use super::{Route, files_refusal, route};
+    use crate::agent_api::ProposalEntry;
     use crate::app_state::{AppState, Mode};
     use crate::views::proposal_parts::sample_entry;
 
@@ -461,19 +465,23 @@ mod tests {
         }];
         state.directory.external.insert("ann".into(), None);
 
+        let refusal = |state: &AppState, entry: &ProposalEntry| {
+            let proposal = &entry.proposal;
+            files_refusal(state, &proposal.conversation_id, &proposal.files)
+        };
         let mut entry = sample_entry("report", &[], &[]);
         entry.proposal.conversation_id = "mixed".into();
-        assert_eq!(files_refusal(&state, &entry), None);
+        assert_eq!(refusal(&state, &entry), None);
         entry.proposal.files = vec![mcp::ProposalFile {
             name: "report.pdf".into(),
             path: None,
             bytes: Arc::new(b"%PDF".to_vec()),
         }];
         assert_eq!(
-            files_refusal(&state, &entry),
+            refusal(&state, &entry),
             Some(crate::i18n::tr("attachments.files_external"))
         );
         entry.proposal.conversation_id = "own".into();
-        assert_eq!(files_refusal(&state, &entry), None);
+        assert_eq!(refusal(&state, &entry), None);
     }
 }
