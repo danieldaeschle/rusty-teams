@@ -404,7 +404,7 @@ mod tests {
 
     use super::{Route, files_refusal, route};
     use crate::app_state::{AppState, Mode};
-    use crate::views::proposal_card::sample_entry;
+    use crate::views::proposal_parts::sample_entry;
 
     fn record(message_id: &str, reply_to_id: Option<&str>) -> MessageRecord {
         MessageRecord {

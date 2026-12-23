@@ -473,10 +473,6 @@ impl ConversationView {
             if reply_to.is_none() {
                 composer.set_reply(None, cx);
             }
-            // Leaving an edit can put its files back, so count only after that.
-            if composer.is_editing() {
-                composer.abandon_edit(cx);
-            }
             // A revision is dismissed once loaded: keep it unless everything fits.
             if !composer.has_room_for_proposal(pictures.len() + files.len(), cx) {
                 return false;
