@@ -1374,8 +1374,10 @@ fn note_newest_page(
         state.has_more = page.next_url.is_some();
     }
     // After a gap, stored messages before it show again once older pages reach them. A cache
-    // from before paging has no boundary and keeps showing all of its messages.
-    if gap || (first_read && known.is_none()) {
+    // from before paging has no boundary and keeps showing all of its messages. Neither has a page
+    // that holds the whole chat: a reaction moves an old message past `covered`, and with no older
+    // page to read it would stay hidden.
+    if gap || (first_read && known.is_none() && state.has_more) {
         state.oldest_loaded = covered.or(state.oldest_loaded);
     }
     state.newest_seen = state.newest_seen.max(newest);
@@ -2389,6 +2391,24 @@ mod tests {
         assert_eq!(state, before);
         note_older_page(&mut state, &page(3, None), Some("below 103"), at_ms(1));
         assert_eq!((state.has_more, state.oldest_loaded), (false, at_ms(1)));
+    }
+
+    #[test]
+    fn a_page_with_the_whole_chat_hides_none_of_its_messages() {
+        // Created at 100 and 200; a reaction moved the first one's last change to 300.
+        let mut state = SyncState::default();
+        note_newest_page(&mut state, &page(200, None), at_ms(200), None);
+        assert_eq!((state.oldest_loaded, state.has_more), (None, false));
+
+        // The chat grew past one page: older messages can be read, and none are hidden.
+        note_newest_page(
+            &mut state,
+            &page(150, Some("below 150")),
+            at_ms(400),
+            at_ms(200),
+        );
+        assert_eq!((state.oldest_loaded, state.has_more), (None, true));
+        assert_eq!(state.older_cursor.as_deref(), Some("below 150"));
     }
 
     #[test]
