@@ -130,6 +130,9 @@ struct PanelSessionRegistry {
     left_unmarked: HashMap<String, PanelProcesses>,
     /// `unconfirmed` holds something its last save did not store.
     unconfirmed_unsaved: bool,
+    /// The last save of the actors' processes failed: some store holds older ones. The next
+    /// [`Self::note_actor`] or [`Self::harvest`] saves them again.
+    processes_unsaved: bool,
     /// Every store a pane of this run used. Each org keeps its own, and `unconfirmed` is saved
     /// to all of them.
     stores: Vec<Arc<store::Store>>,
@@ -176,6 +179,8 @@ struct ResetState {
     pending: Vec<(u64, EntityId)>,
     /// The generation of the reset the store took last, and its place in the store's order.
     stored: Option<(u64, u64)>,
+    /// One for each store write of a New chat, closed once that write ended, stored or failed.
+    writes: ResetWrites,
 }
 
 /// Lets the registry remember in `store`, and stops what an earlier start of the app left running
@@ -351,7 +356,7 @@ impl PanelSessionRegistry {
         let known = self.actors.entry(actor.to_owned()).or_default();
         let before = lasting(known);
         change(known);
-        if lasting(known) != before {
+        if lasting(known) != before || self.processes_unsaved {
             self.save_processes();
         }
     }
@@ -368,7 +373,8 @@ impl PanelSessionRegistry {
         });
     }
 
-    fn save_processes(&self) {
+    fn save_processes(&mut self) {
+        let mut saved = true;
         for store in &self.stores {
             let lasting = self
                 .actors
@@ -383,8 +389,9 @@ impl PanelSessionRegistry {
                             .is_some_and(|home| Arc::ptr_eq(home, store))
                 })
                 .collect();
-            save_panel_processes(store, &lasting);
+            saved &= save_panel_processes(store, &lasting);
         }
+        self.processes_unsaved = !saved;
     }
 
     /// Returns whether all of `unconfirmed` is saved now. Without a store there is nothing to
@@ -405,7 +412,7 @@ impl PanelSessionRegistry {
     }
 
     /// Records the sessions the registered actors could not confirm stopped, and drops the actors
-    /// that have finished.
+    /// that have finished. Also saves the processes again when their last save failed.
     fn harvest(&mut self) {
         let mut found = Vec::new();
         self.live.retain(|(agent, session, handle)| {
@@ -416,6 +423,9 @@ impl PanelSessionRegistry {
             !closed
         });
         self.record_unconfirmed(found);
+        if self.processes_unsaved {
+            self.save_processes();
+        }
     }
 
     fn register_live(
@@ -440,6 +450,17 @@ impl PanelSessionRegistry {
             .or_default()
             .pending
             .push((token, pane));
+    }
+
+    /// The store write of a New chat is queued. `write` closes when it has ended.
+    fn track_reset_write(
+        &mut self,
+        key: (String, String),
+        write: tokio::sync::watch::Receiver<()>,
+    ) {
+        let writes = &mut self.resets.entry(key).or_default().writes;
+        writes.retain(|write| write.has_changed().is_ok());
+        writes.push(write);
     }
 
     /// A New chat's result arrived; `stored` is its generation and place in the store's order
@@ -741,6 +762,8 @@ struct CachedAgentModels {
 }
 
 type PanelPersistJob = Box<dyn FnOnce() + Send>;
+/// The store writes of New chats, see [`ResetState::writes`].
+type ResetWrites = Vec<tokio::sync::watch::Receiver<()>>;
 
 #[derive(Default)]
 pub(super) struct AgentsChatPane {
@@ -801,7 +824,7 @@ pub(super) struct AgentsChatPane {
     next_turn_token: u64,
     next_persist_seq: u64,
     stop: Option<ActiveTurnStop>,
-    persist_tx: Option<tokio::sync::mpsc::UnboundedSender<PanelPersistJob>>,
+    persist_tx: Option<tokio::sync::mpsc::UnboundedSender<(ResetWrites, PanelPersistJob)>>,
     /// In-memory latest snapshot per `(chat_id, agent_id)` tagged with its monotonic `persist_seq`
     /// so synchronous restores never observe stale SQLite state while queued writes/deletes drain,
     /// and failed writes can evict only their own unconfirmed entry.
@@ -2473,19 +2496,30 @@ impl ConversationView {
         }
     }
 
-    fn enqueue_panel_persist(&mut self, mut job: PanelPersistJob, cx: &App) {
+    fn enqueue_panel_persist(&mut self, job: PanelPersistJob, cx: &App) {
+        self.enqueue_panel_persist_after(ResetWrites::new(), job, cx);
+    }
+
+    /// Queues `job` to run once `resets` have ended. Every pane has a queue of its own, so only
+    /// this orders a write behind another pane's. A write waits only for resets queued before it:
+    /// two queues never wait for each other.
+    fn enqueue_panel_persist_after(&mut self, resets: ResetWrites, job: PanelPersistJob, cx: &App) {
+        let mut job = (resets, job);
         if let Some(tx) = &self.agents_chat.persist_tx {
             match tx.send(job) {
                 Ok(()) => return,
                 Err(error) => job = error.0,
             }
         }
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<PanelPersistJob>();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(ResetWrites, PanelPersistJob)>();
         let _ = tx.send(job);
         self.agents_chat.persist_tx = Some(tx);
         cx.background_executor()
             .spawn(async move {
-                while let Some(job) = rx.recv().await {
+                while let Some((resets, job)) = rx.recv().await {
+                    for mut reset in resets {
+                        while reset.changed().await.is_ok() {}
+                    }
                     job();
                 }
             })
@@ -2596,6 +2630,9 @@ impl ConversationView {
             let destination = self.agents_chat.loaded_destination.clone();
             let destination_version = self.agents_chat.destination_version;
             let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+            let (writing, write) = tokio::sync::watch::channel(());
+            cx.default_global::<PanelSessionRegistry>()
+                .track_reset_write(key.clone(), write);
             self.enqueue_panel_persist(
                 Box::new(move || {
                     let _ = result_tx.send(reset_panel_session(
@@ -2606,6 +2643,7 @@ impl ConversationView {
                         destination,
                         destination_version,
                     ));
+                    drop(writing);
                 }),
                 cx,
             );
@@ -3269,8 +3307,21 @@ impl ConversationView {
                 confirmed_session_id: self.agents_chat.stored_session_id.clone(),
             },
         );
+        // An answer that outlives a New chat of another pane is stored after it: the reset would
+        // erase it. If the reset fails, the answer joins the record that stayed.
+        let outlives = write
+            .turns
+            .iter()
+            .any(|turn| turn.generation != write.generation);
+        let resets = cx
+            .try_global::<PanelSessionRegistry>()
+            .and_then(|registry| registry.resets.get(&key))
+            .filter(|_| outlives)
+            .map(|state| state.writes.clone())
+            .unwrap_or_default();
         let (result_tx, result_rx) = tokio::sync::oneshot::channel();
-        self.enqueue_panel_persist(
+        self.enqueue_panel_persist_after(
+            resets,
             Box::new(move || {
                 let _ = result_tx.send(upsert_panel_session(&store, write));
             }),
@@ -5974,6 +6025,51 @@ mod tests {
         assert!(!registry.is_recovering("mine", "sid"));
     }
 
+    #[test]
+    fn processes_that_could_not_be_saved_are_saved_at_the_next_harvest() {
+        use crate::agents::store::load_panel_processes;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Arc::new(Store::open(&path).unwrap());
+        let database = rusqlite::Connection::open(&path).unwrap();
+        let refuse_writes = || {
+            database
+                .execute_batch(
+                    "CREATE TRIGGER refuse_processes BEFORE INSERT ON meta
+                     WHEN NEW.key = 'agents.panel_processes'
+                     BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+                )
+                .unwrap();
+        };
+        let accept_writes = || {
+            database
+                .execute_batch("DROP TRIGGER refuse_processes;")
+                .unwrap();
+        };
+        let mut registry = PanelSessionRegistry::default();
+        registry.follow_store(&store);
+
+        refuse_writes();
+        registry.note_actor("actor", |known| {
+            known.agent_id = "mine".to_owned();
+            known.session_ids = vec!["sid".to_owned()];
+            known.processes = vec![agents::PanelProcess::default()];
+        });
+        assert!(load_panel_processes(&store).is_empty());
+        accept_writes();
+        // Nothing about the actor changed since.
+        registry.harvest();
+        assert!(load_panel_processes(&store).contains_key("actor"));
+
+        // The same for the save after its last process ended.
+        refuse_writes();
+        registry.note_actor("actor", |known| known.processes.clear());
+        assert!(load_panel_processes(&store).contains_key("actor"));
+        accept_writes();
+        registry.note_actor("actor", |_| {});
+        assert!(load_panel_processes(&store).is_empty());
+    }
+
     #[gpui_kit::test]
     fn a_store_the_panel_first_reads_drops_what_deleted_agents_left(cx: &mut TestAppContext) {
         use crate::agents::store::{find_panel_session, reset_panel_session, save_settings};
@@ -6722,6 +6818,97 @@ mod tests {
         });
         publish(44, Some((44, 2)), cx);
         assert!(ids(&view, cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_that_outlives_new_chat_is_stored_after_it_when_its_pane_leaves(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::EntityId;
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, store) = agent_mode_view(cx);
+        let chat_id = cx.update(|cx| view.read(cx).copilot_chat_id().unwrap());
+        let key = (chat_id.clone(), "mine".to_owned());
+        let app = cx.update(|cx| view.read(cx).app.clone());
+        let (_popout_handle, popout) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let stored = || -> Vec<String> {
+            super::find_panel_session(&store, &chat_id, "mine")
+                .map(|saved| saved.turns.into_iter().map(|turn| turn.id).collect())
+                .unwrap_or_default()
+        };
+        // The answer settles, then its pane leaves the chat.
+        let settle_and_leave = |id: &str, cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                view.update(cx, |this, cx| {
+                    let epoch = this.agents_chat.generation;
+                    this.finish_panel_turn(
+                        epoch,
+                        1,
+                        id,
+                        &chat_id,
+                        "mine",
+                        "",
+                        Default::default(),
+                        agents::PanelTurnOutcome::Completed {
+                            final_text: "late".to_owned(),
+                            session_id: None,
+                        },
+                        false,
+                        false,
+                        cx,
+                    );
+                    this.reset_agents_chat(cx);
+                })
+            });
+            cx.run_until_parked();
+        };
+
+        // The pop-out's queue is held up, then New chat is clicked there twice.
+        let (hold, held) = tokio::sync::watch::channel(());
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.restore_agents_chat_if_needed(cx);
+                this.agents_chat.turns = vec![
+                    turn("settled", AgentsAnswer::ready("old".to_owned())),
+                    turn("running", streaming()),
+                ];
+            });
+            popout.update(cx, |this, cx| {
+                this.restore_agents_chat_if_needed(cx);
+                this.enqueue_panel_persist_after(vec![held], Box::new(|| {}), cx);
+                this.new_agents_chat(cx);
+                this.new_agents_chat(cx);
+            });
+        });
+        settle_and_leave("running", cx);
+        assert!(stored().is_empty());
+        drop(hold);
+        cx.run_until_parked();
+        assert_eq!(stored(), ["running"]);
+
+        // A New chat that fails keeps the record, and the answer joins it.
+        let (writing, write) = tokio::sync::watch::channel(());
+        let other = EntityId::from(u64::MAX);
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.restore_agents_chat_if_needed(cx);
+                this.agents_chat.turns.push(turn("second", streaming()));
+                let registry = cx.default_global::<super::PanelSessionRegistry>();
+                registry.begin_reset(key.clone(), 99, other);
+                registry.track_reset_write(key.clone(), write);
+            })
+        });
+        settle_and_leave("second", cx);
+        assert_eq!(stored(), ["running"]);
+        drop(writing);
+        cx.run_until_parked();
+        assert_eq!(stored(), ["running", "second"]);
     }
 
     #[test]

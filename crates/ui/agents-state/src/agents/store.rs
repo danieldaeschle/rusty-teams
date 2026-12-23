@@ -1173,10 +1173,10 @@ pub fn load_panel_processes(store: &Store) -> HashMap<String, PanelProcesses> {
         .unwrap_or_default()
 }
 
-pub fn save_panel_processes(store: &Store, processes: &HashMap<&String, &PanelProcesses>) {
-    if let Ok(json) = serde_json::to_string(processes) {
-        let _ = store.set_meta(PANEL_PROCESSES_KEY, &json);
-    }
+/// False when they could not be saved.
+pub fn save_panel_processes(store: &Store, processes: &HashMap<&String, &PanelProcesses>) -> bool {
+    serde_json::to_string(processes)
+        .is_ok_and(|json| store.set_meta(PANEL_PROCESSES_KEY, &json).is_ok())
 }
 
 /// False when they could not be saved.
