@@ -32,7 +32,7 @@ pub(super) struct AgentChild {
     /// Ends the agent inside its distro (WSL only): it can outlive the `wsl.exe` launcher.
     pub(super) wsl_stop: Option<Invocation>,
     /// Ends what the agent started on the host and left running when it exited by itself.
-    /// `None` for the one question of an ACP message action, which may leave something running
+    /// An ACP message action that succeeded takes it out first: it may leave something running
     /// on purpose.
     pub(super) tree: Option<ProcessTree>,
     pub(super) process: PanelProcess,
@@ -51,10 +51,9 @@ impl AgentChild {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
+        let (mut child, tree) = ProcessTree::spawn(&mut command, in_panel_session())
             .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
-        let tree = Some(ProcessTree::of(&child, in_panel_session()));
+        let tree = Some(tree);
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {

@@ -15,7 +15,7 @@ use crate::panel_session::policy::{
 };
 use crate::panel_session::{
     CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
-    PendingCancel, SessionCommand, TurnReader, drain_queued_cancel, launcher_prefix,
+    PendingCancel, ProbeOutcome, SessionCommand, TurnReader, drain_queued_cancel, launcher_prefix,
     normalized_model_override, race_callback_write, read_bounded_line, unwrap_launcher_command,
     wrap_environment,
 };
@@ -76,7 +76,8 @@ struct ClaudeProcess {
 }
 
 impl ClaudeProcess {
-    async fn shutdown(self) {
+    /// Ends the process. Returns whether the stop is confirmed (see [`AgentChild::finish`]).
+    async fn shutdown(self) -> bool {
         let Self {
             agent,
             mut stdin,
@@ -89,8 +90,9 @@ impl ClaudeProcess {
         // Dropped, not only shut down: that alone leaves the pipe open, and Claude Code would
         // wait for its end until it is killed.
         drop(stdin);
-        agent.finish(&[&launch_session_id, &session_id]).await;
+        let confirmed = agent.finish(&[&launch_session_id, &session_id]).await;
         drop(files);
+        confirmed
     }
 }
 
@@ -214,7 +216,7 @@ pub(crate) fn build_claude_panel_invocation(
 
 /// Queries Claude Code's `initialize` control request for the live list of models supported
 /// by the user's current account.
-pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModelOption>, String> {
+pub(crate) async fn list_models(profile: &AgentProfile) -> ProbeOutcome<Vec<PanelModelOption>> {
     let raw_tokens = split_command(&profile.command);
     let program = raw_tokens
         .first()
@@ -233,7 +235,10 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
         "--tools=".to_owned(),
     ]);
     let invocation = wrap_environment(&profile.environment, "~", program, args);
-    let (agent, mut stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
+    let (agent, mut stdin, stdout) = match AgentChild::launch(&invocation, &[]).await {
+        Ok(launched) => launched,
+        Err(error) => return ProbeOutcome::stopped(Err(error)),
+    };
     let request_id = "list-models";
     let init = json!({
         "type": "control_request",
@@ -283,8 +288,11 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
     .await;
 
     let _ = stdin.shutdown().await;
-    agent.kill(&[]).await;
-    result
+    let stopped = agent.kill(&[]).await;
+    ProbeOutcome {
+        result,
+        stop_unconfirmed: !stopped,
+    }
 }
 
 fn parse_claude_models(response: Option<&Value>) -> Vec<PanelModelOption> {
@@ -501,18 +509,17 @@ async fn execute_turn(
                 keep_process,
                 resumed_before_init,
             } => {
+                let mut stopped = false;
                 if !keep_process && let Some(dead) = process.take() {
-                    dead.shutdown().await;
+                    stopped = dead.shutdown().await;
                 }
                 // Only fall back to a fresh session when `--resume` itself failed before init
-                // (never on an API error on an already-initialized session). The fresh process
-                // does not resume, so this happens at most once per question.
-                if resumed_before_init && !had_output && !keep_process {
+                // (never on an API error on an already-initialized session). Not beside a process
+                // that may still run: a fresh session would work in the same folder. The fresh
+                // process does not resume, so this happens at most once per question.
+                if resumed_before_init && !had_output && stopped {
                     *active_session_id = None;
                     let _ = events.send(PanelSessionEvent::SessionReset);
-                    if let Some(dead) = process.take() {
-                        dead.shutdown().await;
-                    }
                     continue;
                 }
                 return (

@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::invocation::{Invocation, WSL_PROGRAM};
 use crate::panel_session::{
     PanelInterruptHandle, PanelProcess, PanelSession, PanelSessionConfig, PanelSessionEvent,
-    PanelTurnOutcome, list_panel_models, probe_acp_agent,
+    PanelTurnOutcome, ProbeOutcome, list_panel_models, probe_acp_agent,
 };
 use crate::profile::{AgentProfile, Environment, OutputFormat};
 use crate::runner::{RunOutcome, RunStatus, RunUpdate, run};
@@ -40,6 +40,9 @@ tag, agent = args[2], args[8]
 assert tag.startswith("RUSTY_TEAMS_RUN="), args
 log("launches.log", tag.split("=", 1)[1])
 if flag("agent-breaks"):
+    sys.exit(1)
+if agent == "claude" and "claude-lost" in args:
+    # Claude Code cannot resume this session: it ends before it says anything.
     sys.exit(1)
 
 if agent == "llm":
@@ -289,20 +292,30 @@ async fn test_and_model_discovery_end_their_agent_inside_the_distro() {
     let Some(distro) = FakeDistro::new() else {
         return;
     };
+    /// Whether it answered, and whether its stop is unconfirmed.
+    fn settled<T>(outcome: ProbeOutcome<T>) -> (bool, bool) {
+        (outcome.result.is_ok(), outcome.stop_unconfirmed)
+    }
     let discover = || async {
         [
-            probe_acp_agent(&distro.profile("agy")).await.is_ok(),
-            list_panel_models(&distro.profile("agy")).await.is_ok(),
-            list_panel_models(&distro.profile("codex")).await.is_ok(),
-            list_panel_models(&distro.profile("claude")).await.is_ok(),
+            settled(probe_acp_agent(&distro.profile("agy")).await),
+            settled(list_panel_models(&distro.profile("agy")).await),
+            settled(list_panel_models(&distro.profile("codex")).await),
+            settled(list_panel_models(&distro.profile("claude")).await),
         ]
     };
-    assert_eq!(discover().await, [true; 4]);
+    assert_eq!(discover().await, [(true, false); 4]);
     distro.assert_every_launch_was_stopped(4);
     // An agent that breaks the handshake may have left something running just the same.
     distro.set("agent-breaks");
-    assert_eq!(discover().await, [false; 4]);
+    assert_eq!(discover().await, [(false, false); 4]);
     distro.assert_every_launch_was_stopped(8);
+    // The answer stands when the stop inside the distro fails, and the caller learns that the
+    // agent may still be running.
+    distro.clear("agent-breaks");
+    distro.set("stops-fail");
+    assert_eq!(discover().await, [(true, true); 4]);
+    distro.assert_every_launch_was_stopped(12);
 }
 
 #[tokio::test]
@@ -548,6 +561,48 @@ async fn a_resume_that_fails_is_asked_afresh_only_once_its_process_is_gone() {
             session.interrupt_handle().unconfirmed_sessions().is_empty(),
             stop_works
         );
+    }
+}
+
+#[tokio::test]
+async fn a_claude_resume_that_fails_is_asked_afresh_only_once_its_process_is_gone() {
+    for stop_works in [true, false] {
+        let Some(distro) = FakeDistro::new() else {
+            return;
+        };
+        if !stop_works {
+            distro.set("stops-fail");
+        }
+        let mut session = distro.session("claude", Some("claude-lost"));
+        let (answer, events) = ask(&mut session, "q", None).await;
+        // A fresh session works in the same folder: not beside a process that may still run.
+        let launched = distro.lines("launches.log");
+        assert_eq!(
+            launched.len(),
+            if stop_works { 2 } else { 1 },
+            "{launched:?}"
+        );
+        if stop_works {
+            assert_eq!(answer.session_id(), Some("claude-reported"), "{answer:?}");
+            assert!(session.interrupt_handle().unconfirmed_sessions().is_empty());
+        } else {
+            assert!(
+                matches!(
+                    answer,
+                    PanelTurnOutcome::Failed {
+                        session_id: None,
+                        ..
+                    }
+                ),
+                "{answer:?}"
+            );
+            assert_eq!(
+                session.interrupt_handle().unconfirmed_sessions(),
+                ["claude-lost"]
+            );
+        }
+        // Either way the lost session is not tried again.
+        assert!(events.contains(&PanelSessionEvent::SessionReset));
     }
 }
 

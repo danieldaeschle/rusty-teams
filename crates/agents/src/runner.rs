@@ -28,7 +28,8 @@ pub enum RunUpdate {
     Event(RunEvent),
     Started {
         process_id: u32,
-        /// Tells the process from a later one with the same id ([`crate::ProcessMark`]).
+        /// Tells the process from a later one with the same id ([`crate::ProcessMark`]). `None`
+        /// in the first report: a second one brings it, unless the system cannot tell it.
         identity: Option<String>,
     },
 }
@@ -104,12 +105,20 @@ pub(crate) fn command_for(invocation: &Invocation) -> Command {
     command
 }
 
+/// Reports the process id at once, then again with the identity once the system tells it: that
+/// can take seconds, and an app that ends meanwhile must still have saved what the agent is.
 pub(crate) async fn announce_start(child: &Child, events: &mpsc::UnboundedSender<RunUpdate>) {
-    if let Some(process_id) = child.id() {
-        let identity = process_identity(child).await;
+    let Some(process_id) = child.id() else {
+        return;
+    };
+    let _ = events.send(RunUpdate::Started {
+        process_id,
+        identity: None,
+    });
+    if let Some(identity) = process_identity(child).await {
         let _ = events.send(RunUpdate::Started {
             process_id,
-            identity,
+            identity: Some(identity),
         });
     }
 }
@@ -267,8 +276,11 @@ async fn run_plan(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = match command.spawn() {
-        Ok(child) => child,
+    // What the run starts, for its end. In the chat panel the next question may use the same
+    // session and folder, so nothing may be left then. A message action that succeeded may leave
+    // something running on purpose; Stop ends everything for both.
+    let (mut child, tree) = match ProcessTree::spawn(&mut command, in_panel_session()) {
+        Ok(started) => started,
         Err(error) => {
             return failed(
                 format!("cannot start {}: {error}", plan.run.program),
@@ -277,10 +289,6 @@ async fn run_plan(
             );
         }
     };
-    // What the run starts, for its end. In the chat panel the next question may use the same
-    // session and folder, so nothing may be left then. A message action that succeeded may leave
-    // something running on purpose; Stop ends everything for both.
-    let tree = ProcessTree::of(&child, in_panel_session());
     announce_start(&child, &events).await;
     let process = PanelProcess::started(&child, &plan.run).await;
     let (Some(stdin), Some(stdout), Some(stderr)) =
@@ -448,8 +456,10 @@ async fn run_plan(
                     Some(code) => format!("exited with code {code}"),
                     None => "exited without a result".to_string(),
                 });
-            // The launcher may have ended without the agent it started in the distro.
-            let tree_ended = !in_panel_session() || (end_tree(Some(&tree), &[]).await && gone);
+            // Only a message action that succeeded may leave something running: a failed run ends
+            // what it started, also outside the panel. The launcher may also have ended without the
+            // agent it started in the distro.
+            let tree_ended = end_tree(Some(&tree), &[]).await && gone;
             let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended;
             process.ended(stopped);
             RunOutcome {

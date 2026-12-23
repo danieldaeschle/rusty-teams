@@ -74,7 +74,9 @@ async fn execute_turn(
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
 ) -> (PanelTurnOutcome, bool) {
-    let action = AgentAction::ask_chat(&config.profile.id);
+    // Runs in the session's folder, as the other panel protocols do; a resume needs the same one.
+    let mut action = AgentAction::ask_chat(&config.profile.id);
+    action.working_dir = config.working_dir.clone();
     let mut retried_fresh = false;
 
     loop {

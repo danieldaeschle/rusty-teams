@@ -1205,6 +1205,7 @@ agents:
     runs_in_hint: "このコンピューターまたは WSL ディストリビューション。以下のパスはそのシステム上のものです。"
     test: "テスト"
     testing: "テストしています..."
+    test_stop_unconfirmed: "テストのために起動したエージェントが停止したことを確認できませんでした。まだ実行中の可能性があります。"
     working_dir_hint: "エージェントを実行するシステム内のパス。"
     wsl_default: "WSL - 既定のディストリビューション"
     wsl_named: "WSL - 名前付きディストリビューション"
@@ -1633,6 +1634,8 @@ conversation:
   loading_newer: "新しいメッセージを読み込んでいます"
   beginning: "ここから会話が始まります"
   no_posts: "このチャネルにはまだ投稿がありません"
+  agents:
+    models_stop_unconfirmed: "モデルを読み込むために起動したエージェントが停止したことを確認できませんでした。まだ実行中の可能性があります。"
 proposal:
   send_and_allow: 送信して許可する期間
   free_writing: "%{agent} は %{time} まで確認なしでここに書き込みます"

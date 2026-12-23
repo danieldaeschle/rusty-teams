@@ -115,6 +115,11 @@ pub struct AgentProfile {
     pub open_session_command: String,
     /// File flag for Claude/Copilot, or `-c` for Codex's TOML server override.
     pub mcp_config_flag: String,
+    /// The Teams tools switch of an ACP agent. It is saved apart from the flag, so switching it
+    /// off keeps the flag another output passes to its command. `None` in a profile saved before
+    /// it existed: there a non-empty flag means on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acp_teams_tools: Option<bool>,
     pub backend: AgentBackend,
     /// Advanced by Settings each time the API endpoint (or a CLI agent's command or WSL distro) is
     /// edited, so a later edit back to an earlier value is still a new destination: history and
@@ -193,10 +198,14 @@ impl AgentProfile {
     }
 
     /// True when message action runs of this agent get the Teams tools. A CLI agent gets them
-    /// through this flag. For an ACP agent a non-empty flag only records that they are switched on
-    /// in Settings: they are passed over the protocol, and the flag never reaches its arguments.
+    /// through its MCP flag. An ACP agent gets them over the protocol when its switch in Settings
+    /// is on, and the flag never reaches its arguments; a profile saved before the switch was its
+    /// own goes by the flag, which recorded it then.
     pub fn uses_teams_mcp(&self) -> bool {
-        !self.mcp_config_flag.trim().is_empty()
+        match self.acp_teams_tools {
+            Some(on) if self.output == OutputFormat::Acp => on,
+            _ => !self.mcp_config_flag.trim().is_empty(),
+        }
     }
 
     pub fn is_command(&self) -> bool {
@@ -249,6 +258,7 @@ impl AgentProfile {
             output: OutputFormat::ClaudeStreamJson,
             open_session_command: CLAUDE_WSL_OPEN_SESSION.to_string(),
             mcp_config_flag: "--mcp-config".to_string(),
+            acp_teams_tools: None,
             backend: AgentBackend::Command,
             destination_revision: 0,
         }
@@ -263,6 +273,7 @@ impl AgentProfile {
             output: OutputFormat::ClaudeStreamJson,
             open_session_command: windows_terminal("wt.exe -d {cwd} claude --resume {session_id}"),
             mcp_config_flag: "--mcp-config".to_string(),
+            acp_teams_tools: None,
             backend: AgentBackend::Command,
             destination_revision: 0,
         }
@@ -277,6 +288,7 @@ impl AgentProfile {
             output: OutputFormat::CopilotJsonl,
             open_session_command: windows_terminal("wt.exe -d {cwd} copilot --resume {session_id}"),
             mcp_config_flag: "--additional-mcp-config".to_string(),
+            acp_teams_tools: None,
             backend: AgentBackend::Command,
             destination_revision: 0,
         }
@@ -384,6 +396,7 @@ impl AgentProfile {
             output: OutputFormat::CopilotJsonl,
             open_session_command: COPILOT_WSL_OPEN_SESSION.to_string(),
             mcp_config_flag: "--additional-mcp-config".to_string(),
+            acp_teams_tools: None,
             backend: AgentBackend::Command,
             destination_revision: 0,
         }
@@ -437,5 +450,33 @@ mod tests {
         // Revision 0 still matches the transcripts saved before revisions existed.
         assert_eq!(anthropic(0).destination().as_deref(), Some("anthropic"));
         assert_eq!(anthropic(3).destination().as_deref(), Some("anthropic#3"));
+    }
+
+    #[test]
+    fn the_acp_switch_decides_the_teams_tools_and_leaves_the_flag_to_other_outputs() {
+        let acp = |flag: &str, switch: Option<bool>| AgentProfile {
+            output: OutputFormat::Acp,
+            mcp_config_flag: flag.to_owned(),
+            acp_teams_tools: switch,
+            ..AgentProfile::default()
+        };
+        assert!(!acp("--additional-mcp-config", Some(false)).uses_teams_mcp());
+        assert!(acp("", Some(true)).uses_teams_mcp());
+        // A profile saved before the switch was its own: the flag recorded it.
+        assert!(acp("--additional-mcp-config", None).uses_teams_mcp());
+        assert!(!acp(" ", None).uses_teams_mcp());
+        // Another output goes by its own flag.
+        let copilot = AgentProfile {
+            output: OutputFormat::CopilotJsonl,
+            ..acp("--additional-mcp-config", Some(false))
+        };
+        assert!(copilot.uses_teams_mcp());
+
+        let saved: AgentProfile =
+            serde_json::from_str(r#"{"output":"Acp","mcp_config_flag":"--mcp-config"}"#).unwrap();
+        assert_eq!(saved.acp_teams_tools, None);
+        assert!(saved.uses_teams_mcp());
+        let unset = serde_json::to_value(AgentProfile::default()).unwrap();
+        assert!(unset.get("acp_teams_tools").is_none());
     }
 }

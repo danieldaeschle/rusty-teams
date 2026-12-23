@@ -725,6 +725,7 @@ agents:
     new_action: Nova ação
     custom_agent: Agente personalizado
     unknown_agent: Agente desconhecido
+    test_stop_unconfirmed: "Não foi possível confirmar que o agente iniciado para o teste parou; ele ainda pode estar em execução."
   toast:
     open_chat: Abrir chat
     review: Revisar
@@ -890,3 +891,6 @@ shared_tab:
   copy_links: "Copiar links (%{count})"
 attachments:
   files_external: Não é possível enviar arquivos em chats com pessoas de fora da sua organização.
+conversation:
+  agents:
+    models_stop_unconfirmed: "Não foi possível confirmar que o agente iniciado para carregar seus modelos parou; ele ainda pode estar em execução."

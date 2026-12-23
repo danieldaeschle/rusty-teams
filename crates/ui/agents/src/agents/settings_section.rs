@@ -30,8 +30,6 @@ pub(super) enum Page {
     Action,
 }
 
-const ACP_TEAMS_TOOLS_FLAG: &str = "--mcp-config";
-
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Probe {
     Idle,
@@ -53,10 +51,6 @@ pub(super) struct AgentForm {
     /// The last key stored for this agent and the endpoint origin it was stored for. It comes
     /// back only when the endpoint returns to that origin; any other origin needs it typed again.
     pub key_home: KeyHome,
-    /// The MCP flag the agent had when its ACP Teams tools switch was turned off. Turning the
-    /// switch on again brings it back: a launch of the same agent as another output passes it
-    /// to the command, and the switch's own flag is not what that command takes.
-    pub mcp_flag_before_off: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -248,7 +242,6 @@ impl AgentsSettings {
             model: self.line_input(&model, window, cx, Self::commit_agent),
             api_key: self.line_input("", window, cx, Self::commit_api_key),
             key_home,
-            mcp_flag_before_off: None,
         });
         let inputs = self
             .agent_form
@@ -543,31 +536,22 @@ impl AgentsSettings {
         self.invalidate_probe(cx);
     }
 
-    /// The Teams tools switch of an ACP agent. The flag's text is never put on an ACP command
-    /// line; it only says that the agent gets the tools.
-    pub(super) fn set_acp_teams_tools(
-        &mut self,
-        on: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(form) = &mut self.agent_form else {
+    /// The Teams tools switch of an ACP agent. It is saved on its own and leaves the MCP flag as
+    /// it is: an ACP command line never gets that flag, but the agent run as another output does.
+    pub(super) fn set_acp_teams_tools(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.agent_form.as_ref().map(|form| form.id.clone()) else {
             return;
         };
-        let current = form.mcp_flag.read(cx).value().trim().to_owned();
-        let flag = if on {
-            form.mcp_flag_before_off
-                .take()
-                .unwrap_or_else(|| ACP_TEAMS_TOOLS_FLAG.to_owned())
-        } else {
-            if !current.is_empty() {
-                form.mcp_flag_before_off = Some(current);
-            }
-            String::new()
-        };
-        form.mcp_flag
-            .update(cx, |input, cx| input.set_value(flag, window, cx));
-        self.commit_agent(cx);
+        self.runs.update(cx, |runs, cx| {
+            runs.update_settings(
+                |settings| {
+                    if let Some(agent) = settings.agents.iter_mut().find(|agent| agent.id == id) {
+                        agent.acp_teams_tools = Some(on);
+                    }
+                },
+                cx,
+            )
+        });
     }
 
     pub(super) fn set_action_agent(&mut self, agent_id: String, cx: &mut Context<Self>) {
@@ -709,18 +693,26 @@ impl AgentsSettings {
             runtime::spawn(async move { agents::probe_acp_agent(&profile).await })
         } else {
             let invocation = agents::version_check_invocation(&profile);
-            runtime::spawn(async move { agents::probe(&invocation).await })
+            // `--version` exits by itself: there is no stop to report.
+            runtime::spawn(async move {
+                agents::ProbeOutcome::stopped(agents::probe(&invocation).await)
+            })
         };
         cx.spawn(async move |this, cx| {
-            let result = receiver
+            let outcome = receiver
                 .await
-                .unwrap_or_else(|_| Err(tr("state.cancelled")));
+                .unwrap_or_else(|_| agents::ProbeOutcome::stopped(Err(tr("state.cancelled"))));
             this.update(cx, |this, cx| {
+                // Also when another agent was opened since: the tested one may be running either
+                // way. The test's own result below stands.
+                if outcome.stop_unconfirmed {
+                    crate::agents::raise_notice(tr("agents.settings.test_stop_unconfirmed"), cx);
+                }
                 // Another agent was opened, or this one's command changed, since it started.
                 if this.probe_request != ticket {
                     return;
                 }
-                this.probe = match result {
+                this.probe = match outcome.result {
                     Ok(line) => Probe::Found(line),
                     Err(error) => Probe::Missing(localize_agent_message(&error)),
                 };
@@ -1447,6 +1439,48 @@ mod tests {
         assert_eq!((shown(cx).as_str(), saved_key(cx).as_str()), ("", ""));
         set(&api_key, "sk-new", cx);
         assert_eq!(saved_key(cx), "sk-new");
+    }
+
+    #[gpui_kit::test]
+    fn the_acp_teams_tools_switch_keeps_the_mcp_flag_of_other_outputs(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let runs = cx.new(|cx| AgentRuns::new(app, cx));
+        let copilot = AgentProfile {
+            output: OutputFormat::Acp,
+            ..AgentProfile::copilot_host()
+        };
+        let id = copilot.id.clone();
+        runs.update(cx, |runs, cx| {
+            runs.update_settings(|settings| settings.agents = vec![copilot], cx)
+        });
+        let saved = |cx: &mut VisualTestContext| {
+            runs.read_with(cx, |runs, _| runs.settings().agents[0].clone())
+        };
+        let (view, cx) = cx.add_window_view(|_, cx| AgentsSettings::new(runs.clone(), cx));
+
+        view.update_in(cx, |this, window, cx| {
+            this.open_agent(&id, window, cx);
+            this.set_acp_teams_tools(false, cx);
+        });
+        cx.run_until_parked();
+        let off = saved(cx);
+        assert!(!off.uses_teams_mcp());
+        assert_eq!(off.mcp_config_flag, "--additional-mcp-config");
+
+        // Settings left and the agent opened again: its page starts from what was saved.
+        view.update_in(cx, |this, window, cx| {
+            this.go_back(cx);
+            this.open_agent(&id, window, cx);
+            this.set_acp_teams_tools(true, cx);
+            this.set_output(OutputFormat::CopilotJsonl, cx);
+        });
+        cx.run_until_parked();
+        let copilot = saved(cx);
+        assert_eq!(copilot.mcp_config_flag, "--additional-mcp-config");
+        assert!(copilot.uses_teams_mcp());
     }
 
     #[test]

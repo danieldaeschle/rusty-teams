@@ -428,6 +428,16 @@ while True:
             result["configOptions"] = []
         elif "--unstated-model" in sys.argv:
             del result["configOptions"][0]["currentValue"]
+        elif "--legacy-models" in sys.argv:
+            # The model only in the older `models` field, not as a config option.
+            result["configOptions"] = []
+            result["models"] = {
+                "currentModelId": current_model,
+                "availableModels": [
+                    {"modelId": "gpt-5-mini", "name": "GPT-5 Mini"},
+                    {"modelId": "claude-sonnet-4.6", "name": "Claude Sonnet 4.6"},
+                ],
+            }
         if "--config-modes" in sys.argv:
             # ACP v1: the mode selector is a session config option, without legacy modes.
             result["configOptions"].insert(0, {
@@ -1452,7 +1462,7 @@ async fn copilot_preset_runs_over_acp_discovers_models_and_keeps_persistent_sess
     assert_eq!(detect_panel_protocol(&profile), PanelProtocol::Acp);
 
     // Live model discovery works through ACP configOptions without running `-p`.
-    let models = list_panel_models(&profile).await.unwrap();
+    let models = list_panel_models(&profile).await.result.unwrap();
     assert_eq!(
         models,
         vec![
@@ -1750,7 +1760,7 @@ async fn the_acp_test_button_runs_the_configured_command_handshake_not_version()
         ..AgentProfile::default()
     };
     assert_eq!(
-        agents::probe_acp_agent(&profile).await.as_deref(),
+        agents::probe_acp_agent(&profile).await.result.as_deref(),
         Ok("ACP v1")
     );
 
@@ -1758,14 +1768,17 @@ async fn the_acp_test_button_runs_the_configured_command_handshake_not_version()
         command: format!("\"{}\" serve --no-version", shim.display()),
         ..profile.clone()
     };
-    let error = agents::probe_acp_agent(&unversioned).await.unwrap_err();
+    let error = agents::probe_acp_agent(&unversioned)
+        .await
+        .result
+        .unwrap_err();
     assert!(error.contains("protocol version"), "{error}");
 
     let missing = AgentProfile {
         command: "rusty-teams-no-such-acp-server serve".to_owned(),
         ..profile
     };
-    let error = agents::probe_acp_agent(&missing).await.unwrap_err();
+    let error = agents::probe_acp_agent(&missing).await.result.unwrap_err();
     assert!(error.contains("cannot start"), "{error}");
 }
 
@@ -2117,24 +2130,31 @@ async fn acp_model_is_picked_against_what_the_mode_switch_left() {
     let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     // A fresh session starts on gpt-5-mini, and the read-only mode moves it to another model.
     // The picked model is the one the session started on: it must be set again. So must the
-    // default, which is what a fresh session starts on.
-    let flags = "--config-modes --mode-changes-model";
-    for model_override in [Some("gpt-5-mini".to_owned()), None] {
-        let mut config = acp_session_config(dir.path(), &shim, flags, None);
-        config.model_override = model_override.clone();
-        let mut session = PanelSession::start(config);
-        let (tx, _rx) = mpsc::unbounded_channel();
-        let asked = "ECHO_PROMPT".to_owned();
-        match session.ask(asked.clone(), asked, tx).await {
-            PanelTurnOutcome::Completed { final_text, .. } => {
-                assert!(
-                    final_text.contains("model=gpt-5-mini"),
-                    "{model_override:?}: {final_text}"
-                );
+    // default, which is what a fresh session starts on. The same when the session names its model
+    // only in the older `models` field and the mode switch answers with a model option.
+    for flags in [
+        "--config-modes --mode-changes-model",
+        "--config-modes --mode-changes-model --legacy-models",
+    ] {
+        for model_override in [Some("gpt-5-mini".to_owned()), None] {
+            let mut config = acp_session_config(dir.path(), &shim, flags, None);
+            config.model_override = model_override.clone();
+            let mut session = PanelSession::start(config);
+            let (tx, _rx) = mpsc::unbounded_channel();
+            let asked = "ECHO_PROMPT".to_owned();
+            match session.ask(asked.clone(), asked, tx).await {
+                PanelTurnOutcome::Completed { final_text, .. } => {
+                    assert!(
+                        final_text.contains("model=gpt-5-mini"),
+                        "{flags} {model_override:?}: {final_text}"
+                    );
+                }
+                other => {
+                    panic!("{flags} {model_override:?}: expected completion, got {other:?}")
+                }
             }
-            other => panic!("{model_override:?}: expected completion, got {other:?}"),
+            session.shutdown();
         }
-        session.shutdown();
     }
 }
 
@@ -2592,6 +2612,62 @@ async fn a_question_stopped_while_its_resume_fails_is_not_asked_again() {
     }
 }
 
+const CWD_SCRIPT: &str = r#"
+import os
+here = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(here, "cwd.txt"), "w", encoding="utf-8") as fh:
+    fh.write(os.getcwd())
+print("answer")
+"#;
+
+#[tokio::test]
+async fn a_one_shot_cli_runs_in_the_session_working_folder() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("cli.py");
+    std::fs::write(&script, CWD_SCRIPT).unwrap();
+    let mut session = PanelSession::start(PanelSessionConfig {
+        profile: AgentProfile {
+            id: "cli".to_owned(),
+            name: "CLI".to_owned(),
+            command: format!(
+                "\"{}\" \"{}\" {{prompt}}",
+                python.display(),
+                script.display()
+            ),
+            output: OutputFormat::Text,
+            ..AgentProfile::default()
+        },
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: String::new(),
+        resume_session_id: None,
+        model_override: None,
+        mcp: None,
+        mcp_config_directory: None,
+    });
+    assert_eq!(session.protocol(), PanelProtocol::CliOneShot);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(40),
+        session.ask("q".to_owned(), "q".to_owned(), tx),
+    )
+    .await
+    .expect("the turn ends");
+    assert!(
+        matches!(outcome, PanelTurnOutcome::Completed { .. }),
+        "{outcome:?}"
+    );
+    // Not the default answer folder: the folder the session was started with.
+    let cwd = std::fs::read_to_string(dir.path().join("cwd.txt")).unwrap();
+    assert_eq!(
+        std::fs::canonicalize(cwd).unwrap(),
+        std::fs::canonicalize(dir.path()).unwrap()
+    );
+    session.shutdown();
+}
+
 #[tokio::test]
 async fn codex_turn_ended_without_a_known_status_is_not_a_completed_answer() {
     let Some(python) = python_binary() else {
@@ -2784,4 +2860,184 @@ async fn claude_mcp_config_is_removed_when_the_actor_is_aborted() {
     .await
     .expect("the config holding the token is removed");
     let _ = asking.await;
+}
+
+/// An ACP agent whose launcher hands its pipes to a worker in its process group and exits, as a
+/// wrapper script may. The worker names itself in `worker.pid` and works on after its turn.
+#[cfg(unix)]
+const FAKE_ACP_LAUNCHER_SCRIPT: &str = r#"
+import json, os, sys, time
+
+if os.fork():
+    os._exit(0)
+script_dir = os.path.dirname(os.path.abspath(__file__))
+pid_file = os.path.join(script_dir, "worker.pid")
+with open(pid_file + ".tmp", "w") as fh:
+    fh.write(str(os.getpid()))
+os.rename(pid_file + ".tmp", pid_file)
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+def say(text):
+    emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "worker-session", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    msg = json.loads(line)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method == "initialize":
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+    elif method == "session/new":
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": "worker-session"}})
+    elif method == "session/prompt":
+        text = msg["params"]["prompt"][0]["text"]
+        if "CLOSE_OUTPUT" in text:
+            # Gives up its output and works on.
+            os.close(1)
+            os.close(2)
+        elif "WAIT_FOR_STOP" in text:
+            say("working")
+            while True:
+                next_line = sys.stdin.readline()
+                if not next_line or json.loads(next_line).get("method") == "session/cancel":
+                    break
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
+        else:
+            say("done")
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+        # Not ended by its input closing.
+        time.sleep(60)
+        break
+"#;
+
+/// Whether `process_id` runs, from its state in `ps`: one that ended and was not collected yet
+/// does not.
+#[cfg(unix)]
+fn worker_runs(process_id: &str) -> bool {
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", process_id])
+        .output()
+        .is_ok_and(|output| {
+            let state = String::from_utf8_lossy(&output.stdout);
+            let state = state.trim();
+            !state.is_empty() && !state.starts_with('Z')
+        })
+}
+
+/// Kills the worker a test found still running, so a failed test leaves nothing behind.
+#[cfg(unix)]
+fn kill_worker(process_id: &str) {
+    let _ = std::process::Command::new("kill")
+        .args(["-s", "KILL", process_id])
+        .status();
+}
+
+/// Runs `prompt` as an ACP message action of the launcher above, stopped once the worker holds
+/// the question when `stop` is set. Returns the outcome and the worker's id.
+#[cfg(unix)]
+async fn act_through_launcher(
+    python: &Path,
+    prompt: &str,
+    stop: bool,
+) -> (agents::RunOutcome, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "acp-launcher", python, FAKE_ACP_LAUNCHER_SCRIPT);
+    let profile = AgentProfile {
+        id: "acp-launcher".to_owned(),
+        name: "ACP launcher".to_owned(),
+        command: format!("\"{}\" acp", shim.display()),
+        output: OutputFormat::Acp,
+        ..AgentProfile::default()
+    };
+    let mut action = AgentAction::answer_this("acp-launcher");
+    action.working_dir = dir.path().to_string_lossy().into_owned();
+    let plan = build_invocation(&profile, &action, prompt, "sid-launcher", None, None).unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (stop_tx, stop_rx) = oneshot::channel();
+    let running = tokio::spawn(run(plan, OutputFormat::Acp, tx, stop_rx));
+    let _keep_alive = if stop {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while let Some(update) = rx.recv().await {
+                if matches!(&update, RunUpdate::Event(RunEvent::Text(text)) if text.contains("working"))
+                {
+                    return;
+                }
+            }
+            panic!("the worker never took the question");
+        })
+        .await
+        .expect("the worker takes the question");
+        let _ = stop_tx.send(());
+        None
+    } else {
+        Some(stop_tx)
+    };
+    let outcome = tokio::time::timeout(Duration::from_secs(20), running)
+        .await
+        .expect("the action ends")
+        .unwrap();
+    let worker = std::fs::read_to_string(dir.path().join("worker.pid"))
+        .expect("the worker names itself")
+        .trim()
+        .to_owned();
+    assert!(
+        worker.chars().all(|character| character.is_ascii_digit()) && !worker.is_empty(),
+        "{worker}"
+    );
+    (outcome, worker)
+}
+
+/// Waits a few seconds for `process_id` to end. Kills it and fails when it does not.
+#[cfg(unix)]
+async fn assert_worker_ended(process_id: &str, case: &str) {
+    for _ in 0..50 {
+        if !worker_runs(process_id) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    kill_worker(process_id);
+    panic!("{case}: the worker the launcher left still runs");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_acp_action_ends_what_its_launcher_left_running_unless_it_succeeded() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+
+    // Stop: the launcher is gone, and the worker that answered for it is ended too.
+    let (stopped, worker) = act_through_launcher(&python, "WAIT_FOR_STOP", true).await;
+    assert_eq!(stopped.status, RunStatus::Stopped);
+    assert!(!stopped.stop_unconfirmed);
+    assert_worker_ended(&worker, "stopped").await;
+
+    // A failed turn: the worker closed its output and works on.
+    let (failed, worker) = act_through_launcher(&python, "CLOSE_OUTPUT", false).await;
+    assert!(
+        matches!(failed.status, RunStatus::Failed { .. }),
+        "{:?}",
+        failed.status
+    );
+    assert!(!failed.stop_unconfirmed);
+    assert_worker_ended(&worker, "failed").await;
+
+    // An action that succeeded may leave something running on purpose (a server it built).
+    let (completed, worker) = act_through_launcher(&python, "ANSWER", false).await;
+    let still_runs = worker_runs(&worker);
+    kill_worker(&worker);
+    assert_eq!(
+        completed.status,
+        RunStatus::Completed {
+            final_text: "done".to_owned()
+        }
+    );
+    assert!(!completed.stop_unconfirmed);
+    assert!(still_runs, "what a successful action left running stays");
 }

@@ -29,8 +29,12 @@ pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<Invocatio
     in_distro.or_else(|| {
         let mark = match &run.process_identity {
             Some(identity) => agents::ProcessMark::Identity(identity),
-            // An ACP command line names no session.
-            None if run.is_acp() => agents::ProcessMark::Unknown,
+            // A recorded launch whose start was not told: the app ended while it was looked up,
+            // or the system could not tell it. Nothing shows that the process with that id is
+            // this one, and not every command line names the session (an ACP one never does).
+            None if run.launched_as.is_some() => agents::ProcessMark::Unknown,
+            // Saved before launches were recorded: a CLI run, found by the session on its command
+            // line as before.
             None => agents::ProcessMark::SessionId(launch_id),
         };
         run.process_id
@@ -87,6 +91,17 @@ mod tests {
         assert_eq!(stop_of(&run), expected(ProcessMark::Unknown));
         run.process_identity = Some("123".to_owned());
         assert_eq!(stop_of(&run), expected(ProcessMark::Identity("123")));
+        // A CLI launch saved with its id but not yet its start, as when the app ended while that
+        // was looked up: the id alone kills nothing, and the stop holds while a process has it.
+        run.process_identity = None;
+        run.launched_as = Some(LaunchedAs {
+            environment: agents::Environment::Host,
+            acp: false,
+            teams_mcp: false,
+            destination: None,
+            launch_marker: None,
+        });
+        assert_eq!(stop_of(&run), expected(ProcessMark::Unknown));
 
         // A WSL launch with a distinct per-launch marker stops only that marker, never the
         // session id (so stopping a continuation never sweeps an earlier successful Build).

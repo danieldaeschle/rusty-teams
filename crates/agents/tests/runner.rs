@@ -140,6 +140,32 @@ async fn stop_kills_the_process() {
 }
 
 #[tokio::test]
+async fn the_process_id_is_reported_before_its_start_is_looked_up() {
+    // Telling the start runs a helper: an app that ends meanwhile must have saved the id already.
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let (stop_sender, stop) = oneshot::channel();
+    let handle = tokio::spawn(run(
+        plan("sh", &["-c", "sleep 30"], None),
+        OutputFormat::Text,
+        sender,
+        stop,
+    ));
+    let Some(RunUpdate::Started {
+        process_id,
+        identity: None,
+    }) = receiver.recv().await
+    else {
+        panic!("the first report must be the process id alone");
+    };
+    assert!(matches!(
+        receiver.recv().await,
+        Some(RunUpdate::Started { process_id: id, identity: Some(_) }) if id == process_id
+    ));
+    stop_sender.send(()).unwrap();
+    assert_eq!(handle.await.unwrap().status, RunStatus::Stopped);
+}
+
+#[tokio::test]
 async fn stop_reaches_an_agent_that_closed_its_output_and_works_on() {
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let (stop_sender, stop) = oneshot::channel();
@@ -182,6 +208,47 @@ async fn a_finished_run_does_not_wait_for_what_it_left_running() {
         assert_eq!(outcome.status, completed, "{script}");
         assert!(started.elapsed() < Duration::from_secs(10), "{script}");
     }
+}
+
+/// True while `process_id` runs. Read from `ps`: an ended process that its new parent has not
+/// collected yet still takes a signal.
+async fn runs(process_id: &str) -> bool {
+    let script = r#"set -- $(ps -o stat= -p "$1" 2>/dev/null); case "$1" in ''|Z*) exit 1 ;; esac"#;
+    tokio::process::Command::new("sh")
+        .args(["-c", script, "sh", process_id])
+        .stdin(std::process::Stdio::null())
+        .status()
+        .await
+        .is_ok_and(|status| status.success())
+}
+
+#[tokio::test]
+async fn a_failed_run_ends_what_it_left_running() {
+    // The worker keeps the output open after the command failed. It names itself on the error
+    // output, which it does not hold.
+    let script = "sleep 30 2>/dev/null & echo $! >&2; exit 3";
+    let (sender, _receiver) = mpsc::unbounded_channel();
+    let (_keep_alive, stop) = oneshot::channel();
+    let outcome = run(
+        plan("sh", &["-c", script], None),
+        OutputFormat::Text,
+        sender,
+        stop,
+    )
+    .await;
+    assert_eq!(outcome.exit_code, Some(3));
+    assert!(!outcome.stop_unconfirmed);
+    let RunStatus::Failed {
+        message: worker, ..
+    } = outcome.status
+    else {
+        panic!("{:?}", outcome.status);
+    };
+    assert!(
+        !worker.is_empty() && worker.bytes().all(|byte| byte.is_ascii_digit()),
+        "{worker}"
+    );
+    assert!(!runs(&worker).await, "the worker {worker} still runs");
 }
 
 #[tokio::test]

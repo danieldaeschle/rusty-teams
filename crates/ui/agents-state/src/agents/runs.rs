@@ -770,12 +770,16 @@ impl AgentRuns {
     }
 
     /// True when "Open session" can do something for this run.
+    ///
+    /// The terminal starts the agent as its settings are now, so the run must have been started
+    /// the same way, as for a continuation: by the same protocol, on the same system. A command
+    /// started in another WSL distribution has no session in the one the agent uses now.
     pub fn can_open(&self, run: &AgentRun) -> bool {
         let started = self.started_run_of(run);
         self.settings.can_open_session(&started.agent_id)
             && started.agent_session_id().is_some_and(|session_id| {
-                !started.is_acp()
-                    || (agents::can_open_session_id(session_id) && self.agent_unchanged(started))
+                (!started.is_acp() || agents::can_open_session_id(session_id))
+                    && self.agent_unchanged(started)
             })
     }
 
@@ -1093,6 +1097,15 @@ impl AgentRuns {
         if self.lanes.has_kills_pending(session_id) {
             return;
         }
+        // One terminal for the session, however many of its runs asked for it meanwhile.
+        let latest = self.take_deferred_opens(session_id).into_iter().max();
+        if let Some(run) = latest.and_then(|run_id| self.get(run_id).cloned()) {
+            self.open_and_cancel(&run, cx);
+        }
+    }
+
+    /// Takes the requests to open `session_id` that wait for its stops.
+    fn take_deferred_opens(&mut self, session_id: &str) -> Vec<u64> {
         let ready: Vec<u64> = self
             .open_deferred
             .iter()
@@ -1102,12 +1115,10 @@ impl AgentRuns {
                     .is_some_and(|run| run.session_id == session_id)
             })
             .collect();
-        for run_id in ready {
-            self.open_deferred.remove(&run_id);
-            if let Some(run) = self.get(run_id).cloned() {
-                self.open_and_cancel(&run, cx);
-            }
+        for run_id in &ready {
+            self.open_deferred.remove(run_id);
         }
+        ready
     }
 
     fn run_kill(&mut self, run_id: u64, stop: Option<agents::Invocation>, cx: &mut Context<Self>) {
@@ -1159,10 +1170,18 @@ impl AgentRuns {
         }
         let run = run.clone();
         self.confirm_stops(&run.session_id.clone(), cx, move |runs, confirmed, cx| {
-            if confirmed {
+            if !confirmed {
+                raise_notice(tr("agent_run.stop_unconfirmed"), cx);
+                return;
+            }
+            // Asked for again while this stop was under way. Those requests wait for it to be
+            // counted done and would then open the session in a second terminal: this one answers
+            // them, and like them cancels what waits in the session.
+            let session_id = runs.lanes.resolve(&run.session_id);
+            if runs.take_deferred_opens(&session_id).is_empty() {
                 open(runs, &run, cx);
             } else {
-                raise_notice(tr("agent_run.stop_unconfirmed"), cx);
+                runs.open_and_cancel_now(&run, cx);
             }
         });
     }
@@ -2263,6 +2282,57 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_session_asked_for_again_while_its_stop_is_under_way_opens_in_one_terminal(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, runs) = setup(cx, "true");
+        // A terminal that cannot be started says so each time it is tried: that counts the tries.
+        cx.update(|cx| cx.set_global(crate::app_state::AppHandle(app.clone())));
+        let tries = |cx: &mut TestAppContext| cx.update(|cx| app.read(cx).notice_count);
+        let before = tries(cx);
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.settings.agents[0].open_session_command =
+                    "rusty-teams-no-such-terminal {session_id}".to_owned();
+                // Its stop was not confirmed. Nothing of it is left, so the next one is.
+                let stopped = AgentRun {
+                    launched_as: None,
+                    ..unstoppable_run(1)
+                };
+                runs.runs.push(stopped.clone());
+                runs.next_id = 2;
+                runs.open_finished(&stopped, cx);
+                assert!(runs.lanes.has_kills_pending(&stopped.session_id));
+                // Clicked again before that stop is known, on both buttons.
+                runs.open_finished(&stopped, cx);
+                runs.stop_and_open_session(1, cx);
+            })
+        });
+        wait_for_kills(cx, &runs, "session-1");
+        assert_eq!(tries(cx), before + 1);
+        // Two runs of the session, both asked for while another stop of it is under way.
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                assert!(runs.open_deferred.is_empty());
+                let first = runs.get(1).unwrap().clone();
+                let second = AgentRun {
+                    agent_id: "fake".to_owned(),
+                    session_id: first.session_id.clone(),
+                    ..finished_run(2)
+                };
+                runs.runs.push(second.clone());
+                runs.lanes.kill_started(&first.session_id);
+                runs.open_finished(&first, cx);
+                runs.open_finished(&second, cx);
+                assert_eq!(runs.open_deferred.len(), 2);
+                runs.finish_kill(&first.session_id, cx);
+                assert!(runs.open_deferred.is_empty());
+            })
+        });
+        assert_eq!(tries(cx), before + 2);
+    }
+
+    #[gpui_kit::test]
     fn a_session_is_not_opened_while_its_agent_works_in_it(cx: &mut TestAppContext) {
         let (_app, runs) = setup(cx, "true");
         cx.update(|cx| {
@@ -2304,6 +2374,54 @@ pub(super) mod tests {
                 assert!(!runs.can_open(&finished));
                 // Also not by a request made before the edit, which waited for the stop.
                 assert!(!runs.open_terminal(&finished, cx));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_command_session_opens_only_on_the_system_and_by_the_protocol_that_started_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (_app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            runs.update(cx, |runs, _| {
+                let in_distro = |distro: &str| agents::Environment::Wsl {
+                    distro: Some(distro.to_owned()),
+                };
+                runs.settings.agents[0].environment = in_distro("A");
+                let started = AgentRun {
+                    agent_id: "fake".to_owned(),
+                    launched_as: Some(LaunchedAs {
+                        environment: in_distro("A"),
+                        acp: false,
+                        teams_mcp: false,
+                        destination: None,
+                        launch_marker: None,
+                    }),
+                    ..finished_run(1)
+                };
+                // Saved before the launch was: nothing says where it ran.
+                let legacy = AgentRun {
+                    agent_id: "fake".to_owned(),
+                    ..finished_run(2)
+                };
+                runs.runs.extend([started.clone(), legacy.clone()]);
+                assert!(runs.can_open(&started));
+                assert!(runs.can_open(&legacy));
+                // The agent now runs in another distribution, which has no such session. The
+                // session picker leaves it out for the same reason.
+                runs.settings.agents[0].environment = in_distro("B");
+                assert!(!runs.can_open(&started));
+                assert!(
+                    runs.continuable_for_agent("fake")
+                        .iter()
+                        .all(|run| run.id != started.id)
+                );
+                assert!(runs.can_open(&legacy));
+                // Back in its distribution, but the agent now speaks ACP.
+                runs.settings.agents[0].environment = in_distro("A");
+                runs.settings.agents[0].output = agents::OutputFormat::Acp;
+                assert!(!runs.can_open(&started));
             })
         });
     }

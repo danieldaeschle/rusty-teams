@@ -734,17 +734,14 @@ fn teams_tools_toggle(on: bool, settings: Entity<AgentsSettings>) -> Stateful<Di
                     Switch::new("acp-teams-tools-switch")
                         .checked(on)
                         .accessibility_label(tr("agents.settings.teams_tools"))
-                        .on_click(move |checked, window, cx| {
+                        .on_click(move |checked, _, cx| {
                             let checked = *checked;
-                            switch_settings.update(cx, |this, cx| {
-                                this.set_acp_teams_tools(checked, window, cx)
-                            })
+                            switch_settings
+                                .update(cx, |this, cx| this.set_acp_teams_tools(checked, cx))
                         }),
                 ),
         )
-        .on_click(move |_, window, cx| {
-            settings.update(cx, |this, cx| this.set_acp_teams_tools(!on, window, cx))
-        })
+        .on_click(move |_, _, cx| settings.update(cx, |this, cx| this.set_acp_teams_tools(!on, cx)))
 }
 
 pub(super) fn resume_toggle(resume: bool, settings: Entity<AgentsSettings>) -> Stateful<Div> {

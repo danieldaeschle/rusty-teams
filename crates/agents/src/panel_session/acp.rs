@@ -16,7 +16,7 @@ use crate::panel_session::jsonrpc::{
     parse_incoming,
 };
 use crate::panel_session::lifecycle::{
-    AgentChild, ResumeProgress, Startup, resumable_session, run_handshake, settle_turn,
+    AgentChild, ResumeProgress, Startup, end_tree, resumable_session, run_handshake, settle_turn,
     stop_in_distro,
 };
 use crate::panel_session::policy::{
@@ -24,12 +24,13 @@ use crate::panel_session::policy::{
 };
 use crate::panel_session::{
     CallbackWrite, MAX_STDERR_LINE_BYTES, PanelModelOption, PanelProcess, PanelSessionConfig,
-    PanelSessionEvent, PanelTurnOutcome, PendingCancel, SessionCommand, TurnReader,
-    drain_queued_cancel, kill_child_process, launcher_prefix, normalized_model_override,
-    race_callback_write, read_bounded_line, read_bounded_line_with_limit, resolve_session_cwd,
-    unwrap_launcher_command, wrap_environment,
+    PanelSessionEvent, PanelTurnOutcome, PendingCancel, ProbeOutcome, SessionCommand, TurnReader,
+    drain_queued_cancel, in_panel_session, kill_child_process, launcher_prefix,
+    normalized_model_override, race_callback_write, read_bounded_line,
+    read_bounded_line_with_limit, resolve_session_cwd, unwrap_launcher_command, wrap_environment,
 };
 use crate::parse::RunEvent;
+use crate::process_tree::ProcessTree;
 use crate::profile::{AgentProfile, Environment};
 use crate::runner::{RunOutcome, RunStatus, RunUpdate, announce_start, command_for};
 use crate::template::{placeholders_in, render_some, split_command};
@@ -694,7 +695,7 @@ fn known_default_model(profile: &AgentProfile, cwd: &str) -> Option<DefaultModel
 }
 
 /// Queries an ACP agent's `session/new` response for its advertised `models.availableModels`.
-pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModelOption>, String> {
+pub(crate) async fn list_models(profile: &AgentProfile) -> ProbeOutcome<Vec<PanelModelOption>> {
     // The panel's folder: the default model learned here is remembered for the sessions it opens.
     let config = PanelSessionConfig {
         profile: profile.clone(),
@@ -705,9 +706,15 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
         mcp: None,
         mcp_config_directory: None,
     };
-    let cwd = resolve_session_cwd(&profile.environment, &config.working_dir).await?;
-    let invocation = build_acp_invocation(&config, &cwd)?;
-    let (agent, stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
+    let launched = async {
+        let cwd = resolve_session_cwd(&profile.environment, &config.working_dir).await?;
+        let invocation = build_acp_invocation(&config, &cwd)?;
+        Ok::<_, String>((cwd, AgentChild::launch(&invocation, &[]).await?))
+    };
+    let (cwd, (agent, stdin, stdout)) = match launched.await {
+        Ok(launched) => launched,
+        Err(error) => return ProbeOutcome::stopped(Err(error)),
+    };
     let mut writer = JsonRpcWriter::new(stdin);
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
@@ -747,14 +754,18 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
     {
         close_session(&mut writer, &mut stdout_reader, &mut line_buf, session_id).await;
     }
-    agent.kill(&[]).await;
-    discovered.map(|(models, ..)| models)
+    // The list stands; an unconfirmed stop is reported beside it.
+    let stopped = agent.kill(&[]).await;
+    ProbeOutcome {
+        result: discovered.map(|(models, ..)| models),
+        stop_unconfirmed: !stopped,
+    }
 }
 
 /// Settings' Test for an ACP agent: starts the configured command and completes a bounded
 /// `initialize` handshake (an ACP server need not accept `--version`). Reports the agent's
 /// advertised name and version when it sends them.
-pub(crate) async fn probe(profile: &AgentProfile) -> Result<String, String> {
+pub(crate) async fn probe(profile: &AgentProfile) -> ProbeOutcome<String> {
     let config = PanelSessionConfig {
         profile: profile.clone(),
         working_dir: "~".to_owned(),
@@ -766,8 +777,11 @@ pub(crate) async fn probe(profile: &AgentProfile) -> Result<String, String> {
     };
     // Only `initialize` is asked: no session is opened, so the folder is not worked out.
     let cwd = working_directory(profile, &config.working_dir);
-    let invocation = build_acp_invocation(&config, &cwd)?;
-    let (agent, stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
+    let launched = async { AgentChild::launch(&build_acp_invocation(&config, &cwd)?, &[]).await };
+    let (agent, stdin, stdout) = match launched.await {
+        Ok(launched) => launched,
+        Err(error) => return ProbeOutcome::stopped(Err(error)),
+    };
     let mut writer = JsonRpcWriter::new(stdin);
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
@@ -785,8 +799,11 @@ pub(crate) async fn probe(profile: &AgentProfile) -> Result<String, String> {
     })
     .await
     .unwrap_or_else(|_| Err("no ACP answer within 10 seconds".to_owned()));
-    agent.kill(&[]).await;
-    result
+    let stopped = agent.kill(&[]).await;
+    ProbeOutcome {
+        result,
+        stop_unconfirmed: !stopped,
+    }
 }
 
 fn probe_summary(init_result: &Value) -> String {
@@ -1990,8 +2007,10 @@ pub(crate) async fn run_oneshot_action(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = match command.spawn() {
-        Ok(child) => child,
+    // What the action starts, as in the CLI runner: Stop and a failure end all of it, also once
+    // the launcher is gone and only left a worker behind.
+    let (mut child, tree) = match ProcessTree::spawn(&mut command, in_panel_session()) {
+        Ok(started) => started,
         Err(error) => {
             return RunOutcome {
                 status: RunStatus::Failed {
@@ -2007,8 +2026,9 @@ pub(crate) async fn run_oneshot_action(
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
-        kill_child_process(&mut child).await;
-        let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await;
+        let gone = kill_child_process(&mut child).await;
+        let tree_ended = end_tree(Some(&tree), &[]).await;
+        let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended && gone;
         return RunOutcome {
             status: RunStatus::Failed {
                 message: "cannot attach to ACP agent pipes".to_owned(),
@@ -2042,7 +2062,7 @@ pub(crate) async fn run_oneshot_action(
             stderr_task,
             // Like the CLI runner, the plan's stop ends what the launcher left running (WSL).
             wsl_stop: plan.stop.clone(),
-            tree: None,
+            tree: Some(tree),
             process: PanelProcess::default(),
         }
     };
@@ -2225,6 +2245,11 @@ pub(crate) async fn run_oneshot_action(
         .lock()
         .map(|lines| lines.iter().cloned().collect())
         .unwrap_or_default();
+    // What a message action that succeeded left running on purpose (a server it built) stays, as
+    // in the CLI runner. In the chat panel the next question may use the same session.
+    if !in_panel_session() && matches!(outcome, PanelTurnOutcome::Completed { .. }) {
+        proc.agent.tree = None;
+    }
     let stopped = if keep_process {
         proc.shutdown().await
     } else {

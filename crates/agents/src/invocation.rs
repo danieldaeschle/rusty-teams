@@ -287,6 +287,18 @@ pub(crate) fn without_protocol_values(
     dropped: impl Fn(&String) -> bool,
 ) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
+    extend_without_protocol_values(&mut kept, tokens, dropped);
+    kept
+}
+
+/// Adds `tokens` to `kept` the same way. A dropped token at their start also takes the option
+/// `kept` ends in: `--prompt` at the end of the command goes with `{prompt}` in the extra
+/// arguments, as it would in one field.
+fn extend_without_protocol_values(
+    kept: &mut Vec<String>,
+    tokens: Vec<String>,
+    dropped: impl Fn(&String) -> bool,
+) {
     for token in tokens {
         if !dropped(&token) {
             kept.push(token);
@@ -297,7 +309,6 @@ pub(crate) fn without_protocol_values(
             kept.pop();
         }
     }
-    kept
 }
 
 pub fn build_invocation(
@@ -336,7 +347,7 @@ pub fn build_invocation(
         let mut kept = without_protocol_values(command_tokens, |token| {
             token == "{session_id}" || names_prompt(token)
         });
-        kept.extend(without_protocol_values(extra_tokens, names_prompt));
+        extend_without_protocol_values(&mut kept, extra_tokens, names_prompt);
         kept
     } else {
         command_tokens.into_iter().chain(extra_tokens).collect()
@@ -484,25 +495,67 @@ fn is_plain_session_id(session_id: &str) -> bool {
 /// saved mark does not have). Nothing when it is gone.
 pub(crate) const PROCESS_IDENTITY_FUNCTION: &str = r#"identity() { if [ -r /proc/self/stat ]; then s=$(cat "/proc/$1/stat" 2>/dev/null); [ -n "$s" ] || return 0; s=${s##*) }; set -- $s; echo "$(cat /proc/sys/kernel/random/boot_id)/${20}"; else set -- $(TZ=UTC0 LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null); echo "$*"; fi; }"#;
 
-/// Ends process `$1`, with the process group it leads. `-s KILL`, not `-9`: dash, which is `sh`
-/// on Debian and Ubuntu, takes no `--` after `-9`, and only the leader would be ended.
-const PROCESS_KILL: &str = r#"kill -s KILL -- "-$1" 2>/dev/null || kill -s KILL "$1" 2>/dev/null || ! kill -0 "$1" 2>/dev/null"#;
+/// Succeeds while process `$1` has the start `$2` and has not ended. An ended process stays a
+/// zombie, with its start, until its parent reaps it.
+const RUNNING_BY_IDENTITY: &str = r#"running() { [ "$(identity "$1")" = "$2" ] || return 1; if [ -r /proc/self/stat ]; then s=$(cat "/proc/$1/stat" 2>/dev/null); s=${s##*) }; else s=$(ps -p "$1" -o stat= 2>/dev/null); fi; set -- $s; case "$1" in ""|Z*|X*|x*) return 1;; esac; }"#;
+
+/// Succeeds while the command line of process `$1` names `$2`. A zombie has none.
+const RUNNING_BY_COMMAND_LINE: &str = r#"running() { if [ -r "/proc/$1/cmdline" ]; then c=$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null); else c=$(ps -ww -p "$1" -o command= 2>/dev/null); fi; case "$c" in *"$2"*) ;; *) return 1;; esac; }"#;
+
+/// Ends process `$1`, with the process group it leads, and waits up to five seconds for `running`
+/// to say it has ended: `kill` returns once the signal is sent. Fails when it runs on. `-s KILL`,
+/// not `-9`: dash, which is `sh` on Debian and Ubuntu, takes no `--` after `-9`, and only the
+/// leader would be ended.
+const PROCESS_KILL: &str = r#"kill -s KILL -- "-$1" 2>/dev/null || kill -s KILL "$1" 2>/dev/null || ! kill -0 "$1" 2>/dev/null || exit 1; n=0; while running "$1" "$2"; do [ "$n" -lt 50 ] || exit 1; n=$((n + 1)); sleep 0.1; done; true"#;
+
+/// `left`: succeeds while a process of the group `$1` runs. What an agent starts is in the group
+/// the agent leads (`command_for`), and no other process gets that id while the group has one.
+///
+/// What is left is read from `ps`, not from a signal to the group: a signal also reaches a
+/// process that has ended and was not collected yet, which no kill removes, and it reaches none
+/// that belongs to another user (one started with `sudo`), which would read as an empty group.
+/// Only without a usable `ps` is the signal asked.
+pub(crate) const GROUP_LEFT_FUNCTION: &str = r#"left() {
+  list=$(ps -A -o pgid= -o stat= 2>/dev/null)
+  if [ -z "$list" ]; then
+    kill -s 0 -- "-$1" 2>/dev/null
+    return
+  fi
+  while read -r group state; do
+    [ "$group" = "$1" ] || continue
+    case "$state" in
+      Z*) ;;
+      *) return 0 ;;
+    esac
+  done <<LIST
+$list
+LIST
+  return 1
+}"#;
+
+/// After [`PROCESS_KILL`]: waits up to five seconds until nothing of the group `$1` runs, and
+/// fails when something does then, as a process of another user that the kill did not reach.
+const GROUP_ENDED: &str =
+    r#"g=0; while left "$1"; do [ "$g" -lt 50 ] || exit 1; g=$((g + 1)); sleep 0.1; done"#;
 
 /// How a process saved by an earlier launch is told from another one that got its id since.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessMark<'a> {
     /// What [`crate::RunUpdate::Started`] reported for it. Once no process has the id, nothing
     /// is ended: a process group of that id can then belong to another program, which got the
-    /// id since and left the group behind too.
+    /// id since and left the group behind too. The stop fails while that group runs.
     Identity(&'a str),
     /// Its command line names this session.
     SessionId(&'a str),
-    /// Nothing: it is never killed, and the stop fails while a process has the id.
+    /// Nothing: it is never killed, and the stop fails while a process has the id, or the group
+    /// of that id runs.
     Unknown,
 }
 
 /// The stop for a process on this computer. It succeeds when the process is gone, and when its id
-/// belongs to another process by now. `None` for a session id that is not plain.
+/// belongs to another process by now. On Unix, a process it kills must have ended before it
+/// succeeds, and so must the process group it led (`GROUP_LEFT_FUNCTION`): a process gone
+/// alone does not show that what it started ended. `None` for a session id that is not plain.
 pub fn kill_process_invocation(process_id: u32, mark: ProcessMark) -> Option<Invocation> {
     let mark = match mark {
         ProcessMark::SessionId(session_id) if !is_plain_session_id(session_id) => return None,
@@ -534,17 +587,22 @@ pub fn kill_process_invocation(process_id: u32, mark: ProcessMark) -> Option<Inv
     let (script, expected) = match mark {
         ProcessMark::Identity(identity) => (
             format!(
-                r#"{PROCESS_IDENTITY_FUNCTION}; i=$(identity "$1"); if [ -z "$i" ]; then ! kill -0 "$1" 2>/dev/null; exit; fi; [ "$i" = "$2" ] || exit 0; {PROCESS_KILL}"#
+                r#"{PROCESS_IDENTITY_FUNCTION}; {RUNNING_BY_IDENTITY}; {GROUP_LEFT_FUNCTION}; i=$(identity "$1"); if [ -z "$i" ]; then ! kill -0 "$1" 2>/dev/null && ! left "$1"; exit; fi; [ "$i" = "$2" ] || exit 0; {PROCESS_KILL}; {GROUP_ENDED}"#
             ),
             identity,
         ),
+        // Not this process: gone, ended (a zombie names nothing), or another one that has the id.
+        // Only another one that still runs shows that the group is gone too.
         ProcessMark::SessionId(session_id) => (
             format!(
-                r#"if [ -r "/proc/$1/cmdline" ]; then c=$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null); else c=$(ps -ww -p "$1" -o command= 2>/dev/null); fi; case "$c" in *"$2"*) ;; *) exit 0;; esac; {PROCESS_KILL}"#
+                r#"{RUNNING_BY_COMMAND_LINE}; {GROUP_LEFT_FUNCTION}; if ! running "$1" "$2"; then s=$(ps -p "$1" -o stat= 2>/dev/null); case "$s" in ""|*Z*) ! left "$1" ;; esac; exit; fi; {PROCESS_KILL}; {GROUP_ENDED}"#
             ),
             session_id,
         ),
-        ProcessMark::Unknown => (r#"! kill -0 "$1" 2>/dev/null"#.to_owned(), ""),
+        ProcessMark::Unknown => (
+            format!(r#"{GROUP_LEFT_FUNCTION}; ! kill -0 "$1" 2>/dev/null && ! left "$1""#),
+            "",
+        ),
     };
     Some(Invocation {
         program: "sh".to_string(),
@@ -1379,6 +1437,97 @@ mod tests {
         assert!(stop(ProcessMark::Unknown).await);
     }
 
+    /// `kill` returns once the signal is sent: a saved process counts as stopped only once it has
+    /// ended, and the stop fails while it runs on.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_saved_process_counts_as_stopped_only_once_it_has_ended() {
+        let (mut child, identity) = unnamed_process().await;
+        let stop =
+            kill_process_invocation(child.id().unwrap(), ProcessMark::Identity(&identity)).unwrap();
+        let limit = std::time::Duration::from_secs(60);
+        // A signal that never takes effect.
+        let mut ignored = stop.clone();
+        ignored.args[1] = format!("kill() {{ :; }}; {}", stop.args[1]);
+        assert!(!crate::run_stop_invocation_within(&ignored, limit).await);
+        assert!(child.try_wait().unwrap().is_none());
+
+        assert!(crate::run_stop_invocation_within(&stop, limit).await);
+        // Ended by then, though this test, its parent, has not reaped it yet.
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
+    /// What a process started stays in its group when it exits. Once it is gone, that group is
+    /// not killed, as it may be another program's by then, and the stop fails while it runs.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_group_that_outlives_its_leader_keeps_the_stop_unconfirmed() {
+        use tokio::io::AsyncBufReadExt;
+
+        // The leader of a group, as an agent is (`command_for`): it starts a worker and waits.
+        let mut leader = tokio::process::Command::new("sh")
+            .args([
+                "-c",
+                "sleep 300 </dev/null >/dev/null 2>&1 & echo $!; read _",
+            ])
+            .process_group(0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let process_id = leader.id().unwrap();
+        let identity = crate::runner::process_identity(&leader).await.unwrap();
+        let mut worker = String::new();
+        tokio::io::BufReader::new(leader.stdout.take().unwrap())
+            .read_line(&mut worker)
+            .await
+            .unwrap();
+        let worker = worker.trim().to_owned();
+        // The leader exits and is reaped: only the worker is left in its group.
+        drop(leader.stdin.take());
+        leader.wait().await.unwrap();
+        let on_worker = |script: &str| {
+            std::process::Command::new("sh")
+                .args(["-c", script, "sh", &worker])
+                .status()
+                .unwrap()
+                .success()
+        };
+        let worker_runs =
+            || on_worker(r#"set -- $(ps -o stat= -p "$1"); case "$1" in ""|Z*) exit 1 ;; esac"#);
+        assert!(worker_runs());
+
+        let stop = async |mark| {
+            let stop = kill_process_invocation(process_id, mark).unwrap();
+            let limit = std::time::Duration::from_secs(60);
+            crate::run_stop_invocation_within(&stop, limit).await
+        };
+        let marks = [
+            ProcessMark::Identity(&identity),
+            ProcessMark::SessionId("fake-session-9"),
+            ProcessMark::Unknown,
+        ];
+        for mark in marks {
+            assert!(!stop(mark).await, "{mark:?} takes the group for ended");
+        }
+        assert!(worker_runs(), "a group it cannot tell is not killed");
+
+        assert!(on_worker(r#"kill -s KILL "$1""#));
+        for mark in marks {
+            // The worker ends a moment after the signal.
+            let mut stopped = false;
+            for _ in 0..50 {
+                stopped = stop(mark).await;
+                if stopped {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            assert!(stopped, "{mark:?} sees the group ended");
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn kill_checks_the_command_line_before_taskkill() {
@@ -1596,11 +1745,21 @@ mod tests {
                 .args(["sleep", "30"])
                 .spawn()
                 .unwrap();
-            // Wait for `env` to become the tagged `sleep`.
+            // Wait for `env` to become the tagged `sleep`. An `env` that cannot run `sleep` exits
+            // without the marker, so stop waiting then, or after a deadline.
             let environ = format!("/proc/{}/environ", agent.id());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while !std::fs::read(&environ)
                 .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(&marker))
             {
+                if let Some(status) = agent.try_wait().unwrap() {
+                    panic!("the tagged process ended before it ran: {status}");
+                }
+                if std::time::Instant::now() >= deadline {
+                    let _ = agent.kill();
+                    let _ = agent.wait();
+                    panic!("the tagged process never ran");
+                }
                 std::thread::yield_now();
             }
             // Signals that are only recorded: the process outlives every round, as one that keeps
@@ -1707,6 +1866,17 @@ mod tests {
             plan.run.args,
             ["acp", "--model", "m", "--keep"].map(String::from)
         );
+        // Also when the option ends the command and its value starts the extra arguments: the
+        // same arguments as with both in one field.
+        profile.command = "kiro-cli acp --prompt".to_owned();
+        action.extra_args = "{prompt} --keep".to_owned();
+        let split = build_invocation(&profile, &action, prompt, "sid-acp", None, None).unwrap();
+        assert_eq!(split.run.args, ["acp", "--keep"].map(String::from));
+        profile.command = "kiro-cli acp --prompt {prompt} --keep".to_owned();
+        action.extra_args = String::new();
+        let joined = build_invocation(&profile, &action, prompt, "sid-acp", None, None).unwrap();
+        assert_eq!(split.run.args, joined.run.args);
+        assert_eq!(split.run.stdin.as_deref(), Some(prompt));
         // A CLI profile still renders the placeholder where it stands.
         let mut cli = AgentProfile::cursor_host();
         cli.command = "agent --msg={prompt}".to_owned();

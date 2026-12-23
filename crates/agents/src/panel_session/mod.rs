@@ -36,7 +36,8 @@ const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 /// keeps one that never stops talking from filling the memory.
 pub(crate) const MAX_TURN_BYTES: usize = 64 * 1024 * 1024;
 const WSL_CWD_TIMEOUT: Duration = Duration::from_secs(5);
-const WSL_RESOLVE_CWD_SCRIPT: &str = r#"case "$1" in "~"*) d="$HOME${1#\~}";; *) d="$1";; esac; mkdir -p "$d" 2>/dev/null; cd "$d" 2>/dev/null && pwd || printf "%s" "$d""#;
+/// Prints the directory and one line end, as `pwd` does, also when it cannot be entered.
+const WSL_RESOLVE_CWD_SCRIPT: &str = r#"case "$1" in "~"*) d="$HOME${1#\~}";; *) d="$1";; esac; mkdir -p "$d" 2>/dev/null; cd "$d" 2>/dev/null && pwd || printf "%s\n" "$d""#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelProtocol {
@@ -54,6 +55,27 @@ pub struct PanelModelOption {
     pub label: String,
     /// True when the agent reports this model as its default.
     pub is_default: bool,
+}
+
+/// What an agent started only for Settings' Test or for model discovery answered, and whether it
+/// was confirmed stopped. No panel actor keeps such an agent's unconfirmed stop, so the caller
+/// warns that it may still be running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProbeOutcome<T> {
+    pub result: Result<T, String>,
+    /// The agent, or what it left in its WSL distro or on the host, may still be running. An
+    /// answer it gave stands beside this.
+    pub stop_unconfirmed: bool,
+}
+
+impl<T> ProbeOutcome<T> {
+    /// No agent process was started, or none is left that could still run.
+    pub fn stopped(result: Result<T, String>) -> Self {
+        Self {
+            result,
+            stop_unconfirmed: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -904,30 +926,33 @@ pub fn is_stateful_panel_profile(profile: &AgentProfile) -> bool {
 }
 
 /// Settings' Test for an ACP agent: a bounded `initialize` handshake with the configured command.
-pub async fn probe_acp_agent(profile: &AgentProfile) -> Result<String, String> {
+pub async fn probe_acp_agent(profile: &AgentProfile) -> ProbeOutcome<String> {
     acp::probe(profile).await
 }
 
 /// Queries the live list of supported models from the agent's native protocol or API.
-pub async fn list_panel_models(profile: &AgentProfile) -> Result<Vec<PanelModelOption>, String> {
+pub async fn list_panel_models(profile: &AgentProfile) -> ProbeOutcome<Vec<PanelModelOption>> {
     if let AgentBackend::OpenAi { model, .. } | AgentBackend::Anthropic { model, .. } =
         &profile.backend
     {
-        let models = crate::chat::list_models(profile).await?;
-        return Ok(models
-            .into_iter()
-            .map(|id| PanelModelOption {
-                is_default: id == *model,
-                label: id.clone(),
-                id,
-            })
-            .collect());
+        // An HTTP request: no process to stop.
+        let models = crate::chat::list_models(profile).await.map(|models| {
+            models
+                .into_iter()
+                .map(|id| PanelModelOption {
+                    is_default: id == *model,
+                    label: id.clone(),
+                    id,
+                })
+                .collect()
+        });
+        return ProbeOutcome::stopped(models);
     }
     match detect_panel_protocol(profile) {
         PanelProtocol::ClaudeStreamJson => claude::list_models(profile).await,
         PanelProtocol::CodexAppServer => codex::list_models(profile).await,
         PanelProtocol::Acp => acp::list_models(profile).await,
-        PanelProtocol::CliOneShot => Ok(Vec::new()),
+        PanelProtocol::CliOneShot => ProbeOutcome::stopped(Ok(Vec::new())),
     }
 }
 
@@ -1135,23 +1160,29 @@ pub(crate) async fn resolve_session_cwd(
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null());
-            if let Ok(Ok(output)) = tokio::time::timeout(WSL_CWD_TIMEOUT, command.output()).await
-                && output.status.success()
-            {
-                // Only the line end `pwd` adds goes: a folder name may end in a space.
-                let printed = String::from_utf8_lossy(&output.stdout);
-                let resolved = printed.strip_suffix('\n').unwrap_or(&printed);
-                let resolved = resolved.strip_suffix('\r').unwrap_or(resolved);
-                if resolved.starts_with('/') {
-                    return Ok(resolved.to_owned());
-                }
-            }
-            // The protocol needs the full path: a relative one would name another folder there.
-            return Err(format!(
-                "the working folder {working_dir} could not be found in the distribution"
-            ));
+            let printed = match tokio::time::timeout(WSL_CWD_TIMEOUT, command.output()).await {
+                Ok(Ok(output)) if output.status.success() => output.stdout,
+                _ => Vec::new(),
+            };
+            wsl_printed_dir(working_dir, printed)?
         }
     })
+}
+
+/// The full path `WSL_RESOLVE_CWD_SCRIPT` printed, without the line end it adds. `wsl.exe` passes
+/// the bytes on as they are, so nothing else goes: a folder name may end in a space or `\r`.
+/// Output that is not UTF-8 is refused, as on the host: a JSON `cwd` would name another folder.
+fn wsl_printed_dir(working_dir: &str, printed: Vec<u8>) -> Result<String, String> {
+    let printed = String::from_utf8(printed).map_err(|_| {
+        format!("the working folder {working_dir} cannot be given to the agent: its full path cannot be written as text")
+    })?;
+    match printed.strip_suffix('\n') {
+        Some(resolved) if resolved.starts_with('/') => Ok(resolved.to_owned()),
+        // The protocol needs the full path: a relative one would name another folder there.
+        _ => Err(format!(
+            "the working folder {working_dir} could not be found in the distribution"
+        )),
+    }
 }
 
 pub(crate) const MAX_STDERR_LINE_BYTES: usize = 8 * 1024;
@@ -1456,6 +1487,29 @@ mod tests {
             nameable_dir("./project", Some(std::path::PathBuf::from("/work/project"))),
             Ok("/work/project".to_owned())
         );
+    }
+
+    #[test]
+    fn a_wsl_directory_is_taken_as_printed_and_refused_when_it_is_no_text() {
+        fn printed(bytes: &[u8]) -> Result<String, String> {
+            wsl_printed_dir("~/project", bytes.to_vec())
+        }
+        assert_eq!(
+            printed(b"/home/u/project\n"),
+            Ok("/home/u/project".to_owned())
+        );
+        // Only the line end of the script goes: a name may end in a space, `\r` or `\n`.
+        assert_eq!(printed(b"/home/u/p \r\n"), Ok("/home/u/p \r".to_owned()));
+        assert_eq!(printed(b"/home/u/p\n\n"), Ok("/home/u/p\n".to_owned()));
+        // A home that is not UTF-8 would reach the agent as another folder.
+        let refused = printed(b"/home/\xff/project\n").unwrap_err();
+        assert!(refused.contains("cannot be written as text"), "{refused}");
+        // No output, or no full path, names no folder there.
+        let unnamed: [&[u8]; 3] = [b"", b"project\n", b"/home/u/project"];
+        for output in unnamed {
+            let refused = printed(output).unwrap_err();
+            assert!(refused.contains("could not be found"), "{refused}");
+        }
     }
 
     #[test]

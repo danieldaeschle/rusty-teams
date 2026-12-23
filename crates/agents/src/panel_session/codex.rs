@@ -18,7 +18,7 @@ use crate::panel_session::lifecycle::{
 use crate::panel_session::policy::friendly_tool_step;
 use crate::panel_session::{
     CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
-    PendingCancel, SessionCommand, TurnReader, drain_queued_cancel, launcher_prefix,
+    PendingCancel, ProbeOutcome, SessionCommand, TurnReader, drain_queued_cancel, launcher_prefix,
     normalized_model_override, race_callback_write, read_bounded_line, resolve_session_cwd,
     unwrap_launcher_command, wrap_environment,
 };
@@ -182,7 +182,7 @@ pub(crate) fn build_codex_app_server_invocation(
 }
 
 /// Queries Codex's `app-server` `model/list` RPC for the live list of supported models.
-pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModelOption>, String> {
+pub(crate) async fn list_models(profile: &AgentProfile) -> ProbeOutcome<Vec<PanelModelOption>> {
     let config = PanelSessionConfig {
         profile: profile.clone(),
         working_dir: "~".to_owned(),
@@ -193,7 +193,10 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
         mcp_config_directory: None,
     };
     let (invocation, _) = build_codex_app_server_invocation(&config);
-    let (agent, stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
+    let (agent, stdin, stdout) = match AgentChild::launch(&invocation, &[]).await {
+        Ok(launched) => launched,
+        Err(error) => return ProbeOutcome::stopped(Err(error)),
+    };
     let mut writer = JsonRpcWriter::new(stdin);
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
@@ -218,8 +221,11 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
     .await
     .unwrap_or_else(|_| Err("Codex app-server timed out listing models".to_owned()));
 
-    agent.kill(&[]).await;
-    result
+    let stopped = agent.kill(&[]).await;
+    ProbeOutcome {
+        result,
+        stop_unconfirmed: !stopped,
+    }
 }
 
 /// Completes the `initialize` handshake every app-server connection starts with.

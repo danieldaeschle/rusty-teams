@@ -38,7 +38,7 @@ pub use panel_session::policy::{
 };
 pub use panel_session::{
     PanelInterruptHandle, PanelModelOption, PanelProcess, PanelProtocol, PanelSession,
-    PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, detect_panel_protocol,
+    PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, ProbeOutcome, detect_panel_protocol,
     ignored_panel_profile, ignored_panel_provider, is_stateful_panel_profile, list_panel_models,
     probe_acp_agent,
 };

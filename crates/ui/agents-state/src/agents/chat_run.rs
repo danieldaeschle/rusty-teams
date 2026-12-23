@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::time::Duration;
 
 use agents::{
     ChatMessage, ChatReply, McpEndpoint, RunEvent, RunOutcome, RunStatus, RunUpdate, ToolSpec,
@@ -255,15 +254,13 @@ pub async fn run_chat(
     failed("stopped after too many tool calls".to_owned())
 }
 
-/// How long Stop waits for a call that may write and was sent already. The tools are served by
-/// this app, so one that takes longer does not answer at all, and Stop must not hang on it.
-const WRITE_WAIT_ON_STOP: Duration = Duration::from_secs(30);
-
 /// The result of the tool call `asked`, or `None` when Stop came first: no later call of the reply
 /// is started then, and after Stop `asked` is not started either. A call that only reads is
-/// dropped on Stop. One that may write and was started is waited for: the run ends, and its
-/// session is free for the next run, only once what the call writes is there. Dropped half way,
-/// its draft could arrive later and replace the one of a newer run.
+/// dropped on Stop. One that may write and was started is waited for, however long it takes: the
+/// run ends, and its session is free for the next run, only once what the call writes is there.
+/// Giving up on it does not end the write in the server, so its draft could still arrive later and
+/// replace the one of a newer run. The write tools are served by this app and end on their own:
+/// they do local work, and what they ask Teams has a time limit.
 async fn call_or_stop(
     asked: impl Future<Output = String>,
     writes: bool,
@@ -285,7 +282,7 @@ async fn call_or_stop(
         stopped = &mut *stop, if *stop_armed => {
             if stopped.is_ok() {
                 if writes {
-                    let _ = tokio::time::timeout(WRITE_WAIT_ON_STOP, asked).await;
+                    asked.await;
                 }
                 return None;
             }
@@ -440,6 +437,39 @@ mod tests {
         let call = async { "done".to_owned() };
         let result = call_or_stop(call, true, &mut stop, &mut stop_armed).await;
         assert_eq!(result.as_deref(), Some("done"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_waits_for_a_write_however_long_it_takes() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        let written = Arc::new(AtomicBool::new(false));
+        let (stop_sender, mut stop) = oneshot::channel();
+        let (settle, settled) = oneshot::channel::<()>();
+        let call = {
+            let written = Arc::clone(&written);
+            async move {
+                stop_sender.send(()).unwrap();
+                settled.await.unwrap();
+                written.store(true, Ordering::SeqCst);
+                "done".to_owned()
+            }
+        };
+        let mut stop_armed = true;
+        let stopping = call_or_stop(call, true, &mut stop, &mut stop_armed);
+        tokio::pin!(stopping);
+        // An hour on, the write has not landed: the run is still stopping and holds its session.
+        tokio::select! {
+            _ = &mut stopping => panic!("Stop ended before the write landed"),
+            () = tokio::time::sleep(Duration::from_secs(60 * 60)) => {}
+        }
+        assert!(!written.load(Ordering::SeqCst));
+        // Once it lands the run ends as stopped.
+        settle.send(()).unwrap();
+        assert_eq!(stopping.await, None);
+        assert!(written.load(Ordering::SeqCst));
     }
 
     #[test]

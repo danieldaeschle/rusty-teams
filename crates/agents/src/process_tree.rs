@@ -1,6 +1,6 @@
 //! What a host agent started, so that it can be ended after the agent itself has exited.
 
-use tokio::process::Child;
+use tokio::process::{Child, Command};
 
 /// The processes a command from [`crate::runner::command_for`] started. The command can exit and
 /// leave some of them running, and they keep its session and its working folder in use. Killing
@@ -16,36 +16,44 @@ pub(crate) struct ProcessTree {
 }
 
 impl ProcessTree {
-    /// Call it right after the spawn: on Windows a process started before that is not held.
+    /// Starts `command`, one from [`crate::runner::command_for`], and holds what it starts. On
+    /// Windows the process is held before it runs, so nothing it starts escapes the job.
     ///
     /// `ends_with_app`: what is held does not outlive this app (Windows only). Without it a
     /// later start of the app could not find what a command left behind after it exited, and
     /// would open its session beside that. Elsewhere nothing ends it then: the group's id may
     /// be another program's by that time (see `ProcessMark::Identity`).
-    pub(crate) fn of(child: &Child, ends_with_app: bool) -> Self {
+    pub(crate) fn spawn(
+        command: &mut Command,
+        ends_with_app: bool,
+    ) -> std::io::Result<(Child, Self)> {
         #[cfg(unix)]
-        let _ = ends_with_app;
-        Self {
-            #[cfg(unix)]
-            group: child.id(),
-            #[cfg(windows)]
-            job: job::Job::holding(child, ends_with_app),
+        {
+            let _ = ends_with_app;
+            let child = command.spawn()?;
+            let group = child.id();
+            Ok((child, Self { group }))
+        }
+        #[cfg(windows)]
+        {
+            let (child, job) = job::spawn(command, ends_with_app)?;
+            Ok((child, Self { job }))
         }
     }
 
     /// Ends what is left. Call it once the command itself is gone and reaped. False when
-    /// something may still run. A process that could not be held on Windows (it had ended, or
-    /// the app runs where jobs cannot be nested) reads as ended, as it did before jobs were
-    /// used: what was alive was reached by the kill of its tree.
+    /// something may still run, and on Windows when the job could not hold the process: what
+    /// that started cannot be found once it is gone.
     pub(crate) async fn end(&self) -> bool {
         #[cfg(unix)]
         {
             let Some(group) = self.group else {
                 return true;
             };
+            let script = format!("{}\n{END_GROUP}", crate::invocation::GROUP_LEFT_FUNCTION);
             let invocation = crate::Invocation {
                 program: "sh".to_owned(),
-                args: ["-c", END_GROUP, "sh", &group.to_string()]
+                args: ["-c", &script, "sh", &group.to_string()]
                     .map(String::from)
                     .to_vec(),
                 cwd: None,
@@ -60,7 +68,7 @@ impl ProcessTree {
         {
             match &self.job {
                 Some(job) => job.end().await,
-                None => true,
+                None => false,
             }
         }
     }
@@ -73,31 +81,10 @@ const END_GROUP_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 ///
 /// The system gives the leader's id to a new process only once the group is empty, so a process
 /// that has the id now means nothing is left, and its group is not touched. `-s`, not `-9` or
-/// `-0`: dash takes no `--` after those.
-///
-/// What is left is read from `ps`, not from a signal to the group: a signal also reaches a
-/// process that has ended and was not collected yet, which no kill removes, and it reaches none
-/// that belongs to another user (one started with `sudo`), which would read as an empty group.
-/// Only without a usable `ps` is the signal asked.
+/// `-0`: dash takes no `--` after those. What is left is told by `left`
+/// (`crate::invocation::GROUP_LEFT_FUNCTION`), put before the script.
 #[cfg(unix)]
-const END_GROUP: &str = r#"left() {
-  list=$(ps -A -o pgid= -o stat= 2>/dev/null)
-  if [ -z "$list" ]; then
-    kill -s 0 -- "-$1" 2>/dev/null
-    return
-  fi
-  while read -r group state; do
-    [ "$group" = "$1" ] || continue
-    case "$state" in
-      Z*) ;;
-      *) return 0 ;;
-    esac
-  done <<LIST
-$list
-LIST
-  return 1
-}
-if kill -s 0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1; then exit 0; fi
+const END_GROUP: &str = r#"if kill -s 0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1; then exit 0; fi
 kill -s KILL -- "-$1" 2>/dev/null
 i=0
 while left "$1"; do
@@ -109,15 +96,23 @@ exit 0"#;
 
 #[cfg(windows)]
 mod job {
+    use std::io;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::time::Duration;
 
+    use tokio::process::{Child, Command};
     use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
         QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+    };
+    use windows::Win32::System::Threading::{
+        CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
     };
     use windows::core::PCWSTR;
 
@@ -125,6 +120,66 @@ mod job {
     /// like `END_GROUP` on Linux and macOS.
     const END_POLL: Duration = Duration::from_millis(100);
     const END_POLLS: u32 = 50;
+
+    /// Starts `command` suspended, puts it in a job and only then lets it run: a process it
+    /// starts at once is in the job too. `None` for the job when the process could not be put
+    /// in one; it runs all the same.
+    pub(super) fn spawn(
+        command: &mut Command,
+        ends_with_app: bool,
+    ) -> io::Result<(Child, Option<Job>)> {
+        // These replace the flags of `command_for`, so its `CREATE_NO_WINDOW` is given again.
+        command.creation_flags(CREATE_NO_WINDOW.0 | CREATE_SUSPENDED.0);
+        let mut child = command.spawn()?;
+        let job = Job::holding(&child, ends_with_app);
+        if let Err(error) = resume(&child) {
+            // It never ran, so it leaves nothing behind.
+            let _ = child.start_kill();
+            return Err(error);
+        }
+        Ok((child, job))
+    }
+
+    /// Lets a process run that was started suspended. A process just started has only its
+    /// first thread.
+    fn resume(child: &Child) -> io::Result<()> {
+        let process_id = child
+            .id()
+            .ok_or_else(|| io::Error::other("the process has ended"))?;
+        // SAFETY: no pointer is passed. The handle returned is a new one.
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }?;
+        // SAFETY: `snapshot` was just created and is owned by nothing else.
+        let owned_snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot.0) };
+        let snapshot = HANDLE(owned_snapshot.as_raw_handle());
+        let mut entry = THREADENTRY32 {
+            dwSize: size_of::<THREADENTRY32>() as u32,
+            ..Default::default()
+        };
+        let mut resumed = false;
+        // SAFETY: the snapshot is open, and `entry` lives for the call and says its size.
+        let mut found = unsafe { Thread32First(snapshot, &raw mut entry) };
+        while found.is_ok() {
+            if entry.th32OwnerProcessID == process_id {
+                // SAFETY: no pointer is passed. The handle returned is a new one.
+                let thread =
+                    unsafe { OpenThread(THREAD_SUSPEND_RESUME, false, entry.th32ThreadID) }?;
+                // SAFETY: `thread` was just opened and is owned by nothing else.
+                let thread = unsafe { OwnedHandle::from_raw_handle(thread.0) };
+                // SAFETY: the thread handle is open.
+                if unsafe { ResumeThread(HANDLE(thread.as_raw_handle())) } == u32::MAX {
+                    return Err(io::Error::last_os_error());
+                }
+                resumed = true;
+            }
+            // SAFETY: as for the first entry.
+            found = unsafe { Thread32Next(snapshot, &raw mut entry) };
+        }
+        if resumed {
+            Ok(())
+        } else {
+            Err(io::Error::other("the thread of the process was not found"))
+        }
+    }
 
     /// A job object that holds a process and everything it starts.
     pub(super) struct Job(OwnedHandle);
@@ -233,8 +288,15 @@ mod tests {
                 .chars()
                 .all(|character| character.is_ascii_digit())
         );
+        // Its state from `ps`, not a signal: a process that has ended and was not collected yet
+        // still takes one, and the new parent of an orphan may not collect it during the test.
         #[cfg(unix)]
-        let (program, script) = ("sh", format!("kill -s 0 {process_id}"));
+        let (program, script) = (
+            "sh",
+            format!(
+                r#"set -- $(ps -o stat= -p {process_id} 2>/dev/null); case "$1" in ''|Z*) exit 1 ;; esac"#
+            ),
+        );
         #[cfg(windows)]
         let (program, script) = (
             "powershell",
@@ -264,8 +326,7 @@ mod tests {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let child = command.spawn().expect("the command starts");
-        let tree = ProcessTree::of(&child, true);
+        let (child, tree) = ProcessTree::spawn(&mut command, true).expect("the command starts");
         #[cfg(windows)]
         assert!(tree.job.is_some(), "the command is held in a job");
         let output = tokio::time::timeout(Duration::from_secs(60), child.wait_with_output())
@@ -295,5 +356,33 @@ mod tests {
         assert_ends(&left).await;
         // Nothing is left now, which is no failure.
         assert!(tree.end().await);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_process_no_job_holds_is_not_confirmed_ended() {
+        // What it started cannot be found once it is gone.
+        assert!(!ProcessTree { job: None }.end().await);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_process_that_ended_and_was_not_collected_does_not_run() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "exit 0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the command starts");
+        let process_id = child.id().to_string();
+        assert_ends(&process_id).await;
+        let signalled = std::process::Command::new("sh")
+            .args(["-c", &format!("kill -s 0 {process_id}")])
+            .stderr(Stdio::null())
+            .status()
+            .expect("the signal is sent");
+        assert!(signalled.success(), "it was not collected yet");
+        child.wait().expect("it is collected");
     }
 }

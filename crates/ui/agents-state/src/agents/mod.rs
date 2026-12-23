@@ -13,7 +13,7 @@ pub mod session_options;
 pub mod settings_problems;
 pub mod store;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agents::{AgentAction, AgentProfile, AgentSettings, Environment};
@@ -37,23 +37,50 @@ const MCP_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const MCP_WAIT_LIMIT: Duration = Duration::from_secs(5);
 const MCP_CONFIG_FOLDER: &str = "agent-mcp";
 
+/// Where this process writes the MCP config files of its runs: a folder of its own, named by its
+/// process id, in the account's folder. A `--demo` or `--database` instance shares that folder with
+/// the instance that holds the account, so the id tells whose files they are.
 pub fn mcp_config_directory() -> Option<PathBuf> {
+    mcp_config_root().map(|root| root.join(std::process::id().to_string()))
+}
+
+fn mcp_config_root() -> Option<PathBuf> {
     ::store::account::process()
         .data_local_dir()
         .map(|folder| folder.join(MCP_CONFIG_FOLDER))
 }
 
-/// Removes the MCP config files earlier runs of the app left behind. For the start of the app
-/// only: the folder belongs to the account, also when the store is one a test made up.
+/// Removes the MCP config files that instances of the app which no longer run left behind. For
+/// the start of the app only: the folder belongs to the account, also when the store is one a
+/// test made up.
 pub fn remove_stale_mcp_configs() {
-    let Some(directory) = mcp_config_directory() else {
-        return;
-    };
-    let Ok(entries) = std::fs::read_dir(directory) else {
+    if let Some(root) = mcp_config_root() {
+        remove_stale_mcp_configs_in(&root, std::process::id(), crate::process::is_running);
+    }
+}
+
+/// Removes the folder of every process in `root` that no longer runs, and the one of `own`: an
+/// earlier process had that id, as this one has started no run yet. The folder of an instance that
+/// still runs stays, so a CLI it started can still read its config. So do files outside these
+/// folders: a build from before them may still run and read them.
+fn remove_stale_mcp_configs_in(root: &Path, own: u32, is_running: impl Fn(u32) -> bool) {
+    let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
     for entry in entries.flatten() {
-        let _ = std::fs::remove_file(entry.path());
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let Some(owner) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok())
+        else {
+            continue;
+        };
+        if owner == own || !is_running(owner) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -355,5 +382,28 @@ pub fn environment_label(environment: &Environment) -> String {
         Environment::Wsl {
             distro: Some(distro),
         } => tr_with("agent_run.wsl_distro", &[("distro", distro.as_str())]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remove_stale_mcp_configs_in;
+
+    #[test]
+    fn only_the_configs_of_instances_that_no_longer_run_are_removed() {
+        let root = tempfile::tempdir().unwrap();
+        for owner in ["100", "200", "300"] {
+            std::fs::create_dir(root.path().join(owner)).unwrap();
+            std::fs::write(root.path().join(owner).join("mcp-run.json"), "{}").unwrap();
+        }
+        std::fs::write(root.path().join("mcp-older-build.json"), "{}").unwrap();
+
+        // 100 is another instance that still runs, 200 one that is gone, 300 this process.
+        remove_stale_mcp_configs_in(root.path(), 300, |owner| owner == 100 || owner == 300);
+
+        assert!(root.path().join("100").join("mcp-run.json").is_file());
+        assert!(!root.path().join("200").exists());
+        assert!(!root.path().join("300").exists());
+        assert!(root.path().join("mcp-older-build.json").is_file());
     }
 }

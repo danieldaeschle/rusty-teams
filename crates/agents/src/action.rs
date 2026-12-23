@@ -115,7 +115,13 @@ fn without_session_choice(program: &str, args: Vec<String>) -> Vec<String> {
             kept.push(token);
             continue;
         };
-        if own(&token) || (valued && args.peek().is_some_and(|value| own(value))) {
+        // The session it names: the value after `=`, else the next word. `--resume=other
+        // {session_id}` names `other`.
+        let names_own = match token.split_once('=') {
+            Some((_, value)) => own(value),
+            None => valued && args.peek().is_some_and(|value| own(value)),
+        };
+        if names_own {
             kept.push(token);
         } else if valued && name == token {
             // The session's name, if one follows: never another option, never the prompt.
@@ -148,17 +154,31 @@ pub fn answers_without_tool_limit(command: &str) -> bool {
 
 /// True when the agent takes Claude Code's flags: it is Claude Code, or a command that wraps it.
 fn takes_claude_flags(profile: &AgentProfile) -> bool {
-    profile.output == OutputFormat::ClaudeStreamJson
+    if profile.output == OutputFormat::ClaudeStreamJson
         || profile.mcp_config_flag.trim() == "--mcp-config"
-        // By the program, not by any word of the command: `llm -m claude-sonnet` is not it.
-        || program_of(&profile.command)
-            .to_ascii_lowercase()
-            .contains("claude")
-        // Behind a launcher the app does not know (`mise x -- claude`, `ssh host claude`) the
-        // program is some later word. Leaving the flags out there would let the panel write.
-        || crate::template::split_command(&profile.command)
-            .iter()
-            .any(|token| is_claude_program(token))
+    {
+        return true;
+    }
+    let tokens = crate::template::split_command(&profile.command);
+    // By the program, not by any word of the command: `llm -m claude-sonnet` is not it.
+    let program = crate::panel_session::unwrap_launcher_command(&tokens).1;
+    if program.to_ascii_lowercase().contains("claude") {
+        return true;
+    }
+    // Another agent the app knows starts no program: its words are its own options
+    // (`goose run --provider claude-code`).
+    if crate::panel_session::is_panel_cli(&program) {
+        return false;
+    }
+    // Behind a launcher the app does not know (`mise x -- claude`, `ssh host claude`) the
+    // program is some later word. Leaving the flags out there would let the panel write. The
+    // model or provider an option names (`llm -m claude`) is no program.
+    tokens.iter().enumerate().any(|(index, token)| {
+        is_claude_program(token)
+            && !index.checked_sub(1).is_some_and(|before| {
+                matches!(tokens[before].as_str(), "-m" | "--model" | "--provider")
+            })
+    })
 }
 
 /// The word names the Claude Code program, with or without its folder and file ending.
@@ -532,14 +552,24 @@ mod tests {
         };
         assert_eq!(AgentAction::ask_chat("x").extra_args_for(&generic), "");
         // A model of that name does not make the program Claude Code.
-        let names_a_model = AgentProfile {
-            command: "llm -m claude-sonnet {prompt}".to_string(),
-            ..generic.clone()
-        };
-        assert_eq!(
-            AgentAction::ask_chat("x").extra_args_for(&names_a_model),
-            ""
-        );
+        for names_a_model in [
+            "llm -m claude-sonnet {prompt}",
+            "llm -m claude {prompt}",
+            "mise x -- llm --model claude {prompt}",
+            "mise x -- goose run --provider claude-code {prompt}",
+            // Another agent the app knows, whatever its options name.
+            "goose run --provider claude-code -t {prompt}",
+        ] {
+            let profile = AgentProfile {
+                command: names_a_model.to_string(),
+                ..generic.clone()
+            };
+            assert_eq!(
+                AgentAction::ask_chat("x").extra_args_for(&profile),
+                "",
+                "{names_a_model}"
+            );
+        }
         // The actions' own flags are the user's to change: they stay as they were.
         assert_eq!(
             AgentAction::answer_this("x").extra_args_for(&generic),
@@ -599,6 +629,29 @@ mod tests {
                 .join(" "),
             AgentProfile::cursor_host().command
         );
+    }
+
+    #[test]
+    fn only_the_session_an_option_names_counts_as_the_apps_own() {
+        let filtered = |args: &str| {
+            without_session_choice("gemini", crate::template::split_command(args)).join(" ")
+        };
+        assert_eq!(
+            filtered("--resume {session_id} -p"),
+            "--resume {session_id} -p"
+        );
+        assert_eq!(
+            filtered("--resume={session_id} -p"),
+            "--resume={session_id} -p"
+        );
+        assert_eq!(filtered("-r {session_id} -p"), "-r {session_id} -p");
+        // An inline value names the session; the word after it is not that value.
+        assert_eq!(
+            filtered("--resume=other {session_id} -p"),
+            "{session_id} -p"
+        );
+        assert_eq!(filtered("--resume=other -p"), "-p");
+        assert_eq!(filtered("--resume other -p"), "-p");
     }
 
     #[test]

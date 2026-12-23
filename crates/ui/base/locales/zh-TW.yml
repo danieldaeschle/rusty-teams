@@ -1258,6 +1258,7 @@ agents:
     runs_in_hint: "這台電腦或 WSL 發行版本。下方的路徑均對應該系統。"
     test: "測試"
     testing: "測試中..."
+    test_stop_unconfirmed: "無法確認為測試而啟動的代理程式已停止，它可能仍在執行。"
     working_dir_hint: "代理程式所在系統中的路徑。"
     wsl_default: "WSL - 預設發行版本"
     wsl_named: "WSL - 指定發行版本"
@@ -1660,6 +1661,7 @@ conversation:
     session_replaced_elsewhere: "另一個視窗已為此聊天啟動新的代理程式工作階段。請再按一下 [在終端機中開啟] 以開啟該工作階段。"
     session_busy_elsewhere: "另一個視窗正在此代理程式工作階段上回答。請等待它完成後再試一次。"
     stop_unconfirmed: "無法確認此聊天的代理程式先前的處理程序已停止，因此未重新開啟其工作階段。請再詢問一次以開始新的工作階段。"
+    models_stop_unconfirmed: "無法確認為載入模型而啟動的代理程式已停止，它可能仍在執行。"
   tab:
     posts: 貼文
     shared: 共用
