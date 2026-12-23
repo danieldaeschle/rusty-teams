@@ -532,7 +532,8 @@ pub struct AgentRuns {
     held_revisions: HashMap<String, Vec<HeldRevision>>,
     /// The Teams tools token the agent of each run in progress was given, taken back when the
     /// agent ends, or before when the agent is deleted: an ACP run's own, or the session's token
-    /// of a command or an API agent.
+    /// of a command or an API agent. Known until the run ends: it tells which run asked for a
+    /// wakeup, also when its agent has ended since (`wakeup_requested`).
     run_tokens: HashMap<u64, String>,
     /// The feedback each continuation sends. Kept after it failed, for Retry.
     resuming_revisions: HashMap<u64, Vec<HeldRevision>>,
@@ -952,16 +953,24 @@ impl AgentRuns {
             .find_map(|run| run.native_session_id.clone())
     }
 
-    /// The run that says how the agent was started for the session of `run`: itself, or for one
-    /// that has not started yet, the last one before it that did.
+    /// The run that says how the agent was started for the session of `run`, and what the agent
+    /// calls that session: for one that has not started yet, the last one before it that did. For
+    /// an ACP run, the last one of the session too: its adapter may have named another session
+    /// when it loaded this one, and the app goes on in that (`native_session_of`). Otherwise the
+    /// run itself: a command that names another session gives its run another `session_id`.
     fn started_run_of<'a>(&'a self, run: &'a AgentRun) -> &'a AgentRun {
-        if run.launched_as.is_some() {
+        let acp = run.is_acp();
+        if run.launched_as.is_some() && !acp {
             return run;
         }
         self.runs
             .iter()
             .rev()
-            .find(|earlier| earlier.session_id == run.session_id && earlier.launched_as.is_some())
+            .find(|other| {
+                other.session_id == run.session_id
+                    && other.launched_as.is_some()
+                    && (!acp || (other.is_acp() && other.native_session_id.is_some()))
+            })
             .unwrap_or(run)
     }
 
@@ -1813,7 +1822,7 @@ impl AgentRuns {
         run_id: u64,
         cx: &App,
     ) -> (bool, impl Future<Output = ()> + use<>) {
-        let credentials = self.run_tokens.remove(&run_id).into_iter().collect();
+        let credentials = self.run_tokens.get(&run_id).cloned().into_iter().collect();
         let session_ids = self
             .get(run_id)
             .map(|run| {
@@ -2350,12 +2359,11 @@ pub(super) mod tests {
                 }
                 // A wakeup of one session is untouched when the other ends.
                 let wakeup = mcp::Wakeup {
-                    session_id: "session-1".to_owned(),
                     due_at: Utc::now() + chrono::Duration::seconds(3600),
                     prompt: "check CI".to_owned(),
                     reason: "PR 31".to_owned(),
                 };
-                runs.schedule_wakeup(wakeup, cx);
+                runs.schedule_wakeup(1, wakeup, cx).unwrap();
                 runs.stop(2, cx);
                 assert!(runs.wakeup_of("session-1").is_some());
             })
@@ -2727,6 +2735,46 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_older_acp_run_opens_the_session_its_continuation_went_on_in(cx: &mut TestAppContext) {
+        let (_app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.settings.agents.push(AgentProfile {
+                    id: "acp".to_owned(),
+                    output: agents::OutputFormat::Acp,
+                    open_session_command: "terminal {session_id}".to_owned(),
+                    ..AgentProfile::default()
+                });
+                let older = acp_run(1, true, Some("native-1"));
+                let continuation = AgentRun {
+                    session_id: older.session_id.clone(),
+                    state: RunState::Running,
+                    ..acp_run(2, true, Some("native-1"))
+                };
+                // Another app session of the same adapter says nothing about this one.
+                let unrelated = acp_run(3, true, Some("native-9"));
+                runs.runs.extend([older.clone(), continuation, unrelated]);
+                let opened = |runs: &AgentRuns| {
+                    let started = runs.started_run_of(&older);
+                    started.agent_session_id().map(str::to_owned)
+                };
+                assert_eq!(opened(runs).as_deref(), Some("native-1"));
+                let mut names = |runs: &mut AgentRuns, id: &str| {
+                    let named = agents::RunEvent::SessionId(id.to_owned());
+                    runs.apply_update(2, agents::RunUpdate::Event(named), cx);
+                };
+                names(runs, "native-2");
+                assert_eq!(opened(runs).as_deref(), Some("native-2"));
+                assert_eq!(opened(runs), runs.native_session_of(&older.session_id));
+                assert!(runs.can_open(&older));
+                // No terminal takes this id: the old session is not opened in its place.
+                names(runs, "session_42");
+                assert!(!runs.can_open(&older));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_command_session_opens_only_on_the_system_and_by_the_protocol_that_started_it(
         cx: &mut TestAppContext,
     ) {
@@ -2857,38 +2905,86 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_wakeup_that_comes_in_after_the_session_went_to_a_terminal_is_held(
-        cx: &mut TestAppContext,
-    ) {
-        let (_app, runs) = setup(cx, "true");
+    fn a_wakeup_is_saved_for_the_run_that_asks_or_its_agent_reads_why_not(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Arc::new(Store::open(&path).unwrap());
+        run_store::save_settings(&store, &fake_settings("true"));
+        let sql = |sql: &str| {
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute_batch(sql)
+                .unwrap()
+        };
+        let saved = || -> Vec<(String, String)> {
+            super::wakeups::load(&store)
+                .into_iter()
+                .map(|wakeup| (wakeup.session_id, wakeup.prompt))
+                .collect()
+        };
+        let ask = |runs: &mut AgentRuns,
+                   token: &str,
+                   prompt: &str,
+                   cx: &mut super::Context<AgentRuns>| {
+            let wakeup = mcp::Wakeup {
+                due_at: Utc::now() + chrono::Duration::seconds(3600),
+                prompt: prompt.to_owned(),
+                reason: "PR 31".to_owned(),
+            };
+            let (request, mut answered) = mcp::WakeupRequest::new(wakeup, token.to_owned());
+            runs.wakeup_requested(request, cx);
+            answered.try_recv().unwrap()
+        };
+        let one = |prompt: &str| vec![("session-1".to_owned(), prompt.to_owned())];
         cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+            let runs = cx.new(|cx| AgentRuns::new(app, cx));
             runs.update(cx, |runs, cx| {
-                let finished = AgentRun {
-                    agent_id: "fake".to_owned(),
-                    ..finished_run(1)
+                let working = |id, native| AgentRun {
+                    state: RunState::Running,
+                    ..acp_run(id, true, native)
                 };
-                let session_id = finished.session_id.clone();
-                let wakeup = mcp::Wakeup {
-                    session_id: session_id.clone(),
-                    due_at: Utc::now() + chrono::Duration::seconds(3600),
-                    prompt: "check CI".to_owned(),
-                    reason: "PR 31".to_owned(),
+                // A newer run waits in the session of the first.
+                let waiting = AgentRun {
+                    session_id: "session-1".to_owned(),
+                    pending_prompt: Some("next".to_owned()),
+                    launched: false,
+                    ..working(2, Some("native"))
                 };
-                runs.runs.push(finished.clone());
-                runs.next_id = 2;
-                runs.open_finished(&finished, cx);
-                // Asked for by the run before it ended, and applied only now: kept, and shown as
-                // waiting for the terminal.
-                runs.schedule_wakeup(wakeup.clone(), cx);
-                assert!(runs.wakeup_of(&session_id).is_some());
-                assert!(runs.get(1).unwrap().current_step.starts_with("Wake-up at "));
-                // The app continues the session: it is the app's again.
-                runs.runs.push(AgentRun {
-                    session_id: session_id.clone(),
-                    ..finished_run(2)
-                });
-                runs.schedule_wakeup(wakeup, cx);
-                assert!(runs.wakeup_of(&session_id).is_some());
+                runs.runs
+                    .extend([working(1, Some("native")), waiting, working(3, None)]);
+                runs.next_id = 4;
+                runs.run_tokens
+                    .extend([(1, "one".to_owned()), (3, "three".to_owned())]);
+
+                assert_eq!(ask(runs, "one", "first", cx), Ok(()));
+                assert_eq!(saved(), one("first"));
+                let step = |runs: &AgentRuns, id| runs.get(id).unwrap().current_step.clone();
+                assert!(step(runs, 1).starts_with("Wakes up at "));
+                assert!(!step(runs, 2).starts_with("Wakes up at "));
+
+                // Not saved: the agent hears it, and the wakeup it had stays.
+                sql(
+                    "CREATE TRIGGER refuse BEFORE INSERT ON meta WHEN NEW.key = 'agents.wakeups'
+                     BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+                );
+                let refused = ask(runs, "one", "second", cx).unwrap_err();
+                assert!(refused.contains("disk full"), "{refused}");
+                assert_eq!(runs.wakeup_of("session-1").unwrap().prompt, "first");
+                assert_eq!(saved(), one("first"));
+                sql("DROP TRIGGER refuse;");
+
+                // Its adapter cannot load the session again.
+                assert!(ask(runs, "three", "check", cx).is_err());
+
+                // The user stops the run, which cancels its wakeup: it gets no other one, nor
+                // does the run that follows it.
+                runs.stops.insert(1, super::oneshot::channel().0);
+                runs.stop(1, cx);
+                assert!(ask(runs, "one", "late", cx).is_err());
+                runs.finish(1, None, cx);
+                assert!(ask(runs, "one", "late", cx).is_err());
+                assert!(runs.wakeups.is_empty() && saved().is_empty());
             })
         });
     }
@@ -2918,14 +3014,13 @@ pub(super) mod tests {
                     ..finished_run(2)
                 });
                 let wakeup = mcp::Wakeup {
-                    session_id: session_id.clone(),
                     due_at: Utc::now(),
                     prompt: "check CI".to_owned(),
                     reason: "PR 31".to_owned(),
                 };
                 // Kept, and when it is due it does not start the agent: it is held for the
                 // terminal.
-                runs.schedule_wakeup(wakeup, cx);
+                runs.schedule_wakeup(1, wakeup, cx).unwrap();
                 assert!(runs.wakeup_of(&session_id).is_some());
                 session_id
             })
@@ -3607,12 +3702,11 @@ pub(super) mod tests {
                 // Its timer is armed with the id the session has now.
                 let wakeup = wakeup_of(&session_id);
                 let wakeup = mcp::Wakeup {
-                    session_id: wakeup.session_id,
                     due_at: wakeup.due_at,
                     prompt: wakeup.prompt,
                     reason: wakeup.reason,
                 };
-                runs.schedule_wakeup(wakeup, cx);
+                runs.schedule_wakeup(1, wakeup, cx).unwrap();
                 // The agent names the session another id before the timer fires, and ends.
                 runs.apply_update(
                     1,
@@ -4389,6 +4483,32 @@ pub(super) mod tests {
         }
 
         #[gpui_kit::test]
+        fn a_run_ends_only_once_the_wakeup_its_agent_asked_for_is_saved(cx: &mut TestAppContext) {
+            let (app, runs) = setup(cx, "sh -c 'true' --session-id {session_id}");
+            let store = cx.update(|cx| app.read(cx).store.clone());
+            let (first, write) = cx.update(|cx| {
+                crate::agent_api::init(store.clone(), false, cx);
+                crate::agent_api::pretend_server_runs(cx);
+                cx.set_global(super::super::AgentRunsHandle(runs.clone()));
+                runs.update(cx, |runs, cx| {
+                    let first = runs
+                        .start_with("ask", "19:chat", "m1", "", StartOptions::default(), cx)
+                        .unwrap();
+                    let session_id = runs.get(first).unwrap().session_id.clone();
+                    (first, crate::agent_api::begin_write(&session_id, cx))
+                })
+            });
+            wait_until_agent_ended(cx, &runs, first);
+            let answered = cx.update(|cx| crate::agent_api::schedule_wakeup(write, cx));
+            wait_until_finished(cx, &runs, first);
+            assert_eq!(super::super::wakeups::load(&store).len(), 1);
+            let steps = cx.update(|cx| runs.read(cx).get(first).unwrap().steps.clone());
+            let says_when = |(_, step): &(_, String)| step.starts_with("Wakes up at ");
+            assert!(steps.iter().any(says_when), "{steps:?}");
+            assert!(answered.blocking_recv().unwrap().is_ok());
+        }
+
+        #[gpui_kit::test]
         fn a_runs_token_lets_no_write_in_once_its_agent_ended_also_while_its_writes_are_waited_for(
             cx: &mut TestAppContext,
         ) {
@@ -4419,7 +4539,6 @@ pub(super) mod tests {
             cx.update(|cx| {
                 let runs = runs.read(cx);
                 assert!(runs.get(first).unwrap().is_running());
-                assert!(!runs.run_tokens.contains_key(&first));
                 assert!(!crate::agent_api::lets_writes_in(&session_id, &token, cx));
             });
             drop(write);
@@ -5157,9 +5276,8 @@ pub(super) mod tests {
             });
         }
 
-        fn wakeup_in(session_id: &str, seconds: i64) -> mcp::Wakeup {
+        fn wakeup_in(seconds: i64) -> mcp::Wakeup {
             mcp::Wakeup {
-                session_id: session_id.to_owned(),
                 due_at: chrono::Utc::now() + chrono::Duration::seconds(seconds),
                 prompt: "check CI".to_owned(),
                 reason: "PR 31".to_owned(),
@@ -5179,7 +5297,7 @@ pub(super) mod tests {
             let session_id = cx.update(|cx| runs.read(cx).get(first).unwrap().session_id.clone());
             cx.update(|cx| {
                 runs.update(cx, |runs, cx| {
-                    runs.schedule_wakeup(wakeup_in(&session_id, 3600), cx)
+                    runs.schedule_wakeup(first, wakeup_in(3600), cx).unwrap()
                 });
                 let run = runs.read(cx).get(first).unwrap().clone();
                 assert!(run.current_step.starts_with("Wakes up at "));
@@ -5227,7 +5345,7 @@ pub(super) mod tests {
             // Only the protocol of the profile changed: the session is no longer one it continues.
             let output = cx.update(|cx| {
                 runs.update(cx, |runs, cx| {
-                    runs.schedule_wakeup(wakeup_in(&session_id, 0), cx);
+                    runs.schedule_wakeup(first, wakeup_in(0), cx).unwrap();
                     std::mem::replace(
                         &mut runs.settings.agents[0].output,
                         agents::OutputFormat::Acp,
@@ -5281,7 +5399,7 @@ pub(super) mod tests {
             let session_id = cx.update(|cx| runs.read(cx).get(first).unwrap().session_id.clone());
             cx.update(|cx| {
                 runs.update(cx, |runs, cx| {
-                    runs.schedule_wakeup(wakeup_in(&session_id, 3600), cx);
+                    runs.schedule_wakeup(first, wakeup_in(3600), cx).unwrap();
                     // The test terminal starts and ends at once: it never takes the session.
                     let run = runs.get(first).unwrap().clone();
                     runs.open_finished(&run, cx);
@@ -5377,7 +5495,7 @@ pub(super) mod tests {
             cx.update(|cx| {
                 runs.update(cx, |runs, cx| {
                     let session_id = runs.get(run_id).unwrap().session_id.clone();
-                    runs.schedule_wakeup(wakeup_in(&session_id, 3600), cx);
+                    runs.schedule_wakeup(run_id, wakeup_in(3600), cx).unwrap();
                     runs.dismiss(run_id, cx);
                     assert!(runs.wakeup_of(&session_id).is_none());
                 })

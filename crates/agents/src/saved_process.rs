@@ -272,7 +272,6 @@ fn end_tree<S: System>(
         held,
         ended: false,
     };
-    // Also when it is gone by the next look: what it started is found by it.
     let mut tree: Vec<Member<S::Held>> = saved
         .map(|saved| root(saved, system.hold(&saved)))
         .into_iter()
@@ -290,7 +289,9 @@ fn end_tree<S: System>(
                 }
                 let holder = holder_of(process.parent, &all);
                 let under = tree.iter().rposition(|member| {
-                    member.process.id == process.parent
+                    // Its id was no other one's meanwhile: it is held open, or still runs.
+                    (member.held.is_some() || all.contains(&member.process))
+                        && member.process.id == process.parent
                         && member.process.start <= process.start
                         && holder.is_none_or(|holder| {
                             *holder == member.process || process.start < holder.start
@@ -318,7 +319,25 @@ fn end_tree<S: System>(
         for member in &mut tree {
             member.ended = !all.contains(&member.process);
         }
-        let left = tree.iter().filter(|member| !member.ended);
+        // One that was gone before it could be held owns nothing that runs now: its id may have
+        // been another program's since. It holds the stop when something may be of it.
+        let left = tree.iter().filter(
+            |Member {
+                 process,
+                 held,
+                 ended,
+                 ..
+             }| {
+                !ended
+                    || (held.is_none()
+                        && may_have_left(
+                            process.id,
+                            process.start,
+                            holder_of(process.id, &all),
+                            &all,
+                        ))
+            },
+        );
         let left: Vec<Seen> = left.map(|member| member.process).collect();
         if left.is_empty() {
             return Ok(());

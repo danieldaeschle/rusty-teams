@@ -266,6 +266,8 @@ struct Harness {
     store: Arc<Store>,
     hub: Arc<AgentHub>,
     server: ServerHandle,
+    /// What the server tells the app.
+    ui: tokio::sync::mpsc::UnboundedReceiver<mcp::UiEvent>,
 }
 
 impl Harness {
@@ -298,8 +300,8 @@ impl Harness {
             transcripts,
             ..AgentPolicy::default()
         };
-        let (ui, _receiver) = tokio::sync::mpsc::unbounded_channel();
-        let hub = AgentHub::new(store.clone(), policy, ui);
+        let (events, ui) = tokio::sync::mpsc::unbounded_channel();
+        let hub = AgentHub::new(store.clone(), policy, events);
         let server = mcp::start(
             hub.clone(),
             Arc::new(FakeSource {
@@ -311,7 +313,12 @@ impl Harness {
         )
         .await
         .unwrap();
-        Harness { store, hub, server }
+        Harness {
+            store,
+            hub,
+            server,
+            ui,
+        }
     }
 
     fn url(&self) -> String {
@@ -1054,8 +1061,6 @@ async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
             "session_id": session, "delay_seconds": 60, "reason": "CI", "prompt": prompt,
         })
     };
-    let (error, body) = call(&first, "schedule_wakeup", args("first", "check CI")).await;
-    assert!(!error, "{body}");
     for session in ["second", "first"] {
         let (error, body) = call(&global, "schedule_wakeup", args(session, "check")).await;
         assert!(error, "{body}");
@@ -1063,6 +1068,60 @@ async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
     let (error, body) = call(&first, "schedule_wakeup", args("first", &"x".repeat(2001))).await;
     assert!(error, "{body}");
     assert!(body.contains("prompt"), "{body}");
+}
+
+#[tokio::test]
+async fn a_wakeup_is_answered_and_its_call_counted_until_the_app_has_saved_it() {
+    let mut harness = Harness::start(true).await;
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([("mine".to_owned(), None)]));
+    let token = harness.hub.tokens().for_run("acp", "mine");
+    let run = Arc::new(harness.run_client(&token).await);
+    let ask = || {
+        let run = run.clone();
+        let wakeup =
+            json!({"session_id": "x", "delay_seconds": 60, "reason": "CI", "prompt": "check"});
+        tokio::spawn(async move { call(&run, "schedule_wakeup", wakeup).await })
+    };
+    let (long, short) = (
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(200),
+    );
+    for saved in [Ok(()), Err("disk full".to_owned())] {
+        let asked = ask();
+        let event = tokio::time::timeout(long, harness.ui.recv()).await.unwrap();
+        let Some(mcp::UiEvent::WakeupRequested(request)) = event else {
+            panic!("{event:?}");
+        };
+        assert_eq!(request.credential, token);
+        // The app has not saved it: the run cannot end yet, and its agent waits.
+        let mark = harness.hub.take_back(&[]);
+        let settled = harness.hub.writes_settled("mine", mark);
+        assert!(tokio::time::timeout(short, settled).await.is_err());
+        assert!(!asked.is_finished());
+        request.answer(saved.clone());
+        let (error, body) = tokio::time::timeout(long, asked).await.unwrap().unwrap();
+        assert_eq!(error, saved.is_err(), "{body}");
+        assert!(
+            body.contains(if error { "disk full" } else { "due_at" }),
+            "{body}"
+        );
+        tokio::time::timeout(long, harness.hub.writes_settled("mine", mark))
+            .await
+            .unwrap();
+    }
+    // The app goes away while a request waits for it, and is gone for the next one.
+    let asked = ask();
+    while harness.ui.is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    harness.ui.close();
+    drop(harness.ui);
+    for asked in [asked, ask()] {
+        let (error, body) = tokio::time::timeout(long, asked).await.unwrap().unwrap();
+        assert!(error && body.contains("nothing is scheduled"), "{body}");
+    }
 }
 
 #[tokio::test]
@@ -1245,6 +1304,68 @@ async fn a_run_neither_replaces_nor_withdraws_another_agents_draft() {
     let outcome = &outcomes["your_outcomes"][0];
     assert_eq!(outcome["proposal_id"], pending.id.as_str());
     assert_eq!(outcome["outcome"], "superseded");
+}
+
+/// An ACP adapter has its token before the app knows a session it can load again, and one that
+/// cannot load sessions never gets there.
+#[tokio::test]
+async fn a_run_writes_as_its_own_session_also_while_the_app_cannot_resume_it() {
+    let harness = Harness::start(true).await;
+    let global = harness.client().await;
+    let token = harness.hub.tokens().for_run("acp", "mine");
+    let run = harness.run_client(&token).await;
+    let write = |text: &str| json!({"conversation_id": ALLOWED_CHAT, "text": text});
+    let react =
+        |emoji: &str| json!({"conversation_id": ALLOWED_CHAT, "message_id": "m2", "emoji": emoji});
+
+    // Another agent's draft, reaction and requested changes stay.
+    for (tool, arguments) in [
+        ("write_message", write("First")),
+        ("add_reaction", react("\u{1F44D}")),
+    ] {
+        let (is_error, body) = call(&global, tool, arguments).await;
+        assert!(!is_error, "{body}");
+    }
+    let first = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    let (is_error, text) = call(&run, "write_message", write("Mine")).await;
+    assert!(is_error, "{text}");
+    let (is_error, text) = call(&run, "add_reaction", react("\u{2764}")).await;
+    assert!(is_error, "{text}");
+    let revision = harness.hub.request_revision(&first.id, "shorter").unwrap();
+    let (is_error, text) = call(&run, "write_message", write("Mine")).await;
+    assert!(is_error, "{text}");
+    assert_eq!(harness.hub.revision(ALLOWED_CHAT), Some(revision));
+
+    // Its own draft stays its own, on a new connection too, when the app can resume the session
+    // later and when it no longer can.
+    harness.hub.dismiss_revision(ALLOWED_CHAT);
+    let app_sessions = |ids: &[&str]| {
+        harness
+            .hub
+            .set_app_sessions(ids.iter().map(|id| ((*id).to_owned(), None)).collect());
+    };
+    for (text, registered) in [("One", &[][..]), ("Two", &["mine"]), ("Three", &[])] {
+        app_sessions(registered);
+        let run = harness.run_client(&token).await;
+        let (is_error, body) = call(&run, "write_message", write(text)).await;
+        assert!(!is_error, "{body}");
+        let pending = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+        assert_eq!(pending.text, text);
+        assert_eq!(pending.writer.as_deref(), Some("session:mine"));
+    }
+
+    // What the user asks for reaches it, but the app does not promise to wake it.
+    let own = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    harness.hub.request_revision(&own.id, "warmer").unwrap();
+    let (_, body) = call(&run, "wait_for_event", json!({"timeout_seconds": 5})).await;
+    assert_eq!(json_of(&body)["events"][0]["feedback"], "warmer", "{body}");
+    let (is_error, text) = call(
+        &run,
+        "schedule_wakeup",
+        json!({"session_id": "mine", "delay_seconds": 60, "reason": "CI", "prompt": "check"}),
+    )
+    .await;
+    assert!(is_error, "{text}");
 }
 
 #[tokio::test]

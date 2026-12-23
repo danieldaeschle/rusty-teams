@@ -376,6 +376,20 @@ pub(crate) fn begin_write(session_id: &str, cx: &App) -> mcp::WriteInFlight {
         .expect("a token just handed out")
 }
 
+/// Asks for a wakeup as the tool does in the call `write` counts, which ends with the answer.
+#[cfg(test)]
+pub(crate) fn schedule_wakeup(
+    write: mcp::WriteInFlight,
+    cx: &App,
+) -> tokio::sync::oneshot::Receiver<Result<mcp::Wakeup, String>> {
+    let hub = handle(cx).expect("agent_api::init").read(cx).hub.clone();
+    let delay = std::time::Duration::from_secs(3600);
+    runtime::spawn(async move {
+        hub.schedule_wakeup(&write, delay, "check CI", "PR 31")
+            .await
+    })
+}
+
 /// Hands out endpoints and tokens as if the server ran, on a port nothing serves.
 #[cfg(test)]
 pub(crate) fn pretend_server_runs(cx: &mut App) {
@@ -991,9 +1005,10 @@ impl AgentApi {
         if let mcp::UiEvent::AgentListening { conversation_id } = &event {
             self.watch_listening(conversation_id.clone(), cx);
         }
-        if let mcp::UiEvent::WakeupScheduled(wakeup) = event {
+        // The agent waits for the answer; a request dropped here ends that wait with an error.
+        if let mcp::UiEvent::WakeupRequested(request) = event {
             if let Some(runs) = crate::agents::runs_handle(cx) {
-                cx.defer(move |cx| runs.update(cx, |runs, cx| runs.schedule_wakeup(wakeup, cx)));
+                cx.defer(move |cx| runs.update(cx, |runs, cx| runs.wakeup_requested(request, cx)));
             }
             return;
         }

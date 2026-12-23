@@ -24,6 +24,7 @@ pub struct OutputParser {
     format: OutputFormat,
     last_text: Option<String>,
     all_output: String,
+    text_whole: bool,
 }
 
 impl OutputParser {
@@ -32,6 +33,28 @@ impl OutputParser {
             format,
             last_text: None,
             all_output: String::new(),
+            text_whole: false,
+        }
+    }
+
+    /// For the chat panel: plain output is the answer as it is written, so its lines are
+    /// [`RunEvent::Text`] in full. Elsewhere they are steps, cut to a status line.
+    pub(crate) fn with_whole_text(mut self) -> Self {
+        self.text_whole = true;
+        self
+    }
+
+    /// The start of a line whose end will not be read any more: only plain output means something
+    /// without it.
+    pub(crate) fn feed_unfinished(&mut self, line: &[u8]) -> Vec<RunEvent> {
+        if !self.text_whole || self.format != OutputFormat::Text {
+            return Vec::new();
+        }
+        // It may end in the middle of a character.
+        let line = String::from_utf8_lossy(line);
+        match line.trim_end_matches(char::REPLACEMENT_CHARACTER) {
+            "" => Vec::new(),
+            line => self.feed(line),
         }
     }
 
@@ -40,7 +63,7 @@ impl OutputParser {
             OutputFormat::ClaudeStreamJson => claude::parse_line(line),
             OutputFormat::CopilotJsonl => copilot::parse_line(line, &mut self.last_text),
             OutputFormat::Acp => Vec::new(),
-            OutputFormat::Text => text::parse_line(line, &mut self.all_output),
+            OutputFormat::Text => text::parse_line(line, &mut self.all_output, self.text_whole),
         }
     }
 

@@ -10,7 +10,7 @@ use store::{
 };
 use subtle::ConstantTimeEq;
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, Semaphore, oneshot};
 
 use crate::outcomes::{OutcomeKind, Outcomes, UnseenOutcome};
 use crate::policy::AgentPolicy;
@@ -29,20 +29,66 @@ pub const MAX_WAKEUP_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
 const FREE_WRITING_KEY: &str = "mcp.free_writing";
 const REVISIONS_KEY: &str = "mcp.revisions";
 const OUTCOMES_KEY: &str = "mcp.unseen_outcomes";
-const NOT_AN_APP_SESSION: &str = "schedule_wakeup only works in a session rusty-teams started (Answer, Build this or a send to a session); in your own session use your client's scheduling";
+pub(crate) const NOT_AN_APP_SESSION: &str = "schedule_wakeup only works in a session rusty-teams started (Answer, Build this or a send to a session); in your own session use your client's scheduling";
+const WAKEUP_NOT_TAKEN: &str =
+    "rusty-teams did not take the wake-up, it may be closing; nothing is scheduled";
 /// How [`AgentHub::writer_identity`] starts the writer of a caller whose token proves an app session.
 const SESSION_WRITER: &str = "session:";
 const OTHER_WRITERS_CHANGE: &str = "another agent's reaction or change to this message is still pending; wait for its reaction_resolved or message_change_resolved event";
 const OTHER_WRITERS_DRAFT: &str = "another agent's draft, or the changes the user asked it for, is still waiting for the user in this conversation; write again once the user has sent or discarded it";
 
-/// A run started by rusty-teams that asks to be resumed later with `prompt`.
+/// When and with what `prompt` a run wants its session resumed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wakeup {
-    pub session_id: String,
     pub due_at: DateTime<Utc>,
     pub prompt: String,
     pub reason: String,
 }
+
+/// A wakeup the app has yet to save. The call that asks for it waits for [`WakeupRequest::answer`],
+/// and fails when the request is dropped without one.
+pub struct WakeupRequest {
+    pub wakeup: Wakeup,
+    /// The token the call came with. It names the run that asks: the session alone does not,
+    /// another run may follow in it.
+    pub credential: String,
+    answer: oneshot::Sender<Result<(), String>>,
+}
+
+impl WakeupRequest {
+    pub fn new(
+        wakeup: Wakeup,
+        credential: String,
+    ) -> (Self, oneshot::Receiver<Result<(), String>>) {
+        let (answer, answered) = oneshot::channel();
+        let request = WakeupRequest {
+            wakeup,
+            credential,
+            answer,
+        };
+        (request, answered)
+    }
+
+    /// `Ok` only once the wakeup is saved. The agent reads the error.
+    pub fn answer(self, saved: Result<(), String>) {
+        let _ = self.answer.send(saved);
+    }
+}
+
+/// Without the caller's token.
+impl std::fmt::Debug for WakeupRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.wakeup.fmt(formatter)
+    }
+}
+
+impl PartialEq for WakeupRequest {
+    fn eq(&self, other: &Self) -> bool {
+        self.wakeup == other.wakeup && self.credential == other.credential
+    }
+}
+
+impl Eq for WakeupRequest {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ProposalMention {
@@ -377,7 +423,7 @@ pub struct Event {
     pub kind: EventKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum UiEvent {
     ProposalChanged(Proposal),
     ProposalStale(Proposal),
@@ -390,7 +436,7 @@ pub enum UiEvent {
         message_id: String,
     },
     MeetingProposalsChanged,
-    WakeupScheduled(Wakeup),
+    WakeupRequested(WakeupRequest),
     RevisionRequested(Revision),
     AgentListening {
         conversation_id: String,
@@ -438,6 +484,7 @@ pub struct AgentHub {
 pub struct WriteInFlight {
     hub: Arc<AgentHub>,
     session_id: String,
+    credential: String,
     number: u64,
 }
 
@@ -506,6 +553,7 @@ impl AgentHub {
         Some(WriteInFlight {
             hub: self.clone(),
             session_id: session_id.to_owned(),
+            credential: credential.to_owned(),
             number,
         })
     }
@@ -621,9 +669,11 @@ impl AgentHub {
             })
     }
 
-    /// The identity a granted window is bound to: a session rusty-teams started, else this connection.
-    pub fn writer_identity(&self, session_id: Option<&str>, connection_id: &str) -> String {
-        match session_id.filter(|session_id| self.lock().app_sessions.contains_key(*session_id)) {
+    /// Who a call writes as: the session its token proves, else its connection. `app_sessions` has
+    /// no say in it: an ACP adapter has its token before the app can resume its session, or the
+    /// app never can, and as a connection the run could replace another agent's draft.
+    pub fn writer_identity(proven_session: Option<&str>, connection_id: &str) -> String {
+        match proven_session {
             Some(session_id) => format!("{SESSION_WRITER}{session_id}"),
             None => format!("connection:{connection_id}"),
         }
@@ -649,24 +699,30 @@ impl AgentHub {
         self.lock().app_sessions.get(session_id).cloned().flatten()
     }
 
-    pub fn schedule_wakeup(
+    /// Has the app save a wakeup for the run whose call `write` counts, and returns once it is
+    /// saved, or with the error that says why it is not. The call stays counted meanwhile, so the
+    /// run does not end before. The hub is not locked while this waits: the app locks it to save.
+    pub async fn schedule_wakeup(
         &self,
-        session_id: &str,
+        write: &WriteInFlight,
         delay: Duration,
         prompt: &str,
         reason: &str,
     ) -> Result<Wakeup, String> {
-        if !self.lock().app_sessions.contains_key(session_id) {
+        if !self.lock().app_sessions.contains_key(&write.session_id) {
             return Err(NOT_AN_APP_SESSION.to_owned());
         }
         let delay = delay.clamp(MIN_WAKEUP_DELAY, MAX_WAKEUP_DELAY);
         let wakeup = Wakeup {
-            session_id: session_id.to_owned(),
             due_at: Utc::now() + chrono::Duration::from_std(delay).unwrap_or_default(),
             prompt: prompt.to_owned(),
             reason: reason.to_owned(),
         };
-        let _ = self.ui.send(UiEvent::WakeupScheduled(wakeup.clone()));
+        let (request, answered) = WakeupRequest::new(wakeup.clone(), write.credential.clone());
+        let _ = self.ui.send(UiEvent::WakeupRequested(request));
+        answered
+            .await
+            .unwrap_or_else(|_| Err(WAKEUP_NOT_TAKEN.to_owned()))?;
         Ok(wakeup)
     }
 
@@ -2380,18 +2436,10 @@ mod tests {
             Some("claude".to_owned()),
         )]));
         assert_eq!(
-            hub.writer_identity(Some("app-run"), "c-1"),
+            AgentHub::writer_identity(Some("app-run"), "c-1"),
             "session:app-run"
         );
-        assert_eq!(
-            hub.writer_identity(Some("app-run"), "c-2"),
-            "session:app-run"
-        );
-        assert_eq!(
-            hub.writer_identity(Some("made-up"), "c-1"),
-            "connection:c-1"
-        );
-        assert_eq!(hub.writer_identity(None, "c-2"), "connection:c-2");
+        assert_eq!(AgentHub::writer_identity(None, "c-2"), "connection:c-2");
         assert_eq!(hub.app_session_agent("app-run").as_deref(), Some("claude"));
         assert_eq!(hub.app_session_agent("made-up"), None);
         let restored = hub
@@ -3692,22 +3740,38 @@ mod tests {
         assert_eq!(hub.authenticate_session(&joined), None);
     }
 
-    #[test]
-    fn only_sessions_the_app_started_can_schedule_a_wakeup() {
+    #[tokio::test]
+    async fn only_sessions_the_app_started_can_schedule_a_wakeup() {
         let (hub, mut events, _store) = hub_with(open_policy());
+        let token = hub.session_token("app-run");
+        let write = hub.begin_write("app-run", &token).unwrap();
+        let soon = Duration::from_secs(5);
         assert!(
-            hub.schedule_wakeup("desktop", Duration::from_secs(600), "check", "PR")
+            hub.schedule_wakeup(&write, soon, "check", "PR")
+                .await
                 .is_err()
         );
+        assert!(events.try_recv().is_err());
         hub.set_app_sessions(HashMap::from([(
             "app-run".to_owned(),
             Some("claude".to_owned()),
         )]));
         let before = Utc::now();
-        let wakeup = hub
-            .schedule_wakeup("app-run", Duration::from_secs(5), "check CI", "PR 7")
-            .unwrap();
-        assert!(wakeup.due_at >= before + chrono::Duration::seconds(60));
-        assert_eq!(events.try_recv().unwrap(), UiEvent::WakeupScheduled(wakeup));
+        let app = async {
+            let Some(UiEvent::WakeupRequested(request)) = events.recv().await else {
+                panic!("no request");
+            };
+            // The app takes the hub's lock to save it.
+            hub.set_app_sessions(HashMap::new());
+            assert_eq!(request.credential, token);
+            assert!(!format!("{request:?}").contains(&token));
+            let wakeup = request.wakeup.clone();
+            request.answer(Ok(()));
+            wakeup
+        };
+        let (scheduled, asked) =
+            tokio::join!(hub.schedule_wakeup(&write, soon, "check CI", "PR 7"), app);
+        assert_eq!(scheduled.unwrap(), asked);
+        assert!(asked.due_at >= before + chrono::Duration::seconds(60));
     }
 }

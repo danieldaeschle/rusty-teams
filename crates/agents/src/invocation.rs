@@ -19,21 +19,43 @@ pub(crate) const WSL_PROGRAM: &str = "wsl.exe";
 /// still running two seconds after `kill -9` is a failure, so the caller never takes a stop as
 /// confirmed when it was not.
 const APP_STOP_SCRIPT: &str = r#"gone() { [ -e "/proc/$1" ] || return 0; st=; read -r st <"/proc/$1/stat" 2>/dev/null || { [ -e "/proc/$1" ] && return 1; return 0; }; case "$st" in *") Z "*|*") X "*) return 0;; esac; return 1; }; command -v pgrep >/dev/null 2>&1 || exit 3; command -v tr >/dev/null 2>&1 || exit 3; pids=$(pgrep -f -- "$1"); rc=$?; [ "$rc" -le 1 ] || exit "$rc"; fail=0; for p in $pids; do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || { gone "$p" || fail=1; continue; }; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) ;; *"--resume $1 "*) case "$c" in *--fork-session*) continue;; esac;; *) continue;; esac; kill -9 "$p" 2>/dev/null; i=0; until gone "$p"; do [ "$i" -ge 20 ] && { fail=1; break; }; sleep 0.1; i=$((i+1)); done; done; exit "$fail""#;
+/// `run_limit <marker>`: the soft RSS limit, in KiB, that marks the processes of a launch. Linux
+/// has not enforced that limit since 2.4 but still hands it on to every child, and shows it in
+/// `/proc/<pid>/stat` also for a process that hides its environment (`PR_SET_DUMPABLE` 0), in
+/// whatever session and under whatever parent. 48 bits of the marker on top of 2^52, so it is
+/// far above any memory a program could take it to allow. Fails for a marker that is no UUID.
+macro_rules! run_limit_function {
+    () => {
+        r#"run_limit() { a=${1%%-*}; b=${1#*-}; a=$a${b%%-*}; case "$a" in *[!0-9a-f]*) return 1;; ????????????) echo "$((0x$a + 4503599627370496))";; *) return 1;; esac; }; "#
+    };
+}
 /// Kills every process of one WSL agent launch: each one carries `RUSTY_TEAMS_RUN=$1` in its
 /// environment from the start (see [`wsl_tracked_launch_args`]), so the agent, the shell that
 /// started it and anything they spawned are found even after the Windows `wsl.exe` launcher is
-/// gone. Each match is frozen (`SIGSTOP`, so it cannot fork away) and then killed. The scan is
+/// gone. One that hides its environment is found by its `run_limit`; without that mark it is
+/// another program of the user (`ssh-agent` hides its own too) and does not hold the stop. Only
+/// the 19 digits a mark has are looked for, so a shell that cannot count that far matches nothing
+/// by it. Each match is frozen (`SIGSTOP`, so it cannot fork away) and then killed. The scan is
 /// repeated until one finds nothing, at least twice 0.3 s apart so a launch that was still
 /// starting is caught too. Exits 0 only then: a missing `tr` or `grep`, an empty marker, a process
 /// still running two seconds after `kill -9`, or a match left after five rounds is a failure, so
 /// the caller never takes a stop as confirmed when it was not. The scan after the last round only
 /// looks: what it finds is left running, never frozen and forgotten.
-const WSL_TRACKED_STOP_SCRIPT: &str = r#"[ -n "$1" ] || exit 2; m="RUSTY_TEAMS_RUN=$1"; gone() { [ -e "/proc/$1" ] || return 0; st=; read -r st <"/proc/$1/stat" 2>/dev/null || { [ -e "/proc/$1" ] && return 1; return 0; }; case "$st" in *") Z "*|*") X "*) return 0;; esac; return 1; }; mine() { tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qxF -- "$m"; }; command -v tr >/dev/null 2>&1 || exit 3; command -v grep >/dev/null 2>&1 || exit 3; fail=0; r=0; while :; do ps=; for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue; mine "$p" || continue; [ "$r" -ge 5 ] && exit 1; kill -STOP "$p" 2>/dev/null; ps="$ps $p"; done; [ -z "$ps" ] && [ "$r" -gt 0 ] && exit "$fail"; for p in $ps; do kill -9 "$p" 2>/dev/null; done; for p in $ps; do i=0; until gone "$p"; do [ "$i" -ge 20 ] && { fail=1; break; }; sleep 0.1; i=$((i+1)); done; done; r=$((r+1)); sleep 0.3; done"#;
+const WSL_TRACKED_STOP_SCRIPT: &str = concat!(
+    run_limit_function!(),
+    r#"[ -n "$1" ] || exit 2; m="RUSTY_TEAMS_RUN=$1"; l=$(run_limit "$1") && l=$((l * 1024)); case "$l" in 4??????????????????) ;; *) l=$m;; esac; gone() { [ -e "/proc/$1" ] || return 0; st=; read -r st <"/proc/$1/stat" 2>/dev/null || { [ -e "/proc/$1" ] && return 1; return 0; }; case "$st" in *") Z "*|*") X "*) return 0;; esac; return 1; }; mine() { st=; read -r st 2>/dev/null <"/proc/$1/stat"; case "$st" in *") Z "*|*") X "*) ;; *" $l "*) return 0;; esac; tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qxF -- "$m"; }; command -v tr >/dev/null 2>&1 || exit 3; command -v grep >/dev/null 2>&1 || exit 3; fail=0; r=0; while :; do ps=; for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue; mine "$p" || continue; [ "$r" -ge 5 ] && exit 1; kill -STOP "$p" 2>/dev/null; ps="$ps $p"; done; [ -z "$ps" ] && [ "$r" -gt 0 ] && exit "$fail"; for p in $ps; do kill -9 "$p" 2>/dev/null; done; for p in $ps; do i=0; until gone "$p"; do [ "$i" -ge 20 ] && { fail=1; break; }; sleep 0.1; i=$((i+1)); done; done; r=$((r+1)); sleep 0.3; done"#
+);
 /// The environment variable that tags every process of one WSL agent launch.
 const WSL_RUN_MARKER: &str = "RUSTY_TEAMS_RUN";
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
-pub(crate) const WSL_SCRIPT: &str = r#"case "$1" in "~"|"~/"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build|*/.rusty-teams/build/*) mkdir -p "$dir" || exit;; esac; cd "$dir" && shift && exec "$@""#;
+/// Runs `$2`... in the folder `$1`. A tagged launch also gets its `run_limit`, after the login
+/// profile, which may start programs the user shares (`ssh-agent`). Only the soft limit, and
+/// where it cannot be set the tag alone marks the launch.
+pub(crate) const WSL_SCRIPT: &str = concat!(
+    run_limit_function!(),
+    r#"l=$(run_limit "${RUSTY_TEAMS_RUN-}") && ulimit -S -m "$l" 2>/dev/null; case "$1" in "~"|"~/"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build|*/.rusty-teams/build/*) mkdir -p "$dir" || exit;; esac; cd "$dir" && shift && exec "$@""#
+);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -2385,6 +2407,81 @@ mod tests {
             assert!(stop(&other_marker).success());
             assert!(other.wait().is_ok_and(|status| !status.success()));
             assert!(!stop("").success());
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn the_tracked_stop_finds_a_process_that_hides_its_environment() {
+            // Not dumpable, so `/proc` refuses its environment. It leaves a child in a session of
+            // its own, as a daemon does, and prints both ids.
+            const HIDDEN: &str = r#"
+import ctypes, os, time
+if ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) != 0:
+    raise SystemExit(1)
+if os.fork() == 0:
+    os.setsid()
+    if os.fork():
+        os._exit(0)
+os.write(1, b"%d\n" % os.getpid())
+time.sleep(300)
+"#;
+            let has = |program: &str| {
+                std::process::Command::new(program)
+                    .args(["-c", "exit()"])
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok()
+            };
+            if !has("python3") {
+                eprintln!("skipped: no python3");
+                return;
+            }
+            let start = |command: &mut std::process::Command| {
+                let mut child = command
+                    .args(["python3", "-c", HIDDEN])
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let output = std::io::BufReader::new(child.stdout.take().unwrap());
+                let ids: Vec<String> = std::io::BufRead::lines(output)
+                    .take(2)
+                    .map(Result::unwrap)
+                    .collect();
+                assert_eq!(ids.len(), 2, "the process and its child started");
+                (child, ids)
+            };
+            let running = |id: &str| {
+                std::fs::read_to_string(format!("/proc/{id}/stat"))
+                    .is_ok_and(|stat| !stat.contains(") Z ") && !stat.contains(") X "))
+            };
+            // Another program of the user that hides its environment, as `ssh-agent` does.
+            let (mut other, other_ids) = start(&mut std::process::Command::new("env"));
+            let environment = Environment::Wsl { distro: None };
+            for shell in [&["sh"][..], &["busybox", "sh"]] {
+                if !has(shell[0]) {
+                    continue;
+                }
+                let marker = new_wsl_marker();
+                let mut launch = wsl_tracked_launch_args(&environment, &marker);
+                let at = launch.iter().position(|arg| arg == "env").unwrap();
+                launch.drain(..=at);
+                launch.splice(1..2, shell.iter().map(ToString::to_string));
+                let (mut agent, ids) =
+                    start(std::process::Command::new("env").args(&launch).arg("/"));
+                let status = std::process::Command::new(shell[0])
+                    .args(&shell[1..])
+                    .args(["-c", WSL_TRACKED_STOP_SCRIPT, "sh", &marker])
+                    .status()
+                    .unwrap();
+                assert!(status.success(), "{shell:?}: {status}");
+                for id in &ids {
+                    assert!(!running(id), "{shell:?} left {id} running");
+                }
+                assert!(agent.wait().is_ok_and(|status| !status.success()));
+            }
+            assert!(other_ids.iter().all(|id| running(id)));
+            let _ = std::process::Command::new("kill").args(&other_ids).status();
+            let _ = other.wait();
         }
 
         #[cfg(target_os = "linux")]

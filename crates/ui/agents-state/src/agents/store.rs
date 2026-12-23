@@ -115,6 +115,10 @@ pub struct PanelTurnWrite {
     /// or a save returned it). A committed turn the store no longer holds was trimmed by the turn
     /// limit or cleared by New chat, and is not added back.
     pub committed: bool,
+    /// The generation of the chat the turn belongs to: the one it was asked in, or the New chat
+    /// its answer outlived. A save that finds a newer generation stored adds only turns of that
+    /// one: the others were answered before New chat, which cleared them.
+    pub generation: u64,
 }
 
 /// One view's save of its transcript, merged into the stored record by turn identity.
@@ -691,8 +695,8 @@ fn merge_panel_write(
 ) -> SavedPanelSession {
     let Some(existing) = existing else {
         // No record: either nothing was saved yet or the session limit evicted it. If New chat
-        // ran since this view loaded (its generation differs from the fence), only the turns it
-        // started are kept, without the old native session. Otherwise the view's whole
+        // ran since this view loaded (its generation differs from the fence), only the turns that
+        // outlived it are kept, without the old native session. Otherwise the view's whole
         // transcript and session are its own and are stored again.
         let PanelFence {
             generation,
@@ -709,7 +713,7 @@ fn merge_panel_write(
         let mut turns: Vec<SavedPanelTurn> = write
             .turns
             .into_iter()
-            .filter(|turn| !stale || !turn.committed)
+            .filter(|turn| !stale || turn.generation == generation)
             .map(|write| write.turn)
             .collect();
         retain_latest_turns(&mut turns);
@@ -836,9 +840,15 @@ fn merge_panel_write(
     let mut handoff_number =
         existing.handoff_number + u64::from(matches!(write.handoff, HandoffWrite::Set(_)));
     if write.generation != existing.generation {
-        // New chat ran in another view after this one loaded. Only the turns this view started
-        // since then are kept, without the old native session or its context.
-        write.turns.retain(|turn| !turn.committed);
+        // New chat ran in another view after this one loaded. Only the turns that outlived it
+        // are kept, without the old native session or its context. The reset erased a copy that
+        // was stored before it.
+        write
+            .turns
+            .retain(|turn| turn.generation == existing.generation);
+        for turn in &mut write.turns {
+            turn.committed = false;
+        }
         write.session_id = SessionIdWrite::Keep;
         write.context_sent = false;
         handoff_session_id = existing.handoff_session_id.clone();
@@ -1255,13 +1265,25 @@ mod tests {
                 .map(|turn| PanelTurnWrite {
                     turn: turn.clone(),
                     committed: true,
+                    generation,
                 })
                 .chain(started.iter().map(|turn| PanelTurnWrite {
                     turn: turn.clone(),
                     committed: false,
+                    generation,
                 }))
                 .collect(),
         }
+    }
+
+    /// The save of a view that has not heard of New chat (generation 7) yet, whose answer was
+    /// still running when New chat was clicked.
+    fn outliving(turns: &[SavedPanelTurn]) -> PanelSessionWrite {
+        let mut save = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], turns);
+        for turn in &mut save.turns {
+            turn.generation = 7;
+        }
+        save
     }
 
     fn prompts(session: &SavedPanelSession) -> Vec<&str> {
@@ -1470,19 +1492,25 @@ mod tests {
         let (cleared, _) = reset_panel_session(&store, "chat-1", "claude", 7, None, 0).unwrap();
         assert_eq!(cleared.generation, 7);
 
-        // The pop-out still shows the old turn and asked one more question before it learned of
-        // the reset: only the new question is kept, without the old native session.
-        let saved = upsert_panel_session(
-            &store,
+        // The pop-out has not learned of the reset. It still shows the old turn, one whose save
+        // never came through, and one whose answer was running at New chat: only that one is
+        // kept, without the old native session.
+        let mut stale = outliving(&[turn("t2", "New question", "New answer")]);
+        stale.turns.extend(
             write(
                 0,
-                SessionIdWrite::Set("sid-1".to_owned()),
+                SessionIdWrite::Keep,
                 &[old],
-                &[turn("t2", "New question", "New answer")],
-            ),
-        )
-        .unwrap();
+                &[turn("t3", "Unsaved", "Old answer")],
+            )
+            .turns,
+        );
+        let saved = upsert_panel_session(&store, stale.clone()).unwrap();
         assert_eq!(prompts(&saved), ["New question"]);
+        // Nor does the fence alone let the others back.
+        evict_all(&store);
+        let again = upsert_panel_session(&store, stale).unwrap();
+        assert_eq!(prompts(&again), ["New question"]);
         assert_eq!(saved.session_id, None);
         assert_eq!(saved.generation, 7);
     }
@@ -1512,12 +1540,7 @@ mod tests {
         // ID-only like what it saved before: the fence alone rejects the old session.
         let saved = upsert_panel_session(
             &store,
-            write(
-                0,
-                SessionIdWrite::Set("sid-1".to_owned()),
-                &[],
-                &[turn("t2", "New question", "New answer")],
-            ),
+            outliving(&[turn("t2", "New question", "New answer")]),
         )
         .unwrap();
         assert_eq!(prompts(&saved), ["New question"]);
@@ -1547,7 +1570,7 @@ mod tests {
 
         // The stale pop-out had handed one session to a terminal and still runs another.
         let stale = |turns: &[SavedPanelTurn]| {
-            let mut stale = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], turns);
+            let mut stale = outliving(turns);
             stale.handoff = HandoffWrite::Set("sid-terminal".to_owned());
             stale
         };

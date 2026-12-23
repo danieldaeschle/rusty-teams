@@ -347,6 +347,27 @@ def replay_history():
     update("agent_message_chunk", content={"type": "text", "text": "earlier answer"})
     update("tool_call", toolCallId="t0", title="earlier tool")
 
+def play(items, prompt=""):
+    # The parts of a conversation a test cut: "kind text" or "kind:id text".
+    for item in items:
+        head, _, text = item.partition(" ")
+        kind, _, item_id = head.partition(":")
+        if kind == "pause":
+            time.sleep(0.4)
+        elif kind in ("tool", "tool_update"):
+            update("tool_call" if kind == "tool" else "tool_call_update", toolCallId=item_id, title=text)
+        else:
+            names = {"user": "user_message_chunk", "agent": "agent_message_chunk", "thought": "agent_thought_chunk"}
+            message = {"messageId": item_id} if item_id else {}
+            update(names[kind], content={"type": "text", "text": prompt if text == "PROMPT" else text}, **message)
+
+def cut_replay():
+    path = os.path.join(script_dir, "cut_replays.json")
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh).get(session_id)
+
 def model_option(current):
     return {
         "id": "model",
@@ -409,15 +430,19 @@ while True:
         if "foreign-replay" in session_id:
             # An update about another session the agent holds, not a replay of this one.
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "unrelated-session", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "elsewhere"}}}})
+        cut = cut_replay()
+        if cut:
+            play(cut[0])
         result = {"sessionId": session_id}
         if "--restores-model" in sys.argv:
             # The reopened session comes back on the model it last used.
             current_model = "claude-sonnet-4.6"
             result["configOptions"] = [model_option(current_model)]
         emit({"jsonrpc": "2.0", "id": req_id, "result": result})
+        if cut:
+            play(cut[1])
         if "late-replay" in session_id:
-            # Against ACP, replays the conversation only after answering: it reaches the client
-            # after the prompt was written, before the agent reads it.
+            # Against ACP, replays the conversation only after answering, and not to its end.
             replay_history()
             memory.append("earlier question")
     elif method == "session/new":
@@ -502,6 +527,10 @@ while True:
                 fh.write(text + "\n")
         if "REJECT_FIRST" in text and len(memory) == 0:
             emit({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "temporary rate limit"}})
+            continue
+        if "CUT_REPLAY" in text:
+            play(cut_replay()[2], text)
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
             continue
         if "DIE_AFTER_COMMANDS" in text:
             # Reports its commands on its own, as adapters do after a session opens, then dies
@@ -1628,7 +1657,7 @@ async fn history_an_acp_agent_replays_after_loading_the_session_does_not_take_up
     let mut action = AgentAction::answer_this("agy-action");
     action.working_dir = dir.path().to_string_lossy().into_owned();
     // A continuation loads the session first. An agent that replays its conversation only after
-    // answering `session/load` sends that history after the prompt was written: it is not work on
+    // answering `session/load`, and not to an answer, may go on after the prompt: that is not work on
     // the prompt, also when the agent then dies before it read it, and the app keeps what the run
     // carries. Its answer still counts. Neither that history nor what follows it before a request
     // is part of the answer, because the two cannot be told apart. An agent that replays before
@@ -1753,8 +1782,8 @@ async fn history_an_acp_agent_replays_late_is_not_shown_as_the_panels_answer() {
     };
     let dir = tempfile::tempdir().unwrap();
     let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
-    // The session comes back on the picked model, so no request after `session/load` reads the
-    // late history before the question is sent.
+    // The session comes back on the picked model, so no request comes between `session/load` and
+    // the question.
     let start = |saved: &str| {
         let mut config = acp_session_config(dir.path(), &shim, "--restores-model", Some(saved));
         config.model_override = Some("claude-sonnet-4.6".to_owned());
@@ -1868,6 +1897,223 @@ async fn history_an_acp_agent_replays_late_is_not_shown_as_the_panels_answer() {
     );
     assert!(!shown.contains("earlier"), "{shown}");
     session.shutdown();
+}
+
+#[tokio::test]
+async fn a_replay_the_answer_to_session_load_cuts_in_two_is_never_the_answer() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
+    let sonnet = "claude-sonnet-4.6";
+    // What the agent sends before it answers `session/load`, right after that, and once it has the
+    // question; the model, which another than the session's is set in between; and whether the
+    // answer can be told. History says "past", the answer "new".
+    type Parts = &'static [&'static str];
+    let cases: [(&str, Parts, Parts, Parts, &str, bool); 14] = [
+        // Cut after a question: the rest is read before the new question goes out.
+        (
+            "after-question",
+            &["user past question"],
+            &["agent past answer"],
+            &["agent new ", "agent answer"],
+            sonnet,
+            true,
+        ),
+        (
+            "after-question-slow",
+            &["user past question"],
+            &["pause", "agent past answer"],
+            &["agent new answer"],
+            sonnet,
+            true,
+        ),
+        (
+            "in-answer",
+            &["user past question", "agent past"],
+            &[
+                "agent past answer",
+                "tool:t0 past tool",
+                "tool_update:t0 past tool",
+                "user past question 2",
+                "agent past answer 2",
+            ],
+            &["agent new answer"],
+            sonnet,
+            true,
+        ),
+        // Some came late, and that does not end with an answer: more can come with the new one.
+        (
+            "goes-on",
+            &["user past question"],
+            &["agent past answer", "user past question 2"],
+            &["agent past answer 2", "agent new answer"],
+            sonnet,
+            false,
+        ),
+        (
+            "goes-on-while-model-is-set",
+            &["user past question"],
+            &["agent past answer", "user past question 2"],
+            &["agent past answer 2", "agent new answer"],
+            "gpt-5-mini",
+            false,
+        ),
+        (
+            "goes-on-then-echo",
+            &["user past question"],
+            &["tool:t0 past tool"],
+            &["agent past answer", "user PROMPT", "agent new answer"],
+            sonnet,
+            true,
+        ),
+        // All of the rest comes after the question, and its ids or its question show it.
+        (
+            "in-tool-call",
+            &["user past question", "tool:t0 past tool"],
+            &[],
+            &[
+                "tool_update:t0 past tool",
+                "agent past answer",
+                "agent new answer",
+            ],
+            sonnet,
+            false,
+        ),
+        (
+            "in-message",
+            &["user past question", "agent:m1 past"],
+            &[],
+            &["agent:m1 past answer", "agent:m2 new answer"],
+            sonnet,
+            false,
+        ),
+        (
+            "between-turns",
+            &["user past question", "agent past answer"],
+            &[],
+            &[
+                "user past question 2",
+                "agent past answer 2",
+                "agent new answer",
+            ],
+            sonnet,
+            false,
+        ),
+        // Agents that replay as ACP has it: also after a turn that was stopped, with a tool call
+        // id used again, or with a greeting before the question.
+        (
+            "whole",
+            &["user:m1 past question", "agent:m2 past answer"],
+            &[],
+            &["thought:m3 new thought", "agent:m3 new answer"],
+            sonnet,
+            true,
+        ),
+        (
+            "whole-stopped",
+            &[
+                "user past question",
+                "agent past answer",
+                "user past question 2",
+            ],
+            &[],
+            &["agent new answer"],
+            sonnet,
+            true,
+        ),
+        (
+            "whole-stopped-in-tool-call",
+            &["user past question", "tool:t0 past tool"],
+            &[],
+            &["tool:t0 new tool", "tool_update:t0", "agent new answer"],
+            sonnet,
+            true,
+        ),
+        (
+            "whole-and-greeting",
+            &["user past question", "agent past answer"],
+            &["agent past greeting"],
+            &["agent new answer"],
+            sonnet,
+            true,
+        ),
+        ("none", &[], &[], &["agent new answer"], sonnet, true),
+    ];
+    let replays: serde_json::Map<String, serde_json::Value> = cases
+        .iter()
+        .map(|(name, before, after, asked, ..)| {
+            let parts = serde_json::json!([before, after, asked]);
+            ((*name).to_owned(), parts)
+        })
+        .collect();
+    std::fs::write(
+        dir.path().join("cut_replays.json"),
+        serde_json::to_vec(&replays).unwrap(),
+    )
+    .unwrap();
+
+    let action_profile = AgentProfile {
+        id: "agy-action".to_owned(),
+        command: format!("\"{}\" acp", shim.display()),
+        output: OutputFormat::Acp,
+        ..AgentProfile::default()
+    };
+    let mut action = AgentAction::answer_this("agy-action");
+    action.working_dir = dir.path().to_string_lossy().into_owned();
+    for (name, _, _, asked, model, told) in cases {
+        let mut config = acp_session_config(dir.path(), &shim, "--restores-model", Some(name));
+        config.model_override = Some(model.to_owned());
+        let mut session = PanelSession::start(config);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let plan = resume_invocation(
+            &action_profile,
+            &action,
+            "CUT_REPLAY",
+            "sid-cut",
+            Some(name),
+            None,
+            None,
+        )
+        .unwrap();
+        let (run_tx, mut run_rx) = mpsc::unbounded_channel();
+        let (_stop, stop_rx) = oneshot::channel();
+        let (outcome, run_outcome) = tokio::time::timeout(Duration::from_secs(30), async {
+            tokio::join!(
+                session.ask("CUT_REPLAY".to_owned(), "CUT_REPLAY".to_owned(), tx),
+                run(plan, OutputFormat::Acp, run_tx, stop_rx)
+            )
+        })
+        .await
+        .expect("the question must not hang");
+        session.shutdown();
+
+        let shown = format!("{:?}", drained(&mut rx));
+        assert!(!shown.contains("past"), "{name}: {shown}");
+        match &outcome {
+            PanelTurnOutcome::Completed { final_text, .. } if told => {
+                assert_eq!(final_text, "new answer", "{name}");
+            }
+            PanelTurnOutcome::Failed { message, .. } if !told => {
+                assert!(message.contains("could not be told"), "{name}: {message}");
+            }
+            _ => panic!("{name}: {outcome:?}"),
+        }
+        // A message action goes the same way, but not by an echo, and the reply counts as taken.
+        let told = told && !asked.contains(&"user PROMPT");
+        assert_eq!(
+            run_outcome.status,
+            RunStatus::Completed {
+                final_text: if told { "new answer" } else { "" }.to_owned()
+            },
+            "{name}"
+        );
+        let updates = drained(&mut run_rx);
+        assert!(updates.contains(&RunUpdate::PromptSent), "{name}");
+        let shown = format!("{updates:?}");
+        assert!(!shown.contains("past"), "{name}: {shown}");
+    }
 }
 
 #[tokio::test]
@@ -2344,7 +2590,7 @@ fn acp_session_config(
     }
 }
 
-fn drained(rx: &mut mpsc::UnboundedReceiver<PanelSessionEvent>) -> Vec<PanelSessionEvent> {
+fn drained<T>(rx: &mut mpsc::UnboundedReceiver<T>) -> Vec<T> {
     std::iter::from_fn(|| rx.try_recv().ok()).collect()
 }
 
@@ -3037,6 +3283,112 @@ async fn a_question_stopped_while_its_resume_fails_is_not_asked_again() {
             assert_eq!(runs, ["resume", "fresh"]);
         }
         session.shutdown();
+    }
+}
+
+/// A one-shot CLI with plain output that prints what `says` holds. It fails when it resumes, or
+/// waits for Stop.
+const PLAIN_RESUME_SCRIPT: &str = r#"
+import os, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(here, "runs.log"), "a", encoding="utf-8") as fh:
+    fh.write(("resume" if "--resume" in sys.argv else "fresh") + "\n")
+if "--resume" not in sys.argv:
+    print("fresh answer")
+    sys.exit(0)
+with open(os.path.join(here, "says"), "rb") as fh:
+    os.write(1, fh.read())
+if "WAIT" in sys.argv:
+    time.sleep(60)
+sys.exit(1)
+"#;
+
+#[tokio::test]
+async fn plain_output_of_a_resumed_cli_counts_as_its_answer() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let ask = |question: &'static str, says: String| {
+        let python = python.clone();
+        async move {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("cli.py");
+            std::fs::write(&script, PLAIN_RESUME_SCRIPT).unwrap();
+            std::fs::write(dir.path().join("says"), says).unwrap();
+            let mut session = PanelSession::start(PanelSessionConfig {
+                profile: AgentProfile {
+                    id: "cli".to_owned(),
+                    name: "CLI".to_owned(),
+                    command: format!(
+                        "\"{}\" \"{}\" --session-id {{session_id}} {{prompt}}",
+                        python.display(),
+                        script.display()
+                    ),
+                    output: OutputFormat::Text,
+                    ..AgentProfile::default()
+                },
+                working_dir: dir.path().to_string_lossy().into_owned(),
+                system_prompt: String::new(),
+                resume_session_id: Some("saved-1".to_owned()),
+                model_override: None,
+                mcp: None,
+                mcp_config_directory: None,
+            });
+            let handle = session.interrupt_handle();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let watch = async {
+                let mut shown = String::new();
+                while let Some(event) = rx.recv().await {
+                    if let PanelSessionEvent::TextDelta(text) = event {
+                        shown.push_str(&text);
+                        if question == "WAIT" {
+                            // The line that is still being written is read by then.
+                            tokio::time::sleep(Duration::from_millis(300)).await;
+                            handle.interrupt();
+                        }
+                    }
+                }
+                shown
+            };
+            let (outcome, shown) = tokio::time::timeout(Duration::from_secs(40), async {
+                tokio::join!(
+                    session.ask(question.to_owned(), question.to_owned(), tx),
+                    watch
+                )
+            })
+            .await
+            .expect("the turn ends");
+            session.shutdown();
+            let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
+            (outcome, shown, runs.lines().count())
+        }
+    };
+
+    // Stop keeps all of it: long lines in full, and a last line that was not finished.
+    let long = format!("{}\n\nand then", "word ".repeat(40).trim());
+    let (stopped, shown, _) = ask("WAIT", long.clone()).await;
+    assert!(
+        matches!(&stopped, PanelTurnOutcome::Interrupted { partial_text, .. } if *partial_text == long),
+        "{stopped:?}"
+    );
+    assert_eq!(shown.trim_end(), long);
+
+    // It answered, so the session is there: the question is not asked again in a fresh one.
+    let (failed, shown, runs) = ask("q", "An answer\n".to_owned()).await;
+    assert!(
+        matches!(&failed, PanelTurnOutcome::Failed { session_id: Some(id), .. } if id == "saved-1"),
+        "{failed:?}"
+    );
+    assert_eq!((shown.as_str(), runs), ("An answer\n", 1));
+
+    // It only said that it does not have the session: asked afresh, and that is not shown.
+    for refusal in ["No conversation found\n", "Error: cannot load saved-1\n"] {
+        let (answered, shown, runs) = ask("q", refusal.to_owned()).await;
+        assert!(
+            matches!(&answered, PanelTurnOutcome::Completed { final_text, .. } if final_text == "fresh answer"),
+            "{answered:?}"
+        );
+        assert_eq!((shown.as_str(), runs), ("fresh answer\n", 2));
     }
 }
 

@@ -25,8 +25,8 @@ use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, RecentScope, Store};
 
 use crate::auth::Caller;
 use crate::hub::{
-    AgentHub, FreeWritingAsk, MessageAction, NewProposal, NewReactionProposal, ProposalImage,
-    ProposalMention, WriteInFlight,
+    AgentHub, FreeWritingAsk, MessageAction, NOT_AN_APP_SESSION, NewProposal, NewReactionProposal,
+    ProposalImage, ProposalMention, WriteInFlight,
 };
 use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, MEETINGS_DISABLED, availability_request,
@@ -438,7 +438,7 @@ fn authenticated_caller(context: &RequestContext<RoleServer>) -> Caller {
 /// on when the handler is dropped, so it holds the count itself. `None` for a call not counted.
 #[derive(Clone)]
 struct CountedWrite {
-    _guard: Option<Arc<WriteInFlight>>,
+    guard: Option<Arc<WriteInFlight>>,
 }
 
 /// A session_id in the arguments is only a claim: a run's own credential decides it, the global token gets none.
@@ -1215,14 +1215,20 @@ impl TeamsTools {
     async fn schedule_wakeup(
         &self,
         Parameters(params): Parameters<ScheduleWakeupParams>,
+        Extension(counted): Extension<CountedWrite>,
     ) -> Result<String, String> {
-        ensure_short(&[("reason", &params.reason), ("prompt", &params.prompt)])?;
-        let wakeup = self.hub.schedule_wakeup(
-            self.session.as_deref().unwrap_or(&params.session_id),
-            Duration::from_secs(params.delay_seconds),
-            &params.prompt,
-            &params.reason,
-        )?;
+        ensure_short(&[
+            ("session_id", &params.session_id),
+            ("reason", &params.reason),
+            ("prompt", &params.prompt),
+        ])?;
+        // Only the call of a run is counted; its token, not `session_id`, says which one asks.
+        let write = counted.guard.as_deref().ok_or(NOT_AN_APP_SESSION)?;
+        let delay = Duration::from_secs(params.delay_seconds);
+        let wakeup = self
+            .hub
+            .schedule_wakeup(write, delay, &params.prompt, &params.reason)
+            .await?;
         Ok(render(json!({ "due_at": timestamp(wakeup.due_at) })))
     }
 
@@ -1493,8 +1499,10 @@ impl TeamsTools {
         Ok(result)
     }
 
+    /// Who this call writes as. `session_id` is the one the caller's token proves: what the agent
+    /// claims was replaced before the tool ran (`with_proven_session`).
     fn writer(&self, session_id: Option<&str>) -> String {
-        let writer = self.hub.writer_identity(session_id, &self.connection_id);
+        let writer = AgentHub::writer_identity(session_id, &self.connection_id);
         let mut writers = self
             .writers
             .lock()
@@ -1515,8 +1523,7 @@ impl TeamsTools {
             .clone();
         let own = [
             format!("connection:{}", self.connection_id),
-            self.hub
-                .writer_identity(self.session.as_deref(), &self.connection_id),
+            AgentHub::writer_identity(self.session.as_deref(), &self.connection_id),
         ];
         for writer in own {
             if !writers.contains(&writer) {
@@ -1591,7 +1598,7 @@ impl TeamsTools {
             }
             _ => None,
         };
-        let counted = CountedWrite { _guard: write };
+        let counted = CountedWrite { guard: write };
         context.extensions.insert(counted.clone());
         let request = with_proven_session(request, caller);
         let mut response = self

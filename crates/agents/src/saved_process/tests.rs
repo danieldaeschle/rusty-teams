@@ -355,14 +355,19 @@ fn a_windows_stop_during_another_one_waits_for_it() {
     assert!(!first.join().unwrap());
 }
 
-/// What the saved process started is found by it, also when it exits between two looks.
+/// A process that exits before it can be held may have lent its id to another program, whose child
+/// this could be. It is not ended, but holds the stop.
 #[test]
-fn a_windows_stop_finds_what_a_process_left_that_exits_meanwhile() {
-    let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200)]);
+fn a_windows_stop_ends_no_child_of_a_process_it_could_not_hold() {
+    let mut fake = Fake::of(&[(100, 4, 100), (200, 100, 200), (300, 100, 300)]);
     fake.exits_after_look.push(100);
+    for _ in 0..2 {
+        assert!(!stop(&by_start(), 0, &mut fake));
+        assert_eq!(fake.ids(), [200, 300]);
+    }
+    fake.runs.clear();
     assert!(stop(&by_start(), 0, &mut fake));
-    assert_eq!(fake.ended, [200]);
-    assert!(fake.runs.is_empty());
+    assert!(fake.ended.is_empty());
 }
 
 #[test]

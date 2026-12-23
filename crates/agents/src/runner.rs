@@ -342,6 +342,9 @@ async fn run_plan(
     };
 
     let mut parser = OutputParser::new(format);
+    if in_panel_session() {
+        parser = parser.with_whole_text();
+    }
     let mut final_text: Option<String> = None;
     let mut failure_message: Option<String> = None;
     let mut stdout = BufReader::new(stdout);
@@ -412,6 +415,8 @@ async fn run_plan(
     let exit_code = match ended {
         Ended::Exited(exit_code) => exit_code,
         Ended::Stopped | Ended::Unreadable(_) => {
+            // An answer often comes without a line break: what was read of it counts.
+            handle_events(parser.feed_unfinished(&line_buf));
             let gone = kill_child_process(&mut child).await;
             // Also when the agent itself is gone already and only left something that keeps its
             // output open: its id is no longer known then, its tree still is.

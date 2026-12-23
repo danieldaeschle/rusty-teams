@@ -22,7 +22,7 @@ pub use chat::{
     next_turn,
 };
 pub use context::{
-    CHAT_ASK_SYSTEM, ChatTurn, MessageContext, ThreadMessage, build_chat_prompt,
+    CHAT_ASK_SYSTEM, ChangedMessages, ChatTurn, MessageContext, ThreadMessage, build_chat_prompt,
     build_followup_chat_prompt, build_initial_chat_prompt, build_prompt,
     build_restored_chat_prompt, build_session_prompt, build_wakeup_prompt,
 };

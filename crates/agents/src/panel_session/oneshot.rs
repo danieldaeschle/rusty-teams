@@ -135,10 +135,14 @@ async fn execute_turn(
         let run_future = run(plan, config.profile.output, update_tx, stop_rx);
         tokio::pin!(run_future);
 
+        // Only the very first attempt to resume a persisted session may be asked again afresh.
+        let first_resume = should_resume && !*completed_any_turn && !retried_fresh;
         let mut observed = ObservedRun {
             session_id: session_id.clone(),
+            first_resume,
             partial_text: String::new(),
-            had_output: false,
+            shown: 0,
+            used_tools: false,
         };
         // Stop was accepted for this question, also when it came too late for the run to see it.
         let mut stop_requested = false;
@@ -186,10 +190,11 @@ async fn execute_turn(
         while let Ok(update) = update_rx.try_recv() {
             observed.apply(update, events);
         }
+        let had_output = observed.had_output();
         let ObservedRun {
             session_id: observed_session_id,
             partial_text,
-            had_output,
+            ..
         } = observed;
         let stop_unconfirmed = outcome.stop_unconfirmed;
         if stop_unconfirmed {
@@ -225,18 +230,17 @@ async fn execute_turn(
                 let _ = events.send(PanelSessionEvent::TurnInterrupted);
                 return (
                     PanelTurnOutcome::Interrupted {
-                        partial_text,
+                        partial_text: partial_text.trim().to_owned(),
                         session_id: active_session_id.clone(),
                     },
                     shutdown_requested,
                 );
             }
             RunStatus::Failed { message, .. } => {
-                // Only fall back when the very first attempt to resume a persisted session fails
-                // before producing any output. Not beside a process that may still run: a fresh
-                // session would work in the same folder.
-                let may_retry = !stop_unconfirmed && !retried_fresh;
-                if should_resume && !*completed_any_turn && !had_output && may_retry {
+                // Only fall back when the session could not be resumed: the run failed before
+                // producing any output, or said no more than that. Not beside a process that may
+                // still run: a fresh session would work in the same folder.
+                if first_resume && !had_output && !stop_unconfirmed {
                     retried_fresh = true;
                     *active_session_id = None;
                     *session_established = false;
@@ -259,11 +263,23 @@ async fn execute_turn(
 /// What the panel has seen of one CLI run so far.
 struct ObservedRun {
     session_id: String,
+    /// The run may be asked again in a fresh session, if its saved one is refused.
+    first_resume: bool,
     partial_text: String,
-    had_output: bool,
+    /// How much of `partial_text` the panel shows.
+    shown: usize,
+    used_tools: bool,
 }
 
 impl ObservedRun {
+    /// Whether the run got to work on the question. Plain output can also be the CLI saying that
+    /// it does not have the session.
+    fn had_output(&self) -> bool {
+        self.used_tools
+            || !(self.partial_text.trim().is_empty()
+                || self.first_resume && refuses_session(&self.partial_text, &self.session_id))
+    }
+
     /// Passes one run update on to the panel and keeps what the turn's outcome needs.
     fn apply(&mut self, update: RunUpdate, events: &mpsc::UnboundedSender<PanelSessionEvent>) {
         let RunUpdate::Event(event) = update else {
@@ -275,16 +291,49 @@ impl ObservedRun {
                 let _ = events.send(PanelSessionEvent::SessionReady(id));
             }
             RunEvent::Step(step) => {
+                self.used_tools = true;
                 let _ = events.send(PanelSessionEvent::Step(step));
             }
             RunEvent::Text(text) => {
-                self.had_output = true;
                 self.partial_text.push_str(&text);
-                let _ = events.send(PanelSessionEvent::TextDelta(text));
+                // A refusal is not shown: the answer of the fresh session would follow it.
+                if self.had_output() {
+                    let unseen = self.partial_text[self.shown..].to_owned();
+                    self.shown = self.partial_text.len();
+                    let _ = events.send(PanelSessionEvent::TextDelta(unseen));
+                }
             }
             _ => {}
         }
     }
+}
+
+/// Whether plain output is a CLI's message that it cannot resume `session_id` ("No conversation
+/// found with session ID: ..."). Kept narrow: an answer taken for it is asked for a second time.
+fn refuses_session(output: &str, session_id: &str) -> bool {
+    const NOUNS: [&str; 4] = ["session", "conversation", "thread", "chat"];
+    const LONGEST: usize = 500;
+    let output = output.trim();
+    if output.len() > LONGEST {
+        return false;
+    }
+    let first_line = output.lines().next().unwrap_or_default().to_lowercase();
+    first_line.contains(&session_id.to_lowercase())
+        || NOUNS.iter().any(|noun| {
+            [
+                format!("no {noun} found"),
+                format!("no such {noun}"),
+                format!("no saved {noun}"),
+                format!("{noun} not found"),
+                format!("{noun} does not exist"),
+                format!("{noun} expired"),
+                format!("{noun} has expired"),
+                format!("unknown {noun}"),
+                format!("invalid {noun}"),
+            ]
+            .iter()
+            .any(|refusal| first_line.contains(refusal))
+        })
 }
 
 #[cfg(test)]
@@ -296,8 +345,10 @@ mod tests {
         let (events, mut received) = mpsc::unbounded_channel();
         let mut observed = ObservedRun {
             session_id: "sid-1".to_owned(),
+            first_resume: false,
             partial_text: String::new(),
-            had_output: false,
+            shown: 0,
+            used_tools: false,
         };
         observed.apply(
             RunUpdate::Event(RunEvent::Text("early ".to_owned())),
@@ -309,7 +360,7 @@ mod tests {
             &events,
         );
         assert_eq!(observed.partial_text, "early late");
-        assert!(observed.had_output);
+        assert!(observed.had_output());
         assert_eq!(observed.session_id, "sid-2");
         assert_eq!(
             received.try_recv().ok(),

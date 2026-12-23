@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::process::Stdio;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -43,6 +43,13 @@ const SESSION_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The only ACP protocol version this client speaks.
 const ACP_PROTOCOL_VERSION: u64 = 1;
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
+/// How long an agent that opened a saved session has to send no history before the question goes
+/// out, so that what the answer to `session/load` overtook is read before it.
+const HISTORY_QUIET: Duration = Duration::from_millis(250);
+/// The same when the history does not end with an answer, or some of it came late already.
+const DOUBTFUL_HISTORY_QUIET: Duration = Duration::from_secs(1);
+/// The question goes out after this long in any case.
+const HISTORY_LIMIT: Duration = Duration::from_secs(10);
 /// Strict allowlist of user-configured Copilot CLI flags forwarded into read-only ACP sessions.
 /// Dangerous flags such as `--allow-all`, `--yolo`, `--allow-all-tools`, and `--add-dir` are dropped.
 const ALLOWED_COPILOT_USER_FLAGS: [&str; 3] = ["--model", "--effort", "--reasoning-effort"];
@@ -457,6 +464,7 @@ async fn maybe_select_read_only_mode(
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
+    history: &mut LoadedHistory,
 ) -> Result<Option<Value>, String> {
     if policy != AcpPermissionPolicy::PanelReadOnly {
         return Ok(None);
@@ -482,7 +490,7 @@ async fn maybe_select_read_only_mode(
         ),
     };
     let req_id = writer.send_request(method, params).await?;
-    match wait_for_handshake_response(
+    match wait_for_handshake_response_observing(
         writer,
         stdout,
         line_buf,
@@ -490,6 +498,7 @@ async fn maybe_select_read_only_mode(
         stderr_tail,
         policy,
         allowed_root,
+        history,
     )
     .await
     {
@@ -545,6 +554,7 @@ async fn maybe_select_model(
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
+    history: &mut LoadedHistory,
 ) -> Result<(), WaitError> {
     if current_session_model(session_result) == Some(model_id) {
         return Ok(());
@@ -570,7 +580,7 @@ async fn maybe_select_model(
         .send_request(method, params)
         .await
         .map_err(WaitError::Transport)?;
-    let selected = wait_for_handshake_response(
+    let selected = wait_for_handshake_response_observing(
         writer,
         stdout,
         line_buf,
@@ -578,6 +588,7 @@ async fn maybe_select_model(
         stderr_tail,
         policy,
         allowed_root,
+        history,
     )
     .await;
     match selected {
@@ -1006,12 +1017,12 @@ async fn spawn_and_initialize(
                 }
             }
 
-            // Whether a prompt was ever accepted in the session: the agent replays a loaded
-            // session's conversation before answering `session/load`. A session that was only
-            // allocated (its first question stopped before it was sent) replays nothing.
-            let mut replayed_history = false;
+            // Also tells whether a prompt was ever accepted in the session: one that was only
+            // allocated (its first question stopped before it was sent) has no conversation.
+            let mut history = LoadedHistory::default();
             let mut loaded: Option<(String, Value)> = None;
             if let Some(existing_id) = reopen_id {
+                history = LoadedHistory::of(existing_id);
                 progress.mark_requested();
                 let load_id = writer
                     .send_request(
@@ -1031,8 +1042,7 @@ async fn spawn_and_initialize(
                     &stderr_tail,
                     policy,
                     None,
-                    existing_id,
-                    &mut replayed_history,
+                    &mut history,
                 )
                 .await
                 {
@@ -1042,6 +1052,7 @@ async fn spawn_and_initialize(
                             .and_then(Value::as_str)
                             .unwrap_or(existing_id)
                             .to_owned();
+                        history.load_answered(&loaded_id);
                         loaded = Some((loaded_id, result));
                     }
                     // Only a rejected load falls back to a fresh session. A transport failure
@@ -1071,6 +1082,7 @@ async fn spawn_and_initialize(
                         &stderr_tail,
                         policy,
                         None,
+                        &mut history,
                     )
                     .await
                     {
@@ -1091,6 +1103,7 @@ async fn spawn_and_initialize(
                         // rejected this one, or would keep another model).
                         progress.mark_replaced(events);
                     }
+                    history = LoadedHistory::default();
                     let (created_id, result) = create_new_session(
                         &mut writer,
                         &mut stdout_reader,
@@ -1123,6 +1136,7 @@ async fn spawn_and_initialize(
                 &stderr_tail,
                 policy,
                 None,
+                &mut history,
             )
             .await?;
             // A mode can come with a model of its own: the options the switch answers with are
@@ -1172,6 +1186,7 @@ async fn spawn_and_initialize(
                     &stderr_tail,
                     policy,
                     None,
+                    &mut history,
                 )
                 .await?;
             } else if mode_changed_options
@@ -1191,6 +1206,7 @@ async fn spawn_and_initialize(
                     &stderr_tail,
                     policy,
                     None,
+                    &mut history,
                 )
                 .await
                 {
@@ -1200,13 +1216,17 @@ async fn spawn_and_initialize(
                 }
             }
 
-            let awaiting_first_prompt = started_fresh || !replayed_history;
-            Ok((
-                session_id,
-                awaiting_first_prompt,
-                !started_fresh,
-                close_supported,
-            ))
+            settle_history(
+                &mut writer,
+                &mut stdout_reader,
+                &mut line_buf,
+                policy,
+                None,
+                &mut history,
+            )
+            .await?;
+            let awaiting_first_prompt = started_fresh || !history.has_conversation;
+            Ok((session_id, awaiting_first_prompt, history, close_supported))
         };
         run_handshake(
             handshake,
@@ -1218,7 +1238,7 @@ async fn spawn_and_initialize(
         )
         .await
     };
-    let ((session_id, awaiting_first_prompt, history_may_come, close_supported), agent) =
+    let ((session_id, awaiting_first_prompt, history, close_supported), agent) =
         match handshake_result {
             Ok(started) => started,
             Err(ended) => return ended,
@@ -1233,7 +1253,7 @@ async fn spawn_and_initialize(
         line_buf,
         session_id,
         awaiting_first_prompt,
-        take_up: TakeUpWatch::new(history_may_come, true),
+        take_up: TakeUpWatch::after(history, true),
         close_supported,
     })
 }
@@ -1284,7 +1304,6 @@ async fn wait_for_handshake_response(
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
 ) -> Result<Value, WaitError> {
-    let mut replayed_history = false;
     wait_for_handshake_response_observing(
         writer,
         stdout,
@@ -1293,8 +1312,7 @@ async fn wait_for_handshake_response(
         stderr_tail,
         policy,
         allowed_root,
-        "",
-        &mut replayed_history,
+        &mut LoadedHistory::default(),
     )
     .await
 }
@@ -1304,8 +1322,7 @@ fn is_for_session(params: &Value, session_id: &str) -> bool {
     params.get("sessionId").and_then(Value::as_str) == Some(session_id)
 }
 
-/// Like [`wait_for_handshake_response`], and sets `replayed_history` when the agent replays a
-/// message of the conversation of `replay_session` (as it does for `session/load`).
+/// Like [`wait_for_handshake_response`], and notes in `history` what the agent replays meanwhile.
 #[allow(clippy::too_many_arguments)]
 async fn wait_for_handshake_response_observing(
     writer: &mut JsonRpcWriter,
@@ -1315,8 +1332,7 @@ async fn wait_for_handshake_response_observing(
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
-    replay_session: &str,
-    replayed_history: &mut bool,
+    history: &mut LoadedHistory,
 ) -> Result<Value, WaitError> {
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
     loop {
@@ -1353,17 +1369,64 @@ async fn wait_for_handshake_response_observing(
                     .map_err(WaitError::Transport)?;
             }
             Some(IncomingMessage::Notification { method, params })
-                if method == "session/update"
-                    && !replay_session.is_empty()
-                    && is_for_session(&params, replay_session)
-                    && matches!(
-                        params
-                            .pointer("/update/sessionUpdate")
-                            .and_then(Value::as_str),
-                        Some("user_message_chunk" | "agent_message_chunk")
-                    ) =>
+                if method == "session/update" =>
             {
-                *replayed_history = true;
+                history.observe(&params);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Reads on after a session was loaded until its agent sends no more history, right before the
+/// first question is written: whatever comes until then cannot be the answer.
+async fn settle_history(
+    writer: &mut JsonRpcWriter,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
+    policy: AcpPermissionPolicy,
+    allowed_root: Option<&str>,
+    history: &mut LoadedHistory,
+) -> Result<(), WaitError> {
+    if history.session.is_none() {
+        return Ok(());
+    }
+    let mut last_seen = tokio::time::Instant::now();
+    let limit = last_seen + HISTORY_LIMIT;
+    loop {
+        let quiet = if history.late || history.is_unfinished() {
+            DOUBTFUL_HISTORY_QUIET
+        } else {
+            HISTORY_QUIET
+        };
+        let deadline = limit.min(last_seen + quiet);
+        // Asked here too: an agent that never pauses would not let the read time out.
+        if tokio::time::Instant::now() >= deadline {
+            history.still_coming = deadline == limit;
+            return Ok(());
+        }
+        let line =
+            match tokio::time::timeout_at(deadline, read_bounded_line(stdout, line_buf)).await {
+                Err(_) => continue,
+                Ok(Ok(Some(line))) => line,
+                // The question finds the agent gone, and says why.
+                Ok(Ok(None)) => return Ok(()),
+                Ok(Err(error)) => {
+                    return Err(WaitError::Transport(format!(
+                        "failed reading from ACP agent: {error}"
+                    )));
+                }
+            };
+        match parse_incoming(&line) {
+            Some(IncomingMessage::Request { id, method, params }) => {
+                handle_agent_request(writer, id, &method, &params, policy, allowed_root, false)
+                    .await
+                    .map_err(WaitError::Transport)?;
+            }
+            Some(IncomingMessage::Notification { method, params })
+                if method == "session/update" && history.observe(&params) =>
+            {
+                last_seen = tokio::time::Instant::now();
             }
             _ => {}
         }
@@ -1538,13 +1601,150 @@ fn failed_turn(
     )
 }
 
+/// The kind of a `session/update`.
+fn update_kind(params: &Value) -> Option<&str> {
+    params
+        .pointer("/update/sessionUpdate")
+        .and_then(Value::as_str)
+}
+
+/// The text of a message chunk, `None` when it carries something else.
+fn chunk_text(params: &Value) -> Option<&str> {
+    params
+        .pointer("/update/content")
+        .filter(|content| content.get("type").and_then(Value::as_str) == Some("text"))
+        .and_then(|content| content.get("text"))
+        .and_then(Value::as_str)
+}
+
+/// What the agent replayed of a loaded session before the first question was written. ACP has it
+/// replay the whole conversation before it answers `session/load`; an agent that does not wait for
+/// its own notifications can send a part, or all of it, after that answer.
+#[derive(Default)]
+struct LoadedHistory {
+    /// `None` for a session that was not loaded: it has no history.
+    session: Option<String>,
+    load_answered: bool,
+    /// Some of it came after the answer to `session/load`.
+    late: bool,
+    /// It was still coming when the question had to go out ([`HISTORY_LIMIT`]).
+    still_coming: bool,
+    /// It holds a message of the conversation.
+    has_conversation: bool,
+    last: Option<HistoryItem>,
+    /// The `messageId` of the agent's last message: a later chunk with it goes on with that one.
+    last_message_id: Option<String>,
+    /// The tool calls in it: only history updates one of them.
+    tool_calls: HashSet<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HistoryItem {
+    Question,
+    /// A thought or a tool call.
+    Work,
+    Answer,
+}
+
+impl LoadedHistory {
+    fn of(session: &str) -> Self {
+        Self {
+            session: Some(session.to_owned()),
+            ..Self::default()
+        }
+    }
+
+    /// The agent answered `session/load`, and named the session `session`.
+    fn load_answered(&mut self, session: &str) {
+        self.session = Some(session.to_owned());
+        self.load_answered = true;
+    }
+
+    /// Takes in `params`, a `session/update` that came before the first question. Returns whether
+    /// it is part of the conversation.
+    fn observe(&mut self, params: &Value) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
+        if !is_for_session(params, session) {
+            return false;
+        }
+        let id = |name: &str| {
+            params
+                .pointer(&format!("/update/{name}"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let item = match update_kind(params) {
+            // An empty chunk is no message.
+            Some("user_message_chunk")
+                if chunk_text(params).is_some_and(|text| text.trim().is_empty()) =>
+            {
+                return false;
+            }
+            Some("user_message_chunk") => {
+                self.last_message_id = None;
+                HistoryItem::Question
+            }
+            Some(kind @ ("agent_message_chunk" | "agent_thought_chunk")) => {
+                self.last_message_id = id("messageId");
+                if kind == "agent_message_chunk" {
+                    HistoryItem::Answer
+                } else {
+                    HistoryItem::Work
+                }
+            }
+            Some("tool_call" | "tool_call_update") => {
+                self.tool_calls.extend(id("toolCallId"));
+                HistoryItem::Work
+            }
+            _ => return false,
+        };
+        self.late |= self.load_answered;
+        // An agent may greet the user in a session it just opened; a conversation starts with
+        // the user.
+        self.has_conversation |=
+            item == HistoryItem::Question || (item == HistoryItem::Answer && !self.load_answered);
+        self.last = Some(item);
+        true
+    }
+
+    /// It does not end with an answer. That alone does not show that more comes: a turn the user
+    /// stopped ends like that too.
+    fn is_unfinished(&self) -> bool {
+        matches!(self.last, Some(HistoryItem::Question | HistoryItem::Work))
+    }
+
+    /// The agent sends its history late, and has not come to its end.
+    fn goes_on(&self) -> bool {
+        self.still_coming || (self.late && self.is_unfinished())
+    }
+
+    /// Whether `params`, an update that came after the question was written, goes on with a
+    /// message or a tool call of the history.
+    fn continues_with(&self, params: &Value) -> bool {
+        let id = |name: &str| {
+            params
+                .pointer(&format!("/update/{name}"))
+                .and_then(Value::as_str)
+        };
+        match update_kind(params) {
+            Some("agent_message_chunk" | "agent_thought_chunk") => {
+                id("messageId").is_some_and(|id| self.last_message_id.as_deref() == Some(id))
+            }
+            Some("tool_call_update") => {
+                id("toolCallId").is_some_and(|id| self.tool_calls.contains(id))
+            }
+            _ => false,
+        }
+    }
+}
+
 /// True when a `session/update` shows the agent at work on a question: its answer, thoughts,
 /// tool calls or plan. Others, such as the commands it offers, may come before it reads one.
 fn is_turn_update(params: &Value) -> bool {
     matches!(
-        params
-            .pointer("/update/sessionUpdate")
-            .and_then(Value::as_str),
+        update_kind(params),
         Some(
             "agent_message_chunk"
                 | "agent_thought_chunk"
@@ -1563,9 +1763,15 @@ fn is_turn_update(params: &Value) -> bool {
 /// prompt, and none is part of the answer until a request shows the agent at work: the history
 /// that follows cannot be told from the answer. The reply to `session/prompt` and the agent's
 /// requests still count. A user message of the agent's own before its work is taken for history
-/// too. A late replay that does not start with the user's side of a turn, such as the end of one
-/// that the answer to `session/load` overtook, is not told apart. A new session has no
-/// conversation to replay, and one is over once the agent is at work on a prompt.
+/// too. A new session has no conversation to replay, and one is over once the agent is at work on a
+/// prompt.
+///
+/// The answer to `session/load` can also overtake only the rest of a replay, which then need not
+/// start with the user's side of a turn. [`settle_history`] reads what follows that answer before
+/// the prompt is written, and [`LoadedHistory`] tells whether the replay goes on after that: its
+/// late part ended without an answer, or an update goes on with a message or tool call of it. A
+/// rest that comes only later and shows neither is not told apart: an agent that is just answering
+/// after a turn the user stopped looks the same.
 ///
 /// In the panel an echo of the prompt also ends the replay: what follows it is the answer. Not for
 /// a message action, whose prompt can be in the history word for word (a wakeup's text).
@@ -1580,15 +1786,30 @@ struct TakeUpWatch {
     user_turn: Option<String>,
     /// The agent may be replaying the session's conversation.
     replaying: bool,
+    /// What it replayed before the first prompt was written.
+    history: LoadedHistory,
 }
 
 impl TakeUpWatch {
+    #[cfg(test)]
     fn new(history_may_come: bool, echo_ends_replay: bool) -> Self {
         Self {
             history_may_come,
             echo_ends_replay,
             user_turn: None,
             replaying: false,
+            history: LoadedHistory::default(),
+        }
+    }
+
+    /// For a session that was opened with `history`.
+    fn after(history: LoadedHistory, echo_ends_replay: bool) -> Self {
+        Self {
+            replaying: history.goes_on(),
+            history_may_come: history.session.is_some(),
+            echo_ends_replay,
+            user_turn: None,
+            history,
         }
     }
 
@@ -1597,6 +1818,7 @@ impl TakeUpWatch {
         self.history_may_come = false;
         self.replaying = false;
         self.user_turn = None;
+        self.history = LoadedHistory::default();
     }
 
     /// The agent replied that it stopped its work on `prompt`. It may not have read that yet, so
@@ -1620,16 +1842,8 @@ impl TakeUpWatch {
         if self.replaying && !self.echo_ends_replay {
             return false;
         }
-        if params
-            .pointer("/update/sessionUpdate")
-            .and_then(Value::as_str)
-            == Some("user_message_chunk")
-        {
-            let content = params.pointer("/update/content");
-            let text = content
-                .filter(|content| content.get("type").and_then(Value::as_str) == Some("text"))
-                .and_then(|content| content.get("text"))
-                .and_then(Value::as_str);
+        if update_kind(params) == Some("user_message_chunk") {
+            let text = chunk_text(params);
             // An empty chunk is no message. Other content than text starts the user's side of a
             // turn but adds nothing to compare: the prompt is one text block, so a turn is its
             // echo by its text alone.
@@ -1647,6 +1861,7 @@ impl TakeUpWatch {
         }
         match self.user_turn.take() {
             Some(user_turn) if !echoes(&user_turn, prompt) => self.replaying = true,
+            None if self.history.continues_with(params) => self.replaying = true,
             _ if !self.replaying => self.at_work(),
             _ => {}
         }
@@ -2278,7 +2493,7 @@ pub(crate) async fn run_oneshot_action(
         .as_ref()
         .and_then(|cfg| cfg.resume_session_id.clone());
 
-    let ((session_id, supports_load, close_supported), stop_armed) = {
+    let ((session_id, supports_load, close_supported, history), stop_armed) = {
         let handshake = async {
             let init_result = initialize_agent(
                 &mut writer,
@@ -2295,6 +2510,7 @@ pub(crate) async fn run_oneshot_action(
                 == Some(true);
             let close_supported = supports_close(&init_result);
             let mcp_servers = build_mcp_servers(&init_result, mcp.as_ref());
+            let mut history = LoadedHistory::default();
             let session_id = if let Some(target_id) = resume_session_id.as_deref() {
                 if !supports_load {
                     return Err(
@@ -2312,7 +2528,8 @@ pub(crate) async fn run_oneshot_action(
                         }),
                     )
                     .await?;
-                let loaded = wait_for_handshake_response(
+                history = LoadedHistory::of(target_id);
+                let loaded = wait_for_handshake_response_observing(
                     &mut writer,
                     &mut stdout_reader,
                     &mut line_buf,
@@ -2320,13 +2537,25 @@ pub(crate) async fn run_oneshot_action(
                     &stderr_tail,
                     policy,
                     allowed_root,
+                    &mut history,
                 )
                 .await?;
-                loaded
+                let loaded_id = loaded
                     .get("sessionId")
                     .and_then(Value::as_str)
                     .unwrap_or(target_id)
-                    .to_owned()
+                    .to_owned();
+                history.load_answered(&loaded_id);
+                settle_history(
+                    &mut writer,
+                    &mut stdout_reader,
+                    &mut line_buf,
+                    policy,
+                    allowed_root,
+                    &mut history,
+                )
+                .await?;
+                loaded_id
             } else {
                 let (created_id, _) = create_new_session(
                     &mut writer,
@@ -2341,7 +2570,7 @@ pub(crate) async fn run_oneshot_action(
                 .await?;
                 created_id
             };
-            Ok::<(String, bool, bool), String>((session_id, supports_load, close_supported))
+            Ok::<_, String>((session_id, supports_load, close_supported, history))
         };
 
         tokio::pin!(handshake);
@@ -2392,7 +2621,7 @@ pub(crate) async fn run_oneshot_action(
         line_buf,
         session_id,
         awaiting_first_prompt: false,
-        take_up: TakeUpWatch::new(resume_session_id.is_some(), false),
+        take_up: TakeUpWatch::after(history, false),
         close_supported,
     };
 

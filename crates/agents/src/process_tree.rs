@@ -123,7 +123,8 @@ mod job {
 
     /// Starts `command` suspended, puts it in a job and only then lets it run: a process it
     /// starts at once is in the job too. `None` for the job when the process could not be put
-    /// in one; it runs all the same.
+    /// in one; it runs all the same, unless it has to end with this app: only the job sees to
+    /// that.
     pub(super) fn spawn(
         command: &mut Command,
         ends_with_app: bool,
@@ -132,7 +133,14 @@ mod job {
         command.creation_flags(crate::runner::CREATION_FLAGS | CREATE_SUSPENDED.0);
         let mut child = command.spawn()?;
         let job = Job::holding(&child, ends_with_app);
-        if let Err(error) = resume(&child) {
+        let started = if ends_with_app && job.is_none() {
+            Err(io::Error::other(
+                "Windows did not let the app make sure that the agent ends with it",
+            ))
+        } else {
+            resume(&child)
+        };
+        if let Err(error) = started {
             // It never ran, so it leaves nothing behind.
             let _ = child.start_kill();
             return Err(error);
@@ -192,19 +200,19 @@ mod job {
             // SAFETY: `job` was just created and is owned by nothing else.
             let job = Self(unsafe { OwnedHandle::from_raw_handle(job.0) });
             if ends_with_app {
-                // The system closes the handle when this app ends, however it ends. A job
-                // without the limit still holds the process, so a failure here is not one.
+                // The system closes the handle when this app ends, however it ends.
                 let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
                 limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
                 // SAFETY: `limits` lives for the call and is as long as the size passed.
-                let _ = unsafe {
+                unsafe {
                     SetInformationJobObject(
                         job.handle(),
                         JobObjectExtendedLimitInformation,
                         (&raw const limits).cast(),
                         size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
                     )
-                };
+                }
+                .ok()?;
             }
             // SAFETY: both handles are open: `job` is owned here, `child` owns `process`.
             unsafe { AssignProcessToJobObject(job.handle(), process) }.ok()?;

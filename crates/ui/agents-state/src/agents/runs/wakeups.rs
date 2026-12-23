@@ -4,6 +4,9 @@ use super::*;
 
 const WAKEUPS_KEY: &str = "agents.wakeups";
 const IN_TERMINAL_KEY: &str = "agents.in_terminal";
+/// The agent that asked for the wakeup reads these.
+const WAKEUP_AFTER_RUN: &str = "this run has ended or is being stopped; nothing is scheduled";
+const WAKEUP_NOT_RESUMABLE: &str = "rusty-teams cannot resume this session; nothing is scheduled";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingWakeup {
@@ -65,10 +68,11 @@ pub(super) fn load(store: &store::Store) -> Vec<PendingWakeup> {
         .unwrap_or_default()
 }
 
-fn save(store: &store::Store, wakeups: &[PendingWakeup]) {
-    if let Ok(json) = serde_json::to_string(wakeups) {
-        let _ = store.set_meta(WAKEUPS_KEY, &json);
-    }
+fn save(store: &store::Store, wakeups: &[PendingWakeup]) -> Result<(), String> {
+    let json = serde_json::to_string(wakeups).map_err(|error| error.to_string())?;
+    store
+        .set_meta(WAKEUPS_KEY, &json)
+        .map_err(|error| error.to_string())
 }
 
 /// The sessions opened in a terminal. Saved: the terminal outlives a restart of the app, and
@@ -108,23 +112,57 @@ pub(super) fn cancel_handed_off(runs: &mut [AgentRun], in_terminal: &HashMap<Str
 }
 
 impl AgentRuns {
-    pub fn schedule_wakeup(&mut self, wakeup: mcp::Wakeup, cx: &mut Context<Self>) {
-        // A wakeup is applied after the request. A run that ended may have asked for it before
-        // its session went to a terminal: it is kept, and held like one asked for earlier
-        // (`fire`).
+    /// Saves the wakeup a run asks for, and answers its agent, which waits for that. The Teams MCP
+    /// server counts the call until then, so the run has not ended (`writes_settled`).
+    pub fn wakeup_requested(&mut self, request: mcp::WakeupRequest, cx: &mut Context<Self>) {
+        let saved = self
+            .run_to_wake(&request.credential)
+            .and_then(|run_id| self.schedule_wakeup(run_id, request.wakeup.clone(), cx));
+        request.answer(saved);
+    }
+
+    /// The run whose agent was given the token `credential`, when it may have a wakeup: not once
+    /// the user stopped it, which cancelled the one it had.
+    fn run_to_wake(&self, credential: &str) -> Result<u64, String> {
+        let run = self
+            .run_tokens
+            .iter()
+            .find(|(_, token)| *token == credential)
+            .and_then(|(run_id, _)| self.get(*run_id))
+            .filter(|run| !self.stopping.contains(&run.id))
+            .ok_or(WAKEUP_AFTER_RUN)?;
+        if !is_app_session(run) {
+            return Err(WAKEUP_NOT_RESUMABLE.to_owned());
+        }
+        Ok(run.id)
+    }
+
+    /// When it cannot be saved, the session keeps the wakeup it had.
+    pub(super) fn schedule_wakeup(
+        &mut self,
+        run_id: u64,
+        wakeup: mcp::Wakeup,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        // As the session is called now: its CLI may have named it after the call.
+        let session_id = self
+            .get(run_id)
+            .map(|run| run.session_id.clone())
+            .ok_or(WAKEUP_AFTER_RUN)?;
         let pending = PendingWakeup {
-            session_id: wakeup.session_id,
+            session_id: session_id.clone(),
             due_at: wakeup.due_at,
             prompt: wakeup.prompt,
             reason: wakeup.reason,
         };
-        self.wakeups
-            .retain(|existing| existing.session_id != pending.session_id);
-        self.held_wakeups.remove(&pending.session_id);
-        self.wakeups.push(pending.clone());
-        self.save_wakeups(cx);
-        if let Some(step) = self.wakeup_step(&pending.session_id)
-            && let Some(run_id) = self.latest_run_of(&pending.session_id)
+        let mut wakeups = self.wakeups.clone();
+        wakeups.retain(|existing| existing.session_id != session_id);
+        wakeups.push(pending.clone());
+        save(&self.app.read(cx).store, &wakeups)
+            .map_err(|error| format!("could not save the wake-up: {error}"))?;
+        self.wakeups = wakeups;
+        self.held_wakeups.remove(&session_id);
+        if let Some(step) = self.wakeup_step(&session_id)
             && let Some(run) = self.run_mut(run_id)
         {
             run.push_step(step);
@@ -132,6 +170,7 @@ impl AgentRuns {
         self.arm(pending, cx);
         self.persist(cx);
         cx.notify();
+        Ok(())
     }
 
     pub fn wakeup_of(&self, session_id: &str) -> Option<&PendingWakeup> {
@@ -162,7 +201,7 @@ impl AgentRuns {
     pub(super) fn app_sessions(&self) -> HashMap<String, Option<String>> {
         self.runs
             .iter()
-            .filter(|run| run.launched && can_be_resumed_by_mcp(run))
+            .filter(|run| is_app_session(run))
             .map(|run| (run.session_id.clone(), launched_agent(run)))
             .collect()
     }
@@ -655,7 +694,9 @@ impl AgentRuns {
     }
 
     pub(super) fn save_wakeups(&self, cx: &App) {
-        save(&self.app.read(cx).store, &self.wakeups);
+        if let Err(error) = save(&self.app.read(cx).store, &self.wakeups) {
+            log::warn!("agents: could not save the wake-ups: {error}");
+        }
     }
 
     /// Only the sessions still in a terminal, and with a run left to continue them.
@@ -686,10 +727,11 @@ fn outstanding(held: Vec<HeldRevision>, cx: &App) -> Vec<HeldRevision> {
         .collect()
 }
 
-fn can_be_resumed_by_mcp(run: &AgentRun) -> bool {
-    run.launched_as.as_ref().is_none_or(|launched| {
-        !launched.acp || (launched.teams_mcp && run.native_session_id.is_some())
-    })
+fn is_app_session(run: &AgentRun) -> bool {
+    run.launched
+        && run.launched_as.as_ref().is_none_or(|launched| {
+            !launched.acp || (launched.teams_mcp && run.native_session_id.is_some())
+        })
 }
 
 /// The agent family of a run, from the user's own profile, for the name on its draft cards.
