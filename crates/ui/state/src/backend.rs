@@ -1360,7 +1360,7 @@ async fn realtime_loop(
                     };
                     let asks = matches!(state, ConnectionState::LoginRequired);
                     let _ = events.send(BackendEvent::Connection(state));
-                    if asks {
+                    if asks && renewal.waited_out() {
                         send_teams_to_sign_in(&session, &mut last_forget).await;
                     }
                 }

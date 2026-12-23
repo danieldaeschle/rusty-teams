@@ -40,8 +40,13 @@ impl Expiry {
             ));
             now
         });
-        if !self.folders_ask && now.duration_since(since) < WAIT {
-            return (ConnectionState::Connecting, line);
+        if now.duration_since(since) < WAIT {
+            let state = if self.folders_ask {
+                ConnectionState::LoginRequired
+            } else {
+                ConnectionState::Connecting
+            };
+            return (state, line);
         }
         if !std::mem::replace(&mut self.asked, true) {
             line = Some(format!(
@@ -121,7 +126,14 @@ impl RenewalWait {
         }
     }
 
-    /// While the folders ask for a sign-in, an expired session does not wait a second time.
+    /// Whether Teams had its time to renew this session itself, whatever the folders say.
+    pub fn waited_out(&self) -> bool {
+        self.expiry.lock().map_or(true, |expiry| {
+            expiry.since.is_none_or(|since| since.elapsed() >= WAIT)
+        })
+    }
+
+    /// While the folders ask for a sign-in, an expired session shows that instead of `Connecting`.
     pub fn folders_ask(&self, ask: bool) {
         if let Ok(mut expiry) = self.expiry.lock() {
             expiry.folders_ask = ask;
@@ -167,7 +179,9 @@ mod tests {
     fn an_expired_session_does_not_take_back_the_prompt_of_the_folders() {
         let renewal = RenewalWait::default();
         renewal.folders_ask(true);
+        assert!(renewal.waited_out(), "a refusal without a wait");
         assert_eq!(renewal.expired(), ConnectionState::LoginRequired);
+        assert!(!renewal.waited_out(), "Teams keeps its time to renew");
         renewal.renewed();
         assert_eq!(renewal.expired(), ConnectionState::LoginRequired);
         renewal.renewed();
