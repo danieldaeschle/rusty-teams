@@ -1791,12 +1791,15 @@ proposal:
   minutes_ago: "%{count} 分钟前"
   hours_ago: "%{count} 小时前"
   days_ago: "%{count} 天前"
+  return_to_posts: "请返回频道帖子以编辑此草稿。"
+  composer_busy: "请先完成或清除当前草稿，再编辑此草稿。"
   proposes_post: "%{agent} 建议发布帖子"
   proposes_reply: "%{agent} 建议这样回复"
   outdated: "你已于 %{time} 回复，%{agent} 的回复建议已过时"
   could_not_send: "无法发送：%{reason}"
   read_only: "只读模式"
   not_connected: "尚未连接"
+  needs_review: "现在需要你审核"
   mentions: "提及：%{names}"
   edit: 编辑
   discard: 放弃

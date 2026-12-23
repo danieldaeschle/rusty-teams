@@ -1791,12 +1791,15 @@ proposal:
   minutes_ago: "%{count} 分鐘前"
   hours_ago: "%{count} 小時前"
   days_ago: "%{count} 天前"
+  return_to_posts: "請返回頻道貼文以編輯此草稿。"
+  composer_busy: "請先完成或清除目前的草稿，再編輯此草稿。"
   proposes_post: "%{agent} 建議發佈一則貼文"
   proposes_reply: "%{agent} 建議回覆"
   outdated: "%{agent} 的回覆已過時——您已在 %{time} 回應"
   could_not_send: "無法傳送 - %{reason}"
   read_only: "唯讀模式"
   not_connected: "尚未連線"
+  needs_review: "現在需要您審核"
   mentions: "提及：%{names}"
   edit: 編輯
   discard: 捨棄

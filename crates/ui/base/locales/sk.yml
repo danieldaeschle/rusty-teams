@@ -1791,12 +1791,15 @@ proposal:
   minutes_ago: "pred %{count} min"
   hours_ago: "pred %{count} h"
   days_ago: "pred %{count} d"
+  return_to_posts: Ak chcete upraviť tento koncept, vráťte sa k príspevkom v kanáli.
+  composer_busy: Pred úpravou tohto konceptu dokončite alebo vymažte aktuálny koncept.
   proposes_post: "Agent %{agent} navrhuje príspevok"
   proposes_reply: "Agent %{agent} navrhuje odpoveď"
   outdated: "Odpoveď agenta %{agent} je neaktuálna – odpovedali ste o %{time}"
   could_not_send: "Nepodarilo sa odoslať – %{reason}"
   read_only: "režim iba na čítanie"
   not_connected: "zatiaľ nepripojené"
+  needs_review: "teraz potrebuje vašu kontrolu"
   mentions: "Zmienenia: %{names}"
   edit: Upraviť
   discard: Zahodiť

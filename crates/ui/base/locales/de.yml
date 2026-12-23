@@ -1791,12 +1791,15 @@ proposal:
   minutes_ago: "vor %{count} Min."
   hours_ago: "vor %{count} Std."
   days_ago: "vor %{count} Tg."
+  return_to_posts: "Kehren Sie zu den Kanalbeiträgen zurück, um diesen Entwurf zu bearbeiten."
+  composer_busy: "Schliessen Sie den aktuellen Entwurf ab oder leeren Sie ihn, bevor Sie diesen bearbeiten."
   proposes_post: "%{agent} schlägt einen Beitrag vor"
   proposes_reply: "%{agent} schlägt eine Antwort vor"
   outdated: "Die Antwort von %{agent} ist veraltet - Sie haben um %{time} geantwortet"
   could_not_send: "Senden fehlgeschlagen - %{reason}"
   read_only: "schreibgeschützter Modus"
   not_connected: "noch nicht verbunden"
+  needs_review: "jetzt ist Ihre Prüfung nötig"
   mentions: "Erwähnungen: %{names}"
   edit: Bearbeiten
   discard: Verwerfen

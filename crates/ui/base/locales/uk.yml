@@ -1791,12 +1791,15 @@ proposal:
   minutes_ago: "%{count} хв тому"
   hours_ago: "%{count} год тому"
   days_ago: "%{count} дн. тому"
+  return_to_posts: "Поверніться до дописів каналу, щоб змінити цю чернетку."
+  composer_busy: "Завершіть або очистьте поточну чернетку, перш ніж змінювати цю."
   proposes_post: "%{agent} пропонує допис"
   proposes_reply: "%{agent} пропонує відповідь"
   outdated: "Відповідь %{agent} застаріла — ви відповіли о %{time}"
   could_not_send: "Не вдалося надіслати — %{reason}"
   read_only: "режим лише читання"
   not_connected: "ще не підключено"
+  needs_review: "тепер потрібна ваша перевірка"
   mentions: "Згадки: %{names}"
   edit: Змінити
   discard: Відхилити

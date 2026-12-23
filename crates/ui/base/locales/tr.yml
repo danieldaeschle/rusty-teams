@@ -1791,12 +1791,15 @@ proposal:
   minutes_ago: "%{count} dk önce"
   hours_ago: "%{count} sa önce"
   days_ago: "%{count} gün önce"
+  return_to_posts: "Bu taslağı düzenlemek için kanal gönderilerine dönün."
+  composer_busy: "Bu taslağı düzenlemeden önce geçerli taslağı tamamlayın veya temizleyin."
   proposes_post: "%{agent} bir gönderi öneriyor"
   proposes_reply: "%{agent} bir yanıt öneriyor"
   outdated: "%{agent} yanıtı eskidi - %{time} saatinde siz yanıtladınız"
   could_not_send: Gönderilemedi - %{reason}
   read_only: "salt okunur mod"
   not_connected: "henüz bağlı değil"
+  needs_review: "artık incelemeniz gerekiyor"
   mentions: "Bahsetmeler: %{names}"
   edit: Düzenle
   discard: At

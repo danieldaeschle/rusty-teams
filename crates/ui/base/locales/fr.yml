@@ -1791,12 +1791,15 @@ proposal:
   minutes_ago: "il y a %{count} min"
   hours_ago: "il y a %{count} h"
   days_ago: "il y a %{count} j"
+  return_to_posts: "Revenez aux publications du canal pour modifier ce brouillon."
+  composer_busy: "Terminez ou effacez le brouillon actuel avant de modifier celui-ci."
   proposes_post: "%{agent} propose une publication"
   proposes_reply: "%{agent} propose une réponse"
   outdated: "La réponse de %{agent} n'est plus à jour : vous avez répondu à %{time}"
   could_not_send: "Impossible d'envoyer : %{reason}"
   read_only: "mode lecture seule"
   not_connected: "pas encore connecté"
+  needs_review: "votre vérification est maintenant nécessaire"
   mentions: "Mentions : %{names}"
   edit: Modifier
   discard: Abandonner
