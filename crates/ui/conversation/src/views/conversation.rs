@@ -1669,7 +1669,9 @@ impl ConversationView {
         for run in runs.for_conversation(&conversation_id) {
             let mut run = run.clone();
             // The chip shows "Open session" only for a session id; hide it when the agent cannot open one.
-            if !runs.settings().can_open_session(&run.agent_id) {
+            if run.session_folder_inbox().is_some()
+                || !runs.settings().can_open_session(&run.agent_id)
+            {
                 run.session_id.clear();
             }
             snapshot.insert(run.message_id.clone(), run);

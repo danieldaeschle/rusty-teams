@@ -28,6 +28,7 @@ pub(super) enum Page {
     List,
     Agent,
     Action,
+    Folder,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -58,11 +59,18 @@ pub(super) struct ActionForm {
     pub extra_args: Entity<InputState>,
 }
 
+pub(super) struct FolderForm {
+    /// The folder being edited, `None` while adding one.
+    pub original: Option<String>,
+    pub path: Entity<InputState>,
+}
+
 pub struct AgentsSettings {
     pub(super) runs: Entity<AgentRuns>,
     pub(super) page: Page,
     pub(super) agent_form: Option<AgentForm>,
     pub(super) action_form: Option<ActionForm>,
+    pub(super) folder_form: Option<FolderForm>,
     pub(super) probe: Probe,
     pub(super) models: Vec<String>,
     models_request: u64,
@@ -105,6 +113,7 @@ impl AgentsSettings {
             page: Page::List,
             agent_form: None,
             action_form: None,
+            folder_form: None,
             probe: Probe::Idle,
             models: Vec::new(),
             models_request: 0,
@@ -119,6 +128,7 @@ impl AgentsSettings {
         self.page = Page::List;
         self.agent_form = None;
         self.action_form = None;
+        self.folder_form = None;
         self.form_subscriptions.clear();
         self.probe = Probe::Idle;
         self.models.clear();
@@ -520,6 +530,69 @@ impl AgentsSettings {
         });
     }
 
+    fn open_folder(
+        &mut self,
+        original: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.go_back(cx);
+        // Typing only redraws the page for its button: Add, Save or Enter keeps the folder.
+        let value = original.clone().unwrap_or_default();
+        let path = self.line_input(&value, window, cx, |_, cx| cx.notify());
+        self.form_subscriptions
+            .push(cx.subscribe(&path, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.save_folder(cx);
+                }
+            }));
+        path.update(cx, |path, cx| path.focus(window, cx));
+        self.folder_form = Some(FolderForm { original, path });
+        self.page = Page::Folder;
+        cx.notify();
+    }
+
+    pub(super) fn save_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = &self.folder_form else {
+            return;
+        };
+        let original = form.original.clone();
+        let path = form.path.read(cx).value().trim().to_owned();
+        if path.is_empty() {
+            return;
+        }
+        self.runs.update(cx, |runs, cx| {
+            runs.update_settings(
+                |settings| {
+                    let folders = &mut settings.session_folders;
+                    let edited = original
+                        .and_then(|original| folders.iter().position(|folder| *folder == original));
+                    match edited {
+                        Some(index) => folders[index] = path,
+                        None => folders.push(path),
+                    }
+                    let mut seen = std::collections::HashSet::new();
+                    folders.retain(|folder| seen.insert(folder.clone()));
+                },
+                cx,
+            )
+        });
+        self.go_back(cx);
+    }
+
+    fn delete_folder(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.runs.update(cx, |runs, cx| {
+            runs.update_settings(
+                |settings| {
+                    if index < settings.session_folders.len() {
+                        settings.session_folders.remove(index);
+                    }
+                },
+                cx,
+            )
+        });
+    }
+
     pub(super) fn delete_action(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.action_form.as_ref().map(|form| form.id.clone()) else {
             return;
@@ -913,6 +986,45 @@ impl AgentsSettings {
                     ),
             )
         });
+        let add_folder = {
+            let this = this.clone();
+            Button::new("add-session-folder")
+                .link()
+                .label(tr("agents.settings.add_folder"))
+                .on_click(move |_, window, cx| {
+                    this.update(cx, |this, cx| this.open_folder(None, window, cx))
+                })
+        };
+        let folder_rows = settings
+            .session_folders
+            .iter()
+            .enumerate()
+            .map(|(index, folder)| {
+                let (open, delete) = (cx.entity(), cx.entity());
+                let original = folder.clone();
+                list_row(
+                    ("session-folder", index),
+                    None,
+                    folder.clone(),
+                    format!("{}/sessions", folder.trim_end_matches(['/', '\\'])),
+                    None,
+                )
+                .on_click(move |_, window, cx| {
+                    let original = Some(original.clone());
+                    open.update(cx, |this, cx| this.open_folder(original, window, cx))
+                })
+                .child(
+                    small_button(("session-folder-delete", index), IconName::Trash, true).on_click(
+                        move |event, _, cx| {
+                            cx.stop_propagation();
+                            // A second click would delete the row that moved under the pointer.
+                            if event.click_count() == 1 {
+                                delete.update(cx, |this, cx| this.delete_folder(index, cx))
+                            }
+                        },
+                    ),
+                )
+            });
         let write_entries = write_with_entries(&settings, &this);
         let write_label = write_with_label(&settings);
         let rescan = this.clone();
@@ -976,6 +1088,20 @@ impl AgentsSettings {
                 Some(add_action.into_any_element()),
             ))
             .child(v_flex().w_full().px(px(8.)).children(action_rows))
+            .child(section_header(
+                tr("agents.settings.session_folders_header"),
+                Some(add_folder.into_any_element()),
+            ))
+            .child(
+                v_flex().w_full().px(px(8.)).children(folder_rows).child(
+                    div()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child(tr("agents.settings.session_folders_hint")),
+                ),
+            )
             .child(
                 v_flex()
                     .w_full()
@@ -1017,6 +1143,7 @@ impl Render for AgentsSettings {
             Page::List => self.list_page(cx).into_any_element(),
             Page::Agent => self.agent_page(window, cx).into_any_element(),
             Page::Action => self.action_page(window, cx).into_any_element(),
+            Page::Folder => self.folder_page(window, cx).into_any_element(),
         }
     }
 }

@@ -812,6 +812,9 @@ sidebar:
   rename_section: Sectie hernoemen
   move_up: Omhoog verplaatsen
   move_down: Omlaag verplaatsen
+  sort: Sorteren
+  sort_custom: Aangepast
+  sort_most_recent: Meest recent
   delete_section: Sectie verwijderen
   delete_section_title: "Sectie «%{name}» verwijderen?"
   delete_section_detail: Chats erin gaan terug naar Chats.
