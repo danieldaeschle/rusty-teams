@@ -322,6 +322,7 @@ pub(super) fn video_lines_from_answer(
     Some(VideoLines { camera, share })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn send_media_answer(
     session: &mut PeerSession,
     remote: &RemoteCall,
@@ -330,6 +331,7 @@ pub(super) async fn send_media_answer(
     answered: &AnsweredMedia,
     media_leg_id: &str,
     sharing: ShareModality,
+    direct_share: Option<String>,
 ) -> Result<(BTreeMap<String, String>, String)> {
     let url = reply_links
         .get("mediaAnswer")
@@ -348,7 +350,7 @@ pub(super) async fn send_media_answer(
         .signaling
         .post_json_body("POST mediaAnswer", url, body)
         .await;
-    session.note_answer(tag, &response);
+    session.note_answer(tag, direct_share, &response);
     let response = response?;
     Ok((nested_links(&response), object_keys(&response)))
 }

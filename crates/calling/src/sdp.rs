@@ -1477,23 +1477,31 @@ pub(crate) fn translate_offer(
         let role = role_of_teams_line(source);
         let carrier = source.mid().unwrap_or_default().to_owned();
         let ranged_share = role == LineRole::ScreenShare && has_share_ranges(source);
-        let folded = source
-            .value("x-multi-stream")
-            .and_then(|value| value.split_ascii_whitespace().next()?.parse::<usize>().ok())
-            .filter(|count| *count > 1)
-            .filter(|_| role != LineRole::ScreenShare || ranged_share);
+        let folded = (source.port != "0")
+            .then(|| {
+                source
+                    .value("x-multi-stream")
+                    .and_then(|value| value.split_ascii_whitespace().next()?.parse::<usize>().ok())
+                    .filter(|count| *count > 1)
+                    .filter(|_| role != LineRole::ScreenShare || ranged_share)
+            })
+            .flatten();
         // A reoffer may change the SSRC ranges, but adding sections before
         // an existing carrier would move it and every subsequent m-line.
         let negotiated = previous.filter(|plan| {
-            role == LineRole::ScreenShare && plan.screen_share_mids.contains(&carrier)
+            (role == LineRole::ScreenShare && plan.screen_share_mids.contains(&carrier))
+                || (source.port == "0"
+                    && effective_fold_groups(plan)
+                        .iter()
+                        .any(|group| group.last() == Some(&carrier)))
         });
         let group = negotiated.and_then(|plan| {
-            plan.fold_groups
-                .iter()
+            effective_fold_groups(plan)
+                .into_iter()
                 .find(|group| group.last() == Some(&carrier))
         });
         let count = if negotiated.is_some() {
-            group.map_or(1, Vec::len)
+            group.as_ref().map_or(1, Vec::len)
         } else {
             folded.unwrap_or(1)
         };
@@ -1501,7 +1509,7 @@ pub(crate) fn translate_offer(
             .checked_sub(count - 1)
             .ok_or_else(|| Error::Sdp("too many folded media sections".into()))?;
         let mids = match group {
-            Some(group) => group.clone(),
+            Some(group) => group,
             None if count > 1 => folded_mids(&carrier, count, &taken),
             None => vec![carrier.clone()],
         };
@@ -1565,11 +1573,19 @@ fn transport_from_teams(source: &Media, session: &Session) -> Vec<Attribute> {
 fn browser_data_from_teams(source: &Media, mid: &str, session: &Session) -> Media {
     let mut attributes = transport_from_teams(source, session);
     attributes.push(Attribute::new("mid", mid));
-    attributes.push(Attribute::new("sctp-port", SCTP_PORT));
-    attributes.push(Attribute::new("max-message-size", SCTP_MAX_MESSAGE_SIZE));
+    if source.port == "0" {
+        attributes.push(Attribute::flag("inactive"));
+    } else {
+        attributes.push(Attribute::new("sctp-port", SCTP_PORT));
+        attributes.push(Attribute::new("max-message-size", SCTP_MAX_MESSAGE_SIZE));
+    }
     Media {
         kind: "application".to_owned(),
-        port: BROWSER_PORT.to_owned(),
+        port: if source.port == "0" {
+            "0".to_owned()
+        } else {
+            BROWSER_PORT.to_owned()
+        },
         proto: BROWSER_DATA_PROTO.to_owned(),
         formats: vec![BROWSER_DATA_FORMAT.to_owned()],
         connection: Some(BROWSER_CONNECTION.to_owned()),
@@ -1669,7 +1685,11 @@ fn browser_rtp_from_teams(
     attributes.extend(expanded_feedback);
     attributes.extend(transport_from_teams(source, session));
     attributes.push(Attribute::new("mid", mid));
-    if signals_ssrc {
+    if source.port == "0" {
+        if source.direction().is_none() {
+            attributes.push(Attribute::flag("inactive"));
+        }
+    } else if signals_ssrc {
         attributes.extend(ssrc_groups);
     } else if let Some((index, count)) = folded {
         if role == LineRole::ScreenShare
@@ -1684,8 +1704,8 @@ fn browser_rtp_from_teams(
     attributes.push(Attribute::flag("rtcp-mux"));
     Media {
         kind: source.kind.clone(),
-        port: if role == LineRole::ScreenShare && source.port == "0" {
-            source.port.clone()
+        port: if source.port == "0" {
+            "0".to_owned()
         } else {
             BROWSER_PORT.to_owned()
         },
@@ -2089,6 +2109,32 @@ mod tests {
         assert_eq!(data.value("mid"), Some("2"));
         assert_eq!(data.value("label"), Some("data"));
         assert_eq!(data.attributes.len(), 2);
+
+        // Translating those directionless rejected Teams sections back to browser SDP must keep
+        // every rejected role at port 0 and inactive (never reviving them as port 9 sendrecv).
+        let remote = from_teams_offer(&offer.sdp).unwrap();
+        let browser_back = parse(&remote.browser_sdp).unwrap();
+        assert_eq!(browser_back.media.len(), 3);
+        assert_eq!(browser_back.media[1].port, "0");
+        assert_eq!(browser_back.media[1].direction(), Some("inactive"));
+        assert_eq!(browser_back.media[2].port, "0");
+        assert_eq!(browser_back.media[2].direction(), Some("inactive"));
+        let bundle = browser_back
+            .session
+            .attributes
+            .iter()
+            .find(|a| a.name == "group")
+            .and_then(|a| a.value.as_deref());
+        assert_eq!(bundle, Some("BUNDLE 0"));
+
+        // A rejected main-video line (including folded x-multi-stream) stays rejected and is not
+        // unfolded into active port-9 sections.
+        let rejected_main = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=audio 1234 RTP/SAVP 111\r\nc=IN IP4 10.10.10.10\r\na=rtpmap:111 opus/48000/2\r\na=mid:0\r\na=sendrecv\r\na=ice-ufrag:u\r\na=ice-pwd:p\r\na=fingerprint:sha-256 AA\r\na=setup:actpass\r\na=label:main-audio\r\nm=video 0 RTP/SAVP 34\r\na=x-multi-stream:4 1 1 1\r\na=mid:1\r\na=label:main-video\r\n";
+        let remote_main = from_teams_offer(rejected_main).unwrap();
+        let parsed_main = parse(&remote_main.browser_sdp).unwrap();
+        assert_eq!(parsed_main.media.len(), 2);
+        assert_eq!(parsed_main.media[1].port, "0");
+        assert_eq!(parsed_main.media[1].direction(), Some("inactive"));
     }
 
     const ONE_TO_ONE_VIDEO_OFFER: &str = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1 2\r\nm=audio 1234 RTP/SAVP 111\r\nc=IN IP4 10.10.10.10\r\na=rtpmap:111 opus/48000/2\r\na=mid:0\r\na=sendrecv\r\na=ice-ufrag:u\r\na=ice-pwd:p\r\na=fingerprint:sha-256 AA\r\na=setup:actpass\r\na=label:main-audio\r\nm=video 1234 RTP/SAVP 102\r\nc=IN IP4 10.10.10.10\r\na=rtpmap:102 H264/90000\r\na=mid:1\r\na=sendrecv\r\na=label:main-video\r\nm=video 1234 RTP/SAVP 102\r\nc=IN IP4 10.10.10.10\r\na=rtpmap:102 H264/90000\r\na=mid:2\r\na=sendrecv\r\na=label:applicationsharing-video\r\n";

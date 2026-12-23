@@ -25,9 +25,10 @@ impl PendingAnswerAck {
 
 pub(super) struct PeerSession {
     pub(super) peer: PeerConnection,
-    // Moves with the peer on promotion. Only its latest answer owns controls
-    // and any pending direct 1:1 share mid awaiting `MediaAcknowledgement`.
-    pub(super) answer_ack: Option<PendingAnswerAck>,
+    // Moves with the peer on promotion. Unresolved answers remain tracked on
+    // uncertain delivery so an earlier answer's `MediaAcknowledgement` still
+    // matches if a newer uncertain answer was lost.
+    pub(super) pending_acks: Vec<PendingAnswerAck>,
     #[cfg(test)]
     pub(super) scripted_state: Option<PeerConnectionState>,
     pub(super) held_camera_mid: Option<String>,
@@ -40,23 +41,39 @@ impl PeerSession {
     pub(super) fn note_answer(
         &mut self,
         tag: Option<String>,
+        direct_share: Option<String>,
         response: &Result<serde_json::Value>,
     ) {
-        // A definite rejection or pre-dispatch error leaves the previous answer
-        // (and any pending direct share tied to it) in force. An uncertain
-        // delivery (HTTP 0/408/5xx or an interrupted write) is different: Teams
-        // may still acknowledge the new answer.
-        if response
-            .as_ref()
-            .err()
-            .is_none_or(Error::delivery_uncertain)
-        {
-            self.answer_ack = tag.map(PendingAnswerAck::new);
+        // A confirmed answer supersedes any earlier unresolved ones. An
+        // uncertain delivery (HTTP 0/408/5xx or interrupted write) keeps
+        // earlier unresolved entries because Teams may acknowledge either.
+        // A definite rejection or pre-dispatch error leaves earlier entries
+        // intact.
+        match response {
+            Ok(_) => {
+                self.pending_acks.clear();
+                if let Some(tag) = tag {
+                    self.pending_acks.push(PendingAnswerAck::new(tag));
+                }
+            }
+            Err(error) if error.delivery_uncertain() => {
+                if let Some(tag) = tag {
+                    self.pending_acks
+                        .push(PendingAnswerAck { tag, direct_share });
+                }
+            }
+            Err(_) => {}
         }
     }
 
     pub(super) fn acknowledge(&mut self, tag: &str) -> Option<PendingAnswerAck> {
-        self.answer_ack.take_if(|expected| expected.tag == tag)
+        let index = self
+            .pending_acks
+            .iter()
+            .rposition(|expected| expected.tag == tag)?;
+        let acked = self.pending_acks.remove(index);
+        self.pending_acks.drain(..index);
+        Some(acked)
     }
 
     pub(super) fn connected(&self) -> bool {
@@ -299,7 +316,7 @@ pub(super) fn open_peer(
     })));
     Ok(PeerSession {
         peer,
-        answer_ack: None,
+        pending_acks: Vec::new(),
         #[cfg(test)]
         scripted_state: None,
         held_camera_mid: None,
@@ -410,6 +427,21 @@ pub(super) fn directions_for(
     }
 }
 
+fn initial_offer_modalities(direct: bool) -> Vec<String> {
+    // Conference, escalation, and non-direct 1:1 invitations (e.g. concurrent
+    // or group-thread calls routed via the mixer) advertise `ScreenViewer` so
+    // the mixer forwards remote screen video. Direct 1:1 invites omit screen
+    // modalities until someone shares.
+    offer_modalities(
+        false,
+        if direct {
+            ShareModality::None
+        } else {
+            ShareModality::Viewer
+        },
+    )
+}
+
 pub(super) async fn create_offer(
     peer: &PeerConnection,
     factory: &PeerConnectionFactory,
@@ -458,16 +490,7 @@ pub(super) async fn create_offer(
         signaled,
         video,
         plan,
-        // Conference/mixer offers advertise `ScreenViewer` so the mixer forwards
-        // remote screen video; direct 1:1 invites omit screen modalities until
-        // someone shares.
-        modalities: offer_modalities(
-            false,
-            match layout {
-                Layout::Conference => ShareModality::Viewer,
-                Layout::OneToOne => ShareModality::None,
-            },
-        ),
+        modalities: initial_offer_modalities(layout == Layout::OneToOne && gathered.is_some()),
     })
 }
 
@@ -3621,5 +3644,52 @@ mod re_offer_tests {
         assert!(!offer_receives_share(
             "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 0 RTP/SAVP 34\r\na=mid:2\r\na=label:applicationsharing-video\r\n"
         ));
+        assert_eq!(initial_offer_modalities(true), vec!["Audio"]);
+        assert_eq!(
+            initial_offer_modalities(false),
+            vec!["Audio", "ScreenViewer"]
+        );
+    }
+
+    #[tokio::test]
+    async fn libwebrtc_accepts_teams_minimal_rejected_lines_without_reviving_them() {
+        let mut call = IncomingDirectCall::answered().await;
+        let base = with_line(OFFER, "data_2", DATA_LINE);
+        let offer_with_share = with_line(&base, "video_2", REMOTE_SHARE);
+        call.receive(&offer_with_share).await;
+
+        // Replace main-video, data, and share lines with Teams' minimal port-0 format (no c=, no
+        // a=inactive, static payloads 34/127) and ensure libwebrtc answers all three at port 0.
+        let audio_only = &OFFER[..OFFER.find("m=video").unwrap()];
+        let minimal_rejected = format!(
+            "{}m=video 0 RTP/SAVP 34\r\na=mid:video_1\r\na=label:main-video\r\nm=x-data 0 RTP/SAVP 127\r\na=mid:data_2\r\na=label:data\r\nm=video 0 RTP/SAVP 34\r\na=mid:video_2\r\na=label:applicationsharing-video\r\n",
+            audio_only.replace("a=group:BUNDLE audio_0 video_1", "a=group:BUNDLE audio_0")
+        );
+        let answered = answer_offer_with(
+            &call.peer,
+            None,
+            &minimal_rejected,
+            Some(&call.plan),
+            AnswerVideo::Receive,
+            None,
+            None,
+            false,
+            None,
+            false,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+        let parsed = crate::sdp::parse(&answered.answer_sdp).unwrap();
+        assert_eq!(parsed.media.len(), 4);
+        assert_ne!(parsed.media[0].port, "0");
+        for rejected in &parsed.media[1..] {
+            assert_eq!(rejected.port, "0");
+            assert_eq!(rejected.connection, None);
+            assert_eq!(rejected.direction(), None);
+        }
+        assert_eq!(answered.receiving_share_mid, None);
+        call.peer.close();
     }
 }

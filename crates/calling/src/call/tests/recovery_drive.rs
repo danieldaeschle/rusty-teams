@@ -433,9 +433,11 @@ async fn run_meeting(outcome: Outcome) {
             if sent_answer.is_none() {
                 next.deadline = deadline;
                 // A second, rejected answer must not consume the first one's callback.
-                s.current.note_answer(Some("live".into()), &Ok(json!({})));
+                s.current
+                    .note_answer(Some("live".into()), None, &Ok(json!({})));
                 s.current.note_answer(
                     Some("rejected".into()),
+                    None,
                     &Err(Error::Signaling("mediaAnswer rejected".into())),
                 );
                 sent_answer = Some(queue_answer(&mut s.callbacks, s.links.call_id(), next));
@@ -467,7 +469,7 @@ async fn run_meeting(outcome: Outcome) {
                 }
                 connected = true;
                 if outcome == Outcome::Promote {
-                    s.current.answer_ack = Some(PendingAnswerAck::new("late"));
+                    s.current.pending_acks = vec![PendingAnswerAck::new("late")];
                 }
                 if outcome == Outcome::ReplacementFailed {
                     queue_connections(
