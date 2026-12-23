@@ -38,6 +38,7 @@ pub use forward_select::{
     FORWARD_FOOTER_BAR_TAG, FORWARD_FOOTER_COUNT_TAG, FORWARD_FOOTER_NEXT_TAG, FORWARD_FOOTER_TAG,
 };
 mod absence;
+mod activity_read;
 mod appear_tracker;
 mod header;
 mod header_fit;
@@ -970,7 +971,10 @@ impl ConversationView {
                     let back = *active.borrow_and_update();
                     if back
                         && this
-                            .update(cx, |this, cx| this.mark_read(ReadTrigger::Activation, cx))
+                            .update(cx, |this, cx| {
+                                this.mark_read(ReadTrigger::Activation, cx);
+                                cx.notify();
+                            })
                             .is_err()
                     {
                         break;
@@ -1126,8 +1130,11 @@ impl ConversationView {
             // Called from AppShell::render: marking read updates the app state, so not inside it.
             let this = cx.weak_entity();
             cx.defer(move |cx| {
-                this.update(cx, |this, cx| this.mark_read(ReadTrigger::Open, cx))
-                    .ok();
+                this.update(cx, |this, cx| {
+                    this.mark_read(ReadTrigger::Open, cx);
+                    cx.notify();
+                })
+                .ok();
             });
         }
     }
@@ -1222,6 +1229,8 @@ impl ConversationView {
             }
             AppEvent::ForwardSelection => self.on_forward_selection_changed(window, cx),
             AppEvent::Calendar(CalendarRequest::WeekStart) => self.rebuild_in_background(cx),
+            // The paint that follows marks the entries on screen (`mark_activity_after_paint`).
+            AppEvent::Activity | AppEvent::Calendar(CalendarRequest::CameOnline) => cx.notify(),
             AppEvent::TaskDialog
             | AppEvent::LocalPreviews
             | AppEvent::Forward
@@ -1236,7 +1245,6 @@ impl ConversationView {
             | AppEvent::CallHistory
             | AppEvent::CustomEmoji
             | AppEvent::Ring
-            | AppEvent::Activity
             | AppEvent::MissedCall(_)
             | AppEvent::MeetingReminder
             | AppEvent::MeetingChime
@@ -2252,6 +2260,7 @@ impl Render for ConversationView {
             (None, new_post)
         };
         self.watch_feed_scroll(cx);
+        self.mark_activity_after_paint(cx);
         let feed_scrolled = top_new_post.is_some() && self.scroller.read(cx).is_scrolled_from_top();
         let body = if drafting && self.current.is_none() && self.rows.borrow().is_empty() {
             let draft = self.draft.read(cx);
