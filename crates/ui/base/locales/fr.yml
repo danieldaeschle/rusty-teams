@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Pause programmée en cours"
     end_manual: "Terminer la pause manuelle"
     schedule_error: "Impossible d’enregistrer la pause hebdomadaire."
+    turn_off_all: Désactiver toutes les notifications
+    turn_off_all_detail: "Aucune bannière, notification du bureau, son, sonnerie, rappel de réunion ni clignotement de la barre des tâches. Les pastilles de messages non lus restent"
     flash_taskbar: Faire clignoter la barre des tâches à la réception de notifications
     flash_taskbar_detail: "Pour les nouveaux messages, jusqu'à ce que vous ouvriez la fenêtre"
     play_sounds: Lire des sons avec les notifications
@@ -349,6 +351,10 @@ settings:
     channel_posts_detail: "Ordre des publications dans le fil Publications d'un canal"
     density: Densité des messages
     read_receipts: Accusés de lecture
+    status_icons: "Icônes d'état des messages"
+    status_icons_detail: "Comment vos propres messages indiquent qu'ils ont été envoyés et vus"
+    status_icons_teams: "Teams (cercle et œil)"
+    status_icons_ticks: "Coches"
     message_actions: Afficher les actions du message au clic droit
     muted_section: Afficher les éléments en sourdine dans leur propre section
     enter_to: Lorsque vous écrivez un message, appuyez sur Entrée pour
@@ -579,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: Pas encore connecté à Teams
+    already_in_call: "Vous êtes déjà en appel"
     call_elsewhere: "Vous êtes déjà en appel dans une autre organisation"
     read_only: Les appels sont désactivés en mode lecture seule
     not_callable: "Impossible d'appeler cette conversation"
@@ -1125,6 +1132,32 @@ calendar:
     add_calendar: Ajouter un calendrier
     my_calendars: Mes calendriers
     outlook_groups: Groupes
+    people_calendars: "Calendriers des personnes"
+    show_this_only: "Afficher uniquement celui-ci"
+    hide_calendar: "Masquer ce calendrier"
+    people_not_saved: "La modification n'a pas été enregistrée dans votre compte."
+    person_not_loaded: "Impossible de charger ce calendrier."
+    color: "Couleur"
+    color_automatic: "Automatique"
+    color_custom: "Personnalisée"
+    color_hue: "Teinte"
+    color_saturation: "Saturation"
+    color_brightness: "Luminosité"
+    move_up: "Monter"
+    move_down: "Descendre"
+    move_to: "Déplacer vers"
+    rename_group: "Renommer"
+    delete_group: "Supprimer"
+    delete_group_text: "Le groupe %{name} sera supprimé."
+    new_group: "Nouveau groupe de calendriers"
+    group_name: "Nom du groupe"
+    arrange_by_name: "Organiser par nom"
+    add_from_directory: "Ajouter depuis l'annuaire"
+    add_from_directory_hint: "Sélectionnez des personnes de votre organisation pour voir leurs calendriers."
+    add_other_calendar: "Autres calendriers"
+    merge: "Fusionner"
+    merge_tip: "Afficher tous les calendriers sélectionnés dans une seule vue"
+    split_tip: "Afficher les calendriers côte à côte"
     outlook_no_access: "Pas d'accès"
     show_all: Tout afficher
     show_fewer: Afficher moins
@@ -1195,7 +1228,7 @@ agents:
     note: "Les agents reçoivent le message, son expéditeur et jusqu'à 20 messages précédents. Rien n'est envoyé à Teams sans votre accord."
     on_this_computer: SUR CET ORDINATEUR
     scan_again: Analyser à nouveau
-    no_cli_found: "Aucune CLI Claude, Copilot, Codex, Cursor ou Antigravity n'est disponible pour l'ajout."
+    no_cli_found: "Aucune CLI Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness ou Hermes Agent n'est disponible pour l'ajout."
     agents_header: AGENTS
     actions_header: ACTIONS, DANS CET ORDRE DANS LE MENU
     session_folders_header: "DOSSIERS DE SESSIONS"
@@ -2631,6 +2664,7 @@ switcher:
   message_in_conversation: "dans %{conversation}"
   group_channels: "Canaux"
   group_chat_subtitle: "Conversation de groupe, %{count} participants"
+  group_chat_with_member: "Conversation de groupe avec %{name}, %{count} participants"
   group_chats: "Conversations"
   group_messages: "Messages"
   group_people: "Personnes"

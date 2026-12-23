@@ -736,20 +736,21 @@ fn agent_presets() -> Vec<Preset> {
         }
     }
     // WSL and the "Windows" Claude preset exist only on Windows.
-    let clis: [Preset; 3] = if cfg!(windows) {
-        [
+    let mut presets: Vec<Preset> = if cfg!(windows) {
+        vec![
             ("Claude Code (WSL)", AgentProfile::claude_wsl),
             ("Claude Code (Windows)", AgentProfile::claude_host),
             ("Copilot CLI (WSL)", AgentProfile::copilot_wsl),
         ]
     } else {
-        [
+        vec![
             ("Claude Code", AgentProfile::claude_host),
             ("Copilot CLI", AgentProfile::copilot_host),
             ("Codex CLI", AgentProfile::codex_host),
+            ("DeepSeek Harness", AgentProfile::dsh_host),
+            ("Hermes Agent", AgentProfile::hermes_host),
         ]
     };
-    let mut presets = clis.to_vec();
     presets.extend([
         ("Ollama", AgentProfile::ollama as fn() -> AgentProfile),
         ("OpenAI", AgentProfile::openai),

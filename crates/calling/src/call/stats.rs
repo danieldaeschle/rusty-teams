@@ -1,3 +1,4 @@
+use super::followed_streams::InboundVideo;
 use super::*;
 use crate::diagnostics::AudioCounters;
 
@@ -19,6 +20,7 @@ pub(super) struct StatsSnapshot {
     pub(super) local_energy: Vec<(String, SourceEnergy)>,
     pub(super) echo_return_loss_enhancement: f64,
     pub(super) video: VideoReport,
+    pub(super) inbound_video: Vec<InboundVideo>,
     pub(super) camera_target_bitrate: u64,
     pub(super) share_inbound_packets: u64,
     pub(super) share_outbound_packets: u64,
@@ -221,6 +223,12 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
             }
             RtcStats::InboundRtp(inbound) if inbound.stream.kind == "video" => {
                 snapshot.video.inbound_packets += inbound.received.packets_received;
+                snapshot.inbound_video.push(InboundVideo {
+                    mid: inbound.inbound.mid.clone(),
+                    ssrc: inbound.stream.ssrc,
+                    last_packet_ms: inbound.inbound.last_packet_received_timestamp,
+                    frames_decoded: inbound.inbound.frames_decoded,
+                });
                 if share_mids.contains(&inbound.inbound.mid) {
                     snapshot.share_inbound_packets += inbound.received.packets_received;
                     snapshot.share_receive = Some(ShareReceive {

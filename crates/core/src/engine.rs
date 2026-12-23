@@ -149,6 +149,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// would otherwise put the old picture back.
     pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
     pub(crate) confirmed_reads: Mutex<crate::confirmed_reads::ConfirmedReads>,
+    /// Apart from the chats: their listing is another request and may lag behind chatsvc.
+    pub(crate) confirmed_channel_reads: Mutex<crate::confirmed_reads::ConfirmedReads>,
     pub(crate) images_in_flight: Mutex<HashSet<String>>,
     pub(crate) image_files: Option<ImageFileCache>,
     pub(crate) directory_cache: Mutex<DirectoryCache>,
@@ -222,6 +224,7 @@ impl<R: Remote> SyncEngine<R> {
             avatars_in_flight: Mutex::new(HashSet::new()),
             set_pictures: Mutex::new(HashMap::new()),
             confirmed_reads: Mutex::default(),
+            confirmed_channel_reads: Mutex::default(),
             images_in_flight: Mutex::new(HashSet::new()),
             image_files: None,
             directory_cache: Mutex::new(DirectoryCache::new()),

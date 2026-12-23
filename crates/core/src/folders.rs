@@ -646,11 +646,18 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn refresh_folders(&self) -> Result<()> {
+        let list = self.refresh_folder_list().await;
+        self.finish_folder_refresh(list).await
+    }
+
+    /// The first part of [`Self::refresh_folders`]: its answer says whether the login works now,
+    /// before the slower reads.
+    pub async fn refresh_folder_list(&self) -> Result<()> {
         let source = self.folder_source()?;
         // The reads below can wait a long time for a token. A section created while they are in
         // flight is newer than their answer, which would drop it from the list (issue #290).
         let mark = self.folder_writes.mark();
-        let folders = match tokio::try_join!(source.folders(), source.pinned_channels()) {
+        match tokio::try_join!(source.folders(), source.pinned_channels()) {
             Ok((folders, channels)) => {
                 let _guard = self.folder_write_lock.lock().await;
                 if self.folder_writes.none_since(mark) {
@@ -660,10 +667,18 @@ impl<R: Remote> SyncEngine<R> {
                 }
             }
             Err(error) => Err(error),
+        }
+    }
+
+    /// The rest of [`Self::refresh_folders`], also after a failed `list`.
+    pub async fn finish_folder_refresh(&self, list: Result<()>) -> Result<()> {
+        let source = match self.folder_source() {
+            Ok(source) => source,
+            Err(error) => return list.and(Err(error)),
         };
         self.refresh_section_settings(source).await;
         let layout = self.refresh_team_layout(source, false).await;
-        match (folders, layout) {
+        match (list, layout) {
             (Err(folders_error), Err(layout_error)) => {
                 Err(Error::Folders(format!("{folders_error}; {layout_error}")))
             }

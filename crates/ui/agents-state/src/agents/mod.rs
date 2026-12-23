@@ -172,7 +172,8 @@ pub fn open_settings(cx: &mut App) {
 }
 
 /// True when "Open session" can do something: the run is known and its agent still
-/// exists with an open session command. Codex, Cursor and Antigravity have none.
+/// exists with an open session command. Codex, Cursor, Antigravity, DeepSeek Harness
+/// and Hermes have none.
 pub fn can_open_session(session_id: &str, cx: &App) -> bool {
     !session_id.is_empty()
         && runs_handle(cx).is_some_and(|runs| {

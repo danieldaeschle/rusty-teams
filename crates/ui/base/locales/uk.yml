@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Призупинено за розкладом"
     end_manual: "Завершити ручну паузу"
     schedule_error: "Не вдалося зберегти щотижневу паузу."
+    turn_off_all: Вимкнути всі сповіщення
+    turn_off_all_detail: "Без спливаючих сповіщень, сповіщень робочого столу, звуків, дзвінка, нагадувань про наради та блимання панелі завдань. Позначки непрочитаного залишаються"
     flash_taskbar: Блимати на панелі завдань, коли надходять сповіщення
     flash_taskbar_detail: "Для нових повідомлень, поки ви не відкриєте вікно"
     play_sounds: Відтворювати звуки зі сповіщеннями
@@ -349,6 +351,10 @@ settings:
     channel_posts_detail: "Порядок дописів у стрічці «Дописи» каналу"
     density: Щільність повідомлень
     read_receipts: Сповіщення про прочитання
+    status_icons: "Піктограми стану повідомлень"
+    status_icons_detail: "Як ваші повідомлення показують, що їх надіслано й переглянуто"
+    status_icons_teams: "Teams (коло та око)"
+    status_icons_ticks: "Позначки"
     message_actions: Показувати дії з повідомленням після клацання правою кнопкою
     muted_section: Показувати елементи з вимкненим звуком в окремому розділі
     enter_to: "Клавіша Enter під час написання повідомлення:"
@@ -579,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: Ще немає з’єднання з Teams
+    already_in_call: "Ви вже у виклику"
     call_elsewhere: "Ви вже у виклику в іншій організації"
     read_only: У режимі лише читання виклики вимкнено
     not_callable: До цього чату не можна зателефонувати
@@ -1125,6 +1132,32 @@ calendar:
     add_calendar: Додати календар
     my_calendars: Мої календарі
     outlook_groups: Групи
+    people_calendars: "Календарі людей"
+    show_this_only: "Показати лише цей"
+    hide_calendar: "Приховати цей календар"
+    people_not_saved: "Зміну не збережено у вашому обліковому записі."
+    person_not_loaded: "Не вдалося завантажити цей календар."
+    color: "Колір"
+    color_automatic: "Автоматично"
+    color_custom: "Власний"
+    color_hue: "Відтінок"
+    color_saturation: "Насиченість"
+    color_brightness: "Яскравість"
+    move_up: "Вгору"
+    move_down: "Вниз"
+    move_to: "Перемістити до"
+    rename_group: "Перейменувати"
+    delete_group: "Видалити"
+    delete_group_text: "Групу %{name} буде видалено."
+    new_group: "Нова група календарів"
+    group_name: "Назва групи"
+    arrange_by_name: "Упорядкувати за назвою"
+    add_from_directory: "Додати з каталогу"
+    add_from_directory_hint: "Виберіть людей зі своєї організації, щоб бачити їхні календарі."
+    add_other_calendar: "Інші календарі"
+    merge: "Об’єднати"
+    merge_tip: "Показати всі вибрані календарі в одному поданні"
+    split_tip: "Показати календарі поруч"
     outlook_no_access: Немає доступу
     show_all: Показати всі
     show_fewer: Показати менше
@@ -1195,7 +1228,7 @@ agents:
     note: "Агенти отримують повідомлення, його відправника і до 20 попередніх повідомлень. Без вас у Teams нічого не надсилається."
     on_this_computer: НА ЦЬОМУ КОМП’ЮТЕРІ
     scan_again: Шукати знову
-    no_cli_found: "Немає CLI Claude, Copilot, Codex, Cursor чи Antigravity, які можна додати."
+    no_cli_found: "Немає CLI Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness чи Hermes Agent, які можна додати."
     agents_header: АГЕНТИ
     actions_header: ДІЇ — У ТАКОМУ ПОРЯДКУ В МЕНЮ
     session_folders_header: "ПАПКИ СЕАНСІВ"
@@ -2631,6 +2664,7 @@ switcher:
   message_in_conversation: "у %{conversation}"
   group_channels: "Канали"
   group_chat_subtitle: "Груповий чат, учасників: %{count}"
+  group_chat_with_member: "Груповий чат, у якому є %{name}, учасників: %{count}"
   group_chats: "Чати"
   group_messages: "Повідомлення"
   group_people: "Люди"

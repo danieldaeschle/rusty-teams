@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::diagnostics;
+use crate::os_version;
 use crate::version;
 
 pub const SUPPORT_BUNDLES_DIR: &str = "support-bundles";
@@ -18,6 +19,8 @@ pub struct ClientInfo {
     pub build: String,
     pub os: String,
     pub arch: String,
+    /// Linux only.
+    pub desktop: Option<String>,
     pub session: String,
     pub ui_locale: String,
     pub timezone: String,
@@ -50,8 +53,9 @@ impl ClientInfo {
         ClientInfo {
             version: package_version.to_owned(),
             build: version::build_version().to_owned(),
-            os: std::env::consts::OS.to_owned(),
+            os: os_version::label().to_owned(),
             arch: std::env::consts::ARCH.to_owned(),
+            desktop: os_version::desktop(),
             session: desktop_session(),
             ui_locale: ui_locale.to_owned(),
             timezone: timezone_name(),
@@ -67,12 +71,17 @@ impl ClientInfo {
     }
 
     pub fn markdown(&self) -> String {
+        let desktop = self
+            .desktop
+            .as_deref()
+            .map(|desktop| format!("- Desktop: {desktop}\n"))
+            .unwrap_or_default();
         format!(
             "### Client\n\
              - Version: {}\n\
              - Build: {}\n\
-             - OS: {} ({})\n\
-             - Session: {}\n\
+             - OS: {}, {}\n\
+             {desktop}- Session: {}\n\
              - UI language: {}\n\
              - Timezone: {}\n\
              - Signed in: {}\n\
@@ -101,9 +110,29 @@ impl ClientInfo {
         )
     }
 
+    /// OS, architecture, desktop and session for the Help panel.
+    pub fn platform(&self) -> String {
+        [
+            Some(&self.os),
+            Some(&self.arch),
+            self.desktop.as_ref(),
+            Some(&self.session),
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" / ")
+    }
+
     pub fn one_line(&self) -> String {
+        let desktop = self
+            .desktop
+            .as_deref()
+            .map(|desktop| format!(" desktop=\"{desktop}\""))
+            .unwrap_or_default();
         format!(
-            "client version={} build={} os={}/{} session={} locale={} tz={} signed_in={} call_reports={} debug_logging={} logs={}",
+            "client version={} build={} os=\"{}\"/{}{desktop} session={} locale={} tz={} signed_in={} call_reports={} debug_logging={} logs={}",
             self.version,
             self.build,
             self.os,
@@ -406,8 +435,9 @@ mod tests {
         ClientInfo {
             version: "0.3.0".into(),
             build: "abc".into(),
-            os: "linux".into(),
+            os: "Linux (Fedora 43)".into(),
             arch: "x86_64".into(),
+            desktop: Some("GNOME".into()),
             session: "wayland".into(),
             ui_locale: "de".into(),
             timezone: "Europe/Zurich".into(),
@@ -427,13 +457,48 @@ mod tests {
         let text = sample_client().markdown();
         assert!(text.contains("- Version: 0.3.0"));
         assert!(text.contains("- Build: abc"));
-        assert!(text.contains("- OS: linux (x86_64)"));
-        assert!(text.contains("- Session: wayland"));
+        assert!(
+            text.contains(
+                "- OS: Linux (Fedora 43), x86_64\n- Desktop: GNOME\n- Session: wayland\n"
+            )
+        );
         assert!(text.contains("- Signed in: yes"));
         assert!(text.contains("- Call reports: no"));
         assert!(text.contains("- Logs root: /tmp/ms-teams-linux"));
         assert!(text.contains("- Support bundles: /tmp/ms-teams-linux/support-bundles"));
         assert!(!text.contains('@'));
+    }
+
+    #[test]
+    fn help_and_the_log_line_name_the_system_and_the_desktop() {
+        let mut client = sample_client();
+        assert_eq!(
+            client.platform(),
+            "Linux (Fedora 43) / x86_64 / GNOME / wayland"
+        );
+        assert!(
+            client
+                .one_line()
+                .contains(" os=\"Linux (Fedora 43)\"/x86_64 desktop=\"GNOME\" session=wayland ")
+        );
+        client.desktop = None;
+        assert_eq!(client.platform(), "Linux (Fedora 43) / x86_64 / wayland");
+        assert!(client.one_line().contains("/x86_64 session=wayland "));
+    }
+
+    #[test]
+    fn a_system_without_a_desktop_name_has_no_desktop_line() {
+        let client = ClientInfo {
+            os: "macOS 26.1".into(),
+            desktop: None,
+            session: "macos".into(),
+            ..sample_client()
+        };
+        assert!(
+            client
+                .markdown()
+                .contains("- OS: macOS 26.1, x86_64\n- Session: macos\n")
+        );
     }
 
     #[test]

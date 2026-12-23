@@ -524,6 +524,44 @@ mod keys {
         assert!(outgoing.images.is_empty());
     }
 
+    /// Excel offers the cells as text, as HTML that Windows cuts out of its table, and as a picture.
+    #[gpui_kit::test]
+    fn cells_copied_from_excel_on_windows_are_sent_as_a_table(cx: &mut TestAppContext) {
+        for with_picture in [false, true] {
+            let mut typist = typist(cx);
+            crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+                *html.borrow_mut() = Some(
+                    "\r\n <col width=64 span=2>\r\n <tr height=20>\r\n  <td>Item</td>\r\n  \
+                     <td>Status</td>\r\n </tr>\r\n <tr><td>Desk</td><td>Pending</td></tr>\r\n"
+                        .to_owned(),
+                );
+            });
+            let text = "Item\tStatus\r\nDesk\tPending\r\n".to_owned();
+            let mut entries = vec![gpui_kit::ClipboardEntry::from(text)];
+            if with_picture {
+                entries.push(gpui_kit::ClipboardEntry::Image(
+                    gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png_bytes(2)),
+                ));
+            }
+            typist
+                .cx
+                .write_to_clipboard(gpui_kit::ClipboardItem { entries });
+            typist.press("secondary-v");
+            crate::views::composer::upload::TEST_CLIPBOARD_HTML
+                .with(|html| html.borrow_mut().take());
+
+            let outgoing = typist.outgoing();
+            assert!(
+                outgoing.html().contains(
+                    "<tr><td>Item</td><td>Status</td></tr><tr><td>Desk</td><td>Pending</td></tr>"
+                ),
+                "{}",
+                outgoing.html()
+            );
+            assert!(outgoing.images.is_empty());
+        }
+    }
+
     #[gpui_kit::test]
     fn a_pasted_image_sits_at_the_cursor_and_is_sent_there(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -1288,6 +1326,92 @@ mod keys {
             });
         });
         assert_eq!(typist.value(), "a\u{1F44D}b");
+    }
+
+    fn pick_emoji(typist: &mut Typist<'_>, glyph: &str) {
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.insert_emoji(glyph, window, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_replaces_the_selection_and_backspace_removes_it(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("ab");
+        typist.press("secondary-a");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.outgoing().text(), ":team-party:");
+        assert!(
+            typist
+                .outgoing()
+                .html()
+                .contains("itemid=\"team-party;demo-party\"")
+        );
+        typist.press("backspace");
+        assert_eq!(typist.value(), "");
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_in_inline_code(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("`ab`");
+        typist.press("left");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.value(), "a:team-party:b");
+        assert!(!typist.outgoing().html().contains("demo-party"));
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_over_a_selection_starting_in_inline_code(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        typist.type_text("`ab`");
+        typist.press("secondary-a");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.value(), ":team-party:");
+        assert!(!typist.outgoing().html().contains("demo-party"));
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_with_code_switched_on(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.toggle_mark(teams_core::MarkKind::Code, window, cx)
+            });
+        });
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.value(), ":team-party:");
+        assert!(typist.outgoing().html().contains("<code"));
+        assert!(!typist.outgoing().html().contains("demo-party"));
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_lands_after_text_the_draft_has_not_taken_yet(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            let input = composer.read(cx).input.clone();
+            // Like uncommitted IME text: in the field without a change event.
+            input.update(cx, |state, cx| {
+                state.set_value("ab", window, cx);
+                state.set_selected_range(2..2, cx);
+            });
+        });
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.outgoing().text(), "ab:team-party:");
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_in_a_code_block(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert!(typist.value().ends_with(":team-party:"));
+        assert!(!typist.outgoing().html().contains("demo-party"));
     }
 
     #[gpui_kit::test]
@@ -3392,6 +3516,237 @@ two https://c.d"
         typist.press("secondary-v");
         let html = typist.outgoing().html();
         assert!(html.contains("<td>apasted</td>"), "{html}");
+    }
+
+    fn markdown_typist(cx: &mut TestAppContext) -> Typist<'_> {
+        let typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.cx.update(|cx| {
+            let app = composer.read(cx).app.clone();
+            app.update(cx, |state, _| state.markdown_mode = true);
+        });
+        typist
+    }
+
+    /// Opens a sent message for editing in Markdown mode, types `extra` at its end and saves.
+    fn saved_markdown_edit(cx: &mut TestAppContext, sent: &str, extra: &str) -> String {
+        let mut typist = markdown_typist(cx);
+        let mut edit = super::outgoing_with("", vec![]);
+        edit.draft = teams_core::Draft::from_spans(&teams_core::html_to_spans(sent));
+        edit.edit = Some(super::super::EditPreview {
+            message_id: "own-message".into(),
+            excerpt: edit.text(),
+            scheduled: None,
+            post: false,
+        });
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.begin_edit(edit, window, cx))
+        });
+        typist.press("secondary-end");
+        typist.type_text(extra);
+        typist.outgoing().html()
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_mode_edit_without_changes_keeps_bold(cx: &mut TestAppContext) {
+        let html = saved_markdown_edit(cx, "<b>bold</b> word", "");
+        assert_eq!(html, "<b>bold</b> word");
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_mode_edit_keeps_inline_formatting(cx: &mut TestAppContext) {
+        let html = saved_markdown_edit(
+            cx,
+            "<b>bold</b> <i>soft</i> <s>old</s> <code>run</code> word",
+            "s",
+        );
+        assert_eq!(
+            html,
+            "<b>bold</b> <i>soft</i> <s>old</s> <code>run</code> words"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_mode_edit_keeps_links(cx: &mut TestAppContext) {
+        let sent = r#"<a href="https://example.com">site</a> word"#;
+        let html = saved_markdown_edit(cx, sent, "s");
+        assert_eq!(html, format!("{sent}s"));
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_mode_edit_keeps_markers_inside_inline_code(cx: &mut TestAppContext) {
+        let html = saved_markdown_edit(cx, "<code>**kwargs**</code> word", "s");
+        assert_eq!(html, "<code>**kwargs**</code> words");
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_mode_edit_keeps_headings(cx: &mut TestAppContext) {
+        let html = saved_markdown_edit(cx, "<h1>Title</h1>", "s");
+        assert_eq!(html, "<h1>Titles</h1>");
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_mode_edit_keeps_quotes(cx: &mut TestAppContext) {
+        let html = saved_markdown_edit(cx, "<blockquote>quote</blockquote>", "s");
+        assert_eq!(html, "<blockquote>quotes</blockquote>");
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_mode_edit_keeps_code_blocks(cx: &mut TestAppContext) {
+        let sent = r#"<pre class="language-python"><code>x = 1</code></pre>"#;
+        let html = saved_markdown_edit(cx, sent, "0");
+        assert!(html.contains("<code>x = 10</code></pre>"), "{html:?}");
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_mode_edit_does_not_empty_a_table_message(cx: &mut TestAppContext) {
+        let sent = "<table><tr><td>1</td><td>2</td></tr></table>";
+        let html = saved_markdown_edit(cx, sent, "");
+        assert!(html.contains("<td>1</td><td>2</td>"), "{html:?}");
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_mode_edit_keeps_a_table_below_text(cx: &mut TestAppContext) {
+        let sent = "<p>intro</p><table><tr><td>1</td><td>2</td></tr></table>";
+        let html = saved_markdown_edit(cx, sent, "");
+        assert!(html.contains("<td>1</td><td>2</td>"), "{html:?}");
+    }
+
+    #[gpui_kit::test]
+    fn markdown_mode_sends_a_typed_code_block(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        typist.type_text("```rust");
+        typist.press("shift-enter");
+        typist.type_text("let a = 1;");
+        typist.press("shift-enter");
+        typist.type_text("```");
+        let html = typist.outgoing().html();
+        assert!(html.contains("<code>let a = 1;</code></pre>"), "{html:?}");
+    }
+
+    #[gpui_kit::test]
+    fn markdown_mode_sends_a_pasted_unclosed_fence_as_typed(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                "before\n```\nafter".to_owned(),
+            ));
+        typist.press("secondary-v");
+        assert_eq!(typist.outgoing().html(), "before<br>```<br>after");
+    }
+
+    #[gpui_kit::test]
+    fn markdown_mode_formats_a_message_with_a_mention(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx)
+            });
+        });
+        typist.type_text("**bold** @Mara");
+        typist.press("tab");
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(html, r#"<b>bold</b> <at id="0">Mara Lindqvist</at>"#);
+    }
+
+    #[gpui_kit::test]
+    fn markdown_mode_formats_a_message_with_an_image(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        typist.type_text("**bold** ");
+        paste_image(&mut typist, 2);
+        let outgoing = typist.outgoing();
+        assert_eq!(outgoing.images.len(), 1);
+        assert_eq!(
+            outgoing.html(),
+            r#"<b>bold</b> <img src="../hostedContents/1/$value">"#
+        );
+    }
+
+    #[gpui_kit::test]
+    fn markdown_typed_in_an_edit_is_formatted_beside_the_old_formatting(cx: &mut TestAppContext) {
+        let html = saved_markdown_edit(cx, "<b>bold</b> word", " _new_ [l](https://example.com) x");
+        assert_eq!(
+            html,
+            r#"<b>bold</b> word <i>new</i> <a href="https://example.com">l</a> x"#
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_mode_edit_keeps_literal_markers_in_bold(cx: &mut TestAppContext) {
+        let html = saved_markdown_edit(cx, "<b>a **literal** b</b>", " _new_");
+        assert_eq!(html, "<b>a **literal** b <i>new</i></b>");
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_mode_edit_with_a_mention_keeps_literal_markers_in_bold(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx);
+                let mut edit = super::outgoing_with("", vec![]);
+                edit.draft = teams_core::Draft::from_spans(&teams_core::html_to_spans(
+                    "<b>**literal**</b> hi",
+                ));
+                edit.edit = Some(super::super::EditPreview {
+                    message_id: "own-message".into(),
+                    excerpt: edit.text(),
+                    scheduled: None,
+                    post: false,
+                });
+                composer.begin_edit(edit, window, cx);
+            });
+        });
+        typist.press("secondary-end");
+        typist.type_text(" @Mara");
+        typist.press("tab");
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(
+            html,
+            r#"<b>**literal**</b> hi <at id="0">Mara Lindqvist</at>"#
+        );
+    }
+
+    #[gpui_kit::test]
+    fn markdown_mode_types_on_after_a_closed_code_block(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        typist.type_text("  **@** ```");
+        typist.press("secondary-a");
+        typist.type_text("```");
+        typist.press("shift-enter");
+        typist.type_text("**a**");
+        typist.press("shift-enter");
+        typist.type_text("```**b**");
+        let html = typist.outgoing().html();
+        assert!(
+            html.ends_with("<code>**a**</code></pre><b>b</b>"),
+            "{html:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn markdown_mode_keeps_a_mention_after_leading_blank_lines(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx)
+            });
+        });
+        typist.press("shift-enter");
+        typist.type_text("  _hi_ @Mara");
+        typist.press("tab");
+        let outgoing = typist.outgoing();
+        let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(html, r#"<i>hi</i> <at id="0">Mara Lindqvist</at>"#);
     }
 
     #[gpui_kit::test]

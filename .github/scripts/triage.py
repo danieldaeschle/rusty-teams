@@ -3,11 +3,13 @@
 Run by .github/workflows/triage.yml. It reads the item through the API and never
 checks out or runs code from a pull request.
 
-Type and priority are set once, when the item is opened. An edit of an issue updates its
+Type and priority are set once, when the item is opened. An edit updates its
 version label (`version: <major>.<minor>`, one per minor release), the "needs info" request
 this script made itself, and the area, platform, distro, desktop and wm labels. Of those it
 changes only what the edited text says differently from the text before, so an edit never
-undoes a maintainer's correction. Only labels that already exist in the repository are added.
+undoes a maintainer's correction. A pull request gets its platform labels from the `Affects:`
+line of its description, and only without one from its title and paths. When the author changes
+that line, the labels follow it, also over a correction by hand. Only labels that already exist in the repository are added.
 
 Locally: `python3 .github/scripts/triage.py --dry-run <number>`.
 That prints the decision and changes nothing on GitHub. It decides as if the item
@@ -29,6 +31,7 @@ from typing import Any
 # The workflow runs `python3 -I`, which leaves this directory off the import path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ai_triage  # noqa: E402
+import os_version  # noqa: E402
 
 COMMENT_MARKER = "<!-- triage -->"
 LABEL_NEEDS_INFO = "status: needs info"
@@ -110,6 +113,7 @@ DESKTOP_NAME = (
     (r"\bMATE\b", "mate"),
     (r"\bLXQt\b", "lxqt"),
     (r"\bBudgie\b", "budgie"),
+    (r"\bPantheon\b", "pantheon"),
 )
 WM_NAME = (
     (r"(?i)\bWayland\b", "wayland"),
@@ -124,7 +128,7 @@ WAYLAND_COMPOSITORS = {"hyprland", "sway", "niri", "umbriel"}
 # These replace the desktop, so there is no desktop to ask for.
 WINDOW_MANAGERS = WAYLAND_COMPOSITORS | {"i3"}
 
-WINDOWS_VERSION = re.compile(r"(?i)\bwindows\W{0,3}1[01]\b")
+WINDOWS_VERSION = re.compile(r"(?i)\bwin(?:dows)?\W{0,3}(?:(?:pro|home|enterprise)\W{1,3})?1[01]\b|\bwindows server \d{4}\b")
 MACOS_VERSION = re.compile(r"(?i)\bmac\s?os\W{0,3}(?:[a-z]+\W{1,3})?\d+")
 ENVIRONMENT_LINE = re.compile(r"(?i)(os|operating system|distro|distribution|desktop|session|setup|environment)\W{0,3}:")
 LINUX_LINE = re.compile(
@@ -194,7 +198,9 @@ class Environment:
 def environment_of(title: str, body: str, title_only: bool) -> Environment:
     if title_only:
         return Environment(strip_asides(title))
-    stated = [field_value(body, "operating system", "os", "environment")]
+    # The form asks for the system and its version in two fields; "Windows" and "11" belong together.
+    system = field_value(body, "operating system", "os", "environment")
+    stated = [f"{system} {field_value(body, 'operating system version')}".strip()]
     prose, versions = [title], []
     for line in body.splitlines():
         if re.search(r"wayland/|\.rs\b|crates/", line):
@@ -316,7 +322,9 @@ def linux_facts(environment: Environment) -> tuple[list[str], list[str], list[st
     return distros, desktops, sessions
 
 
-def text_labels(title: str, environment: Environment, is_pull_request: bool, files: list[str]) -> list[str]:
+def text_labels(
+    title: str, environment: Environment, is_pull_request: bool, files: list[str], affected: list[str] | None = None
+) -> list[str]:
     """The area, platform, distro, desktop and wm labels the text names."""
     labels: list[str] = []
     scope = title_scope(title)
@@ -329,6 +337,10 @@ def text_labels(title: str, environment: Environment, is_pull_request: bool, fil
     distros, desktops, sessions = linux_facts(environment)
     if distros or desktops or sessions:
         labels.append("platform: linux")
+    if affected is not None:
+        # The author said it. "not only Linux" in a title is no reason for a label.
+        labels = [label for label in labels if label_group(label) != "platform"]
+        labels.extend(f"platform: {name}" for name in affected)
     if "platform: linux" in labels:
         labels.extend(f"distro: {name}" for name in distros)
         labels.extend(f"desktop: {name}" for name in desktops)
@@ -385,7 +397,10 @@ def decide(
         if decision.issue_type:
             decision.remove.extend(label for label in ("bug", "enhancement") if label in labels)
 
-    add = text_labels(title, environment, is_pull_request, files)
+    def affected(text: str) -> list[str] | None:
+        return os_version.affected_platforms(text) if is_pull_request else None
+
+    add = text_labels(title, environment, is_pull_request, files, affected(body))
     distros, desktops, sessions = linux_facts(environment)
 
     version = None if is_pull_request else app_version(title + "\n" + (body or ""))
@@ -399,7 +414,7 @@ def decide(
         if not version:
             missing.append("app")
         if "platform: linux" in add:
-            if not ROLLING_DISTROS.intersection(distros) and not DISTRO_VERSION.search(environment.text):
+            if not ROLLING_DISTROS.intersection(distros) and not DISTRO_VERSION.search(environment.text) and not os_version.names_distribution_version(environment.text):
                 missing.append("distro")
             if not desktops and not WINDOW_MANAGERS.intersection(sessions):
                 missing.append("desktop")
@@ -419,9 +434,17 @@ def decide(
         before = add
         if previous:
             old_title, old_body = previous
-            before = text_labels(old_title, environment_of(old_title, old_body, is_pull_request), is_pull_request, files)
+            old_environment = environment_of(old_title, old_body, is_pull_request)
+            before = text_labels(old_title, old_environment, is_pull_request, files, affected(old_body))
         add, outdated = edited_labels(before, add)
-        decision.remove.extend(label for label in outdated if label in labels)
+        if previous and affected(body) not in (None, affected(previous[1])):
+            # The author changed the line, so the platform labels are exactly what it says now.
+            named = {f"platform: {name}" for name in affected(body) or []}
+            add = [label for label in add if label_group(label) != "platform"] + sorted(named)
+            outdated += [label for label in labels if label_group(label) == "platform" and label not in named]
+            if "platform: linux" not in named:
+                outdated += [label for label in labels if label_group(label) in LINUX_DETAIL_GROUPS]
+        decision.remove.extend(label for label in dict.fromkeys(outdated) if label in labels)
     elif decision.missing:
         add.append(LABEL_NEEDS_INFO)
     if asked and not decision.missing and LABEL_NEEDS_INFO in labels:
@@ -622,11 +645,11 @@ def apply(github: GitHub, number: int, node_id: str | None, comments: list[dict]
 
 
 def text_before_edit(event: dict) -> tuple[str, str] | None:
-    """The title and body before the edit in an `issues` event, None when neither changed."""
+    """The title and body before the edit in an `issues` or pull request event, None when neither changed."""
     changes = event.get("changes") or {}
     if "title" not in changes and "body" not in changes:
         return None
-    issue = event.get("issue") or {}
+    issue = event.get("issue") or event.get("pull_request") or {}
     return tuple(((changes[key].get("from") if key in changes else issue.get(key)) or "") for key in ("title", "body"))
 
 
