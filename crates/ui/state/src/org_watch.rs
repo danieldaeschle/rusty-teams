@@ -121,7 +121,6 @@ async fn watch_with_wake(
                     ));
                 }
                 let liveness = realtime.liveness();
-                let resend = Arc::new(Notify::new());
                 let mut probe_task: Option<crate::wake::AbortOnDrop> = None;
                 let mut wake_open = true;
                 // Ignore wake events queued while this fresh connection was starting.
@@ -129,10 +128,6 @@ async fn watch_with_wake(
                 loop {
                     let event = tokio::select! {
                         event = realtime.recv() => event,
-                        _ = resend.notified() => {
-                            realtime.resend_activity();
-                            continue;
-                        }
                         wake = crate::wake::next(&mut wake_rx), if wake_open => {
                             let Some(wake_event) = wake else {
                                 wake_open = false;
@@ -144,7 +139,6 @@ async fn watch_with_wake(
                             }
                             let liveness = liveness.clone();
                             let retry = retry.clone();
-                            let resend = resend.clone();
                             probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
                                 let started = Instant::now();
                                 let outcome =
@@ -156,7 +150,6 @@ async fn watch_with_wake(
                                 ));
                                 if outcome == Confirmed::Unsupported {
                                     retry.notify_one();
-                                    resend.notify_one();
                                 }
                             })));
                             continue;

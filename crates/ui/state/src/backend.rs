@@ -1233,15 +1233,17 @@ async fn realtime_loop(
                                 if action.resend_activity {
                                     resend.notify_one();
                                 }
-                                if action.refresh_presence
-                                    && let Err(error) = engine.presence_reconnected().await
-                                {
-                                    crate::diagnostics::record(format!(
-                                        "presence: refresh after wake failed: {error}"
-                                    ));
-                                }
                                 if action.resync && first_read_started.load(Ordering::SeqCst) {
                                     let _ = nudge.send(Resync::Full);
+                                }
+                                if action.refresh_presence {
+                                    tokio::spawn(async move {
+                                        if let Err(error) = engine.presence_reconnected().await {
+                                            crate::diagnostics::record(format!(
+                                                "presence: refresh after wake failed: {error}"
+                                            ));
+                                        }
+                                    });
                                 }
                             })));
                             continue;
@@ -1439,8 +1441,9 @@ fn connected_wake_action(outcome: &Confirmed) -> WakeAction {
             refresh_presence: true,
             resync: true,
         },
+        // `runner.rs` calls `confirmAlive()` on `retry`, which already sends `user.activity`.
         Confirmed::Unsupported => WakeAction {
-            resend_activity: true,
+            resend_activity: false,
             refresh_presence: true,
             resync: true,
         },
@@ -2469,7 +2472,7 @@ mod tests {
         assert_eq!(
             connected_wake_action(&Confirmed::Unsupported),
             WakeAction {
-                resend_activity: true,
+                resend_activity: false,
                 refresh_presence: true,
                 resync: true,
             }

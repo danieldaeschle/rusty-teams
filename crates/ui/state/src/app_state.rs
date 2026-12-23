@@ -1760,7 +1760,6 @@ impl AppState {
             let mut wake_rx = crate::wake::subscribe();
             let bridge = app_base::runtime::spawn(async move {
                 let liveness = realtime.liveness();
-                let resend = Arc::new(tokio::sync::Notify::new());
                 let mut probe_task: Option<crate::wake::AbortOnDrop> = None;
                 let mut wake_open = true;
                 loop {
@@ -1770,9 +1769,6 @@ impl AppState {
                             if forward_tx.send(PersonalLoopEvent::Realtime(event)).is_err() {
                                 break;
                             }
-                        }
-                        _ = resend.notified() => {
-                            realtime.resend_activity();
                         }
                         wake = crate::wake::next(&mut wake_rx), if wake_open => {
                             let Some(wake_event) = wake else {
@@ -1785,7 +1781,6 @@ impl AppState {
                             }
                             let liveness = liveness.clone();
                             let retry = retry.clone();
-                            let resend = resend.clone();
                             let forward_tx = forward_tx.clone();
                             probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
                                 let started = Instant::now();
@@ -1796,7 +1791,7 @@ impl AppState {
                                     started.elapsed().as_millis(),
                                     wake_event.source
                                 ));
-                                if handle_personal_wake(&outcome, &retry, || resend.notify_one()) {
+                                if handle_personal_wake(&outcome, &retry) {
                                     let _ = forward_tx.send(PersonalLoopEvent::Wake);
                                 }
                             })));
@@ -4290,29 +4285,13 @@ mod tests {
     async fn personal_realtime_wake_handles_unsupported_without_panic() {
         use super::{Confirmed, handle_personal_wake};
         let retry = Arc::new(tokio::sync::Notify::new());
-        let mut resent = false;
-        assert!(handle_personal_wake(
-            &Confirmed::Unsupported,
-            &retry,
-            || {
-                resent = true;
-            }
-        ));
-        assert!(resent);
+        assert!(handle_personal_wake(&Confirmed::Unsupported, &retry));
         tokio::time::timeout(std::time::Duration::from_millis(50), retry.notified())
             .await
             .expect("retry notified on Unsupported wake");
 
-        let mut resent_alive = false;
-        assert!(handle_personal_wake(&Confirmed::Alive, &retry, || {
-            resent_alive = true;
-        }));
-        assert!(!resent_alive);
-        assert!(!handle_personal_wake(
-            &Confirmed::Reconnected,
-            &retry,
-            || {}
-        ));
+        assert!(handle_personal_wake(&Confirmed::Alive, &retry));
+        assert!(!handle_personal_wake(&Confirmed::Reconnected, &retry));
     }
 
     #[gpui_kit::test]
@@ -4344,11 +4323,15 @@ mod tests {
             // Current generation wake forces refresh even when timestamp is fresh.
             state.handle_personal_realtime_wake(2, cx);
             assert!(state.directory.presence_pending("alice"));
+            // Revoke before the spawned task runs so it settles on the test thread without
+            // spawning onto `teams-net` (GPUI's test scheduler forbids cross-thread wakeups).
+            state.personal_session.as_ref().unwrap().revoke();
 
             // Current generation exit clears started flag so recovery can restart.
             state.finish_personal_realtime(2);
             assert!(!state.personal_realtime_started);
         });
+        cx.run_until_parked();
     }
 }
 
@@ -4358,16 +4341,12 @@ enum PersonalLoopEvent {
 }
 
 /// Returns whether personal presence should be refreshed after probing the personal Trouter client.
-/// Personal accounts use the in-page client, whose `liveness` always reports `Unsupported`.
-fn handle_personal_wake(
-    outcome: &Confirmed,
-    retry: &tokio::sync::Notify,
-    resend_activity: impl FnOnce(),
-) -> bool {
+/// Personal accounts use the in-page client, whose `liveness` always reports `Unsupported`;
+/// notifying `retry` runs `ensure_and_report()` and `confirmAlive()` (4 s probe + zero-backoff reconnect).
+fn handle_personal_wake(outcome: &Confirmed, retry: &tokio::sync::Notify) -> bool {
     match outcome {
         Confirmed::Unsupported => {
             retry.notify_one();
-            resend_activity();
             true
         }
         Confirmed::Alive => true,

@@ -85,22 +85,40 @@ impl Drop for AbortOnDrop {
 
 #[derive(Debug, Default)]
 struct WakeGate {
-    last_emitted: Option<Instant>,
+    last_emitted_mono: Option<Instant>,
+    last_emitted_wall: Option<SystemTime>,
+    /// Set when the OS signals sleep entry (`PrepareForSleep(true)`), so back-to-back sleeps
+    /// shorter than `OS_DEBOUNCE` are still treated as separate resumes.
+    saw_sleep_entry: bool,
 }
 
 impl WakeGate {
-    fn allow(&mut self, source: WakeSource, now: Instant) -> bool {
+    fn mark_sleep_entry(&mut self) {
+        self.saw_sleep_entry = true;
+    }
+
+    fn allow(&mut self, source: WakeSource, now_mono: Instant, now_wall: SystemTime) -> bool {
         let window = match source {
             WakeSource::Clock => CLOCK_DEBOUNCE,
             WakeSource::Logind | WakeSource::Win32 => OS_DEBOUNCE,
         };
-        if self
-            .last_emitted
-            .is_some_and(|last| now.saturating_duration_since(last) < window)
-        {
+        let elapsed_enough = match (self.last_emitted_mono, self.last_emitted_wall) {
+            (Some(last_mono), Some(last_wall)) => {
+                // Check both clocks: `Instant` pauses during sleep on Linux/macOS (use wall time
+                // so a second sleep seconds after wake is not dropped), while wall time can step
+                // backward under NTP (use monotonic time so wakes do not get stuck suppressed).
+                let mono_elapsed = now_mono.saturating_duration_since(last_mono);
+                let wall_elapsed = now_wall.duration_since(last_wall).unwrap_or_default();
+                self.saw_sleep_entry || wall_elapsed >= window || mono_elapsed >= window
+            }
+            _ => true,
+        };
+        if !elapsed_enough {
             return false;
         }
-        self.last_emitted = Some(now);
+        self.last_emitted_mono = Some(now_mono);
+        self.last_emitted_wall = Some(now_wall);
+        self.saw_sleep_entry = false;
         true
     }
 }
@@ -124,14 +142,21 @@ impl WakeHub {
         self.sender.subscribe()
     }
 
-    /// Emits `event` if it passes debounce; returns `true` when emitted.
-    pub fn emit(&self, event: WakeEvent) -> bool {
-        self.emit_at(event, Instant::now())
+    /// Records entry into sleep so the matching resume is never coalesced with an earlier wake.
+    pub fn note_sleep_entry(&self) {
+        if let Ok(mut gate) = self.gate.lock() {
+            gate.mark_sleep_entry();
+        }
     }
 
-    fn emit_at(&self, event: WakeEvent, now: Instant) -> bool {
+    /// Emits `event` if it passes debounce; returns `true` when emitted.
+    pub fn emit(&self, event: WakeEvent) -> bool {
+        self.emit_at(event, Instant::now(), SystemTime::now())
+    }
+
+    fn emit_at(&self, event: WakeEvent, now_mono: Instant, now_wall: SystemTime) -> bool {
         let allowed = match self.gate.lock() {
-            Ok(mut gate) => gate.allow(event.source, now),
+            Ok(mut gate) => gate.allow(event.source, now_mono, now_wall),
             Err(_) => return false,
         };
         if !allowed {
@@ -258,13 +283,15 @@ async fn watch_logind(emit: impl Fn(WakeEvent) + Send + 'static) {
             }
         };
         // `PrepareForSleep(false)` marks resume; `true` marks entry to sleep.
-        if let Ok(going_to_sleep) = message.body().deserialize::<bool>()
-            && !going_to_sleep
-        {
-            emit(WakeEvent {
-                source: WakeSource::Logind,
-                gap: None,
-            });
+        if let Ok(going_to_sleep) = message.body().deserialize::<bool>() {
+            if going_to_sleep {
+                global_hub().note_sleep_entry();
+            } else {
+                emit(WakeEvent {
+                    source: WakeSource::Logind,
+                    gap: None,
+                });
+            }
         }
     }
 }
@@ -370,13 +397,15 @@ mod tests {
         let hub = WakeHub::new();
         let mut rx = hub.subscribe();
         let t0 = Instant::now();
+        let w0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
 
         assert!(hub.emit_at(
             WakeEvent {
                 source: WakeSource::Logind,
                 gap: None,
             },
-            t0
+            t0,
+            w0,
         ));
         // Rapid duplicate OS event within OS_DEBOUNCE (5 s).
         assert!(!hub.emit_at(
@@ -384,7 +413,8 @@ mod tests {
                 source: WakeSource::Logind,
                 gap: None,
             },
-            t0 + Duration::from_secs(2)
+            t0 + Duration::from_secs(2),
+            w0 + Duration::from_secs(2),
         ));
         // Trailing clock tick within CLOCK_DEBOUNCE (20 s).
         assert!(!hub.emit_at(
@@ -392,7 +422,8 @@ mod tests {
                 source: WakeSource::Clock,
                 gap: Some(Duration::from_secs(300)),
             },
-            t0 + Duration::from_secs(14)
+            t0 + Duration::from_secs(14),
+            w0 + Duration::from_secs(14),
         ));
         assert!(rx.try_recv().is_ok());
         assert!(rx.try_recv().is_err());
@@ -403,7 +434,8 @@ mod tests {
                 source: WakeSource::Logind,
                 gap: None,
             },
-            t0 + OS_DEBOUNCE
+            t0 + OS_DEBOUNCE,
+            w0 + OS_DEBOUNCE,
         ));
         assert!(rx.try_recv().is_ok());
 
@@ -413,11 +445,75 @@ mod tests {
                 source: WakeSource::Clock,
                 gap: Some(Duration::from_secs(90)),
             },
-            t0 + OS_DEBOUNCE + CLOCK_DEBOUNCE
+            t0 + OS_DEBOUNCE + CLOCK_DEBOUNCE,
+            w0 + OS_DEBOUNCE + CLOCK_DEBOUNCE,
         ));
         let event = rx.try_recv().expect("clock wake after window");
         assert_eq!(event.source, WakeSource::Clock);
         assert_eq!(event.gap, Some(Duration::from_secs(90)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn back_to_back_sleeps_are_not_dropped_when_monotonic_clock_pauses_or_ntp_steps_back() {
+        let hub = WakeHub::new();
+        let mut rx = hub.subscribe();
+        let t0 = Instant::now();
+        let w0 = SystemTime::UNIX_EPOCH + Duration::from_secs(2_000_000);
+
+        // Sleep #1 resumes.
+        assert!(hub.emit_at(
+            WakeEvent {
+                source: WakeSource::Logind,
+                gap: None,
+            },
+            t0,
+            w0,
+        ));
+
+        // User sleeps again after 2 s for 3 hours on Linux (`Instant` paused at t0 + 2 s).
+        assert!(hub.emit_at(
+            WakeEvent {
+                source: WakeSource::Logind,
+                gap: None,
+            },
+            t0 + Duration::from_secs(2),
+            w0 + Duration::from_secs(3 * 3600 + 2),
+        ));
+
+        // Explicit sleep entry allows even a 2 s sleep/resume cycle while suppressing the trailing
+        // clock tick from that same resume.
+        hub.note_sleep_entry();
+        assert!(hub.emit_at(
+            WakeEvent {
+                source: WakeSource::Logind,
+                gap: None,
+            },
+            t0 + Duration::from_secs(4),
+            w0 + Duration::from_secs(3 * 3600 + 4),
+        ));
+        assert!(!hub.emit_at(
+            WakeEvent {
+                source: WakeSource::Clock,
+                gap: Some(Duration::from_secs(60)),
+            },
+            t0 + Duration::from_secs(10),
+            w0 + Duration::from_secs(3 * 3600 + 10),
+        ));
+
+        // Backward NTP jump does not suppress wakes once monotonic time passes the window.
+        assert!(hub.emit_at(
+            WakeEvent {
+                source: WakeSource::Win32,
+                gap: None,
+            },
+            t0 + Duration::from_secs(4) + OS_DEBOUNCE,
+            w0 - Duration::from_secs(600),
+        ));
+        assert_eq!(rx.try_recv().unwrap().source, WakeSource::Logind);
+        assert_eq!(rx.try_recv().unwrap().source, WakeSource::Logind);
+        assert_eq!(rx.try_recv().unwrap().source, WakeSource::Logind);
+        assert_eq!(rx.try_recv().unwrap().source, WakeSource::Win32);
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test(start_paused = true)]

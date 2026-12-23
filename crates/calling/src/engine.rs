@@ -207,6 +207,7 @@ pub(crate) struct Inner {
     conversation_service_url: String,
     endpoint: CallbackEndpoint,
     liveness: Liveness,
+    realtime_retry: Option<Arc<tokio::sync::Notify>>,
     routes: Mutex<HashMap<String, Route>>,
     rings: Mutex<HashMap<u64, mpsc::UnboundedSender<RingCommand>>>,
     seen: Mutex<HashMap<(String, String), Instant>>,
@@ -393,11 +394,11 @@ impl CallEngine {
     ) -> Result<(CallEngine, mpsc::UnboundedReceiver<EngineEvent>)> {
         let endpoints = chatsvc::endpoints::resolve(&session).await;
         log_calling_endpoints(&endpoints);
-        let mut realtime = Realtime::start_with(
-            &session,
-            calling_realtime_config(config.ringable, config.instance.clone()),
-        )
-        .await?;
+        let realtime_retry = Arc::new(tokio::sync::Notify::new());
+        let mut realtime_config =
+            calling_realtime_config(config.ringable, config.instance.clone());
+        realtime_config.retry = Some(realtime_retry.clone());
+        let mut realtime = Realtime::start_with(&session, realtime_config).await?;
         let callbacks = realtime
             .take_callbacks()
             .ok_or_else(|| Error::Callback("callback stream already taken".into()))?;
@@ -444,6 +445,7 @@ impl CallEngine {
             identity,
             endpoint,
             realtime.liveness(),
+            Some(realtime_retry),
             endpoints.conversation_service_url,
         );
         let inner = &engine.inner;
@@ -465,6 +467,7 @@ impl CallEngine {
         identity: SelfIdentity,
         endpoint: TrouterEndpoint,
         liveness: Liveness,
+        realtime_retry: Option<Arc<tokio::sync::Notify>>,
         conversation_service_url: impl Into<String>,
     ) -> (
         Self,
@@ -482,6 +485,7 @@ impl CallEngine {
             conversation_service_url: conversation_service_url.into(),
             endpoint: CallbackEndpoint::new(endpoint),
             liveness,
+            realtime_retry,
             routes: Mutex::default(),
             rings: Mutex::default(),
             seen: Mutex::default(),
@@ -657,6 +661,11 @@ impl CallEngine {
             outcome = confirm() => outcome,
             _ = stopped.wait_for(|stopped| *stopped) => return Confirmed::Unconfirmed,
         };
+        if outcome == Confirmed::Unsupported
+            && let Some(retry) = &self.inner.realtime_retry
+        {
+            retry.notify_one();
+        }
         if outcome == Confirmed::Reconnected {
             let _ = timeout(ENDPOINT_SWITCH_WAIT, endpoints.changed()).await;
             self.inner.record_recovery(if active_call {
@@ -1058,6 +1067,7 @@ mod tests {
             conversation_service_url: chatsvc::endpoints::DEFAULT_CONVERSATION_SERVICE.to_owned(),
             endpoint: CallbackEndpoint::new(endpoint_at("test")),
             liveness: Liveness::default(),
+            realtime_retry: None,
             routes: Mutex::default(),
             rings: Mutex::default(),
             seen: Mutex::default(),
@@ -1128,7 +1138,22 @@ mod tests {
         let (engine, _events) = test_engine_with_events().await;
         let mut recovery = engine.subscribe_recovery();
         assert!(!engine.has_active_call());
-        // With the default unchecked liveness handle, probe_after_wake returns Unsupported cleanly.
+        // With the default unchecked liveness handle, probe_after_wake returns Unsupported cleanly
+        // and notifies `realtime_retry` so a page-backed socket probes via `confirmAlive()`.
+        let page_retry = Arc::new(tokio::sync::Notify::new());
+        let mut engine_with_retry = test_engine_with_events().await.0;
+        if let Some(inner) = Arc::get_mut(&mut engine_with_retry.inner) {
+            inner.realtime_retry = Some(page_retry.clone());
+        }
+        assert_eq!(
+            engine_with_retry
+                .probe_after_wake(Duration::from_millis(50))
+                .await,
+            Confirmed::Unsupported
+        );
+        timeout(Duration::from_millis(50), page_retry.notified())
+            .await
+            .expect("Unsupported wake probe notifies page realtime retry");
         assert_eq!(
             engine.probe_after_wake(Duration::from_millis(50)).await,
             Confirmed::Unsupported

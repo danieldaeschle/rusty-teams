@@ -27,6 +27,9 @@ pub enum Confirmed {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Proof {
     count: u64,
+    /// Only incremented by a real server frame after a probe or by a new connection;
+    /// cached `FRESH_FRAME` checks increment `count` alone so they cannot satisfy wake probes.
+    fresh_count: u64,
     /// Kept apart from `count`: a later proof of the new socket must not hide the reconnect.
     reconnects: u64,
 }
@@ -78,8 +81,17 @@ impl Liveness {
             shared.force_probe.store(true, Ordering::Release);
         }
         shared.probe.notify_one();
-        let proven =
-            tokio::time::timeout(wait, proof.wait_for(|proof| proof.count > before.count)).await;
+        let proven = tokio::time::timeout(
+            wait,
+            proof.wait_for(|proof| {
+                if force {
+                    proof.fresh_count > before.fresh_count
+                } else {
+                    proof.count > before.count
+                }
+            }),
+        )
+        .await;
         match proven {
             Ok(Ok(proof)) if proof.reconnects > before.reconnects => Confirmed::Reconnected,
             Ok(Ok(_)) => Confirmed::Alive,
@@ -99,11 +111,15 @@ impl Liveness {
         }
     }
 
-    /// The socket proved it delivers; `reconnected` when it is a new connection.
-    pub(super) fn prove(&self, reconnected: bool) {
+    /// The socket proved it delivers; `reconnected` when it is a new connection, `fresh` when
+    /// proven by a server frame received after a probe (rather than a cached `last_frame` check).
+    pub(super) fn prove(&self, reconnected: bool, fresh: bool) {
         if let Some(shared) = &self.shared {
             shared.proof.send_modify(|proof| {
                 proof.count += 1;
+                if reconnected || fresh {
+                    proof.fresh_count += 1;
+                }
                 if reconnected {
                     proof.reconnects += 1;
                 }
@@ -122,7 +138,7 @@ mod tests {
         let socket = liveness.clone();
         tokio::spawn(async move {
             socket.asked().await;
-            socket.prove(false);
+            socket.prove(false, false);
         });
         assert_eq!(
             liveness.confirm(Duration::from_secs(5)).await,
@@ -136,7 +152,7 @@ mod tests {
         let socket = liveness.clone();
         tokio::spawn(async move {
             socket.asked().await;
-            socket.prove(true);
+            socket.prove(true, true);
         });
         assert_eq!(
             liveness.confirm(Duration::from_secs(5)).await,
@@ -150,8 +166,8 @@ mod tests {
         let socket = liveness.clone();
         tokio::spawn(async move {
             socket.asked().await;
-            socket.prove(true);
-            socket.prove(false);
+            socket.prove(true, true);
+            socket.prove(false, false);
         });
         assert_eq!(
             liveness.confirm(Duration::from_secs(5)).await,
@@ -162,10 +178,27 @@ mod tests {
     #[tokio::test]
     async fn an_old_proof_does_not_count_and_silence_runs_out() {
         let liveness = Liveness::checked();
-        liveness.prove(false);
+        liveness.prove(false, true);
         assert_eq!(
             liveness.confirm(Duration::from_millis(50)).await,
             Confirmed::Unconfirmed
+        );
+    }
+
+    #[tokio::test]
+    async fn cached_frame_proof_does_not_satisfy_confirm_after_wake() {
+        let liveness = Liveness::checked();
+        let socket = liveness.clone();
+        tokio::spawn(async move {
+            assert!(socket.asked().await);
+            // An earlier plain check publishing a cached-frame proof must not satisfy wake.
+            socket.prove(false, false);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            socket.prove(false, true);
+        });
+        assert_eq!(
+            liveness.confirm_after_wake(Duration::from_secs(2)).await,
+            Confirmed::Alive
         );
     }
 
@@ -198,7 +231,7 @@ mod tests {
         let socket = liveness.clone();
         let plain = tokio::spawn(async move {
             let force = socket.asked().await;
-            socket.prove(false);
+            socket.prove(false, false);
             force
         });
         assert_eq!(
