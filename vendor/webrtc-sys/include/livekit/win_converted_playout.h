@@ -42,7 +42,8 @@ class WinConvertedPlayout {
   void Stop();
 
   bool initialized() const { return client_ != nullptr; }
-  bool playing() const { return thread_.joinable(); }
+  // False once the render thread ended by itself, so that the caller starts it again.
+  bool playing() const { return running_; }
   uint16_t delay_ms() const { return delay_ms_; }
 
  private:
@@ -63,6 +64,7 @@ class WinConvertedPlayout {
   int latency_ms_ = 0;
 
   std::thread thread_;
+  std::atomic<bool> running_{false};
   std::atomic<uint16_t> delay_ms_{0};
 };
 

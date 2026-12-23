@@ -1,9 +1,13 @@
 //! Windows check of the call's speaker path, without a Teams call.
-//! `playout_probe [output device name part] [seconds]` sends a tone through a local call, plays it
-//! on that device (default: the Windows default) and measures what this process really put out.
+//! `playout_probe [output device name part] [seconds] [reopenings]` sends a tone through a local
+//! call, plays it on that device (default: the Windows default) and measures what this process
+//! really put out. The capture hears the whole process, not one device, so it does not prove on
+//! which device the tone came out. `reopenings` closes and opens the output that many times first
+//! and counts the process handles.
 //! Set the device to 192 kHz or 5.1 in the Windows sound settings to check a format that only
 //! Windows' converter can play (ADR 0078); at 48 kHz stereo only the normal path runs, so the
-//! device's format is printed too. Exits with 1 when the tone does not come out.
+//! device's format is printed too. Exits with 1 when the tone does not come out, stops for longer
+//! than 100 ms, or the reopenings leak handles.
 
 #[cfg(windows)]
 #[tokio::main]
@@ -13,7 +17,10 @@ async fn main() {
     let seconds = arguments
         .next()
         .map_or(5, |value| value.parse().expect("seconds"));
-    if !probe::run(&device, seconds).await {
+    let reopenings = arguments
+        .next()
+        .map_or(0, |value| value.parse().expect("reopenings"));
+    if !probe::run(&device, seconds, reopenings).await {
         std::process::exit(1);
     }
 }
@@ -43,14 +50,22 @@ mod probe {
     use windows::Win32::System::Com::{
         CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
     };
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
     use windows::core::HSTRING;
 
     const TONE_HZ: f32 = 440.0;
     const SETTLE: Duration = Duration::from_secs(2);
     const AUDIBLE: f32 = 0.05;
     const CLEAN: f32 = 0.5;
+    /// 20 ms windows in a row: 100 ms, more than a lost packet or two leaves.
+    const LONGEST_GAP: usize = 5;
+    /// Reopenings before the handles are counted, while Windows still loads audio modules.
+    const WARM_UP: u32 = 5;
+    const SPARE_HANDLES: u32 = 10;
+    /// Two timer handles stay open after each start, with either playout.
+    const TIMERS_PER_START: u32 = 2;
 
-    pub async fn run(device: &str, seconds: u64) -> bool {
+    pub async fn run(device: &str, seconds: u64, reopenings: u32) -> bool {
         let factory = shared_factory();
         let choice = if device.is_empty() {
             DeviceChoice::SystemDefault
@@ -83,6 +98,23 @@ mod probe {
             .expect("process capture");
         let (sender, receiver) = connect(&factory, &tone.track).await;
 
+        let mut reopened = true;
+        let mut baseline = handles();
+        for round in 1..=reopenings {
+            factory.stop_playout();
+            reopened &= select_output(&factory, &choice);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if round == WARM_UP {
+                baseline = handles();
+            }
+        }
+        if reopenings > 0 {
+            let now = handles();
+            println!("reopened {reopenings} times: {reopened}, handles {baseline} -> {now}");
+            let timers = TIMERS_PER_START * reopenings.saturating_sub(WARM_UP);
+            reopened &= now <= baseline + timers + SPARE_HANDLES;
+        }
+
         let mut tick = interval(Duration::from_millis(10));
         tick.set_missed_tick_behavior(MissedTickBehavior::Burst);
         let started = Instant::now();
@@ -103,10 +135,11 @@ mod probe {
         tone.stop().await;
 
         let window = SAMPLE_RATE as usize / 50;
-        let quiet = played
-            .chunks_exact(window)
-            .filter(|part| rms(part) < AUDIBLE)
-            .count();
+        let (mut gap, mut longest_gap) = (0, 0);
+        for part in played.chunks_exact(window) {
+            gap = if rms(part) < AUDIBLE { gap + 1 } else { 0 };
+            longest_gap = longest_gap.max(gap);
+        }
         // Averaged over single seconds: the call evens out clock drift with small phase jumps.
         let shares: Vec<f32> = played
             .chunks_exact(SAMPLE_RATE as usize)
@@ -115,10 +148,17 @@ mod probe {
         let clean = shares.iter().sum::<f32>() / shares.len().max(1) as f32;
         let level = rms(&played);
         println!(
-            "played {:.1} s, level {level:.3}, tone share {clean:.3}, quiet 20 ms windows {quiet}",
-            played.len() as f32 / SAMPLE_RATE as f32
+            "played {:.1} s, level {level:.3}, tone share {clean:.3}, longest gap {} ms",
+            played.len() as f32 / SAMPLE_RATE as f32,
+            longest_gap * 20
         );
-        opened && level > AUDIBLE && clean > CLEAN
+        opened && reopened && level > AUDIBLE && clean > CLEAN && longest_gap <= LONGEST_GAP
+    }
+
+    fn handles() -> u32 {
+        let mut count = 0;
+        unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) }.expect("handle count");
+        count
     }
 
     fn mix_format(choice: &DeviceChoice) -> String {

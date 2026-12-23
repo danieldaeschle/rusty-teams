@@ -76,6 +76,8 @@ HRESULT WinConvertedPlayout::Open(const std::optional<std::string>& endpoint_id)
 
   hr = client_->GetBufferSize(&buffer_frames_);
   if (FAILED(hr)) return hr;
+  // Render() writes whole 10 ms blocks; a smaller buffer would stay silent.
+  if (buffer_frames_ < kFramesPer10Ms) return AUDCLNT_E_BUFFER_SIZE_ERROR;
   hr = client_->GetService(IID_PPV_ARGS(render_.ReleaseAndGetAddressOf()));
   if (FAILED(hr)) return hr;
 
@@ -99,9 +101,18 @@ bool WinConvertedPlayout::Start() {
   if (playing()) {
     return true;
   }
+  HRESULT hr = S_OK;
+  if (thread_.joinable()) {
+    // The last render thread ended early. Empty the stream before it starts again.
+    thread_.join();
+    client_->Stop();
+    hr = client_->Reset();
+  }
   // The engine needs a filled buffer at the start, or it plays a glitch first.
   BYTE* data = nullptr;
-  HRESULT hr = render_->GetBuffer(buffer_frames_, &data);
+  if (SUCCEEDED(hr)) {
+    hr = render_->GetBuffer(buffer_frames_, &data);
+  }
   if (SUCCEEDED(hr)) {
     hr = render_->ReleaseBuffer(buffer_frames_, AUDCLNT_BUFFERFLAGS_SILENT);
   }
@@ -112,6 +123,7 @@ bool WinConvertedPlayout::Start() {
     RTC_LOG(LS_ERROR) << "WinConvertedPlayout: start failed, hr=0x" << webrtc::ToHex(hr);
     return false;
   }
+  running_ = true;
   thread_ = std::thread([this] { Run(); });
   return true;
 }
@@ -160,6 +172,7 @@ void WinConvertedPlayout::Run() {
     }
   }
 
+  running_ = false;
   if (mmcss) {
     AvRevertMmThreadCharacteristics(mmcss);
   }
