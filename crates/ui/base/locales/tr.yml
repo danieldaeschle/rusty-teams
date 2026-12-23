@@ -351,6 +351,10 @@ settings:
     channel_posts_detail: Bir kanalın Gönderiler akışındaki gönderilerin sırası
     density: İleti yoğunluğu
     read_receipts: Okundu bilgileri
+    status_icons: "İleti durumu simgeleri"
+    status_icons_detail: "Kendi iletilerinizin gönderildiğini ve görüldüğünü nasıl gösterdiği"
+    status_icons_teams: "Teams (daire ve göz)"
+    status_icons_ticks: "Onay işaretleri"
     message_actions: İleti eylemlerini sağ tıklamada göster
     muted_section: Sessize alınan öğeleri kendi bölümlerinde göster
     enter_to: İleti yazarken Enter tuşuna basınca
@@ -581,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: Henüz Teams'e bağlanılmadı
+    already_in_call: "Zaten bir aramadasınız"
     call_elsewhere: Başka bir kuruluşta zaten bir aramadasınız
     read_only: Salt okunur modda aramalar kapalı
     not_callable: Bu sohbet aranamaz

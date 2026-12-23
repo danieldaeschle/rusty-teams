@@ -351,6 +351,10 @@ settings:
     channel_posts_detail: "ترتيب المنشورات في خلاصة منشورات القناة"
     density: كثافة الرسائل
     read_receipts: "إيصالات القراءة"
+    status_icons: "أيقونات حالة الرسائل"
+    status_icons_detail: "كيف تُظهر رسائلك أنها أُرسلت وشوهدت"
+    status_icons_teams: "Teams (دائرة بعلامة صح وعين)"
+    status_icons_ticks: "علامات صح"
     message_actions: عرض إجراءات الرسالة عند النقر بزر الماوس الأيمن
     muted_section: عرض العناصر المكتومة في قسم خاص بها
     enter_to: "عند كتابة رسالة، اضغط Enter لـ"
@@ -581,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: لم يتم الاتصال بـ Teams بعد
+    already_in_call: "أنت بالفعل في مكالمة"
     call_elsewhere: "أنت بالفعل في مكالمة ضمن منظمة أخرى"
     read_only: المكالمات معطلة في وضع القراءة فقط
     not_callable: لا يمكن إجراء مكالمة عبر هذه المحادثة

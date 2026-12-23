@@ -351,6 +351,10 @@ settings:
     channel_posts_detail: "Kolejność wpisów na karcie Wpisy kanału"
     density: Gęstość wiadomości
     read_receipts: Potwierdzenia przeczytania
+    status_icons: "Ikony stanu wiadomości"
+    status_icons_detail: "Jak Twoje wiadomości pokazują, że zostały wysłane i zobaczone"
+    status_icons_teams: "Teams (kółko i oko)"
+    status_icons_ticks: "Znaczniki wyboru"
     message_actions: Pokazuj akcje wiadomości po kliknięciu prawym przyciskiem
     muted_section: Pokazuj wyciszone elementy we własnej sekcji
     enter_to: "Podczas pisania wiadomości naciśnij Enter, aby"
@@ -581,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: Jeszcze nie połączono z Teams
+    already_in_call: "Jesteś już w rozmowie"
     call_elsewhere: "Jesteś już w rozmowie w innej organizacji"
     read_only: Połączenia są wyłączone w trybie tylko do odczytu
     not_callable: Z tym czatem nie można się połączyć

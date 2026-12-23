@@ -351,6 +351,10 @@ settings:
     channel_posts_detail: "Reihenfolge der Beiträge im Beitragsfeed eines Kanals"
     density: Nachrichtendichte
     read_receipts: Lesebestätigungen
+    status_icons: "Symbole für den Nachrichtenstatus"
+    status_icons_detail: "So zeigen Ihre eigenen Nachrichten, dass sie gesendet und gesehen wurden"
+    status_icons_teams: "Teams (Kreis und Auge)"
+    status_icons_ticks: "Häkchen"
     message_actions: Nachrichtenaktionen per Rechtsklick anzeigen
     muted_section: Stummgeschaltete Einträge in eigenem Abschnitt anzeigen
     enter_to: Beim Schreiben einer Nachricht führt Eingabetaste zu
@@ -581,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: Noch nicht mit Teams verbunden
+    already_in_call: "Du bist schon in einem Anruf"
     call_elsewhere: "Du bist schon in einem Anruf in einer anderen Organisation"
     read_only: Anrufe sind im Nur-Lesen-Modus deaktiviert
     not_callable: Dieser Chat kann nicht angerufen werden

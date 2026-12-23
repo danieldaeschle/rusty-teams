@@ -351,6 +351,10 @@ settings:
     channel_posts_detail: "Order of posts in a channel's Posts feed"
     density: Message density
     read_receipts: Read receipts
+    status_icons: "Message status icons"
+    status_icons_detail: "How your own messages show that they were sent and seen"
+    status_icons_teams: "Teams (check circle and eye)"
+    status_icons_ticks: "Ticks"
     message_actions: Show message actions on right click
     muted_section: Show muted items in their own section
     enter_to: "When writing a message, press Enter to"
@@ -581,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: Not connected to Teams yet
+    already_in_call: "You're already in a call"
     call_elsewhere: "You're already in a call in another org"
     read_only: Calls are off in read-only mode
     not_callable: This chat cannot be called
