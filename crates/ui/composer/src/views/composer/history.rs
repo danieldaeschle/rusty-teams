@@ -219,13 +219,11 @@ impl Composer {
             let saved_index = self.history_index;
             let flushed = self.flush_pending_restore(window, cx);
             // A restored edit must keep its own history so Undo cannot pull a normal draft
-            // into edit mode targeting the edited message.
+            // into edit mode targeting the edited message. For non-edit restores, restore the
+            // prior history without recording so the existing Redo branch stays intact.
             if !flushed || self.editing.is_none() {
                 self.history = saved_history;
                 self.history_index = saved_index;
-                if flushed {
-                    self.record(StepKind::Other, cx);
-                }
             }
         }
         self.schedule_draft_save(cx);
