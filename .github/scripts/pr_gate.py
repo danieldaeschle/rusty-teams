@@ -47,7 +47,7 @@ PLATFORM_LITERAL = re.compile(r'"[a-zA-Z0-9_-]+"')
 MAX_CFG_DEPTH = 32
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
 # "Not run: Windows" does not count: the line has to say where this build was tested.
-TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
+TESTED_EXAMPLE = "Tested: 0.6.1 on Linux (Fedora 43)"
 # The three families, and the distributions the `distro:` issue labels use, because a Linux report
 # usually names its distribution rather than "Linux". Spelled "arch linux" rather than "arch": on
 # its own that word also means the CPU architecture, and "on arch arm64 only" would then pass.
@@ -73,8 +73,28 @@ TESTED_SYSTEMS = (
 TESTED_NAMES = "|".join(re.escape(name).replace(r"\ ", r"\s+") for name in TESTED_SYSTEMS)
 TESTED_ON_PATTERN = re.compile(
     rf"(?i)\btested:\s*(?:rusty\s+teams\s+)?(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)"
-    rf"(?:\s*\([^()\n]*\))?(?:\s+on\s+|[ \t]+)(?:{TESTED_NAMES})\b"
+    rf"(?:\s*\([^()\n]*\))?(?:\s+on\s+|[ \t]+)(?P<system>(?:{TESTED_NAMES})\b)"
 )
+# The system needs its version: "Linux (Fedora 43)", "Windows 11", "macOS 26". "Linux" alone says too little.
+# Rolling distributions have no version to name. In brackets the detail may follow other words.
+VERSIONED_DISTROS = (
+    r"(?:[kx]?ubuntu|fedora|debian|(?:linux\s+)?mint|zorin|open\s*suse|nixos|pop!?_?\s*os|rocky|alma(?:linux)?|rhel|centos|elementary|nobara|bazzite|kali)"
+)
+ROLLING_DISTROS = r"(?:arch\s*linux|cachyos|manjaro|omarchy|endeavouros|gentoo)"
+DISTRO_WITH_VERSION = (
+    rf"(?:\b{ROLLING_DISTROS}\b|\b{VERSIONED_DISTROS}\b(?:\s+[a-z]+){{0,2}}\s+(?:v?\d|unstable\b|sid\b|testing\b|tumbleweed\b|rawhide\b))"
+)
+WINDOWS_WITH_VERSION = r"\bwindows\s+(?:server\s+)?\d"
+MACOS_WITH_VERSION = r"\bmac\s*os\s+(?:[a-z]+\s+){0,2}\d"
+SYSTEM_WITH_VERSION_PATTERN = re.compile(
+    rf"(?i)(?:linux\W{{0,3}})?{DISTRO_WITH_VERSION}|linux\s*\([^()\n]*?{DISTRO_WITH_VERSION}"
+    rf"|{WINDOWS_WITH_VERSION}|windows\s*\([^()\n]*?(?:{WINDOWS_WITH_VERSION}|\b1[01]\b)"
+    rf"|{MACOS_WITH_VERSION}|mac\s*os\s*\([^()\n]*?(?:{MACOS_WITH_VERSION}|(?<![\w.])\d{{2}}\b)"
+)
+# Open pull requests from before this instant may name the system without its version.
+SYSTEM_VERSION_SINCE = datetime(2026, 12, 24, tzinfo=timezone.utc)
+# The line the PR template starts with. Left as it is, it says nothing, so it does not fill the section.
+TESTED_PLACEHOLDER = "Tested: APP_VERSION on OS_AND_VERSION"
 # Open pull requests from before this instant keep the old Tests rule.
 TESTED_ON_SINCE = datetime(2026, 11, 30, tzinfo=timezone.utc)
 
@@ -132,6 +152,8 @@ def parse_sections(body: str) -> dict[str, str]:
     current_heading = None
     current_lines: list[str] = []
     for line in strip_comments(body).splitlines():
+        if line.strip() == TESTED_PLACEHOLDER:
+            continue
         heading = SECTION_HEADING_PATTERN.match(line)
         if heading:
             if current_heading is not None:
@@ -172,6 +194,10 @@ def needs_tested_line(pull_request: PullRequest) -> bool:
     )
     if not app_change:
         return False
+    return opened_since(pull_request, TESTED_ON_SINCE)
+
+
+def opened_since(pull_request: PullRequest, instant: datetime) -> bool:
     if not pull_request.created_at:
         return True
     try:
@@ -180,7 +206,12 @@ def needs_tested_line(pull_request: PullRequest) -> bool:
         return True
     if opened.tzinfo is None:
         opened = opened.replace(tzinfo=timezone.utc)
-    return opened >= TESTED_ON_SINCE
+    return opened >= instant
+
+
+def names_tested_system(tests: str, with_version: bool) -> bool:
+    lines = TESTED_ON_PATTERN.finditer(tests)
+    return any(not with_version or SYSTEM_WITH_VERSION_PATTERN.match(tests, line.start("system")) for line in lines)
 
 
 
@@ -372,10 +403,12 @@ def check(pull_request: PullRequest) -> list[str]:
             )
 
     tests = find_section(sections, "Tests") or ""
-    if tests and needs_tested_line(pull_request) and not TESTED_ON_PATTERN.search(tests):
+    if tests and needs_tested_line(pull_request) and not names_tested_system(
+        tests, with_version=opened_since(pull_request, SYSTEM_VERSION_SINCE)
+    ):
         missing.append(
-            f"**Tests**: name the app version and where you tested, for example `{TESTED_EXAMPLE}`. "
-            "A distribution name counts as well, for example `Tested: 0.6.1 on Ubuntu 24.04`."
+            f"**Tests**: name the app version and the OS with its version, for example `{TESTED_EXAMPLE}`, "
+            "`Tested: 0.6.1 on Windows 11` or `Tested: 0.6.1 on macOS 26`. `on Linux` alone is not enough: name the distribution."
         )
     touches_windows = any(patch_touches_windows(changed.patch, changed.path) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
     if tests and touches_windows and "windows" not in tests.lower():
@@ -508,9 +541,13 @@ def update_labels(github: GitHub, number: int, labels: list[str], ready: bool) -
 def convert_to_draft(github: GitHub, node_id: str) -> None:
     query = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId } }"
     try:
-        github.request("POST", "https://api.github.com/graphql", {"query": query, "variables": {"id": node_id}})
+        response = github.request("POST", "https://api.github.com/graphql", {"query": query, "variables": {"id": node_id}})
     except urllib.error.HTTPError as error:
         print(f"::warning::could not convert to draft: {error}")
+        return
+    # GraphQL reports a refused mutation with status 200 and an "errors" list.
+    for error in (response or {}).get("errors") or []:
+        print(f"::warning::could not convert to draft: {error.get('message')}")
 
 
 def run_gate(github: GitHub, number: int, enforce: bool) -> bool:

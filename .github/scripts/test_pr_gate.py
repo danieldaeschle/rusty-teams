@@ -22,7 +22,7 @@ Claude Code, Opus 5.5
 ## Tests
 
 Ran: `cargo test -p app image_cache`.
-Tested: 0.6.1 on Linux.
+Tested: 0.6.1 on Linux (Fedora 43).
 Not run: Windows.
 
 ## Review
@@ -167,14 +167,14 @@ class GateTests(unittest.TestCase):
         self.assertEqual(check(make(files=[UI_FILE], labels=[LABEL_NO_VISUAL])), [])
 
     def test_tests_need_app_version_and_os(self):
-        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux.\n", "")
+        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).\n", "")
         self.assertIn("Tests", missing_keys(make(body=body)))
         self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1", "0.6.1-joe.11"))), [])
-        self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1 on Linux", "nightly on macOS"))), [])
-        self.assertIn("Tests", missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux.", "Not run: Windows."))))
+        self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1 on Linux (Fedora 43)", "nightly on macOS 26"))), [])
+        self.assertIn("Tests", missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).", "Not run: Windows."))))
 
     def gate_on(self, where):
-        return check(make(body=GOOD_BODY.replace("0.6.1 on Linux", f"0.6.1 on {where}")))
+        return check(make(body=GOOD_BODY.replace("0.6.1 on Linux (Fedora 43)", f"0.6.1 on {where}")))
 
     def test_tested_line_accepts_a_distribution_name(self):
         for system in ("Ubuntu 24.04", "Fedora 41", "Arch Linux", "Manjaro", "openSUSE Tumbleweed", "mac  OS 15"):
@@ -183,12 +183,12 @@ class GateTests(unittest.TestCase):
 
     def test_tested_line_accepts_the_app_name_and_a_note_after_the_version(self):
         def gate(line):
-            return missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux.", line)))
+            return missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).", line)))
 
         for line in (
             "Tested: 0.11.0 (main at 4b62ce13 plus this fix) on Linux (Fedora 43)",
-            "Tested: Rusty Teams 0.11.0 on Windows x64",
-            "Tested: Rusty Teams 0.11.0 Windows AMD64",
+            "Tested: Rusty Teams 0.11.0 on Windows 11 x64",
+            "Tested: Rusty Teams 0.11.0 Windows 11 AMD64",
         ):
             self.assertNotIn("Tests", gate(line), line)
         for line in (
@@ -205,13 +205,53 @@ class GateTests(unittest.TestCase):
             complaints = [item for item in self.gate_on(excuse) if item.startswith("**Tests**")]
             self.assertEqual(len(complaints), 1, f"{excuse}: {self.gate_on(excuse)}")
 
+    def test_the_system_needs_its_version(self):
+        for system in (
+            "Linux (Fedora 43)",
+            "Linux (CachyOS)",
+            "Linux Mint 22",
+            "Linux (x86_64, Debian sid)",
+            "Zorin OS 18.2",
+            "Windows 10 (19045)",
+            "Windows (Windows 11 Pro 10.0.26300)",
+            "macOS Tahoe 26.1",
+            "macOS (`main` built from source, macOS 26.7.4, Apple Silicon)",
+        ):
+            self.assertEqual(self.gate_on(system), [], system)
+        for system in (
+            "Linux",
+            "Linux x86_64",
+            "Linux (Fedora)",
+            "Linux and macOS",
+            "Windows",
+            "Windows x64",
+            "Windows (x86_64 MSVC)",
+            "macOS",
+            "macOS (Apple Silicon, M1)",
+        ):
+            self.assertTrue(any(item.startswith("**Tests**") for item in self.gate_on(system)), system)
+
+    def test_prs_opened_before_the_system_version_rule_keep_the_old_one(self):
+        pull_request = make(body=GOOD_BODY.replace("Linux (Fedora 43)", "Linux"))
+        pull_request.created_at = "2026-12-23T12:00:00Z"
+        self.assertEqual(check(pull_request), [])
+        pull_request.created_at = "2026-12-24T00:00:00Z"
+        self.assertIn("Tests", missing_keys(pull_request))
+
+    def test_the_untouched_template_line_does_not_count(self):
+        template = (Path(__file__).parents[1] / "pull_request_template.md").read_text(encoding="utf-8")
+        self.assertIn(f"\n{pr_gate.TESTED_PLACEHOLDER}\n", template)
+        self.assertEqual(parse_sections(template)["tests"], "")
+        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).", pr_gate.TESTED_PLACEHOLDER)
+        self.assertIn("Tests", missing_keys(make(body=body)))
+
     def test_docs_and_ci_skip_the_tested_line(self):
-        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux.\n", "")
+        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).\n", "")
         for path in ("docs/macos-smoke.md", ".github/scripts/pr_gate.py", "CONTRIBUTING.md"):
             self.assertEqual(check(make(body=body, files=[ChangedFile(path, 1, 1)])), [], path)
 
     def test_prs_opened_before_the_cutoff_skip_the_tested_line(self):
-        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux.\n", "")
+        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).\n", "")
         old = make(body=body)
         old.created_at = "2026-11-29T12:00:00Z"
         self.assertEqual(check(old), [])
@@ -439,6 +479,21 @@ class RerunTests(unittest.TestCase):
         )
         pr_gate.rerun_failed_gate(github, self.PULL)
         self.assertEqual(len(github.calls), 1)
+
+
+class DraftTests(unittest.TestCase):
+    def convert(self, response):
+        with patch("builtins.print") as output:
+            pr_gate.convert_to_draft(FakeGitHub({"https://api.github.com/graphql": response}), "PR_1")
+        return output
+
+    def test_a_refused_conversion_is_reported(self):
+        self.convert({"errors": [{"message": "Resource not accessible by integration"}]}).assert_called_once_with(
+            "::warning::could not convert to draft: Resource not accessible by integration"
+        )
+
+    def test_a_successful_conversion_is_silent(self):
+        self.convert({"data": {"convertPullRequestToDraft": {"clientMutationId": None}}}).assert_not_called()
 
 
 class CommentTests(unittest.TestCase):

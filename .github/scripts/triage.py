@@ -194,7 +194,9 @@ class Environment:
 def environment_of(title: str, body: str, title_only: bool) -> Environment:
     if title_only:
         return Environment(strip_asides(title))
-    stated = [field_value(body, "operating system", "os", "environment")]
+    # The form asks for the system and its version in two fields; "Windows" and "11" belong together.
+    system = field_value(body, "operating system", "os", "environment")
+    stated = [f"{system} {field_value(body, 'operating system version')}".strip()]
     prose, versions = [title], []
     for line in body.splitlines():
         if re.search(r"wayland/|\.rs\b|crates/", line):

@@ -24,7 +24,10 @@
 <details><summary>Tests</summary>
 
 <!-- Ran: the commands and manual checks that ran. Not run: what you could not run, e.g. Windows-only code without a Windows build.
-     Tested: for a change under crates/ or vendor/, the app version and the OS, e.g. `Tested: 0.6.1 on Linux`. -->
+     Fill in the line below: the app version (Settings → Help) or `nightly`, and the OS with its version: `Linux (Fedora 43)`, `Windows 11` or `macOS 26`. "Linux" alone is not enough.
+     A change under crates/ or vendor/ without it goes back to draft and is not reviewed. Any other change: delete the line. -->
+
+Tested: APP_VERSION on OS_AND_VERSION
 
 </details>
 
