@@ -3,7 +3,7 @@ status: proposed
 date: 2026-12-17
 ---
 
-# ADR 0079: MCP calendar details have their own permission
+# ADR 0080: MCP calendar details have their own permission
 
 ## Context
 
