@@ -46,6 +46,8 @@ pub struct SignInBrowserForm {
     /// wait on `flatpak-spawn`, so they are read once here instead of on every redraw.
     saved: SignInBrowser,
     saved_usable: bool,
+    /// Bumped per availability check, so an older background answer does not overwrite a newer one.
+    availability_generation: u64,
     _subscription: Subscription,
 }
 
@@ -68,6 +70,7 @@ impl SignInBrowserForm {
             error: None,
             saved: saved.clone(),
             saved_usable: saved.is_usable(),
+            availability_generation: 0,
             _subscription: subscription,
         }
     }
@@ -76,6 +79,38 @@ impl SignInBrowserForm {
     fn refresh_saved(&mut self) {
         self.saved = SignInBrowser::load();
         self.saved_usable = self.saved.is_usable();
+    }
+
+    /// Checks whether the saved browser can still run, off the UI thread: on Flatpak the host
+    /// checks are subprocesses, and the drive can be back or gone while Settings is open.
+    pub(super) fn refresh_availability(&mut self, cx: &mut Context<Self>) {
+        let saved = SignInBrowser::load();
+        if saved == SignInBrowser::Automatic {
+            // Automatic never depends on a host check.
+            self.saved = saved;
+            self.saved_usable = true;
+            return;
+        }
+        self.saved = saved.clone();
+        self.availability_generation += 1;
+        let generation = self.availability_generation;
+        cx.spawn(async move |this, cx| {
+            let usable = cx
+                .background_executor()
+                .spawn(async move { saved.is_usable() })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.availability_generation != generation {
+                    return;
+                }
+                if this.saved_usable != usable {
+                    this.saved_usable = usable;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn on_input_event(
