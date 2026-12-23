@@ -723,7 +723,7 @@ auth:
     loading_chats: Je chats laden
     syncing: Nieuwe berichten synchroniseren
     opening: "%{title} openen"
-    cannot_reach: Teams is niet bereikbaar, opnieuw proberen
+    cannot_reach: Teams is niet bereikbaar, er wordt opnieuw geprobeerd
     personal_account_unsupported: Persoonlijke Microsoft-accounts worden nog niet ondersteund. Meld je aan met een werk- of schoolaccount. De app controleert dit eens per minuut opnieuw.
   banner:
     connecting: Verbinden...

@@ -1722,7 +1722,7 @@ impl Render for AppShell {
                     banner,
                     rail_space(window_width),
                     cx.listener(|this, _, _, cx| {
-                        this.state.update(cx, |state, _| {
+                        this.state.update(cx, |state, cx| {
                             if state.banner_action_signs_in()
                                 && let Some(browser) = &state.browser
                             {
@@ -1730,11 +1730,11 @@ impl Render for AppShell {
                                 // there the live retry sends a dead login to the
                                 // sign-in page, the window shows itself after it
                                 if cfg!(windows) {
-                                    state.retry_live();
+                                    state.retry_live(cx);
                                 }
                                 return;
                             }
-                            state.retry_live();
+                            state.retry_live(cx);
                         })
                     }),
                     cx.listener(|this, _, _, cx| {
