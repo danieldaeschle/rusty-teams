@@ -464,47 +464,49 @@ pub(super) fn tell_bound_camera(
     );
 }
 
-pub(super) fn tell_bound_share(
-    remote: &RemoteCall,
-    links: &BTreeMap<String, String>,
-    local_video: &LocalVideo,
-    requests: &mut DescriptionRequests,
-    timeline: &Timeline,
-) {
-    if !local_video.share_live() {
-        return;
-    }
-    tell_share_update(remote, links, local_video, requests, timeline);
-}
-
 /// Only a line we send on: Teams ends the call for a receive-only one.
 pub(super) fn tell_share_update(
     remote: &RemoteCall,
     links: &BTreeMap<String, String>,
     local_video: &LocalVideo,
+    replace_existing: bool,
     requests: &mut DescriptionRequests,
     timeline: &Timeline,
-) {
-    match mixer_share_update(local_video) {
+) -> Option<u32> {
+    match mixer_share_update(local_video, replace_existing) {
         Some(description) => {
             tell_media_descriptions(remote, links, description, requests, timeline)
         }
-        None => timeline.record(
-            "updateMediaDescriptions skipped",
-            "the share line only receives",
-        ),
+        None => {
+            timeline.record(
+                "updateMediaDescriptions skipped",
+                "the share line only receives",
+            );
+            None
+        }
     }
 }
 
-pub(super) fn mixer_share_update(video: &LocalVideo) -> Option<MediaDescription> {
+pub(super) fn mixer_share_update(
+    video: &LocalVideo,
+    replace_existing: bool,
+) -> Option<MediaDescription> {
     video
         .share_sending()
-        .then(|| mixer_share_description(video))
+        .then(|| mixer_share_description(video, replace_existing))
 }
 
-pub(super) fn mixer_share_description(video: &LocalVideo) -> MediaDescription {
+pub(super) fn mixer_share_description(
+    video: &LocalVideo,
+    replace_existing: bool,
+) -> MediaDescription {
     let mid = video.share_mid().unwrap_or_else(|| SHARE_MID.to_owned());
-    MediaDescription::share_line(mid, video.share_live())
+    let description = MediaDescription::share_line(mid, video.share_live());
+    if replace_existing {
+        description.with_replacement()
+    } else {
+        description
+    }
 }
 
 pub(super) async fn camera_devices(mode: VideoMode) -> Vec<CameraDevice> {
@@ -673,8 +675,8 @@ pub(super) fn tell_media_descriptions(
     description: MediaDescription,
     requests: &mut DescriptionRequests,
     timeline: &Timeline,
-) {
-    send_media_descriptions(remote, links, description, 0, requests, timeline);
+) -> Option<u32> {
+    send_media_descriptions(remote, links, description, 0, requests, timeline)
 }
 
 pub(super) fn send_media_descriptions(
@@ -684,41 +686,18 @@ pub(super) fn send_media_descriptions(
     resends: u8,
     requests: &mut DescriptionRequests,
     timeline: &Timeline,
-) {
+) -> Option<u32> {
     let Some(url) = links.get("updateMediaDescriptions").cloned() else {
         timeline.record("updateMediaDescriptions skipped", "no link from the mixer");
-        return;
+        return None;
     };
-    let request_id = requests.next_for(&description.mid);
-    let retargets_before = requests.retargets();
-    let refusals = requests.refusals();
-    let signaling = remote.signaling.clone();
-    let timeline = timeline.clone();
-    tokio::spawn(async move {
-        let mid = description.mid.clone();
-        let sent = format!("{mid} {} request {request_id}", description.direction);
-        match signaling
-            .update_media_descriptions(&url, &[description], request_id)
-            .await
-        {
-            Ok(DescriptionsAnswer::Accepted) => {}
-            Ok(DescriptionsAnswer::EscalationInProgress) => {
-                timeline.record(
-                    "updateMediaDescriptions failed",
-                    format!("{sent}: 491 escalation in progress"),
-                );
-                let _ = refusals.send(Refusal {
-                    mid,
-                    request_id,
-                    resends,
-                    retargets_before,
-                });
-            }
-            Err(error) => {
-                timeline.record("updateMediaDescriptions failed", format!("{sent}: {error}"))
-            }
-        }
-    });
+    Some(requests.enqueue(
+        remote.signaling.clone(),
+        url,
+        description,
+        resends,
+        timeline.clone(),
+    ))
 }
 
 pub(super) fn attach_share_line(

@@ -25,6 +25,46 @@ fn share_software_wanted_for(
         .flatten()
 }
 
+pub(super) fn reconcile_share_takeover(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) {
+    let conference_share_live = s.layout == Layout::Conference && s.local_video.share_live();
+    let held = s.local_hold || s.hold_asked();
+    if let Some(reason) = s.share_takeover.on_roster_update(
+        &s.roster,
+        &s.own_mri,
+        &s.participant.endpoint_id,
+        &s.participant.participant_id,
+        conference_share_live,
+        held,
+    ) {
+        timeline.record("screen share", reason.summary());
+        commands::stop_mixer_share(s, options, live, control, timeline);
+        send_receive_change(control, s.video.reselect(&s.roster));
+        return;
+    }
+    if !held
+        && let Some(deferred_content) = s.share_takeover.take_deferred_content_share()
+        && conference_share_live
+        && s.share_takeover.on_content_share_update(
+            Some(&deferred_content),
+            &s.own_mri,
+            true,
+            false,
+        )
+    {
+        timeline.record(
+            "screen share",
+            ShareStolenReason::RemoteContentShare.summary(),
+        );
+        commands::stop_mixer_share(s, options, live, control, timeline);
+    }
+}
+
 pub(super) fn sync_share_software_audio(
     s: &mut DriveState,
     options: &CallOptions,
@@ -473,6 +513,7 @@ pub(super) async fn promote_escalation(
         // Detach local senders before closing: otherwise peer.close can hang
         // while the camera/share capture threads still feed the old track.
         s.local_video.clear_lines();
+        s.media_description_request.reset_leg();
         replace_leg_media_links(&mut s.media_links, &pending.leg_links);
         if let (Some(sdp), Some(media)) = (&pending.recovery_answer, &pending.offered) {
             negotiate_video(
@@ -566,6 +607,7 @@ pub(super) async fn promote_escalation(
         if let Some(mid) = s.direct_video_mid.take() {
             s.video.router().set(&mid, None);
         }
+        let was_conference = s.layout == Layout::Conference;
         if let Some(media) = &s.offered {
             s.layout = Layout::Conference;
             s.layout_plan = media.plan.clone();
@@ -582,13 +624,20 @@ pub(super) async fn promote_escalation(
                 &mut s.media_description_request,
                 timeline,
             );
-            tell_bound_share(
-                &s.remote,
-                &s.media_links,
-                &s.local_video,
-                &mut s.media_description_request,
-                timeline,
-            );
+            if !was_conference && s.local_video.share_live() {
+                s.share_takeover.on_local_share_started(
+                    s.roster.other_screen_sharers(
+                        &s.own_mri,
+                        &s.participant.endpoint_id,
+                        &s.participant.participant_id,
+                    ),
+                    s.content_share.as_ref(),
+                    &s.own_mri,
+                );
+            } else {
+                s.share_takeover.on_new_media_leg();
+            }
+            commands::tell_bound_mixer_share(s, timeline);
         } else if let Some(answered) = answered {
             // Server escalation answered on a new peer: drop the old peer's
             // senders and bind the camera/share lines that stayed alive there.
@@ -637,13 +686,20 @@ pub(super) async fn promote_escalation(
                 &mut s.media_description_request,
                 timeline,
             );
-            tell_bound_share(
-                &s.remote,
-                &s.media_links,
-                &s.local_video,
-                &mut s.media_description_request,
-                timeline,
-            );
+            if !was_conference && s.local_video.share_live() {
+                s.share_takeover.on_local_share_started(
+                    s.roster.other_screen_sharers(
+                        &s.own_mri,
+                        &s.participant.endpoint_id,
+                        &s.participant.participant_id,
+                    ),
+                    s.content_share.as_ref(),
+                    &s.own_mri,
+                );
+            } else {
+                s.share_takeover.on_new_media_leg();
+            }
+            commands::tell_bound_mixer_share(s, timeline);
         } else {
             s.local_video.clear_lines();
         }
@@ -1664,6 +1720,19 @@ pub(super) async fn on_callback(
                     timeline.record("own media streams", own_streams.join("; "));
                     report.own_streams = own_streams;
                 }
+                let conference_share_live =
+                    s.layout == Layout::Conference && s.local_video.share_live();
+                if let Some(reason) = s.share_takeover.on_roster_update(
+                    &s.roster,
+                    &s.own_mri,
+                    &s.participant.endpoint_id,
+                    &s.participant.participant_id,
+                    conference_share_live,
+                    s.local_hold || s.hold_asked(),
+                ) {
+                    timeline.record("screen share", reason.summary());
+                    commands::stop_mixer_share(s, options, live, control, timeline);
+                }
                 send_receive_change(control, s.video.reselect(&s.roster));
                 if let Some(replacement) = s.roster.transfer_replacement(&s.own_mri)
                     && s.sent_replacement.as_ref() != Some(&replacement)
@@ -1774,11 +1843,27 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::ContentShareUpdate(body)) => {
+            let parsed = whiteboard::content_share(&body);
+            let conference_share_live =
+                s.layout == Layout::Conference && s.local_video.share_live();
+            if s.share_takeover.on_content_share_update(
+                parsed.as_ref(),
+                &s.own_mri,
+                conference_share_live,
+                s.local_hold || s.hold_asked(),
+            ) {
+                timeline.record(
+                    "screen share",
+                    ShareStolenReason::RemoteContentShare.summary(),
+                );
+                commands::stop_mixer_share(s, options, live, control, timeline);
+            }
             if whiteboard::apply_content_share_update(&mut s.content_share, &body) {
                 control.send(CallUpdate::Whiteboard(s.content_share.clone()));
             }
         }
         Ok(CallEvent::ContentShareEnd(body)) => {
+            s.share_takeover.on_content_share_ended(&body);
             if whiteboard::apply_content_share_end(&mut s.content_share, &body) {
                 control.send(CallUpdate::Whiteboard(None));
             }
@@ -1968,28 +2053,23 @@ pub(super) async fn on_callback(
                         ));
                         send_receive_change(control, s.video.reselect(&s.roster));
                     }
-                    if s.layout == Layout::Conference
-                        && s.media_links.get("updateMediaDescriptions") != old_update.as_ref()
-                        && s.local_video.has_lines()
-                    {
-                        s.send_capabilities = SendCapabilityReporter::default();
-                        if s.local_video.camera_on() {
-                            tell_bound_camera(
-                                &s.remote,
-                                &s.media_links,
-                                &s.local_video,
-                                &mut s.media_description_request,
-                                timeline,
-                            );
-                        }
-                        if s.local_video.share_live() {
-                            tell_bound_share(
-                                &s.remote,
-                                &s.media_links,
-                                &s.local_video,
-                                &mut s.media_description_request,
-                                timeline,
-                            );
+                    if s.media_links.get("updateMediaDescriptions") != old_update.as_ref() {
+                        s.media_description_request.reset_leg();
+                        if s.layout == Layout::Conference && s.local_video.has_lines() {
+                            s.send_capabilities = SendCapabilityReporter::default();
+                            if s.local_video.camera_on() {
+                                tell_bound_camera(
+                                    &s.remote,
+                                    &s.media_links,
+                                    &s.local_video,
+                                    &mut s.media_description_request,
+                                    timeline,
+                                );
+                            }
+                            if s.local_video.share_live() {
+                                s.share_takeover.on_new_media_leg();
+                                commands::tell_bound_mixer_share(s, timeline);
+                            }
                         }
                     }
                 }
