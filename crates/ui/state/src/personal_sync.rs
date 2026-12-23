@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chatsvc::personal::{
-    PersonalCookieTransport, conversations_page_url, fetch_conversations_page, fetch_folders,
-    fetch_messages, fetch_thread, fetch_updates, sync_token_from_updates,
+    MessagesPage, PersonalCookieTransport, conversations_page_url, fetch_conversations_page,
+    fetch_folders, fetch_messages_page, fetch_thread, fetch_updates, sync_token_from_updates,
 };
 use chatsvc::{Folder, FolderKind, Folders};
 use chrono::{DateTime, Utc};
@@ -16,7 +16,7 @@ use futures_util::{Stream, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use session::{PersonalAccountCheck, Session, SessionConfig, Transport};
-use store::{FolderRecord, MemberRecord, Store, UNKNOWN_USER_NAME};
+use store::{FolderRecord, MemberRecord, Store, SyncState, UNKNOWN_USER_NAME};
 use teams_core::native::{
     NativeMember, aggregator_members, chat_type, graph_chat, graph_chat_from_aggregator,
     graph_member, graph_message,
@@ -258,6 +258,7 @@ pub async fn supervise_personal(
             .await;
         // Lets the outbox send through the same page-fetch session once it is connected.
         let _ = events.send(BackendEvent::PersonalSession(session.clone()));
+        let mut live_user_notified = meta_text(&store, PERSONAL_CACHE_USER_LIVE).is_some();
         let lanes = lanes(&session);
         let connected_at = Instant::now();
         let mut first_pass = true;
@@ -268,6 +269,35 @@ pub async fn supervise_personal(
             ) {
                 SyncPersonalCheck::Continue => {
                     logged_sync_unverified = false;
+                    if !live_user_notified {
+                        if meta_text(&store, PERSONAL_CACHE_USER_LIVE).is_none() {
+                            remember_personal_cache_account(
+                                &store,
+                                &session,
+                                expected_personal_account.as_deref(),
+                            )
+                            .await;
+                        }
+                        if let Some(live_user) = meta_text(&store, PERSONAL_CACHE_USER_LIVE) {
+                            let stored_account = meta_text(&store, PERSONAL_CACHE_ACCOUNT);
+                            let stored_user = meta_text(&store, PERSONAL_CACHE_USER);
+                            let cached_user = meta_text(&store, META_USER_ID);
+                            let live_account = meta_text(&store, PERSONAL_CACHE_ACCOUNT_LIVE);
+                            if personal_cache_belongs_to_session(
+                                stored_account.as_deref(),
+                                stored_user.as_deref(),
+                                cached_user.as_deref(),
+                                expected_personal_account.as_deref(),
+                                live_account.as_deref(),
+                                Some(live_user.as_str()),
+                            ) {
+                                // Resume queued sends and receipts only when the discovered user
+                                // owns this cache.
+                                let _ = events.send(BackendEvent::PersonalSession(session.clone()));
+                                live_user_notified = true;
+                            }
+                        }
+                    }
                 }
                 SyncPersonalCheck::Skip => {
                     if !logged_sync_unverified {
@@ -1289,12 +1319,12 @@ async fn fetch_changed_messages(
     wanted.sort_by_key(|chat| std::cmp::Reverse(chat.last_message_at));
     let wanted = wanted.into_iter().map(|chat| chat.id.clone()).collect();
     let mut answers = std::pin::pin!(on_lanes(lanes, wanted, async |lane, chat_id: String| {
-        let messages = fetch_messages(lane, &chat_id).await;
-        (chat_id, messages)
+        let page = fetch_messages_page(lane, &chat_id, None).await;
+        (chat_id, page)
     }));
     while let Some((chat_id, answer)) = answers.next().await {
-        let natives = match answer {
-            Ok(messages) => messages,
+        let page = match answer {
+            Ok(page) => page,
             Err(error) => {
                 log::warn!("personal messages for {chat_id}: {error}");
                 if refused(&error) {
@@ -1303,7 +1333,8 @@ async fn fetch_changed_messages(
                 continue;
             }
         };
-        let records: Vec<_> = natives
+        let records: Vec<_> = page
+            .messages
             .iter()
             .filter_map(|native| {
                 let graph = graph_message(&chat_id, native)?;
@@ -1311,8 +1342,16 @@ async fn fetch_changed_messages(
             })
             .collect();
         if !records.is_empty() {
-            if let Err(error) = store.upsert_messages(&records) {
-                log::warn!("personal messages for {chat_id} not stored: {error}");
+            let newest = records.iter().map(|record| record.created_at).max();
+            if let Err(error) = store.upsert_messages_with_sync_state(
+                &chat_id,
+                &records,
+                false,
+                |state, prior_newest, _prior_oldest| {
+                    note_newest_page(state, &page, newest, prior_newest);
+                },
+            ) {
+                log::warn!("personal messages and cursor for {chat_id} not stored: {error}");
                 continue;
             }
             let _ = events.send(BackendEvent::Core(CoreEvent::MessagesChanged {
@@ -1322,6 +1361,179 @@ async fn fetch_changed_messages(
         read.insert(chat_id);
     }
     read
+}
+
+fn covered_from(page: &MessagesPage) -> Option<DateTime<Utc>> {
+    page.covered_from_ms
+        .and_then(DateTime::from_timestamp_millis)
+}
+
+/// Moves the paging state after a read of the newest page, whose newest message is `newest`.
+/// `prior_newest` is the newest stored message before it: only a cache without `newest_seen`
+/// needs it, as a message sent from here is stored without the ones before it being read.
+fn note_newest_page(
+    state: &mut SyncState,
+    page: &MessagesPage,
+    newest: Option<DateTime<Utc>>,
+    prior_newest: Option<DateTime<Utc>>,
+) {
+    let covered = covered_from(page);
+    let known = state.newest_seen.or(prior_newest);
+    let gap = page.next_url.is_some()
+        && matches!((covered, known), (Some(covered), Some(known)) if covered > known);
+    let first_read = state.older_cursor.is_none() && state.oldest_loaded.is_none();
+    if first_read || gap {
+        state.older_cursor = page.next_url.clone();
+        state.has_more = page.next_url.is_some();
+    }
+    // After a gap, stored messages before it show again once older pages reach them. A cache
+    // from before paging has no boundary and keeps showing all of its messages. Neither has a page
+    // that holds the whole chat: a reaction moves an old message past `covered`, and with no older
+    // page to read it would stay hidden.
+    if gap || (first_read && known.is_none() && state.has_more) {
+        state.oldest_loaded = covered.or(state.oldest_loaded);
+    }
+    state.newest_seen = state.newest_seen.max(newest);
+}
+
+/// Moves the paging state after a read of the older page at `cursor`. `oldest` is the oldest
+/// message stored now. A sync that moved the cursor meanwhile wins.
+fn note_older_page(
+    state: &mut SyncState,
+    page: &MessagesPage,
+    cursor: Option<&str>,
+    oldest: Option<DateTime<Utc>>,
+) {
+    if state.older_cursor.as_deref() != cursor {
+        return;
+    }
+    state.older_cursor = page.next_url.clone();
+    state.has_more = page.next_url.is_some();
+    state.oldest_loaded = if state.has_more {
+        let boundary = state.oldest_loaded.or(oldest);
+        boundary.into_iter().chain(covered_from(page)).min()
+    } else {
+        state.oldest_loaded.into_iter().chain(oldest).min()
+    };
+}
+
+async fn verify_older_history_owner(store: &Store, session: &Session) -> teams_core::Result<bool> {
+    let nonempty = |value: Option<String>| {
+        value
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+    };
+    let expected_account = nonempty(store.meta(PERSONAL_CACHE_ACCOUNT)?);
+    let expected_user =
+        nonempty(store.meta(PERSONAL_CACHE_USER)?).or(nonempty(store.meta(META_USER_ID)?));
+    if expected_account.is_none() && expected_user.is_none() {
+        return Err(teams_core::Error::Folders(
+            "personal cache owner is not verified yet".to_owned(),
+        ));
+    }
+    if let Some(account) = expected_account.as_deref() {
+        match check_personal_session(session, Some(account)).await {
+            PersonalAccountCheck::Match => {}
+            PersonalAccountCheck::Mismatch => return Ok(false),
+            PersonalAccountCheck::Unverified => {
+                return Err(teams_core::Error::Folders(
+                    "personal account could not be verified yet".to_owned(),
+                ));
+            }
+        }
+    }
+    let live_user = if expected_account.is_none() {
+        // Teams-user-ID-only caches must verify the live user on the current session instead of
+        // trusting a persisted `personal.user.live` value from an earlier connection, and must
+        // retry discovery if startup probes failed.
+        match probe_personal_user_id(session).await {
+            Some(user) => {
+                let _ = store.set_meta(PERSONAL_CACHE_USER_LIVE, &user);
+                Some(user)
+            }
+            None => {
+                return Err(teams_core::Error::Folders(
+                    "personal user identity could not be verified yet".to_owned(),
+                ));
+            }
+        }
+    } else {
+        match nonempty(store.meta(PERSONAL_CACHE_USER_LIVE)?) {
+            Some(user) => Some(user),
+            None => probe_personal_user_id(session).await.inspect(|user| {
+                let _ = store.set_meta(PERSONAL_CACHE_USER_LIVE, user);
+            }),
+        }
+    };
+    if let (Some(expected), Some(live)) = (expected_user.as_deref(), live_user.as_deref()) {
+        if expected != live {
+            return Ok(false);
+        }
+    } else if expected_account.is_none() {
+        return Err(teams_core::Error::Folders(
+            "personal user identity could not be verified yet".to_owned(),
+        ));
+    }
+    Ok(true)
+}
+
+/// Loads one older page of messages for a personal chat on demand when the user scrolls up,
+/// storing the fetched messages in SQLite so future opens are served from cache.
+pub async fn load_older_personal(
+    session: Session,
+    store: Arc<Store>,
+    conversation_id: String,
+) -> teams_core::Result<Vec<store::MessageRecord>> {
+    if !verify_older_history_owner(&store, &session).await? {
+        return Ok(Vec::new());
+    }
+    let existing_state = store.sync_state(&conversation_id)?;
+    if let Some(state) = &existing_state
+        && !state.has_more
+        && state.older_cursor.is_none()
+    {
+        return Ok(Vec::new());
+    }
+    let cursor = existing_state
+        .as_ref()
+        .and_then(|state| state.older_cursor.clone());
+    let previously_oldest = existing_state
+        .as_ref()
+        .and_then(|state| state.oldest_loaded);
+    let transport = PersonalCookieTransport::new(&session);
+    let page = fetch_messages_page(&transport, &conversation_id, cursor.as_deref()).await?;
+    if !verify_older_history_owner(&store, &session).await? {
+        return Ok(Vec::new());
+    }
+    let records: Vec<_> = page
+        .messages
+        .iter()
+        .filter_map(|native| {
+            let graph = graph_message(&conversation_id, native)?;
+            message_record(&conversation_id, &graph)
+        })
+        .collect();
+    let oldest = records.iter().map(|record| record.created_at).min();
+    store.upsert_messages_with_sync_state(
+        &conversation_id,
+        &records,
+        true,
+        |state, _prior_newest, prior_oldest| {
+            let oldest = prior_oldest.into_iter().chain(oldest).min();
+            note_older_page(state, &page, cursor.as_deref(), oldest);
+        },
+    )?;
+    // When seeding cursor for an already-cached chat, return only newly-discovered older records
+    // (or the batch if we had no prior oldest timestamp) so the spinner stops immediately.
+    if cursor.is_none()
+        && let Some(previously_oldest) = previously_oldest
+    {
+        return Ok(records
+            .into_iter()
+            .filter(|record| record.created_at < previously_oldest)
+            .collect());
+    }
+    Ok(records)
 }
 
 /// Backfills `last_message_preview` / `last_message_deleted` from the newest stored message
@@ -1423,6 +1635,11 @@ async fn remember_personal_cache_account(store: &Store, session: &Session, expec
         .map(str::trim)
         .filter(|account| !account.is_empty());
     let live_user = probe_personal_user_id(session).await;
+    if live_user.is_none() {
+        // Clear any previous connection's live user id so a failed probe cannot authorize
+        // later writes using stale identity metadata.
+        let _ = store.set_meta(PERSONAL_CACHE_USER_LIVE, "");
+    }
     bind_personal_cache_identity(store, live_account, live_user.as_deref());
 }
 
@@ -2166,6 +2383,94 @@ mod tests {
         assert_eq!(chats_to_read(&store), waiting);
         set_chats_to_read(&store, &HashSet::new());
         assert!(chats_to_read(&store).is_empty());
+    }
+
+    fn at_ms(ms: i64) -> Option<DateTime<Utc>> {
+        DateTime::from_timestamp_millis(ms)
+    }
+
+    fn page(covered_from_ms: i64, next_url: Option<&str>) -> MessagesPage {
+        MessagesPage {
+            messages: Vec::new(),
+            next_url: next_url.map(str::to_owned),
+            covered_from_ms: Some(covered_from_ms),
+        }
+    }
+
+    #[test]
+    fn a_message_sent_from_here_does_not_hide_the_ones_missed_before_it() {
+        let mut state = SyncState::default();
+        note_newest_page(&mut state, &page(101, Some("below 101")), at_ms(150), None);
+        assert_eq!(state.oldest_loaded, at_ms(101));
+
+        // 151 to 201 arrived, 202 was sent from here and stored; the page starts at 153.
+        note_newest_page(
+            &mut state,
+            &page(153, Some("below 153")),
+            at_ms(202),
+            at_ms(202),
+        );
+        assert_eq!(state.older_cursor.as_deref(), Some("below 153"));
+        assert_eq!(state.oldest_loaded, at_ms(153));
+        assert_eq!(state.newest_seen, at_ms(202));
+
+        // The next page reaches what was read before.
+        note_older_page(
+            &mut state,
+            &page(103, Some("below 103")),
+            Some("below 153"),
+            at_ms(101),
+        );
+        assert_eq!(state.oldest_loaded, at_ms(103));
+        // A page read for a cursor that a sync replaced changes nothing.
+        let before = state.clone();
+        note_older_page(&mut state, &page(51, None), Some("below 153"), at_ms(1));
+        assert_eq!(state, before);
+        note_older_page(&mut state, &page(3, None), Some("below 103"), at_ms(1));
+        assert_eq!((state.has_more, state.oldest_loaded), (false, at_ms(1)));
+    }
+
+    #[test]
+    fn a_page_with_the_whole_chat_hides_none_of_its_messages() {
+        // Created at 100 and 200; a reaction moved the first one's last change to 300.
+        let mut state = SyncState::default();
+        note_newest_page(&mut state, &page(200, None), at_ms(200), None);
+        assert_eq!((state.oldest_loaded, state.has_more), (None, false));
+
+        // The chat grew past one page: older messages can be read, and none are hidden.
+        note_newest_page(
+            &mut state,
+            &page(150, Some("below 150")),
+            at_ms(400),
+            at_ms(200),
+        );
+        assert_eq!((state.oldest_loaded, state.has_more), (None, true));
+        assert_eq!(state.older_cursor.as_deref(), Some("below 150"));
+    }
+
+    #[test]
+    fn a_page_that_reaches_the_known_messages_keeps_the_older_cursor() {
+        let mut state = SyncState::default();
+        note_newest_page(&mut state, &page(101, Some("below 101")), at_ms(150), None);
+        note_newest_page(
+            &mut state,
+            &page(120, Some("below 120")),
+            at_ms(170),
+            at_ms(150),
+        );
+        assert_eq!(state.older_cursor.as_deref(), Some("below 101"));
+        assert_eq!(state.oldest_loaded, at_ms(101));
+
+        // A cache from before paging keeps showing its messages.
+        let mut upgraded = SyncState::default();
+        note_newest_page(
+            &mut upgraded,
+            &page(120, Some("below 120")),
+            at_ms(170),
+            at_ms(150),
+        );
+        assert_eq!(upgraded.oldest_loaded, None);
+        assert_eq!(upgraded.older_cursor.as_deref(), Some("below 120"));
     }
 
     #[tokio::test]

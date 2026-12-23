@@ -35,7 +35,10 @@ impl Store {
     }
 }
 
-fn read_sync_state(connection: &Connection, conversation_id: &str) -> Result<Option<SyncState>> {
+pub(crate) fn read_sync_state(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Option<SyncState>> {
     let state = connection
         .query_row(
                 "SELECT newest_seen, oldest_loaded, has_more, older_cursor, delta_link FROM sync_state WHERE conversation_id = ?1",
@@ -54,7 +57,7 @@ fn read_sync_state(connection: &Connection, conversation_id: &str) -> Result<Opt
     Ok(state)
 }
 
-fn write_sync_state(
+pub(crate) fn write_sync_state(
     connection: &Connection,
     conversation_id: &str,
     state: &SyncState,
