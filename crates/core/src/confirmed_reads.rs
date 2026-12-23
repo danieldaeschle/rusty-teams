@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use chatsvc::ConversationState;
 use chrono::{DateTime, Utc};
 use store::ChatRecord;
 
 /// The longest a read mark the server accepted outweighs a chat listing that does not show it.
 const CONFIRMED_READ_GRACE: Duration = Duration::from_secs(300);
 
-/// Read marks the server accepted from this app, by chat id. A chat listing fetched before the
+/// Read marks the server accepted from this app, by chat or channel id. A listing fetched before the
 /// read mark landed, or one that lags behind it, would otherwise bring the unread badge back.
 #[derive(Default)]
 pub(crate) struct ConfirmedReads(HashMap<String, (DateTime<Utc>, Instant)>);
@@ -26,9 +27,7 @@ impl ConfirmedReads {
     /// ends the override. A message newer than the confirmed read mark still makes the chat
     /// unread.
     pub(crate) fn apply(&mut self, records: &mut [ChatRecord], now: Instant) {
-        self.0.retain(|_, (_, confirmed_at)| {
-            now.duration_since(*confirmed_at) < CONFIRMED_READ_GRACE
-        });
+        self.drop_expired(now);
         for record in records.iter_mut() {
             let Some((read_up_to, _)) = self.0.get(&record.id).copied() else {
                 continue;
@@ -45,6 +44,28 @@ impl ConfirmedReads {
             record.unread =
                 record.unread && record.last_message_at.is_some_and(|at| at > read_up_to);
         }
+    }
+
+    /// The same for the read marks chatsvc lists: unread and mentions are worked out from them.
+    pub(crate) fn apply_to_states(&mut self, states: &mut [ConversationState], now: Instant) {
+        self.drop_expired(now);
+        for state in states.iter_mut() {
+            let Some((read_up_to, _)) = self.0.get(&state.id) else {
+                continue;
+            };
+            let read_up_to_ms = read_up_to.timestamp_millis();
+            if state.read.consumed_until_ms >= read_up_to_ms {
+                self.0.remove(&state.id);
+                continue;
+            }
+            state.read.consumed_until_ms = read_up_to_ms;
+        }
+    }
+
+    fn drop_expired(&mut self, now: Instant) {
+        self.0.retain(|_, (_, confirmed_at)| {
+            now.duration_since(*confirmed_at) < CONFIRMED_READ_GRACE
+        });
     }
 }
 
@@ -114,5 +135,30 @@ mod tests {
         confirmed.forget("chat-1");
         confirmed.apply(&mut records, now);
         assert!(records[0].unread);
+    }
+
+    #[test]
+    fn a_lagging_state_is_raised_until_the_server_shows_the_read_mark() {
+        let state = |read: u32| ConversationState {
+            id: "channel-1".into(),
+            read: chatsvc::ReadHorizon {
+                consumed_until_ms: at(read).timestamp_millis(),
+                last_message_ms: at(10).timestamp_millis(),
+                ..chatsvc::ReadHorizon::default()
+            },
+            ..ConversationState::default()
+        };
+        let now = Instant::now();
+        let mut confirmed = ConfirmedReads::default();
+        confirmed.confirm("channel-1", at(10), now);
+
+        let mut lagging = [state(2)];
+        confirmed.apply_to_states(&mut lagging, now);
+        assert!(!lagging[0].read.is_unread("me"));
+
+        let mut after = [state(2)];
+        confirmed.apply_to_states(&mut [state(10)], now);
+        confirmed.apply_to_states(&mut after, now);
+        assert!(after[0].read.is_unread("me"));
     }
 }

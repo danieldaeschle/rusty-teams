@@ -739,19 +739,33 @@ impl<R: Remote> SyncEngine<R> {
 
     async fn mark_channel_read(&self, channel_id: &str) -> Result<()> {
         let now = Utc::now();
-        let last_message_at = self
+        let listed_at = self
             .store
             .channel(channel_id)?
-            .and_then(|channel| channel.last_message_at)
+            .and_then(|channel| channel.last_message_at);
+        // A live post is stored, and its notification shown, before the next listing moves the
+        // channel's time.
+        let last_message_at = listed_at
+            .max(self.store.newest_message_at(channel_id)?)
             .unwrap_or(now);
+        let started = std::time::Instant::now();
         self.remote
-            .set_read_horizon(
-                channel_id,
-                &chatsvc::read_horizon::read_up_to(last_message_at, now),
-            )
+            .set_read_horizon(channel_id, &read_horizon::read_up_to(last_message_at, now))
             .await?;
-        self.store.mark_channel_read(channel_id)?;
-        self.store.clear_channel_mentions(channel_id)?;
+        let accepted = std::time::Instant::now();
+        log::info!(
+            "channel read mark accepted in {} ms, {} ms ahead of the channel list",
+            accepted.duration_since(started).as_millis(),
+            listed_at.map_or(0, |listed_at| (last_message_at - listed_at)
+                .num_milliseconds())
+        );
+        {
+            // Held until the store has it: a refresh with older states must not write in between.
+            let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
+            confirmed.confirm(channel_id, last_message_at, accepted);
+            self.store.mark_channel_read(channel_id)?;
+            self.store.clear_channel_mentions(channel_id)?;
+        }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }

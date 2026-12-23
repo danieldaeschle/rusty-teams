@@ -197,3 +197,80 @@ async fn a_failed_read_mark_leaves_the_channel_unread() {
     engine.mark_read(CHANNEL).await.unwrap();
     assert!(!unread());
 }
+
+/// The post at minute 31 is new; the listing has the channel read up to `read` with its newest
+/// post at `last_message`.
+fn list_channel(fake: &Fake, last_message: i64, read: i64) {
+    let ms = |minute| (base() + Duration::minutes(minute)).timestamp_millis();
+    *fake.read_states.lock().unwrap() = vec![(
+        CHANNEL.to_owned(),
+        chatsvc::ReadHorizon {
+            consumed_until_ms: ms(read),
+            last_message_ms: ms(last_message),
+            last_message_from: Some("8:orgid:user-ada".to_owned()),
+            ..chatsvc::ReadHorizon::default()
+        },
+    )];
+}
+
+/// As from the notification of a live post, which shows before the next sidebar refresh.
+#[tokio::test]
+async fn a_channel_marked_read_before_the_next_refresh_is_read_up_to_the_new_post() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    list_channel(&fake, 20, 20);
+    engine.refresh_sidebar().await.unwrap();
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    engine.mark_read(CHANNEL).await.unwrap();
+
+    let new_post = base() + Duration::minutes(31);
+    let call = fake.calls().last().unwrap().clone();
+    assert!(
+        call.starts_with(&format!(
+            "read horizon {CHANNEL} {};",
+            new_post.timestamp_millis()
+        )),
+        "{call}"
+    );
+}
+
+#[tokio::test]
+async fn a_refresh_under_way_does_not_undo_a_channel_read_mark() {
+    let fake = Arc::new(Fake::default());
+    let engine = Arc::new(channel_engine(&fake).await);
+    let unread = || engine.store().channel(CHANNEL).unwrap().unwrap().unread;
+    list_channel(&fake, 31, 20);
+    engine.refresh_sidebar().await.unwrap();
+    assert!(unread());
+
+    // The refresh has the channel's state from before the read mark and waits for the feed.
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    *fake.pause_activity_feed.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let refresh = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.refresh_sidebar().await }
+    });
+    entered.notified().await;
+    engine.mark_read(CHANNEL).await.unwrap();
+    list_channel(&fake, 31, 31);
+    release.notify_one();
+    refresh.await.unwrap().unwrap();
+
+    assert!(!unread());
+}
+
+#[tokio::test]
+async fn a_newer_post_after_a_channel_read_mark_is_unread() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    list_channel(&fake, 31, 20);
+    engine.refresh_sidebar().await.unwrap();
+    engine.mark_read(CHANNEL).await.unwrap();
+
+    list_channel(&fake, 40, 20);
+    engine.refresh_sidebar().await.unwrap();
+
+    assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+}

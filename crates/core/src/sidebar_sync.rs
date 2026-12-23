@@ -79,7 +79,7 @@ impl<R: Remote> SyncEngine<R> {
         let mut complete = false;
         let mut continuation = None;
         // The first page does not depend on the other three, so fetch it alongside them.
-        let (states, app_horizon_ms, mentions, first_page) = tokio::join!(
+        let (mut states, app_horizon_ms, mentions, first_page) = tokio::join!(
             self.refresh_chat_states(),
             self.refresh_app_channel_horizon(),
             self.refresh_activity_feed(),
@@ -122,6 +122,12 @@ impl<R: Remote> SyncEngine<R> {
             // A mark-all response can arrive while the sidebar's requests are in flight.
             let known = self.app_channel_horizon_ms.lock().unwrap();
             let horizon = app_horizon_ms.max(*known);
+            // So can the answer to a channel's own read mark. Held until the states are stored.
+            let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
+            confirmed.apply_to_states(
+                states.as_deref_mut().unwrap_or_default(),
+                std::time::Instant::now(),
+            );
             self.apply_channel_read_states(states.as_deref(), &my_user_id, horizon);
             self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, horizon);
         }
@@ -247,9 +253,14 @@ impl<R: Remote> SyncEngine<R> {
         let Ok(my_user_id) = self.my_user_id().await else {
             return;
         };
-        let (states, mentions) =
+        let (mut states, mentions) =
             tokio::join!(self.refresh_chat_states(), self.refresh_activity_feed());
         let known = self.app_channel_horizon_ms.lock().unwrap();
+        let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
+        confirmed.apply_to_states(
+            states.as_deref_mut().unwrap_or_default(),
+            std::time::Instant::now(),
+        );
         self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, *known);
         let _ = self.events.send(CoreEvent::SidebarChanged);
     }
