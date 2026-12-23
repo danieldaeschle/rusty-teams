@@ -45,7 +45,8 @@ pub enum RemoteCommand {
     Input(String),
     EchoCall,
     Hold(bool),
-    /// A Teams message link to open at that message (`--open-link` of a second process).
+    /// A Teams link another app or a second process (`--open-link`) opens with this one: a message
+    /// link opens at that message, a meeting link shows its pre-join screen.
     OpenLink(String),
 }
 
@@ -155,7 +156,13 @@ impl AppState {
             Some(RemoteCommand::Input(name)) => self.switch_input_for_test(&name),
             Some(RemoteCommand::EchoCall) => self.start_test_call(cx),
             Some(RemoteCommand::Hold(hold)) => self.send_call_command(CallCommand::Hold(hold)),
-            Some(RemoteCommand::OpenLink(link)) => self.open_message_link(&link, cx),
+            Some(RemoteCommand::OpenLink(link)) => {
+                if teams_core::opened_meeting_link(&link).is_some() {
+                    self.open_teams_link(&link, cx);
+                } else {
+                    self.open_message_link(&link, cx);
+                }
+            }
             Some(RemoteCommand::Stats(path)) => {
                 write_stats(std::path::Path::new(&path), &self.call_stats().to_string());
             }
@@ -234,12 +241,13 @@ impl AppState {
         self.jump_to_message(selection, message_id, cx);
     }
 
-    /// The link still waiting for its chat, for the next process of a restart (org switch, update).
+    /// The link still waiting for its chat or for calls, for the next process of a restart (org switch, update).
     pub fn pending_link_to_keep(&self) -> Option<&str> {
         self.pending_link
             .as_ref()
             .filter(|pending| pending.since.elapsed() < LINK_WAIT)
             .map(|pending| pending.link.as_str())
+            .or_else(|| self.waiting_link())
     }
 
     /// The conversation never showed up: the window stays where it is and says so.
