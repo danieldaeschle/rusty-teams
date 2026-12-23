@@ -1747,8 +1747,10 @@ impl ServerHandler for TeamsTools {
         request: CustomRequest,
         context: RequestContext<RoleServer>,
     ) -> Result<CustomResult, ErrorData> {
-        let supported = supports_cache_hints(&context);
         if request.method.starts_with("events/") {
+            // Not on the read-only endpoint, as `get_info` says: they tell what became of the
+            // drafts of every agent.
+            let supported = supports_cache_hints(&context) && !self.read_only;
             // As for a tool call, see `call_with_outcomes`.
             let caller = authenticated_caller(&context);
             let credential = caller.credential();

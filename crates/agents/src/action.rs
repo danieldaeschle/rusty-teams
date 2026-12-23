@@ -678,7 +678,7 @@ mod tests {
             assert_eq!(panel(&preset.command), preset.command);
         }
         assert_eq!(
-            panel("hermes chat --yolo -c mine --oneshot -Q -q {prompt}"),
+            panel("hermes chat --yolo --accept-hooks -c mine --oneshot -Q -q {prompt}"),
             "hermes chat --oneshot -Q -q {prompt}"
         );
         assert_eq!(

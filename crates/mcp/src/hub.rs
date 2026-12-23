@@ -1626,12 +1626,17 @@ impl AgentHub {
         self.lock().outcomes.listening(writer, Instant::now())
     }
 
-    /// A poll proves the connection is still listening, even when nothing is delivered.
-    pub fn note_poll(&self, writers: &[String]) {
+    /// A poll proves the connection is still listening, even when nothing is delivered. False,
+    /// with nothing noted, once `credential` was taken back ([`AgentHub::call_live`]).
+    pub fn note_poll(&self, credential: Option<&str>, writers: &[String]) -> bool {
         // Only the in-memory listening time changes, so this needs no store write.
         let mut state = self.lock();
+        if !self.live(&state, credential) {
+            return false;
+        }
         let writers = writers_now(&state, writers);
         state.outcomes.touch(&writers, Instant::now());
+        true
     }
 
     /// The writer a revision belongs to, also for one saved before writers were stored.

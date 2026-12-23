@@ -240,7 +240,10 @@ fn meeting_payload() -> Value {
         "properties": {
             "proposal_id": {"type": "string"},
             "outcome": {"type": "string"},
-            "join_url": {"type": ["string", "null"]}
+            "join_url": {
+                "type": ["string", "null"],
+                "description": "Only for the session or connection that proposed the meeting."
+            }
         },
         "required": ["proposal_id", "outcome"]
     })
@@ -473,7 +476,10 @@ fn poll(
         ));
     }
     // A poll means the connection is still there, even when the answer is empty.
-    hub.note_poll(writers);
+    let taken_back = || ErrorData::invalid_request(crate::tools::TAKEN_BACK, None);
+    if !hub.note_poll(credential, writers) {
+        return Err(taken_back());
+    }
     let epoch = hub.events_epoch().to_owned();
     let current = hub.events_cursor();
     let cursor = match params.cursor {
@@ -605,7 +611,7 @@ fn poll(
         })
         .collect();
     if !hub.forget_outcomes_if_live(credential, &delivered, writers) {
-        return Err(ErrorData::invalid_request(crate::tools::TAKEN_BACK, None));
+        return Err(taken_back());
     }
     Ok(poll_result(
         matching,

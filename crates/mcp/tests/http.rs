@@ -347,7 +347,17 @@ impl Harness {
     }
 
     async fn discovery_client(&self) -> RunningService<rmcp::RoleClient, ClientConfig> {
-        let transport = self.transport();
+        self.discovery_client_at(self.url(), TOKEN).await
+    }
+
+    async fn discovery_client_at(
+        &self,
+        url: String,
+        token: &str,
+    ) -> RunningService<rmcp::RoleClient, ClientConfig> {
+        let transport = StreamableHttpClientTransport::from_config(
+            StreamableHttpClientTransportConfig::with_uri(url).auth_header(token),
+        );
         ClientConfig::default()
             .serve_with_lifecycle(
                 transport,
@@ -3182,11 +3192,11 @@ async fn a_meeting_result_reaches_only_the_run_that_proposed_it() {
 }
 
 #[tokio::test]
-async fn the_read_only_endpoint_serves_no_skills() {
+async fn the_read_only_endpoint_serves_no_skills_and_no_events() {
     let harness = Harness::start(false).await;
     let token = harness.hub.tokens().read_only("panel");
     let url = format!("http://{}{}", harness.server.addr, mcp::READ_ONLY_PATH);
-    let client = harness.client_at(url, &token).await;
+    let client = harness.client_at(url.clone(), &token).await;
     let capabilities = &client.peer_info().unwrap().capabilities;
     assert!(capabilities.tools.is_some());
     assert!(capabilities.resources.is_none());
@@ -3195,6 +3205,18 @@ async fn the_read_only_endpoint_serves_no_skills() {
     assert!(client.list_skills(None).await.is_err());
     let skill = GetSkillRequestParams::new("skill://teams-catch-up/SKILL.md");
     assert!(client.get_skill(skill).await.is_err());
+    let events = harness.discovery_client_at(url, &token).await;
+    for (method, params) in [
+        ("events/list", json!({})),
+        ("events/poll", json!({"name": "teams.proposal_resolved"})),
+    ] {
+        let request = ClientRequest::CustomRequest(CustomRequest::new(method, Some(params)));
+        let error = events.send_request(request).await.unwrap_err();
+        let rmcp::ServiceError::McpError(error) = error else {
+            panic!("expected MCP error");
+        };
+        assert_eq!(error.code, ErrorCode::METHOD_NOT_FOUND, "{method}");
+    }
 }
 
 fn own_message(message_id: &str) -> MessageRecord {

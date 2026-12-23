@@ -269,12 +269,13 @@ const UNATTENDED_VALUE_FLAGS: [&str; 5] = [
 
 /// The same for the short forms and the options of one program only, and whether they take a
 /// value: another program's `-y` or `-a` is its own (`gemini --help`, `kiro-cli chat --help`).
-const PROGRAM_UNATTENDED_FLAGS: [(&[&str], &str, bool); 5] = [
+const PROGRAM_UNATTENDED_FLAGS: [(&[&str], &str, bool); 6] = [
     (&["gemini", "qwen", "kimi"], "-y", false),
     (&["kimi"], "--yes", false),
     (&["kimi"], "--afk", false),
     (&["gemini", "qwen"], "--allowed-tools", true),
     (&["kiro-cli", "kiro", "q"], "-a", false),
+    (&["hermes"], "--accept-hooks", false),
 ];
 
 /// The arguments of an agent without the options that switch its permission requests off. The
