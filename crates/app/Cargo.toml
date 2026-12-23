@@ -26,14 +26,17 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 rustc-hash = "2"
 
 [dependencies]
+app-agents-state.workspace = true
 app-agents.workspace = true
 app-base.workspace = true
+app-calendar-state.workspace = true
 app-calendar.workspace = true
 app-call-model.workspace = true
 app-call.workspace = true
 app-cards.workspace = true
 app-composer.workspace = true
 app-conversation.workspace = true
+app-desktop.workspace = true
 app-notify.workspace = true
 app-people.workspace = true
 app-settings.workspace = true

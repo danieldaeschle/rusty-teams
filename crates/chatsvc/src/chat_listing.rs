@@ -95,11 +95,7 @@ impl<T: MessageTransport> ChatListing<T> {
     }
 
     pub async fn conversation(&self, conversation_id: &str) -> Result<Value> {
-        let url = format!(
-            "{}/{}?{VIEW}",
-            self.conversations_url(),
-            encode(conversation_id)
-        );
+        let url = crate::conversations::thread_url(&self.region, conversation_id);
         self.get(&url).await
     }
 
@@ -360,7 +356,7 @@ fn arrival_ms(message: &Value) -> Option<i64> {
 }
 
 /// When the message last changed: its `version`, else its arrival.
-fn change_ms(message: &Value) -> Option<i64> {
+pub(crate) fn change_ms(message: &Value) -> Option<i64> {
     message
         .get("version")
         .and_then(crate::json_id::id_text)

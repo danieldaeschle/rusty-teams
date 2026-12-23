@@ -90,6 +90,10 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         last_event_system,
         keeps_stored_preview,
         without_last_message: chat.last_message_preview.is_none(),
+        keeps_stored_time: chat
+            .last_message_preview
+            .as_ref()
+            .is_some_and(|message| !crate::preview::listed_message_moves_the_chat(message)),
         picture_url: chat.picture_url.clone(),
         picture_known: chat.picture_known,
         read_from_server: true,
@@ -225,7 +229,7 @@ pub(crate) fn body_html(message: &Message) -> String {
 /// Only that exact form stays raw; all other text is escaped.
 fn text_body_to_html(text: &str) -> String {
     static MARKER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"<attachment id="[A-Za-z0-9_.:-]{1,200}"></attachment>"#).unwrap()
+        Regex::new(r#"<attachment id="[A-Za-z0-9_.:!-]{1,200}"></attachment>"#).unwrap()
     });
     let mut html = String::with_capacity(text.len());
     let mut position = 0;
@@ -401,6 +405,20 @@ mod tests {
             assert!(record.keeps_stored_preview);
             assert_eq!(record.last_message_preview, None);
             assert_eq!(record.preview_at, None);
+            assert!(record.keeps_stored_time, "{detail}");
+        }
+    }
+
+    #[test]
+    fn a_listed_message_or_addition_moves_the_chat() {
+        for preview in [
+            json!({"id": "1", "messageType": "message", "createdDateTime": "2026-11-02T14:41:00Z",
+                "body": {"contentType": "html", "content": "<p>hi</p>"}}),
+            json!({"id": "1", "messageType": "systemEventMessage", "createdDateTime": "2026-11-02T14:41:00Z",
+                "eventDetail": {"@odata.type": "#microsoft.graph.membersAddedEventMessageDetail", "members": [{"id": "u"}]}}),
+        ] {
+            let record = chat_record(&chat_with_preview(preview), "me");
+            assert!(!record.keeps_stored_time);
         }
     }
 
@@ -781,6 +799,14 @@ mod tests {
         );
         assert!(!nested.body_html.contains("<attachment"));
         assert!(!nested.body_html.contains("<script"));
+    }
+
+    #[test]
+    fn text_body_keeps_onedrive_bang_attachment_marker_raw() {
+        let marker = r#"<attachment id="0000000000000000!s1234567890abcdef"></attachment>"#;
+        let record = text_message_record(marker, json!([]));
+        assert_eq!(record.body_html, marker);
+        assert!(!record.body_html.contains("&lt;"));
     }
 
     #[test]
