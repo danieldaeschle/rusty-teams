@@ -263,7 +263,7 @@ pub struct Composer {
     pending_style: Option<TypingStyle>,
     history: Vec<HistoryStep>,
     history_index: usize,
-    stashed_history: Option<(Vec<HistoryStep>, usize)>,
+    stashed_history: Option<(Vec<HistoryStep>, usize, HashMap<String, MentionInput>)>,
     /// The history step of a rich paste whose pictures are still loading.
     paste_step: Option<usize>,
     pasted_markdown: Option<String>,
