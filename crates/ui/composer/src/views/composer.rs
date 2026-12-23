@@ -1474,7 +1474,8 @@ impl Composer {
             };
         match chatsvc::custom_emoji(glyph) {
             Some(_) if !into_code => {
-                let style = self.pending_style.take();
+                let start = range.start;
+                let style = self.pending_style.take().filter(|style| style.at == start);
                 let before = self.draft.clone();
                 let end = self.draft.replace_with_custom_emoji(range, glyph);
                 self.finish_conversion(before, end, window, cx);
