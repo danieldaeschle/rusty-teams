@@ -15,7 +15,7 @@ use crate::latest::Latest;
 use crate::mask::Mask;
 use crate::matte::{Matte, Planes, refine};
 use crate::motion::{LumaGrid, estimate, propagate, warp};
-use crate::segmentation::LadderSegmenter;
+use crate::segmentation::{LadderSegmenter, PreferredSegmenter};
 use crate::standout::Cutout;
 
 const CHANNELS: usize = 4;
@@ -221,6 +221,11 @@ impl BlurSettings {
         if !standout {
             self.set_cutout(None);
         }
+    }
+
+    /// Whether anything needs to know where the person is.
+    pub fn wants_mask(&self) -> bool {
+        self.standout() || self.background() != BackgroundMode::Off || self.effects().needs_mask()
     }
 
     pub fn standout(&self) -> bool {
@@ -728,7 +733,7 @@ impl MaskSource {
         Ok(Self::spawn(|shared| {
             let mut ladder = LadderSegmenter::new().ok()?;
             ladder.await_choice(|| shared.inbox.is_closed());
-            Some(ladder)
+            Some(PreferredSegmenter::new(ladder))
         }))
     }
 
@@ -1551,6 +1556,38 @@ mod tests {
         assert!(
             !processed.contains(&20) || !processed.contains(&30),
             "stale frames pile up: {processed:?}"
+        );
+    }
+
+    struct FlickeringSegmenter {
+        frames: u32,
+    }
+
+    impl MaskInference for FlickeringSegmenter {
+        fn infer(&mut self, _frame: I420Buffer) -> Result<Mask> {
+            self.frames += 1;
+            if self.frames <= 2 {
+                Ok(Mask::filled(MASK_WIDTH, MASK_HEIGHT, 1.))
+            } else {
+                Err(crate::error::Error::Webrtc("no mask".into()))
+            }
+        }
+    }
+
+    #[test]
+    fn a_failing_segmenter_publishes_an_empty_mask_instead_of_the_person_from_before() {
+        let mut source = MaskSource::with_inference(FlickeringSegmenter { frames: 0 });
+        let frame = || i420_from_rgba(&vec![128u8; 16 * 16 * 4], 16, 16);
+        assert!(wait_for_mask(&mut source, &frame));
+        assert!(!source.mask().is_empty());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !source.mask().is_empty() && Instant::now() < deadline {
+            source.refresh(&frame);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            source.mask().is_empty(),
+            "the person from before the error must not stay"
         );
     }
 

@@ -241,6 +241,8 @@ pub struct Composer {
     voice_sending: bool,
     pending_restores: HashMap<Option<String>, std::collections::VecDeque<(u64, Outgoing)>>,
     next_restore_seq: u64,
+    /// The text the edit started from.
+    edited_text: Option<String>,
     mention_inputs: HashMap<String, MentionInput>,
     mention_counter: usize,
     popup: Option<MentionPopup>,
@@ -400,6 +402,7 @@ impl Composer {
             voice_sending: false,
             pending_restores: HashMap::new(),
             next_restore_seq: 0,
+            edited_text: None,
             mention_inputs: HashMap::new(),
             mention_counter: 0,
             popup: None,
@@ -588,11 +591,15 @@ impl Composer {
             return;
         }
         let typed = emoji::typed_char(&previous, self.draft.text(), cursor);
-        if typed.is_some()
-            && !self.app.read(cx).markdown_mode
-            && self.convert_markdown(cursor, window, cx)
-        {
-            return;
+        if typed.is_some() {
+            let converted = if self.app.read(cx).markdown_mode {
+                self.close_code_block(cursor, window, cx)
+            } else {
+                self.convert_markdown(cursor, window, cx)
+            };
+            if converted {
+                return;
+            }
         }
         if matches!(typed, Some(' ' | '\n')) && self.convert_link(cursor, window, cx) {
             return;
@@ -625,6 +632,22 @@ impl Composer {
         };
         self.finish_conversion(before, cursor, window, cx);
         self.pending_style = (!style.is_empty()).then_some(style);
+        true
+    }
+
+    /// Enter after a ``` opens a code block in Markdown mode too, so a typed ``` closes it.
+    fn close_code_block(
+        &mut self,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let before = self.draft.clone();
+        let Some(cursor) = self.draft.close_typed_fence(cursor) else {
+            self.draft.take_edits();
+            return false;
+        };
+        self.finish_conversion(before, cursor, window, cx);
         true
     }
 
@@ -1400,16 +1423,36 @@ impl Composer {
             draft.replace(range.clone(), "");
         }
         draft.take_edits();
-        let mentions: Vec<MentionInput> = state
+        let placed_mentions: Vec<(MentionInput, Range<usize>)> = state
             .tokens()
             .iter()
             .filter_map(|span| {
                 let mut input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
                 input.text = span.token().text().strip_prefix('@')?.to_owned();
-                input.at_offset(&draft, map_offset(&removed_images, span.range().start))
+                let start = map_offset(&removed_images, span.range().start);
+                Some((input, start..start + span.range().len()))
             })
             .collect();
-        let mut draft = draft.trimmed();
+        let mut mentions: Vec<MentionInput> = placed_mentions
+            .iter()
+            .filter_map(|(input, range)| input.clone().at_offset(&draft, range.start))
+            .collect();
+        let untrimmed = draft;
+        let mut draft = untrimmed.trimmed();
+        // Only blank text is trimmed off, so the first match is the draft itself.
+        let trimmed_start = untrimmed.text().find(draft.text());
+        let typed = match self
+            .edited_text
+            .as_deref()
+            .filter(|_| self.editing.is_some())
+        {
+            Some(sent) if sent == untrimmed.text() => None,
+            Some(sent) => {
+                let (start, _, end) = changed_span(sent, untrimmed.text());
+                Some(start..end)
+            }
+            None => Some(0..untrimmed.text().len()),
+        };
         let attachments_apply = self.editing.is_none();
         if self.undone_value.as_deref() != Some(state.value().as_ref())
             && let Some((range, glyph)) = emoji::trailing_smiley(draft.text())
@@ -1418,8 +1461,23 @@ impl Composer {
             draft.replace(range, glyph);
             draft.take_edits();
         }
-        if self.app.read(cx).markdown_mode && mentions.is_empty() && image_ids.is_empty() {
-            draft = draft.into_markdown();
+        if self.app.read(cx).markdown_mode
+            && let Some(cut) = trimmed_start
+            && let Some(placed) = placed_mentions
+                .into_iter()
+                .map(|(input, range)| {
+                    Some((
+                        input,
+                        range.start.checked_sub(cut)?..range.end.checked_sub(cut)?,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()
+            && let Some(converted) = draft.markdown_with_mentions(
+                &placed,
+                typed.map(|typed| typed.start.saturating_sub(cut)..typed.end.saturating_sub(cut)),
+            )
+        {
+            (draft, mentions) = converted;
         }
         Outgoing {
             draft,
@@ -1631,6 +1689,7 @@ impl Composer {
         self.load_draft(outgoing.draft.clone(), content, window, cx);
         self.reply = outgoing.reply.clone();
         self.editing = outgoing.edit.clone();
+        self.edited_text = outgoing.edit.is_some().then(|| text.to_owned());
         self.link.restore(outgoing.link_preview.clone());
         if outgoing.edit.is_none() {
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);

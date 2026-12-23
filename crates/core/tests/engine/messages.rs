@@ -948,6 +948,19 @@ async fn a_bot_of_the_chat_is_offered_and_sent_as_a_bot_mention() {
     assert_eq!(mentions[0]["mentionType"], "bot");
 }
 #[tokio::test]
+async fn a_chat_list_full_of_members_and_apps_does_not_search_the_directory() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "My Ada Wiki", &["bot-1"])];
+    let engine = chat_engine(&fake, small_pages()).await;
+    // Directory hits go after the member and the app, so a two-row list has no room for them.
+    let full = engine.mention_candidates(CHAT, "ada", 2).await.unwrap();
+    assert_eq!(candidate_names(&full), ["Ada Example", "My Ada Wiki"]);
+    assert!(!fake.calls().contains(&"search ada".to_owned()));
+    // With a row left, the directory is still searched.
+    engine.mention_candidates(CHAT, "ada", 3).await.unwrap();
+    assert!(fake.calls().contains(&"search ada".to_owned()));
+}
+#[tokio::test]
 async fn the_partner_of_a_bot_chat_is_offered_once_as_a_bot() {
     let fake = Arc::new(Fake::default());
     *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
@@ -1247,6 +1260,8 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
     );
     assert!(engine.mention_candidates("unknown", "a", 5).await.is_err());
 
+    // Fake::search_people ignores the query, so return only the non-member directory hit here.
+    *fake.directory_users.lock().unwrap() = vec![directory_user("user-adam", "Adam Directory")];
     let everyone = engine.mention_candidates(CHAT, "every", 10).await.unwrap();
     assert!(
         matches!(
@@ -1318,6 +1333,134 @@ async fn directory_accounts_without_an_email_address_are_not_offered() {
             .iter()
             .any(|candidate| candidate.display_name() == "Adam Directory (Admin)")
     );
+}
+#[tokio::test]
+async fn chat_members_are_found_by_directory_id_and_alias_without_not_in_chat_mark() {
+    let fake = Arc::new(Fake::default());
+    let member_with_alias: User = serde_json::from_value(json!({
+        "id": "user-member-cjk",
+        "displayName": "林偉",
+        "mail": "w.lin@example.test",
+        "userPrincipalName": "linwei@example.test",
+    }))
+    .unwrap();
+    let member_without_mail: User = serde_json::from_value(json!({
+        "id": "user-member-nomail",
+        "displayName": "陳安",
+        "mail": null,
+        "userPrincipalName": "an-chen@example.test",
+    }))
+    .unwrap();
+    let outsider = directory_user("user-outsider", "Lin Outsider");
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut chat = engine.store().chat(CHAT).unwrap().unwrap();
+    chat.members = vec![
+        store::MemberRecord {
+            user_id: Some(ME.to_owned()),
+            display_name: "Me Myself".to_owned(),
+        },
+        store::MemberRecord {
+            user_id: Some("user-member-cjk".to_owned()),
+            display_name: "林偉".to_owned(),
+        },
+        store::MemberRecord {
+            user_id: Some("user-member-nomail".to_owned()),
+            display_name: "陳安".to_owned(),
+        },
+    ];
+    engine.store().upsert_chats(&[chat]).unwrap();
+
+    // Alias match where neither displayName nor mail contains the query ("li") ranks member
+    // before a non-member directory hit even when the outsider arrives first, and keeps
+    // PersonSource::Member.
+    *fake.directory_users.lock().unwrap() = vec![outsider, member_with_alias.clone()];
+    let by_alias = engine.mention_candidates(CHAT, "@li", 10).await.unwrap();
+    let names: Vec<&str> = by_alias
+        .iter()
+        .map(|candidate| candidate.display_name())
+        .collect();
+    assert_eq!(names, ["林偉", "Lin Outsider"]);
+    assert!(
+        matches!(&by_alias[0], MentionCandidate::Person(person) if person.source == PersonSource::Member)
+    );
+    assert!(!by_alias[0].is_not_in_chat());
+    assert!(by_alias[1].is_not_in_chat());
+
+    // Member with no mail address still matches by query because they belong to the chat,
+    // while an outsider without mail is still filtered out.
+    let outsider_without_mail: User = serde_json::from_value(json!({
+        "id": "user-outsider-nomail",
+        "displayName": "An Outsider",
+        "mail": null,
+        "userPrincipalName": "an-outsider@example.test",
+    }))
+    .unwrap();
+    *fake.directory_users.lock().unwrap() = vec![outsider_without_mail, member_without_mail];
+    let without_mail = engine.mention_candidates(CHAT, "@an", 10).await.unwrap();
+    assert_eq!(without_mail.len(), 1);
+    assert_eq!(without_mail[0].display_name(), "陳安");
+    assert!(
+        matches!(&without_mail[0], MentionCandidate::Person(person) if person.source == PersonSource::Member)
+    );
+
+    // Matching by display name still returns the member once (no directory duplicate).
+    *fake.directory_users.lock().unwrap() = vec![member_with_alias];
+    let by_name = engine.mention_candidates(CHAT, "@林偉", 10).await.unwrap();
+    assert_eq!(by_name.len(), 1);
+    assert_eq!(by_name[0].display_name(), "林偉");
+}
+#[tokio::test]
+async fn chat_member_found_by_alias_stays_above_everyone() {
+    let fake = Arc::new(Fake::default());
+    let member: User = serde_json::from_value(json!({
+        "id": "user-every-member",
+        "displayName": "王小華",
+        "mail": "h.wang@example.test",
+        "userPrincipalName": "every-user@example.test",
+    }))
+    .unwrap();
+    *fake.directory_users.lock().unwrap() = vec![member];
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut chat = engine.store().chat(CHAT).unwrap().unwrap();
+    chat.kind = "group".to_owned();
+    chat.members = vec![
+        store::MemberRecord {
+            user_id: Some(ME.to_owned()),
+            display_name: "Me Myself".to_owned(),
+        },
+        store::MemberRecord {
+            user_id: Some("user-every-member".to_owned()),
+            display_name: "王小華".to_owned(),
+        },
+    ];
+    engine.store().upsert_chats(&[chat]).unwrap();
+
+    // Run the limit=1 check before caching "@every" so a wasted directory lookup would show up.
+    let before = fake
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("search "))
+        .count();
+    let limited = engine.mention_candidates(CHAT, "@every", 1).await.unwrap();
+    assert!(matches!(
+        limited.as_slice(),
+        [MentionCandidate::Everyone { .. }]
+    ));
+    let after = fake
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("search "))
+        .count();
+    assert_eq!(after, before);
+
+    let found = engine.mention_candidates(CHAT, "@every", 10).await.unwrap();
+    assert!(matches!(
+        found.as_slice(),
+        [
+            MentionCandidate::Person(person),
+            MentionCandidate::Everyone { .. },
+        ] if person.user_id == "user-every-member" && person.source == PersonSource::Member
+    ));
 }
 fn confirm_team_thread(engine: &SyncEngine<Handle>) {
     engine
