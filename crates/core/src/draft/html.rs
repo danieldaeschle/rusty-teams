@@ -1177,12 +1177,13 @@ impl Draft {
     /// The HTML a browser or Office puts on the clipboard, when it has more than colors: an
     /// editor's colored code (VS Code) is better served by the plain text.
     pub fn from_pasted_html(html: &str) -> Option<PastedHtml> {
+        let spans = pasted_html_to_spans(html)?;
         let mut builder = SpanLines {
             images: Some(Vec::new()),
             pasted: true,
             ..SpanLines::default()
         };
-        builder.walk(&pasted_html_to_spans(html), &LineKind::Text, &[]);
+        builder.walk(&spans, &LineKind::Text, &[]);
         let images = builder.images.take().unwrap_or_default();
         let draft = Draft::from_lines(&builder.finish());
         let formatted = !images.is_empty()
