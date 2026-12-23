@@ -22,6 +22,17 @@ pub struct HeldRevision {
     pub step: String,
 }
 
+/// What Retry did with the wakeup or feedback a run carried.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Resend {
+    /// Sent again, by this new run.
+    Started(u64),
+    /// Not now, with the notice that says why. The run keeps what it carries.
+    Refused(String),
+    /// The run carried nothing, or its feedback no longer waits: Retry asks the question again.
+    Nothing,
+}
+
 impl PendingWakeup {
     fn step(&self) -> String {
         self.step_with("agent_run.wakes_up")
@@ -189,13 +200,39 @@ impl AgentRuns {
 
     /// The session went to a terminal, and the app has started nothing in it since. A run that
     /// only waits in the session, or ended before its agent started, leaves it the user's.
-    fn is_in_terminal(&self, session_id: &str) -> bool {
+    pub(super) fn is_in_terminal(&self, session_id: &str) -> bool {
         self.in_terminal.get(session_id).is_some_and(|&last| {
             !self
                 .runs
                 .iter()
                 .any(|run| run.session_id == session_id && run.id > last && run.launched)
         })
+    }
+
+    /// The waiting runs `drained` are cancelled because their session went to a terminal. A
+    /// wakeup one of them woke for is not spent: the user did not stop it. It is held like one
+    /// still ahead, for the next run the app starts in the session.
+    pub(super) fn hold_drained_wakeups(&mut self, drained: &[u64]) {
+        for run_id in drained {
+            if let Some(wakeup) = self.woke_for.remove(run_id)
+                && self.wakeups.contains(&wakeup)
+            {
+                self.held_wakeups.insert(wakeup.session_id);
+            }
+        }
+    }
+
+    /// The run `run_id` is gone from the list, and what it carried for Retry with it. Its wakeup
+    /// is still saved and was due: it runs now, or is held while the session is in a terminal
+    /// (`fire`).
+    pub(super) fn forget_carried(&mut self, run_id: u64, cx: &mut Context<Self>) {
+        self.resuming_revisions.remove(&run_id);
+        if let Some(wakeup) = self.woke_for.remove(&run_id)
+            && self.wakeups.contains(&wakeup)
+            && !self.held_wakeups.contains(&wakeup.session_id)
+        {
+            self.arm(wakeup, cx);
+        }
     }
 
     pub(super) fn cancel_wakeup(&mut self, session_id: &str, cx: &mut Context<Self>) {
@@ -283,22 +320,52 @@ impl AgentRuns {
     }
 
     /// Starts again what the run `run_id` brought its agent: the wakeup it woke for, or the
-    /// feedback it sent while that is still waited for. The new run, if one started.
+    /// feedback it sent while that is still waited for.
     pub(super) fn resend(
         &mut self,
         run_id: u64,
         session_id: &str,
         cx: &mut Context<Self>,
-    ) -> Option<u64> {
+    ) -> Resend {
+        let wakeup = self.woke_for.get(&run_id).cloned();
+        let revisions = match wakeup {
+            Some(_) => Vec::new(),
+            None => outstanding(
+                self.resuming_revisions
+                    .get(&run_id)
+                    .cloned()
+                    .unwrap_or_default(),
+                cx,
+            ),
+        };
+        if wakeup.is_none() && revisions.is_empty() {
+            self.resuming_revisions.remove(&run_id);
+            return Resend::Nothing;
+        }
+        // The user has the session in a terminal: the agent would start beside them. The run
+        // keeps what it carries, and the session its wakeup, for a Retry once the app has the
+        // session again.
+        if self.is_in_terminal(session_id) {
+            let key = match wakeup {
+                Some(_) => "agent_run.retry_in_terminal",
+                None => "agent_run.feedback_in_terminal",
+            };
+            return Resend::Refused(tr(key));
+        }
         let next = self.next_id;
-        if let Some(wakeup) = self.woke_for.remove(&run_id) {
+        if let Some(wakeup) = wakeup {
+            self.woke_for.remove(&run_id);
             self.woke_for.insert(next, wakeup.clone());
             let step = tr_with("agent_run.woke_up", &[("reason", wakeup.reason.as_str())]);
             self.resume_session(session_id, wakeup.prompt_text(), step, Vec::new(), cx);
-        } else if let Some(revisions) = self.resuming_revisions.remove(&run_id) {
-            self.resume_with_revisions(session_id, revisions, cx);
+        } else {
+            self.resuming_revisions.remove(&run_id);
+            self.send_revisions(session_id, revisions, cx);
         }
-        self.get(next).map(|run| run.id)
+        match self.get(next) {
+            Some(run) => Resend::Started(run.id),
+            None => Resend::Nothing,
+        }
     }
 
     /// Continues a session rusty-teams started now, or once its running turn ends.
@@ -335,16 +402,10 @@ impl AgentRuns {
         held: Vec<HeldRevision>,
         cx: &mut Context<Self>,
     ) {
-        let outstanding: Vec<HeldRevision> = held
-            .into_iter()
-            .filter(|revision| {
-                crate::agent_api::revision(&revision.conversation_id, cx)
-                    .is_some_and(|waiting| waiting.proposal_id == revision.proposal_id)
-            })
-            .collect();
-        let Some(last) = outstanding.last() else {
+        let outstanding = outstanding(held, cx);
+        if outstanding.is_empty() {
             return;
-        };
+        }
         // The user has the session in a terminal: loading it here too would put a second agent on
         // it. The feedback stays with the draft, and the agent reads it as an outcome the next
         // time the app runs the session.
@@ -352,6 +413,19 @@ impl AgentRuns {
             raise_notice(tr("agent_run.feedback_in_terminal"), cx);
             return;
         }
+        self.send_revisions(session_id, outstanding, cx);
+    }
+
+    /// Continues the session with the feedback its drafts still wait for.
+    fn send_revisions(
+        &mut self,
+        session_id: &str,
+        outstanding: Vec<HeldRevision>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(last) = outstanding.last() else {
+            return;
+        };
         let step = last.step.clone();
         let prompt = outstanding
             .iter()
@@ -452,6 +526,16 @@ impl AgentRuns {
             let _ = self.app.read(cx).store.set_meta(IN_TERMINAL_KEY, &json);
         }
     }
+}
+
+/// The feedback of `held` whose draft still waits for it: not answered or replaced since.
+fn outstanding(held: Vec<HeldRevision>, cx: &App) -> Vec<HeldRevision> {
+    held.into_iter()
+        .filter(|revision| {
+            crate::agent_api::revision(&revision.conversation_id, cx)
+                .is_some_and(|waiting| waiting.proposal_id == revision.proposal_id)
+        })
+        .collect()
 }
 
 fn can_be_resumed_by_mcp(run: &AgentRun) -> bool {

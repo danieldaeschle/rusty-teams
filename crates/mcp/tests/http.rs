@@ -972,9 +972,6 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["state"], "sending");
     assert!(body["free_until"].is_string());
-    // The app sends it; until then another agent's message waits.
-    let sent = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
-    assert!(harness.hub.resolve(&sent.id, Outcome::Sent));
 
     let other = harness.client().await;
     let (_, body) = call(
@@ -1081,10 +1078,11 @@ async fn a_claimed_session_id_never_borrows_another_runs_window() {
         serde_json::from_str::<Value>(&body).unwrap()["state"],
         "sending"
     );
+    // The second run writes once the first run's message is gone; the global token then
+    // replaces the second run's.
+    let before = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert!(harness.hub.resolve(&before.id, Outcome::Discarded));
     for client in [&second, &global] {
-        // Each writes once the message before is gone: another writer's message waits otherwise.
-        let before = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
-        assert!(harness.hub.resolve(&before.id, Outcome::Discarded));
         let (error, body) = call(client, "write_message", args.clone()).await;
         assert!(!error, "{body}");
         assert_eq!(
@@ -1207,10 +1205,24 @@ async fn a_run_neither_replaces_nor_withdraws_another_agents_draft() {
     let pending = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
     assert_eq!(pending.writer.as_deref(), Some("session:mine"));
 
-    // The other way round too: the global token does not replace the run's draft.
-    let (is_error, text) = call(&global, "write_message", write("Mine instead")).await;
-    assert!(is_error, "{text}");
-    assert_eq!(harness.hub.pending_proposal(ALLOWED_CHAT), Some(pending));
+    // The global token is a new writer on each reconnect, so it replaces the run's draft as
+    // before, and the run hears that on its next call.
+    let (is_error, body) = call(&global, "write_message", write("Mine instead")).await;
+    assert!(!is_error, "{body}");
+    assert_eq!(
+        harness.hub.pending_proposal(ALLOWED_CHAT).unwrap().text,
+        "Mine instead"
+    );
+    let result = call_raw(&run, "list_chats", json!({})).await;
+    let outcomes = result
+        .content
+        .get(1)
+        .and_then(|content| content.as_text())
+        .map(|text| json_of(&text.text))
+        .unwrap();
+    let outcome = &outcomes["your_outcomes"][0];
+    assert_eq!(outcome["proposal_id"], pending.id.as_str());
+    assert_eq!(outcome["outcome"], "superseded");
 }
 
 #[tokio::test]
@@ -2298,11 +2310,9 @@ async fn a_pending_reaction_is_replaced_only_by_the_run_that_proposed_it() {
     let (is_error, body) = call(&mine, "add_reaction", reaction("\u{1F44D}")).await;
     assert!(!is_error, "{body}");
     let first = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
-    for client in [&other, &global] {
-        let (is_error, text) = call(client, "add_reaction", reaction("\u{2764}")).await;
-        assert!(is_error, "{text}");
-        assert!(text.contains("another agent"), "{text}");
-    }
+    let (is_error, text) = call(&other, "add_reaction", reaction("\u{2764}")).await;
+    assert!(is_error, "{text}");
+    assert!(text.contains("another agent"), "{text}");
     let pending = harness.hub.pending_reactions(ALLOWED_CHAT);
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].id, first);
@@ -2315,12 +2325,27 @@ async fn a_pending_reaction_is_replaced_only_by_the_run_that_proposed_it() {
     // The run that proposed it may still change its mind.
     let (is_error, body) = call(&mine, "add_reaction", reaction("\u{2764}")).await;
     assert!(!is_error, "{body}");
+    let own = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
     let pending = harness.hub.pending_reactions(ALLOWED_CHAT);
     assert_eq!(pending.len(), 1);
-    assert_eq!(
-        pending[0].id,
-        json_of(&body)["proposal_id"].as_str().unwrap()
+    assert_eq!(pending[0].id, own);
+
+    // The global token replaces it as before, and the run hears it was superseded.
+    let (is_error, body) = call(&global, "add_reaction", reaction("\u{1F44D}")).await;
+    assert!(!is_error, "{body}");
+    let pending = harness.hub.pending_reactions(ALLOWED_CHAT);
+    assert_eq!(pending.len(), 1);
+    assert!(
+        pending[0]
+            .writer
+            .as_deref()
+            .is_some_and(|writer| writer.starts_with("connection:")),
+        "{pending:?}"
     );
+    let outcomes = harness.hub.take_outcomes(&["session:mine".to_owned()]);
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].proposal_id, own);
+    assert_eq!(outcomes[0].outcome, "superseded");
 }
 
 #[tokio::test]

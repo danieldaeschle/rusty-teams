@@ -2737,6 +2737,7 @@ agent_run:
   delivered_text: "The reply arrives as a Teams draft."
   opened_in_terminal: "Session opened in a terminal - send cancelled"
   feedback_in_terminal: "This session is open in a terminal, so the app did not send the requested changes. Tell the agent there, or write the message yourself."
+  retry_in_terminal: "This session is open in a terminal, so the app did not retry the run. Continue there, or close the terminal and send the session a message here."
   resuming: "Session ended - resuming it"
   resumed: "Resumed after restart"
   action_gone: "This action no longer exists"

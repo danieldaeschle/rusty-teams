@@ -58,6 +58,11 @@ pub struct RunOutcome {
     pub stop_unconfirmed: bool,
 }
 
+/// The Windows creation flags of every agent process: `CREATE_NO_WINDOW`. `ProcessTree::spawn`
+/// adds `CREATE_SUSPENDED` to these, since setting flags replaces them.
+#[cfg(windows)]
+pub(crate) const CREATION_FLAGS: u32 = 0x0800_0000;
+
 pub(crate) fn command_for(invocation: &Invocation) -> Command {
     #[cfg(test)]
     if let Some(redirected) = crate::panel_session::wsl_teardown_tests::redirected(invocation) {
@@ -101,7 +106,7 @@ pub(crate) fn command_for(invocation: &Invocation) -> Command {
     }
     command.kill_on_drop(true);
     #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
+    command.creation_flags(CREATION_FLAGS);
     // Its own process group, so a stop can end what the agent started too (`kill_process_group`).
     #[cfg(unix)]
     command.process_group(0);

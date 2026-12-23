@@ -112,7 +112,7 @@ mod job {
         QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
     };
     use windows::Win32::System::Threading::{
-        CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+        CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
     };
     use windows::core::PCWSTR;
 
@@ -128,8 +128,8 @@ mod job {
         command: &mut Command,
         ends_with_app: bool,
     ) -> io::Result<(Child, Option<Job>)> {
-        // These replace the flags of `command_for`, so its `CREATE_NO_WINDOW` is given again.
-        command.creation_flags(CREATE_NO_WINDOW.0 | CREATE_SUSPENDED.0);
+        // Setting flags replaces those `command_for` set, so they are given again.
+        command.creation_flags(crate::runner::CREATION_FLAGS | CREATE_SUSPENDED.0);
         let mut child = command.spawn()?;
         let job = Job::holding(&child, ends_with_app);
         if let Err(error) = resume(&child) {

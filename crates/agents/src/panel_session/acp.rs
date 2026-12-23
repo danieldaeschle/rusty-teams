@@ -2258,8 +2258,10 @@ pub(crate) async fn run_oneshot_action(
         .lock()
         .map(|lines| lines.iter().cloned().collect())
         .unwrap_or_default();
-    // What a message action that succeeded left running on purpose (a server it built) stays, as
-    // in the CLI runner. In the chat panel the next question may use the same session.
+    // A message action that succeeded does not end its tree, as in the CLI runner, so a server it
+    // built and left running stays once the adapter exits on its own. An adapter that has to be
+    // killed takes its process group (Linux, macOS) or its tree (Windows) with it. In the chat
+    // panel the next question may use the same session.
     if !in_panel_session() && matches!(outcome, PanelTurnOutcome::Completed { .. }) {
         proc.agent.tree = None;
     }
