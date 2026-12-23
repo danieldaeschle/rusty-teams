@@ -791,9 +791,6 @@ async fn start_engine(
     };
     let (engine, events) = CallEngine::start(session, poll_session, config).await?;
     let mut recovery = engine.subscribe_recovery();
-    let wake_engine = engine.clone();
-    let mut wake_rx = crate::wake::subscribe();
-    let mut stopped_rx = wake_engine.stopped();
     tokio::spawn(async move {
         use tokio::sync::broadcast::error::RecvError;
         loop {
@@ -806,6 +803,14 @@ async fn start_engine(
             }
         }
     });
+    probe_after_wakes(engine.clone());
+    Ok((engine, events))
+}
+
+/// Checks the call socket each time the computer wakes up, until the engine stops.
+fn probe_after_wakes(wake_engine: CallEngine) {
+    let mut wake_rx = crate::wake::subscribe();
+    let mut stopped_rx = wake_engine.stopped();
     tokio::spawn(async move {
         let mut probe_task: Option<crate::wake::AbortOnDrop> = None;
         loop {
@@ -834,7 +839,6 @@ async fn start_engine(
         }
         drop(probe_task);
     });
-    Ok((engine, events))
 }
 
 async fn start_personal_engine_with_sessions(
@@ -869,6 +873,7 @@ async fn start_personal_engine_with_sessions(
             }
         }
     });
+    probe_after_wakes(engine.clone());
     Ok((engine, events))
 }
 

@@ -434,8 +434,7 @@ impl CallEngine {
         let endpoints = chatsvc::endpoints::resolve(&session).await;
         log_calling_endpoints(&endpoints);
         let realtime_retry = Arc::new(tokio::sync::Notify::new());
-        let mut realtime_config =
-            calling_realtime_config(config.ringable, config.instance.clone());
+        let mut realtime_config = calling_realtime_config(config.ringable, config.instance.clone());
         realtime_config.retry = Some(realtime_retry.clone());
         let mut realtime = Realtime::start_with(&session, realtime_config).await?;
         let callbacks = realtime
@@ -510,11 +509,11 @@ impl CallEngine {
         identity: SelfIdentity,
     ) -> Result<(CallEngine, mpsc::UnboundedReceiver<EngineEvent>)> {
         config.personal = true;
-        let mut realtime = Realtime::start_with(
-            &session,
-            personal_calling_realtime_config(config.ringable, config.instance.clone()),
-        )
-        .await?;
+        let realtime_retry = Arc::new(tokio::sync::Notify::new());
+        let mut realtime_config =
+            personal_calling_realtime_config(config.ringable, config.instance.clone());
+        realtime_config.retry = Some(realtime_retry.clone());
+        let mut realtime = Realtime::start_with(&session, realtime_config).await?;
         let callbacks = realtime
             .take_callbacks()
             .ok_or_else(|| Error::Callback("callback stream already taken".into()))?;
@@ -554,6 +553,7 @@ impl CallEngine {
             identity,
             endpoint,
             realtime.liveness(),
+            Some(realtime_retry),
             crate::signaling::PERSONAL_CPCONV_URL,
         );
         let inner = &engine.inner;
