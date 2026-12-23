@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Nach Zeitplan pausiert"
     end_manual: "Manuelle Pause beenden"
     schedule_error: "Die wöchentliche Pause konnte nicht gespeichert werden."
+    turn_off_all: Alle Benachrichtigungen ausschalten
+    turn_off_all_detail: "Keine Toasts, Desktop-Benachrichtigungen, Töne, Klingeln, Besprechungserinnerungen oder blinkende Taskleiste. Ungelesen-Markierungen bleiben"
     flash_taskbar: Taskleiste bei Benachrichtigungen blinken lassen
     flash_taskbar_detail: "Bei neuen Nachrichten, bis Sie das Fenster öffnen"
     play_sounds: Töne bei Benachrichtigungen abspielen

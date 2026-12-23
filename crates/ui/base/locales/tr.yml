@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Zamanlamaya göre duraklatıldı"
     end_manual: "Elle başlatılan duraklatmayı bitir"
     schedule_error: "Haftalık duraklatma kaydedilemedi."
+    turn_off_all: Tüm bildirimleri kapat
+    turn_off_all_detail: "Açılır bildirim, masaüstü bildirimi, ses, zil, toplantı hatırlatıcısı ve görev çubuğu yanıp sönmesi olmaz. Okunmamış rozetleri kalır"
     flash_taskbar: Bildirim geldiğinde görev çubuğunu yanıp söndür
     flash_taskbar_detail: Yeni iletilerde, pencereyi açana kadar
     play_sounds: Bildirimlerle birlikte ses çal

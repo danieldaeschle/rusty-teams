@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Pause programmée en cours"
     end_manual: "Terminer la pause manuelle"
     schedule_error: "Impossible d’enregistrer la pause hebdomadaire."
+    turn_off_all: Désactiver toutes les notifications
+    turn_off_all_detail: "Aucune bannière, notification du bureau, son, sonnerie, rappel de réunion ni clignotement de la barre des tâches. Les pastilles de messages non lus restent"
     flash_taskbar: Faire clignoter la barre des tâches à la réception de notifications
     flash_taskbar_detail: "Pour les nouveaux messages, jusqu'à ce que vous ouvriez la fenêtre"
     play_sounds: Lire des sons avec les notifications

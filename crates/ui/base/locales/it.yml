@@ -278,6 +278,8 @@ settings:
     scheduled_now: Pausa programmata attiva
     end_manual: Termina pausa manuale
     schedule_error: Impossibile salvare la pausa settimanale.
+    turn_off_all: Disattiva tutte le notifiche
+    turn_off_all_detail: "Nessun avviso, notifica del desktop, suono, squillo, promemoria di riunione né lampeggio della barra delle applicazioni. I contatori dei non letti restano"
     flash_taskbar: Fai lampeggiare la barra delle applicazioni quando si ricevono notifiche
     flash_taskbar_detail: "Ai nuovi messaggi, finché non apri la finestra"
     play_sounds: Riproduci suoni con le notifiche
