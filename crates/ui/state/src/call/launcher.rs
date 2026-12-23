@@ -9,7 +9,7 @@ use calling::camera::CameraStart;
 use calling::{
     AcceptMode, BackgroundCache, CallControl, CallEngine, CallHandle, CallSpec, CallState,
     CallUpdate, DefaultBackground, DeviceChoice, EndReason, EngineConfig, EngineEvent,
-    MeetingTarget, MicSettings, call_channel,
+    MeetingTarget, MicSettings, PreparedCall, call_channel,
 };
 use session::{Session, SessionConfig, Transport};
 
@@ -180,8 +180,10 @@ impl CallLauncher {
     ) -> CallHandle {
         let (handle, mut control) = call_channel();
         let start_camera = camera != CameraStart::Off;
-        if let CameraStart::Preview(binding) = camera {
-            control.bind_preview_camera(binding);
+        match camera {
+            CameraStart::Preview(binding) => control.bind_preview_camera(binding),
+            CameraStart::Running(running) => control.hand_over_camera(running),
+            CameraStart::Off | CameraStart::Saved => {}
         }
         if let Some(engine) = self.engine() {
             engine.start_call_on(spec, concurrent, start_camera, control);
@@ -201,6 +203,11 @@ impl CallLauncher {
             .await
         });
         handle
+    }
+
+    /// `None` until the calling engine runs; the click then joins the normal way.
+    pub(super) fn prepare_meeting(&self, target: MeetingTarget) -> Option<PreparedCall> {
+        Some(self.engine()?.prepare_meeting(target))
     }
 
     pub fn set_default_camera(&self, camera: DeviceChoice) {

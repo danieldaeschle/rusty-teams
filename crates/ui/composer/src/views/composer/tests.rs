@@ -524,6 +524,44 @@ mod keys {
         assert!(outgoing.images.is_empty());
     }
 
+    /// Excel offers the cells as text, as HTML that Windows cuts out of its table, and as a picture.
+    #[gpui_kit::test]
+    fn cells_copied_from_excel_on_windows_are_sent_as_a_table(cx: &mut TestAppContext) {
+        for with_picture in [false, true] {
+            let mut typist = typist(cx);
+            crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+                *html.borrow_mut() = Some(
+                    "\r\n <col width=64 span=2>\r\n <tr height=20>\r\n  <td>Item</td>\r\n  \
+                     <td>Status</td>\r\n </tr>\r\n <tr><td>Desk</td><td>Pending</td></tr>\r\n"
+                        .to_owned(),
+                );
+            });
+            let text = "Item\tStatus\r\nDesk\tPending\r\n".to_owned();
+            let mut entries = vec![gpui_kit::ClipboardEntry::from(text)];
+            if with_picture {
+                entries.push(gpui_kit::ClipboardEntry::Image(
+                    gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png_bytes(2)),
+                ));
+            }
+            typist
+                .cx
+                .write_to_clipboard(gpui_kit::ClipboardItem { entries });
+            typist.press("secondary-v");
+            crate::views::composer::upload::TEST_CLIPBOARD_HTML
+                .with(|html| html.borrow_mut().take());
+
+            let outgoing = typist.outgoing();
+            assert!(
+                outgoing.html().contains(
+                    "<tr><td>Item</td><td>Status</td></tr><tr><td>Desk</td><td>Pending</td></tr>"
+                ),
+                "{}",
+                outgoing.html()
+            );
+            assert!(outgoing.images.is_empty());
+        }
+    }
+
     #[gpui_kit::test]
     fn a_pasted_image_sits_at_the_cursor_and_is_sent_there(cx: &mut TestAppContext) {
         let mut typist = typist(cx);

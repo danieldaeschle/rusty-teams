@@ -384,15 +384,24 @@ impl SessionEvents {
             while let Some(event) = receiver.recv().await {
                 let kind = event.kind();
                 let started = std::time::Instant::now();
+                // The sign-in window can restart the browser. The state comes again until the
+                // sign-in, so the window opens after the call; the banner shows meanwhile.
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                let waits_for_call = matches!(
+                    event,
+                    BackendEvent::Connection(crate::backend::ConnectionState::LoginRequired)
+                ) && cx.update(|cx| crate::loaded_orgs::any_in_call(cx));
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if let Some(browser) = &browser
                     && !guest
+                    && !waits_for_call
                 {
                     browser.note_backend_event(&event);
                 }
                 #[cfg(windows)]
                 if let Some(browser) = &browser
                     && !guest
+                    && !waits_for_call
                 {
                     match &event {
                         BackendEvent::Connection(
@@ -418,9 +427,13 @@ impl SessionEvents {
                 if let BackendEvent::GuestOrgRefused(tenant_id) = &event
                     && let Some(browser) = &browser
                     && !state.read_with(cx, |state, _| state.in_call())
-                    && browser.request_guest_sign_in(tenant_id)
                 {
-                    continue;
+                    // Another org's call needs the browser. The refusal comes again after it.
+                    if cx.update(|cx| crate::loaded_orgs::any_in_call(cx))
+                        || browser.request_guest_sign_in(tenant_id)
+                    {
+                        continue;
+                    }
                 }
                 state.update(cx, |state, cx| state.apply(event, cx));
                 app_base::diagnostics::record_if_slow(&kind, started.elapsed());

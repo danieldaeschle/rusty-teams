@@ -195,6 +195,8 @@ exec_quoted() {
 }
 
 # Same entry the app writes for itself, so the menu shows it before the first start.
+# StartupNotify=false mirrors crates/ui/base/src/linux_desktop.rs: the app never
+# completes a startup-notification sequence, and GNOME would show a busy cursor.
 write_desktop_entry() {
   binary="$1"
   mkdir -p "$(applications_dir)"
@@ -208,6 +210,7 @@ Exec=$(exec_quoted "$binary")
 TryExec=$(printf '%s' "$binary" | desktop_string)
 Icon=rusty-teams
 StartupWMClass=rusty-teams
+StartupNotify=false
 Terminal=false
 Categories=Network;InstantMessaging;Chat;
 Keywords=Teams;Chat;Microsoft;
