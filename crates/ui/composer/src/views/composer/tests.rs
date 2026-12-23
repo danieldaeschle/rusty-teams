@@ -1325,6 +1325,33 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_over_a_selection_starting_in_inline_code(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        typist.type_text("`ab`");
+        typist.press("secondary-a");
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.value(), ":team-party:");
+        assert!(!typist.outgoing().html().contains("demo-party"));
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_stays_text_with_code_switched_on(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.toggle_mark(teams_core::MarkKind::Code, window, cx)
+            });
+        });
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.value(), ":team-party:");
+        assert!(typist.outgoing().html().contains("<code"));
+        assert!(!typist.outgoing().html().contains("demo-party"));
+    }
+
+    #[gpui_kit::test]
     fn a_picked_org_emoji_stays_text_in_a_code_block(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("```");

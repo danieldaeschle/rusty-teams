@@ -50,18 +50,16 @@ const TILE_RADIUS: f32 = 6.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Emoji,
-    Custom,
     Gif,
     Sticker,
 }
 
 impl Tab {
-    const ALL: [Tab; 4] = [Tab::Emoji, Tab::Custom, Tab::Gif, Tab::Sticker];
+    const ALL: [Tab; 3] = [Tab::Emoji, Tab::Gif, Tab::Sticker];
 
     fn key(self) -> &'static str {
         match self {
             Tab::Emoji => "emoji",
-            Tab::Custom => "custom",
             Tab::Gif => "gif",
             Tab::Sticker => "sticker",
         }
@@ -74,7 +72,6 @@ impl Tab {
     fn label(self) -> String {
         match self {
             Tab::Emoji => tr("fun_picker.tab_emoji"),
-            Tab::Custom => tr("fun_picker.custom"),
             Tab::Gif => tr("fun_picker.tab_gif"),
             Tab::Sticker => tr("fun_picker.tab_sticker"),
         }
@@ -82,7 +79,7 @@ impl Tab {
 
     fn placeholder(self) -> String {
         match self {
-            Tab::Emoji | Tab::Custom => tr("fun_picker.search_emoji"),
+            Tab::Emoji => tr("fun_picker.search_emoji"),
             Tab::Gif => tr("fun_picker.search_gifs"),
             Tab::Sticker => tr("fun_picker.search_stickers"),
         }
@@ -118,6 +115,8 @@ pub struct FunPicker {
     input: Entity<InputState>,
     tab: Tab,
     query: String,
+    /// The Emoji tab shows the org emoji alone.
+    custom_only: bool,
     recent: emoji::Recent,
     popover: Option<WeakEntity<PopoverState>>,
     skin_tone: u8,
@@ -236,7 +235,7 @@ impl FunPicker {
                 this.input.update(cx, |input, cx| {
                     input.set_placeholder(this.tab.placeholder(), window, cx);
                 });
-                if matches!(this.tab, Tab::Emoji | Tab::Custom) && !this.query.is_empty() {
+                if this.tab == Tab::Emoji && !this.query.is_empty() {
                     this.refresh(false, cx);
                 }
             }),
@@ -248,6 +247,7 @@ impl FunPicker {
             input,
             tab: Tab::Emoji,
             query: String::new(),
+            custom_only: false,
             emoji_rows: emoji_rows("", &recent.glyphs(), &[]),
             recent,
             popover: None,
@@ -273,18 +273,18 @@ impl FunPicker {
         self.recent.reload(&store);
         self.skin_tone = teams_core::skin_tone(&store);
         self.app.update(cx, AppState::load_custom_emoji);
+        self.custom_only = false;
         self.tab = store
             .meta(TAB_KEY)
             .ok()
             .flatten()
             .and_then(|key| Tab::from_key(&key))
-            .filter(|&tab| tab != Tab::Custom || self.has_custom_tab(cx))
             .unwrap_or(Tab::Emoji);
         self.show_tab(window, cx);
     }
 
-    /// An account without org emoji has no tab for them.
-    fn has_custom_tab(&self, cx: &App) -> bool {
+    /// An account without org emoji has no switch for them.
+    fn has_custom_emoji(&self, cx: &App) -> bool {
         let app = self.app.read(cx);
         !app.custom_emoji.is_empty() || app.custom_emoji_loading()
     }
@@ -312,7 +312,7 @@ impl FunPicker {
     fn refresh(&mut self, debounce: bool, cx: &mut Context<Self>) {
         self.tone_menu = None;
         match self.tab {
-            Tab::Emoji | Tab::Custom => {
+            Tab::Emoji => {
                 self.rebuild_emoji_rows(cx);
                 self.emoji_scroll.scroll_to_item(0, ScrollStrategy::Top);
             }
@@ -327,7 +327,7 @@ impl FunPicker {
 
     fn rebuild_emoji_rows(&mut self, cx: &App) {
         let custom = &self.app.read(cx).custom_emoji;
-        self.emoji_rows = if self.tab == Tab::Custom {
+        self.emoji_rows = if self.custom_only {
             chunked(matching_custom(&self.query, custom))
         } else {
             emoji_rows(&self.query, &self.recent.reaction_glyphs(custom), custom)
@@ -338,6 +338,7 @@ impl FunPicker {
         match event {
             // Keeps the scroll position: the catalog can arrive while browsing.
             AppEvent::CustomEmoji => {
+                self.custom_only &= self.has_custom_emoji(cx);
                 self.rebuild_emoji_rows(cx);
                 cx.notify();
             }
@@ -380,7 +381,7 @@ impl FunPicker {
                     self.refresh(true, cx);
                 }
             }
-            InputEvent::PressEnter { .. } if matches!(self.tab, Tab::Emoji | Tab::Custom) => {
+            InputEvent::PressEnter { .. } if self.tab == Tab::Emoji => {
                 let first = self.emoji_rows.iter().find_map(|row| match row {
                     EmojiRow::Cells(glyphs) => glyphs.first().cloned(),
                     EmojiRow::Header(_) => None,
@@ -480,7 +481,7 @@ impl FunPicker {
         div()
             .id(("fun-picker-tab", tab as usize))
             .h(px(32.))
-            .px(px(10.))
+            .px(px(14.))
             .flex()
             .items_center()
             .cursor_pointer()
@@ -500,6 +501,25 @@ impl FunPicker {
             .hover(|button| button.text_color(theme::text_strong()))
             .child(tab.label())
             .on_click(cx.listener(move |this, _, window, cx| this.set_tab(tab, window, cx)))
+    }
+
+    fn category(&self, custom_only: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(("fun-picker-category", usize::from(custom_only)))
+            .cursor_pointer()
+            .when(self.custom_only == custom_only, |category| {
+                category.text_color(theme::accent_text())
+            })
+            .hover(|category| category.text_color(theme::text()))
+            .child(tr(if custom_only {
+                "fun_picker.custom"
+            } else {
+                "fun_picker.all_emojis"
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.custom_only = custom_only;
+                this.refresh(false, cx);
+            }))
     }
 
     fn search_field(&self) -> Div {
@@ -839,14 +859,11 @@ impl FunPicker {
 
 impl Render for FunPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_custom = self.has_custom_tab(cx) || self.tab == Tab::Custom;
-        let tabs = Tab::ALL
-            .into_iter()
-            .filter(|&tab| tab != Tab::Custom || has_custom)
-            .map(|tab| self.tab_button(tab, cx))
-            .collect::<Vec<_>>();
+        let tabs = Tab::ALL.map(|tab| self.tab_button(tab, cx));
+        let categories = (self.tab == Tab::Emoji && self.has_custom_emoji(cx))
+            .then(|| [false, true].map(|custom_only| self.category(custom_only, cx)));
         let body = match self.tab {
-            Tab::Emoji | Tab::Custom => self.render_emoji(cx),
+            Tab::Emoji => self.render_emoji(cx),
             Tab::Gif => self.render_gifs(cx),
             Tab::Sticker => self.render_stickers(cx),
         };
@@ -858,6 +875,14 @@ impl Render for FunPicker {
             .child(h_flex().flex_none().gap(px(2.)).children(tabs))
             .child(self.search_field())
             .child(div().flex_1().min_h_0().child(body))
+            .children(categories.map(|categories| {
+                h_flex()
+                    .flex_none()
+                    .gap(px(12.))
+                    .text_size(px(12.))
+                    .text_color(theme::text_muted())
+                    .children(categories)
+            }))
             .children(self.render_tone_menu(cx))
             .when(self.tab == Tab::Gif, |picker| {
                 picker.child(
