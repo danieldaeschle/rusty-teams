@@ -1437,12 +1437,16 @@ pub fn place_local_rows(
             .iter()
             .position(|row| matches!(row, Row::Post(post) if post.root.key == root_id));
         if let Some(position) = position {
+            if let Row::Post(post) = &mut rows[position]
+                && let Some(summary) = &mut post.summary
+            {
+                // A Threads post stays where it was written.
+                summary.add_local_reply(&message);
+                continue;
+            }
             let mut row = rows.remove(position);
             if let Row::Post(post) = &mut row {
-                match &mut post.summary {
-                    Some(summary) => summary.add_local_reply(&message),
-                    None => post.replies.push(message),
-                }
+                post.replies.push(message);
             }
             if newest_first {
                 rows.insert(0, row);
@@ -2333,7 +2337,7 @@ mod tests {
     }
 
     #[test]
-    fn a_local_reply_counts_in_the_summary_of_a_threads_post() {
+    fn a_local_reply_counts_in_the_summary_of_a_threads_post_and_leaves_it_in_place() {
         let records = vec![
             record("r1", None, 8, 6),
             reply_by("x1", "r1", "Ada", 9),
@@ -2350,10 +2354,10 @@ mod tests {
             ChannelPostOrder::OldestFirst,
             ChannelKind::Threads,
         );
-        assert_eq!(keys(&rows), vec!["r2", "r1"]);
-        let post = post_of(&rows[1]);
+        assert_eq!(keys(&rows), vec!["r1", "r2"]);
+        let post = post_of(&rows[0]);
         assert!(post.replies.is_empty());
-        let summary = summary_of(&rows[1]);
+        let summary = summary_of(&rows[0]);
         assert_eq!(summary.reply_count, 2);
         assert_eq!(summary.count_label, "2 replies");
         assert_eq!(summary.repliers.len(), 2);
