@@ -2767,6 +2767,7 @@ impl AppState {
         if email.is_empty() {
             return;
         }
+        let account = self.account.clone();
         cx.spawn(async move |this, cx| {
             // reqwest needs a Tokio runtime; GPUI's executor only waits for the result.
             let lookup_email = email.clone();
@@ -2778,26 +2779,31 @@ impl AppState {
                 Ok(Ok(realm)) => Some(realm),
                 Ok(Err(_)) | Err(_) => None,
             };
+            // Opening the cache can migrate it or wait for its lock.
+            let typed = email.clone();
+            let kept = cx
+                .background_spawn(async move { kept_personal_sign_in_is(&account, &typed) })
+                .await;
             this.update(cx, |state, cx| {
-                state.finish_cold_start_email(&email, realm, cx)
+                state.finish_cold_start_email(&email, realm, kept, cx)
             })
             .ok();
         })
         .detach();
     }
 
-    /// `realm` is `None` when nobody answered the lookup.
+    /// `realm` is `None` when nobody answered the lookup, `kept` as for [`cold_start`].
     fn finish_cold_start_email(
         &mut self,
         email: &str,
         realm: Option<session::RealmKind>,
+        kept: Option<bool>,
         cx: &mut Context<Self>,
     ) {
         if self.relaunching {
             return;
         }
         let unfinished = WorkSignOut::path(&self.account).is_some_and(|path| path.exists());
-        let kept = kept_personal_sign_in_is(&self.account, email);
         let start = cold_start(realm, kept, unfinished);
         // The kept work profile would sign its own account in again, whatever was typed (#782), so
         // that account is signed out first, and only after a yes. A `--database` cache does not
@@ -3879,7 +3885,7 @@ mod tests {
                 state.own_email = "ada@contoso.example".to_owned();
                 // `Unknown` is the answer for a personal account on a domain of its own, too.
                 for realm in [session::RealmKind::Work, session::RealmKind::Unknown] {
-                    state.finish_cold_start_email("bob@contoso.example", Some(realm), cx);
+                    state.finish_cold_start_email("bob@contoso.example", Some(realm), None, cx);
                     assert_eq!(
                         state.cold_start_account_change.take(),
                         Some(super::ColdStartAccountChange {
@@ -3908,7 +3914,7 @@ mod tests {
             app.update(cx, |state, cx| {
                 state.account = account.clone();
                 state.own_email = "ada@contoso.example".to_owned();
-                state.finish_cold_start_email("bob@contoso.example", None, cx);
+                state.finish_cold_start_email("bob@contoso.example", None, None, cx);
                 state.cold_start_account_change.is_some() && !state.relaunching
             })
         });
