@@ -108,6 +108,39 @@ pub fn network_rows(sample: &HealthSample) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// What the camera or the share sends; empty while neither does.
+pub fn video_rows(sample: &HealthSample) -> Vec<(&'static str, String)> {
+    let active = sample.video_width > 0 || sample.video_sent_kbps > 0. || sample.video_fps > 0.;
+    if !active {
+        return Vec::new();
+    }
+    let mut rows = Vec::new();
+    if sample.video_width > 0 && sample.video_height > 0 {
+        rows.push((
+            crate::i18n::tr_static("calls.health.resolution"),
+            format!("{}×{}", sample.video_width, sample.video_height),
+        ));
+    }
+    // Also at 0 fps: that is a stalled picture.
+    rows.push((
+        crate::i18n::tr_static("calls.health.frame_rate"),
+        format!("{:.0} fps", sample.video_fps),
+    ));
+    rows.push((
+        crate::i18n::tr_static("calls.health.bitrate"),
+        rate_text(sample.video_sent_kbps),
+    ));
+    let limit = match sample.limitation {
+        calling::Limitation::Cpu => Some("CPU".to_owned()),
+        calling::Limitation::Bandwidth => {
+            Some(app_base::ui_locale::tr("calls.health.limited_bandwidth"))
+        }
+        calling::Limitation::None => None,
+    };
+    rows.extend(limit.map(|limit| (crate::i18n::tr_static("calls.health.limited_by"), limit)));
+    rows
+}
+
 pub fn transport_text(health: &CallHealth) -> String {
     match health.transport.srtp_cipher.as_str() {
         "" => app_base::ui_locale::tr("calls.model.transport"),
@@ -213,5 +246,18 @@ mod tests {
         let rows = network_rows(&sample);
         assert_eq!(rows[3].1, "420 kbps");
         assert_eq!(rows[4].1, "1.2 Mbps");
+    }
+
+    #[test]
+    fn a_stalled_picture_keeps_its_rows_and_no_picture_has_none() {
+        assert!(video_rows(&HealthSample::default()).is_empty());
+        let stalled = HealthSample {
+            video_width: 1280,
+            video_height: 720,
+            limitation: calling::Limitation::Cpu,
+            ..HealthSample::default()
+        };
+        let values: Vec<String> = video_rows(&stalled).into_iter().map(|row| row.1).collect();
+        assert_eq!(values, ["1280×720", "0 fps", "0 kbps", "CPU"]);
     }
 }

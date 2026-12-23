@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use gpui_kit::*;
-use teams_core::FolderChange;
+use teams_core::{FolderChange, FolderSort};
 
 use crate::app_state::{AppEvent, AppState};
 use crate::data::{Directory, PENDING_FOLDER_PREFIX};
@@ -91,6 +91,22 @@ impl AppState {
         self.change_sections(change, "state.label.move_section", cx);
     }
 
+    pub fn sort_section(&mut self, folder_id: &str, sort: FolderSort, cx: &mut Context<Self>) {
+        let unchanged = self
+            .directory
+            .folders
+            .iter()
+            .any(|folder| folder.id == folder_id && folder.sort == sort);
+        if unchanged {
+            return;
+        }
+        let change = FolderChange::Sort {
+            folder_id: folder_id.to_owned(),
+            sort,
+        };
+        self.change_sections(change, "sidebar.sort", cx);
+    }
+
     fn change_sections(
         &mut self,
         change: FolderChange,
@@ -159,6 +175,7 @@ impl AppState {
 mod tests {
     use super::{Directory, FolderChange, SectionChanges};
     use crate::data::{FolderInfo, FolderKind};
+    use teams_core::FolderSort;
 
     fn create(name: &str) -> FolderChange {
         FolderChange::Create { name: name.into() }
@@ -197,6 +214,7 @@ mod tests {
                 name: String::new(),
                 kind: FolderKind::Recent,
                 expanded: None,
+                sort: FolderSort::MostRecent,
                 conversation_ids: Vec::new(),
             }],
             ..Default::default()

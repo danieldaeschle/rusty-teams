@@ -245,6 +245,9 @@ settings:
     confirm_quit_in_call_detail_macos: "當按下 ⌘Q、選單列的「結束」或關閉視窗將會掛斷進行中的通話時先確認"
     ask_where_to_save: 一律詢問檔案的儲存位置
     ask_where_to_save_detail: 每次下載檔案時顯示儲存對話方塊。關閉時直接存到「下載項目」資料夾
+    away_after: "無操作多久後顯示為離開"
+    away_after_detail: "沒有鍵盤或滑鼠輸入多久後，您的狀態會變為「離開」。選擇「永不」時，只要應用程式在執行，即使螢幕已鎖定，也會維持「有空」"
+    away_after_never: "永不"
     sign_in_browser: Teams 工作階段瀏覽器
     sign_in_browser_detail: "Teams 會在這個瀏覽器的獨立設定檔中執行，登入後會隱藏。選「自動」會使用您的預設瀏覽器（需為 Chromium 或 Firefox 核心）。變更後會重新啟動應用程式。"
     sign_in_browser_port_note: "此瀏覽器會保留本機偵錯連接埠開啟，這台電腦上的其他程式可能藉此控制您的 Teams 工作階段。改用 Chromium 核心瀏覽器可避免此情況。"
@@ -928,16 +931,23 @@ calls:
     show_more_people: "顯示更多人員"
     show_speaker_only: "僅顯示發言者"
   health:
+    bitrate: "傳送的位元速率"
     cpu_banner: "您的電腦負載過高，關閉視訊效果可能會有所幫助。"
     encryption: "加密"
+    frame_rate: "傳送的畫面播放速率"
+    limited_bandwidth: "頻寬"
+    limited_by: "受限於"
     measuring: "測量中..."
     network: "網路"
     network_banner: "您的網路連線不穩定，關閉接收視訊可能會有所幫助。"
     quality: "品質"
+    resolution: "傳送的解析度"
+    screen_sharing: "螢幕共用"
     secured: "已受 Teams 加密保護"
     title: "通話狀態"
     turn_off_effects: "關閉效果"
     turn_off_incoming: "關閉接收視訊"
+    video: "視訊"
   hold:
     local_detail: "%{name} 聽不到您的聲音，您也聽不到對方的聲音。"
     remote_detail: "%{name} 已將通話保留。"
@@ -950,6 +960,7 @@ calls:
     without_video: "%{count} 位未開啟視訊"
   mini:
     back_to_call: "返回通話"
+    hide: "隱藏"
   options:
     attendee_camera: "允許出席者使用攝影機"
     attendee_mic: "允許出席者使用麥克風"
@@ -1234,6 +1245,11 @@ agents:
     no_cli_found: "找不到待新增的 Claude、Copilot、Codex、Cursor 或 Antigravity CLI。"
     agents_header: 代理程式
     actions_header: 動作 - 依選單顯示順序排列
+    session_folders_header: "工作階段資料夾"
+    add_folder: "+ 新增資料夾"
+    session_folders_hint: "執行中的代理程式工作階段會從 ~/.claude 和這些資料夾讀取。目前只有 Claude Code 會以這種方式登錄工作階段：請為每個以 CLAUDE_CONFIG_DIR 啟動的 Claude 設定檔新增其設定資料夾。"
+    session_folder: "工作階段資料夾"
+    session_folder_hint: "代理程式的設定資料夾，例如以 CLAUDE_CONFIG_DIR 啟動的 Claude 設定檔所用的 ~/.claude-work。~ 和相對路徑都從代理程式的主資料夾開始。"
     write_with: 協作寫作模型
     rewrite_hint: 在撰寫方塊與聊天助理列中改寫文字。Microsoft Copilot 需具備對應授權。
     answer_with: "使用 %{name} 回覆"
@@ -1411,6 +1427,9 @@ sidebar:
   rename_section: 重新命名區段
   move_up: 上移
   move_down: 下移
+  sort: "排序"
+  sort_custom: "自訂"
+  sort_most_recent: "最近"
   delete_section: 刪除區段
   delete_section_title: "要刪除區段「%{name}」嗎？"
   delete_section_detail: 裡面的聊天會移回「聊天」清單。
