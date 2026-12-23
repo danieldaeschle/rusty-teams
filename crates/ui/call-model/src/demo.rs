@@ -475,6 +475,7 @@ async fn run_demo_call(mut control: CallControl, script: DemoCall, scene: DemoSc
 
 async fn ring_until_answered(control: &mut CallControl, script: &DemoCall) -> bool {
     let steps: Vec<(Option<Progress>, Duration)> = match script {
+        DemoCall::People(callees) if callees.is_empty() => vec![(None, CONNECT_DELAY)],
         DemoCall::People(_) => vec![
             (Some(Progress::Calling), RING_START),
             (Some(Progress::Ringing), ANSWER_DELAY - RING_START),

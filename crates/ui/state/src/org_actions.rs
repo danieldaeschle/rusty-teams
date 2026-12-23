@@ -158,9 +158,11 @@ impl AppState {
     pub fn set_shown(&mut self, shown: bool) {
         self.shown = shown;
         if shown {
-            // Another org may have changed the shared pauses while this one was hidden.
+            // Another org may have changed these shared settings while this one was hidden.
             self.weekly_pause = crate::notify::pause::WeeklyPause::load(&self.store);
             self.notifications_paused_until = crate::notify::pause::load(&self.store);
+            self.call_output = crate::call::load_output(&self.store);
+            self.second_ringer = crate::call::second_ringer::load_second_ringer(&self.store);
             self.save_orgs(&self.orgs);
         }
     }

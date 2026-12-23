@@ -1,6 +1,6 @@
 //! Cookies that carry a Teams Free sign-in from the work browser into the personal profile.
 //!
-//! A custom-domain Microsoft account looks unknown to `GetUserRealm`, so the cold start opens the
+//! A custom-domain Microsoft account can look unknown to `GetUserRealm`, so the cold start opens the
 //! work window. After that window lands on Teams Free the personal profile is still empty, and
 //! without these cookies the user would sign in a second time. The profiles stay separate: only
 //! the live-session cookies move, and session cookies get an expiry so they survive the relaunch.

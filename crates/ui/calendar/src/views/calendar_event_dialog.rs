@@ -449,13 +449,10 @@ impl EventPeek {
     }
 
     fn respond_series_master(&mut self, reply: Reply, cx: &mut Context<Self>) {
-        let Some(master) = self.event.series_master_id.clone() else {
-            self.respond(reply, cx);
-            return;
-        };
+        let occurrence = self.event.clone();
         let comment = self.reply_comment(cx);
         self.calendar.update(cx, |state, cx| {
-            state.respond_to_event(&master, reply, &comment, cx)
+            state.respond_to_series(&occurrence, reply, &comment, cx)
         });
         self.close(cx);
     }
@@ -1420,9 +1417,11 @@ fn event_detail_score(event: &CalendarEvent) -> u8 {
 fn peek_when_label(event: &CalendarEvent) -> String {
     let start = Zone::Local.at(event.start);
     let end = Zone::Local.at(event.end);
-    if is_effective_all_day(event, *start.offset()) {
+    // Each end in its own offset, as the grid: a block across a daylight saving switch
+    // is all day there too.
+    if is_effective_all_day(event, chrono::Local) {
         let day_label = app_base::format::weekday_date_year_label;
-        let (start, end) = all_day_dates(event, *start.offset());
+        let (start, end) = all_day_dates(event, chrono::Local);
         if end > start + chrono::Duration::days(1) {
             return format!(
                 "{} · {} - {}",

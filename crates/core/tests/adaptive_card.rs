@@ -5,6 +5,23 @@ use teams_core::{
     VerticalAlignment, card_content_text, is_account_image_url,
 };
 
+/// Teams' own full width sample writes the setting as `msteams`.
+#[test]
+fn a_card_asking_for_full_width_under_msteams_is_full_width() {
+    let card = |settings: &str| {
+        json!({
+            "type": "AdaptiveCard",
+            settings: {"width": "Full"},
+            "body": [{"type": "TextBlock", "text": "Digest card"}]
+        })
+        .to_string()
+    };
+    assert!(AdaptiveCard::parse(&card("msteams")).unwrap().full_width);
+    assert!(AdaptiveCard::parse(&card("msTeams")).unwrap().full_width);
+    let normal = json!({"type": "AdaptiveCard", "body": [{"type": "TextBlock", "text": "x"}]});
+    assert!(!AdaptiveCard::parse(&normal.to_string()).unwrap().full_width);
+}
+
 fn digest_card() -> String {
     json!({
         "type": "AdaptiveCard",
@@ -299,6 +316,39 @@ fn element_visibility_covers_items_actions_and_nested_cards() {
     assert!(!visibility["details"]);
     assert!(!visibility["later"]);
     assert!(!visibility["nested"]);
+}
+
+#[test]
+fn toggled_columns_keep_their_id_and_stay_out_of_the_text() {
+    let card = parse(json!({"body": [
+        {"type": "ColumnSet", "columns": [
+            {"type": "Column", "items": [{"type": "TextBlock", "text": "shown"}]},
+            {"type": "Column", "id": "notes", "isVisible": false, "items": [
+                {"type": "TextBlock", "id": "inner", "text": "secret"}
+            ]},
+            {"type": "Column", "isVisible": false, "items": [{"type": "TextBlock", "text": "gone"}]},
+            {"type": "Column", "id": "side", "items": [{"type": "TextBlock", "text": "side"}]}
+        ]},
+        {"type": "ActionSet", "actions": [
+            {"type": "Action.ToggleVisibility", "title": "Notes", "targetElements": ["notes", "side"]}
+        ]}
+    ]}));
+    let CardElement::Columns { columns, .. } = &card.items[0].element else {
+        panic!("first item is a column set");
+    };
+    let ids: Vec<_> = columns
+        .iter()
+        .map(|column| (column.id.as_deref(), column.visible))
+        .collect();
+    assert_eq!(
+        ids,
+        [(None, true), (Some("notes"), false), (Some("side"), true)]
+    );
+    let visibility = card.element_visibility();
+    assert!(!visibility["notes"]);
+    assert!(visibility["side"]);
+    assert!(visibility["inner"]);
+    assert_eq!(card.plain_text().as_deref(), Some("shown\nside"));
 }
 
 fn parse(card: serde_json::Value) -> AdaptiveCard {

@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "Лишає придушення відлуння, решту вимикає"
     report: "Зберігати тестовий звіт після кожного виклику"
     report_detail: "Псевдонімізований, лишається на цьому комп’ютері"
+    no_second_ringer: "Немає"
+    second_ringer: "Додатковий пристрій для дзвінка"
+    second_ringer_detail: "Коли вам телефонують, дзвонить і тут"
+    second_ringer_missing: "%{device} (не підключено)"
     soft_focus_high: "Висока"
     soft_focus_low: "Низька"
     soft_focus_medium: "Середня"
@@ -492,6 +496,7 @@ sign_out:
   title: "Вийти?"
   body: "%{app} перезапуститься й видалить цей обліковий запис із пристрою: дані входу, кешовані чати, чернетки й налаштування застосунку. Ваші чати залишаться в Teams."
   in_call: "Ви ще у виклику. Вихід завершить виклик."
+  other_account: "Якщо ви ввійдете як %{typed}, %{signed_in} спершу вийде з цього пристрою."
   demo: "Вихід недоступний у демо-режимі."
   custom_session: "Вихід недоступний, коли застосунок запущено з --database або --endpoint."
   incomplete: "Вихід не завершено. Перезапустіть застосунок, щоб спробувати ще раз."
@@ -570,6 +575,7 @@ install:
   open_release: Відкрити випуск
   up_to_date: У вас найновіша версія Rusty Teams
   update_failed: "Не вдалося перевірити оновлення: %{detail}"
+  download_failed: "Не вдалося завантажити оновлення: %{detail}"
 calls:
   notice:
     not_connected: Ще немає з’єднання з Teams
@@ -769,6 +775,18 @@ calls:
     repeat: Повторення
     details: Подробиці
     details_placeholder: Додайте подробиці
+    location: "Розташування"
+    location_placeholder: "Додайте кімнату або розташування"
+    rooms: "Кімнати"
+    rooms_suggested: "Пропозиції"
+    rooms_browse: "Переглянути всі кімнати"
+    rooms_loading: "Завантаження кімнат…"
+    rooms_failed: "Не вдалося завантажити кімнати. Розташування можна ввести вручну."
+    rooms_none: "Кімнат не знайдено. Розташування можна ввести вручну."
+    room_available: "Доступна"
+    room_unavailable: "Недоступна"
+    rooms_series_hint: "Доступність указано для першої наради. Кімната може відхилити серію без дати завершення."
+    rooms_not_booked: "Нараду створено, але її не збережено в жодному календарі Outlook, тому кімнати можуть бути не заброньовані. %{url}"
     teams_link_added: Посилання на нараду Teams додано
     show_as: Показувати як
     show_as_free: Вільно
@@ -806,12 +824,11 @@ calls:
     layout_speaker: "Мовець"
     layout_content: "Фокус на вмісті"
     in_this_call: "У цьому виклику"
+    in_this_meeting: "У цій нараді"
     group_organizers: "Організатори"
     group_presenters: "Доповідачі"
     group_attendees: "Учасники"
     role_organizer: "Організатор"
-    role_presenter: "Доповідач"
-    role_attendee: "Учасник"
     level_good: "Добра"
     level_poor: "Слабка"
     level_bad: "Погана"
@@ -1458,6 +1475,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Показати в списку лише чати"
     filter_chat_list_by_meeting_chats_only: "Показати в списку лише чати нарад"
     filter_chat_list_by_muted_chats_only: "Показати в списку лише чати без звуку"
+    mark_all_as_read: Позначити все як прочитане
+    collapse_all_sections: Згорнути всі розділи
     filter_chat_list_by_unread_chats_only: "Показати в списку лише непрочитані чати"
     find_in_chat: "Знайти в чаті"
     full_screen: "На весь екран"
@@ -1894,6 +1913,7 @@ composer:
     add_someone: "Додати когось до чату"
     channel: "Канал"
     everyone: "Сповістити всіх у чаті"
+    not_in_chat: "Не в цьому чаті"
     suggestions: "Пропозиції"
     tag: "Тег"
     team: "Команда"

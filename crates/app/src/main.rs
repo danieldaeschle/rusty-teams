@@ -297,6 +297,10 @@ fn main() {
             return;
         }
         sign_out_notice = sign_out::finish_pending(&account);
+        // A browser of its own cannot sign in with the email the change is for.
+        if sign_out_notice.is_none() && arguments.endpoint.is_none() {
+            sign_out_notice = sign_out::finish_account_change(&account);
+        }
     } else if let Some(link) = &arguments.open_link {
         // Demo and test databases skip the single-instance claim, which would queue the link.
         single_instance::queue_command(&RemoteCommand::OpenLink(link.clone()).encode());

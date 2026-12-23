@@ -329,6 +329,7 @@ sign_out:
   title: "¿Cerrar sesión?"
   body: "%{app} se reinicia y elimina esta cuenta de este dispositivo: el inicio de sesión, los chats en caché, los borradores y la configuración de la aplicación. Tus chats permanecen en Teams."
   in_call: "Sigues en una llamada. Al cerrar sesión se colgará."
+  other_account: "Al iniciar sesión como %{typed}, primero se cierra la sesión de %{signed_in} en este dispositivo."
   demo: "No se puede cerrar sesión en el modo de demostración."
   custom_session: "No se puede cerrar sesión cuando la aplicación se ejecuta con --database o --endpoint."
   incomplete: "No se pudo cerrar sesión. Reinicia la aplicación para volver a intentarlo."
@@ -390,6 +391,7 @@ install:
   open_release: Abrir la versión
   up_to_date: Rusty Teams está actualizado
   update_failed: "La búsqueda de actualizaciones ha fallado: %{detail}"
+  download_failed: "La descarga de la actualización ha fallado: %{detail}"
 calls:
   notice:
     not_connected: Aún no hay conexión con Teams
@@ -558,6 +560,18 @@ calls:
     repeat: Repetir
     details: Detalles
     details_placeholder: Añadir detalles
+    location: "Ubicación"
+    location_placeholder: "Agregar una sala o ubicación"
+    rooms: "Salas"
+    rooms_suggested: "Sugerencias"
+    rooms_browse: "Examinar todas las salas"
+    rooms_loading: "Cargando salas…"
+    rooms_failed: "No se pudieron cargar las salas. Aún puedes escribir una ubicación."
+    rooms_none: "No se encontraron salas. Aún puedes escribir una ubicación."
+    room_available: "Disponible"
+    room_unavailable: "No disponible"
+    rooms_series_hint: "La disponibilidad es para la primera reunión. Una sala puede rechazar una serie sin fecha de finalización."
+    rooms_not_booked: "Reunión creada, pero no se guardó en ningún calendario de Outlook, así que es posible que las salas no estén reservadas. %{url}"
     teams_link_added: Se añade el enlace de la reunión de Teams
 calendar:
   peek:

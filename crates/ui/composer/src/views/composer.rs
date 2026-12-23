@@ -156,6 +156,10 @@ struct MentionPopup {
     add_someone: bool,
     /// `None` while nobody matches: Enter then sends the message, the arrow keys reach the row.
     highlighted: Option<usize>,
+    /// The user moved the highlight, so an answer for the same text keeps it.
+    moved: bool,
+    /// The highlighted row went away with an answer: Enter waits for a new pick.
+    displaced: bool,
     scroll: ScrollHandle,
 }
 
@@ -205,6 +209,8 @@ struct HistoryStep {
     draft: Draft,
     tokens: Vec<(Range<usize>, InlineToken)>,
     selection: Range<usize>,
+    /// The table cell last used when the step was made.
+    cell: Option<(String, teams_core::Cell)>,
     kind: StepKind,
 }
 
@@ -224,6 +230,8 @@ pub struct Composer {
     app: Entity<AppState>,
     input: Entity<TextareaState>,
     conversation_id: Option<String>,
+    #[cfg(test)]
+    prefetched_channel: Option<String>,
     draft_thread: Option<String>,
     inline: bool,
     reply: Option<ReplyPreview>,
@@ -376,6 +384,8 @@ impl Composer {
             app,
             input,
             conversation_id: None,
+            #[cfg(test)]
+            prefetched_channel: None,
             draft_thread: None,
             inline: false,
             reply: None,
@@ -403,6 +413,7 @@ impl Composer {
                 draft: Draft::default(),
                 tokens: Vec::new(),
                 selection: 0..0,
+                cell: None,
                 kind: StepKind::Other,
             }],
             history_index: 0,
@@ -473,6 +484,9 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         cx.notify();
+        if matches!(event, InputEvent::Focus) {
+            self.prefetch_mentions(cx);
+        }
         if matches!(event, InputEvent::Focus | InputEvent::Change) {
             self.table_selection = None;
         }
@@ -1087,13 +1101,14 @@ impl Composer {
 
     /// No row is picked yet, but the lookup for the typed name is still running.
     fn mention_is_pending(&self) -> bool {
-        self.popup
-            .as_ref()
-            .is_some_and(|popup| popup.highlighted.is_none())
-            && self
-                .lookup
-                .as_ref()
-                .is_some_and(|lookup| !lookup.is_ready())
+        self.popup.as_ref().is_some_and(|popup| {
+            popup.highlighted.is_none()
+                && (popup.displaced
+                    || self
+                        .lookup
+                        .as_ref()
+                        .is_some_and(|lookup| !lookup.is_ready()))
+        })
     }
 
     fn popup_takes_enter(&self) -> bool {
@@ -1146,6 +1161,8 @@ impl Composer {
                     .highlighted
                     .map_or(0, |row| row.saturating_add_signed(delta).min(last)),
             );
+            popup.moved = true;
+            popup.displaced = false;
             popup.scroll_to_highlighted();
             cx.notify();
         }
@@ -1351,7 +1368,11 @@ impl Composer {
             subject: self.post_subject_text(cx),
             mentions,
             reply: self.reply.clone(),
-            edit: self.editing.clone(),
+            // Without the subject field, as in a thread, the edit must leave the post's title alone.
+            edit: self.editing.clone().map(|edit| EditPreview {
+                post: edit.post && self.post_layout(),
+                ..edit
+            }),
             link_preview: self.link.shown().filter(|_| attachments_apply).cloned(),
             images: if attachments_apply {
                 self.tray.images_in(&image_ids)
@@ -1407,6 +1428,12 @@ impl Composer {
 
     pub fn is_editing(&self) -> bool {
         self.editing.is_some()
+    }
+
+    pub fn is_editing_message(&self, message_id: &str) -> bool {
+        self.editing
+            .as_ref()
+            .is_some_and(|edit| edit.scheduled.is_none() && edit.message_id == message_id)
     }
 
     pub fn is_editing_post(&self) -> bool {

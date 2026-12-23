@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "Conserve l'annulation d'écho, désactive le reste"
     report: "Enregistrer un rapport de test après chaque appel"
     report_detail: "Pseudonymisé, reste sur cet ordinateur"
+    no_second_ringer: "Aucune"
+    second_ringer: "Sonnerie secondaire"
+    second_ringer_detail: "Sonne aussi sur cet appareil quand on vous appelle"
+    second_ringer_missing: "%{device} (non connecté)"
     soft_focus_high: "Élevé"
     soft_focus_low: "Faible"
     soft_focus_medium: "Moyen"
@@ -492,6 +496,7 @@ sign_out:
   title: "Se déconnecter ?"
   body: "%{app} redémarre et supprime ce compte de cet appareil : la connexion, les conversations en cache, les brouillons et les paramètres de l'application. Vos conversations restent dans Teams."
   in_call: "Vous êtes toujours en appel. La déconnexion raccroche."
+  other_account: "Si vous vous connectez en tant que %{typed}, %{signed_in} est d'abord déconnecté de cet appareil."
   demo: "La déconnexion n'est pas disponible en mode démo."
   custom_session: "La déconnexion n'est pas disponible lorsque l'application s'exécute avec --database ou --endpoint."
   incomplete: "La déconnexion ne s'est pas terminée. Redémarrez l'application pour réessayer."
@@ -570,6 +575,7 @@ install:
   open_release: Ouvrir la version
   up_to_date: Rusty Teams est à jour
   update_failed: "La recherche de mises à jour a échoué : %{detail}"
+  download_failed: "Le téléchargement de la mise à jour a échoué : %{detail}"
 calls:
   notice:
     not_connected: Pas encore connecté à Teams
@@ -769,6 +775,18 @@ calls:
     repeat: Répéter
     details: Détails
     details_placeholder: Ajouter des détails
+    location: "Lieu"
+    location_placeholder: "Ajouter une salle ou un lieu"
+    rooms: "Salles"
+    rooms_suggested: "Suggestions"
+    rooms_browse: "Parcourir toutes les salles"
+    rooms_loading: "Chargement des salles…"
+    rooms_failed: "Impossible de charger les salles. Vous pouvez toujours saisir un lieu."
+    rooms_none: "Aucune salle trouvée. Vous pouvez toujours saisir un lieu."
+    room_available: "Disponible"
+    room_unavailable: "Non disponible"
+    rooms_series_hint: "La disponibilité concerne la première réunion. Une salle peut refuser une série sans date de fin."
+    rooms_not_booked: "Réunion créée, mais aucun calendrier Outlook ne l'a enregistrée : les salles ne sont peut-être pas réservées. %{url}"
     teams_link_added: Le lien de réunion Teams est ajouté
     err_read_only: "Les réunions ne peuvent pas être planifiées en mode lecture seule."
     err_title: "Ajoutez un titre."
@@ -806,12 +824,11 @@ calls:
     layout_speaker: "Intervenant"
     layout_content: "Se concentrer sur le contenu"
     in_this_call: "Dans cet appel"
+    in_this_meeting: "Dans cette réunion"
     group_organizers: "Organisateurs"
     group_presenters: "Présentateurs"
     group_attendees: "Participants"
     role_organizer: "Organisateur"
-    role_presenter: "Présentateur"
-    role_attendee: "Participant"
     level_good: "Bon"
     level_poor: "Médiocre"
     level_bad: "Mauvais"
@@ -1458,6 +1475,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filtrer la liste des conversations : conversations uniquement"
     filter_chat_list_by_meeting_chats_only: "Filtrer la liste des conversations : conversations de réunion uniquement"
     filter_chat_list_by_muted_chats_only: "Filtrer la liste des conversations : conversations en sourdine uniquement"
+    mark_all_as_read: Tout marquer comme lu
+    collapse_all_sections: Réduire toutes les sections
     filter_chat_list_by_unread_chats_only: "Filtrer la liste des conversations : non lues uniquement"
     find_in_chat: "Rechercher dans la conversation"
     full_screen: "Plein écran"
@@ -1894,6 +1913,7 @@ composer:
     add_someone: "Ajouter quelqu'un à la conversation"
     channel: "Canal"
     everyone: "Avertir tous les membres de la conversation"
+    not_in_chat: "Pas dans cette conversation"
     suggestions: "Suggestions"
     tag: "Balise"
     team: "Équipe"
