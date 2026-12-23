@@ -1863,6 +1863,7 @@ composer:
     add_someone: "Ajouter quelqu'un à la conversation"
     channel: "Canal"
     everyone: "Avertir tous les membres de la conversation"
+    not_in_chat: "Pas dans cette conversation"
     suggestions: "Suggestions"
     tag: "Balise"
     team: "Équipe"

@@ -1863,6 +1863,7 @@ composer:
     add_someone: "將某人新增至聊天"
     channel: "頻道"
     everyone: "通知聊天中的所有人"
+    not_in_chat: "不在此聊天中"
     suggestions: "建議"
     tag: "標籤"
     team: "團隊"

@@ -1751,6 +1751,7 @@ composer:
     add_someone: "チャットにユーザーを追加"
     channel: "チャネル"
     everyone: "チャットの全員に通知"
+    not_in_chat: "このチャットにいません"
     suggestions: "候補"
     tag: "タグ"
     team: "チーム"

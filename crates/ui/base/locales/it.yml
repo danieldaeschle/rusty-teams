@@ -1863,6 +1863,7 @@ composer:
     add_someone: Aggiungi qualcuno alla chat
     channel: Canale
     everyone: Notifica tutti nella chat
+    not_in_chat: Non in questa chat
     suggestions: Suggerimenti
     tag: Tag
     team: Team

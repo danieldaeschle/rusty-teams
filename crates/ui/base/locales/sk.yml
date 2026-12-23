@@ -1863,6 +1863,7 @@ composer:
     add_someone: "Pridať niekoho do chatu"
     channel: "Kanál"
     everyone: "Upozorniť všetkých v chate"
+    not_in_chat: "Nie je v tomto chate"
     suggestions: "Návrhy"
     tag: "Značka"
     team: "Tím"

@@ -2575,6 +2575,50 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn picking_someone_who_is_not_in_the_chat_offers_to_add_them(cx: &mut TestAppContext) {
+        use gpui_kit::component::WindowExt as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            let app = composer.read(cx).app.clone();
+            app.update(cx, |state, _| {
+                crate::demo::seed(&state.store);
+                state.directory.me = crate::data::me(&state.store);
+                state.sidebar.chats = ["demo-chat-mara", "demo-chat-release"]
+                    .iter()
+                    .filter_map(|id| state.store.chat(id).unwrap())
+                    .collect();
+            });
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-mara".into())
+            });
+        });
+        typist.type_text("ask @tobias");
+        typist.press("enter");
+        let text = typist.value();
+        assert!(
+            text.starts_with("ask Tobias") && text.ends_with(' '),
+            "a 1:1 chat gets the plain name: {text}"
+        );
+        assert!(typist.outgoing().mentions.is_empty());
+
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".into())
+            })
+        });
+        typist.type_text("and @tobias");
+        let before = typist.value();
+        typist.press("enter");
+        let mut open = false;
+        typist.act(|window, cx| open = window.has_active_dialog(cx));
+        assert!(open, "a group offers to add them");
+        assert_eq!(typist.value(), before, "the typed text stays");
+        assert!(typist.outgoing().mentions.is_empty());
+    }
+
+    #[gpui_kit::test]
     fn the_mention_picker_offers_to_add_someone_to_a_group_chat(cx: &mut TestAppContext) {
         use gpui_kit::component::WindowExt as _;
 
@@ -2620,7 +2664,8 @@ two https://c.d"
             input.update(cx, |state, cx| state.set_value("", window, cx))
         });
         open_in(&mut typist, "demo-chat-release", "@");
-        assert_eq!(popup(&mut typist), (6, true, Some(0)));
+        // Four members and Everyone; the fifth person of the demo is not in this chat.
+        assert_eq!(popup(&mut typist), (5, true, Some(0)));
         typist.act(|_, cx| {
             composer.update(cx, |composer, cx| {
                 composer.app.update(cx, |state, _| state.mode.demo = false)
@@ -2676,7 +2721,7 @@ two https://c.d"
             })
         });
         typist.type_text("@");
-        let mut people = crate::demo::mention_candidates("demo-chat-release", "");
+        let mut people = crate::demo::mention_candidates("demo-chat-release", "", None);
         people.extend(people.clone());
         let answer = |typist: &mut Typist<'_>| {
             let people = people.clone();

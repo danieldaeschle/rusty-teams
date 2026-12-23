@@ -1863,6 +1863,7 @@ composer:
     add_someone: "채팅에 사람 추가"
     channel: "채널"
     everyone: "채팅의 모든 사람에게 알림"
+    not_in_chat: "이 채팅에 없음"
     suggestions: "제안"
     tag: "태그"
     team: "팀"

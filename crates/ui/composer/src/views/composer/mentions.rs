@@ -12,7 +12,7 @@ use super::POPUP_ROW_HEIGHT;
 use super::POPUP_WIDTH;
 use super::slash::{HEADER_HEIGHT, label};
 
-use super::super::add_people_dialog::open_add_people;
+use super::super::add_people_dialog::{open_add_people, open_add_person};
 use super::super::avatar::{bot_avatar, person_avatar, square_avatar};
 use super::super::widgets::symbol;
 use crate::card_state::BotIdentity;
@@ -61,12 +61,23 @@ pub fn active_mention(
 
 fn candidate_subtitle(candidate: &MentionCandidate) -> String {
     match candidate {
-        MentionCandidate::Person(person) => person
-            .job_title
-            .clone()
-            .filter(|title| !title.trim().is_empty())
-            .or_else(|| person.mail.clone())
-            .unwrap_or_default(),
+        MentionCandidate::Person(person) => {
+            let detail = person
+                .job_title
+                .clone()
+                .filter(|title| !title.trim().is_empty())
+                .or_else(|| person.mail.clone())
+                .unwrap_or_default();
+            if !candidate.is_not_in_chat() {
+                return detail;
+            }
+            let mark = tr("composer.mention.not_in_chat");
+            if detail.is_empty() {
+                mark
+            } else {
+                format!("{mark} · {detail}")
+            }
+        }
         MentionCandidate::Channel { .. } => tr("composer.mention.channel"),
         MentionCandidate::Team { .. } => tr("composer.mention.team"),
         MentionCandidate::Tag { .. } => tr("composer.mention.tag"),
@@ -369,7 +380,10 @@ impl Composer {
             (state.mode.demo, state.engine.clone())
         };
         if demo {
-            let candidates = crate::demo::mention_candidates(&conversation_id, &query);
+            let chat = self.app.read(cx).store.chat(&conversation_id);
+            let chat = chat.ok().flatten();
+            let members = chat.as_ref().map(|chat| chat.members.as_slice());
+            let candidates = crate::demo::mention_candidates(&conversation_id, &query, members);
             self.apply_candidates(&query, candidates, keep_selection, cx);
             return;
         }
@@ -494,6 +508,28 @@ impl Composer {
             cx.notify();
             return;
         };
+        if let MentionCandidate::Person(person) = candidate
+            && candidate.is_not_in_chat()
+        {
+            // As in Teams, a group offers to add them; the typed text stays.
+            if popup.add_someone
+                && let Some(chat_id) = self.conversation_id.clone()
+            {
+                self.input
+                    .update(cx, |state, cx| state.unmark_text(window, cx));
+                open_add_person(&self.app, &chat_id, person.clone(), window, cx);
+            } else {
+                let name = format!("{} ", person.display_name);
+                self.input.update(cx, |state, cx| {
+                    state.unmark_text(window, cx);
+                    state.set_selected_range(popup.range, cx);
+                    state.replace(name, window, cx);
+                });
+                self.close_popup();
+            }
+            cx.notify();
+            return;
+        }
         self.mention_counter += 1;
         let token_id = format!(
             "mention-{}-{}",

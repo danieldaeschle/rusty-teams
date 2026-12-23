@@ -12,8 +12,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::ChatRecord;
-use teams_core::MentionCandidate;
 use teams_core::substrate_search::{SearchPerson, SearchSession};
+use teams_core::{MentionCandidate, PersonCandidate};
 
 use super::avatar::person_avatar;
 use super::switcher::clamp_highlight;
@@ -380,7 +380,7 @@ fn chip_already_chosen(
 
 fn demo_pick_for_address(address: &str) -> Option<Pick> {
     let user_id = crate::demo::user_id_for_address(address)?;
-    crate::demo::mention_candidates("", "")
+    crate::demo::mention_candidates("", "", None)
         .into_iter()
         .find_map(|candidate| {
             let pick = pick_from_candidate(candidate)?;
@@ -528,14 +528,18 @@ pub fn merge_remote(suggestions: Vec<Pick>, directory: Vec<Pick>) -> Vec<Pick> {
 
 fn pick_from_candidate(candidate: MentionCandidate) -> Option<Pick> {
     match candidate {
-        MentionCandidate::Person(person) => Some(Pick {
-            user_id: person.user_id,
-            name: person.display_name,
-            mail: person.mail,
-            aliases: Vec::new(),
-            organization: None,
-        }),
+        MentionCandidate::Person(person) => Some(pick_from_person(person)),
         _ => None,
+    }
+}
+
+pub(super) fn pick_from_person(person: PersonCandidate) -> Pick {
+    Pick {
+        user_id: person.user_id,
+        name: person.display_name,
+        mail: person.mail,
+        aliases: Vec::new(),
+        organization: None,
     }
 }
 
@@ -820,7 +824,7 @@ impl NewChatDraft {
         if !query.is_empty() {
             if demo {
                 self.directory_ok = true;
-                self.remote = crate::demo::mention_candidates("", &query)
+                self.remote = crate::demo::mention_candidates("", &query, None)
                     .into_iter()
                     .filter_map(pick_from_candidate)
                     .collect();

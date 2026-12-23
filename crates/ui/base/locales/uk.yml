@@ -1863,6 +1863,7 @@ composer:
     add_someone: "Додати когось до чату"
     channel: "Канал"
     everyone: "Сповістити всіх у чаті"
+    not_in_chat: "Не в цьому чаті"
     suggestions: "Пропозиції"
     tag: "Тег"
     team: "Команда"

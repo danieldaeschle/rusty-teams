@@ -1863,6 +1863,7 @@ composer:
     add_someone: "أضف شخصًا إلى المحادثة"
     channel: "قناة"
     everyone: "إشعار الجميع في المحادثة"
+    not_in_chat: "ليس في هذه المحادثة"
     suggestions: "اقتراحات"
     tag: "وسم"
     team: "فريق"

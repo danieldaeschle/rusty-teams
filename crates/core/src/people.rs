@@ -45,6 +45,8 @@ fn missing_graph_scope(error: &Error) -> bool {
 pub enum PersonSource {
     Member,
     Directory,
+    /// A directory hit for a chat whose members are known and do not include them.
+    NotInChat,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +87,11 @@ pub enum MentionCandidate {
 }
 
 impl MentionCandidate {
+    /// A mention would reach no one: they are not in the chat.
+    pub fn is_not_in_chat(&self) -> bool {
+        matches!(self, MentionCandidate::Person(person) if person.source == PersonSource::NotInChat)
+    }
+
     /// Whether the name or address holds what was typed after the `@`, or it starts the channel's
     /// or team's keyword. `@` alone matches no channel, team or tag, as the lookup lists none:
     /// the open list drops them while the lookup runs.
@@ -240,6 +247,7 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Channel mentions are scoped to that channel's roster and team tags. Only chats
     /// admit people from the directory without first confirming membership.
+    /// In a chat with known members a directory hit is marked `NotInChat`.
     pub async fn mention_candidates(
         &self,
         conversation_id: &str,
@@ -254,7 +262,7 @@ impl<R: Remote> SyncEngine<R> {
                 .channel_candidates(team_id, conversation_id, &query, &my_user_id, limit)
                 .await;
         }
-        let mut seen: HashSet<String> = HashSet::from([my_user_id]);
+        let mut seen: HashSet<String> = HashSet::from([my_user_id.clone()]);
 
         let apps = self.mentionable_apps(conversation_id).await;
         let everyone = ranked(self.everyone_entry(conversation_id)?.into_iter(), &query);
@@ -290,13 +298,27 @@ impl<R: Remote> SyncEngine<R> {
             && local_people < limit
             && let Ok(users) = self.search_people(&query).await
         {
+            // A list without me is only the people added since, not the whole chat.
+            let members_known = !crate::native::roster_is_outdated(conversation_id)
+                && self.store.chat(conversation_id)?.is_some_and(|chat| {
+                    chat.members
+                        .iter()
+                        .any(|member| member.user_id.as_deref() == Some(my_user_id.as_str()))
+                });
+            // A member without a known name is on the roster only.
+            let roster = crate::native::roster_user_ids(conversation_id);
             let directory = users
                 .into_iter()
                 // A typed address names one account; that hit stays whatever it lacks.
                 .filter(|user| query.contains('@') || has_mail_address(user))
                 .filter(|user| seen.insert(user.id.clone()))
                 .map(directory_person)
-                .map(MentionCandidate::Person);
+                .map(|mut person| {
+                    if members_known && !roster.contains(&person.user_id) {
+                        person.source = PersonSource::NotInChat;
+                    }
+                    MentionCandidate::Person(person)
+                });
             candidates.extend(ranked(directory, &query));
         }
         candidates.truncate(limit);
@@ -814,7 +836,7 @@ fn match_tier(candidate: &MentionCandidate, query: &str) -> Option<u8> {
     match mail {
         Some(mail) if mail.starts_with(query) => Some(3),
         Some(mail) if mail.contains(query) => Some(4),
-        _ => (person.source == PersonSource::Directory).then_some(DIRECTORY_MATCH_TIER),
+        _ => (person.source != PersonSource::Member).then_some(DIRECTORY_MATCH_TIER),
     }
 }
 

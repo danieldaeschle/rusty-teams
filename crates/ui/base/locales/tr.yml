@@ -1863,6 +1863,7 @@ composer:
     add_someone: "Sohbete birini ekle"
     channel: Kanal
     everyone: "Sohbetteki herkese bildir"
+    not_in_chat: "Bu sohbette değil"
     suggestions: "Öneriler"
     tag: Etiket
     team: Ekip
