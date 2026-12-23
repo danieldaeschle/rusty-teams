@@ -350,6 +350,16 @@ pub struct AppState {
     // the window that asked, so the viewer opens there and not behind a call window
     pub media_viewer_request: Option<(WindowId, MediaViewerRequest)>,
     pub own_status: PresenceStatus,
+    pub out_of_office: Option<crate::out_of_office::OutOfOfficeSettings>,
+    pub out_of_office_saving: bool,
+    pub mailbox_time_zone: Option<String>,
+    pub(crate) out_of_office_generation: u64,
+    pub(crate) out_of_office_read_seq: u64,
+    pub(crate) out_of_office_applied_seq: u64,
+    pub out_of_office_snapshot: Option<graph::AutomaticRepliesSetting>,
+    pub(crate) server_out_of_office: Option<(bool, Option<String>)>,
+    pub(crate) out_of_office_timer_target: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) out_of_office_timer: Option<gpui_kit::Task<()>>,
     pub notifications_paused_until: Option<chrono::DateTime<chrono::Utc>>,
     pub weekly_pause: crate::notify::pause::WeeklyPause,
     pub own_email: String,
@@ -651,6 +661,16 @@ impl AppState {
             forward_selection: None,
             media_viewer_request: None,
             own_status: PresenceStatus::default(),
+            out_of_office: None,
+            out_of_office_saving: false,
+            mailbox_time_zone: None,
+            out_of_office_generation: 0,
+            out_of_office_read_seq: 0,
+            out_of_office_applied_seq: 0,
+            out_of_office_snapshot: None,
+            server_out_of_office: None,
+            out_of_office_timer_target: None,
+            out_of_office_timer: None,
             notifications_paused_until,
             weekly_pause,
             own_email: String::new(),
@@ -1595,16 +1615,25 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return Vec::new();
         };
+        let own_user_id = self.directory.me.as_ref().map(|me| me.user_id.clone());
+        let own_oof_known = self.out_of_office.is_some() || self.server_out_of_office.is_some();
         user_ids
             .iter()
             .cloned()
             .filter(|user_id| {
-                let Some(kind) = data::presence_kind(&engine, user_id) else {
+                let Some(raw_kind) = data::presence_kind(&engine, user_id) else {
                     return false;
                 };
-                let activity_changed = self
-                    .directory
-                    .set_activity(user_id, data::presence_activity(&engine, user_id));
+                let raw_activity = data::presence_activity(&engine, user_id);
+                let (kind, activity) = crate::out_of_office::effective_presence(
+                    user_id,
+                    own_user_id.as_deref(),
+                    &self.own_status,
+                    own_oof_known,
+                    raw_kind,
+                    raw_activity,
+                );
+                let activity_changed = self.directory.set_activity(user_id, activity);
                 let previous = self.directory.presence_of(user_id);
                 // After a failed read, only a different value shows that the engine heard of them.
                 let unheard = self.directory.presence_retry.contains(user_id)

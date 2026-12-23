@@ -227,7 +227,7 @@ pub use stored::{
 pub use table::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
 pub use team_admin::{MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH};
 pub use teams_quote::chatsvc_kept_html;
-pub use time_zone::local_time;
+pub use time_zone::{local_time, utc_from_zone};
 pub use translation::{
     FALLBACK_TARGET, LanguageStamp, confident_language, default_target, language_name, min_chars,
     offered_language,

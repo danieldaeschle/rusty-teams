@@ -138,6 +138,7 @@ settings:
     diagnostics: DIAGNOSTICA
     install: INSTALLAZIONE
     meetings_and_calls: RIUNIONI E CHIAMATE
+    out_of_office: "FUORI SEDE"
     people: PERSONE
     ringtones: SUONERIE
     server: SERVER
@@ -262,6 +263,11 @@ settings:
     behavior_auto: Traduci automaticamente tutti i messaggi
     behavior_never: Non tradurre mai
     never_translate: Non tradurre mai i messaggi in queste lingue
+    out_of_office: "Fuori sede"
+    out_of_office_detail: "Imposta le risposte automatiche e il messaggio di fuori sede"
+    out_of_office_on: "Le risposte automatiche sono attivate"
+    out_of_office_scheduled: "Programmato: %{start} – %{end}"
+    schedule: "Programma"
     spellcheck: Controllo ortografico
     spellcheck_detail: Sottolinea le parole con errori ortografici nella casella di composizione
     spellcheck_languages: Lingue
@@ -1353,6 +1359,7 @@ status:
   clear_after: Cancella messaggio di stato dopo
   show_when_messaged: Mostra quando le persone mi inviano messaggi
   clear_message: Cancella messaggio
+  schedule_out_of_office: "Programma fuori sede"
 downloads:
   title: "Download"
   empty: "I file delle chat e dei canali che scarichi vengono visualizzati qui."
@@ -2848,3 +2855,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "risposta imprevista: %{error}"
     launch: "avvio non riuscito: %{error}"
+out_of_office:
+  title: "Fuori sede"
+  turn_on: "Attiva le risposte automatiche"
+  intro: "Imposta un messaggio per far sapere agli altri che sei in ferie o non disponibile a rispondere. Il tuo stato fuori sede verrà sincronizzato anche con il calendario di Outlook."
+  message_label: "Messaggio di fuori sede"
+  message_info: "Il tuo messaggio verrà visualizzato quando qualcuno apre il tuo profilo o ti contatta in Teams. Verrà inviato anche come risposta automatica in Outlook."
+  message_placeholder: "Scrivi qui il messaggio di fuori sede"
+  outside_org: "Invia risposte all'esterno della mia organizzazione"
+  contacts_only: "Solo contatti"
+  all_outside: "Chiunque all'esterno della mia organizzazione"
+  external_placeholder: "Scrivi il messaggio di fuori sede per le persone esterne alla tua organizzazione"
+  time_period: "Invia risposte solo durante un periodo di tempo"
+  start: "Inizio"
+  end: "Fine"
+  err_empty_message: "Inserisci un messaggio di risposta automatica"
+  err_order: "L'ora di fine deve essere successiva all'ora di inizio"
+  err_date: "Scegli una data di inizio e di fine"
+  err_time: "Inserisci un'ora di inizio e di fine valida"
+  loading: "Caricamento delle impostazioni di fuori sede..."
+  load_failed: "Impossibile caricare le impostazioni di fuori sede"
+  saving: "Salvataggio..."
+  save_failed: "Impossibile salvare le impostazioni di fuori sede"
+  conflict: "Le impostazioni di fuori sede sono cambiate in Outlook. Sono state ricaricate le impostazioni più recenti."

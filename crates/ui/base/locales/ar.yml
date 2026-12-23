@@ -138,6 +138,7 @@ settings:
     diagnostics: "التشخيصات"
     install: "تثبيت"
     meetings_and_calls: "الاجتماعات والمكالمات"
+    out_of_office: "خارج المكتب"
     people: "الأشخاص"
     ringtones: "نغمات الرنين"
     server: "الخادم"
@@ -262,6 +263,11 @@ settings:
     behavior_auto: ترجمة تلقائية لجميع الرسائل
     behavior_never: لا تترجم أبداً
     never_translate: لا تترجم الرسائل بهذه اللغات
+    out_of_office: "خارج المكتب"
+    out_of_office_detail: "إعداد الردود التلقائية ورسالة خارج المكتب"
+    out_of_office_on: "الردود التلقائية قيد التشغيل"
+    out_of_office_scheduled: "مجدول: %{start} – %{end}"
+    schedule: "جدولة"
     spellcheck: فحص الإملاء
     spellcheck_detail: "ضع خطاً تحت الكلمات الخاطئة إملائياً في مربع الكتابة"
     spellcheck_languages: اللغات
@@ -1353,6 +1359,7 @@ status:
   clear_after: مسح رسالة الحالة بعد
   show_when_messaged: إظهار عندما يرسل لي الناس رسائل
   clear_message: مسح الرسالة
+  schedule_out_of_office: "جدولة خارج المكتب"
 downloads:
   title: "التنزيلات"
   empty: "تظهر الملفات التي تنزلها من المحادثات والقنوات هنا."
@@ -2848,3 +2855,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "استجابة غير متوقعة: %{error}"
     launch: "فشل التشغيل: %{error}"
+out_of_office:
+  title: "خارج المكتب"
+  turn_on: "تشغيل الردود التلقائية"
+  intro: "قم بإعداد رسالة لإبلاغ الآخرين بأنك في إجازة أو غير متاح للرد. ستتم أيضًا مزامنة حالة خارج المكتب مع تقويم Outlook."
+  message_label: "رسالة خارج المكتب"
+  message_info: "ستظهر رسالتك عندما يفتح الأشخاص ملفك الشخصي أو يتواصلون معك في Teams. كما سيتم إرسال هذه الرسالة كرد تلقائي في Outlook."
+  message_placeholder: "اكتب رسالة خارج المكتب هنا"
+  outside_org: "إرسال ردود إلى خارج مؤسستي"
+  contacts_only: "جهات الاتصال فقط"
+  all_outside: "أي شخص خارج مؤسستي"
+  external_placeholder: "اكتب رسالة خارج المكتب للأشخاص من خارج مؤسستك"
+  time_period: "إرسال الردود خلال فترة زمنية فقط"
+  start: "البداية"
+  end: "النهاية"
+  err_empty_message: "أدخل رسالة رد تلقائي"
+  err_order: "يجب أن يكون وقت النهاية بعد وقت البداية"
+  err_date: "اختر تاريخ البداية وتاريخ النهاية"
+  err_time: "أدخل وقت بداية ووقت نهاية صالحين"
+  loading: "جارٍ تحميل إعدادات خارج المكتب..."
+  load_failed: "تعذر تحميل إعدادات خارج المكتب"
+  saving: "جارٍ الحفظ..."
+  save_failed: "تعذر حفظ إعدادات خارج المكتب"
+  conflict: "تغيرت إعدادات خارج المكتب في Outlook. أُعيد تحميل أحدث الإعدادات."
