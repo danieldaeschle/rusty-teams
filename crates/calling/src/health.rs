@@ -270,7 +270,8 @@ pub fn health_from_stats(stats: &[RtcStats]) -> (HealthCounters, TransportDetail
                     counters.video_bytes_sent += outbound.sent.bytes_sent;
                     counters.video_frames_encoded += u64::from(outbound.outbound.frames_encoded);
                     counters.video_width = counters.video_width.max(outbound.outbound.frame_width);
-                    counters.video_height = counters.video_height.max(outbound.outbound.frame_height);
+                    counters.video_height =
+                        counters.video_height.max(outbound.outbound.frame_height);
                     let limitation = limitation_of(outbound.outbound.quality_limitation_reason);
                     counters.limitation = counters.limitation.max_with(limitation);
                 }

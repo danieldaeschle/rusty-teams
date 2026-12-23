@@ -112,21 +112,16 @@ fn health_popover(model: &CallModel) -> Div {
             return None;
         }
         let heading = if model.local_share_source.is_some() {
-            "Screen share"
-        } else if model.camera_on {
-            "Camera"
+            tr("calls.health.screen_sharing")
         } else {
-            "Video"
+            tr("calls.health.video")
         };
         Some(
-            v_flex()
-                .gap(px(6.))
-                .child(section_title(heading.to_owned()))
-                .child(
-                    v_flex()
-                        .gap(px(4.))
-                        .children(rows.into_iter().map(|(label, value)| row(label, value))),
-                ),
+            v_flex().gap(px(6.)).child(section_title(heading)).child(
+                v_flex()
+                    .gap(px(4.))
+                    .children(rows.into_iter().map(|(label, value)| row(label, value))),
+            ),
         )
     });
     v_flex()

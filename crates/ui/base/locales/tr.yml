@@ -925,16 +925,23 @@ calls:
     show_more_people: Daha fazla kişi göster
     show_speaker_only: Yalnızca etkin konuşmacıyı göster
   health:
+    bitrate: "Gönderilen bit hızı"
     cpu_banner: Bilgisayarınız aşırı yüklü. Görüntü efektlerini kapatmak yardımcı olabilir.
     encryption: Şifreleme
+    frame_rate: "Gönderilen kare hızı"
+    limited_bandwidth: "Bant genişliği"
+    limited_by: "Sınırlayan"
     measuring: Ölçülüyor...
     network: Ağ
     network_banner: Ağınız kararsız. Gelen görüntüyü kapatmak yardımcı olabilir.
     quality: Kalite
+    resolution: "Gönderilen çözünürlük"
+    screen_sharing: "Ekran paylaşımı"
     secured: Teams şifrelemesiyle korunuyor
     title: Arama durumu
     turn_off_effects: Efektleri kapat
     turn_off_incoming: Gelen görüntüyü kapat
+    video: "Video"
   hold:
     local_detail: "%{name} sizi duyamıyor, siz de onu duyamıyorsunuz."
     remote_detail: "%{name} aramayı beklemeye aldı."
