@@ -452,6 +452,14 @@ impl PanelSessionRegistry {
             .push((token, pane));
     }
 
+    /// The store writes of the New chats clicked so far that have not ended.
+    fn reset_writes(&self, key: &(String, String)) -> ResetWrites {
+        self.resets
+            .get(key)
+            .map(|state| state.writes.clone())
+            .unwrap_or_default()
+    }
+
     /// The store write of a New chat is queued. `write` closes when it has ended.
     fn track_reset_write(
         &mut self,
@@ -2657,9 +2665,13 @@ impl ConversationView {
             let destination_version = self.agents_chat.destination_version;
             let (result_tx, result_rx) = tokio::sync::oneshot::channel();
             let (writing, write) = tokio::sync::watch::channel(());
-            cx.default_global::<PanelSessionRegistry>()
-                .track_reset_write(key.clone(), write);
-            self.enqueue_panel_persist(
+            // Stored in the order they were clicked, also from other panes: an earlier one that
+            // came last would clear what was asked since.
+            let registry = cx.default_global::<PanelSessionRegistry>();
+            let earlier = registry.reset_writes(&key);
+            registry.track_reset_write(key.clone(), write);
+            self.enqueue_panel_persist_after(
+                earlier,
                 Box::new(move || {
                     let _ = result_tx.send(reset_panel_session(
                         &store,
@@ -3333,17 +3345,11 @@ impl ConversationView {
                 confirmed_session_id: self.agents_chat.stored_session_id.clone(),
             },
         );
-        // An answer that outlives a New chat of another pane is stored after it: the reset would
-        // erase it. If the reset fails, the answer joins the record that stayed.
-        let outlives = write
-            .turns
-            .iter()
-            .any(|turn| turn.generation != write.generation);
+        // After every New chat clicked before, also in another pane: such a reset would clear what
+        // is stored here. If the reset fails, the answers join the record that stayed.
         let resets = cx
             .try_global::<PanelSessionRegistry>()
-            .and_then(|registry| registry.resets.get(&key))
-            .filter(|_| outlives)
-            .map(|state| state.writes.clone())
+            .map(|registry| registry.reset_writes(&key))
             .unwrap_or_default();
         let (result_tx, result_rx) = tokio::sync::oneshot::channel();
         self.enqueue_panel_persist_after(
@@ -4582,6 +4588,11 @@ impl ConversationView {
             return;
         };
         turn.answer = turn.answer.failed(error);
+        if turn.answer.settled_text().is_some()
+            && let Some((chat_id, agent_id)) = self.agents_chat.loaded_key.clone()
+        {
+            self.persist_agents_chat_tracked(&chat_id, &agent_id, cx);
+        }
         scroll_to_bottom_if_at_bottom(&self.agents_chat.scroll);
         cx.notify();
     }
@@ -6869,6 +6880,30 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_text_of_an_answer_is_stored_when_its_agent_fails(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, store) = agent_mode_view(cx);
+        let chat_id = cx.update(|cx| view.read(cx).copilot_chat_id().unwrap());
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.restore_agents_chat_if_needed(cx);
+                let answer = AgentsAnswer::Streaming {
+                    text: "as far as it".to_owned(),
+                    step: None,
+                };
+                this.agents_chat.turns = vec![turn("q", answer)];
+                let epoch = this.agents_chat.generation;
+                this.settle_agents_chat_failed(epoch, 1, "q", "gone".to_owned(), cx);
+            })
+        });
+        cx.run_until_parked();
+        let stored = super::find_panel_session(&store, &chat_id, "mine").unwrap();
+        assert_eq!(stored.turns.len(), 1);
+        assert_eq!(stored.turns[0].answer, "as far as it");
+    }
+
+    #[gpui_kit::test]
     fn an_answer_that_outlives_new_chat_is_stored_after_it_when_its_pane_leaves(
         cx: &mut TestAppContext,
     ) {
@@ -6957,6 +6992,30 @@ mod tests {
         drop(writing);
         cx.run_until_parked();
         assert_eq!(stored(), ["running", "second"]);
+
+        // New chat in both panes, and an answer to a question asked since: stored in the order
+        // of the clicks, though the queue of the first pane is held up.
+        let (hold, held) = tokio::sync::watch::channel(());
+        cx.update(|cx| {
+            popout.update(cx, |this, cx| {
+                this.enqueue_panel_persist_after(vec![held], Box::new(|| {}), cx);
+                this.new_agents_chat(cx);
+            });
+            view.update(cx, |this, cx| {
+                this.restore_agents_chat_if_needed(cx);
+                this.new_agents_chat(cx);
+                let generation = this.agents_chat.store_generation;
+                this.agents_chat.turns.push(super::AgentsChatTurn {
+                    generation,
+                    ..turn("third", streaming())
+                });
+            });
+        });
+        settle_and_leave("third", cx);
+        assert_eq!(stored(), ["running", "second"]);
+        drop(hold);
+        cx.run_until_parked();
+        assert_eq!(stored(), ["third"]);
     }
 
     #[test]

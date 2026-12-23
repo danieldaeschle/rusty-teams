@@ -2767,6 +2767,7 @@ agent_run:
   opened_in_terminal: "会话已在终端中打开，已取消发送"
   feedback_in_terminal: "此会话已在终端中打开，因此应用未发送所要求的修改。请在终端中告诉智能体，或自己撰写消息。"
   retry_in_terminal: "此会话已在终端中打开，因此应用未重试此运行。请在终端中继续，或关闭终端并从这里向会话发送消息。"
+  waiting_not_sent: "未发送，此会话可能已在终端中打开。请确认它未在终端中打开，然后重试。"
   resuming: "会话已结束，正在恢复"
   resumed: "重启后已恢复"
   action_gone: "此操作已不存在"

@@ -57,6 +57,10 @@ pub fn rename_session(from: &str, to: &str, cx: &App) {
     crate::agent_api::rename_session(from, to, cx);
 }
 
+pub fn store_session(session_id: &str, cx: &App) -> bool {
+    crate::agent_api::store_session(session_id, cx)
+}
+
 pub fn revoke_session_token(session_id: &str, cx: &App) {
     crate::agent_api::revoke_session_token(session_id, cx);
 }

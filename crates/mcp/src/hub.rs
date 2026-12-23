@@ -362,7 +362,8 @@ pub enum EventKind {
         outcome: MeetingOutcome,
         #[serde(skip_serializing_if = "Option::is_none")]
         join_url: Option<String>,
-        /// Who proposed the meeting: only they hear how it ended.
+        /// Who proposed the meeting: no run of the app but theirs hears how it ended, and only
+        /// they get the join link.
         #[serde(skip)]
         writer: Option<String>,
     },
@@ -463,6 +464,9 @@ struct HubState {
     renamed_sessions: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
     outcomes: Outcomes,
+    /// Not all that was stored could be read at the start ([`AgentHub::restore_pending`]):
+    /// [`AgentHub::store_session`] must not store what is here over it.
+    restore_failed: bool,
     /// By run of the app: the drafts whose requested changes its prompt carries
     /// ([`AgentHub::withhold_carried`]).
     in_prompts: HashMap<u64, Vec<String>>,
@@ -643,7 +647,7 @@ impl AgentHub {
 
     /// A CLI can name its session itself, also one it resumed. The session keeps its credential
     /// under the new id, and what it wrote: left under the old id, its own draft would refuse its
-    /// next one as another agent's.
+    /// next one as another agent's. [`AgentHub::store_session`] stores it.
     pub fn rename_session(&self, from: &str, to: &str) {
         let mut guard = self.lock();
         let state = &mut *guard;
@@ -666,15 +670,14 @@ impl AgentHub {
         }
         let old_writer = format!("{SESSION_WRITER}{from}");
         let new_writer = format!("{SESSION_WRITER}{to}");
-        let mut waiting = false;
         for proposal in state.pending.values_mut() {
-            waiting |= rename_owner(&mut proposal.writer, &mut proposal.session_id, from, to);
+            rename_owner(&mut proposal.writer, &mut proposal.session_id, from, to);
         }
         for reaction in state.pending_reactions.values_mut() {
-            waiting |= rename_owner(&mut reaction.writer, &mut reaction.session_id, from, to);
+            rename_owner(&mut reaction.writer, &mut reaction.session_id, from, to);
         }
         for meeting in &mut state.pending_meetings {
-            waiting |= rename_owner(&mut None, &mut meeting.session_id, from, to);
+            rename_owner(&mut None, &mut meeting.session_id, from, to);
         }
         let resolved = state
             .events
@@ -688,39 +691,54 @@ impl AgentHub {
                 writer.clone_from(&new_writer);
             }
         }
-        if waiting {
-            self.store_rename(from, to);
-        }
-        let mut revised = false;
         for revision in state.revisions.values_mut() {
-            revised |= rename_owner(&mut revision.writer, &mut revision.session_id, from, to);
+            rename_owner(&mut revision.writer, &mut revision.session_id, from, to);
         }
-        if revised {
-            self.save_revisions(state);
-        }
-        let mut granted = false;
         for grant in state.free_writing.values_mut() {
             if grant.holder.as_ref() == Some(&old_writer) {
                 grant.holder = Some(new_writer.clone());
-                granted = true;
             }
         }
-        if granted {
-            self.save_free_writing(state);
-        }
-        if state.outcomes.rename_writer(&old_writer, &new_writer) {
-            self.save_outcomes(state);
-        }
+        state.outcomes.rename_writer(&old_writer, &new_writer);
     }
 
-    fn store_rename(&self, from: &str, to: &str) {
-        let writers = [from, to].map(|id| format!("{SESSION_WRITER}{id}"));
-        if let Err(error) = self
-            .store
-            .rename_agent_session((from, &writers[0]), (to, &writers[1]))
-        {
+    /// Stores what the app session `session_id` owns as its own, once it was renamed. False when
+    /// that failed: try it again.
+    pub fn store_session(&self, session_id: &str) -> bool {
+        let state = &*self.lock();
+        if state.restore_failed {
+            return false;
+        }
+        let writer = format!("{SESSION_WRITER}{session_id}");
+        let owns = |other: &Option<String>, session: &Option<String>| match other {
+            Some(other) => *other == writer,
+            None => session.as_deref() == Some(session_id),
+        };
+        let drafts = state.pending.values();
+        let changes = state.pending_reactions.values();
+        let meetings = state.pending_meetings.iter();
+        let ids: Vec<&str> = drafts
+            .filter(|draft| owns(&draft.writer, &draft.session_id))
+            .map(|draft| draft.id.as_str())
+            .chain(
+                changes
+                    .filter(|change| owns(&change.writer, &change.session_id))
+                    .map(|change| change.id.as_str()),
+            )
+            .chain(
+                meetings
+                    .filter(|meeting| owns(&None, &meeting.session_id))
+                    .map(|meeting| meeting.id.as_str()),
+            )
+            .collect();
+        let drafts_stored = self.store.set_agent_draft_owner(&ids, session_id, &writer);
+        if let Err(error) = &drafts_stored {
             eprintln!("mcp: could not store the new session of waiting drafts: {error}");
         }
+        let revisions = self.save_revisions(state);
+        let free_writing = self.save_free_writing(state);
+        let outcomes = self.save_outcomes(state);
+        drafts_stored.is_ok() && revisions && free_writing && outcomes
     }
 
     pub fn revoke_session_token(&self, session_id: &str) {
@@ -838,63 +856,67 @@ impl AgentHub {
             .collect()
     }
 
-    fn save_free_writing(&self, state: &HubState) {
+    fn save_free_writing(&self, state: &HubState) -> bool {
         let Ok(json) = serde_json::to_string(&state.free_writing) else {
-            return;
+            return false;
         };
-        if let Err(error) = self.store.set_meta(FREE_WRITING_KEY, &json) {
+        let stored = self.store.set_meta(FREE_WRITING_KEY, &json);
+        if let Err(error) = &stored {
             eprintln!("mcp: could not store write windows: {error}");
         }
+        stored.is_ok()
     }
 
-    fn save_revisions(&self, state: &HubState) {
+    fn save_revisions(&self, state: &HubState) -> bool {
         let Ok(json) = serde_json::to_string(&state.revisions) else {
-            return;
+            return false;
         };
-        if let Err(error) = self.store.set_meta(REVISIONS_KEY, &json) {
+        let stored = self.store.set_meta(REVISIONS_KEY, &json);
+        if let Err(error) = &stored {
             eprintln!("mcp: could not store requested changes: {error}");
         }
+        stored.is_ok()
+    }
+
+    /// What is saved under `key`. Nothing, with a note of it, when the store cannot read it.
+    fn restore_meta<T: serde::de::DeserializeOwned + Default>(
+        &self,
+        key: &str,
+        state: &mut HubState,
+    ) -> T {
+        let saved = self.store.meta(key).unwrap_or_else(|error| {
+            eprintln!("mcp: could not read {key}: {error}");
+            state.restore_failed = true;
+            None
+        });
+        saved
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
     }
 
     fn restore_revisions(&self, state: &mut HubState) {
-        state.revisions = self
-            .store
-            .meta(REVISIONS_KEY)
-            .ok()
-            .flatten()
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default();
+        state.revisions = self.restore_meta(REVISIONS_KEY, state);
     }
 
-    fn save_outcomes(&self, state: &HubState) {
+    fn save_outcomes(&self, state: &HubState) -> bool {
         let Ok(json) = serde_json::to_string(state.outcomes.unseen()) else {
-            return;
+            return false;
         };
-        if let Err(error) = self.store.set_meta(OUTCOMES_KEY, &json) {
+        let stored = self.store.set_meta(OUTCOMES_KEY, &json);
+        if let Err(error) = &stored {
             eprintln!("mcp: could not store unseen outcomes: {error}");
         }
+        stored.is_ok()
     }
 
     fn restore_outcomes(&self, state: &mut HubState) {
-        let unseen: Vec<UnseenOutcome> = self
-            .store
-            .meta(OUTCOMES_KEY)
-            .ok()
-            .flatten()
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default();
+        let unseen: Vec<UnseenOutcome> = self.restore_meta(OUTCOMES_KEY, state);
         state.outcomes.restore(unseen);
     }
 
     fn restore_free_writing(&self, state: &mut HubState) {
         let now = Utc::now();
-        let saved: HashMap<String, FreeWriting> = self
-            .store
-            .meta(FREE_WRITING_KEY)
-            .ok()
-            .flatten()
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default();
+        let saved: HashMap<String, FreeWriting> = self.restore_meta(FREE_WRITING_KEY, state);
         state.free_writing = saved
             .into_iter()
             .filter(|(_, grant)| grant.until > now && restorable(grant))
@@ -907,6 +929,7 @@ impl AgentHub {
         conversation_id: &str,
         writers: &[String],
     ) -> Option<DateTime<Utc>> {
+        let writers = writers_now(&self.lock(), writers);
         self.free_writing(conversation_id)
             .filter(|grant| {
                 grant
@@ -1005,6 +1028,8 @@ impl AgentHub {
     }
 
     pub fn restore_pending(&self) -> store::Result<()> {
+        // Until all of it is read.
+        self.lock().restore_failed = true;
         // Drafts the app ended with before it published them.
         self.store
             .close_agent_proposals_in(UNPUBLISHED_STATE, now_millis())?;
@@ -1013,6 +1038,7 @@ impl AgentHub {
         let reactions = self.store.pending_agent_reactions()?;
         let meetings = self.store.agent_meetings()?;
         let mut state = self.lock();
+        state.restore_failed = false;
         self.restore_free_writing(&mut state);
         self.restore_revisions(&mut state);
         self.restore_outcomes(&mut state);
@@ -1170,15 +1196,21 @@ impl AgentHub {
             self.store_outcome(&proposal.id, Outcome::Superseded);
             return Err(OTHER_WRITERS_DRAFT.to_owned());
         }
-        if let Err(error) = self
-            .store
-            .publish_agent_proposal(&proposal.id, now_millis())
+        let owned = if renamed
+            && let Some(writer) = &proposal.writer
+            && let Some(session_id) = &proposal.session_id
         {
+            self.store
+                .set_agent_draft_owner(&[&proposal.id], session_id, writer)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = owned.and_then(|()| {
+            self.store
+                .publish_agent_proposal(&proposal.id, now_millis())
+        }) {
             self.store_outcome(&proposal.id, Outcome::Superseded);
             return Err(error.to_string());
-        }
-        if let Some((from, to)) = renamed {
-            self.store_rename(&from, &to);
         }
         // What waits is replaced; an earlier writer other than this one hears `superseded`.
         let new_writer = scoped_writer(
@@ -1427,6 +1459,7 @@ impl AgentHub {
         if !self.live(&state, credential) {
             return None;
         }
+        let writers = &writers_now(&state, writers);
         let now = Instant::now();
         let mut woke: Vec<String> = state
             .revisions
@@ -1489,6 +1522,7 @@ impl AgentHub {
     /// resumed app session already received the feedback in its prompt.
     pub fn forget_unseen_outcomes(&self, proposal_ids: &[&str], writers: &[String]) {
         let mut state = self.lock();
+        let writers = &writers_now(&state, writers);
         if state.outcomes.forget_seen(proposal_ids, writers) {
             self.save_outcomes(&state);
         }
@@ -1507,6 +1541,7 @@ impl AgentHub {
         if !self.live(&state, credential) {
             return false;
         }
+        let writers = &writers_now(&state, writers);
         if state.outcomes.forget_seen(proposal_ids, writers) {
             self.save_outcomes(&state);
         }
@@ -1973,6 +2008,8 @@ impl AgentHub {
     fn events_after(&self, cursor: u64, writers: Option<&[String]>) -> (Vec<Event>, u64) {
         let state = self.lock();
         let policy = effective_policy(&state);
+        let writers = writers.map(|writers| writers_now(&state, writers));
+        let writers = writers.as_deref();
         let events = state
             .events
             .iter()
@@ -2000,13 +2037,27 @@ impl AgentHub {
                                         .is_some_and(|writer| writers.contains(writer))
                             })
                 }
-                // The join link of one caller's meeting is not for the others.
-                (EventKind::MeetingResolved { writer, .. }, Some(writers)) => writer
-                    .as_ref()
-                    .is_some_and(|writer| writers.contains(writer)),
+                // A run hears of its own meetings only. A client with the user's token that lost
+                // its connection cannot show that a meeting was its own: it still hears how the
+                // review of one from such a client ended, without the join link.
+                (EventKind::MeetingResolved { writer, .. }, Some(writers)) => {
+                    is_own(writer, writers)
+                        || !writers.iter().any(|writer| of_session(writer))
+                            && !writer.as_deref().is_some_and(of_session)
+                }
                 _ => true,
             })
             .cloned()
+            .map(|mut event| {
+                if let EventKind::MeetingResolved {
+                    writer, join_url, ..
+                } = &mut event.kind
+                    && writers.is_some_and(|writers| !is_own(writer, writers))
+                {
+                    *join_url = None;
+                }
+                event
+            })
             .collect();
         (events, state.last_seq.max(cursor))
     }
@@ -2163,19 +2214,46 @@ fn scoped_writer(
 }
 
 /// Gives what a call writes as a session under its old id to the id the session has now
-/// ([`rename_owner`]). Returns both ids when it had to.
+/// ([`rename_owner`]). Tells whether it had to.
 fn follow_rename(
     state: &HubState,
     writer: &mut Option<String>,
     session_id: &mut Option<String>,
-) -> Option<(String, String)> {
+) -> bool {
     let from = match writer.as_deref() {
-        Some(writer) => writer.strip_prefix(SESSION_WRITER)?,
-        None => session_id.as_deref()?,
+        Some(writer) => writer.strip_prefix(SESSION_WRITER),
+        None => session_id.as_deref(),
     }
-    .to_owned();
-    let to = state.renamed_sessions.get(&from)?.clone();
-    rename_owner(writer, session_id, &from, &to).then_some((from, to))
+    .map(str::to_owned);
+    let Some(from) = from else {
+        return false;
+    };
+    let Some(to) = state.renamed_sessions.get(&from) else {
+        return false;
+    };
+    rename_owner(writer, session_id, &from, to)
+}
+
+fn is_own(writer: &Option<String>, writers: &[String]) -> bool {
+    writer
+        .as_ref()
+        .is_some_and(|writer| writers.contains(writer))
+}
+
+fn of_session(writer: &str) -> bool {
+    writer.starts_with(SESSION_WRITER)
+}
+
+/// `writers` as they are called now: a call can have noted its session before it got another id.
+fn writers_now(state: &HubState, writers: &[String]) -> Vec<String> {
+    writers
+        .iter()
+        .map(|writer| {
+            let mut writer = Some(writer.clone());
+            follow_rename(state, &mut writer, &mut None);
+            writer.unwrap_or_default()
+        })
+        .collect()
 }
 
 /// Hands what the app session `from` wrote to `to`, the same session under its new id. What
@@ -3907,12 +3985,20 @@ mod tests {
         // `draft` is a copy from before the rename, as the app keeps one.
         assert_eq!(hub.grant_holder(&draft).as_deref(), Some(renamed));
 
-        let (sender, _receiver) = unbounded_channel();
-        let restarted = AgentHub::new(store, open_policy(), sender);
-        restarted.restore_pending().unwrap();
+        assert!(hub.store_session("named-by-cli"));
+        let restart = || {
+            let (sender, _receiver) = unbounded_channel();
+            let hub = AgentHub::new(store.clone(), open_policy(), sender);
+            hub.restore_pending().unwrap();
+            hub
+        };
+        let restarted = restart();
         let outcomes = restarted.take_outcomes(&[renamed.to_owned()]);
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].proposal_id, asked.id);
+        // A call that noted its session before the rename still brings the feedback.
+        let mine = hub.take_outcomes(&["session:launched".to_owned()]);
+        assert_eq!(mine.len(), 1);
         for hub in [&hub, &restarted] {
             for conversation_id in ["c3", "c4"] {
                 assert_eq!(
@@ -3934,6 +4020,15 @@ mod tests {
             try_write_as(&hub, "c1", "session:launched"),
             Err(OTHER_WRITERS_DRAFT.to_owned())
         );
+
+        // An app that ended before the rename was stored does it again at its next start.
+        hub.rename_session("named-by-cli", "again");
+        let writer_in = |hub: &AgentHub| hub.pending_proposal("c1").unwrap().writer.unwrap();
+        let again = restart();
+        assert_eq!(writer_in(&again), renamed);
+        again.rename_session("named-by-cli", "again");
+        assert!(again.store_session("again"));
+        assert_eq!(writer_in(&restart()), "session:again");
     }
 
     #[tokio::test]

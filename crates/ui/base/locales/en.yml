@@ -2767,6 +2767,7 @@ agent_run:
   opened_in_terminal: "Session opened in a terminal - send cancelled"
   feedback_in_terminal: "This session is open in a terminal, so the app did not send the requested changes. Tell the agent there, or write the message yourself."
   retry_in_terminal: "This session is open in a terminal, so the app did not retry the run. Continue there, or close the terminal and send the session a message here."
+  waiting_not_sent: "Not sent - this session may be open in a terminal. Make sure it is not, then retry."
   resuming: "Session ended - resuming it"
   resumed: "Resumed after restart"
   action_gone: "This action no longer exists"

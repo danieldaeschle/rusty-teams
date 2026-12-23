@@ -2767,6 +2767,7 @@ agent_run:
   opened_in_terminal: "Session ouverte dans un terminal - envoi annulé"
   feedback_in_terminal: "Cette session est ouverte dans un terminal, l'application n'a donc pas envoyé les modifications demandées. Indiquez-les à l'agent dans le terminal, ou écrivez le message vous-même."
   retry_in_terminal: "Cette session est ouverte dans un terminal, l'application n'a donc pas relancé l'exécution. Continuez dans le terminal, ou fermez-le et envoyez ici un message à la session."
+  waiting_not_sent: "Non envoyé - cette session est peut-être ouverte dans un terminal. Vérifiez que ce n'est pas le cas, puis réessayez."
   resuming: "Session terminée - reprise en cours"
   resumed: "Reprise après le redémarrage"
   action_gone: "Cette action n'existe plus"

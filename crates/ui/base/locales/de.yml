@@ -2767,6 +2767,7 @@ agent_run:
   opened_in_terminal: "Sitzung in einem Terminal geöffnet - Senden abgebrochen"
   feedback_in_terminal: "Diese Sitzung ist in einem Terminal geöffnet, daher hat die App die gewünschte Änderung nicht gesendet. Teilen Sie sie dem Agenten dort mit, oder schreiben Sie die Nachricht selbst."
   retry_in_terminal: "Diese Sitzung ist in einem Terminal geöffnet, daher hat die App die Ausführung nicht erneut gestartet. Arbeiten Sie dort weiter, oder schliessen Sie das Terminal und senden Sie der Sitzung hier eine Nachricht."
+  waiting_not_sent: "Nicht gesendet - diese Sitzung ist möglicherweise in einem Terminal geöffnet. Stellen Sie sicher, dass sie dort nicht geöffnet ist, und versuchen Sie es dann erneut."
   resuming: "Sitzung beendet - wird fortgesetzt"
   resumed: "Nach dem Neustart fortgesetzt"
   action_gone: "Diese Aktion existiert nicht mehr"

@@ -2948,6 +2948,20 @@ async fn meetings_need_the_permission_and_go_through_review() {
         events.contains("meeting_resolved") && events.contains("teams.example/new"),
         "{events}"
     );
+    // The same client on a new connection cannot show that the meeting was its own: it learns the
+    // decision, not the link. A run of the app learns neither.
+    let wait = json!({"timeout_seconds": 1, "since": 0});
+    let reconnected = harness.client().await;
+    let (_, events) = call(&reconnected, "wait_for_event", wait.clone()).await;
+    assert!(
+        events.contains("meeting_resolved") && !events.contains("teams.example/new"),
+        "{events}"
+    );
+    let run = harness
+        .client_with_token(&harness.hub.session_token("run"))
+        .await;
+    let (_, events) = call(&run, "wait_for_event", wait).await;
+    assert!(!events.contains("meeting_resolved"), "{events}");
     assert!(harness.hub.pending_meetings().is_empty());
 
     policy.review = false;
@@ -3002,7 +3016,7 @@ async fn a_meeting_result_reaches_only_the_run_that_proposed_it() {
     let wait = json!({"timeout_seconds": 1, "since": 0});
     for client in [&other, &global] {
         let (_, events) = call(client, "wait_for_event", wait.clone()).await;
-        assert!(!events.contains("teams.example/new"), "{events}");
+        assert!(!events.contains("meeting_resolved"), "{events}");
     }
     let (_, events) = call(&mine, "wait_for_event", wait.clone()).await;
     assert!(

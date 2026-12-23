@@ -332,6 +332,11 @@ pub fn rename_session(from: &str, to: &str, cx: &App) {
     }
 }
 
+/// False when not all of what the renamed session wrote could be stored under its new id.
+pub fn store_session(session_id: &str, cx: &App) -> bool {
+    handle(cx).is_none_or(|api| api.read(cx).hub.store_session(session_id))
+}
+
 pub fn revoke_session_token(session_id: &str, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx).hub.revoke_session_token(session_id);
@@ -815,6 +820,11 @@ fn clear_captions(meeting_chat_id: &str, call_id: u64, cx: &App) {
 }
 
 fn forward_revision(hub: &AgentHub, revision: &mcp::Revision, cx: &mut Context<AgentApi>) {
+    // As its session is called now: it may have got another id since this was sent.
+    let current = hub
+        .revision(&revision.conversation_id)
+        .filter(|now| now.proposal_id == revision.proposal_id);
+    let revision = current.as_ref().unwrap_or(revision);
     let (Some(session_id), Some(runs)) =
         (revision.session_id.clone(), crate::agents::runs_handle(cx))
     else {
@@ -826,10 +836,7 @@ fn forward_revision(hub: &AgentHub, revision: &mcp::Revision, cx: &mut Context<A
     }
     // Delivered since it was sent: its agent has it. So is the feedback the server sends again
     // at a start of the app that a run had answered before (`AgentRuns::end_waiting_runs`).
-    if hub
-        .revision(&revision.conversation_id)
-        .is_some_and(|now| now.proposal_id == revision.proposal_id && now.delivered)
-    {
+    if revision.delivered {
         return;
     }
     let prompt = format!(

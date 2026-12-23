@@ -2767,6 +2767,7 @@ agent_run:
   opened_in_terminal: "Sesję otwarto w terminalu - wysyłanie anulowane"
   feedback_in_terminal: "Ta sesja jest otwarta w terminalu, więc aplikacja nie wysłała próśb o zmiany. Przekaż je agentowi w terminalu albo napisz wiadomość samodzielnie."
   retry_in_terminal: "Ta sesja jest otwarta w terminalu, więc aplikacja nie ponowiła uruchomienia. Kontynuuj w terminalu albo zamknij go i wyślij stąd wiadomość do sesji."
+  waiting_not_sent: "Nie wysłano - ta sesja może być otwarta w terminalu. Upewnij się, że nie jest, a potem ponów próbę."
   resuming: "Sesja zakończona - wznawianie"
   resumed: "Wznowiono po ponownym uruchomieniu"
   action_gone: "Ta akcja już nie istnieje"
