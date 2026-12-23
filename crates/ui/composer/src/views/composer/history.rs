@@ -124,7 +124,19 @@ impl Composer {
         let target = if back {
             self.history_index.checked_sub(1)
         } else {
-            Some(self.history_index + 1).filter(|index| *index < self.history.len())
+            let next = Some(self.history_index + 1).filter(|index| *index < self.history.len());
+            if next.is_none()
+                && self.editing.is_none()
+                && self.reply.is_none()
+                && !self.has_attachments(cx)
+                && let Some((stashed, index)) = self.stashed_history.take()
+            {
+                self.history = stashed;
+                self.history_index = index;
+                Some(self.history_index + 1).filter(|index| *index < self.history.len())
+            } else {
+                next
+            }
         };
         let Some(target) = target else {
             return;
@@ -237,9 +249,11 @@ impl Composer {
                     self.history = saved_history;
                     self.history_index = saved_index;
                 }
+            } else if !saved_history.is_empty() {
+                // Keep the prior draft's undo/redo branch isolated so it is never lost or
+                // paired with the restored edit, reply target, or attachment tray.
+                self.stashed_history = Some((saved_history, saved_index));
             }
-            // A restored edit (or draft with reply/attachments) keeps its own history so
-            // Undo/Redo cannot pair a different draft's text with that target or tray.
         }
         self.schedule_draft_save(cx);
         cx.notify();
