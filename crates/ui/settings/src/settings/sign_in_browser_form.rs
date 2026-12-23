@@ -42,6 +42,10 @@ pub struct SignInBrowserForm {
     input: Entity<InputState>,
     custom_open: bool,
     error: Option<FormError>,
+    /// The saved choice and whether this host can still run it. Both need host checks that can
+    /// wait on `flatpak-spawn`, so they are read once here instead of on every redraw.
+    saved: SignInBrowser,
+    saved_usable: bool,
     _subscription: Subscription,
 }
 
@@ -62,8 +66,16 @@ impl SignInBrowserForm {
             input,
             custom_open: saved_custom.is_some(),
             error: None,
+            saved: saved.clone(),
+            saved_usable: saved.is_usable(),
             _subscription: subscription,
         }
+    }
+
+    /// Reads the saved choice again after it changed, before the next redraw shows it.
+    fn refresh_saved(&mut self) {
+        self.saved = SignInBrowser::load();
+        self.saved_usable = self.saved.is_usable();
     }
 
     fn on_input_event(
@@ -83,6 +95,7 @@ impl SignInBrowserForm {
         match browser::resolve_browser_path(&raw) {
             Ok(found) => match SignInBrowser::Program(found.path).save() {
                 Ok(()) => {
+                    self.refresh_saved();
                     if let Err(error) = restart_app(cx) {
                         record_restart_failure(&error);
                         self.error = Some(FormError::Restart);
@@ -105,8 +118,8 @@ impl SignInBrowserForm {
 
 impl Render for SignInBrowserForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let saved = SignInBrowser::load();
-        let saved_usable = saved.is_usable();
+        let saved = self.saved.clone();
+        let saved_usable = self.saved_usable;
         let missing_saved = matches!(saved, SignInBrowser::Program(_)) && !saved_usable;
         let restart_failed = self.error == Some(FormError::Restart);
         let active_saved = if saved_usable {
@@ -139,12 +152,12 @@ impl Render for SignInBrowserForm {
                 if saved_is_automatic && !restart_failed {
                     return;
                 }
-                if let Some(error) = save_and_restart(SignInBrowser::Automatic, cx) {
-                    automatic_form.update(cx, |form, cx| {
-                        form.error = Some(error);
-                        cx.notify();
-                    });
-                }
+                let error = save_and_restart(SignInBrowser::Automatic, cx);
+                automatic_form.update(cx, |form, cx| {
+                    form.refresh_saved();
+                    form.error = error;
+                    cx.notify();
+                });
             },
         ));
 
@@ -160,12 +173,12 @@ impl Render for SignInBrowserForm {
                 if selected && !restart_failed {
                     return;
                 }
-                if let Some(error) = save_and_restart(SignInBrowser::Program(path.clone()), cx) {
-                    choice_form.update(cx, |form, cx| {
-                        form.error = Some(error);
-                        cx.notify();
-                    });
-                }
+                let error = save_and_restart(SignInBrowser::Program(path.clone()), cx);
+                choice_form.update(cx, |form, cx| {
+                    form.refresh_saved();
+                    form.error = error;
+                    cx.notify();
+                });
             }));
         }
 
@@ -182,12 +195,12 @@ impl Render for SignInBrowserForm {
                 if !restart_failed {
                     return;
                 }
-                if let Some(error) = save_and_restart(retry_choice.clone(), cx) {
-                    choice_form.update(cx, |form, cx| {
-                        form.error = Some(error);
-                        cx.notify();
-                    });
-                }
+                let error = save_and_restart(retry_choice.clone(), cx);
+                choice_form.update(cx, |form, cx| {
+                    form.refresh_saved();
+                    form.error = error;
+                    cx.notify();
+                });
             }));
         }
 
