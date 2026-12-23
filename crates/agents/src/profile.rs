@@ -254,6 +254,15 @@ pub fn normalize_endpoint_url(base_url: &str) -> String {
 }
 
 impl AgentProfile {
+    /// The profile with the default WSL distro named. What looks a folder up and then starts the
+    /// agent does both in that one, also when the user changes the default in between.
+    pub(crate) fn in_one_distro(&self) -> Self {
+        AgentProfile {
+            environment: self.environment.resolved(),
+            ..self.clone()
+        }
+    }
+
     /// Stable recipient fingerprint. `None` for a CLI profile that was never edited and does not
     /// run in the default WSL distro, whose name is part of it: another distro has other sessions.
     /// Editing an API profile's endpoint or account in place changes it (also when the edit returns

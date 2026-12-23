@@ -689,6 +689,13 @@ fn has_models(session_result: &Value) -> bool {
         || !parse_acp_models(session_result).is_empty()
 }
 
+/// The command line of `copilot` names the picked model: a fresh session of that process starts on
+/// it, and says nothing about the default.
+fn starts_on_picked_model(config: &PanelSessionConfig, cwd: &str) -> bool {
+    normalized_model_override(config.model_override.as_deref()).is_some()
+        && unwrap_launcher_command(&panel_command_tokens(config, cwd)).1 == "copilot"
+}
+
 fn remember_default_model(profile: &AgentProfile, cwd: &str, fresh_session_result: &Value) {
     let default = match current_session_model(fresh_session_result) {
         Some(model) => DefaultModel::Named(model.to_owned()),
@@ -711,6 +718,7 @@ fn known_default_model(profile: &AgentProfile, cwd: &str) -> Option<DefaultModel
 
 /// Queries an ACP agent's `session/new` response for its advertised `models.availableModels`.
 pub(crate) async fn list_models(profile: &AgentProfile) -> ProbeOutcome<Vec<PanelModelOption>> {
+    let profile = &profile.in_one_distro();
     // The panel's folder: the default model learned here is remembered for the sessions it opens.
     let config = PanelSessionConfig {
         profile: profile.clone(),
@@ -1004,7 +1012,10 @@ async fn spawn_and_initialize(
                 .await;
                 match probe {
                     Ok((probe_id, probe_result)) => {
-                        remember_default_model(&config.profile, &cwd, &probe_result);
+                        // That it offers no models holds with a picked one too.
+                        if !has_models(&probe_result) || !starts_on_picked_model(config, &cwd) {
+                            remember_default_model(&config.profile, &cwd, &probe_result);
+                        }
                         if close_supported {
                             // Not waited for: its answer, when it comes, is skipped like any
                             // other.

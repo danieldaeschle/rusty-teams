@@ -3016,6 +3016,48 @@ async fn acp_default_model_is_restored_on_a_reopened_session_or_a_fresh_one_is_s
 }
 
 #[tokio::test]
+async fn copilot_reopened_with_a_picked_model_does_not_take_it_for_the_default() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    // The panel passes only options of `copilot` on, so the script restores the model itself.
+    let script = FAKE_ACP_SCRIPT.replace(r#""--restores-model" in sys.argv"#, "True");
+    let shim = write_shim(dir.path(), "copilot", &python, &script);
+    // Nothing is known about its default yet: the picked model is in its command line.
+    for (picked, model) in [
+        (Some("claude-sonnet-4.6"), "model=claude-sonnet-4.6"),
+        (None, "model=gpt-5-mini"),
+    ] {
+        let mut config = acp_session_config(dir.path(), &shim, "", Some("acp-with-history-8"));
+        config.model_override = picked.map(str::to_owned);
+        let mut session = PanelSession::start(config);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let answered = tokio::time::timeout(
+            Duration::from_secs(30),
+            session.ask(
+                "SHORT ECHO_PROMPT".to_owned(),
+                "FRESH ECHO_PROMPT".to_owned(),
+                tx,
+            ),
+        )
+        .await
+        .expect("startup must not hang");
+        session.shutdown();
+        match answered {
+            PanelTurnOutcome::Completed { final_text, .. } => {
+                assert!(
+                    final_text.contains("sid=acp-with-history-8"),
+                    "{final_text}"
+                );
+                assert!(final_text.contains(model), "{picked:?}: {final_text}");
+            }
+            other => panic!("{picked:?}: expected completion, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
 async fn acp_session_lost_while_restoring_the_default_model_is_not_loaded_again() {
     let Some(python) = python_binary() else {
         return;

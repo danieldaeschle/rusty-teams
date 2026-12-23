@@ -379,7 +379,8 @@ pub struct PanelSession {
 
 impl PanelSession {
     /// Spawns the session actor on the current Tokio runtime.
-    pub fn start(config: PanelSessionConfig) -> Self {
+    pub fn start(mut config: PanelSessionConfig) -> Self {
+        config.profile = config.profile.in_one_distro();
         let protocol = detect_panel_protocol(&config.profile);
         let stateful = match protocol {
             PanelProtocol::ClaudeStreamJson
