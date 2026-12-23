@@ -261,6 +261,11 @@ impl NativeHttp {
                 Ok((app, token))
             }
             Err(error) => {
+                // A forced lookup means the held token was refused. Without a fresh one, the next
+                // caller looks in the app cache again: Teams may have renewed the token itself.
+                if force_refresh {
+                    self.forget(scope);
+                }
                 let detail = describe_error(&error);
                 self.failed.lock().expect("failure lock").insert(
                     TokenKey::of(scope),
@@ -926,6 +931,25 @@ mod tests {
             "e30.{}.sig",
             URL_SAFE_NO_PAD.encode(format!("{{\"exp\":{exp}}}"))
         )
+    }
+
+    #[tokio::test]
+    async fn a_failed_forced_lookup_drops_the_refused_token() {
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("User.Read");
+        let in_an_hour = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let refused = token_expiring_at(in_an_hour);
+        native.keep(&scope, App::Teams, &refused, Duration::ZERO, false);
+        let lookup = || async { Err("no refresh token") };
+        let answer = native
+            .single_flight(&scope, true, Duration::ZERO, lookup, |_| None, |_| "shared")
+            .await;
+        assert_eq!(answer, Err("no refresh token"));
+        assert!(native.held(&scope, None).is_none());
     }
 
     #[test]

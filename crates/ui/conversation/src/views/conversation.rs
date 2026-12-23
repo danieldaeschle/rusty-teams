@@ -362,6 +362,8 @@ pub struct ConversationView {
     typing_pulse: Entity<TypingPulse>,
     header_width: Rc<Cell<f32>>,
     header_fit: header_fit::HeaderFit,
+    /// The header offers "Back to meeting" instead of Join.
+    header_in_meeting: Cell<bool>,
     toolbar_pinned: Option<String>,
     toolbar_suppressed: Option<String>,
     recent: Entity<emoji::Recent>,
@@ -1037,6 +1039,7 @@ impl ConversationView {
             typing_pulse,
             header_width: Rc::default(),
             header_fit: header_fit::HeaderFit::default(),
+            header_in_meeting: Cell::default(),
             toolbar_pinned: None,
             toolbar_suppressed: None,
             recent,
@@ -1250,8 +1253,8 @@ impl ConversationView {
             | AppEvent::FollowedStatus { .. }
             | AppEvent::OrgMessage(_)
             | AppEvent::Spellcheck
-            | AppEvent::Org(_)
-            | AppEvent::Call => {}
+            | AppEvent::Org(_) => {}
+            AppEvent::Call => self.refresh_join_button(cx),
             AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
             AppEvent::Saved => cx.notify(),
             AppEvent::Downloads => cx.notify(),

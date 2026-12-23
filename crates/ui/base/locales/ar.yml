@@ -585,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: لم يتم الاتصال بـ Teams بعد
+    already_in_call: "أنت بالفعل في مكالمة"
     call_elsewhere: "أنت بالفعل في مكالمة ضمن منظمة أخرى"
     read_only: المكالمات معطلة في وضع القراءة فقط
     not_callable: لا يمكن إجراء مكالمة عبر هذه المحادثة

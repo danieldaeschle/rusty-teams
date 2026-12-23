@@ -554,6 +554,7 @@ install:
 calls:
   notice:
     not_connected: まだ Teams に接続していません
+    already_in_call: "すでに通話中です"
     call_elsewhere: "別の組織ですでに通話中です"
     read_only: 読み取り専用モードでは通話はオフです
     not_callable: このチャットでは通話できません
@@ -1180,7 +1181,7 @@ agents:
     note: "エージェントには、メッセージ、その送信者、それ以前の最大 20 件のメッセージが渡されます。あなたの操作なしに Teams に送信されるものはありません。"
     on_this_computer: このコンピューター上
     scan_again: 再スキャン
-    no_cli_found: "追加を待っている Claude、Copilot、Codex、Cursor、Antigravity の CLI はありません。"
+    no_cli_found: "追加を待っている Claude、Copilot、Codex、Cursor、Antigravity、DeepSeek Harness、Hermes Agent の CLI はありません。"
     agents_header: エージェント
     actions_header: アクション - メニューにこの順で表示
     write_with: 文章作成に使う

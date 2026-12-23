@@ -608,15 +608,17 @@ fn normalized_cli_package(token: &str) -> String {
 }
 
 /// The agents the panel starts in its own way, whatever their command says.
-const PANEL_CLIS: [&str; 15] = [
+const PANEL_CLIS: [&str; 17] = [
     "agent",
     "agy",
     "claude",
     "codex",
     "copilot",
     "cursor-agent",
+    "dsh",
     "gemini",
     "goose",
+    "hermes",
     "kimi",
     "kiro",
     "kiro-cli",

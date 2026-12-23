@@ -585,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: Ще немає з’єднання з Teams
+    already_in_call: "Ви вже у виклику"
     call_elsewhere: "Ви вже у виклику в іншій організації"
     read_only: У режимі лише читання виклики вимкнено
     not_callable: До цього чату не можна зателефонувати
@@ -1227,7 +1228,7 @@ agents:
     note: "Агенти отримують повідомлення, його відправника і до 20 попередніх повідомлень. Без вас у Teams нічого не надсилається."
     on_this_computer: НА ЦЬОМУ КОМП’ЮТЕРІ
     scan_again: Шукати знову
-    no_cli_found: "Немає CLI Claude, Copilot, Codex, Cursor чи Antigravity, які можна додати."
+    no_cli_found: "Немає CLI Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness чи Hermes Agent, які можна додати."
     agents_header: АГЕНТИ
     actions_header: ДІЇ — У ТАКОМУ ПОРЯДКУ В МЕНЮ
     write_with: Писати за допомогою

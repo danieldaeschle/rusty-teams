@@ -44,7 +44,7 @@ const SESSION_ID: &str = "session_id";
 const NOT_ALLOWED: &str =
     "conversation not found or not allowed (allow it in rusty-teams Settings > MCP)";
 const WRITE_DISABLED: &str = "writing is turned off (enable it in rusty-teams Settings > MCP)";
-const TAKEN_BACK: &str =
+pub(crate) const TAKEN_BACK: &str =
     "this token is no longer valid: the run it was given to has ended, or the app took it back";
 const MIN_FREE_WRITING_MINUTES: u32 = 5;
 const MAX_FREE_WRITING_MINUTES: u32 = 480;
@@ -1704,7 +1704,7 @@ list_meetings and get_transcript only work when the user turned on calendar or t
 find_availability and create_meeting only work when the user allowed organizing meetings; meetings go through the same review as messages. \
 Use wait_for_event to follow new messages, reactions to the user's own messages and to learn what happened to a written message or reaction. \
 After a pending write, call wait_for_event until its result arrives. Unseen results from your writes also arrive with later tool calls, as your_outcomes in an extra text block. \
-In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting.";
+In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting. On protocol 2026-07-28 and later, clients that support the MCP Events extension can discover event types with events/list and subscribe using poll delivery with events/poll.";
 
 const READ_ONLY_INSTRUCTIONS: &str = "Read-only access to the user's Teams chats and channels from their local rusty-teams app for the chat Agents panel. \
 Only conversations the user allowed in rusty-teams Settings > MCP are visible; anything else looks like it does not exist. \
@@ -1728,6 +1728,10 @@ impl ServerHandler for TeamsTools {
             crate::skills::SKILLS_EXTENSION.to_owned(),
             crate::skills::extension_capability(),
         );
+        extensions.insert(
+            crate::events::EVENTS_EXTENSION.to_owned(),
+            crate::events::extension_capability(),
+        );
         let mut capabilities = ServerCapabilities::builder()
             .enable_tools()
             .enable_resources()
@@ -1741,8 +1745,27 @@ impl ServerHandler for TeamsTools {
     async fn on_custom_request(
         &self,
         request: CustomRequest,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CustomResult, ErrorData> {
+        let supported = supports_cache_hints(&context);
+        if request.method.starts_with("events/") {
+            // As for a tool call, see `call_with_outcomes`.
+            let caller = authenticated_caller(&context);
+            let credential = caller.credential();
+            if !self.hub.call_live(credential) {
+                return Err(ErrorData::invalid_request(TAKEN_BACK, None));
+            }
+            if let Caller::Session { id, .. } = &caller {
+                self.writer(Some(id));
+            }
+            return crate::events::handle_custom(
+                &request,
+                &self.hub,
+                supported,
+                credential,
+                &self.writers(),
+            );
+        }
         Err(crate::skills::unknown_request(&request.method))
     }
 

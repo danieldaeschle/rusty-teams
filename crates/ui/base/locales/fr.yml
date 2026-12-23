@@ -585,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: Pas encore connecté à Teams
+    already_in_call: "Vous êtes déjà en appel"
     call_elsewhere: "Vous êtes déjà en appel dans une autre organisation"
     read_only: Les appels sont désactivés en mode lecture seule
     not_callable: "Impossible d'appeler cette conversation"
@@ -1227,7 +1228,7 @@ agents:
     note: "Les agents reçoivent le message, son expéditeur et jusqu'à 20 messages précédents. Rien n'est envoyé à Teams sans votre accord."
     on_this_computer: SUR CET ORDINATEUR
     scan_again: Analyser à nouveau
-    no_cli_found: "Aucune CLI Claude, Copilot, Codex, Cursor ou Antigravity n'est disponible pour l'ajout."
+    no_cli_found: "Aucune CLI Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness ou Hermes Agent n'est disponible pour l'ajout."
     agents_header: AGENTS
     actions_header: ACTIONS, DANS CET ORDRE DANS LE MENU
     write_with: Écrire avec

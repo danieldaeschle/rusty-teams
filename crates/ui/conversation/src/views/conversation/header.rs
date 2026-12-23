@@ -312,10 +312,12 @@ impl ConversationView {
             subline = note;
             subline_device_icon = None;
         }
+        self.header_in_meeting.set(self.is_in_meeting(app));
         let call_controls = if self.pinned && !self.popped_out {
             Vec::new()
         } else {
-            header_call_controls(&self.app, app, &current.selection, self.header_overflows())
+            let compact = self.header_overflows() || self.call_labels_overflow();
+            header_call_controls(&self.app, app, &current.selection, compact)
         };
         let sync = &current.sync;
         let loading_window = current.window_request.is_some();
@@ -340,7 +342,7 @@ impl ConversationView {
             .foldable_chat_id()
             .filter(|_| !overflow)
             .map(|chat_id| {
-                if self.header_fit.measure(chat_id) {
+                if self.header_fit.measure(&self.header_layout_id(chat_id)) {
                     window.request_animation_frame();
                 }
                 &self.header_fit

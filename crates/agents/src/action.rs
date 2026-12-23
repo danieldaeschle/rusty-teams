@@ -66,17 +66,20 @@ const SESSION_FLAGS: [(&str, bool); 4] = [
     ("--session-file", true),
     ("--continue", false),
 ];
-/// The same, for the short forms of one program.
-const PROGRAM_SESSION_FLAGS: [(&[&str], &str, bool); 9] = [
+/// The same for one program: its short forms, and what it reads in another way.
+const PROGRAM_SESSION_FLAGS: [(&[&str], &str, bool); 11] = [
     (
         &[
-            "claude", "gemini", "qwen", "goose", "kimi", "kiro-cli", "kiro", "q",
+            "claude", "gemini", "qwen", "goose", "kimi", "kiro-cli", "kiro", "q", "hermes",
         ],
         "-r",
         true,
     ),
     // Kimi's `-c` is its prompt.
     (&["claude", "opencode", "qwen"], "-c", false),
+    // Hermes takes a name with it.
+    (&["hermes"], "-c", true),
+    (&["hermes"], "--continue", true),
     (&["kimi"], "-C", false),
     (&["kimi"], "-S", true),
     (&["openhands"], "--last", false),
@@ -100,15 +103,15 @@ fn without_session_choice(program: &str, args: Vec<String>) -> Vec<String> {
         let name = token
             .split_once('=')
             .map_or(token.as_str(), |(name, _)| name);
-        let valued = SESSION_FLAGS
+        let valued = PROGRAM_SESSION_FLAGS
             .iter()
-            .find(|(flag, _)| *flag == name)
-            .map(|(_, valued)| *valued)
+            .find(|(programs, flag, _)| programs.contains(&program) && *flag == name)
+            .map(|(_, _, valued)| *valued)
             .or_else(|| {
-                PROGRAM_SESSION_FLAGS
+                SESSION_FLAGS
                     .iter()
-                    .find(|(programs, flag, _)| programs.contains(&program) && *flag == name)
-                    .map(|(_, _, valued)| *valued)
+                    .find(|(flag, _)| *flag == name)
+                    .map(|(_, valued)| *valued)
             });
         let own = |value: &str| value.contains("{session_id}");
         let Some(valued) = valued else {
@@ -140,16 +143,19 @@ fn program_of(command: &str) -> String {
 /// Codex has no tool allow-list flag; a read-only sandbox keeps an answer from changing anything.
 const CODEX_ANSWER_ARGS: &str = "--sandbox read-only";
 
-/// True when the command runs the Codex, Cursor or Antigravity CLI, which fail on Claude Code flags.
+/// True when the command runs a CLI that fails on Claude Code flags: Codex, Cursor,
+/// Antigravity, DeepSeek Harness or Hermes.
 fn rejects_claude_flags(command: &str) -> bool {
     let program = program_of(command);
-    matches!(program.as_str(), "codex" | "agy") || CURSOR_PROGRAMS.contains(&program.as_str())
+    matches!(program.as_str(), "codex" | "agy" | "dsh" | "hermes")
+        || CURSOR_PROGRAMS.contains(&program.as_str())
 }
 
-/// Cursor and Antigravity have no flag that limits "Answer this" to the `teams` MCP server.
+/// Cursor, Antigravity, DeepSeek Harness and Hermes have no flag that limits "Answer this" to the `teams` MCP server.
 pub fn answers_without_tool_limit(command: &str) -> bool {
     let program = program_of(command);
-    program == "agy" || CURSOR_PROGRAMS.contains(&program.as_str())
+    matches!(program.as_str(), "agy" | "dsh" | "hermes")
+        || CURSOR_PROGRAMS.contains(&program.as_str())
 }
 
 /// True when the agent takes Claude Code's flags: it is Claude Code, or a command that wraps it.
@@ -317,9 +323,10 @@ impl AgentAction {
 
     /// The extra args to run with `profile`. The defaults are Claude Code flags; for
     /// Copilot CLI an untouched default becomes its Copilot equivalent, and Codex,
-    /// Cursor and Antigravity get none, as they reject them. Args the user changed,
-    /// and the defaults for any other program, are passed as they are. The user cannot
-    /// change the panel's, so only Claude Code gets those.
+    /// Cursor, Antigravity, DeepSeek Harness and Hermes get none, as they reject
+    /// them. Args the user changed, and the defaults for any other program, are
+    /// passed as they are. The user cannot change the panel's, so only Claude Code
+    /// gets those.
     pub fn extra_args_for(&self, profile: &AgentProfile) -> &str {
         if self.is_chat_panel()
             && profile.output != OutputFormat::CopilotJsonl
@@ -521,6 +528,8 @@ mod tests {
             AgentProfile::codex_host(),
             AgentProfile::cursor_host(),
             AgentProfile::agy_host(),
+            AgentProfile::dsh_host(),
+            AgentProfile::hermes_host(),
         ] {
             if profile.id != "codex" {
                 assert_eq!(AgentAction::answer_this("x").extra_args_for(&profile), "");
@@ -655,7 +664,31 @@ mod tests {
     }
 
     #[test]
-    fn the_codex_cursor_and_antigravity_programs_are_known_by_name() {
+    fn the_panel_runs_hermes_without_a_session_or_leave_of_its_own() {
+        let panel = |command: &str| {
+            let profile = AgentProfile {
+                command: command.to_string(),
+                ..AgentProfile::hermes_host()
+            };
+            let action = AgentAction::ask_chat("x");
+            assert_eq!(action.extra_args_for(&profile), "");
+            action.command_tokens(&profile).join(" ")
+        };
+        for preset in [AgentProfile::hermes_host(), AgentProfile::dsh_host()] {
+            assert_eq!(panel(&preset.command), preset.command);
+        }
+        assert_eq!(
+            panel("hermes chat --yolo -c mine --oneshot -Q -q {prompt}"),
+            "hermes chat --oneshot -Q -q {prompt}"
+        );
+        assert_eq!(
+            panel("hermes -r latest --continue mine chat -c -Q -q {prompt}"),
+            "hermes chat -Q -q {prompt}"
+        );
+    }
+
+    #[test]
+    fn the_codex_cursor_antigravity_dsh_and_hermes_programs_are_known_by_name() {
         for command in [
             "codex exec {prompt}",
             "/usr/bin/cursor-agent -p {prompt}",
@@ -663,6 +696,10 @@ mod tests {
             "agy.bat -p {prompt}",
             r#""/opt/Agent Tools/codex" exec {prompt}"#,
             r#""C:\Program Files\Antigravity\agy.exe" -p {prompt}"#,
+            "dsh --profile headless {prompt}",
+            r#""/opt/DeepSeek Harness/dsh" --profile headless {prompt}"#,
+            "hermes chat --oneshot -Q -q {prompt}",
+            r"C:\Tools\Hermes\hermes.exe chat --oneshot -Q -q {prompt}",
         ] {
             assert!(rejects_claude_flags(command), "{command}");
         }
@@ -673,6 +710,32 @@ mod tests {
             "",
         ] {
             assert!(!rejects_claude_flags(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn dsh_and_hermes_presets_run_plain_text_with_their_own_commands() {
+        for (profile, id, name, command) in [
+            (
+                AgentProfile::dsh_host(),
+                "dsh",
+                "DeepSeek Harness",
+                "dsh --profile headless {prompt}",
+            ),
+            (
+                AgentProfile::hermes_host(),
+                "hermes",
+                "Hermes Agent",
+                "hermes chat --oneshot -Q -q {prompt}",
+            ),
+        ] {
+            assert_eq!(profile.id, id);
+            assert_eq!(profile.name, name);
+            assert_eq!(profile.command, command);
+            assert_eq!(profile.output, OutputFormat::Text);
+            assert!(profile.is_command());
+            assert!(profile.open_session_command.is_empty());
+            assert!(profile.mcp_config_flag.is_empty());
         }
     }
 

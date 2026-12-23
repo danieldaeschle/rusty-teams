@@ -13,7 +13,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore, oneshot};
 
 use crate::outcomes::{OutcomeKind, Outcomes, UnseenOutcome};
-use crate::policy::AgentPolicy;
+use crate::policy::{AgentPolicy, ConversationKind};
 use crate::source::{MeetingDraft, ReactionInfo};
 use crate::tokens::AgentTokens;
 
@@ -371,7 +371,46 @@ pub enum EventKind {
     },
 }
 
+fn conversation_kind(store: &Store, conversation_id: &str) -> Result<Option<ConversationKind>, ()> {
+    if let Some(chat) = store.chat(conversation_id).map_err(|_| ())? {
+        return Ok(Some(if chat.kind.eq_ignore_ascii_case("meeting") {
+            ConversationKind::Meeting
+        } else {
+            ConversationKind::Chat
+        }));
+    }
+    if store.channel(conversation_id).map_err(|_| ())?.is_some() {
+        return Ok(Some(ConversationKind::Channel));
+    }
+    Ok(None)
+}
+
+fn conversation_access(
+    store: &Store,
+    policy: &AgentPolicy,
+    conversation_id: &str,
+) -> Result<bool, ()> {
+    if !policy.enabled {
+        return Ok(false);
+    }
+    if policy.granted.contains(conversation_id) {
+        return Ok(true);
+    }
+    Ok(match conversation_kind(store, conversation_id)? {
+        Some(kind) => policy.can_read(kind, conversation_id),
+        // Unresolved conversations fail closed rather than inheriting access from the other
+        // conversation kind; explicit grants above remain effective.
+        None => false,
+    })
+}
+
+fn conversation_readable(store: &Store, policy: &AgentPolicy, conversation_id: &str) -> bool {
+    conversation_access(store, policy, conversation_id).unwrap_or(false)
+}
+
 impl EventKind {
+    /// Visibility for the `wait_for_event` tool. It keeps the older union check so a legacy
+    /// waiter still receives the notice when a user-granted write window closes.
     fn visible(&self, policy: &AgentPolicy) -> bool {
         match self {
             EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
@@ -380,6 +419,19 @@ impl EventKind {
                 ..
             } => policy.enabled,
             other => policy.can_read_any_kind(other.conversation_id()),
+        }
+    }
+
+    /// Strict visibility for `events/poll`: known conversation kinds use their own permission.
+    /// A store lookup error is returned as `Err` so the polling window stops before that event.
+    fn visible_to_events(&self, store: &Store, policy: &AgentPolicy) -> Result<bool, ()> {
+        match self {
+            EventKind::MeetingResolved { .. } => Ok(policy.can_organize_meetings()),
+            EventKind::FreeWritingChanged {
+                closes_access: true,
+                ..
+            } => Ok(policy.enabled),
+            other => conversation_access(store, policy, other.conversation_id()),
         }
     }
 
@@ -424,6 +476,75 @@ pub struct Event {
     pub seq: u64,
     #[serde(flatten)]
     pub kind: EventKind,
+    /// When the event was recorded, used by the MCP Events poll cursor.
+    #[serde(skip)]
+    pub at: DateTime<Utc>,
+    /// Opaque per-event identifier for MCP Events occurrences; never derived from the sequence.
+    #[serde(skip)]
+    pub id: String,
+}
+
+/// Visibility of a hub event for the strict MCP Events feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EventVisibility {
+    Visible,
+    Hidden,
+    /// The store lookup failed; the event must stay pending for an in-scope subscription.
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ScannedEvent {
+    pub event: Event,
+    pub visibility: EventVisibility,
+}
+
+/// Whether the event may reach these writers: revision feedback only goes to the connection it
+/// was addressed to, so another connection that can read the conversation cannot take over the
+/// work, and not while the prompt of a run carries it.
+///
+/// A run hears of its own meetings only. A client with the user's token that lost its connection
+/// cannot show that a meeting was its own: it still hears how the review of one from such a
+/// client ended, without the join link ([`as_told_to`]).
+fn addressed_to(event: &Event, state: &HubState, writers: Option<&[String]>) -> bool {
+    match (&event.kind, writers) {
+        (
+            EventKind::ProposalResolved {
+                proposal_id,
+                conversation_id,
+                outcome: Outcome::RevisionRequested,
+                ..
+            },
+            Some(writers),
+        ) => {
+            !in_prompt(&state.in_prompts, proposal_id)
+                && state
+                    .revisions
+                    .get(conversation_id)
+                    .is_some_and(|revision| {
+                        revision.proposal_id == *proposal_id && is_own(&revision.writer, writers)
+                    })
+        }
+        (EventKind::MeetingResolved { writer, .. }, Some(writers)) => {
+            is_own(writer, writers)
+                || !writers.iter().any(|writer| of_session(writer))
+                    && !writer.as_deref().is_some_and(of_session)
+        }
+        _ => true,
+    }
+}
+
+/// The event as these writers get it: the join link of a meeting only goes to who proposed it.
+fn as_told_to(event: &Event, writers: Option<&[String]>) -> Event {
+    let mut event = event.clone();
+    if let EventKind::MeetingResolved {
+        writer, join_url, ..
+    } = &mut event.kind
+        && writers.is_some_and(|writers| !is_own(writer, writers))
+    {
+        *join_url = None;
+    }
+    event
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -490,6 +611,8 @@ pub struct AgentHub {
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
     tokens: AgentTokens,
+    /// Identifies this process's event sequence so cursors from an earlier run are detected.
+    epoch: String,
 }
 
 /// A call that may write, counted by [`AgentHub::begin_write`] until this is dropped.
@@ -526,6 +649,7 @@ impl AgentHub {
             store,
             ui,
             tokens: AgentTokens::default(),
+            epoch: uuid::Uuid::new_v4().simple().to_string(),
         })
     }
 
@@ -1497,6 +1621,19 @@ impl AgentHub {
             .filter(|deadline| *deadline > Instant::now())
     }
 
+    /// Whether this writer polled or called in within the listening window.
+    pub fn listening(&self, writer: &str) -> bool {
+        self.lock().outcomes.listening(writer, Instant::now())
+    }
+
+    /// A poll proves the connection is still listening, even when nothing is delivered.
+    pub fn note_poll(&self, writers: &[String]) {
+        // Only the in-memory listening time changes, so this needs no store write.
+        let mut state = self.lock();
+        let writers = writers_now(&state, writers);
+        state.outcomes.touch(&writers, Instant::now());
+    }
+
     /// The writer a revision belongs to, also for one saved before writers were stored.
     pub fn revision_writer(&self, revision: &Revision) -> Option<String> {
         scoped_writer(
@@ -1956,12 +2093,91 @@ impl AgentHub {
             }
             return;
         }
-        self.push(EventKind::NewMessage {
-            conversation_id: conversation_id.to_owned(),
-            message_id: message_id.to_owned(),
-            sender,
-            preview: preview.to_owned(),
-        });
+        self.push_at(
+            EventKind::NewMessage {
+                conversation_id: conversation_id.to_owned(),
+                message_id: message_id.to_owned(),
+                sender,
+                preview: preview.to_owned(),
+            },
+            created_at,
+        );
+    }
+
+    /// The latest sequence number, used as the cursor for "start from now".
+    pub fn events_cursor(&self) -> u64 {
+        self.lock().last_seq
+    }
+
+    /// Identifies this process's event sequence; cursors carry it to detect restarts.
+    pub fn events_epoch(&self) -> &str {
+        &self.epoch
+    }
+
+    /// Events after `since` with their strict visibility, plus whether the ring buffer had
+    /// already dropped events the caller asked for. Events with a failed lookup are returned as
+    /// `Unknown` so the subscription can decide whether they are in scope. `writers` narrows
+    /// revision feedback and meetings to the connection they were addressed to, as the wait
+    /// tool does.
+    pub(crate) fn events_since(
+        &self,
+        since: u64,
+        writers: Option<&[String]>,
+    ) -> (Vec<ScannedEvent>, bool) {
+        let state = self.lock();
+        let policy = effective_policy(&state);
+        let writers = writers.map(|writers| writers_now(&state, writers));
+        let writers = writers.as_deref();
+        let dropped = state
+            .events
+            .front()
+            .is_some_and(|first| first.seq > since.saturating_add(1));
+        let events = state
+            .events
+            .iter()
+            .filter(|event| event.seq > since)
+            .map(|event| ScannedEvent {
+                event: as_told_to(event, writers),
+                // What is addressed to another writer is hidden, not skipped: the scan must
+                // still move past it or an empty poll would report truncation forever.
+                visibility: if !addressed_to(event, &state, writers) {
+                    EventVisibility::Hidden
+                } else {
+                    match event.kind.visible_to_events(&self.store, &policy) {
+                        Ok(true) => EventVisibility::Visible,
+                        Ok(false) => EventVisibility::Hidden,
+                        Err(()) => EventVisibility::Unknown,
+                    }
+                },
+            })
+            .collect();
+        (events, dropped)
+    }
+
+    /// Whether the current policy allows subscribing to events, optionally narrowed to one chat.
+    pub fn events_authorized(&self, conversation_id: Option<&str>, meeting_events: bool) -> bool {
+        let state = self.lock();
+        let policy = effective_policy(&state);
+        if meeting_events {
+            return policy.can_organize_meetings();
+        }
+        conversation_id.map_or(policy.enabled, |id| {
+            conversation_readable(&self.store, &policy, id)
+        })
+    }
+
+    /// Whether one conversation is readable under the current policy.
+    pub fn conversation_authorized(&self, conversation_id: &str) -> bool {
+        self.conversation_access(conversation_id).unwrap_or(false)
+    }
+
+    /// Fallible readability check for event polling: a lookup failure is distinct from a denial.
+    pub(crate) fn conversation_access(&self, conversation_id: &str) -> Result<bool, ()> {
+        conversation_access(
+            &self.store,
+            &effective_policy(&self.lock()),
+            conversation_id,
+        )
     }
 
     pub async fn wait_events(&self, since: Option<u64>, timeout: Duration) -> (Vec<Event>, u64) {
@@ -2098,49 +2314,8 @@ impl AgentHub {
             .iter()
             .filter(|event| event.seq > cursor)
             .filter(|event| event.kind.visible(&policy))
-            .filter(|event| match (&event.kind, writers) {
-                (
-                    EventKind::ProposalResolved {
-                        proposal_id,
-                        conversation_id,
-                        outcome: Outcome::RevisionRequested,
-                        ..
-                    },
-                    Some(writers),
-                ) => {
-                    !in_prompt(&state.in_prompts, proposal_id)
-                        && state
-                            .revisions
-                            .get(conversation_id)
-                            .is_some_and(|revision| {
-                                revision.proposal_id == *proposal_id
-                                    && revision
-                                        .writer
-                                        .as_ref()
-                                        .is_some_and(|writer| writers.contains(writer))
-                            })
-                }
-                // A run hears of its own meetings only. A client with the user's token that lost
-                // its connection cannot show that a meeting was its own: it still hears how the
-                // review of one from such a client ended, without the join link.
-                (EventKind::MeetingResolved { writer, .. }, Some(writers)) => {
-                    is_own(writer, writers)
-                        || !writers.iter().any(|writer| of_session(writer))
-                            && !writer.as_deref().is_some_and(of_session)
-                }
-                _ => true,
-            })
-            .cloned()
-            .map(|mut event| {
-                if let EventKind::MeetingResolved {
-                    writer, join_url, ..
-                } = &mut event.kind
-                    && writers.is_some_and(|writers| !is_own(writer, writers))
-                {
-                    *join_url = None;
-                }
-                event
-            })
+            .filter(|event| addressed_to(event, &state, writers))
+            .map(|event| as_told_to(event, writers))
             .collect();
         (events, state.last_seq.max(cursor))
     }
@@ -2265,6 +2440,11 @@ impl AgentHub {
 
     fn push(&self, kind: EventKind) {
         push_event(&mut self.lock(), kind);
+        self.wake.notify_waiters();
+    }
+
+    fn push_at(&self, kind: EventKind, at: DateTime<Utc>) {
+        push_event_at(&mut self.lock(), kind, at);
         self.wake.notify_waiters();
     }
 
@@ -2451,6 +2631,10 @@ fn now_millis() -> DateTime<Utc> {
 }
 
 fn push_event(state: &mut HubState, kind: EventKind) {
+    push_event_at(state, kind, Utc::now());
+}
+
+fn push_event_at(state: &mut HubState, kind: EventKind, at: DateTime<Utc>) {
     state.last_seq += 1;
     if state.events.len() == EVENT_CAPACITY {
         state.events.pop_front();
@@ -2458,6 +2642,8 @@ fn push_event(state: &mut HubState, kind: EventKind) {
     state.events.push_back(Event {
         seq: state.last_seq,
         kind,
+        at,
+        id: uuid::Uuid::new_v4().simple().to_string(),
     });
 }
 
