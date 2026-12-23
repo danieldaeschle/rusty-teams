@@ -762,8 +762,14 @@ impl AgentHub {
     /// Who a window granted on this draft belongs to; a draft restored after a restart keeps only its app session.
     pub fn grant_holder(&self, proposal: &Proposal) -> Option<String> {
         let state = self.lock();
+        // The caller's copy can be from before its session was renamed, and another run can have
+        // the old id by now: what waits here names its owner.
+        let proposal = state
+            .pending
+            .get(&proposal.conversation_id)
+            .filter(|pending| pending.id == proposal.id)
+            .unwrap_or(proposal);
         let (mut writer, mut session_id) = (proposal.writer.clone(), proposal.session_id.clone());
-        // The caller's copy can be from before its session was renamed.
         follow_rename(&state, &mut writer, &mut session_id);
         scoped_writer(&state, writer.as_deref(), session_id.as_deref())
     }
@@ -2582,6 +2588,7 @@ mod tests {
             Some("session:app-run")
         );
         let outside = Proposal {
+            id: "not-waiting".to_owned(),
             session_id: Some("made-up".to_owned()),
             ..restored.clone()
         };
@@ -3917,8 +3924,12 @@ mod tests {
                 try_write_as(hub, conversation_id, renamed).unwrap();
             }
         }
-        // A new run under the id the session left is another session.
+        // A new run under the id the session left is another session, and does not get the
+        // window the user grants on the draft that waits, which the app still has under that id.
+        let waiting = hub.pending_proposal("c5").unwrap();
         hub.session_token("launched");
+        let stale = late("c5", &waiting.id);
+        assert_eq!(hub.grant_holder(&stale).as_deref(), Some(renamed));
         assert_eq!(
             try_write_as(&hub, "c1", "session:launched"),
             Err(OTHER_WRITERS_DRAFT.to_owned())
