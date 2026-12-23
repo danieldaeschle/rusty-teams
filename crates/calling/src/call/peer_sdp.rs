@@ -2704,7 +2704,7 @@ mod re_offer_tests {
                 answered.receiving_share_mid.is_some(),
                 false,
             ),
-            Some(DirectShareStop::Quiet)
+            Some(ShareEnd::Takeover(ShareStolenReason::RemotePresenter))
         );
         assert!(!call.local_video.share_live());
         assert!(!call.local_video.share_sending());
@@ -2819,7 +2819,7 @@ mod re_offer_tests {
                 second_takeover.receiving_share_mid.is_some(),
                 false,
             ),
-            Some(DirectShareStop::Quiet)
+            Some(ShareEnd::Takeover(ShareStolenReason::RemotePresenter))
         );
         let followup_recvonly = remote_takeover.replace("a=sendonly", "a=recvonly");
         let followup = answer_offer_with(
@@ -2912,6 +2912,59 @@ mod re_offer_tests {
         call.peer.close();
     }
 
+    /// We hold a direct call while presenting and the other side starts to present.
+    #[tokio::test]
+    async fn a_takeover_during_our_hold_ends_the_direct_share() {
+        let mut call = IncomingDirectCall::answered().await;
+        let (browser, signaled) = call.share().await;
+        call.accept(&browser, &signaled).await;
+        let share_mid = call.local_video.share_mid().unwrap();
+        let base = with_line(OFFER, "data_2", DATA_LINE);
+        let takeover = with_line(
+            &base,
+            &share_mid,
+            &REMOTE_SHARE.replace("a=mid:video_2", &format!("a=mid:{share_mid}")),
+        );
+        let was_sending = call.local_video.share_sending();
+        assert!(was_sending, "our hold only changes what is signaled");
+        let answered = answer_offer_with(
+            &call.peer,
+            None,
+            &takeover,
+            Some(&call.plan),
+            AnswerVideo::Receive,
+            call.local_video.share_mid(),
+            Some(&call.local_video.share_track()),
+            false,
+            None,
+            false,
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            stop_direct_share_after_offer(
+                &mut call.local_video,
+                was_sending,
+                answered.receiving_share_mid.is_some(),
+                false,
+            ),
+            Some(ShareEnd::Takeover(ShareStolenReason::RemotePresenter))
+        );
+        assert!(!call.local_video.share_live());
+        assert!(
+            call.local_video
+                .share_line()
+                .unwrap()
+                .sender()
+                .track()
+                .is_none(),
+            "nothing of our share may come back with Resume"
+        );
+        call.peer.close();
+    }
+
     #[tokio::test]
     async fn remote_hold_stops_active_direct_share_quietly() {
         let mut call = IncomingDirectCall::answered().await;
@@ -2934,7 +2987,7 @@ mod re_offer_tests {
         call.receive(&hold_offer).await;
         assert_eq!(
             stop_direct_share_after_offer(&mut call.local_video, was_sending, false, true),
-            Some(DirectShareStop::Quiet)
+            Some(ShareEnd::Held)
         );
         assert!(!call.local_video.share_live());
         let line = call.local_video.share_line().unwrap();
@@ -2971,7 +3024,7 @@ mod re_offer_tests {
         call.receive(&hold_offer).await;
         assert_eq!(
             stop_direct_share_after_offer(&mut call.local_video, was_sending, false, true),
-            Some(DirectShareStop::Quiet)
+            Some(ShareEnd::Held)
         );
         assert!(!call.local_video.share_live());
 
@@ -3118,7 +3171,7 @@ mod re_offer_tests {
                 answered.receiving_share_mid.is_some(),
                 false,
             ),
-            Some(DirectShareStop::Quiet)
+            Some(ShareEnd::Takeover(ShareStolenReason::RemotePresenter))
         );
         assert!(!call.local_video.share_live());
         assert!(!call.local_video.has_share_line());

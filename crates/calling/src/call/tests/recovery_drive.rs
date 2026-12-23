@@ -1627,3 +1627,362 @@ async fn drive_failed_share_switch_rechecks_roster_and_stops_downgraded_share() 
         );
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MicRule {
+    On,
+    Muted,
+    QueuedMute,
+    PendingHold,
+    OnHold,
+    MicrophoneStillOpening,
+    ListenOnly,
+}
+
+/// Runs the sound cleanup of an ended share on a real call whose computer-sound bridge still
+/// runs, with the microphone track switched on as if nothing had silenced it yet.
+fn end_share_sound(s: &mut setup::DriveState, rule: MicRule) {
+    let device = DeviceChoice::SystemDefault;
+    let audio = AudioSetup::start(
+        &s.factory,
+        AudioMode::Silence,
+        0.,
+        &device,
+        &device,
+        s.mic_settings,
+    );
+    s.track = audio.track.clone();
+    audio.set_track_enabled(true);
+    let plan = SoftwareAudioPlan::wanted(s.mic_settings, true, false).unwrap();
+    let bridge = SoftwareAudio::start(
+        &s.factory,
+        AudioMode::Silence,
+        0.,
+        &device,
+        plan,
+        false,
+        None,
+    )
+    .unwrap();
+    swap_audio_track(&s.current.peer, &bridge.track).unwrap();
+    s.software_audio = Some(bridge);
+    let live = Live {
+        audio: Some(audio),
+        ..Default::default()
+    };
+    let (mut handle, mut control) = crate::control::call_channel();
+    let timeline = Timeline::new(false);
+    // A meeting starts muted, which would hide what the other rules do.
+    s.muted = false;
+    match rule {
+        MicRule::On => {}
+        MicRule::Muted => s.muted = true,
+        MicRule::QueuedMute => handle
+            .commands
+            .send(CallCommand::Mute(crate::MuteCommand::Mute))
+            .unwrap(),
+        MicRule::PendingHold => {
+            s.glare_resend = Some(GlareResend {
+                change: Change::hold(),
+                reply_tags: Vec::new(),
+                at: Instant::now() + Duration::from_secs(60),
+            })
+        }
+        MicRule::OnHold => s.local_hold = true,
+        MicRule::MicrophoneStillOpening => s.mic = mic_start::MicStart::released(),
+        MicRule::ListenOnly => s.audio_disabled = true,
+    }
+
+    sync_share_software_audio(s, &CallOptions::default(), &live, &mut control, &timeline);
+
+    assert!(
+        s.software_audio.is_none(),
+        "{rule:?}: computer sound runs on"
+    );
+    assert_eq!(
+        handle.updates.try_recv().ok(),
+        Some(CallUpdate::ShareSound(false)),
+        "{rule:?}"
+    );
+    let enabled = live.audio.as_ref().unwrap().track.enabled();
+    if matches!(
+        rule,
+        MicRule::Muted | MicRule::QueuedMute | MicRule::PendingHold
+    ) {
+        assert!(!enabled, "{rule:?}: the microphone track is open");
+    }
+    if rule == MicRule::On {
+        assert!(enabled, "the others must hear the user again");
+    }
+    // Only the full restart records this line, and it switches WebRTC's recording on.
+    let restarts = timeline
+        .entries()
+        .iter()
+        .any(|entry| entry.label == "software audio");
+    if matches!(
+        rule,
+        MicRule::OnHold | MicRule::MicrophoneStillOpening | MicRule::ListenOnly
+    ) {
+        assert!(!restarts, "{rule:?}: the microphone is opened");
+    }
+
+    s.muted = false;
+    s.glare_resend = None;
+    s.local_hold = false;
+    s.mic = mic_start::MicStart::settled();
+    s.audio_disabled = false;
+}
+
+async fn ended_share_sound_follows(rule: MicRule) {
+    run_meeting_share_scenario(false, |s, _, _, _, _| {
+        end_share_sound(s, rule);
+        true
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_ended_share_gives_the_microphone_back() {
+    ended_share_sound_follows(MicRule::On).await;
+}
+
+#[tokio::test]
+async fn an_ended_share_keeps_a_muted_microphone_silent() {
+    ended_share_sound_follows(MicRule::Muted).await;
+}
+
+#[tokio::test]
+async fn an_ended_share_obeys_a_mute_that_still_waits() {
+    ended_share_sound_follows(MicRule::QueuedMute).await;
+}
+
+#[tokio::test]
+async fn an_ended_share_stays_silent_while_a_hold_is_asked() {
+    ended_share_sound_follows(MicRule::PendingHold).await;
+}
+
+#[tokio::test]
+async fn an_ended_share_does_not_open_the_microphone_on_hold() {
+    ended_share_sound_follows(MicRule::OnHold).await;
+}
+
+#[tokio::test]
+async fn an_ended_share_leaves_a_microphone_that_still_opens_alone() {
+    ended_share_sound_follows(MicRule::MicrophoneStillOpening).await;
+}
+
+#[tokio::test]
+async fn an_ended_share_does_not_open_the_microphone_in_a_listen_only_call() {
+    ended_share_sound_follows(MicRule::ListenOnly).await;
+}
+
+/// Ends a live meeting share with `end` and checks that nothing of it stays behind.
+async fn meeting_share_ends_clean(
+    end: impl Fn(&mut setup::DriveState, &CallOptions, &Live, &mut CallControl, &Timeline) + Send + Sync,
+    queued_pick_survives: bool,
+) {
+    let mut started = false;
+    run_meeting_share_scenario(false, |s, _, commands, _, _| {
+        if !started {
+            started = true;
+            commands
+                .send(CallCommand::StartShare(share_source()))
+                .unwrap();
+            return false;
+        }
+        if !s.local_video.share_live() {
+            return false;
+        }
+        assert!(s.share_takeover.tracks_local_share());
+        s.share_pending = Some(share_source());
+        let (_handle, mut control) = crate::control::call_channel();
+        end(
+            s,
+            &CallOptions::default(),
+            &Live::default(),
+            &mut control,
+            &Timeline::new(false),
+        );
+        assert!(!s.local_video.share_live());
+        assert!(
+            !s.share_takeover.tracks_local_share(),
+            "the takeover detection still follows the ended share"
+        );
+        assert_eq!(s.share_pending.is_some(), queued_pick_survives);
+        s.share_pending = None;
+        true
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_stopped_share_leaves_nothing_behind() {
+    meeting_share_ends_clean(
+        |s, options, live, control, timeline| {
+            commands::stop_mixer_share(s, options, live, control, timeline, ShareEnd::Stop);
+        },
+        false,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_share_dropped_with_its_media_leaves_nothing_behind() {
+    meeting_share_ends_clean(signaling_loop::drop_drive_local_media, true).await;
+}
+
+#[tokio::test]
+async fn a_refused_share_leaves_nothing_behind() {
+    meeting_share_ends_clean(
+        |s, options, live, control, timeline| {
+            signaling_loop::undo_drive_change(
+                s,
+                options,
+                live,
+                control,
+                timeline,
+                Change::Share(true),
+            )
+        },
+        true,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_takeover_in_a_direct_call_drops_a_queued_pick() {
+    meeting_share_ends_clean(
+        |s, options, live, control, timeline| {
+            stop_unanswered_share(&mut s.local_video);
+            let end = ShareEnd::Takeover(ShareStolenReason::RemotePresenter);
+            end_share(s, options, live, control, timeline, end);
+        },
+        false,
+    )
+    .await;
+}
+
+/// The server does not take the first request of a share. The user must not keep presenting to
+/// nobody, and the next attempt works.
+#[tokio::test]
+async fn a_share_the_server_refuses_ends_and_can_be_started_again() {
+    let release = Arc::new(tokio::sync::Notify::new());
+    release.notify_one();
+    let tab = MeetingTab {
+        gated_md: Some(Arc::new(GatedMd {
+            request_id: 2,
+            status: 500,
+            body: json!({}),
+            release,
+        })),
+        ..Default::default()
+    };
+    let mut phase = 0u8;
+    let (updates, bodies) =
+        run_meeting_share_scenario_with_tab(false, tab, |s, _, commands, updates, requests| {
+            let sent = update_md_bodies(&requests.lock().unwrap()).len();
+            match phase {
+                0 => {
+                    commands
+                        .send(CallCommand::StartShare(share_source()))
+                        .unwrap();
+                    phase = 1;
+                }
+                1 if sent >= 2 => {
+                    assert!(!s.local_video.share_live());
+                    assert!(!s.share_takeover.tracks_local_share());
+                    assert!(
+                        updates.contains(&CallUpdate::Notice(SHARE_REFUSED_NOTICE.into())),
+                        "{updates:?}"
+                    );
+                    commands
+                        .send(CallCommand::StartShare(share_source()))
+                        .unwrap();
+                    phase = 2;
+                }
+                2 if sent >= 3 && !s.share_takeover.awaits_answer() => {
+                    assert!(s.local_video.share_live(), "the new attempt must stay");
+                    return true;
+                }
+                _ => {}
+            }
+            false
+        })
+        .await;
+
+    let directions: Vec<_> = bodies
+        .iter()
+        .map(|body| {
+            body["UpdateMediaDescriptions"]["mediaDescriptions"]["descriptions"][0]["direction"]
+                .clone()
+        })
+        .collect();
+    assert_eq!(directions[..3], ["sendonly", "recvonly", "sendonly"]);
+    let shown: Vec<_> = updates
+        .iter()
+        .filter_map(|update| match update {
+            CallUpdate::LocalShare(share) => Some(share.is_some()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown[..3], [true, false, true]);
+}
+
+/// Both start at once and Teams picks Bo. Our share ends and nothing starts it again.
+#[tokio::test]
+async fn a_lost_simultaneous_start_is_not_repeated() {
+    let mut phase = 0u8;
+    let (_, bodies) = run_meeting_share_scenario(false, |s, cb_tx, commands, _, requests| {
+        let push = |s: &setup::DriveState, version: u64, more: Value| {
+            let mut members = json!({
+                "8:orgid:bo": share_member(version, "ep-bo", "leg-bo", "sendonly", 405, Some(1)),
+            });
+            members
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            cb_tx
+                .send(roster_push(
+                    s.links.call_id(),
+                    1,
+                    version,
+                    members,
+                ))
+                .unwrap();
+        };
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live()
+                && !update_md_bodies(&requests.lock().unwrap()).is_empty() =>
+            {
+                // Our own request is not in the roster yet.
+                push(s, 2, json!({}));
+                phase = 2;
+            }
+            2 if !s.local_video.share_live()
+                && update_md_bodies(&requests.lock().unwrap()).len() >= 2 =>
+            {
+                push(
+                    s,
+                    3,
+                    json!({"8:orgid:other": share_member(3, "ep-o", "leg-o", "recvonly", 500, Some(1))}),
+                );
+                phase = 3;
+            }
+            3 if s.roster.members().iter().any(|m| m.mri == "8:orgid:other") => {
+                assert!(!s.local_video.share_live());
+                assert!(!s.share_takeover.tracks_local_share());
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+    assert_eq!(bodies.len(), 2, "one start and one stop: {bodies:?}");
+}

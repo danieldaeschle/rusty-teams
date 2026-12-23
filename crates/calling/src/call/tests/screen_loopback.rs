@@ -332,8 +332,10 @@ async fn screen_loopback_survives_mixer_reoffer_hold_resume_and_new_presenter() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "real two-peer media loopback; run with --ignored"]
 async fn one_to_one_share_takeover_back_delivers_real_frames() {
-    use super::escalation::{DirectShareStop, stop_direct_share_after_offer};
+    use super::escalation::stop_direct_share_after_offer;
     use super::peer_sdp::{apply_answer, build_same_peer_offer, remember_share_mid};
+    use super::share_end::ShareEnd;
+    use super::share_takeover::ShareStolenReason;
     use crate::call::Layout;
     use crate::hold::direction_of;
     use crate::screen::{ShareKind, ShareSource};
@@ -738,7 +740,7 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
             takeover_answered.receiving_share_mid.is_some(),
             false,
         ),
-        Some(DirectShareStop::Quiet)
+        Some(ShareEnd::Takeover(ShareStolenReason::RemotePresenter))
     );
     assert!(!local_video.share_live());
     remote_pc

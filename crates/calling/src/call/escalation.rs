@@ -989,23 +989,6 @@ pub(super) fn stop_removed_share(video: &mut LocalVideo) -> Option<String> {
     None
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum DirectShareStop {
-    /// Peer took over presentation or put the call on hold: stop without an error banner.
-    Quiet,
-    /// Peer stopped or rejected the share line: stop and inform the user.
-    Notice(String),
-}
-
-impl DirectShareStop {
-    pub(super) fn into_notice(self) -> Option<String> {
-        match self {
-            Self::Quiet => None,
-            Self::Notice(notice) => Some(notice),
-        }
-    }
-}
-
 /// Stops a direct 1:1 local share when a remote re-offer stops the share line
 /// (`port 0`) or flips an active sending share line to `recvonly`/`inactive`.
 pub(super) fn stop_direct_share_after_offer(
@@ -1013,27 +996,23 @@ pub(super) fn stop_direct_share_after_offer(
     was_sending: bool,
     remote_took_over: bool,
     remote_held: bool,
-) -> Option<DirectShareStop> {
+) -> Option<ShareEnd> {
     if !video.share_live() {
         return None;
     }
-    if !video.has_share_line() {
-        stop_unanswered_share(video);
-        return Some(if (was_sending && remote_took_over) || remote_held {
-            DirectShareStop::Quiet
-        } else {
-            DirectShareStop::Notice(SHARE_REFUSED_NOTICE.into())
-        });
+    let line_gone = !video.has_share_line();
+    if !line_gone && (!was_sending || video.share_sending()) {
+        return None;
     }
-    if was_sending && !video.share_sending() {
-        stop_unanswered_share(video);
-        return Some(if remote_took_over || remote_held {
-            DirectShareStop::Quiet
-        } else {
-            DirectShareStop::Notice(SHARE_REFUSED_NOTICE.into())
-        });
-    }
-    None
+    stop_unanswered_share(video);
+    // A hold also turns our line around, so it is not a takeover.
+    Some(if remote_held {
+        ShareEnd::Held
+    } else if was_sending && remote_took_over {
+        ShareEnd::Takeover(ShareStolenReason::RemotePresenter)
+    } else {
+        ShareEnd::Refusal(SHARE_REFUSED_NOTICE.into())
+    })
 }
 
 pub(super) fn finish_share_answer(

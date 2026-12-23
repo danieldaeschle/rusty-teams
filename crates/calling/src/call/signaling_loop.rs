@@ -5,26 +5,6 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
-fn share_software_muted(
-    muted: bool,
-    local_hold: bool,
-    hold_asked: bool,
-    silence_waits: bool,
-) -> bool {
-    muted || local_hold || hold_asked || silence_waits
-}
-
-fn share_software_wanted_for(
-    audio_disabled: bool,
-    mic_settings: MicSettings,
-    sharing_sound: bool,
-    uses_devices: bool,
-) -> Option<SoftwareAudioPlan> {
-    (!audio_disabled)
-        .then(|| SoftwareAudioPlan::wanted(mic_settings, sharing_sound, uses_devices))
-        .flatten()
-}
-
 pub(super) fn reconcile_share_takeover(
     s: &mut DriveState,
     options: &CallOptions,
@@ -42,8 +22,14 @@ pub(super) fn reconcile_share_takeover(
         conference_share_live,
         held,
     ) {
-        timeline.record("screen share", reason.summary());
-        commands::stop_mixer_share(s, options, live, control, timeline);
+        commands::stop_mixer_share(
+            s,
+            options,
+            live,
+            control,
+            timeline,
+            ShareEnd::Takeover(reason),
+        );
         send_receive_change(control, s.video.reselect(&s.roster));
         return;
     }
@@ -57,55 +43,15 @@ pub(super) fn reconcile_share_takeover(
             false,
         )
     {
-        timeline.record(
-            "screen share",
-            ShareStolenReason::RemoteContentShare.summary(),
+        commands::stop_mixer_share(
+            s,
+            options,
+            live,
+            control,
+            timeline,
+            ShareEnd::Takeover(ShareStolenReason::RemoteContentShare),
         );
-        commands::stop_mixer_share(s, options, live, control, timeline);
     }
-}
-
-pub(super) fn sync_share_software_audio(
-    s: &mut DriveState,
-    options: &CallOptions,
-    live: &Live,
-    control: &mut CallControl,
-    timeline: &Timeline,
-) {
-    if s.audio_disabled {
-        if s.software_audio.take().is_some() {
-            control.send(CallUpdate::ShareSound(false));
-            if let Err(error) = swap_audio_track(&s.current.peer, &s.track) {
-                timeline.record("microphone track not swapped", error.to_string());
-            }
-        }
-        return;
-    }
-    let muted = share_software_muted(
-        s.muted,
-        s.local_hold,
-        s.hold_asked(),
-        control.silence_waits(s.muted),
-    );
-    sync_software_audio(
-        &s.factory,
-        options,
-        &s.input,
-        muted,
-        s.remote_audio.clone(),
-        &s.current.peer,
-        &s.track,
-        share_software_wanted_for(
-            s.audio_disabled,
-            s.mic_settings,
-            s.share_sound_wanted && s.local_video.share_live(),
-            live.audio.as_ref().is_some_and(AudioSetup::uses_devices),
-        ),
-        false,
-        &mut s.software_audio,
-        control,
-        timeline,
-    );
 }
 
 fn answer_share_modality(
@@ -310,32 +256,6 @@ fn apply_acked_direct_share(
     }
 }
 
-pub(super) fn finish_stopped_share(
-    s: &mut DriveState,
-    options: &CallOptions,
-    live: &Live,
-    control: &mut CallControl,
-    timeline: &Timeline,
-    notice: Option<String>,
-) {
-    sync_share_software_audio(s, options, live, control, timeline);
-    clear_share(control);
-    if let Some(notice) = notice {
-        control.send(CallUpdate::Notice(notice));
-    }
-}
-
-pub(super) fn report_stopped_share(
-    s: &mut DriveState,
-    options: &CallOptions,
-    live: &Live,
-    control: &mut CallControl,
-    timeline: &Timeline,
-    notice: String,
-) {
-    finish_stopped_share(s, options, live, control, timeline, Some(notice));
-}
-
 pub(super) fn undo_deferred_drive_changes(
     s: &mut DriveState,
     options: &CallOptions,
@@ -346,7 +266,7 @@ pub(super) fn undo_deferred_drive_changes(
     let was_sharing = s.local_video.share_live();
     undo_deferred_changes(&mut s.deferred_changes, &mut s.local_video, control);
     if was_sharing && !s.local_video.share_live() {
-        sync_share_software_audio(s, options, live, control, timeline);
+        settle_ended_share(s, options, live, control, timeline);
     }
 }
 
@@ -368,7 +288,7 @@ pub(super) fn settle_failed_drive_escalation(
         control,
     );
     if was_sharing && !s.local_video.share_live() {
-        sync_share_software_audio(s, options, live, control, timeline);
+        settle_ended_share(s, options, live, control, timeline);
     }
 }
 
@@ -382,7 +302,7 @@ pub(super) fn drop_drive_local_media(
     let was_sharing = s.local_video.share_live();
     drop_local_media(&mut s.local_video, control);
     if was_sharing && !s.local_video.share_live() {
-        sync_share_software_audio(s, options, live, control, timeline);
+        settle_ended_share(s, options, live, control, timeline);
     }
 }
 
@@ -397,7 +317,7 @@ pub(super) fn undo_drive_change(
     let was_share = change == Change::Share(true);
     undo_change(change, &mut s.local_video, control);
     if was_share {
-        sync_share_software_audio(s, options, live, control, timeline);
+        settle_ended_share(s, options, live, control, timeline);
     }
 }
 
@@ -1023,7 +943,14 @@ pub(super) async fn on_callback(
                         );
                         let share_stopped = share_error.is_some();
                         if let Some(notice) = share_error {
-                            report_stopped_share(s, options, live, control, timeline, notice);
+                            end_share(
+                                s,
+                                options,
+                                live,
+                                control,
+                                timeline,
+                                ShareEnd::Refusal(notice),
+                            );
                         }
                         for line in &pending.signaled.lines {
                             if line.role == LineRole::ScreenShare {
@@ -1442,7 +1369,7 @@ pub(super) async fn on_callback(
                             let held = is_hold(&renegotiation.sdp).unwrap_or(false);
                             if !on_pending
                                 && s.layout == Layout::OneToOne
-                                && let Some(stopped) = stop_direct_share_after_offer(
+                                && let Some(end) = stop_direct_share_after_offer(
                                     &mut s.local_video,
                                     was_sending_share,
                                     answered.receiving_share_mid.is_some(),
@@ -1455,14 +1382,7 @@ pub(super) async fn on_callback(
                                 {
                                     s.glare_resend = None;
                                 }
-                                finish_stopped_share(
-                                    s,
-                                    options,
-                                    live,
-                                    control,
-                                    timeline,
-                                    stopped.into_notice(),
-                                );
+                                end_share(s, options, live, control, timeline, end);
                             }
                             let (session, leg_links) =
                                 if let Some(pending) = s.next.as_mut().filter(|_| on_pending) {
@@ -1548,13 +1468,16 @@ pub(super) async fn on_callback(
                                         }) {
                                             s.glare_resend = None;
                                         }
-                                        report_stopped_share(
+                                        end_share(
                                             s,
                                             options,
                                             live,
                                             control,
                                             timeline,
-                                            notice_with_detail(SHARING_START_NOTICE, error),
+                                            ShareEnd::Refusal(notice_with_detail(
+                                                SHARING_START_NOTICE,
+                                                error,
+                                            )),
                                         );
                                     }
                                 }
@@ -1730,8 +1653,14 @@ pub(super) async fn on_callback(
                     conference_share_live,
                     s.local_hold || s.hold_asked(),
                 ) {
-                    timeline.record("screen share", reason.summary());
-                    commands::stop_mixer_share(s, options, live, control, timeline);
+                    commands::stop_mixer_share(
+                        s,
+                        options,
+                        live,
+                        control,
+                        timeline,
+                        ShareEnd::Takeover(reason),
+                    );
                 }
                 send_receive_change(control, s.video.reselect(&s.roster));
                 if let Some(replacement) = s.roster.transfer_replacement(&s.own_mri)
@@ -1852,11 +1781,14 @@ pub(super) async fn on_callback(
                 conference_share_live,
                 s.local_hold || s.hold_asked(),
             ) {
-                timeline.record(
-                    "screen share",
-                    ShareStolenReason::RemoteContentShare.summary(),
+                commands::stop_mixer_share(
+                    s,
+                    options,
+                    live,
+                    control,
+                    timeline,
+                    ShareEnd::Takeover(ShareStolenReason::RemoteContentShare),
                 );
-                commands::stop_mixer_share(s, options, live, control, timeline);
             }
             if whiteboard::apply_content_share_update(&mut s.content_share, &body) {
                 control.send(CallUpdate::Whiteboard(s.content_share.clone()));
@@ -2640,48 +2572,6 @@ mod share_sync_tests {
             gathered: Gathered::default(),
         };
         (session, share_mid, plan)
-    }
-
-    #[test]
-    fn share_software_muted_preserves_pending_hold_and_queued_silence() {
-        assert!(!share_software_muted(false, false, false, false));
-        assert!(share_software_muted(true, false, false, false));
-        assert!(share_software_muted(false, true, false, false));
-        assert!(share_software_muted(false, false, true, false));
-        assert!(share_software_muted(false, false, false, true));
-
-        let (handle, mut control) = crate::control::call_channel();
-        assert!(!control.silence_waits(false));
-        handle
-            .commands
-            .send(CallCommand::Mute(MuteCommand::Mute))
-            .unwrap();
-        assert!(share_software_muted(
-            false,
-            false,
-            false,
-            control.silence_waits(false),
-        ));
-    }
-
-    #[test]
-    fn share_software_wanted_stays_none_when_audio_is_disabled() {
-        let music_mode = MicSettings {
-            music_mode: true,
-            ..Default::default()
-        };
-        assert!(
-            share_software_wanted_for(false, music_mode, false, true).is_some(),
-            "music mode with devices normally requests software audio"
-        );
-        assert!(
-            share_software_wanted_for(true, music_mode, false, true).is_none(),
-            "listen-only calls must never restart music-mode microphone capture"
-        );
-        assert!(
-            share_software_wanted_for(true, music_mode, true, true).is_none(),
-            "listen-only calls must keep software audio disabled"
-        );
     }
 
     #[test]

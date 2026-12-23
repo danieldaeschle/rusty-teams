@@ -164,6 +164,14 @@ impl ShareTakeover {
         }
     }
 
+    /// Whether the mixer has accepted no other request of this share, so without `request_id`
+    /// nobody sees it.
+    pub(super) fn depends_on(&self, request_id: u32) -> bool {
+        self.active_request_id == Some(request_id)
+            && self.pending_share_requests.contains(&request_id)
+            && self.rollback_request_id == Some(None)
+    }
+
     /// Rolls back `request_id` when the mixer refuses or fails it. Returns
     /// `true` when an earlier share request ID was restored and should be
     /// rechecked against the current roster.
@@ -188,6 +196,20 @@ impl ShareTakeover {
         }
         self.pending_share_requests.remove(&request_id);
         false
+    }
+
+    /// Whether anything of a local share is still remembered.
+    #[cfg(test)]
+    pub(super) fn tracks_local_share(&self) -> bool {
+        self.active_request_id.is_some()
+            || self.replacing_active_share
+            || !self.pending_share_requests.is_empty()
+            || self.pending_hold_recheck
+    }
+
+    #[cfg(test)]
+    pub(super) fn awaits_answer(&self) -> bool {
+        !self.pending_share_requests.is_empty()
     }
 
     pub(super) fn needs_hold_recheck(&self) -> bool {

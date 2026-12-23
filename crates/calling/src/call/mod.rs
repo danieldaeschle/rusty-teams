@@ -20,6 +20,7 @@ mod recovery_drive;
 mod screen_loopback;
 mod setup;
 mod share_carry;
+mod share_end;
 mod share_takeover;
 mod signaling_loop;
 mod stats;
@@ -40,6 +41,7 @@ pub use self::prepared::{Click, PreparedCall};
 use self::share_carry::{
     ShareCarry, carry_share_to_own_line, share_carry_failed, stop_carried_share,
 };
+use self::share_end::{ShareEnd, end_share, settle_ended_share, sync_share_software_audio};
 use self::share_takeover::{ShareStolenReason, ShareTakeover};
 use self::{audio_switch::*, bots::*, escalation::*, peer_sdp::*, stats::*, teardown::*};
 

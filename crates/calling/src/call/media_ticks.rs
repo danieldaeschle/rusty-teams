@@ -548,7 +548,7 @@ pub(super) async fn on_next_peer_timeout(
             control.send(CallUpdate::Camera(false));
         }
         if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
-            super::signaling_loop::sync_share_software_audio(s, options, live, control, timeline);
+            sync_share_software_audio(s, options, live, control, timeline);
         }
         s.portal_pending = None;
         super::signaling_loop::settle_failed_drive_escalation(

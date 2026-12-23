@@ -349,13 +349,18 @@ pub(super) fn on_description_outcome(
             s.share_takeover.commit_share_request(request_id);
         }
         DescriptionOutcome::EscalationInProgress { refusal, .. } => {
+            let only_request = s.share_takeover.depends_on(refusal.request_id);
             if s.share_takeover.rollback_share_request(refusal.request_id) {
                 signaling_loop::reconcile_share_takeover(s, options, live, control, timeline);
             }
-            on_refusal(s, refusal, timeline);
+            if on_refusal(s, refusal, timeline) == RefusalOutcome::GaveUp && only_request {
+                end_refused_share(s, options, live, control, timeline);
+            }
         }
         DescriptionOutcome::Failed { request_id, .. } => {
-            if s.share_takeover.rollback_share_request(request_id) {
+            if s.share_takeover.depends_on(request_id) {
+                end_refused_share(s, options, live, control, timeline);
+            } else if s.share_takeover.rollback_share_request(request_id) {
                 signaling_loop::reconcile_share_takeover(s, options, live, control, timeline);
             }
         }
@@ -367,13 +372,29 @@ pub(super) fn on_description_outcome(
     }
 }
 
-fn on_refusal(s: &mut DriveState, refusal: Refusal, timeline: &Timeline) {
+/// The mixer never took the share, so nobody sees it.
+fn end_refused_share(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) {
+    if !s.local_video.share_live() {
+        return;
+    }
+    let end = ShareEnd::Refusal(SHARE_REFUSED_NOTICE.into());
+    commands::stop_mixer_share(s, options, live, control, timeline, end);
+    send_receive_change(control, s.video.reselect(&s.roster));
+}
+
+fn on_refusal(s: &mut DriveState, refusal: Refusal, timeline: &Timeline) -> RefusalOutcome {
     let mid = refusal.mid.clone();
     let request_id = refusal.request_id;
-    match s
-        .description_resend
-        .refused(refusal, &s.media_description_request, Instant::now())
-    {
+    let outcome =
+        s.description_resend
+            .refused(refusal, &s.media_description_request, Instant::now());
+    match outcome {
         RefusalOutcome::Waiting => timeline.record(
             "updateMediaDescriptions waits",
             format!("mid {mid} request {request_id}: sent again once the escalation is done"),
@@ -384,6 +405,7 @@ fn on_refusal(s: &mut DriveState, refusal: Refusal, timeline: &Timeline) {
             format!("mid {mid} request {request_id}: refused again after {MAX_RESENDS} resends"),
         ),
     }
+    outcome
 }
 
 /// Sends the line's state of now, not the refused one.
