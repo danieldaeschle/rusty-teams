@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -6,10 +7,12 @@ use chatsvc::{
     apply_event_details, strip_html, truncate_preview,
 };
 use chrono::{DateTime, Utc};
+use futures_util::{StreamExt as _, stream};
 use mcp::{
     BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
     PersonAvailability, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
+use serde_json::Value;
 use store::{MessageRecord, Store};
 use teams_core::CoreEvent;
 
@@ -17,6 +20,8 @@ use super::extras::{image_kind, message_extras};
 use super::image_scale::downscale;
 use crate::backend::Engine;
 
+/// Meeting details asked for at the same time: a busy two months can hold hundreds.
+const DETAIL_REQUESTS: usize = 6;
 const IMAGE_WAIT: Duration = Duration::from_secs(10);
 const GUEST_ORG_NO_CALENDAR: &str = "the calendar is not available while a guest org is open";
 
@@ -178,12 +183,35 @@ impl TeamsSource for AppSource {
             if include_details {
                 // Cancelled events also get details: a list payload can omit the iCal UID that
                 // a sync needs to match the deletion.
-                for event in &mut events {
-                    if let Ok(details) = calendar
-                        .event_details(&event.object_id, event.ical_uid.as_deref())
-                        .await
+                events = stream::iter(events)
+                    .map(|mut event| async {
+                        if let Ok(details) = calendar
+                            .event_details(&event.object_id, event.ical_uid.as_deref())
+                            .await
+                        {
+                            apply_event_details(&mut event, &details);
+                        }
+                        event
+                    })
+                    .buffered(DETAIL_REQUESTS)
+                    .collect()
+                    .await;
+                let agendas: HashMap<String, Value> = stream::iter(masters_with_agenda(&events))
+                    .map(|master| async {
+                        let details = calendar.event_details(&master, None).await.ok()?;
+                        Some((master, agenda_only(&details)))
+                    })
+                    .buffered(DETAIL_REQUESTS)
+                    .filter_map(|agenda| async { agenda })
+                    .collect()
+                    .await;
+                for event in events.iter_mut().filter(|event| event.body_html.is_none()) {
+                    if let Some(agenda) = event
+                        .series_master_id
+                        .as_ref()
+                        .and_then(|master| agendas.get(master))
                     {
-                        apply_event_details(event, &details);
+                        apply_event_details(event, agenda);
                     }
                 }
             } else {
@@ -293,7 +321,31 @@ mod tests {
     use mcp::TeamsSource;
     use store::Store;
 
-    use super::{AppSource, meeting_from_event, new_event};
+    use super::{AppSource, CalendarEvent, apply_event_details, meeting_from_event, new_event};
+
+    #[test]
+    fn an_occurrence_takes_only_the_agenda_of_its_series() {
+        let mut occurrence = CalendarEvent {
+            series_master_id: Some("master".to_owned()),
+            cancelled: true,
+            ..CalendarEvent::default()
+        };
+        let with_agenda = CalendarEvent {
+            body_html: Some("<p>Own</p>".to_owned()),
+            ..occurrence.clone()
+        };
+        let masters = super::masters_with_agenda(&[occurrence.clone(), with_agenda.clone()]);
+        assert_eq!(masters.len(), 1);
+        assert!(super::masters_with_agenda(&[with_agenda]).is_empty());
+        let master = serde_json::json!({
+            "body": {"contentType": "html", "content": "<p>Agenda</p>"},
+            "isCancelled": false,
+            "location": {"displayName": "Other room"},
+        });
+        apply_event_details(&mut occurrence, &super::agenda_only(&master));
+        assert_eq!(occurrence.body_html.as_deref(), Some("<p>Agenda</p>"));
+        assert!(occurrence.cancelled && occurrence.location.is_none());
+    }
 
     #[test]
     fn invitees_carry_their_name_or_fall_back_to_the_address() {
@@ -390,6 +442,24 @@ mod tests {
         assert_eq!(source.image_dimensions(&png), Some((3, 2)));
         assert_eq!(source.image_dimensions(b"nope"), None);
     }
+}
+
+/// The series whose agenda is missing on an occurrence, as Outlook often sends those empty.
+fn masters_with_agenda(events: &[CalendarEvent]) -> HashSet<String> {
+    events
+        .iter()
+        .filter(|event| event.body_html.is_none())
+        .filter_map(|event| event.series_master_id.clone())
+        .collect()
+}
+
+/// Only the agenda of the series: its time, answers and cancellation are not the occurrence's.
+fn agenda_only(details: &Value) -> Value {
+    ["body", "bodyContent", "bodyContentType", "bodyPreview"]
+        .into_iter()
+        .filter_map(|key| Some((key.to_owned(), details.get(key)?.clone())))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 fn meeting_from_event(event: CalendarEvent, include_details: bool) -> Meeting {
