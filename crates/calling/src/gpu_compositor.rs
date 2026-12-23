@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use libwebrtc::video_frame::I420Buffer;
 
@@ -97,7 +97,14 @@ impl CompositorClock for SystemClock {
     }
 }
 
-const MAX_CONSECUTIVE_GPU_TIMEOUTS: u32 = 5;
+const IN_FLIGHT_MAX_WAIT: Duration = Duration::from_secs(2);
+const MAX_CONSECUTIVE_GPU_TIMEOUTS: u32 = 3;
+const COOLDOWN_TIERS: [Duration; 3] = [
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
+const FAILED_PROBES_BEFORE_REBUILD: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpenMode {
@@ -109,9 +116,24 @@ enum OpenMode {
 enum ControllerState {
     #[default]
     Untried,
-    Opening(JoinHandle<Result<Box<dyn GpuCompositor>, GpuComposeError>>),
-    Ready(Box<dyn GpuCompositor>),
-    Off,
+    Opening {
+        handle: JoinHandle<Result<Box<dyn GpuCompositor>, GpuComposeError>>,
+        probing: bool,
+    },
+    Active {
+        gpu: Box<dyn GpuCompositor>,
+        in_flight_since: Option<Instant>,
+    },
+    Cooldown {
+        gpu: Option<Box<dyn GpuCompositor>>,
+        in_flight_since: Option<Instant>,
+        until: Instant,
+    },
+    ProbePending {
+        gpu: Box<dyn GpuCompositor>,
+        in_flight_since: Option<Instant>,
+    },
+    Disabled,
 }
 
 /// Platform-neutral lifecycle controller for the GPU camera compositor.
@@ -121,6 +143,8 @@ pub struct GpuCompositorController {
     open_mode: OpenMode,
     state: ControllerState,
     consecutive_timeouts: u32,
+    failed_probes: u32,
+    cooldown_tier: usize,
 }
 
 impl GpuCompositorController {
@@ -145,8 +169,10 @@ impl GpuCompositorController {
             factory: None,
             clock: Arc::new(SystemClock),
             open_mode: OpenMode::Sync,
-            state: ControllerState::Off,
+            state: ControllerState::Disabled,
             consecutive_timeouts: 0,
+            failed_probes: 0,
+            cooldown_tier: 0,
         }
     }
 
@@ -162,6 +188,8 @@ impl GpuCompositorController {
             open_mode: OpenMode::Sync,
             state: ControllerState::Untried,
             consecutive_timeouts: 0,
+            failed_probes: 0,
+            cooldown_tier: 0,
         }
     }
 
@@ -176,12 +204,40 @@ impl GpuCompositorController {
             open_mode: OpenMode::Async,
             state: ControllerState::Untried,
             consecutive_timeouts: 0,
+            failed_probes: 0,
+            cooldown_tier: 0,
         }
     }
 
     /// Permanently disables GPU compositing for this controller instance.
     pub fn disable(&mut self) {
-        self.state = ControllerState::Off;
+        self.state = ControllerState::Disabled;
+    }
+
+    /// Cancels an active Cooldown so the next frame probes the GPU immediately.
+    /// Has no effect when permanently [`ControllerState::Disabled`].
+    pub fn cancel_cooldown(&mut self) {
+        if !matches!(self.state, ControllerState::Cooldown { .. }) {
+            return;
+        }
+        let ControllerState::Cooldown {
+            gpu,
+            in_flight_since,
+            ..
+        } = std::mem::replace(&mut self.state, ControllerState::Untried)
+        else {
+            unreachable!("checked above");
+        };
+        self.cooldown_tier = 0;
+        self.failed_probes = 0;
+        self.consecutive_timeouts = 0;
+        self.state = match gpu {
+            Some(gpu) => ControllerState::ProbePending {
+                gpu,
+                in_flight_since,
+            },
+            None => ControllerState::Untried,
+        };
     }
 
     /// Attempts to compose `buffer` on the GPU.
@@ -192,26 +248,118 @@ impl GpuCompositorController {
         mask: &Mask,
         picture: Option<&PicturePlanes>,
     ) -> bool {
-        let Some(factory) = self.factory.as_ref() else {
+        let Some(factory) = self.factory.as_ref().cloned() else {
             return false;
         };
         if !factory.handles_layout(buffer) {
             return false;
         }
+        if matches!(self.state, ControllerState::Disabled) {
+            return false;
+        }
         if matches!(self.state, ControllerState::Untried) {
-            self.begin_open(factory.clone());
+            self.begin_open(factory.clone(), false);
+        }
+        if let ControllerState::Cooldown { until, .. } = &self.state {
+            if self.clock.now() < *until {
+                return false;
+            }
+            let ControllerState::Cooldown {
+                gpu,
+                in_flight_since,
+                ..
+            } = std::mem::replace(&mut self.state, ControllerState::Disabled)
+            else {
+                unreachable!("checked above");
+            };
+            match gpu {
+                Some(gpu) => {
+                    self.state = ControllerState::ProbePending {
+                        gpu,
+                        in_flight_since,
+                    };
+                }
+                None => {
+                    self.begin_open(factory, true);
+                }
+            }
         }
         self.poll_opening();
-        let ControllerState::Ready(gpu) = &mut self.state else {
-            return false;
-        };
-        let _ = &self.clock;
+        match std::mem::replace(&mut self.state, ControllerState::Disabled) {
+            ControllerState::Active {
+                gpu,
+                in_flight_since,
+            } => self.compose_active(gpu, in_flight_since, buffer, mask, picture),
+            ControllerState::ProbePending {
+                gpu,
+                in_flight_since,
+            } => self.compose_probe(gpu, in_flight_since, buffer, mask, picture),
+            other => {
+                self.state = other;
+                false
+            }
+        }
+    }
+
+    fn compose_active(
+        &mut self,
+        mut gpu: Box<dyn GpuCompositor>,
+        mut in_flight_since: Option<Instant>,
+        buffer: &mut I420Buffer,
+        mask: &Mask,
+        picture: Option<&PicturePlanes>,
+    ) -> bool {
+        if let Some(submitted_at) = in_flight_since {
+            match gpu.poll_in_flight() {
+                Ok(GpuPollStatus::Ready) => {
+                    in_flight_since = None;
+                }
+                Ok(GpuPollStatus::Pending) => {
+                    let now = self.clock.now();
+                    if now.saturating_duration_since(submitted_at) > IN_FLIGHT_MAX_WAIT {
+                        eprintln!(
+                            "camera effects: GPU submission still in flight past {} s, cooling down on CPU",
+                            IN_FLIGHT_MAX_WAIT.as_secs()
+                        );
+                        self.consecutive_timeouts = 0;
+                        self.enter_cooldown(Some(gpu), Some(submitted_at), now);
+                    } else {
+                        self.state = ControllerState::Active {
+                            gpu,
+                            in_flight_since: Some(submitted_at),
+                        };
+                    }
+                    return false;
+                }
+                Err(GpuComposeError::Disabled) => {
+                    self.state = ControllerState::Disabled;
+                    return false;
+                }
+                Err(error) => {
+                    self.handle_device_fault(gpu, &error);
+                    return false;
+                }
+            }
+        }
+        let submitted_at = self.clock.now();
         match gpu.compose(buffer, mask, picture) {
             Ok(()) => {
                 self.consecutive_timeouts = 0;
+                self.failed_probes = 0;
+                self.cooldown_tier = 0;
+                self.state = ControllerState::Active {
+                    gpu,
+                    in_flight_since: None,
+                };
                 true
             }
-            Err(GpuComposeError::Layout | GpuComposeError::Busy) => false,
+            Err(GpuComposeError::Layout | GpuComposeError::Busy) => {
+                self.state = ControllerState::Active {
+                    gpu,
+                    in_flight_since,
+                };
+                false
+            }
             Err(GpuComposeError::Timeout) => {
                 self.consecutive_timeouts += 1;
                 if self.consecutive_timeouts == 1 {
@@ -221,36 +369,154 @@ impl GpuCompositorController {
                 }
                 if self.consecutive_timeouts >= MAX_CONSECUTIVE_GPU_TIMEOUTS {
                     eprintln!(
-                        "camera effects: GPU compositor off after {} consecutive timeouts, back on the CPU",
+                        "camera effects: GPU compositor cooling down after {} consecutive timeouts",
                         self.consecutive_timeouts
                     );
-                    gpu.mark_failed();
-                    self.state = ControllerState::Off;
+                    self.consecutive_timeouts = 0;
+                    let now = self.clock.now();
+                    self.enter_cooldown(Some(gpu), Some(submitted_at), now);
+                } else {
+                    self.state = ControllerState::Active {
+                        gpu,
+                        in_flight_since: Some(submitted_at),
+                    };
                 }
                 false
             }
+            Err(GpuComposeError::Disabled) => {
+                self.state = ControllerState::Disabled;
+                false
+            }
             Err(error) => {
-                eprintln!("camera effects: GPU compositor off, back on the CPU: {error}");
-                self.state = ControllerState::Off;
+                self.handle_device_fault(gpu, &error);
                 false
             }
         }
     }
 
-    fn begin_open(&mut self, factory: Arc<dyn GpuCompositorFactory>) {
+    fn compose_probe(
+        &mut self,
+        mut gpu: Box<dyn GpuCompositor>,
+        mut in_flight_since: Option<Instant>,
+        buffer: &mut I420Buffer,
+        mask: &Mask,
+        picture: Option<&PicturePlanes>,
+    ) -> bool {
+        if let Some(submitted_at) = in_flight_since {
+            match gpu.poll_in_flight() {
+                Ok(GpuPollStatus::Ready) => {
+                    in_flight_since = None;
+                }
+                Ok(GpuPollStatus::Pending) => {
+                    self.handle_failed_probe(gpu, Some(submitted_at));
+                    return false;
+                }
+                Err(GpuComposeError::Disabled) => {
+                    self.state = ControllerState::Disabled;
+                    return false;
+                }
+                Err(error) => {
+                    self.handle_device_fault(gpu, &error);
+                    return false;
+                }
+            }
+        }
+        let submitted_at = self.clock.now();
+        match gpu.compose(buffer, mask, picture) {
+            Ok(()) => {
+                eprintln!(
+                    "camera effects: GPU compositor recovered on {}",
+                    gpu.adapter_name()
+                );
+                self.consecutive_timeouts = 0;
+                self.failed_probes = 0;
+                self.cooldown_tier = 0;
+                self.state = ControllerState::Active {
+                    gpu,
+                    in_flight_since: None,
+                };
+                true
+            }
+            Err(GpuComposeError::Layout | GpuComposeError::Busy) => {
+                self.state = ControllerState::ProbePending {
+                    gpu,
+                    in_flight_since,
+                };
+                false
+            }
+            Err(GpuComposeError::Timeout) => {
+                self.handle_failed_probe(gpu, Some(submitted_at));
+                false
+            }
+            Err(GpuComposeError::Disabled) => {
+                self.state = ControllerState::Disabled;
+                false
+            }
+            Err(error) => {
+                self.handle_device_fault(gpu, &error);
+                false
+            }
+        }
+    }
+
+    fn handle_failed_probe(
+        &mut self,
+        gpu: Box<dyn GpuCompositor>,
+        in_flight_since: Option<Instant>,
+    ) {
+        self.failed_probes += 1;
+        let now = self.clock.now();
+        if self.failed_probes >= FAILED_PROBES_BEFORE_REBUILD {
+            eprintln!(
+                "camera effects: GPU compositor failed {} cooldown probes, scheduling device rebuild",
+                self.failed_probes
+            );
+            gpu.mark_failed();
+            self.failed_probes = 0;
+            self.enter_cooldown(None, None, now);
+        } else {
+            self.enter_cooldown(Some(gpu), in_flight_since, now);
+        }
+    }
+
+    fn handle_device_fault(&mut self, gpu: Box<dyn GpuCompositor>, error: &GpuComposeError) {
+        eprintln!("camera effects: GPU compositor device fault ({error}), scheduling rebuild");
+        gpu.mark_failed();
+        self.consecutive_timeouts = 0;
+        self.failed_probes = 0;
+        let now = self.clock.now();
+        self.enter_cooldown(None, None, now);
+    }
+
+    fn enter_cooldown(
+        &mut self,
+        gpu: Option<Box<dyn GpuCompositor>>,
+        in_flight_since: Option<Instant>,
+        now: Instant,
+    ) {
+        let duration = COOLDOWN_TIERS[self.cooldown_tier.min(COOLDOWN_TIERS.len() - 1)];
+        self.cooldown_tier = (self.cooldown_tier + 1).min(COOLDOWN_TIERS.len() - 1);
+        self.state = ControllerState::Cooldown {
+            gpu,
+            in_flight_since,
+            until: now + duration,
+        };
+    }
+
+    fn begin_open(&mut self, factory: Arc<dyn GpuCompositorFactory>, probing: bool) {
         match self.open_mode {
             OpenMode::Sync => {
-                self.finish_open(factory.open());
+                self.finish_open(factory.open(), probing);
             }
             OpenMode::Async => {
                 self.state = match std::thread::Builder::new()
                     .name("camera effects gpu".to_owned())
                     .spawn(move || factory.open())
                 {
-                    Ok(opening) => ControllerState::Opening(opening),
+                    Ok(handle) => ControllerState::Opening { handle, probing },
                     Err(error) => {
                         eprintln!("camera effects: composing on the CPU, {error}");
-                        ControllerState::Off
+                        ControllerState::Disabled
                     }
                 };
             }
@@ -258,34 +524,56 @@ impl GpuCompositorController {
     }
 
     fn poll_opening(&mut self) {
-        if !matches!(&self.state, ControllerState::Opening(opening) if opening.is_finished()) {
+        if !matches!(
+            &self.state,
+            ControllerState::Opening { handle, .. } if handle.is_finished()
+        ) {
             return;
         }
-        let ControllerState::Opening(opening) =
-            std::mem::replace(&mut self.state, ControllerState::Off)
+        let ControllerState::Opening { handle, probing } =
+            std::mem::replace(&mut self.state, ControllerState::Disabled)
         else {
             unreachable!("checked above");
         };
-        match opening.join() {
-            Ok(result) => self.finish_open(result),
+        match handle.join() {
+            Ok(result) => self.finish_open(result, probing),
             Err(_) => {
                 eprintln!("camera effects: composing on the CPU, opening the GPU panicked");
-                self.state = ControllerState::Off;
+                self.state = ControllerState::Disabled;
             }
         }
     }
 
-    fn finish_open(&mut self, result: Result<Box<dyn GpuCompositor>, GpuComposeError>) {
-        self.state = match result {
+    fn finish_open(
+        &mut self,
+        result: Result<Box<dyn GpuCompositor>, GpuComposeError>,
+        probing: bool,
+    ) {
+        match result {
             Ok(gpu) => {
                 eprintln!("camera effects: composing on {}", gpu.adapter_name());
-                ControllerState::Ready(gpu)
+                self.state = if probing {
+                    ControllerState::ProbePending {
+                        gpu,
+                        in_flight_since: None,
+                    }
+                } else {
+                    ControllerState::Active {
+                        gpu,
+                        in_flight_since: None,
+                    }
+                };
+            }
+            Err(GpuComposeError::Disabled) => {
+                eprintln!("camera effects: composing on the CPU, GPU effects are off");
+                self.state = ControllerState::Disabled;
             }
             Err(error) => {
                 eprintln!("camera effects: composing on the CPU, {error}");
-                ControllerState::Off
+                let now = self.clock.now();
+                self.enter_cooldown(None, None, now);
             }
-        };
+        }
     }
 }
 
