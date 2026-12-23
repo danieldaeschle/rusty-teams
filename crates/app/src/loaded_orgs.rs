@@ -143,6 +143,16 @@ pub fn call_holder(cx: &App) -> Option<Entity<AppState>> {
         .find(|state| state.read(cx).call.is_some())
 }
 
+/// Whether any loaded org has a call, also one on hold or still connecting.
+pub fn any_in_call(cx: &App) -> bool {
+    handle(cx).is_some_and(|orgs| {
+        orgs.read(cx)
+            .states()
+            .iter()
+            .any(|state| state.read(cx).in_call())
+    })
+}
+
 /// The org a quit or a sign-out asks about: the one that holds the call, else the shown one.
 pub fn call_or_shown(cx: &App) -> Option<Entity<AppState>> {
     call_holder(cx).or_else(|| Some(handle(cx)?.read(cx).shown().clone()))
