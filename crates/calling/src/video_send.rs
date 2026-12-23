@@ -353,6 +353,19 @@ impl LocalVideo {
         self.quality = quality;
     }
 
+    /// Reopens a running camera only for another quality: opening it takes seconds.
+    pub fn change_video_quality(
+        &mut self,
+        quality: VideoQuality,
+        choice: &DeviceChoice,
+    ) -> Result<()> {
+        if self.quality == quality {
+            return Ok(());
+        }
+        self.quality = quality;
+        self.refresh_camera_capture(choice)
+    }
+
     pub fn set_motion(&mut self, motion: bool) {
         self.share_fps.store(
             if motion {
@@ -1844,6 +1857,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_running_camera_reopens_only_for_another_quality() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let hub = VideoHub::new(sender.clone());
+        let mut video = LocalVideo::new(
+            &crate::devices::shared_factory(),
+            VideoMode::Pattern,
+            hub.clone(),
+            sender,
+        );
+        let choice = DeviceChoice::SystemDefault;
+        video.set_video_quality(VideoQuality::P1080);
+        video.preview_camera(&choice).unwrap();
+        let opened = hub.camera_generation();
+        video
+            .change_video_quality(VideoQuality::P1080, &choice)
+            .unwrap();
+        assert_eq!(hub.camera_generation(), opened);
+        video
+            .change_video_quality(VideoQuality::P720, &choice)
+            .unwrap();
+        assert_ne!(hub.camera_generation(), opened);
+        assert!(video.camera_previewing());
+    }
+
+    #[tokio::test]
     async fn a_retired_sink_cannot_repopulate_the_replacement_self_view() {
         let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
         let hub = VideoHub::new(sender.clone());
@@ -2127,9 +2165,8 @@ mod tests {
                 libwebrtc::media_stream_track::MediaStreamTrack::Video(video.camera_track()),
             ))
             .expect("attach");
-        // Do not call sender.track() afterwards: the FFI track() wrapper crashes on a null
-        // webrtc track (get_or_create_media_stream_track).
         sender.set_track(None).expect("detach must accept nullptr");
+        assert!(sender.track().is_none());
         peer.close();
     }
 
@@ -2351,7 +2388,8 @@ mod tests {
 
         drop(video);
 
-        // Do not call sender.track() after set_track(None): the FFI wrapper crashes on nullptr.
+        assert!(camera.sender().track().is_none());
+        assert!(share.sender().track().is_none());
         assert!(!camera.sender().parameters().encodings[0].active);
         assert!(!share.sender().parameters().encodings[0].active);
         peer.close();

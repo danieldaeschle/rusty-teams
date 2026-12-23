@@ -733,7 +733,8 @@ impl CalendarView {
         colors: &[Hsla],
         send_response: bool,
     ) -> Option<Div> {
-        // Each all-day event is one bar over the days it covers, as Outlook draws it.
+        // Each all-day event, and each timed one of a day or longer, is one bar over the days it
+        // covers. As in Teams, the bar shows no start time here; the month view's bar does.
         let bars = all_day_bars(days);
         let lanes = all_day_lanes(&bars);
         if lanes == 0 {

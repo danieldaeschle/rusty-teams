@@ -24,6 +24,15 @@ use std::time::Duration;
 #[cfg(feature = "opencv-mat")]
 use opencv::{boxed_ref::BoxedRef, core::Mat};
 
+// rusty-teams patch: the person mask the system computes for a frame.
+/// Person mask of the frame it arrives with, row by row, 255 = person. Covers the whole frame.
+#[derive(Clone, Debug, Hash, PartialOrd, PartialEq, Eq)]
+pub struct PersonMask {
+    pub width: usize,
+    pub height: usize,
+    pub cells: Vec<u8>,
+}
+
 /// A buffer returned by a camera to accommodate custom decoding.
 /// Contains information of Resolution, the buffer's [`FrameFormat`], and the buffer.
 ///
@@ -34,6 +43,7 @@ pub struct Buffer {
     buffer: Bytes,
     source_frame_format: FrameFormat,
     capture_timestamp: Option<Duration>,
+    person_mask: Option<PersonMask>,
 }
 
 impl Buffer {
@@ -46,6 +56,7 @@ impl Buffer {
             buffer: Bytes::copy_from_slice(buf),
             source_frame_format,
             capture_timestamp: None,
+            person_mask: None,
         }
     }
 
@@ -63,7 +74,20 @@ impl Buffer {
             buffer: Bytes::copy_from_slice(buf),
             source_frame_format,
             capture_timestamp,
+            person_mask: None,
         }
+    }
+
+    /// Attaches the system's person mask of this frame.
+    #[must_use]
+    pub fn with_person_mask(mut self, person_mask: Option<PersonMask>) -> Self {
+        self.person_mask = person_mask;
+        self
+    }
+
+    /// Takes the system's person mask of this frame, see `PERSON_MASK_CONTROL`.
+    pub fn take_person_mask(&mut self) -> Option<PersonMask> {
+        self.person_mask.take()
     }
 
     /// Get the backend-provided capture timestamp, if available.

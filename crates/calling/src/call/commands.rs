@@ -162,7 +162,8 @@ async fn offer_hold(
         &s.media_leg_id,
         &s.media_links,
         &mut s.negotiator,
-        s.is_meeting.then_some(&mut *control),
+        s.is_meeting
+            .then_some(CancellableOffer::MeetingHold(control)),
     )
     .await
     {
@@ -193,14 +194,19 @@ async fn offer_hold(
 }
 
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
-    offer_share_stop_with(s, timeline, true).await;
+    if let Err(error) = try_offer_share_stop(s, timeline, None).await {
+        timeline.record("share offer failed", error.to_string());
+        if s.negotiator.path() == MediaPath::Direct {
+            s.share_stop_dispatch_retry = Some(Instant::now() + SHARE_STOP_RETRY_DELAY);
+        }
+    }
 }
 
-pub(super) async fn offer_share_stop_once(s: &mut DriveState, timeline: &Timeline) {
-    offer_share_stop_with(s, timeline, false).await;
-}
-
-async fn offer_share_stop_with(s: &mut DriveState, timeline: &Timeline, retry_on_error: bool) {
+pub(super) async fn try_offer_share_stop(
+    s: &mut DriveState,
+    timeline: &Timeline,
+    recovery_control: Option<&mut CallControl>,
+) -> Result<()> {
     let direct = s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct;
     let camera_mid = s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID);
     let share_mid = if direct {
@@ -214,7 +220,7 @@ async fn offer_share_stop_with(s: &mut DriveState, timeline: &Timeline, retry_on
     } else {
         s.local_video.share_mid()
     };
-    match offer_same_peer(
+    let (browser_offer, signaled, reply_tags) = offer_same_peer(
         &s.current,
         share_mid,
         &s.layout_plan,
@@ -228,32 +234,19 @@ async fn offer_share_stop_with(s: &mut DriveState, timeline: &Timeline, retry_on
         &s.media_leg_id,
         &s.media_links,
         &mut s.negotiator,
-        None,
+        recovery_control.map(CancellableOffer::ShareStopRecovery),
     )
-    .await
-    {
-        Ok((browser_offer, signaled, reply_tags)) => {
-            timeline.record_sdp("local offer", &signaled.sdp);
-            s.same_peer = Some(SamePeerOffer {
-                browser_offer,
-                signaled,
-                change: Change::Share(false),
-                reply_tags,
-            });
-            s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
-            s.same_peer_grace_until = None;
-        }
-        Err(error) => {
-            timeline.record("share offer failed", error.to_string());
-            if retry_on_error && direct && s.same_peer.is_none() && s.glare_resend.is_none() {
-                s.glare_resend = Some(GlareResend {
-                    change: Change::Share(false),
-                    reply_tags: Vec::new(),
-                    at: Instant::now() + GLARE_RESEND_LIMIT,
-                });
-            }
-        }
-    }
+    .await?;
+    timeline.record_sdp("local offer", &signaled.sdp);
+    s.same_peer = Some(SamePeerOffer {
+        browser_offer,
+        signaled,
+        change: Change::Share(false),
+        reply_tags,
+    });
+    s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
+    s.same_peer_grace_until = None;
+    Ok(())
 }
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
@@ -637,8 +630,10 @@ pub(super) async fn on_command(
             control.video.finish_camera_pick();
         }
         Some(CallCommand::SetVideoQuality(quality)) => {
-            s.local_video.set_video_quality(quality);
-            if let Err(error) = s.local_video.refresh_camera_capture(&s.camera_choice) {
+            if let Err(error) = s
+                .local_video
+                .change_video_quality(quality, &s.camera_choice)
+            {
                 control.send(CallUpdate::Notice(notice_with_detail(
                     CAMERA_RESTART_NOTICE,
                     error,

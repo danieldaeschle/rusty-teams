@@ -117,6 +117,7 @@ pub(super) struct DriveState {
     pub(super) share_pending: Option<ShareSource>,
     pub(super) portal_pending: Option<ShareKind>,
     pub(super) glare_resend: Option<GlareResend>,
+    pub(super) share_stop_dispatch_retry: Option<Instant>,
     pub(super) share_carry: ShareCarry,
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
@@ -427,6 +428,9 @@ pub(super) async fn prepare(
     );
     local_video.attach_timeline(timeline.clone());
     local_video.attach_commands(control.command_sender());
+    if let Some(quality) = control.waiting_video_quality() {
+        local_video.set_video_quality(quality);
+    }
     let start_camera = options.start_camera;
     if inner.config.wait_for_background && (start_camera || accept_mode == AcceptMode::Video) {
         let background = control
@@ -1024,6 +1028,7 @@ pub(super) async fn prepare(
         share_pending,
         portal_pending,
         glare_resend,
+        share_stop_dispatch_retry: None,
         share_carry: ShareCarry::Idle,
         deferred_changes,
         remote_direct_share,
