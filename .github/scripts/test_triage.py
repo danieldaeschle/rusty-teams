@@ -50,7 +50,7 @@ class IssueTests(unittest.TestCase):
         self.assertNotIn("enhancement", labels_of(decision))
 
     def test_the_form_field_for_the_system_version_counts(self):
-        for system, version in (("Linux", "Fedora 43, GNOME, Wayland"), ("Windows", "11"), ("Windows", "Windows 11"), ("macOS", "26.1")):
+        for system, version in (("Linux", "Fedora 43, GNOME, Wayland"), ("Linux", "EndeavourOS, KDE, Wayland"), ("Linux", "Rocky 10, GNOME, X11"), ("Windows", "11"), ("Windows", "Win 11"), ("Windows", "Windows Server 2025"), ("macOS", "26.1")):
             body = f"### App version\n\n0.9.0\n\n### Operating system\n\n{system}\n\n### Operating system version\n\n{version}\n"
             self.assertEqual(decide("Bug: the window never opens", body, [], False).missing, [], f"{system} {version}")
 

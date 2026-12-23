@@ -1,0 +1,57 @@
+"""Reads whether a text names an operating system together with its version.
+
+The PR gate and the issue triage share it, so both accept the same systems. "Linux", "Windows x64" or
+"macOS (Apple Silicon)" say too little; "Linux (Fedora 43)", "Windows 11" and "macOS 26" are enough.
+"""
+
+import re
+
+# Spelled "arch linux": on its own that word also means the CPU architecture, see ARCH_SHORT.
+ROLLING = r"(?:arch\s*linux|cachyos|manjaro|omarchy|endeavour\s*os|gentoo|void(?:\s+linux)?|garuda|artix|solus)"
+VERSIONED = (
+    r"(?:[kx]?ubuntu|fedora|debian|(?:linux\s+)?mint|zorin|open\s*suse|nixos|pop!?[_\s]?os|rocky|alma\s*linux|alma|rhel"
+    r"|centos|elementary|nobara|bazzite|kali|alpine|steam\s*os|kde\s+neon)"
+)
+CPU = r"(?:x86[_-]64|x86|x64|amd64|arm64|aarch64|intel|apple\s+silicon)"
+ARCH_SHORT = rf"arch(?!\W{{0,3}}(?:{CPU}|arm))"
+# A number that counts something else ("16 GB", "12 tests", "64-bit") or sits inside a word is no version.
+NUMBER = r"v?\d+(?:\.\d+)*(?![\w.]*\w)(?!\s*-?\s*(?:bit|[gmt]b|inch|cores?|tests?|runs?|times|screens?|displays?|monitors?)\b)"
+RELEASE_NAME = r"(?:unstable|sid|testing|tumbleweed|rawhide|bookworm|trixie|forky|noble|plucky|questing|resolute)"
+EDITION = r"(?:os|linux|gnu/linux|lts|leap|stream|workstation|silverblue|kinoite|server|desktop)"
+VERSIONED_NAME = rf"{VERSIONED}(?:\s+{EDITION}){{0,2}}[\s(-]+(?:{NUMBER}|{RELEASE_NAME}\b)"
+DISTRIBUTION = rf"\b(?:{ROLLING}\b|{VERSIONED_NAME})"
+# Words that may stand between the system and its version.
+BETWEEN = rf"(?:[\s,;(/-]*(?:{CPU}|wayland|x11)\b)*[\s,;:(/-]*"
+# A distribution this file does not know: "Linux (Name 1.2)".
+NOT_A_NAME = r"(?:kernel|main|commit|build|built|at|on|with|and|not|plus|ran|only|gnome|kde|plasma|niri|sway)"
+UNKNOWN_NAME = rf"(?!{CPU})(?!{NOT_A_NAME}\b)[a-z][a-z!_]*(?:\s+(?!{NOT_A_NAME}\b)[a-z]+)?\s+{NUMBER}"
+WINDOWS_NAME = r"(?:microsoft\s+)?windows\s+(?:(?:7|8|8\.1|10|11)(?![\w.])(?!\s*-?\s*(?:bit|tests?|runs?)\b)|server\s+\d{4}\b)"
+MACOS_NAME = rf"mac\s*os\s+(?:version\s+)?(?:(?:big\s+)?(?!{CPU})[a-z]+\s+)?{NUMBER}"
+
+DISTRIBUTION_PATTERN = re.compile(DISTRIBUTION, re.IGNORECASE)
+SYSTEM_PATTERN = re.compile(
+    rf"{DISTRIBUTION}"
+    rf"|linux{BETWEEN}(?:{DISTRIBUTION}|{ARCH_SHORT}\b|(?<=\(){UNKNOWN_NAME})"
+    rf"|linux[^()]*\((?:(?!\bnot\b)[^()])*?{DISTRIBUTION}"
+    rf"|{WINDOWS_NAME}"
+    rf"|windows{BETWEEN}(?:{WINDOWS_NAME}|(?:10|11)\b(?!\s*(?:tests?|runs?)\b)|build\s+\d{{5}})"
+    rf"|{MACOS_NAME}"
+    rf"|mac\s*os{BETWEEN}(?:{MACOS_NAME}|(?=v?\d\d){NUMBER})"
+    rf"|mac\s*os[^()]*\((?:(?!\bnot\b)[^()])*?\b{MACOS_NAME}",
+    re.IGNORECASE,
+)
+SYSTEM_NAME_PATTERN = re.compile(rf"(?:linux|windows|mac\s*os|{ROLLING}|{VERSIONED})\b", re.IGNORECASE)
+
+
+def starts_with_system(line: str) -> bool:
+    """`line` begins with the name of a system, with or without a version."""
+    return bool(SYSTEM_NAME_PATTERN.match(line))
+
+
+def starts_with_versioned_system(line: str) -> bool:
+    """`line` begins with a system and says which version. Only this line counts, never the next one."""
+    return bool(SYSTEM_PATTERN.match(line.split("\n", 1)[0]))
+
+
+def names_distribution_version(text: str) -> bool:
+    return any(DISTRIBUTION_PATTERN.search(line) for line in text.splitlines())

@@ -20,6 +20,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+# CI runs this with -I, which leaves the script's own folder out of the path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import os_version  # noqa: E402
+
 TITLE_PATTERN = re.compile(r"^(feat|fix|perf|refactor|docs|test|chore|ci|build)(\([a-z0-9-]+\))?!?: \S")
 UI_DIRECTORIES = ("views", "settings", "agents")
 # notify/ holds both: these draw toasts and call cards, center.rs and the rest are logic only.
@@ -48,48 +53,10 @@ MAX_CFG_DEPTH = 32
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
 # "Not run: Windows" does not count: the line has to say where this build was tested.
 TESTED_EXAMPLE = "Tested: 0.6.1 on Linux (Fedora 43)"
-# The three families, and the distributions the `distro:` issue labels use, because a Linux report
-# usually names its distribution rather than "Linux". Spelled "arch linux" rather than "arch": on
-# its own that word also means the CPU architecture, and "on arch arm64 only" would then pass.
-TESTED_SYSTEMS = (
-    "mac os",
-    "macos",
-    "linux",
-    "windows",
-    "arch linux",
-    "archlinux",
-    "cachyos",
-    "debian",
-    "fedora",
-    "manjaro",
-    "mint",
-    "nixos",
-    "omarchy",
-    "opensuse",
-    "ubuntu",
-    "zorin",
-)
-# Spaced names are matched across any run of whitespace, so "mac  os" counts.
-TESTED_NAMES = "|".join(re.escape(name).replace(r"\ ", r"\s+") for name in TESTED_SYSTEMS)
+# The rest of the line names the system; os_version reads it.
 TESTED_ON_PATTERN = re.compile(
-    rf"(?i)\btested:\s*(?:rusty\s+teams\s+)?(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)"
-    rf"(?:\s*\([^()\n]*\))?(?:\s+on\s+|[ \t]+)(?P<system>(?:{TESTED_NAMES})\b)"
-)
-# The system needs its version: "Linux (Fedora 43)", "Windows 11", "macOS 26". "Linux" alone says too little.
-# Rolling distributions have no version to name. In brackets the detail may follow other words.
-VERSIONED_DISTROS = (
-    r"(?:[kx]?ubuntu|fedora|debian|(?:linux\s+)?mint|zorin|open\s*suse|nixos|pop!?_?\s*os|rocky|alma(?:linux)?|rhel|centos|elementary|nobara|bazzite|kali)"
-)
-ROLLING_DISTROS = r"(?:arch\s*linux|cachyos|manjaro|omarchy|endeavouros|gentoo)"
-DISTRO_WITH_VERSION = (
-    rf"(?:\b{ROLLING_DISTROS}\b|\b{VERSIONED_DISTROS}\b(?:\s+[a-z]+){{0,2}}\s+(?:v?\d|unstable\b|sid\b|testing\b|tumbleweed\b|rawhide\b))"
-)
-WINDOWS_WITH_VERSION = r"\bwindows\s+(?:server\s+)?\d"
-MACOS_WITH_VERSION = r"\bmac\s*os\s+(?:[a-z]+\s+){0,2}\d"
-SYSTEM_WITH_VERSION_PATTERN = re.compile(
-    rf"(?i)(?:linux\W{{0,3}})?{DISTRO_WITH_VERSION}|linux\s*\([^()\n]*?{DISTRO_WITH_VERSION}"
-    rf"|{WINDOWS_WITH_VERSION}|windows\s*\([^()\n]*?(?:{WINDOWS_WITH_VERSION}|\b1[01]\b)"
-    rf"|{MACOS_WITH_VERSION}|mac\s*os\s*\([^()\n]*?(?:{MACOS_WITH_VERSION}|(?<![\w.])\d{{2}}\b)"
+    r"(?i)(?<!not )\btested:\s*(?:rusty\s+teams\s+)?(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)"
+    r"(?:[ \t]*\([^()\n]*\))?(?:[ \t]+on)?[ \t]+(?P<system>[^\n]+)"
 )
 # Open pull requests from before this instant may name the system without its version.
 SYSTEM_VERSION_SINCE = datetime(2026, 12, 24, tzinfo=timezone.utc)
@@ -210,9 +177,9 @@ def opened_since(pull_request: PullRequest, instant: datetime) -> bool:
 
 
 def names_tested_system(tests: str, with_version: bool) -> bool:
-    lines = TESTED_ON_PATTERN.finditer(tests)
-    return any(not with_version or SYSTEM_WITH_VERSION_PATTERN.match(tests, line.start("system")) for line in lines)
-
+    accepts = os_version.starts_with_versioned_system if with_version else os_version.starts_with_system
+    # Bold or code marks around a part of the line change nothing.
+    return any(accepts(line["system"]) for line in TESTED_ON_PATTERN.finditer(re.sub(r"[*`]", "", tests)))
 
 
 def platform_predicate(tokens: list[str]) -> str | None:
@@ -403,12 +370,12 @@ def check(pull_request: PullRequest) -> list[str]:
             )
 
     tests = find_section(sections, "Tests") or ""
-    if tests and needs_tested_line(pull_request) and not names_tested_system(
-        tests, with_version=opened_since(pull_request, SYSTEM_VERSION_SINCE)
-    ):
+    with_version = opened_since(pull_request, SYSTEM_VERSION_SINCE)
+    if tests and needs_tested_line(pull_request) and not names_tested_system(tests, with_version):
+        hint = " `on Linux` alone is not enough: name the distribution and its version." if with_version else ""
         missing.append(
             f"**Tests**: name the app version and the OS with its version, for example `{TESTED_EXAMPLE}`, "
-            "`Tested: 0.6.1 on Windows 11` or `Tested: 0.6.1 on macOS 26`. `on Linux` alone is not enough: name the distribution."
+            f"`Tested: 0.6.1 on Windows 11` or `Tested: 0.6.1 on macOS 26`.{hint}"
         )
     touches_windows = any(patch_touches_windows(changed.patch, changed.path) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
     if tests and touches_windows and "windows" not in tests.lower():

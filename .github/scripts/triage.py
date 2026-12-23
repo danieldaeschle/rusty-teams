@@ -29,6 +29,7 @@ from typing import Any
 # The workflow runs `python3 -I`, which leaves this directory off the import path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ai_triage  # noqa: E402
+import os_version  # noqa: E402
 
 COMMENT_MARKER = "<!-- triage -->"
 LABEL_NEEDS_INFO = "status: needs info"
@@ -110,6 +111,7 @@ DESKTOP_NAME = (
     (r"\bMATE\b", "mate"),
     (r"\bLXQt\b", "lxqt"),
     (r"\bBudgie\b", "budgie"),
+    (r"\bPantheon\b", "pantheon"),
 )
 WM_NAME = (
     (r"(?i)\bWayland\b", "wayland"),
@@ -124,7 +126,7 @@ WAYLAND_COMPOSITORS = {"hyprland", "sway", "niri", "umbriel"}
 # These replace the desktop, so there is no desktop to ask for.
 WINDOW_MANAGERS = WAYLAND_COMPOSITORS | {"i3"}
 
-WINDOWS_VERSION = re.compile(r"(?i)\bwindows\W{0,3}1[01]\b")
+WINDOWS_VERSION = re.compile(r"(?i)\bwin(?:dows)?\W{0,3}(?:(?:pro|home|enterprise)\W{1,3})?1[01]\b|\bwindows server \d{4}\b")
 MACOS_VERSION = re.compile(r"(?i)\bmac\s?os\W{0,3}(?:[a-z]+\W{1,3})?\d+")
 ENVIRONMENT_LINE = re.compile(r"(?i)(os|operating system|distro|distribution|desktop|session|setup|environment)\W{0,3}:")
 LINUX_LINE = re.compile(
@@ -401,7 +403,7 @@ def decide(
         if not version:
             missing.append("app")
         if "platform: linux" in add:
-            if not ROLLING_DISTROS.intersection(distros) and not DISTRO_VERSION.search(environment.text):
+            if not ROLLING_DISTROS.intersection(distros) and not DISTRO_VERSION.search(environment.text) and not os_version.names_distribution_version(environment.text):
                 missing.append("distro")
             if not desktops and not WINDOW_MANAGERS.intersection(sessions):
                 missing.append("desktop")

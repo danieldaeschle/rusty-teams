@@ -206,30 +206,15 @@ class GateTests(unittest.TestCase):
             self.assertEqual(len(complaints), 1, f"{excuse}: {self.gate_on(excuse)}")
 
     def test_the_system_needs_its_version(self):
-        for system in (
-            "Linux (Fedora 43)",
-            "Linux (CachyOS)",
-            "Linux Mint 22",
-            "Linux (x86_64, Debian sid)",
-            "Zorin OS 18.2",
-            "Windows 10 (19045)",
-            "Windows (Windows 11 Pro 10.0.26300)",
-            "macOS Tahoe 26.1",
-            "macOS (`main` built from source, macOS 26.7.4, Apple Silicon)",
-        ):
+        for system in ("Linux (Fedora 43)", "Kubuntu 25.10", "Windows 11", "macOS 26", "**Fedora 43**"):
             self.assertEqual(self.gate_on(system), [], system)
-        for system in (
-            "Linux",
-            "Linux x86_64",
-            "Linux (Fedora)",
-            "Linux and macOS",
-            "Windows",
-            "Windows x64",
-            "Windows (x86_64 MSVC)",
-            "macOS",
-            "macOS (Apple Silicon, M1)",
-        ):
+        for system in ("Linux", "Windows x64", "macOS", "Linux\n\nFedora 43 was not tested", "macOS\n\n12 tests passed"):
             self.assertTrue(any(item.startswith("**Tests**") for item in self.gate_on(system)), system)
+
+    def test_marks_around_the_tested_line_do_not_matter(self):
+        for line in ("**Tested:** 0.6.1 on Fedora 43", "Tested: `nightly` on `Linux (Fedora 43)`"):
+            self.assertEqual(check(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).", line))), [], line)
+        self.assertIn("Tests", missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1", "Not tested: 0.6.1"))))
 
     def test_prs_opened_before_the_system_version_rule_keep_the_old_one(self):
         pull_request = make(body=GOOD_BODY.replace("Linux (Fedora 43)", "Linux"))
