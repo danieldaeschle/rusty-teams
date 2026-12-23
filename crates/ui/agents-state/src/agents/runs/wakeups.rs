@@ -3,8 +3,9 @@ use chrono::Local;
 use super::*;
 
 const WAKEUPS_KEY: &str = "agents.wakeups";
-/// The wakeups of the sessions in a terminal. Not in `WAKEUPS_KEY`: an earlier version of the app
-/// knows nothing of the terminals, and would start the agent beside the user.
+/// The wakeups of the sessions in a terminal, and those a waiting run already brings. Not in
+/// `WAKEUPS_KEY`: an earlier version of the app knows nothing of the terminals, and would start
+/// the agent beside the user. It starts the waiting run itself, and would wake the agent twice.
 const HELD_WAKEUPS_KEY: &str = "agents.wakeups_in_terminal";
 const IN_TERMINAL_KEY: &str = "agents.in_terminal";
 const OPENING_KEY: &str = "agents.opening_in_terminal";
@@ -65,6 +66,16 @@ impl PendingWakeup {
     fn prompt_text(&self) -> String {
         agents::build_wakeup_prompt(&self.reason, &self.prompt)
     }
+
+    /// The saved `run` waits with this wakeup, or failed before it could start and keeps it for
+    /// Retry. It started once the wakeup was due: one the session asked for since can say the
+    /// same.
+    fn is_brought_by(&self, run: &AgentRun) -> bool {
+        run.session_id == self.session_id
+            && run.keeps_prompt()
+            && self.due_at <= run.started_at
+            && run.pending_prompt.as_deref() == Some(self.prompt_text().as_str())
+    }
 }
 
 fn load_meta<T: serde::de::DeserializeOwned + Default>(store: &store::Store, key: &str) -> T {
@@ -72,36 +83,71 @@ fn load_meta<T: serde::de::DeserializeOwned + Default>(store: &store::Store, key
     read.ok().flatten().unwrap_or_default()
 }
 
-/// The saved wakeups. `runs` are the saved runs: they tell which held ones are out of date.
-pub(super) fn load(store: &store::Store, runs: &[AgentRun]) -> Vec<PendingWakeup> {
+/// The saved wakeups, and the held ones that no longer count. `runs` are the saved runs: they
+/// tell which do.
+pub(super) fn load(
+    store: &store::Store,
+    runs: &[AgentRun],
+) -> (Vec<PendingWakeup>, Vec<PendingWakeup>) {
     let mut wakeups: Vec<PendingWakeup> = load_meta(store, WAKEUPS_KEY);
-    let (held, _) = load_held(store, runs);
+    let (held, mut outdated) = load_held(store, runs);
     for wakeup in held {
         // One its session asked an earlier version for since has replaced it.
         let replaced = wakeups
             .iter()
             .any(|known| known.session_id == wakeup.session_id);
-        if !replaced {
+        if replaced {
+            outdated.push(wakeup);
+        } else {
             wakeups.push(wakeup);
         }
     }
-    wakeups
+    (wakeups, outdated)
 }
 
-/// The held wakeups that still count, and whether the store has others.
-fn load_held(store: &store::Store, runs: &[AgentRun]) -> (Vec<PendingWakeup>, bool) {
-    let mut held: Vec<PendingWakeup> = load_meta(store, HELD_WAKEUPS_KEY);
-    let saved = held.len();
+/// The held wakeups that still count, and the others.
+fn load_held(store: &store::Store, runs: &[AgentRun]) -> (Vec<PendingWakeup>, Vec<PendingWakeup>) {
+    let held: Vec<PendingWakeup> = load_meta(store, HELD_WAKEUPS_KEY);
     match run_store::SavedRuns::load(store) {
-        Ok(Some(known)) => {
-            held.retain(|wakeup| !settled_by_earlier_version(runs, &wakeup.session_id, &known));
-        }
-        Ok(None) => {}
+        Ok(Some(known)) => held
+            .into_iter()
+            .partition(|wakeup| !settled_by_earlier_version(runs, &wakeup.session_id, &known)),
+        Ok(None) => (held, Vec::new()),
         // Nothing tells what an earlier version did.
-        Err(_) => held.clear(),
+        Err(_) => (Vec::new(), held),
     }
-    let outdated = held.len() != saved;
-    (held, outdated)
+}
+
+/// No run brings its agent a wakeup that no longer counts: one that waited with it is stopped,
+/// and one that kept it for Retry has nothing left to send. True when there was one.
+pub(super) fn end_outdated(runs: &mut [AgentRun], outdated: &[PendingWakeup]) -> bool {
+    let mut ended = false;
+    for run in runs {
+        if outdated.iter().any(|wakeup| wakeup.is_brought_by(run)) {
+            run.forget_wakeup();
+            ended = true;
+        }
+    }
+    ended
+}
+
+impl AgentRun {
+    /// Its wakeup was cancelled or replaced: it does not start any more.
+    fn forget_wakeup(&mut self) {
+        self.pending_prompt = None;
+        if self.is_running() {
+            self.end_with(Some(stopped_outcome()), Utc::now(), None, false, false);
+            self.current_step = tr("agent_run.wakeup_outdated");
+        }
+    }
+}
+
+fn stopped_outcome() -> RunOutcome {
+    RunOutcome {
+        status: RunStatus::Stopped,
+        exit_code: None,
+        stop_unconfirmed: false,
+    }
 }
 
 /// Deletes the held wakeups that no longer count, before the runs are saved: that ends what tells
@@ -111,7 +157,7 @@ pub(super) fn drop_outdated(store: &store::Store, runs: &[AgentRun]) -> bool {
         return true;
     }
     let (held, outdated) = load_held(store, runs);
-    !outdated
+    outdated.is_empty()
         || serde_json::to_string(&held)
             .is_ok_and(|json| store.set_meta(HELD_WAKEUPS_KEY, &json).is_ok())
 }
@@ -156,11 +202,9 @@ fn settled_by_earlier_version(
 /// in one of them.
 fn wakeup_records(
     wakeups: &[PendingWakeup],
-    in_terminal: impl Fn(&str) -> bool,
+    apart: impl Fn(&PendingWakeup) -> bool,
 ) -> Result<(String, String), String> {
-    let (held, ahead): (Vec<_>, Vec<_>) = wakeups
-        .iter()
-        .partition(|wakeup| in_terminal(&wakeup.session_id));
+    let (held, ahead): (Vec<_>, Vec<_>) = wakeups.iter().partition(|wakeup| apart(wakeup));
     let json = |wakeups: &[&PendingWakeup]| {
         serde_json::to_string(wakeups).map_err(|error| error.to_string())
     };
@@ -170,9 +214,9 @@ fn wakeup_records(
 pub(super) fn save(
     store: &store::Store,
     wakeups: &[PendingWakeup],
-    in_terminal: impl Fn(&str) -> bool,
+    apart: impl Fn(&PendingWakeup) -> bool,
 ) -> Result<(), String> {
-    let (ahead, held) = wakeup_records(wakeups, in_terminal)?;
+    let (ahead, held) = wakeup_records(wakeups, apart)?;
     store
         .set_metas(&[
             (WAKEUPS_KEY, ahead.as_str()),
@@ -261,12 +305,7 @@ pub(super) fn end_handed_off(
             continue;
         }
         run.pending_prompt = None;
-        let stopped = RunOutcome {
-            status: RunStatus::Stopped,
-            exit_code: None,
-            stop_unconfirmed: false,
-        };
-        run.end_with(Some(stopped), Utc::now(), None, false, false);
+        run.end_with(Some(stopped_outcome()), Utc::now(), None, false, false);
         run.current_step = opened_notice();
     }
 }
@@ -321,14 +360,15 @@ impl AgentRuns {
         let mut wakeups = self.wakeups.clone();
         wakeups.retain(|existing| existing.session_id != session_id);
         wakeups.push(pending.clone());
-        save(&self.app.read(cx).store, &wakeups, |session_id| {
-            self.stays_in_terminal(session_id)
+        save(&self.app.read(cx).store, &wakeups, |wakeup| {
+            self.is_saved_apart(wakeup)
         })
         .map_err(|error| format!("could not save the wake-up: {error}"))?;
-        if let Some(replaced) = self.wakeup_of(&session_id).cloned() {
-            self.forget_copies(&replaced);
-        }
+        let replaced = self.wakeup_of(&session_id).cloned();
         self.wakeups = wakeups;
+        if let Some(replaced) = replaced {
+            self.forget_copies(&replaced, cx);
+        }
         self.held_wakeups.remove(&session_id);
         if let Some(step) = self.wakeup_step(&session_id)
             && let Some(run) = self.run_mut(run_id)
@@ -377,20 +417,9 @@ impl AgentRuns {
     pub(super) fn arm_wakeups(&mut self, cx: &mut Context<Self>) {
         for wakeup in self.wakeups.clone() {
             // A run that waited with its prompt when the app ended still brings it to the agent,
-            // or does once the user retries it (`end_handed_off`). It started once the wakeup was
-            // due: one the session asked for since can say the same.
-            let prompt = wakeup.prompt_text();
-            if let Some(run_id) = self
-                .runs
-                .iter()
-                .find(|run| {
-                    run.session_id == wakeup.session_id
-                        && run.keeps_prompt()
-                        && wakeup.due_at <= run.started_at
-                        && run.pending_prompt.as_deref() == Some(prompt.as_str())
-                })
-                .map(|run| run.id)
-            {
+            // or does once the user retries it (`end_handed_off`).
+            let carrier = self.runs.iter().find(|run| wakeup.is_brought_by(run));
+            if let Some(run_id) = carrier.map(|run| run.id) {
                 self.woke_for.insert(run_id, wakeup);
                 continue;
             }
@@ -566,12 +595,46 @@ impl AgentRuns {
         self.cancelled_wakeups.remove(&run_id);
     }
 
-    /// The wakeup is cancelled, or its session asked for another one. A run that keeps it for
-    /// Retry must not send it any more.
-    fn forget_copies(&mut self, wakeup: &PendingWakeup) {
-        let carriers = self.woke_for.extract_if(|_, carried| carried == wakeup);
-        self.cancelled_wakeups
-            .extend(carriers.map(|(run_id, _)| run_id));
+    /// The wakeup is cancelled, or its session asked for another one. A run that waits with it is
+    /// stopped, and one that keeps it for Retry must not send it any more, also after a restart.
+    fn forget_copies(&mut self, wakeup: &PendingWakeup, cx: &mut Context<Self>) {
+        let carriers: Vec<u64> = self
+            .woke_for
+            .extract_if(|_, carried| carried == wakeup)
+            .map(|(run_id, _)| run_id)
+            .collect();
+        if carriers.is_empty() {
+            return;
+        }
+        for run_id in carriers {
+            let session_id = wakeup.session_id.as_str();
+            let queued = self.get(run_id).is_some_and(AgentRun::is_queued);
+            let next_in_lane = self
+                .lanes
+                .get(session_id)
+                .is_some_and(|lane| lane.active.contains(&run_id));
+            if queued && next_in_lane {
+                // It waits for an earlier stop: the session goes to the run after it.
+                if let Some(run) = self.run_mut(run_id) {
+                    run.pending_prompt = None;
+                }
+                self.finish(run_id, Some(stopped_outcome()), cx);
+                if let Some(run) = self.run_mut(run_id) {
+                    run.current_step = tr("agent_run.wakeup_outdated");
+                }
+            } else {
+                self.lanes.remove_waiting(session_id, run_id);
+                if let Some(run) = self.run_mut(run_id) {
+                    match queued {
+                        true => run.forget_wakeup(),
+                        false => run.pending_prompt = None,
+                    }
+                }
+            }
+            self.cancelled_wakeups.insert(run_id);
+        }
+        self.persist(cx);
+        cx.notify();
     }
 
     /// The agent goes on with the session `from` as `to` (`move_lane`). Its wakeup goes with it,
@@ -606,8 +669,12 @@ impl AgentRuns {
         self.held_wakeups.remove(session_id);
         if let Some(wakeup) = self.wakeup_of(session_id).cloned() {
             self.wakeups.retain(|kept| kept.session_id != session_id);
-            self.forget_copies(&wakeup);
-            self.save_wakeups(cx);
+            if !self.save_wakeups(cx) {
+                // A restart would wake the agent: tried again with the runs.
+                self.held_outdated = true;
+                self.ensure_ticking(cx);
+            }
+            self.forget_copies(&wakeup, cx);
         }
     }
 
@@ -636,7 +703,7 @@ impl AgentRuns {
         .detach();
     }
 
-    fn fire(&mut self, wakeup: &PendingWakeup, cx: &mut Context<Self>) {
+    pub(super) fn fire(&mut self, wakeup: &PendingWakeup, cx: &mut Context<Self>) {
         // Nor one a run already brings its agent, or kept for Retry by one that failed.
         if !self.wakeups.contains(wakeup) || self.woke_for.values().any(|carried| carried == wakeup)
         {
@@ -922,6 +989,11 @@ impl AgentRuns {
         }
         self.dispatch(run_id, cx);
         self.persist(cx);
+        if let Some(wakeup) = self.woke_for.get(&run_id)
+            && self.is_saved_apart(wakeup)
+        {
+            self.save_wakeups(cx);
+        }
         self.ensure_ticking(cx);
         cx.notify();
     }
@@ -951,8 +1023,8 @@ impl AgentRuns {
         if self.rename_unsaved {
             return false;
         }
-        let saved = save(&self.app.read(cx).store, &self.wakeups, |session_id| {
-            self.stays_in_terminal(session_id)
+        let saved = save(&self.app.read(cx).store, &self.wakeups, |wakeup| {
+            self.is_saved_apart(wakeup)
         });
         if let Err(error) = &saved {
             log::warn!("agents: could not save the wake-ups: {error}");
@@ -963,6 +1035,14 @@ impl AgentRuns {
     /// The session is still in a terminal, and has a run left to continue it.
     fn stays_in_terminal(&self, session_id: &str) -> bool {
         self.latest_run_of(session_id).is_some() && self.is_in_terminal(session_id)
+    }
+
+    /// Under `HELD_WAKEUPS_KEY`.
+    fn is_saved_apart(&self, wakeup: &PendingWakeup) -> bool {
+        self.stays_in_terminal(&wakeup.session_id)
+            || self.woke_for.iter().any(|(run_id, carried)| {
+                carried == wakeup && self.get(*run_id).is_some_and(AgentRun::is_queued)
+            })
     }
 
     /// Only the sessions that stay in a terminal. With the wakeups, which are saved by whether
@@ -983,9 +1063,7 @@ impl AgentRuns {
             .collect();
         let json = serde_json::to_string(&current).map_err(|error| error.to_string())?;
         let opening = serde_json::to_string(&opening).map_err(|error| error.to_string())?;
-        let (ahead, held) = wakeup_records(&self.wakeups, |session_id| {
-            self.stays_in_terminal(session_id)
-        })?;
+        let (ahead, held) = wakeup_records(&self.wakeups, |wakeup| self.is_saved_apart(wakeup))?;
         self.app
             .read(cx)
             .store

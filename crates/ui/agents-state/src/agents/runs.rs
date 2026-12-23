@@ -591,7 +591,8 @@ pub struct AgentRuns {
     /// Sessions whose wakeup came due while they were in a terminal. It is kept, its timer is
     /// spent, and it runs once a run the app starts in the session has the session again.
     held_wakeups: HashSet<String>,
-    /// The store still has held wakeups that no longer count (`wakeups::drop_outdated`).
+    /// The store still has wakeups that no longer count: held ones (`wakeups::drop_outdated`), or
+    /// one that was cancelled (`cancel_wakeup`).
     held_outdated: bool,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
     /// The Teams tools token the agent of each run in progress was given, taken back when the
@@ -615,7 +616,7 @@ impl AgentRuns {
         let store = app.read(cx).store.clone();
         let settings = run_store::load_settings(&store);
         let mut runs = run_store::load_runs(&store);
-        let mut wakeups = wakeups::load(&store, &runs);
+        let (mut wakeups, outdated) = wakeups::load(&store, &runs);
         let held_outdated = !wakeups::drop_outdated(&store, &runs);
         let save_runs = match held_outdated {
             true => run_store::save_runs_only,
@@ -639,6 +640,7 @@ impl AgentRuns {
         }
         let ((in_terminal, opening), in_terminal_unsaved) = wakeups::load_terminals(&store, &runs);
         let interrupted = runs.iter().any(AgentRun::is_running);
+        let ended = wakeups::end_outdated(&mut runs, &outdated);
         // Before the lanes: a send the handoff to a terminal did not get to cancel must not
         // start beside the terminal. Saved below with the interrupted runs.
         wakeups::end_handed_off(&mut runs, &in_terminal, &opening);
@@ -681,7 +683,7 @@ impl AgentRuns {
         let unknown = !runs.is_empty()
             && !held_outdated
             && run_store::SavedRuns::load(&store) != Ok(Some(run_store::SavedRuns::of(&runs)));
-        if interrupted || unknown {
+        if interrupted || ended || unknown {
             // No run carries a wakeup yet (`arm_wakeups`).
             save_runs(&store, &runs, &HashSet::new());
         }
@@ -2328,6 +2330,8 @@ impl AgentRuns {
             return;
         }
         if let Some(session_id) = self.get(run_id).map(|run| run.session_id.clone()) {
+            // Not as a run that waits with the wakeup: this one is stopped below.
+            self.woke_for.remove(&run_id);
             self.cancel_wakeup(&session_id, cx);
         }
         if let Some(stop) = self.stops.remove(&run_id) {
@@ -3220,6 +3224,7 @@ pub(super) mod tests {
         };
         let saved = || -> Vec<(String, String)> {
             super::wakeups::load(&store, &run_store::load_runs(&store))
+                .0
                 .into_iter()
                 .map(|wakeup| (wakeup.session_id, wakeup.prompt))
                 .collect()
@@ -3746,7 +3751,7 @@ pub(super) mod tests {
             runs
         });
         assert_eq!(
-            super::wakeups::load(&store, &run_store::load_runs(&store))[0].session_id,
+            super::wakeups::load(&store, &run_store::load_runs(&store)).0[0].session_id,
             session_id
         );
         assert!(
@@ -3829,7 +3834,7 @@ pub(super) mod tests {
             let revision = saved["19:chat"]["session_id"].as_str().unwrap().to_owned();
             [
                 revision,
-                super::wakeups::load(&store, &run_store::load_runs(&store))[0]
+                super::wakeups::load(&store, &run_store::load_runs(&store)).0[0]
                     .session_id
                     .clone(),
             ]
@@ -4108,7 +4113,7 @@ pub(super) mod tests {
             )
             .unwrap();
         assert_eq!(
-            super::wakeups::load(&store, &run_store::load_runs(&store)),
+            super::wakeups::load(&store, &run_store::load_runs(&store)).0,
             [newer]
         );
 
@@ -4125,7 +4130,7 @@ pub(super) mod tests {
                 &runs,
                 &Default::default()
             ));
-            let wakeups = super::wakeups::load(&store, &runs).into_iter();
+            let wakeups = super::wakeups::load(&store, &runs).0.into_iter();
             wakeups.map(|wakeup| wakeup.session_id).collect::<Vec<_>>()
         };
         let runs = run_store::load_runs(&store);
@@ -4432,7 +4437,7 @@ pub(super) mod tests {
         cx.update(|cx| {
             let store = app.read(cx).store.clone();
             assert_eq!(
-                super::wakeups::load(&store, &run_store::load_runs(&store)),
+                super::wakeups::load(&store, &run_store::load_runs(&store)).0,
                 [wakeup.clone()]
             );
         });
@@ -4510,6 +4515,147 @@ pub(super) mod tests {
                 runs.wakeups[0].prompt = "later".to_owned();
                 runs.cancel_wakeup(session_id, cx);
                 assert!(runs.woke_for.contains_key(&4));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_wakeup_that_waits_in_the_session_is_stopped_when_it_is_cancelled(cx: &mut TestAppContext) {
+        let (app, runs) = setup(cx, "true");
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        let session_id = "session-1";
+        // Run `id` works in the session, and its wakeup is due: the next run waits with it.
+        let wake = |runs: &mut AgentRuns, id: u64, cx: &mut Context<AgentRuns>| {
+            runs.runs.push(AgentRun {
+                agent_id: "fake".to_owned(),
+                session_id: session_id.to_owned(),
+                state: RunState::Running,
+                ..finished_run(id)
+            });
+            runs.next_id = id + 1;
+            runs.lanes.admit(session_id, id);
+            let wakeup = wakeup_of(session_id);
+            runs.wakeups = vec![wakeup.clone()];
+            runs.fire(&wakeup, cx);
+            assert!(runs.get(id + 1).unwrap().is_queued());
+            // An earlier version starts the run that waits, and must not wake the agent as well.
+            assert_eq!(store.meta("agents.wakeups").unwrap().unwrap(), "[]");
+            let saved = super::wakeups::load(&store, &run_store::load_runs(&store)).0;
+            assert_eq!(saved, [wakeup]);
+        };
+        let stopped = |runs: &AgentRuns, id: u64| {
+            let run = runs.get(id).unwrap();
+            assert_eq!(run.state, RunState::Stopped);
+            assert_eq!(run.pending_prompt, None);
+            assert_eq!(run.current_step, tr("agent_run.wakeup_outdated"));
+            assert!(runs.lanes.get(session_id).unwrap().waiting.is_empty());
+            let saved = run_store::load_runs(&store);
+            let saved = saved.iter().find(|run| run.id == id).unwrap();
+            assert_eq!(saved.state, RunState::Stopped);
+        };
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                wake(runs, 1, cx);
+                runs.stop(1, cx);
+                stopped(runs, 2);
+                assert_eq!(runs.retry(2, cx), Err(tr("agent_run.wakeup_outdated")));
+                assert!(runs.lanes.finished(session_id, 1));
+            })
+        });
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                // The session asks for another one while it still works.
+                wake(runs, 3, cx);
+                let later = mcp::Wakeup {
+                    due_at: Utc::now() + chrono::Duration::hours(1),
+                    prompt: "later".to_owned(),
+                    reason: "later".to_owned(),
+                };
+                runs.schedule_wakeup(3, later, cx).unwrap();
+                stopped(runs, 4);
+                assert_eq!(runs.wakeup_of(session_id).unwrap().prompt, "later");
+                assert!(runs.lanes.finished(session_id, 3));
+                // Stopping the waiting run itself is an ordinary stop.
+                wake(runs, 5, cx);
+                runs.stop(6, cx);
+                assert_eq!(runs.get(6).unwrap().state, RunState::Stopped);
+                assert!(runs.wakeups.is_empty());
+                assert!(!runs.cancelled_wakeups.contains(&6));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_wakeup_cancelled_before_a_restart_is_not_sent_by_retry_after_it(cx: &mut TestAppContext) {
+        let (app, runs) = setup(cx, "true");
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        let wakeup = wakeup_of("session-1");
+        let not_sent = AgentRun {
+            started_at: Utc::now(),
+            pending_prompt: Some(agents::build_wakeup_prompt(&wakeup.reason, &wakeup.prompt)),
+            ..failed_continuation(2, "session-1")
+        };
+        let first = AgentRun {
+            agent_id: "fake".to_owned(),
+            ..finished_run(1)
+        };
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs = vec![first.clone(), not_sent.clone()];
+                runs.next_id = 3;
+                runs.wakeups = vec![wakeup.clone()];
+                runs.mark_in_terminal("session-1", cx);
+                runs.arm_wakeups(cx);
+                assert_eq!(runs.woke_for.get(&2), Some(&wakeup));
+                runs.persist(cx);
+            })
+        });
+        let saved_prompt = || {
+            let runs = run_store::load_runs(&store);
+            runs.into_iter()
+                .find(|run| run.id == 2)
+                .unwrap()
+                .pending_prompt
+        };
+        assert!(saved_prompt().is_some());
+        // An earlier version, where the user dismissed the first run.
+        let dismissed = AgentRun {
+            dismissed: true,
+            ..first
+        };
+        assert!(run_store::save_runs_only(
+            &store,
+            &[dismissed, not_sent],
+            &Default::default()
+        ));
+        cx.update(|cx| {
+            let reloaded = cx.new(|cx| AgentRuns::new(app.clone(), cx));
+            assert!(reloaded.read(cx).wakeup_of("session-1").is_none());
+            assert_eq!(saved_prompt(), None);
+            // The same in this version.
+            runs.update(cx, |runs, cx| {
+                runs.persist(cx);
+                assert!(saved_prompt().is_some());
+                runs.dismiss(1, cx);
+                assert_eq!(saved_prompt(), None);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_cancelled_wakeup_that_could_not_be_deleted_is_deleted_with_the_next_save(
+        cx: &mut TestAppContext,
+    ) {
+        let (_app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs.push(finished_run(1));
+                runs.wakeups = vec![wakeup_of("session-1")];
+                runs.rename_unsaved = true;
+                runs.cancel_wakeup("session-1", cx);
+                assert!(runs.held_outdated);
+                runs.persist(cx);
+                assert!(!runs.held_outdated);
             })
         });
     }
@@ -4666,7 +4812,7 @@ pub(super) mod tests {
         cx.update(|cx| {
             let store = app.read(cx).store.clone();
             assert_eq!(
-                super::wakeups::load(&store, &run_store::load_runs(&store)),
+                super::wakeups::load(&store, &run_store::load_runs(&store)).0,
                 [wakeup.clone()]
             );
         });
@@ -4885,6 +5031,7 @@ pub(super) mod tests {
                     &app.read(cx).store,
                     &run_store::load_runs(&app.read(cx).store),
                 )
+                .0
             })
         };
         // A continuation of the session over ACP, with the Teams tools.
@@ -5534,7 +5681,9 @@ pub(super) mod tests {
             let answered = cx.update(|cx| crate::agent_api::schedule_wakeup(write, cx));
             wait_until_finished(cx, &runs, first);
             assert_eq!(
-                super::super::wakeups::load(&store, &run_store::load_runs(&store)).len(),
+                super::super::wakeups::load(&store, &run_store::load_runs(&store))
+                    .0
+                    .len(),
                 1
             );
             let steps = cx.update(|cx| runs.read(cx).get(first).unwrap().steps.clone());
@@ -6418,6 +6567,7 @@ pub(super) mod tests {
                         &app.read(cx).store,
                         &run_store::load_runs(&app.read(cx).store),
                     )
+                    .0
                     .len()
                 })
             };
