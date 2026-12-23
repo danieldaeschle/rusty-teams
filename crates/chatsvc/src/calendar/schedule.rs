@@ -144,7 +144,6 @@ pub struct CreatedEvent {
     pub id: String,
     pub ical_uid: Option<String>,
     pub join_url: Option<String>,
-    pub ical_uid: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -357,10 +356,6 @@ pub fn parse_created_event(body: &Value) -> Option<CreatedEvent> {
             .map(str::to_owned),
         join_url: body
             .pointer("/onlineMeeting/joinUrl")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        ical_uid: body
-            .get("iCalUId")
             .and_then(Value::as_str)
             .map(str::to_owned),
     })
