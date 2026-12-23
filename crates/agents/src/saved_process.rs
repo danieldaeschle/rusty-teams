@@ -181,6 +181,8 @@ struct Seen {
 trait System {
     /// A process held open. Its id goes to no other one until it is dropped.
     type Held;
+    /// The id of this app's own process.
+    fn app_id(&self) -> u32;
     /// Every process that runs. `None` when the system does not tell.
     fn look(&mut self) -> Option<Vec<Seen>>;
     /// When the system started, by its clock of now.
@@ -203,6 +205,7 @@ impl SavedProcess {
         let Some(all) = look_in_time(system) else {
             return Err(left.clone());
         };
+        let app = system.app_id();
         // Nothing from before Windows last started runs, and its id says nothing now.
         let known: Vec<Seen> = left
             .seen
@@ -210,7 +213,7 @@ impl SavedProcess {
             .copied()
             .filter(|known| !before_last_start(known.start, &all, system))
             // A list of what a job held may name this app.
-            .filter(|known| !(is_this_app(known) && all.contains(known)))
+            .filter(|known| !(is_this_app(known, app) && all.contains(known)))
             .collect();
         let unseen_since = left
             .unseen_since
@@ -265,7 +268,7 @@ impl SavedProcess {
         // What a known one started in its last moment may run without it.
         if known.iter().any(|known| {
             let holder = holder_of(known.id, &all).filter(|holder| *holder != known);
-            may_have_left(known.id, known.start, holder, &all)
+            may_have_left(known.id, known.start, holder, &all, system.app_id())
         }) {
             return Err(known.to_vec());
         }
@@ -289,7 +292,7 @@ impl SavedProcess {
     fn nothing_left<S: System>(&self, all: &[Seen], system: &mut S) -> bool {
         let since = self.since();
         let holder = holder_of(self.process_id, all);
-        !may_have_left(self.process_id, since, holder, all)
+        !may_have_left(self.process_id, since, holder, all, system.app_id())
             || (matches!(self.mark, SavedMark::Start(_)) && before_last_start(since, all, system))
     }
 }
@@ -317,12 +320,12 @@ fn holder_of(id: u32, all: &[Seen]) -> Option<&Seen> {
 /// not ended, because the id may have been another program's in between, which started processes
 /// of its own.
 #[cfg(any(windows, test))]
-fn may_have_left(id: u32, since: u64, holder: Option<&Seen>, all: &[Seen]) -> bool {
+fn may_have_left(id: u32, since: u64, holder: Option<&Seen>, all: &[Seen], app: u32) -> bool {
     all.iter().any(|process| {
         process.parent == id
             && process.start >= since
             && holder.is_none_or(|holder| process.start < holder.start)
-            && !is_this_app(process)
+            && !is_this_app(process, app)
     })
 }
 
@@ -338,8 +341,8 @@ fn before_last_start<S: System>(start: u64, all: &[Seen], system: &mut S) -> boo
 
 /// An agent may have started the app itself. That is the user's now, with what it started.
 #[cfg(any(windows, test))]
-fn is_this_app(process: &Seen) -> bool {
-    process.id == std::process::id()
+fn is_this_app(process: &Seen, app: u32) -> bool {
+    process.id == app
 }
 
 /// Ends `saved`, those of `known` that still run, and what they started: a process whose parent is
@@ -374,6 +377,7 @@ fn end_tree<S: System>(
         .into_iter()
         .collect();
     let mut in_time = true;
+    let app = system.app_id();
     loop {
         let Some(all) = look_in_time(system) else {
             // Also those that have ended: what they started meanwhile was not seen.
@@ -381,7 +385,8 @@ fn end_tree<S: System>(
         };
         loop {
             let next = all.iter().find_map(|process| {
-                if is_this_app(process) || tree.iter().any(|member| member.process == *process) {
+                if is_this_app(process, app) || tree.iter().any(|member| member.process == *process)
+                {
                     return None;
                 }
                 let holder = holder_of(process.parent, &all);
@@ -432,6 +437,7 @@ fn end_tree<S: System>(
                             process.start,
                             holder_of(process.id, &all),
                             &all,
+                            app,
                         ))
             },
         );
@@ -527,6 +533,10 @@ mod system {
     impl System for Windows {
         type Held = OwnedHandle;
 
+        fn app_id(&self) -> u32 {
+            std::process::id()
+        }
+
         fn look(&mut self) -> Option<Vec<Seen>> {
             let entries = grown(1 << 20, |buffer, length, needed| {
                 // SAFETY: `buffer` is writable for `length` bytes, and `needed` for the call.
@@ -555,7 +565,9 @@ mod system {
                 });
                 if entry.next_entry == 0 {
                     // This app runs, so a list without it is not the whole one.
-                    return all.iter().any(super::is_this_app).then_some(all);
+                    let app = self.app_id();
+                    let whole = all.iter().any(|process| super::is_this_app(process, app));
+                    return whole.then_some(all);
                 }
                 offset += entry.next_entry as usize;
             }

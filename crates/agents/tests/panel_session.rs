@@ -3377,12 +3377,15 @@ async fn plain_output_of_a_resumed_cli_counts_as_its_answer() {
     assert_eq!(shown.trim_end(), long);
 
     // It answered, so the session is there: the question is not asked again in a fresh one.
-    let (failed, shown, runs) = ask("q", "An answer\n".to_owned()).await;
-    assert!(
-        matches!(&failed, PanelTurnOutcome::Failed { session_id: Some(id), .. } if id == "saved-1"),
-        "{failed:?}"
-    );
-    assert_eq!((shown.as_str(), runs), ("An answer\n", 1));
+    // Naming the session does not make the answer a refusal.
+    for answer in ["An answer\n", "Session saved-1: the owner is Ada\n"] {
+        let (failed, shown, runs) = ask("q", answer.to_owned()).await;
+        assert!(
+            matches!(&failed, PanelTurnOutcome::Failed { session_id: Some(id), .. } if id == "saved-1"),
+            "{failed:?}"
+        );
+        assert_eq!((shown.as_str(), runs), (answer, 1));
+    }
 
     // It only said that it does not have the session: asked afresh, and that is not shown.
     for refusal in ["No conversation found\n", "Error: cannot load saved-1\n"] {

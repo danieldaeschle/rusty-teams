@@ -309,7 +309,8 @@ impl ObservedRun {
 }
 
 /// Whether plain output is a CLI's message that it cannot resume `session_id` ("No conversation
-/// found with session ID: ..."). Kept narrow: an answer taken for it is asked for a second time.
+/// found with session ID: ..."). Kept narrow: an answer taken for it is asked for a second time,
+/// while a refusal in other words is only shown as the output of a failed run.
 fn refuses_session(output: &str, session_id: &str) -> bool {
     const NOUNS: [&str; 4] = ["session", "conversation", "thread", "chat"];
     const LONGEST: usize = 500;
@@ -317,28 +318,79 @@ fn refuses_session(output: &str, session_id: &str) -> bool {
     if output.len() > LONGEST {
         return false;
     }
+    let words = |text: &str| {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let session_id = session_id.to_lowercase();
     let first_line = output.lines().next().unwrap_or_default().to_lowercase();
-    first_line.contains(&session_id.to_lowercase())
-        || NOUNS.iter().any(|noun| {
-            [
-                format!("no {noun} found"),
-                format!("no such {noun}"),
-                format!("no saved {noun}"),
-                format!("{noun} not found"),
-                format!("{noun} does not exist"),
-                format!("{noun} expired"),
-                format!("{noun} has expired"),
-                format!("unknown {noun}"),
-                format!("invalid {noun}"),
-            ]
-            .iter()
-            .any(|refusal| first_line.contains(refusal))
-        })
+    // An answer can name the session or speak of a missing one too. So a line with the id must
+    // also say what is wrong with the session, and one without it must say nothing else.
+    let named = first_line.contains(&session_id);
+    let said = if named {
+        words(&first_line.replace(&session_id, " session "))
+    } else {
+        words(&output.to_lowercase())
+    };
+    let said = said.strip_prefix("error ").unwrap_or(&said);
+    NOUNS.iter().any(|noun| {
+        [
+            format!("no {noun} found"),
+            format!("no such {noun}"),
+            format!("no saved {noun}"),
+            format!("{noun} not found"),
+            format!("{noun} does not exist"),
+            format!("{noun} expired"),
+            format!("{noun} has expired"),
+            format!("unknown {noun}"),
+            format!("invalid {noun}"),
+            format!("cannot load {noun}"),
+            format!("cannot resume {noun}"),
+            format!("could not resume {noun}"),
+            format!("failed to resume {noun}"),
+            format!("unable to resume {noun}"),
+            format!("failed to load {noun}"),
+            format!("could not load {noun}"),
+            format!("could not find {noun}"),
+            format!("no {noun} with"),
+            format!("{noun} was not found"),
+        ]
+        .iter()
+        .any(|refusal| said == refusal || named && said.contains(refusal.as_str()))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_message_about_the_missing_session_is_a_refusal() {
+        for refusal in [
+            // Claude Code, Qwen Code and Gemini CLI.
+            "No conversation found with session ID: saved-1",
+            "No saved session found with ID saved-1. Run `qwen --resume` without an ID to choose.",
+            "Error resuming session: Invalid session identifier \"saved-1\".\n  Searched for sessions.",
+            "Error: Session 'SAVED-1' not found",
+            "Error: cannot load saved-1",
+            "Could not find session saved-1",
+            "No session with ID saved-1",
+            "Session saved-1 was not found.\nRun x --list",
+            "Session expired.",
+        ] {
+            assert!(refuses_session(refusal, "saved-1"), "{refusal}");
+        }
+        for answer in [
+            "Session saved-1: the owner is Ada",
+            "Session saved-1: the owner was not found",
+            "The \"session not found\" error comes from the proxy.",
+            "No conversation found\n\nI searched all chats of last week.",
+        ] {
+            assert!(!refuses_session(answer, "saved-1"), "{answer}");
+        }
+    }
 
     #[test]
     fn text_taken_after_the_run_ended_is_kept_like_live_text() {

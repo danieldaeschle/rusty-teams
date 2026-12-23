@@ -3,6 +3,9 @@ use super::*;
 /// The time process starts are counted from here, so that they have a minute before them.
 const BASE: u64 = 1_000 * SECOND;
 
+/// The id of the app itself in a [`Fake`], which no other process of one has.
+const APP: u32 = 9_000;
+
 /// A system made up of processes `(id, parent, second of its start)`. Nothing real is looked at
 /// or ended.
 #[derive(Clone, Default)]
@@ -58,6 +61,10 @@ impl Fake {
 
 impl System for Fake {
     type Held = Seen;
+
+    fn app_id(&self) -> u32 {
+        APP
+    }
 
     fn look(&mut self) -> Option<Vec<Seen>> {
         let seen = self.runs.clone();
@@ -165,9 +172,8 @@ fn a_windows_stop_ends_only_what_the_saved_process_started() {
     // The parent of 100 is gone, and its child got that id.
     let id_of_its_parent = &[(100, 200, 100), (200, 100, 200)][..];
     // The app itself, started by the agent, with a child of its own.
-    let app = std::process::id();
-    let with_app = &[(100, 4, 100), (app, 100, 200), (300, app, 300)][..];
-    let app_left = &[(app, 100, 200)][..];
+    let with_app = &[(100, 4, 100), (APP, 100, 200), (300, APP, 300)][..];
+    let app_left = &[(APP, 100, 200)][..];
     let unknown = || SavedMark::Unknown;
     type Case<'a> = (&'a [(u32, u32, u64)], SavedMark, bool, &'a [u32]);
     let cases: &[Case] = &[
@@ -446,7 +452,6 @@ fn a_windows_stop_goes_by_what_was_left_until_windows_started_again() {
         seen: Vec::new(),
         unseen_since: Some(BASE + 500 * SECOND),
     };
-    let app = std::process::id();
     type Case<'a> = (&'a [(u32, u32, u64)], u64, LeftRunning, bool, &'a [u32]);
     let cases: &[Case] = &[
         // 300 lost its parent.
@@ -455,7 +460,7 @@ fn a_windows_stop_goes_by_what_was_left_until_windows_started_again() {
         (&[(700, 300, 600)], 0, saw((300, 200, 300)), false, &[]),
         (&[(700, 300, 910)], 900, saw((300, 200, 300)), true, &[]),
         // The agent started this app.
-        (&[(app, 200, 300)], 0, saw((app, 200, 300)), true, &[]),
+        (&[(APP, 200, 300)], 0, saw((APP, 200, 300)), true, &[]),
         (
             &[(100, 4, 100), (200, 100, 200)],
             0,
