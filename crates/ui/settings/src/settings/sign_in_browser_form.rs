@@ -8,7 +8,9 @@ use gpui_kit::*;
 
 use browser::{BrowserPathError, InstalledBrowser, SignInBrowser};
 
-use super::rows::{Choice, ROW_INSET, control_row, select, stacked_field, text_button};
+use crate::views::settings_rows::{
+    Choice, ROW_INSET, control_row, select, stacked_field, text_button,
+};
 use crate::i18n::tr;
 use crate::theme;
 
