@@ -13,7 +13,7 @@ use teams_core::{
     adaptive_cards_from_attachments, attachments, call_event, card_texts, files,
     files_from_attachments, forwarded_texts, forwards, images, is_forwarded, jumbo_emoji,
     link_preview_with_attachments, linked_message_spans_with, meeting_link_in_html, message_spans,
-    quotes, reactions, readable_text, translated_spans,
+    quotes, reactions, readable_text, rename_quoted_senders, translated_spans,
 };
 
 pub use crate::call_rows::{
@@ -860,6 +860,28 @@ fn event_row(
 
 const QUOTE_LINES: usize = 5;
 
+/// What the loaded messages say about the messages that replies quote, by message id.
+#[derive(Default)]
+struct QuotedMessages<'a> {
+    texts: HashMap<String, String>,
+    senders: HashMap<&'a str, &'a str>,
+}
+
+impl<'a> QuotedMessages<'a> {
+    fn new(records: &'a [MessageRecord]) -> Self {
+        QuotedMessages {
+            texts: quoted_texts(records),
+            senders: records
+                .iter()
+                .filter_map(|record| {
+                    let name = record.sender_name.as_deref()?;
+                    (!name.trim().is_empty()).then_some((record.message_id.as_str(), name))
+                })
+                .collect(),
+        }
+    }
+}
+
 pub fn quoted_texts(records: &[MessageRecord]) -> HashMap<String, String> {
     let wanted: std::collections::HashSet<String> = records
         .iter()
@@ -922,13 +944,13 @@ pub fn forward_sender_ids(records: &[MessageRecord]) -> Vec<String> {
 }
 
 pub fn message_row(record: &MessageRecord, context: &RowContext) -> MessageRow {
-    message_row_with(record, context, &HashMap::new())
+    message_row_with(record, context, &QuotedMessages::default())
 }
 
 fn message_row_with(
     record: &MessageRecord,
     context: &RowContext,
-    quoted: &HashMap<String, String>,
+    quoted: &QuotedMessages,
 ) -> MessageRow {
     if let Some(event) = call_event(record) {
         let events = [Some(event.clone())];
@@ -946,14 +968,17 @@ fn message_row_with(
         vec![Block::Paragraph(Inline::plain(&app_base::ui_locale::tr(
             "sidebar.message_deleted",
         )))]
-    } else if let Some(html) = &translation.translated_html {
-        layout_message_blocks(&translated_spans(record, html, &forward_header))
     } else {
-        layout_message_blocks(&linked_message_spans_with(
-            record,
-            &|id| quoted.get(id).cloned(),
-            &forward_header,
-        ))
+        let mut spans = match &translation.translated_html {
+            Some(html) => translated_spans(record, html, &forward_header),
+            None => linked_message_spans_with(
+                record,
+                &|id| quoted.texts.get(id).cloned(),
+                &forward_header,
+            ),
+        };
+        rename_quoted_senders(&mut spans, |id| quoted.senders.get(id).copied());
+        layout_message_blocks(&spans)
     };
     let blocks = if images.is_empty() {
         blocks
@@ -1018,7 +1043,7 @@ pub fn flat_rows(records: &[MessageRecord], context: &RowContext, has_older: boo
     let events: Vec<Option<CallEvent>> = records.iter().map(call_event).collect();
     let timeline = CallTimeline::with_records(&events, &records.iter().collect::<Vec<_>>());
     let mut previous_day: Option<NaiveDate> = None;
-    let quoted = quoted_texts(records);
+    let quoted = QuotedMessages::new(records);
     for (index, (record, event)) in records.iter().zip(&events).enumerate() {
         if timeline.hides(index) {
             continue;
@@ -1450,6 +1475,15 @@ mod tests {
             r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="1792149081221"><strong itemprop="mri" itemid="28:bot-guid">Display Name</strong><span itemprop="time" itemid="1792149081221"></span><p itemprop="preview"></p></blockquote><p>please respond</p>"#,
             "[]",
         );
+    }
+
+    #[test]
+    fn a_quote_keeps_its_own_sender_name_when_the_message_is_not_loaded() {
+        let mut answer = record("a1", None, 9, 6);
+        answer.body_html = r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="q1"><strong itemprop="mri">Robin</strong><p itemprop="preview">old</p></blockquote><p>new</p>"#.into();
+        let rows = flat_rows(&[record("other", None, 8, 6), answer], &context(), false);
+        let text = format!("{rows:?}");
+        assert!(text.contains("Robin"), "{text}");
     }
 
     #[test]
