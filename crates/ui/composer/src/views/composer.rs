@@ -1456,6 +1456,8 @@ impl Composer {
     }
 
     fn insert_emoji(&mut self, glyph: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // IME text can sit in the field before the draft has it, and the selection counts it.
+        self.on_change(window, cx);
         let range = self.selection(cx);
         let cursor = range.end;
         // A custom emoji is an object, so it cannot take the Code format of the text it replaces

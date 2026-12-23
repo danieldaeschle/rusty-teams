@@ -1352,6 +1352,22 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_picked_org_emoji_lands_after_text_the_draft_has_not_taken_yet(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            let input = composer.read(cx).input.clone();
+            // Like uncommitted IME text: in the field without a change event.
+            input.update(cx, |state, cx| {
+                state.set_value("ab", window, cx);
+                state.set_selected_range(2..2, cx);
+            });
+        });
+        pick_emoji(&mut typist, "team-party;demo-party");
+        assert_eq!(typist.outgoing().text(), "ab:team-party:");
+    }
+
+    #[gpui_kit::test]
     fn a_picked_org_emoji_stays_text_in_a_code_block(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("```");
