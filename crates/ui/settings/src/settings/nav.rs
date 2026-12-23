@@ -74,6 +74,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.behavior_title"),
             tr("settings.general.never_translate"),
             tr("settings.general.out_of_office"),
+            tr("install.auto_updates"),
+            tr("install.nightly_updates"),
         ],
         SettingsSection::Notifications => vec![
             tr("settings.notifications.weekly_pause"),
@@ -90,6 +92,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.urgent_sound"),
             tr("settings.notifications.position"),
             tr("settings.notifications.turn_off_all"),
+            tr("settings.notifications.in_app_only"),
             tr("settings.notifications.flash_taskbar"),
             tr("settings.notifications.hide_in_calls"),
             tr("settings.notifications.send_test"),
@@ -436,6 +439,7 @@ mod tests {
         apply_locale("en");
         assert!(matches(SettingsSection::Chats, "read receipts"));
         assert!(matches(SettingsSection::General, "quitting during a call"));
+        assert!(matches(SettingsSection::General, "nightly"));
         assert!(matches(SettingsSection::Devices, "MICRO"));
         assert!(matches(SettingsSection::General, "away"));
         assert!(matches(SettingsSection::Calls, "calls"));
@@ -490,6 +494,8 @@ mod tests {
                 "settings.general.behavior_title",
                 "settings.general.never_translate",
                 "settings.general.out_of_office",
+                "install.auto_updates",
+                "install.nightly_updates",
             ],
             SettingsSection::Notifications => &[
                 "settings.notifications.weekly_pause",
@@ -506,6 +512,7 @@ mod tests {
                 "settings.notifications.urgent_sound",
                 "settings.notifications.position",
                 "settings.notifications.turn_off_all",
+                "settings.notifications.in_app_only",
                 "settings.notifications.flash_taskbar",
                 "settings.notifications.hide_in_calls",
                 "settings.notifications.send_test",

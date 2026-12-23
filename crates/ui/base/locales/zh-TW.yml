@@ -325,6 +325,8 @@ settings:
     show_preview: 顯示訊息預覽
     channel_mentions: "頻道 @提及"
     everyone_mentions: "聊天室中所有人 @提及"
+    in_app_only: "僅在 Rusty Teams 內顯示通知"
+    in_app_only_detail: "卡片會顯示在主視窗的角落，不會開啟個別視窗，也沒有桌面通知。只有視窗顯示在螢幕上時才看得到"
     personal_mentions: "個人 @提及"
     show_preview_detail: "關閉時僅顯示「新訊息」"
     team_mentions: "團隊 @提及"
@@ -595,6 +597,9 @@ install:
   update_checking: 正在檢查更新...
   auto_updates: 更新
   auto_updates_detail: 自動尋找新版本。已安裝的複本會自行更新；其他複本會開啟發佈頁面
+  nightly_updates: "接收 Nightly 版本"
+  nightly_updates_detail: "同時提供 Nightly 與搶先版更新"
+  nightly_updates_stay_detail: "在更新的穩定版本發佈前，將維持目前版本"
   update_available_title: 有可用的更新
   update_available_body: "已有 Rusty Teams %{version} 可供更新。您目前的版本為 %{current}。"
   update_now: 立即更新
