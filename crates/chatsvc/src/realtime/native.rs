@@ -29,6 +29,11 @@ const FRESH_FRAME: Duration = Duration::from_secs(3);
 const PROOF_WAIT: Duration = Duration::from_secs(4);
 /// The loss reason when the socket did not answer the proof request; the reconnect skips the backoff.
 const NO_PROOF: &str = "no_answer_to_probe";
+/// The loss reason when Trouter refused the token of the connection.
+const UNAUTHORIZED: &str = "unauthorized";
+/// After a refresh, the next refusal asks for another one only this much later: when Trouter
+/// refuses fresh tokens too, the retries must not keep asking the sign-in service.
+const REFUSED_REFRESH_EVERY: Duration = Duration::from_secs(2 * 60);
 const REREGISTER_AFTER: Duration = Duration::from_secs(40 * 60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const ADDRESS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -346,6 +351,8 @@ pub(super) struct NativeTrouter {
     pub resend: Arc<Notify>,
     pub endpoint_id: String,
     force_refresh: bool,
+    /// When a refusal last asked for a fresh token.
+    refused_refresh_at: Option<tokio::time::Instant>,
     retry: u32,
     retry_signal: Option<Arc<Notify>>,
     ack_counter: u64,
@@ -398,6 +405,7 @@ impl NativeTrouter {
             resend,
             endpoint_id: uuid::Uuid::new_v4().to_string(),
             force_refresh: false,
+            refused_refresh_at: None,
             retry: 0,
             retry_signal,
             ack_counter: 0,
@@ -413,12 +421,18 @@ impl NativeTrouter {
     pub(super) async fn token(&mut self) -> session::Result<String> {
         // Held in Rust like the registrar's token for the same scope, so a reconnect or a
         // restarted start does not run another lookup in the tab.
+        // A forced lookup skips the app's token cache. After one that failed, the next connect
+        // reads it again: Teams may have renewed the token itself. If the token there is refused,
+        // the refusal forces a lookup again.
+        let forced = std::mem::take(&mut self.force_refresh);
         let token = self
             .session
-            .access_token(App::Teams, &ic3_scope(), self.force_refresh)
-            .await?;
-        self.force_refresh = false;
-        Ok(token)
+            .access_token(App::Teams, &ic3_scope(), forced)
+            .await;
+        if token.is_err() {
+            self.refused_refresh_at = None;
+        }
+        token
     }
 
     pub(super) async fn run(mut self, mut stop: oneshot::Receiver<oneshot::Sender<()>>) {
@@ -607,7 +621,7 @@ impl NativeTrouter {
                         _ => continue,
                     };
                     if let Err(reason) = self.on_frame(&mut connection, &text).await {
-                        if reason == "frame_refused" {
+                        if matches!(reason, "frame_refused" | UNAUTHORIZED) {
                             close_socket(&mut connection).await;
                         }
                         return Ended::Lost { was_ready: connection.ready, reason };
@@ -719,6 +733,23 @@ impl NativeTrouter {
                 send(connection, format!("5:::{authenticate}")).await?;
             }
             '2' => send(connection, "2::".to_owned()).await?,
+            // Trouter refuses a stale or revoked IC3 token with `0:::{"reason":"unauthorized"}`
+            // and closes the socket. Fetch a fresh token for the next connect instead of
+            // presenting the refused one again on every retry.
+            '0' if frame.data.contains(r#""reason":"unauthorized""#) => {
+                if self
+                    .refused_refresh_at
+                    .is_none_or(|at| at.elapsed() >= REFUSED_REFRESH_EVERY)
+                {
+                    self.refused_refresh_at = Some(tokio::time::Instant::now());
+                    self.force_refresh = true;
+                }
+                // `run` reports the loss of a ready connection.
+                if !connection.ready {
+                    self.forward(&status_payload("disconnected", UNAUTHORIZED));
+                }
+                return Err(UNAUTHORIZED);
+            }
             '5' => {
                 let Ok(event) = serde_json::from_str::<Value>(frame.data) else {
                     return Ok(());
@@ -1124,6 +1155,68 @@ mod tests {
                 _callbacks: callbacks,
                 _replies: replies_sender,
                 _activity: activity_sender,
+            }
+        }
+
+        const REFUSED: &str = r#"0:::{"reason":"unauthorized","claims":"Bearer realm=\"\""}"#;
+
+        #[tokio::test]
+        async fn a_refused_token_ends_the_connection_and_is_refreshed() {
+            for ready in [false, true] {
+                let mut rig = rig(Duration::ZERO).await;
+                rig.connection.ready = ready;
+                rig.server.send(Message::text(REFUSED)).await.unwrap();
+                let (_stop_sender, mut stop) = oneshot::channel();
+                let ended = timeout(
+                    Duration::from_secs(2),
+                    rig.trouter.drive(rig.connection, &mut stop),
+                )
+                .await
+                .expect("the refusal ends the connection");
+                assert!(
+                    matches!(ended, Ended::Lost { was_ready, reason: UNAUTHORIZED } if was_ready == ready),
+                    "{ended:?}"
+                );
+                assert!(rig.trouter.force_refresh);
+                // `run` reports the loss of a ready connection, so it is not reported twice.
+                let expected = (!ready).then(|| {
+                    RealtimeEvent::Status(StatusEvent {
+                        kind: StatusKind::Disconnected,
+                        detail: "unauthorized".to_owned(),
+                    })
+                });
+                assert_eq!(rig._events.try_recv().ok(), expected);
+                assert!(rig._events.is_empty());
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_failed_refresh_does_not_keep_skipping_the_token_caches() {
+            let mut rig = rig(Duration::ZERO).await;
+            let _ = rig.trouter.on_frame(&mut rig.connection, REFUSED).await;
+            assert!(rig.trouter.force_refresh);
+            // NoBrowser cannot supply a token.
+            assert!(rig.trouter.token().await.is_err());
+            assert!(!rig.trouter.force_refresh);
+            // The next refusal asks again at once: no fresh token came out of the last try.
+            let _ = rig.trouter.on_frame(&mut rig.connection, REFUSED).await;
+            assert!(rig.trouter.force_refresh);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_token_refused_right_after_its_refresh_is_not_refreshed_again_at_once() {
+            let mut rig = rig(Duration::ZERO).await;
+            for (wait, refreshes) in [
+                (Duration::ZERO, true),
+                (REFUSED_REFRESH_EVERY / 2, false),
+                (REFUSED_REFRESH_EVERY, true),
+            ] {
+                tokio::time::advance(wait).await;
+                // What a finished token lookup leaves behind.
+                rig.trouter.force_refresh = false;
+                let refused = rig.trouter.on_frame(&mut rig.connection, REFUSED).await;
+                assert_eq!(refused, Err(UNAUTHORIZED));
+                assert_eq!(rig.trouter.force_refresh, refreshes, "after {wait:?}");
             }
         }
 
