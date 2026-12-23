@@ -1526,6 +1526,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtra elenco chat: solo chat non lette"
     find_in_chat: Trova nella chat
     full_screen: Schermo intero
+    go_back: Torna indietro
+    go_forward: Vai avanti
     go_to_a_specific_chat_or_channel: Vai a una chat o un canale specifico
     go_to_compose_box: Vai alla casella di composizione
     go_to_next_unread_conversation: Vai alla conversazione non letta successiva
@@ -2701,7 +2703,9 @@ team_page:
   owners: Proprietari
   search_placeholder: Cerca membri
 title_bar:
+  back: Indietro
   demo: Demo
+  forward: Avanti
   read_only: Sola lettura
 transfer:
   consult_first: Consulta prima

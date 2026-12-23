@@ -1526,6 +1526,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "읽지 않은 채팅으로만 채팅 목록 필터링"
     find_in_chat: "채팅에서 찾기"
     full_screen: "전체 화면"
+    go_back: "뒤로 가기"
+    go_forward: "앞으로 가기"
     go_to_a_specific_chat_or_channel: "특정 채팅 또는 채널로 이동"
     go_to_compose_box: "작성 상자로 이동"
     go_to_next_unread_conversation: "읽지 않은 다음 대화로 이동"
@@ -2701,7 +2703,9 @@ team_page:
   owners: "소유자"
   search_placeholder: "구성원 검색"
 title_bar:
+  back: "뒤로"
   demo: "데모"
+  forward: "앞으로"
   read_only: "읽기 전용"
 transfer:
   consult_first: "먼저 상의"

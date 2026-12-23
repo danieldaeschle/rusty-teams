@@ -1526,6 +1526,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtrer la liste des conversations : non lues uniquement"
     find_in_chat: "Rechercher dans la conversation"
     full_screen: "Plein écran"
+    go_back: "Revenir en arrière"
+    go_forward: "Avancer"
     go_to_a_specific_chat_or_channel: "Aller à une conversation ou un canal précis"
     go_to_compose_box: "Aller à la zone de rédaction"
     go_to_next_unread_conversation: "Aller à la prochaine conversation non lue"
@@ -2701,7 +2703,9 @@ team_page:
   owners: "Propriétaires"
   search_placeholder: "Rechercher des membres"
 title_bar:
+  back: "Précédent"
   demo: "Démo"
+  forward: "Suivant"
   read_only: "Lecture seule"
 transfer:
   consult_first: "Consulter d'abord"

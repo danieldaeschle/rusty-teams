@@ -1526,6 +1526,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: Sohbet listesini yalnızca okunmamış sohbetlere göre filtrele
     find_in_chat: Sohbette bul
     full_screen: Tam ekran
+    go_back: "Geri git"
+    go_forward: "İleri git"
     go_to_a_specific_chat_or_channel: Belirli bir sohbete veya kanala git
     go_to_compose_box: Yazma kutusuna git
     go_to_next_unread_conversation: Sonraki okunmamış konuşmaya git
@@ -2701,7 +2703,9 @@ team_page:
   owners: Sahipler
   search_placeholder: Üye ara
 title_bar:
+  back: "Geri"
   demo: Demo
+  forward: "İleri"
   read_only: Salt okunur
 transfer:
   consult_first: Önce danış

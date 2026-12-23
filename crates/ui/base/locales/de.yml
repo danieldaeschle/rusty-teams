@@ -1526,6 +1526,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Chatliste nur nach ungelesenen Chats filtern"
     find_in_chat: "Im Chat suchen"
     full_screen: "Vollbild"
+    go_back: "Zurück"
+    go_forward: "Vorwärts"
     go_to_a_specific_chat_or_channel: "Zu einem bestimmten Chat oder Kanal wechseln"
     go_to_compose_box: "Zum Eingabefeld wechseln"
     go_to_next_unread_conversation: "Zum nächsten ungelesenen Chat wechseln"
@@ -2701,7 +2703,9 @@ team_page:
   owners: "Besitzer"
   search_placeholder: "Mitglieder suchen"
 title_bar:
+  back: "Zurück"
   demo: "Demo"
+  forward: "Vorwärts"
   read_only: "Schreibgeschützt"
 transfer:
   consult_first: "Zuerst Rücksprache halten"

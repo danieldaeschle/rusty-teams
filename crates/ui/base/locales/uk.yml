@@ -1526,6 +1526,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Показати в списку лише непрочитані чати"
     find_in_chat: "Знайти в чаті"
     full_screen: "На весь екран"
+    go_back: "Перейти назад"
+    go_forward: "Перейти вперед"
     go_to_a_specific_chat_or_channel: "Перейти до певного чату або каналу"
     go_to_compose_box: "Перейти до поля введення"
     go_to_next_unread_conversation: "Перейти до наступної непрочитаної розмови"
@@ -2701,7 +2703,9 @@ team_page:
   owners: "Власники"
   search_placeholder: "Пошук учасників"
 title_bar:
+  back: "Назад"
   demo: "Демо"
+  forward: "Вперед"
   read_only: "Лише читання"
 transfer:
   consult_first: "Спершу проконсультуватися"

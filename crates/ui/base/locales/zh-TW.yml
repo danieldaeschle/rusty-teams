@@ -1526,6 +1526,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "只顯示未讀聊天以篩選聊天清單"
     find_in_chat: "在聊天中尋找"
     full_screen: "全螢幕"
+    go_back: "上一頁"
+    go_forward: "下一頁"
     go_to_a_specific_chat_or_channel: "前往特定聊天或頻道"
     go_to_compose_box: "移至撰寫方塊"
     go_to_next_unread_conversation: "前往下一個未讀對話"
@@ -2701,7 +2703,9 @@ team_page:
   owners: "擁有者"
   search_placeholder: "搜尋成員"
 title_bar:
+  back: "上一頁"
   demo: "示範"
+  forward: "下一頁"
   read_only: "唯讀"
 transfer:
   consult_first: "先諮詢對方"
