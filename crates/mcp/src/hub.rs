@@ -1121,9 +1121,8 @@ impl AgentHub {
 
     /// A poll proves the connection is still listening, even when nothing is delivered.
     pub fn note_poll(&self, writers: &[String]) {
-        let mut state = self.lock();
-        state.outcomes.touch(writers, Instant::now());
-        self.save_outcomes(&state);
+        // Only the in-memory listening time changes, so this needs no store write.
+        self.lock().outcomes.touch(writers, Instant::now());
     }
 
     /// Marks the poll-delivered proposal outcomes as seen, the same as the legacy tool response
