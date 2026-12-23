@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::Instant;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chatsvc::{ChatApp, bot_guid};
+use chatsvc::{ChannelKind, ChatApp, bot_guid};
 use graph::{MentionTarget, Tag, User};
 use store::is_bot_id;
 
@@ -17,7 +19,8 @@ const DIRECTORY_CACHE_TTL: Duration = Duration::from_secs(300);
 const DIRECTORY_CACHE_MAX_QUERIES: usize = 64;
 const DIRECTORY_MIN_QUERY_CHARS: usize = 2;
 const RECENT_SENDERS_SCANNED: usize = 200;
-const TAG_CACHE_TTL: Duration = Duration::from_secs(300);
+const MENTION_CACHE_TTL: Duration = Duration::from_secs(300);
+const MENTION_RETRY: Duration = Duration::from_secs(15);
 /// People must not wait long for the list of apps on a slow connection.
 const CHAT_APPS_TIMEOUT: Duration = Duration::from_secs(3);
 const CHAT_APPS_TTL: Duration = Duration::from_secs(300);
@@ -45,6 +48,8 @@ fn missing_graph_scope(error: &Error) -> bool {
 pub enum PersonSource {
     Member,
     Directory,
+    /// A directory hit for a chat whose members are known and do not include them.
+    NotInChat,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,9 +90,26 @@ pub enum MentionCandidate {
 }
 
 impl MentionCandidate {
-    /// Whether the name or address holds what was typed after the `@`.
+    /// A mention would reach no one: they are not in the chat.
+    pub fn is_not_in_chat(&self) -> bool {
+        matches!(self, MentionCandidate::Person(person) if person.source == PersonSource::NotInChat)
+    }
+
+    /// Whether the name or address holds what was typed after the `@`, or it starts the channel's
+    /// or team's keyword. `@` alone matches no channel, team or tag, as the lookup lists none:
+    /// the open list drops them while the lookup runs.
     pub fn matches(&self, query: &str) -> bool {
-        match_tier(self, &normalized(query)).is_some_and(|tier| tier < DIRECTORY_MATCH_TIER)
+        let query = normalized(query);
+        if query.is_empty() {
+            return !matches!(
+                self,
+                MentionCandidate::Channel { .. }
+                    | MentionCandidate::Team { .. }
+                    | MentionCandidate::Tag { .. }
+            );
+        }
+        keyword_matches(self, &query)
+            || match_tier(self, &query).is_some_and(|tier| tier < DIRECTORY_MATCH_TIER)
     }
 
     pub fn display_name(&self) -> &str {
@@ -130,20 +152,72 @@ impl MentionCandidate {
 }
 
 #[derive(Default)]
-pub(crate) struct TagCache {
-    entries: std::collections::HashMap<String, (Instant, Vec<Tag>)>,
+pub(crate) struct MentionCache {
+    teams: Lookup<Vec<Tag>>,
+    channels: Lookup<Roster>,
 }
 
-impl TagCache {
-    fn get(&self, team_id: &str) -> Option<Vec<Tag>> {
-        let (stored_at, tags) = self.entries.get(team_id)?;
-        (stored_at.elapsed() < TAG_CACHE_TTL).then(|| tags.clone())
-    }
+#[derive(Default, Clone)]
+struct ChannelSources {
+    tags: Vec<Tag>,
+    roster: Option<Arc<Roster>>,
+    complete: bool,
+}
 
-    fn put(&mut self, team_id: &str, tags: Vec<Tag>) {
-        self.entries
-            .insert(team_id.to_owned(), (Instant::now(), tags));
+enum Roster {
+    Members(Vec<MentionCandidate>),
+    Offline,
+}
+
+type Lookup<T> = std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<LookupEntry<T>>>>>;
+
+struct LookupEntry<T> {
+    expires: Instant,
+    items: Option<Arc<T>>,
+}
+
+// Adjacent keystrokes can overlap. Share the in-flight request only within its team/channel.
+async fn lookup<T>(
+    cache: &Lookup<T>,
+    key: &str,
+    fetch: impl Future<Output = Result<(T, Duration)>>,
+) -> Result<Option<Arc<T>>> {
+    let entry = {
+        let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|_, item| {
+            Arc::strong_count(item) > 1
+                || item
+                    .try_lock()
+                    .is_ok_and(|item| item.expires > Instant::now())
+        });
+        cache
+            .entry(key.to_owned())
+            .or_insert_with(|| {
+                Arc::new(tokio::sync::Mutex::new(LookupEntry {
+                    expires: Instant::now(),
+                    items: None,
+                }))
+            })
+            .clone()
+    };
+    let mut entry = entry.lock().await;
+    if Instant::now() >= entry.expires {
+        match tokio::time::timeout(Duration::from_secs(120), fetch)
+            .await
+            .unwrap_or(Err(Error::Unsupported("mention lookup timed out")))
+        {
+            Ok((items, ttl)) => {
+                entry.items = Some(Arc::new(items));
+                entry.expires = Instant::now() + ttl;
+            }
+            Err(error) => {
+                entry.items = None;
+                entry.expires = Instant::now() + MENTION_RETRY;
+                return Err(error);
+            }
+        }
     }
+    Ok(entry.items.clone())
 }
 
 pub(crate) struct DirectoryCache {
@@ -187,15 +261,15 @@ impl<R: Remote> SyncEngine<R> {
         Ok(users)
     }
 
-    /// The team's tags, cached in memory for five minutes per team; a failed load is cached as no tags.
+    /// The team's tags, cached in memory for five minutes with a short retry after failures.
     pub async fn team_tags(&self, team_id: &str) -> Result<Vec<Tag>> {
-        if let Some(cached) = self.tag_lock().get(team_id) {
-            return Ok(cached);
-        }
-        let tags = self.load_team_tags(team_id).await;
-        self.tag_lock()
-            .put(team_id, tags.as_ref().cloned().unwrap_or_default());
-        tags
+        Ok(lookup(&self.mention_cache.teams, team_id, async {
+            Ok((self.load_team_tags(team_id).await?, MENTION_CACHE_TTL))
+        })
+        .await?
+        .as_deref()
+        .cloned()
+        .unwrap_or_default())
     }
 
     async fn load_team_tags(&self, team_id: &str) -> Result<Vec<Tag>> {
@@ -228,74 +302,209 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Channel mentions are scoped to that channel's roster and team tags. Only chats
     /// admit people from the directory without first confirming membership.
+    /// In a chat with known members a directory hit is marked `NotInChat`.
     pub async fn mention_candidates(
         &self,
         conversation_id: &str,
         query: &str,
         limit: usize,
     ) -> Result<Vec<MentionCandidate>> {
+        self.mention_candidates_with_preview(conversation_id, query, limit, None)
+            .await
+    }
+
+    /// Keep the final answer attached to the current query, even when a
+    /// previous keystroke owns a slow roster request. Send at most one preview.
+    pub async fn mention_candidates_with_preview(
+        &self,
+        conversation_id: &str,
+        query: &str,
+        limit: usize,
+        preview: Option<tokio::sync::oneshot::Sender<Vec<MentionCandidate>>>,
+    ) -> Result<Vec<MentionCandidate>> {
         let conversation = self.resolve(conversation_id).await?;
         let query = normalized(query);
         let my_user_id = self.store.meta(META_USER_ID)?.unwrap_or_default();
         if let Conversation::Channel { team_id } = &conversation {
+            let mut sources = ChannelSources::default();
+            let mut preview = preview;
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let tags = self.team_tags(team_id);
+            let roster = self.cached_channel_roster(team_id, conversation_id);
+            tokio::pin!(tags, roster);
+            let (mut have_tags, mut have_roster) = (false, false);
+            while !have_tags || !have_roster {
+                tokio::select! {
+                    biased;
+                    result = &mut tags, if !have_tags => {
+                        sources.tags = result.unwrap_or_default();
+                        have_tags = true;
+                    }
+                    result = &mut roster, if !have_roster => {
+                        sources.roster = result;
+                        have_roster = true;
+                    }
+                    _ = tokio::time::sleep_until(deadline), if preview.is_some() => {
+                        let rows = self.channel_candidates(team_id, conversation_id, &query, &my_user_id, limit, sources.clone()).await?;
+                        if let Some(sender) = preview.take() {
+                            let _ = sender.send(rows);
+                        }
+                    }
+                }
+            }
+            sources.complete = true;
             return self
-                .channel_candidates(team_id, conversation_id, &query, &my_user_id, limit)
+                .channel_candidates(
+                    team_id,
+                    conversation_id,
+                    &query,
+                    &my_user_id,
+                    limit,
+                    sources,
+                )
                 .await;
         }
-        let mut seen: HashSet<String> = HashSet::from([my_user_id]);
-
         let apps = self.mentionable_apps(conversation_id).await;
         let everyone = ranked(self.everyone_entry(conversation_id)?.into_iter(), &query);
+        let mut local_seen: HashSet<String> = HashSet::from([my_user_id.clone()]);
+        let mut local_member_names: HashMap<String, String> = HashMap::new();
+        let mut bot_member_ids: HashSet<String> = HashSet::new();
+        let mut local_candidates = Vec::new();
         // A bot member, such as the partner of a 1:1 bot chat, is mentioned only as a bot. Its app
         // lists it when known; otherwise it is offered by its member name and sent without an app id.
-        let people = self
-            .local_people(conversation_id)?
-            .into_iter()
-            .filter(|person| seen.insert(person.user_id.clone()))
-            .filter_map(|person| {
-                if !is_bot_id(&person.user_id) {
-                    return Some(MentionCandidate::Person(person));
-                }
-                (!apps.iter().any(|app| app.has_bot(&person.user_id))).then(|| {
-                    MentionCandidate::Bot {
+        for person in self.local_people(conversation_id)? {
+            if !local_seen.insert(person.user_id.clone()) {
+                continue;
+            }
+            if !is_bot_id(&person.user_id) {
+                local_member_names.insert(person.user_id.clone(), person.display_name.clone());
+                local_candidates.push(MentionCandidate::Person(person));
+            } else {
+                bot_member_ids.insert(person.user_id.clone());
+                if !apps.iter().any(|app| app.has_bot(&person.user_id)) {
+                    local_candidates.push(MentionCandidate::Bot {
                         bot_id: bot_guid(&person.user_id).to_owned(),
                         app_id: String::new(),
                         name: person.display_name,
                         description: None,
                         icon_url: None,
-                    }
-                })
-            });
-        let mut candidates = ranked(apps.iter().filter_map(bot_candidate).chain(people), &query);
+                    });
+                }
+            }
+        }
+        let mut candidates = ranked(
+            apps.iter()
+                .filter_map(bot_candidate)
+                .chain(local_candidates),
+            &query,
+        );
+        // Only exclude self, bots, and members already matched locally so unmatched chat members
+        // can still be found by alias, email, or userPrincipalName through directory search.
+        let mut seen: HashSet<String> = HashSet::from([my_user_id.clone()]);
+        seen.extend(bot_member_ids);
+        for candidate in &candidates {
+            if let MentionCandidate::Person(person) = candidate {
+                seen.insert(person.user_id.clone());
+            }
+        }
         // Below the members, like Teams, and never cut off by a long member list.
-        candidates.truncate(limit.saturating_sub(everyone.len()));
-        candidates.extend(everyone);
+        let people_limit = limit.saturating_sub(everyone.len());
+        candidates.truncate(people_limit);
         let local_people = candidates
             .iter()
             .filter(|candidate| matches!(candidate, MentionCandidate::Person(_)))
             .count();
         if query.chars().count() >= DIRECTORY_MIN_QUERY_CHARS
-            && local_people < limit
+            && local_people < people_limit
             && let Ok(users) = self.search_people(&query).await
         {
+            // A list without me is only the people added since, not the whole chat.
+            let members_known = !crate::native::roster_is_outdated(conversation_id)
+                && self.store.chat(conversation_id)?.is_some_and(|chat| {
+                    chat.members
+                        .iter()
+                        .any(|member| member.user_id.as_deref() == Some(my_user_id.as_str()))
+                });
+            // A member without a known name is on the roster only.
+            let roster: HashSet<String> = crate::native::roster_user_ids(conversation_id)
+                .into_iter()
+                .collect();
+            let is_member = |user_id: &str| {
+                local_member_names.contains_key(user_id)
+                    || (members_known && roster.contains(user_id))
+            };
             let directory = users
                 .into_iter()
-                // A typed address names one account; that hit stays whatever it lacks.
-                .filter(|user| query.contains('@') || has_mail_address(user))
+                // A typed address names one account, and chat members stay even without mail.
+                .filter(|user| query.contains('@') || has_mail_address(user) || is_member(&user.id))
                 .filter(|user| seen.insert(user.id.clone()))
-                .map(directory_person)
-                .map(MentionCandidate::Person);
-            candidates.extend(ranked(directory, &query));
+                .map(|mut user| {
+                    if user
+                        .display_name
+                        .as_deref()
+                        .is_none_or(|name| name.trim().is_empty())
+                        && let Some(local_name) = local_member_names
+                            .get(&user.id)
+                            .filter(|name| !name.trim().is_empty())
+                    {
+                        user.display_name = Some(local_name.clone());
+                    }
+                    let mut person = directory_person(user);
+                    if members_known && !is_member(&person.user_id) {
+                        person.source = PersonSource::NotInChat;
+                    }
+                    MentionCandidate::Person(person)
+                });
+            let (mut member_hits, other_hits): (Vec<_>, Vec<_>) = ranked(directory, &query)
+                .into_iter()
+                .partition(|candidate| {
+                    matches!(candidate, MentionCandidate::Person(person) if is_member(&person.user_id))
+                });
+            for candidate in &mut member_hits {
+                if let MentionCandidate::Person(person) = candidate {
+                    person.source = PersonSource::Member;
+                }
+            }
+            candidates.extend(member_hits);
+            candidates.truncate(people_limit);
+            candidates.extend(everyone);
+            candidates.extend(other_hits);
+        } else {
+            candidates.extend(everyone);
         }
         candidates.truncate(limit);
         Ok(candidates)
+    }
+
+    /// Warm the same in-flight lookups used by the picker without ranking
+    /// suggestions or scanning messages until the user actually types @.
+    pub async fn prefetch_channel_mentions(&self, channel: &str) {
+        if let Ok(Some(record)) = self.store.channel(channel) {
+            let _ = tokio::join!(
+                self.team_tags(&record.team_id),
+                self.cached_channel_roster(&record.team_id, channel)
+            );
+        }
+    }
+
+    async fn cached_channel_roster(&self, team: &str, channel: &str) -> Option<Arc<Roster>> {
+        lookup(&self.mention_cache.channels, channel, async {
+            match self.channel_roster_candidates(team, channel).await {
+                Err(error) if offline_roster(&error) => Ok((Roster::Offline, MENTION_RETRY)),
+                result => result,
+            }
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     async fn channel_roster_candidates(
         &self,
         team: &str,
         channel: &str,
-    ) -> Result<Vec<MentionCandidate>> {
+    ) -> Result<(Roster, Duration)> {
+        let mut ttl = MENTION_CACHE_TTL;
         let members = match self.remote.channel_members(team, channel).await {
             Err(error) if missing_graph_scope(&error) => {
                 // Standard threads may list only subscribers. Only a known
@@ -311,12 +520,16 @@ impl<R: Remote> SyncEngine<R> {
                 } else {
                     None
                 };
-                if let Some(parent) = parent.filter(|id| id != channel)
-                    && let Ok(members) = self.remote.channel_roster(&parent).await
+                if let Some(parent) = parent.as_deref().filter(|id| *id != channel)
+                    && let Ok(members) = self.remote.channel_roster(parent).await
                     && !members.is_empty()
                 {
                     members
                 } else {
+                    // A standard channel thread may only contain subscribers.
+                    if standard && parent.as_deref() != Some(channel) {
+                        ttl = MENTION_RETRY;
+                    }
                     self.remote.channel_roster(channel).await?
                 }
             }
@@ -331,11 +544,15 @@ impl<R: Remote> SyncEngine<R> {
             .filter_map(|member| member.user_id.clone())
             .collect();
         let names = self.store.display_names(&unnamed).unwrap_or_default();
+        let count = members.len();
         let people: Vec<_> = members
             .into_iter()
             .filter_map(|member| channel_person(member, &names))
             .collect();
-        Ok(people)
+        if people.len() < count {
+            ttl = MENTION_RETRY;
+        }
+        Ok((Roster::Members(people), ttl))
     }
 
     async fn channel_candidates(
@@ -345,12 +562,12 @@ impl<R: Remote> SyncEngine<R> {
         query: &str,
         me: &str,
         limit: usize,
+        ChannelSources {
+            tags,
+            roster,
+            complete,
+        }: ChannelSources,
     ) -> Result<Vec<MentionCandidate>> {
-        let (tags, roster) = tokio::join!(
-            self.team_tags(team),
-            self.channel_roster_candidates(team, channel)
-        );
-        let tags = tags.unwrap_or_default();
         let mut bots = Vec::new();
         let mut bot_ids = HashSet::new();
         let mut recent = Vec::new();
@@ -379,20 +596,15 @@ impl<R: Remote> SyncEngine<R> {
                 Some((person.user_id.as_str(), index))
             })
             .collect();
-        let people: &[_] = match &roster {
-            Ok(people) => people,
-            Err(error) if offline_roster(error) => &recent,
-            Err(_) => &[],
+        let people: &[_] = match roster.as_deref() {
+            Some(Roster::Members(people)) => people,
+            Some(Roster::Offline) => &recent,
+            None => &[],
         };
-        let scope: Vec<_> = self
-            .scope_entries(channel, team)?
-            .chain(tags.into_iter().map(tag_candidate))
-            .collect();
         let mut seen = HashSet::from([me]);
         let mut matches: Vec<_> = people
             .iter()
             .chain(&bots)
-            .chain(&scope)
             .filter_map(|candidate| {
                 let tier = match_tier(candidate, query)?;
                 let position = match candidate {
@@ -407,34 +619,59 @@ impl<R: Remote> SyncEngine<R> {
                     }
                     _ => usize::MAX,
                 };
-                let priority = match candidate {
-                    MentionCandidate::Tag { name, .. } if !query.is_empty() && tier == 0 => {
-                        u8::from(name.to_lowercase() != query)
-                    }
-                    _ => 2,
-                };
-                Some(((priority, tier, position), candidate))
+                Some(((tier, position), candidate))
             })
             .collect();
+        matches.sort_by_key(|(score, _)| *score);
+        // Like Teams: `@` alone lists people only. Typed text adds the team and the channel, then
+        // the tags, below the people and each with room of its own.
+        let (scope, tags) = if query.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            let scope: Vec<_> = self
+                .scope_entries(channel, team)?
+                .filter(|candidate| candidate.matches(query))
+                .collect();
+            let mut tags: Vec<_> = tags
+                .into_iter()
+                .map(tag_candidate)
+                .filter_map(|tag| {
+                    let tier = match_tier(&tag, query)?;
+                    let inexact = u8::from(tag.display_name().to_lowercase() != query);
+                    Some(((inexact, tier), tag))
+                })
+                .collect();
+            tags.sort_by_key(|(score, _)| *score);
+            tags.truncate(limit);
+            (scope, tags)
+        };
         // Graph can match a mail nickname or UPN absent from the roster.
-        // Use directory hits only as a filter on confirmed channel members.
-        if matches.is_empty()
+        // Use directory hits only as a filter on confirmed channel members. A channel or team
+        // found only by its keyword (`@tea`) leaves the lookup to run.
+        let named_scope = scope
+            .iter()
+            .any(|candidate| match_tier(candidate, query).is_some());
+        if complete
+            && matches.is_empty()
+            && !named_scope
+            && tags.is_empty()
             && limit > 0
             && query.chars().count() >= DIRECTORY_MIN_QUERY_CHARS
-            && let Ok(confirmed) = &roster
+            && let Some(Roster::Members(confirmed)) = roster.as_deref()
             && !confirmed.is_empty()
             && let Ok(users) = self.search_people(query).await
         {
             let ids: HashSet<_> = users.iter().map(|user| user.id.as_str()).collect();
             return Ok(confirmed.iter().filter(|candidate| {
                 matches!(candidate, MentionCandidate::Person(p) if ids.contains(p.user_id.as_str()) && seen.insert(&p.user_id))
-            }).take(limit).cloned().collect());
+            }).take(limit).cloned().chain(scope).collect());
         }
-        matches.sort_by_key(|(score, _)| *score);
         Ok(matches
             .into_iter()
             .take(limit)
             .map(|(_, candidate)| candidate.clone())
+            .chain(scope)
+            .chain(tags.into_iter().map(|(_, tag)| tag))
             .collect())
     }
 
@@ -607,27 +844,25 @@ impl<R: Remote> SyncEngine<R> {
         channel_id: &str,
         team_id: &str,
     ) -> Result<impl Iterator<Item = MentionCandidate> + use<R>> {
-        let channel = self
-            .store
-            .channel(channel_id)?
-            .map(|channel| MentionCandidate::Channel {
-                channel_id: channel.id,
-                name: channel.name,
-            });
-        let team = self
-            .store
-            .team(team_id)?
-            .map(|team| MentionCandidate::Team {
-                team_id: team.id,
-                name: team.name,
-            });
-        Ok(channel.into_iter().chain(team))
-    }
-
-    fn tag_lock(&self) -> std::sync::MutexGuard<'_, TagCache> {
-        self.tag_cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        let channel = self.store.channel(channel_id)?;
+        // Teams offers the team only in a standard channel.
+        let kind = channel
+            .as_ref()
+            .and_then(|channel| channel.membership_type.as_deref());
+        let team = if ChannelKind::from_membership_type(kind) == ChannelKind::Standard {
+            self.store.team(team_id)?
+        } else {
+            None
+        };
+        let team = team.map(|team| MentionCandidate::Team {
+            team_id: team.id,
+            name: team.name,
+        });
+        let channel = channel.map(|channel| MentionCandidate::Channel {
+            channel_id: channel.id,
+            name: channel.name,
+        });
+        Ok(team.into_iter().chain(channel))
     }
 
     fn directory_lock(&self) -> std::sync::MutexGuard<'_, DirectoryCache> {
@@ -745,6 +980,16 @@ fn ranked(
     scored.into_iter().map(|(_, candidate)| candidate).collect()
 }
 
+/// `@channel` and `@team` find the current channel and its team whatever their names, as in Teams.
+fn keyword_matches(candidate: &MentionCandidate, query: &str) -> bool {
+    let keyword = match candidate {
+        MentionCandidate::Channel { .. } => "channel",
+        MentionCandidate::Team { .. } => "team",
+        _ => return false,
+    };
+    keyword.starts_with(query)
+}
+
 fn match_tier(candidate: &MentionCandidate, query: &str) -> Option<u8> {
     if query.is_empty() {
         return Some(0);
@@ -769,7 +1014,7 @@ fn match_tier(candidate: &MentionCandidate, query: &str) -> Option<u8> {
     match mail {
         Some(mail) if mail.starts_with(query) => Some(3),
         Some(mail) if mail.contains(query) => Some(4),
-        _ => (person.source == PersonSource::Directory).then_some(DIRECTORY_MATCH_TIER),
+        _ => (person.source != PersonSource::Member).then_some(DIRECTORY_MATCH_TIER),
     }
 }
 
@@ -792,6 +1037,47 @@ mod tests {
             .iter()
             .map(|candidate| candidate.display_name().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn the_channel_and_the_team_match_their_keywords_while_typing() {
+        let channel = MentionCandidate::Channel {
+            channel_id: "19:c@thread.tacv2".to_owned(),
+            name: "General".to_owned(),
+        };
+        let team = MentionCandidate::Team {
+            team_id: "team-1".to_owned(),
+            name: "Squad".to_owned(),
+        };
+        assert!(channel.matches("@ch") && channel.matches("Channel") && channel.matches("gen"));
+        assert!(team.matches("tea") && team.matches("squ"));
+        assert!(!channel.matches("team") && !team.matches("chan"));
+        assert!(!person("user-1", "Bob", None).matches("team"));
+    }
+
+    #[test]
+    fn a_bare_at_keeps_people_and_everyone_in_the_open_list() {
+        let tag = MentionCandidate::Tag {
+            tag_id: "tag-1".to_owned(),
+            name: "Designers".to_owned(),
+            member_count: Some(3),
+        };
+        let channel = MentionCandidate::Channel {
+            channel_id: "19:c@thread.tacv2".to_owned(),
+            name: "General".to_owned(),
+        };
+        let team = MentionCandidate::Team {
+            team_id: "team-1".to_owned(),
+            name: "Squad".to_owned(),
+        };
+        let everyone = MentionCandidate::Everyone {
+            chat_id: "19:chat@thread.v2".to_owned(),
+        };
+        // Back to `@` from `@team`: the rows the lookup no longer lists leave at once.
+        for query in ["", "@"] {
+            assert!(!channel.matches(query) && !team.matches(query) && !tag.matches(query));
+            assert!(person("user-1", "Bob", None).matches(query) && everyone.matches(query));
+        }
     }
 
     #[test]
@@ -867,6 +1153,72 @@ mod tests {
             "",
         );
         assert_eq!(names(ranked), ["B", "A"]);
+    }
+
+    #[tokio::test]
+    async fn typing_while_channel_mentions_prefetch_shares_the_pending_lookup() {
+        let cache = Lookup::<Vec<u32>>::default();
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let prefetch = lookup(&cache, "channel", async {
+            Ok((vec![receive.await.unwrap()], MENTION_CACHE_TTL))
+        });
+        let typing = lookup(&cache, "channel", async {
+            panic!("duplicate roster request")
+        });
+        tokio::pin!(prefetch, typing);
+        tokio::select! {
+            biased;
+            _ = &mut prefetch => panic!("prefetch should wait for the roster"),
+            _ = &mut typing => panic!("typing should wait for prefetch"),
+            _ = std::future::ready(()) => {}
+        }
+        send.send(42).unwrap();
+        let (first, second) = tokio::join!(prefetch, typing);
+        let first = first.unwrap().unwrap();
+        assert_eq!(first.as_slice(), &[42]);
+        assert!(Arc::ptr_eq(&first, &second.unwrap().unwrap()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_mention_source_releases_waiters_and_partial_results_expire_early() {
+        let cache = Lookup::<u32>::default();
+        let (slow, ready) = tokio::join!(
+            lookup(&cache, "slow", std::future::pending()),
+            lookup(&cache, "ready", async { Ok((42, MENTION_RETRY)) }),
+        );
+        assert!(slow.is_err());
+        assert_eq!(ready.unwrap().as_deref(), Some(&42));
+        let entry = cache.lock().unwrap()["ready"].clone();
+        assert!(entry.lock().await.expires <= Instant::now() + MENTION_RETRY);
+    }
+
+    #[tokio::test]
+    async fn failed_mention_lookup_backs_off_then_retries_independently_of_other_teams() {
+        let cache = Lookup::<Vec<u32>>::default();
+        let unavailable = async { Err(crate::Error::Unsupported("tags")) };
+        assert!(lookup(&cache, "one", unavailable).await.is_err());
+        assert!(
+            lookup(&cache, "one", async { panic!("retried too soon") })
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            lookup(&cache, "two", async { Ok((vec![2], MENTION_CACHE_TTL)) })
+                .await
+                .unwrap()
+                .unwrap()[0],
+            2
+        );
+        let first = cache.lock().unwrap()["one"].clone();
+        first.lock().await.expires = Instant::now();
+        assert_eq!(
+            lookup(&cache, "one", async { Ok((vec![1], MENTION_CACHE_TTL)) })
+                .await
+                .unwrap()
+                .unwrap()[0],
+            1
+        );
     }
 
     #[test]

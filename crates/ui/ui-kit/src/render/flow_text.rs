@@ -539,7 +539,9 @@ impl FlowText {
                 continue;
             }
             let local = start - fragment.range.start..end - fragment.range.start;
-            if segment.highlight != HighlightStyle::default() {
+            // gpui applies a font override only to a run that lies inside it: a piece with its
+            // own font gets a run of its own.
+            if segment.highlight != HighlightStyle::default() || segment.family.is_some() {
                 highlights.push((local.clone(), segment.highlight));
             }
             if let Some(family) = &segment.family {

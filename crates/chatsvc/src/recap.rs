@@ -18,7 +18,6 @@ const RECORDING_SUCCESS: &str = "success";
 const SITE_SCOPE: &str = ".default";
 const ATTENDANCE_SCOPE: &str = "OnlineMeetingArtifact.Read.All";
 const AUDIO_ONLY_MARKER: &str = "videoContent=\"CurtainOnly\"";
-const ORIGINAL_NAME_OPEN: &str = "<OriginalName v=\"";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Occurrence {
@@ -396,11 +395,9 @@ pub fn parse_audio_only_names(chatsvc_messages_json: &Value) -> HashSet<String> 
         })
         .filter_map(|message| message.get("content").and_then(Value::as_str))
         .filter(|content| content.contains(AUDIO_ONLY_MARKER))
-        .filter_map(|content| {
-            let start = content.find(ORIGINAL_NAME_OPEN)? + ORIGINAL_NAME_OPEN.len();
-            let length = content[start..].find('"')?;
-            Some(content[start..start + length].to_owned())
-        })
+        // Unescaped like the recording's own name (`recording_detail`). Not its `Title`: that is
+        // the meeting subject, which every recording of a series shares.
+        .filter_map(crate::graph_events::original_name)
         .collect()
 }
 
@@ -615,6 +612,40 @@ mod tests {
         );
         assert!(occurrences[0].audio_only);
         assert!(!occurrences[1].audio_only);
+    }
+
+    #[test]
+    fn an_audio_only_recording_with_an_escaped_name_is_audio_only() {
+        let recording = |name: &str, curtain: &str| {
+            format!(
+                r#"<URIObject type="Video.2/CallRecording.1"><RecordingStatus status="Success" code="200"></RecordingStatus><a href="https://contoso.sharepoint.com/:v:/rec">Play</a>{name}<RecordingContent duration="0:30:32.00"><item type="video" uri=""{curtain} /></RecordingContent><Identifiers><Id type="callId" value="call-1" /></Identifiers></URIObject>"#
+            )
+        };
+        let curtain = r#" videoContent="CurtainOnly""#;
+        let page = serde_json::json!({"messages": [
+            {"id": "1", "messagetype": "RichText/Media_CallRecording", "originalarrivaltime": "2026-03-09T10:30:00.000Z",
+             "content": recording(r#"<OriginalName v="R&amp;D&#39;s sync-20260309_100000-Meeting Recording.mp4" />"#, curtain)},
+            // Named by the meeting subject only, which a video recording of the series shares.
+            {"id": "2", "messagetype": "RichText/Media_CallRecording", "originalarrivaltime": "2026-03-10T10:30:00.000Z",
+             "content": recording("<Title>Q&amp;A</Title>", "")},
+            {"id": "4", "messagetype": "RichText/Media_CallRecording", "originalarrivaltime": "2026-03-17T10:30:00.000Z",
+             "content": recording("<Title>Q&amp;A</Title>", curtain)},
+            {"id": "3", "messagetype": "RichText/Media_CallRecording", "originalarrivaltime": "2026-03-11T10:30:00.000Z",
+             "content": recording(r#"<OriginalName v="R&amp;D video.mp4" />"#, "")}
+        ]});
+        let occurrences = with_audio_only(
+            parse_occurrences(&crate::graph_events::graph_event_page("19:x", &page)),
+            &parse_audio_only_names(&page),
+        );
+        let audio_only: Vec<(&str, bool)> = occurrences
+            .iter()
+            .map(|occurrence| (occurrence.message_id.as_str(), occurrence.audio_only))
+            .collect();
+        // A recording named only by its subject is not matched, so the video one is not marked.
+        assert_eq!(
+            audio_only,
+            [("1", true), ("2", false), ("4", false), ("3", false)]
+        );
     }
 
     #[test]

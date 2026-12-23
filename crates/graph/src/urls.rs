@@ -62,6 +62,15 @@ pub fn user_direct_reports(user_id: &str) -> String {
     )
 }
 
+pub fn places_rooms() -> String {
+    format!("{GRAPH}/v1.0/places/microsoft.graph.room?$top=100")
+}
+
+/// At most the first 100 rooms, without paging. Only the beta has it.
+pub fn find_rooms() -> String {
+    format!("{GRAPH}/beta/me/findRooms")
+}
+
 pub fn mailbox_settings() -> String {
     format!("{GRAPH}/v1.0/me/mailboxSettings")
 }

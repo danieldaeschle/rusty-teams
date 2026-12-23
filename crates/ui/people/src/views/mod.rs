@@ -5,6 +5,7 @@ pub mod chat_menu;
 pub mod new_chat;
 pub mod new_meeting_dialog;
 pub mod profile_card;
+pub mod room_field;
 pub mod switcher;
 pub mod switcher_server;
 

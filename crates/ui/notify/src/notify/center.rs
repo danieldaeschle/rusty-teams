@@ -55,6 +55,7 @@ use crate::app_state::{AppEvent, AppState, selection_for_or_store};
 use crate::appearance::AppIcon;
 use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
+use crate::call::second_ringer::load_second_ringer;
 use crate::data::{self, Directory, PresenceKind};
 use crate::i18n::{tr, tr_with};
 use crate::org_watch::OrgMessage;
@@ -1420,7 +1421,12 @@ impl NotificationCenter {
         let environment = self.environment("", cx);
         let native_call = self.calls.read(cx).call.is_some();
         if let Some(ringtone) = ringtone_for(&self.settings, native_call, environment.busy()) {
-            self.ring_tone = Some(sound_cache::start(ringtone.file_name(), true, cx));
+            let second_ringer = load_second_ringer(&self.home.read(cx).store);
+            self.ring_tone = Some(sound_cache::start_ring(
+                ringtone.file_name(),
+                second_ringer,
+                cx,
+            ));
         }
     }
 

@@ -145,6 +145,7 @@ pub(crate) struct Fake {
     pub(crate) chatsvc_posts: Mutex<Vec<(String, String, String, serde_json::Value)>>,
     pub(crate) folder_requests: Mutex<usize>,
     pub(crate) directory_users: Mutex<Vec<User>>,
+    pub(crate) roster_delay: std::time::Duration,
     pub(crate) denied_roster: bool,
     pub(crate) channel_roster: Mutex<Option<Vec<Member>>>,
     pub(crate) missing_mention_scopes: bool,
@@ -166,6 +167,8 @@ pub(crate) struct Fake {
     pub(crate) invoke_answer: Mutex<Option<chatsvc::InvokeResponse>>,
     pub(crate) muted_states: Mutex<Vec<(String, bool)>>,
     pub(crate) hidden_states: Mutex<Vec<(String, bool)>>,
+    /// Chats hidden at a time (chatsvc `hiddenTime`), without the hidden flag.
+    pub(crate) timed_hides: Mutex<Vec<(String, i64)>>,
     pub(crate) next_hide_error: Mutex<Option<Error>>,
     pub(crate) next_clear_history_error: Mutex<Option<Error>>,
     pub(crate) read_states: Mutex<Vec<(String, chatsvc::ReadHorizon)>>,
@@ -869,6 +872,16 @@ impl Remote for Handle {
                     hidden_at_ms: None,
                 }),
         );
+        let timed = self.timed_hides.lock().unwrap().clone();
+        states.extend(
+            timed
+                .into_iter()
+                .map(|(id, hidden_at_ms)| chatsvc::ConversationState {
+                    id,
+                    hidden_at_ms: Some(hidden_at_ms),
+                    ..chatsvc::ConversationState::default()
+                }),
+        );
         let read = self.read_states.lock().unwrap().clone();
         states.extend(
             read.into_iter()
@@ -1505,6 +1518,9 @@ impl Remote for Handle {
 
     async fn channel_members(&self, team_id: &str, channel_id: &str) -> Result<Vec<Member>> {
         self.record(format!("roster {team_id} {channel_id}"));
+        if !self.roster_delay.is_zero() {
+            tokio::time::sleep(self.roster_delay).await;
+        }
         if self.missing_mention_scopes {
             return Err(graph::Error::Session(session::Error::LoginRequired(String::new())).into());
         }
@@ -1546,10 +1562,14 @@ impl Remote for Handle {
         if !configured.is_empty() {
             return Ok(configured);
         }
-        Ok(vec![
-            serde_json::from_value(json!({"id": "user-ada", "displayName": "Ada Example"}))
-                .unwrap(),
-        ])
+        let needle = query.trim().trim_start_matches('@').to_lowercase();
+        if !needle.is_empty() && "ada example".contains(&needle) {
+            return Ok(vec![
+                serde_json::from_value(json!({"id": "user-ada", "displayName": "Ada Example"}))
+                    .unwrap(),
+            ]);
+        }
+        Ok(Vec::new())
     }
 }
 pub(crate) fn engine_with(fake: &Arc<Fake>, config: SyncConfig) -> SyncEngine<Handle> {

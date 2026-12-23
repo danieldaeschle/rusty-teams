@@ -11,7 +11,8 @@ pub(crate) use markup::inline_quotes;
 pub use message::graph_message;
 pub use source::{
     NativeChats, external_people, is_email_address, known_profile, load_caches,
-    refresh_saved_profiles, remember_external, roster_user_ids, save_caches, user_has_address,
+    refresh_saved_profiles, remember_external, roster_is_outdated, roster_user_ids, save_caches,
+    user_has_address,
 };
 
 #[cfg(test)]

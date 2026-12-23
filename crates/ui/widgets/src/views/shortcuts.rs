@@ -54,6 +54,8 @@ actions!(
         FilterMeetingChats,
         FilterMutedChats,
         ClearChatFilters,
+        MarkAllRead,
+        CollapseAllSections,
         PreviousConversation,
         NextConversation,
         JumpToLastReadOrNewest,
@@ -132,6 +134,8 @@ pub enum Scope {
     OutsideComposer,
     GlobalOverTextFields,
     OutsideTextFields,
+    /// On a Mac, Option with a letter types a character, so text fields keep it there.
+    OutsideMacTextFields,
     Composer,
 }
 
@@ -195,6 +199,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by meeting chats only", "ctrl-alt-b", None, FilterMeetingChats),
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by muted chats only", "ctrl-alt-q", None, FilterMutedChats),
     shortcut!(Navigation, OutsideTextFields, "Remove all filters in the chat list", "ctrl-alt-z", None, ClearChatFilters),
+    shortcut!(Navigation, Global, MARK_ALL_READ_LABEL, "shift-escape", None, MarkAllRead),
+    shortcut!(Navigation, OutsideMacTextFields, COLLAPSE_ALL_LABEL, "alt-q", None, CollapseAllSections),
     shortcut!(Composer, GlobalOverTextFields, "Find in chat", "ctrl-f", Some("cmd-f"), FindInChat),
     shortcut!(Composer, Global, "Reply to the message under the pointer", "alt-r", None, ReplyToHovered),
     shortcut!(Composer, Global, "Reply to the last message", "alt-shift-r", None, ReplyToLastMessage),
@@ -269,6 +275,10 @@ impl Shortcut {
             Scope::OutsideComposer => &[Some(OUTSIDE_COMPOSER_CONTEXT)],
             Scope::GlobalOverTextFields => &[None, Some(TEXT_FIELD_CONTEXT)],
             Scope::OutsideTextFields => &[Some(OUTSIDE_TEXT_FIELD_CONTEXT)],
+            Scope::OutsideMacTextFields if cfg!(target_os = "macos") => {
+                &[Some(OUTSIDE_TEXT_FIELD_CONTEXT)]
+            }
+            Scope::OutsideMacTextFields => &[None],
             Scope::Composer => &[Some(COMPOSER_CONTEXT)],
         };
         let mut keys = vec![self.keys];
@@ -306,6 +316,8 @@ pub fn label_text(label: &str) -> String {
     tr(&format!("shortcuts.label.{slug}"))
 }
 
+pub const MARK_ALL_READ_LABEL: &str = "Mark all as read";
+pub const COLLAPSE_ALL_LABEL: &str = "Collapse all sections";
 pub const PUSH_TO_TALK_LABEL: &str = "Hold to talk while muted";
 
 pub fn keys_for_label(label: &str) -> Option<String> {
