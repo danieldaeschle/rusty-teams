@@ -10,6 +10,7 @@ use store::{
     ChannelRecord, ChannelTabRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord,
     Store, TeamLayoutRecord, TeamRecord,
 };
+use teams_core::substrate_search::{SearchFile, SearchText, Suggestions};
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
     CallEvent, CallPhase, CallType, CardActionOutcome, ChatApp, FolderSort, Gif, Language,
@@ -702,6 +703,25 @@ pub fn new_chat(
 
 fn image_directory() -> PathBuf {
     std::env::temp_dir().join("rusty-teams-demo")
+}
+
+/// What Teams' search offers for an empty field: earlier searches and files.
+pub fn search_suggestions() -> Suggestions {
+    let searched = |text: &str| SearchText {
+        text: text.to_owned(),
+        ..SearchText::default()
+    };
+    let file = |name: &str, author: &str| SearchFile {
+        name: name.to_owned(),
+        author: Some(author.to_owned()),
+        url: Some(format!("https://example.com/{}", name.replace(' ', "%20"))),
+        ..SearchFile::default()
+    };
+    Suggestions {
+        texts: vec![searched("release checklist"), searched("budget")],
+        files: vec![file("Release plan.docx", "Mara Lindqvist")],
+        ..Suggestions::default()
+    }
 }
 
 pub fn search_gifs(query: &str) -> Vec<Gif> {

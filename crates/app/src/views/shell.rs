@@ -1186,6 +1186,16 @@ impl AppShell {
         }
     }
 
+    /// The conversation on screen that "Find in this chat" can search.
+    fn searchable_conversation(&self, cx: &App) -> Option<Selection> {
+        let state = self.state.read(cx);
+        let covered = covers_conversation(self.sidebar.read(cx).tab())
+            || state.quick_view.is_some()
+            || state.manage_team.is_some()
+            || state.new_chat;
+        state.selection.clone().filter(|_| !covered)
+    }
+
     fn toggle_switcher(
         &mut self,
         initial_query: &str,
@@ -1199,8 +1209,18 @@ impl AppShell {
         }
         self.close_lightbox(window, cx);
         let candidates = candidates_from(self.state.read(cx));
+        let open_conversation = self.searchable_conversation(cx);
         let app = self.state.clone();
-        let switcher = cx.new(|cx| Switcher::new(app, candidates, initial_query, window, cx));
+        let switcher = cx.new(|cx| {
+            Switcher::new(
+                app,
+                candidates,
+                initial_query,
+                open_conversation,
+                window,
+                cx,
+            )
+        });
         cx.subscribe_in(
             &switcher,
             window,
@@ -1220,10 +1240,15 @@ impl AppShell {
                         this.state
                             .update(cx, |state, cx| state.open_chat_with(&user_id, cx));
                     }
-                    SwitcherEvent::Close => {}
+                    SwitcherEvent::OpenLink(link) => app_base::open_link::open_url(cx, link),
+                    SwitcherEvent::FindInConversation | SwitcherEvent::Close => {}
                 }
                 this.switcher = None;
                 this.restore_focus(window, cx);
+                if matches!(event, SwitcherEvent::FindInConversation) {
+                    this.conversation
+                        .update(cx, |conversation, cx| conversation.open_find(window, cx));
+                }
                 cx.notify();
             },
         )

@@ -485,6 +485,7 @@ mod tests {
         let search_hit = SearchHit {
             conversation_id: "c".into(),
             message_id: "m".into(),
+            sender_id: None,
             sender_name: Some("Lea".into()),
             created_at: Utc.with_ymd_and_hms(2026, 10, 17, 9, 0, 0).unwrap(),
             snippet: format!("access is {HIGHLIGHT_START}ready{HIGHLIGHT_END} now"),

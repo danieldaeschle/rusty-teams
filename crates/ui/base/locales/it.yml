@@ -2738,17 +2738,21 @@ shared_tab:
   saved: Salvato
   size: Dimensioni
 switcher:
-  message_in_conversation: "in %{conversation}"
+  created_by: "Creato da %{author}"
+  find_in_this_channel: "Trova nel canale"
+  find_in_this_chat: "Trova in questa chat"
   group_channels: Canali
   group_chat_subtitle: "Chat di gruppo, %{count} partecipanti"
   group_chat_with_member: "Chat di gruppo con %{name}, %{count} partecipanti"
-  group_chats: Chat
-  group_messages: Messaggi
+  group_files: "File"
+  group_group_chats: "Chat di gruppo"
   group_people: Persone
+  group_recent_messages: "Messaggi recenti"
+  group_suggestions: "Suggerimenti"
   hint_close: Esc per chiudere
   hint_open: Invio per aprire
   hint_select: Frecce per selezionare
-  placeholder: "Vai a una chat, un canale, una persona o un messaggio"
+  placeholder: "Ricerca persone, messaggi, file e altro"
   unknown_sender: Sconosciuto
 team_page:
   loading: Caricamento dei membri...
