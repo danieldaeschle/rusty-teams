@@ -1338,7 +1338,7 @@ mod tests {
         let home_store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
         let guest_store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
         cx.update(|cx| {
-            super::init(home_store.clone(), true, cx);
+            super::init(home_store.clone(), false, cx);
             if let Some(api) = super::handle(cx) {
                 api.update(cx, |api, _| {
                     api.status = super::ServerStatus::Running(43210);
@@ -1355,7 +1355,7 @@ mod tests {
     fn deleting_an_agent_takes_back_its_tokens_and_no_others(cx: &mut gpui_kit::TestAppContext) {
         let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
         cx.update(|cx| {
-            super::init(store.clone(), true, cx);
+            super::init(store.clone(), false, cx);
             super::handle(cx).unwrap().update(cx, |api, _| {
                 api.status = super::ServerStatus::Running(43210);
             });
