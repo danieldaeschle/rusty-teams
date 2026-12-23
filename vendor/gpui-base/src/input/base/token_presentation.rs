@@ -219,7 +219,10 @@ impl<M: InputModeKind> InputBaseState<M> {
         !self.masked
             && !self.token_presentation.secret
             && self.mask_pattern.is_none()
-            && !self.token_spans().is_empty()
+            && self
+                .token_spans()
+                .iter()
+                .any(|span| !span.token().is_displayed_as_text())
     }
     pub(super) fn token_context(
         &self,

@@ -54,6 +54,7 @@ fn main() {
         "src/android.rs",
         "src/prohibit_libsrtp_initialization.rs",
         "src/apm.rs",
+        "src/linux_dmabuf.rs",
         "src/noise_hook.rs",
         "src/vaapi_probe.rs",
         "src/audio_mixer.rs",
@@ -86,6 +87,9 @@ fn main() {
         "src/video_frame.cpp",
         "src/video_frame_buffer.cpp",
         "src/dmabuf_video_frame_buffer.cpp",
+        "src/linux_dmabuf_video_frame_buffer.cpp",
+        "src/linux_dmabuf.cpp",
+        "src/pipewire_dmabuf_stream.cpp",
         "src/encoded_video_frame_buffer.cpp",
         "src/video_encoder_factory.cpp",
         "src/passthrough_video_encoder.cpp",
@@ -113,9 +117,11 @@ fn main() {
     let webrtc_include = webrtc_dir.join("include");
     let webrtc_lib = webrtc_dir.join("lib");
 
-    if !webrtc_dir.exists() {
-        webrtc_sys_build::download_webrtc().unwrap();
-    }
+    // Always route through download_webrtc: it verifies an existing cache against
+    // the pinned SHA-256 stamp (re-fetching an unstamped or mismatched one) and
+    // returns early for a matching cache or an LK_CUSTOM_WEBRTC build. Guarding on
+    // `webrtc_dir.exists()` here would link a stale or tampered cache unchecked.
+    webrtc_sys_build::download_webrtc().unwrap();
 
     builder.includes(&[
         path::PathBuf::from("./include"),
@@ -159,8 +165,10 @@ fn main() {
             println!("cargo:rustc-link-lib=dylib=mfplat");
             println!("cargo:rustc-link-lib=dylib=mfuuid");
             println!("cargo:rustc-link-lib=dylib=mf");
+            println!("cargo:rustc-link-lib=dylib=avrt");
 
             builder
+                .file("src/win_converted_playout.cpp")
                 .file("src/mf/mf_encoder_factory.cpp")
                 .file("src/mf/mf_h264_encoder_impl.cpp")
                 .define("USE_MF_VIDEO_CODEC", "1")
@@ -186,6 +194,19 @@ fn main() {
                 }
             }
 
+            if let Ok(pw_lib) =
+                pkg_config::Config::new().cargo_metadata(false).probe("libpipewire-0.3")
+            {
+                for path in pw_lib.include_paths {
+                    builder.include(path);
+                }
+                builder.flag("-DUSE_PIPEWIRE_DMABUF=1");
+            } else {
+                println!(
+                    "cargo:warning=libpipewire-0.3 not found; building without PipeWire DMA-BUF capture"
+                );
+            }
+
             add_lazy_load_so(
                 &mut builder,
                 "desktop_capturer",
@@ -204,6 +225,7 @@ fn main() {
                     builder
                         .include(libva_include)
                         .file("src/vaapi/vaapi_display_drm.cpp")
+                        .file("src/vaapi/vaapi_dmabuf_vpp.cpp")
                         .file("src/vaapi/vaapi_h264_encoder_wrapper.cpp")
                         .file("src/vaapi/vaapi_encoder_factory.cpp")
                         .file("src/vaapi/h264_encoder_impl.cpp")

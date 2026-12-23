@@ -98,6 +98,71 @@ pub(crate) fn is_file(path: &Path) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// Reads a small host file (for example Ubuntu's `/usr/bin/firefox` wrapper). Inside a Flatpak
+/// the sandbox cannot see that path, so the read goes through `flatpak-spawn --host`.
+pub(crate) fn read_to_string(path: &Path) -> Option<String> {
+    if !in_flatpak() {
+        return std::fs::read_to_string(path).ok();
+    }
+    let output = command("cat").arg(path).output().ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// One symlink hop of `path` on the host. Relative targets stay relative to the link's parent.
+pub(crate) fn read_link(path: &Path) -> Option<PathBuf> {
+    if !in_flatpak() {
+        return std::fs::read_link(path).ok();
+    }
+    let output = command("readlink").arg(path).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let text = text.trim();
+    (!text.is_empty()).then(|| PathBuf::from(text))
+}
+
+/// Canonical path of `path` on the host, when it exists.
+pub(crate) fn canonicalize(path: &Path) -> Option<PathBuf> {
+    if !in_flatpak() {
+        return path.canonicalize().ok();
+    }
+    let output = command("readlink")
+        .args(["-f", "--"])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let text = text.trim();
+    (!text.is_empty()).then(|| PathBuf::from(text))
+}
+
+/// Length of a host file, when `path` is a regular file.
+pub(crate) fn file_len(path: &Path) -> Option<u64> {
+    if !in_flatpak() {
+        let metadata = std::fs::metadata(path).ok()?;
+        return metadata.is_file().then_some(metadata.len());
+    }
+    if !is_file(path) {
+        return None;
+    }
+    let output = command("stat")
+        .args(["-L", "-c", "%s", "--"])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+}
+
 fn host_path_files() -> &'static (HashSet<PathBuf>, HashSet<PathBuf>) {
     static LISTING: OnceLock<(HashSet<PathBuf>, HashSet<PathBuf>)> = OnceLock::new();
     LISTING.get_or_init(|| {

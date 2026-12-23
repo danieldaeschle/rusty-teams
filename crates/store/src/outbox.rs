@@ -1,4 +1,4 @@
-use rusqlite::{Connection, Row, params, types::Type};
+use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 
 use crate::attachment_images::{OUTBOX_OWNER, delete_images, load_images, replace_images};
 use crate::error::Result;
@@ -37,6 +37,17 @@ impl Store {
         Ok(transaction.commit()?)
     }
 
+    pub fn outbox_conversation(&self, id: &str) -> Result<Option<String>> {
+        let connection = self.read()?;
+        Ok(connection
+            .query_row(
+                "SELECT conversation_id FROM outbox WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn outbox_for_conversation(&self, conversation_id: &str) -> Result<Vec<OutboxRecord>> {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(
@@ -47,6 +58,19 @@ impl Store {
             .query_map([conversation_id], outbox_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         with_images(&connection, records)
+    }
+
+    /// Whether this row is still waiting to send. Does not load the other rows or their images.
+    pub fn outbox_is_sending(&self, id: &str) -> Result<bool> {
+        let connection = self.read()?;
+        let sending = connection
+            .query_row(
+                "SELECT 1 FROM outbox WHERE id = ?1 AND state = ?2",
+                params![id, OutboxState::Sending.as_str()],
+                |_| Ok(()),
+            )
+            .optional()?;
+        Ok(sending.is_some())
     }
 
     pub fn sending_outbox(&self) -> Result<Vec<OutboxRecord>> {

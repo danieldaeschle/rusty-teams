@@ -25,6 +25,35 @@ fn a_system_event_keeps_the_previous_unread_state() {
 }
 
 #[test]
+fn a_system_event_keeps_an_unread_state_only_until_the_chat_was_read() {
+    let store = Store::open_in_memory().unwrap();
+    let seeded = |id: &str, unread: bool| {
+        let mut chat = chat(id, "Planning", Some(at(5)));
+        chat.unread = unread;
+        chat.last_read_at = Some(at(3));
+        store.upsert_chats(&[chat]).unwrap();
+    };
+    let call = |id: &str, read_at: u32, unread: bool| {
+        let mut call = chat(id, "Planning", Some(at(12)));
+        call.last_event_system = true;
+        call.last_read_at = Some(at(read_at));
+        call.unread = unread;
+        store.upsert_chats(&[call]).unwrap();
+        store.chat(id).unwrap().unwrap().unread
+    };
+
+    // Read past the message that made the chat unread, on another device: it is read.
+    seeded("read", true);
+    assert!(!call("read", 13, false));
+    // Read before that message: it stays unread.
+    seeded("unread", true);
+    assert!(call("unread", 4, false));
+    // A call never makes a chat unread.
+    seeded("quiet", false);
+    assert!(!call("quiet", 4, true));
+}
+
+#[test]
 fn a_chat_picture_is_kept_until_a_source_that_knows_says_otherwise() {
     let store = Store::open_in_memory().unwrap();
     let picture =
@@ -268,6 +297,70 @@ fn an_upsert_without_links_keeps_the_stored_links() {
         .unwrap();
     let found = store.messages_by_id("c1", &["m1".to_owned()]).unwrap();
     assert_eq!(found["m1"].links_json, replaced.links_json);
+}
+
+#[test]
+fn a_message_read_again_with_its_sync_state_writes_nothing_unless_it_changed() {
+    let store = Store::open_in_memory().unwrap();
+    let write = |messages: &[MessageRecord]| {
+        store
+            .upsert_messages_with_sync_state("c1", messages, false, |_, _, _| ())
+            .unwrap()
+            .1
+    };
+    let first = write(&[message("c1", "m1", 1)]);
+    assert_eq!(first.added.len(), 1);
+    assert!(
+        store
+            .set_message_links("c1", "m1", r#"[{"url":"https://a.example"}]"#)
+            .unwrap()
+    );
+
+    // The read has no link previews, which the store keeps: nothing changed, though the stored
+    // row no longer equals the read.
+    let stored = store.messages_by_id("c1", &["m1".to_owned()]).unwrap();
+    assert_ne!(stored["m1"], message("c1", "m1", 1));
+    let again = write(&[message("c1", "m1", 1)]);
+    assert!(again.added.is_empty() && again.updated.is_empty());
+
+    let edited = MessageRecord {
+        body_html: "<p>edited</p>".to_owned(),
+        ..message("c1", "m1", 1)
+    };
+    let changed = write(&[edited]);
+    assert!(changed.added.is_empty());
+    assert_eq!(changed.updated.len(), 1);
+}
+
+#[test]
+fn a_chat_write_says_whether_the_store_holds_the_chat_differently() {
+    let store = Store::open_in_memory().unwrap();
+    let chat = ChatRecord {
+        id: "c1".to_owned(),
+        title: "Plan".to_owned(),
+        ..ChatRecord::default()
+    };
+    assert!(
+        store
+            .upsert_chats_changed(std::slice::from_ref(&chat))
+            .unwrap()
+    );
+    assert!(
+        !store
+            .upsert_chats_changed(std::slice::from_ref(&chat))
+            .unwrap()
+    );
+    // A picture from a listing that does not know it is not taken: nothing changed.
+    let unknown_picture = ChatRecord {
+        picture_url: Some("https://example.invalid/p.png".to_owned()),
+        ..chat.clone()
+    };
+    assert!(!store.upsert_chats_changed(&[unknown_picture]).unwrap());
+    let renamed = ChatRecord {
+        title: "Planning".to_owned(),
+        ..chat
+    };
+    assert!(store.upsert_chats_changed(&[renamed]).unwrap());
 }
 
 #[test]
@@ -524,6 +617,51 @@ fn sync_state_round_trip() {
 }
 
 #[test]
+fn sync_state_updates_merge_concurrent_fields() {
+    let store = Store::open_in_memory().unwrap();
+    store.set_sync_state("c", &SyncState::default()).unwrap();
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let start = &start;
+        let store = &store;
+        scope.spawn(move || {
+            start.wait();
+            for _ in 0..50 {
+                store
+                    .update_sync_state("c", |state| {
+                        state.newest_seen =
+                            Some(state.newest_seen.unwrap_or(at(0)) + chrono::Duration::minutes(1));
+                    })
+                    .unwrap();
+            }
+        });
+        scope.spawn(move || {
+            start.wait();
+            for _ in 0..50 {
+                store
+                    .update_sync_state("c", |state| {
+                        state.oldest_loaded = Some(
+                            state.oldest_loaded.unwrap_or(at(0)) - chrono::Duration::minutes(1),
+                        );
+                        state.older_cursor = Some("next-page".into());
+                    })
+                    .unwrap();
+            }
+        });
+    });
+    let state = store.sync_state("c").unwrap().unwrap();
+    assert_eq!(
+        state.newest_seen,
+        Some(at(0) + chrono::Duration::minutes(50))
+    );
+    assert_eq!(
+        state.oldest_loaded,
+        Some(at(0) - chrono::Duration::minutes(50))
+    );
+    assert_eq!(state.older_cursor.as_deref(), Some("next-page"));
+}
+
+#[test]
 fn sidebar_groups_channels_under_teams() {
     let store = Store::open_in_memory().unwrap();
     store
@@ -680,6 +818,9 @@ fn pruning_removes_departed_teams_and_channels() {
     store
         .upsert_channels(&[channel("c1"), channel("c2")])
         .unwrap();
+    store
+        .upsert_messages(&[message("c1", "kept", 1), message("c2", "removed", 2)])
+        .unwrap();
     assert_eq!(
         store
             .remove_channels_except("t1", &["c1".to_owned()])
@@ -690,6 +831,10 @@ fn pruning_removes_departed_teams_and_channels() {
     let sidebar = store.sidebar().unwrap();
     assert_eq!(sidebar.teams.len(), 1);
     assert_eq!(sidebar.teams[0].channels.len(), 1);
+    assert_eq!(
+        ids_of(&store.search_messages("message", None, 1).unwrap()),
+        ["kept"]
+    );
 }
 
 #[test]
@@ -712,13 +857,42 @@ fn file_database_uses_wal_persists_and_migrates_once() {
 }
 
 #[test]
+fn additive_indexes_keep_the_previous_schema_version_and_stored_data() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("cache.sqlite3");
+    {
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), store::latest_version());
+        store.upsert_messages(&[message("c", "m1", 1)]).unwrap();
+    }
+    let connection = rusqlite_open(&path);
+    connection
+        .execute_batch("DROP INDEX messages_by_thread; DROP INDEX messages_by_call_event")
+        .unwrap();
+    drop(connection);
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.schema_version().unwrap(), store::latest_version());
+    assert_eq!(reopened.message_count("c").unwrap(), 1);
+    drop(reopened);
+    let connection = rusqlite_open(&path);
+    let indexes: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN ('messages_by_thread', 'messages_by_call_event')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(indexes, 2);
+}
+
+#[test]
 fn newer_schema_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("cache.sqlite3");
     drop(Store::open(&path).unwrap());
     let connection = rusqlite_open(&path);
     connection
-        .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; PRAGMA user_version = 99")
+        .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE folders DROP COLUMN sort_type; PRAGMA user_version = 99")
         .unwrap();
     drop(connection);
     let error = Store::open(&path).err().expect("must refuse");
@@ -731,7 +905,7 @@ fn old_schema_is_upgraded_in_place() {
     let path = directory.path().join("cache.sqlite3");
     drop(Store::open(&path).unwrap());
     let connection = rusqlite_open(&path);
-    connection.execute_batch("ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; DROP TABLE messages; DROP TABLE sync_state; DROP TABLE chats; DROP TABLE chat_members; DROP TABLE channels; DROP TABLE teams; DROP TABLE meta; DROP TABLE avatars; DROP TABLE folder_items; DROP TABLE folders; DROP TABLE pinned_channels; DROP TABLE images; DROP TABLE search_keys; DROP TABLE message_search; DROP TABLE title_search; DROP TABLE team_layout; DROP TABLE channel_layout; DROP TABLE channel_tabs; DROP TABLE presence; DROP TABLE activity; DROP TABLE outbox; DROP TABLE drafts; DROP TABLE attachment_images; DROP TABLE agent_reaction_proposals; DROP TABLE agent_proposals; PRAGMA user_version = 0").unwrap();
+    connection.execute_batch("ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; DROP TABLE messages; DROP TABLE sync_state; DROP TABLE chats; DROP TABLE chat_members; DROP TABLE channels; DROP TABLE teams; DROP TABLE meta; DROP TABLE avatars; DROP TABLE folder_items; DROP TABLE folders; DROP TABLE pinned_channels; DROP TABLE images; DROP TABLE search_keys; DROP TABLE message_search; DROP TABLE title_search; DROP TABLE team_layout; DROP TABLE channel_layout; DROP TABLE channel_tabs; DROP TABLE presence; DROP TABLE activity; DROP TABLE outbox; DROP TABLE drafts; DROP TABLE attachment_images; DROP TABLE agent_reaction_proposals; DROP TABLE agent_proposals; PRAGMA user_version = 0").unwrap();
     drop(connection);
     let store = Store::open(&path).unwrap();
     assert_eq!(store.schema_version().unwrap(), store::latest_version());
@@ -817,6 +991,7 @@ fn migration_to_v13_clears_channel_delta_links_only() {
                  INSERT INTO channels (id, team_id, name) VALUES ('ch', 't', 'C');
                  INSERT INTO sync_state (conversation_id, delta_link) VALUES ('ch', 'link'), ('chat', 'link');
                  ALTER TABLE messages DROP COLUMN subject;
+                 DROP INDEX IF EXISTS messages_by_call_event;
                  ALTER TABLE messages DROP COLUMN call_event_json;
                  ALTER TABLE messages DROP COLUMN importance;
                  ALTER TABLE folders DROP COLUMN expanded;
@@ -825,7 +1000,7 @@ fn migration_to_v13_clears_channel_delta_links_only() {
                  ALTER TABLE channel_layout DROP COLUMN notification_level;
                  ALTER TABLE channel_layout DROP COLUMN include_replies;
                  ALTER TABLE channels DROP COLUMN read_until;
-                 ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; PRAGMA user_version = 12",
+                 ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE folders DROP COLUMN sort_type; PRAGMA user_version = 12",
             )
             .unwrap();
     }
@@ -1295,6 +1470,7 @@ fn folders_and_pinned_channels_are_replaced_in_order() {
         name: id.into(),
         kind: kind.into(),
         expanded: kind != "MutedChats",
+        sort_type: (kind == "Favorites").then(|| "MostRecent".into()),
         conversation_ids: items.iter().map(|item| item.to_string()).collect(),
     };
     let first = [
@@ -1366,9 +1542,17 @@ fn html_message(
     }
 }
 
+fn search_store() -> Store {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("c1", "Alpha", None), chat("c2", "Beta", None)])
+        .unwrap();
+    store
+}
+
 #[test]
 fn fts5_is_available_and_matches_prefixes_with_highlights() {
-    let store = Store::open_in_memory().unwrap();
+    let store = search_store();
     store
         .upsert_messages(&[
             html_message(
@@ -1399,13 +1583,86 @@ fn fts5_is_available_and_matches_prefixes_with_highlights() {
     assert_eq!(store.search_messages("budget", None, 1).unwrap().len(), 1);
 }
 
+#[test]
+fn a_better_match_comes_first_and_a_newer_one_wins_between_equals() {
+    let store = search_store();
+    let now = chrono::Utc::now();
+    let sent = |id: &str, days_ago: i64, body: &str| MessageRecord {
+        created_at: now - chrono::Duration::days(days_ago),
+        ..html_message("c1", id, 1, "Ada Example", body)
+    };
+    let long = "a long note about lunch, parking, badges and the plants that names the budget once";
+    store
+        .upsert_messages(&[
+            sent("long", 40, long),
+            sent("short-old", 60, "budget draft"),
+            sent("short-new", 0, "budget final"),
+            sent("other", 1, "lunch"),
+        ])
+        .unwrap();
+    assert_eq!(
+        ids_of(&store.best_messages("budget", 10).unwrap()),
+        ["short-new", "short-old", "long"]
+    );
+    assert_eq!(
+        ids_of(&store.best_messages("budget", 1).unwrap()),
+        ["short-new"]
+    );
+    assert!(store.best_messages("b", 10).unwrap().is_empty());
+}
+
+#[test]
+fn a_language_named_by_one_letter_finds_only_its_messages() {
+    let store = search_store();
+    let bodies = ["C# guide", "learn C++", "plan C", "coffee", "guide"];
+    let messages = bodies.map(|body| html_message("c1", body, 1, "Carl Example", body));
+    store.upsert_messages(&messages).unwrap();
+    let found = |query| {
+        let hits = store.best_messages(query, 10).unwrap();
+        ids_of(&hits).join(", ")
+    };
+    assert_eq!(found("c#"), "C# guide");
+    assert_eq!(found("(C++)"), "learn C++");
+    assert_eq!(found("c# gui"), "C# guide");
+    assert_eq!(found("c++ gui"), "");
+}
+
 fn ids_of(hits: &[store::SearchHit]) -> Vec<&str> {
     hits.iter().map(|hit| hit.message_id.as_str()).collect()
 }
 
 #[test]
+fn search_skips_removed_chats_before_the_limit_and_recovers_on_return() {
+    let store = search_store();
+    store
+        .upsert_messages(&[message("c1", "new", 2), message("c2", "old", 1)])
+        .unwrap();
+    let scope = ["c1".to_owned(), "c2".to_owned()];
+    let newest = || store.search_messages("message", None, 1).unwrap();
+    assert_eq!(ids_of(&newest()), ["new"]);
+
+    store.remove_chats(&scope[..1]).unwrap();
+    assert_eq!(ids_of(&newest()), ["old"]);
+    assert!(
+        store
+            .search_messages("message", Some("c1"), 1)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        ids_of(&store.search_messages_in("message", &scope, 1).unwrap()),
+        ["old"]
+    );
+
+    store.remove_chats_except(&[]).unwrap();
+    assert!(newest().is_empty());
+    store.upsert_chats(&[chat("c1", "Alpha", None)]).unwrap();
+    assert_eq!(ids_of(&newest()), ["new"]);
+}
+
+#[test]
 fn search_filters_by_sender_and_ignores_unsearchable_input() {
-    let store = Store::open_in_memory().unwrap();
+    let store = search_store();
     store
         .upsert_messages(&[
             html_message("c1", "m1", 1, "Ada Example", "<p>report</p>"),
@@ -1423,7 +1680,7 @@ fn search_filters_by_sender_and_ignores_unsearchable_input() {
 
 #[test]
 fn search_follows_edits_and_deletes() {
-    let store = Store::open_in_memory().unwrap();
+    let store = search_store();
     store
         .upsert_messages(&[html_message("c1", "m1", 1, "Ada", "<p>alpha</p>")])
         .unwrap();
@@ -1482,12 +1739,13 @@ fn migration_indexes_rows_that_predate_search() {
                  ALTER TABLE messages DROP COLUMN sender_application_id;
                  ALTER TABLE messages DROP COLUMN links_json;
                  ALTER TABLE messages DROP COLUMN subject;
+                 DROP INDEX IF EXISTS messages_by_call_event;
                  ALTER TABLE messages DROP COLUMN call_event_json;
                  ALTER TABLE messages DROP COLUMN importance;
                  ALTER TABLE chats DROP COLUMN muted;
                  ALTER TABLE folders DROP COLUMN expanded;
                  ALTER TABLE channels DROP COLUMN read_until;
-                 ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; PRAGMA user_version = 3;",
+                 ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE folders DROP COLUMN sort_type; PRAGMA user_version = 3;",
             )
             .unwrap();
     }
@@ -1585,6 +1843,84 @@ fn sync_does_not_resurrect_a_locally_read_chat() {
         .upsert_chats(&[chat("chat-1", "Planning", Some(at(12)))])
         .unwrap();
     assert!(store.chat("chat-1").unwrap().unwrap().unread);
+}
+
+#[test]
+fn a_server_read_mark_replaces_the_local_one() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("chat-1", "Planning", Some(at(5)))])
+        .unwrap();
+    // Read locally, but the server never got the read mark.
+    store.mark_chat_read("chat-1", at(10)).unwrap();
+
+    let mut listed = chat("chat-1", "Planning", Some(at(5)));
+    listed.last_read_at = Some(at(2));
+    listed.unread = true;
+    listed.read_from_server = true;
+    store.upsert_chats(&[listed]).unwrap();
+
+    let synced = store.chat("chat-1").unwrap().unwrap();
+    assert!(synced.unread);
+    assert_eq!(synced.last_read_at, Some(at(2)));
+}
+
+#[test]
+fn an_older_server_listing_does_not_replace_a_newer_read_mark() {
+    let store = Store::open_in_memory().unwrap();
+    let mut current = chat("chat-1", "Planning", Some(at(10)));
+    current.preview_at = Some(at(10));
+    current.last_read_at = Some(at(10));
+    current.read_from_server = true;
+    store.upsert_chats(&[current.clone()]).unwrap();
+
+    let mut older = current;
+    older.last_message_at = Some(at(5));
+    older.preview_at = Some(at(5));
+    older.last_read_at = Some(at(2));
+    older.unread = true;
+    store.upsert_chats(&[older]).unwrap();
+
+    let kept = store.chat("chat-1").unwrap().unwrap();
+    assert!(!kept.unread);
+    assert_eq!(kept.last_read_at, Some(at(10)));
+}
+
+#[test]
+fn a_listing_without_a_read_mark_makes_a_locally_read_chat_unread() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("chat-1", "Planning", Some(at(5)))])
+        .unwrap();
+    store.mark_chat_read("chat-1", at(10)).unwrap();
+
+    let mut listed = chat("chat-1", "Planning", Some(at(5)));
+    listed.last_read_at = None;
+    listed.read_from_server = true;
+    store.upsert_chats(&[listed]).unwrap();
+
+    let never_read = store.chat("chat-1").unwrap().unwrap();
+    assert!(never_read.unread);
+    assert_eq!(never_read.last_read_at, None);
+}
+
+#[test]
+fn a_local_record_keeps_the_later_read_time() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("chat-1", "Planning", Some(at(5)))])
+        .unwrap();
+    store.mark_chat_read("chat-1", at(10)).unwrap();
+
+    let mut renamed = store.chat("chat-1").unwrap().unwrap();
+    renamed.title = "Renamed".into();
+    renamed.last_read_at = Some(at(1));
+    renamed.unread = true;
+    store.upsert_chats(&[renamed]).unwrap();
+
+    let kept = store.chat("chat-1").unwrap().unwrap();
+    assert!(!kept.unread);
+    assert_eq!(kept.last_read_at, Some(at(10)));
 }
 
 #[test]
@@ -1934,6 +2270,59 @@ fn the_team_thread_id_is_the_general_channel_id() {
         Some("19:b-renamed")
     );
     assert_eq!(store.team_thread_id("group-c").unwrap(), None);
+    assert_eq!(store.verified_team_thread_id("group-a").unwrap(), None);
+    store.set_channel_hidden("19:a-general", true).unwrap();
+    assert_eq!(store.verified_team_thread_id("group-a").unwrap(), None);
+    assert_eq!(
+        store.verified_team_thread_id("group-b").unwrap().as_deref(),
+        Some("19:b-renamed")
+    );
+    store.replace_team_layout(&[]).unwrap();
+    assert_eq!(store.verified_team_thread_id("group-b").unwrap(), None);
+}
+
+#[test]
+fn verified_team_thread_id_rejects_ambiguous_or_mismatched_layouts() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_teams(&["a", "b"].map(|id| TeamRecord {
+            id: id.into(),
+            name: id.into(),
+        }))
+        .unwrap();
+    store
+        .upsert_channels(&[ChannelRecord {
+            id: "c".into(),
+            team_id: "a".into(),
+            name: "General".into(),
+            membership_type: None,
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+    let general = |id: &str| ChannelLayoutRecord {
+        channel_id: id.into(),
+        general: true,
+        hidden: false,
+        tabs: vec![],
+        notifications: ChannelNotifications::default(),
+        substrate_group_id: None,
+    };
+    let layout = |team_id: &str, channels| TeamLayoutRecord {
+        team_id: team_id.into(),
+        hidden: false,
+        rights: Default::default(),
+        channels,
+    };
+    store
+        .replace_team_layout(&[layout("a", vec![general("c"), general("missing")])])
+        .unwrap();
+    assert_eq!(store.verified_team_thread_id("a").unwrap(), None);
+    store
+        .replace_team_layout(&[layout("b", vec![general("c")])])
+        .unwrap();
+    assert_eq!(store.verified_team_thread_id("a").unwrap(), None);
+    assert_eq!(store.verified_team_thread_id("b").unwrap(), None);
 }
 
 #[test]
@@ -2056,7 +2445,7 @@ fn migration_to_v20_adds_the_call_event_column() {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; ALTER TABLE messages DROP COLUMN call_event_json; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; PRAGMA user_version = 19",
+                "ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; DROP INDEX IF EXISTS messages_by_call_event; ALTER TABLE messages DROP COLUMN call_event_json; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE folders DROP COLUMN sort_type; PRAGMA user_version = 19",
             )
             .unwrap();
     }
@@ -2107,7 +2496,7 @@ fn migration_to_v21_refetches_chats_and_channels_for_recordings() {
         drop(store);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; PRAGMA user_version = 20")
+            .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE folders DROP COLUMN sort_type; PRAGMA user_version = 20")
             .unwrap();
     }
     let store = Store::open(&path).unwrap();
@@ -2137,7 +2526,7 @@ fn migration_to_v22_adds_read_horizons_that_survive_a_reopen() {
         drop(store);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; DROP TABLE read_horizons; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; PRAGMA user_version = 21")
+            .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; DROP TABLE read_horizons; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE folders DROP COLUMN sort_type; PRAGMA user_version = 21")
             .unwrap();
     }
     let store = Store::open(&path).unwrap();
@@ -2226,7 +2615,7 @@ fn migration_to_v25_drops_copies_stored_under_a_float_id() {
         drop(store);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; PRAGMA user_version = 24")
+            .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE folders DROP COLUMN sort_type; PRAGMA user_version = 24")
             .unwrap();
     }
     let store = Store::open(&path).unwrap();
@@ -2287,7 +2676,7 @@ fn migration_to_v29_names_departed_people_from_their_messages() {
                  DELETE FROM chat_members;
                  INSERT INTO chat_members VALUES ('c', 0, 'user-me', 'Me'), ('c', 1, 'user-ada', '?');
                  INSERT INTO chat_members VALUES ('gone', 0, 'user-me', 'Me'), ('gone', 1, 'user-zed', '?');
-                 ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; PRAGMA user_version = 28",
+                 ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE folders DROP COLUMN sort_type; PRAGMA user_version = 28",
             )
             .unwrap();
     }
@@ -2325,7 +2714,7 @@ fn migration_to_v37_asks_again_for_chats_completed_without_an_older_page_link() 
         drop(store);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("PRAGMA user_version = 36")
+            .execute_batch("ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE folders DROP COLUMN sort_type; PRAGMA user_version = 36")
             .unwrap();
     }
     let store = Store::open(&path).unwrap();
@@ -2358,6 +2747,48 @@ fn a_chat_keeps_the_older_page_link_of_the_chat_service() {
 }
 
 #[test]
+fn migration_to_v39_forgets_outsiders_and_the_caches_that_would_skip_relearning_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("old.sqlite3");
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .upsert_external_people(&[("ann".to_owned(), Some("Other Corp".to_owned()))])
+            .unwrap();
+        for key in [
+            "chats_full_refreshed_at",
+            "native_profiles",
+            "native_rosters",
+            "kept",
+        ] {
+            store.set_meta(key, "{}").unwrap();
+        }
+        drop(store);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE agent_proposals DROP COLUMN writer;
+                 ALTER TABLE agent_reaction_proposals DROP COLUMN writer;
+                 ALTER TABLE agent_reaction_proposals DROP COLUMN action;
+                 ALTER TABLE agent_reaction_proposals DROP COLUMN text;
+                 ALTER TABLE agent_reaction_proposals DROP COLUMN mentions;
+                 ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE folders DROP COLUMN sort_type; PRAGMA user_version = 38;",
+            )
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert!(store.external_people().unwrap().is_empty());
+    for key in [
+        "chats_full_refreshed_at",
+        "native_profiles",
+        "native_rosters",
+    ] {
+        assert_eq!(store.meta(key).unwrap(), None, "{key}");
+    }
+    assert_eq!(store.meta("kept").unwrap().as_deref(), Some("{}"));
+}
+
+#[test]
 fn migration_to_v38_forgets_the_time_of_lines_older_code_could_not_read() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("old.sqlite3");
@@ -2375,7 +2806,7 @@ fn migration_to_v38_forgets_the_time_of_lines_older_code_could_not_read() {
         drop(store);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("PRAGMA user_version = 37")
+            .execute_batch("ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE folders DROP COLUMN sort_type; PRAGMA user_version = 37")
             .unwrap();
     }
     let store = Store::open(&path).unwrap();
@@ -2423,6 +2854,119 @@ fn migration_to_v38_forgets_the_time_of_lines_older_code_could_not_read() {
 }
 
 #[test]
+fn a_listed_departure_keeps_the_stored_chat_time() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("group", "Crew", Some(at(10)))])
+        .unwrap();
+    let mut left = chat("group", "Crew", Some(at(11)));
+    left.keeps_stored_time = true;
+    store.upsert_chats(&[left.clone()]).unwrap();
+    assert_eq!(
+        store.chat("group").unwrap().unwrap().last_message_at,
+        Some(at(10))
+    );
+
+    // Cached messages that stop short of the stored time do not lower it.
+    store
+        .upsert_messages(&[message("group", "older", 9)])
+        .unwrap();
+    store.upsert_chats(&[left]).unwrap();
+    assert_eq!(
+        store.chat("group").unwrap().unwrap().last_message_at,
+        Some(at(10))
+    );
+
+    // A chat seen for the first time has no other time than the listed one.
+    let mut first = chat("new", "New", Some(at(11)));
+    first.keeps_stored_time = true;
+    store.upsert_chats(&[first]).unwrap();
+    assert_eq!(
+        store.chat("new").unwrap().unwrap().last_message_at,
+        Some(at(11))
+    );
+}
+
+#[test]
+fn a_listed_departure_is_checked_once_for_an_earlier_message() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("group", "Crew", Some(at(10)))])
+        .unwrap();
+    assert!(store.chats_with_unchecked_departure(10).unwrap().is_empty());
+    let mut left = chat("group", "Crew", Some(at(11)));
+    left.keeps_stored_time = true;
+    store.upsert_chats(&[left.clone()]).unwrap();
+    let ids = ["group".to_owned()];
+    assert_eq!(
+        store.chat_listed_departures(&ids).unwrap()["group"],
+        Some(at(11))
+    );
+    assert_eq!(
+        store.chats_with_unchecked_departure(10).unwrap(),
+        [("group".to_owned(), at(11))]
+    );
+    // The chat keeps its time; read, hidden or cleared, it goes up to the departure.
+    assert_eq!(
+        store.chat("group").unwrap().unwrap().last_message_at,
+        Some(at(10))
+    );
+    assert_eq!(store.newest_listed_at("group").unwrap(), Some(at(11)));
+    assert_eq!(store.newest_listed_at("missing").unwrap(), None);
+
+    store.set_departure_checked("group", at(11)).unwrap();
+    assert!(store.chats_with_unchecked_departure(10).unwrap().is_empty());
+    // An older listing does not take the listed departure back.
+    let mut older = left.clone();
+    older.last_message_at = Some(at(10));
+    store.upsert_chats(&[older]).unwrap();
+    assert_eq!(
+        store.chat_listed_departures(&ids).unwrap()["group"],
+        Some(at(11))
+    );
+    // Nor does one listed without a time.
+    let mut untimed = left.clone();
+    untimed.last_message_at = None;
+    store.upsert_chats(&[untimed]).unwrap();
+    assert_eq!(
+        store.chat_listed_departures(&ids).unwrap()["group"],
+        Some(at(11))
+    );
+
+    // A newer departure is checked again.
+    left.last_message_at = Some(at(12));
+    store.upsert_chats(&[left]).unwrap();
+    assert_eq!(
+        store.chats_with_unchecked_departure(10).unwrap(),
+        [("group".to_owned(), at(12))]
+    );
+
+    // A record that is not a listed departure and not newer keeps it: an older listing, or the
+    // stored row written back after a rename.
+    let stored = store.chat("group").unwrap().unwrap();
+    store.upsert_chats(&[stored]).unwrap();
+    store
+        .upsert_chats(&[chat("group", "Crew", Some(at(9)))])
+        .unwrap();
+    assert_eq!(
+        store.chat_listed_departures(&ids).unwrap()["group"],
+        Some(at(12))
+    );
+    assert_eq!(
+        store.chats_with_unchecked_departure(10).unwrap(),
+        [("group".to_owned(), at(12))]
+    );
+
+    // A newer listed message moves the chat and ends it.
+    store
+        .upsert_chats(&[chat("group", "Crew", Some(at(13)))])
+        .unwrap();
+    assert_eq!(store.chat_listed_departures(&ids).unwrap()["group"], None);
+    assert_eq!(store.newest_listed_at("group").unwrap(), Some(at(13)));
+    assert!(store.chats_with_unchecked_departure(10).unwrap().is_empty());
+}
+
+#[test]
 fn a_chat_without_a_last_message_keeps_the_time_of_its_last_real_activity() {
     let store = Store::open_in_memory().unwrap();
     store
@@ -2461,5 +3005,88 @@ fn a_chat_without_a_last_message_keeps_the_time_of_its_last_real_activity() {
     assert_eq!(
         store.chat("empty").unwrap().unwrap().last_message_at,
         Some(at(3))
+    );
+}
+
+#[test]
+fn recent_chats_batches_members_in_position_order_and_sorts_null_last_message_last() {
+    let store = Store::open_in_memory().unwrap();
+    let member = |id: Option<&str>, name: &str| MemberRecord {
+        user_id: id.map(str::to_owned),
+        display_name: name.to_owned(),
+    };
+
+    let mut null_b = chat("null-b", "Null B", None);
+    null_b.members = vec![
+        member(Some("u-z"), "Zed"),
+        member(Some("u-a"), "Ada"),
+        member(None, "Guest"),
+    ];
+    let mut null_a = chat("null-a", "Null A", None);
+    null_a.members = vec![];
+    let mut tie_b = chat("tie-b", "Tie B", Some(at(10)));
+    tie_b.members = vec![member(Some("u-1"), "One")];
+    let mut tie_a = chat("tie-a", "Tie A", Some(at(10)));
+    tie_a.members = vec![member(Some("u-3"), "Three"), member(Some("u-2"), "Two")];
+    let mut newest = chat("newest", "Newest", Some(at(20)));
+    newest.members = vec![
+        member(Some("u-c"), "C"),
+        member(Some("u-b"), "B"),
+        member(Some("u-a"), "A"),
+    ];
+
+    store
+        .upsert_chats(&[null_b, tie_b, null_a, newest, tie_a])
+        .unwrap();
+
+    let loaded = store.recent_chats(10).unwrap();
+    let ids: Vec<&str> = loaded.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["newest", "tie-a", "tie-b", "null-a", "null-b"]);
+
+    fn names(chat: &ChatRecord) -> Vec<&str> {
+        chat.members
+            .iter()
+            .map(|m| m.display_name.as_str())
+            .collect()
+    }
+    assert_eq!(names(&loaded[0]), ["C", "B", "A"]);
+    assert_eq!(names(&loaded[1]), ["Three", "Two"]);
+    assert_eq!(names(&loaded[2]), ["One"]);
+    assert!(names(&loaded[3]).is_empty());
+    assert_eq!(names(&loaded[4]), ["Zed", "Ada", "Guest"]);
+}
+
+#[test]
+fn avatar_ids_needing_fetch_handles_missing_stale_boundary_and_fresh_rows() {
+    let store = Store::open_in_memory().unwrap();
+    let put = |id: &str, minute: u32| {
+        store
+            .upsert_avatar(&AvatarRecord {
+                user_id: id.to_owned(),
+                bytes: Some(vec![1, 2, 3]),
+                content_type: "image/png".to_owned(),
+                fetched_at: at(minute),
+            })
+            .unwrap();
+    };
+    put("stale", 9);
+    put("boundary", 10);
+    put("fresh", 15);
+
+    assert!(
+        store
+            .avatar_ids_needing_fetch(&[], at(10))
+            .unwrap()
+            .is_empty()
+    );
+    let ids = vec![
+        "missing".to_owned(),
+        "stale".to_owned(),
+        "boundary".to_owned(),
+        "fresh".to_owned(),
+    ];
+    assert_eq!(
+        store.avatar_ids_needing_fetch(&ids, at(10)).unwrap(),
+        vec!["missing", "stale"]
     );
 }

@@ -28,6 +28,19 @@ pub enum Error {
     StaleOlderLink,
 }
 
+impl Error {
+    pub fn is_missing_thread(&self) -> bool {
+        matches!(
+            self,
+            Error::Graph(graph::Error::Session(session::Error::Api {
+                status,
+                body,
+                ..
+            })) if chatsvc::messages::missing_thread(*status, body)
+        )
+    }
+}
+
 impl From<chatsvc::Error> for Error {
     fn from(error: chatsvc::Error) -> Self {
         match error {

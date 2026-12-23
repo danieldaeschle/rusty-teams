@@ -1,6 +1,6 @@
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -8,10 +8,12 @@ use store::{
     AgentMeetingRecord, AgentProposalMention, AgentProposalRecord, AgentReactionRecord,
     AttachmentImage, Store,
 };
+use subtle::ConstantTimeEq;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore};
 
-use crate::policy::AgentPolicy;
+use crate::outcomes::{OutcomeKind, Outcomes, UnseenOutcome};
+use crate::policy::{AgentPolicy, ConversationKind};
 use crate::source::{MeetingDraft, ReactionInfo};
 
 const EVENT_CAPACITY: usize = 1000;
@@ -23,6 +25,7 @@ pub const MIN_WAKEUP_DELAY: Duration = Duration::from_secs(60);
 pub const MAX_WAKEUP_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
 const FREE_WRITING_KEY: &str = "mcp.free_writing";
 const REVISIONS_KEY: &str = "mcp.revisions";
+const OUTCOMES_KEY: &str = "mcp.unseen_outcomes";
 const NOT_AN_APP_SESSION: &str = "schedule_wakeup only works in a session rusty-teams started (Answer, Build this or a send to a session); in your own session use your client's scheduling";
 
 /// A run started by rusty-teams that asks to be resumed later with `prompt`.
@@ -34,7 +37,7 @@ pub struct Wakeup {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ProposalMention {
     pub user_id: String,
     pub name: String,
@@ -59,9 +62,17 @@ pub struct Revision {
     pub proposal_id: String,
     pub conversation_id: String,
     pub original_text: String,
+    #[serde(default)]
+    pub mentions: Vec<ProposalMention>,
     pub feedback: String,
     pub agent: Option<String>,
     pub session_id: Option<String>,
+    #[serde(default)]
+    pub writer: Option<String>,
+    #[serde(default)]
+    pub reply_to_message_id: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
     pub asked_at: DateTime<Utc>,
     /// The feedback reached a session rusty-teams started; not sent again after a restart.
     #[serde(default)]
@@ -111,12 +122,54 @@ pub struct NewProposal {
     pub direct: bool,
 }
 
+/// What an agent wants to do with one existing message. One per message is pending at a time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessageAction {
+    React {
+        emoji: String,
+    },
+    Unreact {
+        emoji: String,
+    },
+    Edit {
+        text: String,
+        mentions: Vec<ProposalMention>,
+    },
+    Delete,
+}
+
+impl Default for MessageAction {
+    fn default() -> Self {
+        MessageAction::React {
+            emoji: String::new(),
+        }
+    }
+}
+
+impl MessageAction {
+    pub fn name(&self) -> &'static str {
+        match self {
+            MessageAction::React { .. } => "react",
+            MessageAction::Unreact { .. } => "unreact",
+            MessageAction::Edit { .. } => "edit",
+            MessageAction::Delete => "delete",
+        }
+    }
+
+    pub fn emoji(&self) -> &str {
+        match self {
+            MessageAction::React { emoji } | MessageAction::Unreact { emoji } => emoji,
+            MessageAction::Edit { .. } | MessageAction::Delete => "",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReactionProposal {
     pub id: String,
     pub conversation_id: String,
     pub message_id: String,
-    pub emoji: String,
+    pub action: MessageAction,
     pub agent: Option<String>,
     pub writer: Option<String>,
     pub session_id: Option<String>,
@@ -128,7 +181,7 @@ pub struct ReactionProposal {
 pub struct NewReactionProposal {
     pub conversation_id: String,
     pub message_id: String,
-    pub emoji: String,
+    pub action: MessageAction,
     pub agent: Option<String>,
     pub writer: Option<String>,
     pub session_id: Option<String>,
@@ -233,6 +286,13 @@ pub enum EventKind {
         message_id: String,
         outcome: ReactionOutcome,
     },
+    MessageChangeResolved {
+        proposal_id: String,
+        conversation_id: String,
+        message_id: String,
+        action: &'static str,
+        outcome: ReactionOutcome,
+    },
     ReactionChanged {
         conversation_id: String,
         message_id: String,
@@ -252,7 +312,46 @@ pub enum EventKind {
     },
 }
 
+fn conversation_kind(store: &Store, conversation_id: &str) -> Result<Option<ConversationKind>, ()> {
+    if let Some(chat) = store.chat(conversation_id).map_err(|_| ())? {
+        return Ok(Some(if chat.kind.eq_ignore_ascii_case("meeting") {
+            ConversationKind::Meeting
+        } else {
+            ConversationKind::Chat
+        }));
+    }
+    if store.channel(conversation_id).map_err(|_| ())?.is_some() {
+        return Ok(Some(ConversationKind::Channel));
+    }
+    Ok(None)
+}
+
+fn conversation_access(
+    store: &Store,
+    policy: &AgentPolicy,
+    conversation_id: &str,
+) -> Result<bool, ()> {
+    if !policy.enabled {
+        return Ok(false);
+    }
+    if policy.granted.contains(conversation_id) {
+        return Ok(true);
+    }
+    Ok(match conversation_kind(store, conversation_id)? {
+        Some(kind) => policy.can_read(kind, conversation_id),
+        // Unresolved conversations fail closed rather than inheriting access from the other
+        // conversation kind; explicit grants above remain effective.
+        None => false,
+    })
+}
+
+fn conversation_readable(store: &Store, policy: &AgentPolicy, conversation_id: &str) -> bool {
+    conversation_access(store, policy, conversation_id).unwrap_or(false)
+}
+
 impl EventKind {
+    /// Visibility for the `wait_for_event` tool. It keeps the older union check so a legacy
+    /// waiter still receives the notice when a user-granted write window closes.
     fn visible(&self, policy: &AgentPolicy) -> bool {
         match self {
             EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
@@ -261,6 +360,28 @@ impl EventKind {
                 ..
             } => policy.enabled,
             other => policy.can_read_any_kind(other.conversation_id()),
+        }
+    }
+
+    /// Strict visibility for `events/poll`: known conversation kinds use their own permission.
+    /// A store lookup error is returned as `Err` so the polling window stops before that event.
+    fn visible_to_events(&self, store: &Store, policy: &AgentPolicy) -> Result<bool, ()> {
+        match self {
+            EventKind::MeetingResolved { .. } => Ok(policy.can_organize_meetings()),
+            EventKind::FreeWritingChanged {
+                closes_access: true,
+                ..
+            } => Ok(policy.enabled),
+            other => conversation_access(store, policy, other.conversation_id()),
+        }
+    }
+
+    pub fn proposal_id(&self) -> Option<&str> {
+        match self {
+            EventKind::ProposalResolved { proposal_id, .. }
+            | EventKind::ReactionResolved { proposal_id, .. }
+            | EventKind::MessageChangeResolved { proposal_id, .. } => Some(proposal_id),
+            _ => None,
         }
     }
 
@@ -278,6 +399,9 @@ impl EventKind {
             | EventKind::ReactionResolved {
                 conversation_id, ..
             }
+            | EventKind::MessageChangeResolved {
+                conversation_id, ..
+            }
             | EventKind::ReactionChanged {
                 conversation_id, ..
             }
@@ -293,6 +417,54 @@ pub struct Event {
     pub seq: u64,
     #[serde(flatten)]
     pub kind: EventKind,
+    /// When the event was recorded, used by the MCP Events poll cursor.
+    #[serde(skip)]
+    pub at: DateTime<Utc>,
+    /// Opaque per-event identifier for MCP Events occurrences; never derived from the sequence.
+    #[serde(skip)]
+    pub id: String,
+}
+
+/// Visibility of a hub event for the strict MCP Events feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EventVisibility {
+    Visible,
+    Hidden,
+    /// The store lookup failed; the event must stay pending for an in-scope subscription.
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ScannedEvent {
+    pub event: Event,
+    pub visibility: EventVisibility,
+}
+
+/// Whether the event may reach these writers: revision feedback only goes to the connection it
+/// was addressed to, so another connection that can read the conversation cannot take over the work.
+fn revision_addressed_to(event: &Event, state: &HubState, writers: Option<&[String]>) -> bool {
+    let (
+        EventKind::ProposalResolved {
+            proposal_id,
+            conversation_id,
+            outcome: Outcome::RevisionRequested,
+            ..
+        },
+        Some(writers),
+    ) = (&event.kind, writers)
+    else {
+        return true;
+    };
+    state
+        .revisions
+        .get(conversation_id)
+        .is_some_and(|revision| {
+            revision.proposal_id == *proposal_id
+                && revision
+                    .writer
+                    .as_ref()
+                    .is_some_and(|writer| writers.contains(writer))
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,6 +482,9 @@ pub enum UiEvent {
     MeetingProposalsChanged,
     WakeupScheduled(Wakeup),
     RevisionRequested(Revision),
+    AgentListening {
+        conversation_id: String,
+    },
 }
 
 #[derive(Default)]
@@ -317,13 +492,16 @@ struct HubState {
     policy: AgentPolicy,
     pending: HashMap<String, Proposal>,
     pending_reactions: HashMap<(String, String), ReactionProposal>,
+    executing_reactions: HashSet<String>,
     events: VecDeque<Event>,
     last_seq: u64,
-    captions: HashMap<String, VecDeque<CaptionLine>>,
+    captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
     free_writing: HashMap<String, FreeWriting>,
     pending_meetings: Vec<MeetingProposal>,
     app_sessions: HashMap<String, Option<String>>,
+    session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
+    outcomes: Outcomes,
 }
 
 pub struct AgentHub {
@@ -332,6 +510,8 @@ pub struct AgentHub {
     proposal_permits: Arc<Semaphore>,
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
+    /// Identifies this process's event sequence so cursors from an earlier run are detected.
+    epoch: String,
 }
 
 impl AgentHub {
@@ -345,11 +525,57 @@ impl AgentHub {
             proposal_permits: Arc::new(Semaphore::new(PROPOSAL_PERMITS)),
             store,
             ui,
+            epoch: uuid::Uuid::new_v4().simple().to_string(),
         })
     }
 
     pub fn proposal_permits(&self) -> Arc<Semaphore> {
         self.proposal_permits.clone()
+    }
+
+    /// The credential a run the app starts presents instead of the global token; it proves its session.
+    pub fn session_token(&self, session_id: &str) -> String {
+        let mut state = self.lock();
+        if let Some(token) = state
+            .session_tokens
+            .iter()
+            .find_map(|(token, session)| (session == session_id).then(|| token.clone()))
+        {
+            return token;
+        }
+        let token = crate::settings::random_token();
+        state
+            .session_tokens
+            .insert(token.clone(), session_id.to_owned());
+        token
+    }
+
+    /// A CLI that names its session itself keeps its credential under the new id.
+    pub fn rename_session_tokens(&self, from: &str, to: &str) {
+        for session in self.lock().session_tokens.values_mut() {
+            if session == from {
+                *session = to.to_owned();
+            }
+        }
+    }
+
+    pub fn revoke_session_token(&self, session_id: &str) {
+        self.lock()
+            .session_tokens
+            .retain(|_, session| session != session_id);
+    }
+
+    pub fn clear_session_tokens(&self) {
+        self.lock().session_tokens.clear();
+    }
+
+    pub(crate) fn authenticate_session(&self, presented: &str) -> Option<String> {
+        self.lock()
+            .session_tokens
+            .iter()
+            .find_map(|(token, session)| {
+                bool::from(presented.as_bytes().ct_eq(token.as_bytes())).then(|| session.clone())
+            })
     }
 
     /// The identity a granted window is bound to: a session rusty-teams started, else this connection.
@@ -461,6 +687,26 @@ impl AgentHub {
         }
     }
 
+    fn save_outcomes(&self, state: &HubState) {
+        let Ok(json) = serde_json::to_string(state.outcomes.unseen()) else {
+            return;
+        };
+        if let Err(error) = self.store.set_meta(OUTCOMES_KEY, &json) {
+            eprintln!("mcp: could not store unseen outcomes: {error}");
+        }
+    }
+
+    fn restore_outcomes(&self, state: &mut HubState) {
+        let unseen: Vec<UnseenOutcome> = self
+            .store
+            .meta(OUTCOMES_KEY)
+            .ok()
+            .flatten()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        state.outcomes.restore(unseen);
+    }
+
     fn restore_free_writing(&self, state: &mut HubState) {
         let now = Utc::now();
         let saved: HashMap<String, FreeWriting> = self
@@ -551,10 +797,7 @@ impl AgentHub {
     }
 
     pub fn needs_review(&self, conversation_id: &str, writer: Option<&str>) -> bool {
-        let granted = self.free_writing(conversation_id).is_some_and(|grant| {
-            grant.holder.is_none() || (writer.is_some() && grant.holder.as_deref() == writer)
-        });
-        self.policy().review && !granted
+        needs_review(&self.lock(), conversation_id, writer)
     }
 
     pub fn pending_proposal(&self, conversation_id: &str) -> Option<Proposal> {
@@ -590,6 +833,7 @@ impl AgentHub {
         let mut state = self.lock();
         self.restore_free_writing(&mut state);
         self.restore_revisions(&mut state);
+        self.restore_outcomes(&mut state);
         state.pending_meetings = meetings.into_iter().map(meeting_from_record).collect();
         if !state.pending_meetings.is_empty() {
             let _ = self.ui.send(UiEvent::MeetingProposalsChanged);
@@ -657,19 +901,69 @@ impl AgentHub {
                 .collect(),
             agent: proposal.agent.clone(),
             session_id: proposal.session_id.clone(),
+            writer: proposal.writer.clone(),
             created_at: proposal.created_at,
             state: PENDING_STATE.to_owned(),
             resolved_at: None,
         })?;
         let mut state = self.lock();
-        if state.revisions.remove(&proposal.conversation_id).is_some() {
-            self.save_revisions(&state);
+        let new_writer = scoped_writer(
+            &state,
+            proposal.writer.as_deref(),
+            proposal.session_id.as_deref(),
+        );
+        let replaced = state
+            .revisions
+            .get(&proposal.conversation_id)
+            .and_then(|revision| {
+                let old_writer = scoped_writer(
+                    &state,
+                    revision.writer.as_deref(),
+                    revision.session_id.as_deref(),
+                )?;
+                (Some(&old_writer) != new_writer.as_ref()).then(|| (revision.clone(), old_writer))
+            });
+        self.withdraw_revision(&mut state, &proposal.conversation_id);
+        if let Some((revision, old_writer)) = replaced {
+            push_event(
+                &mut state,
+                EventKind::ProposalResolved {
+                    proposal_id: revision.proposal_id.clone(),
+                    conversation_id: revision.conversation_id.clone(),
+                    outcome: Outcome::Superseded,
+                    feedback: None,
+                },
+            );
+            let seq = state.last_seq;
+            state.outcomes.record(UnseenOutcome {
+                seq,
+                proposal_id: revision.proposal_id,
+                conversation_id: revision.conversation_id,
+                kind: OutcomeKind::Message,
+                outcome: Outcome::Superseded.state().to_owned(),
+                feedback: None,
+                writer: Some(old_writer),
+                agent: revision.agent,
+                session_id: revision.session_id,
+            });
+            self.save_outcomes(&state);
         }
         if let Some(previous) = state
             .pending
             .insert(proposal.conversation_id.clone(), proposal.clone())
         {
-            self.finish(&mut state, &previous, Outcome::Superseded, None);
+            let same_writer = scoped_writer(
+                &state,
+                previous.writer.as_deref(),
+                previous.session_id.as_deref(),
+            ) == new_writer;
+            self.finish(
+                &mut state,
+                &previous,
+                Outcome::Superseded,
+                None,
+                same_writer,
+            );
         }
         let _ = self.ui.send(UiEvent::ProposalChanged(proposal.clone()));
         drop(state);
@@ -690,7 +984,7 @@ impl AgentHub {
         let Some(proposal) = state.pending.remove(&conversation_id) else {
             return false;
         };
-        self.finish(&mut state, &proposal, outcome, None);
+        self.finish(&mut state, &proposal, outcome, None, false);
         let _ = self.ui.send(UiEvent::ProposalRemoved { conversation_id });
         drop(state);
         self.wake.notify_waiters();
@@ -715,14 +1009,23 @@ impl AgentHub {
             &proposal,
             Outcome::RevisionRequested,
             Some(feedback.to_owned()),
+            false,
         );
         let revision = Revision {
             proposal_id: proposal.id.clone(),
             conversation_id: conversation_id.clone(),
             original_text: proposal.text.clone(),
+            mentions: proposal.mentions.clone(),
             feedback: feedback.to_owned(),
             agent: proposal.agent.clone(),
             session_id: proposal.session_id.clone(),
+            writer: scoped_writer(
+                &state,
+                proposal.writer.as_deref(),
+                proposal.session_id.as_deref(),
+            ),
+            reply_to_message_id: proposal.reply_to_message_id.clone(),
+            subject: proposal.subject.clone(),
             asked_at: now_millis(),
             delivered: false,
         };
@@ -737,15 +1040,36 @@ impl AgentHub {
         Some(revision)
     }
 
+    pub fn last_seq(&self) -> u64 {
+        self.lock().last_seq
+    }
+
     pub fn revision(&self, conversation_id: &str) -> Option<Revision> {
         self.lock().revisions.get(conversation_id).cloned()
     }
 
     /// The user discards the old draft while waiting; held feedback is then not sent either.
     pub fn dismiss_revision(&self, conversation_id: &str) {
-        let mut state = self.lock();
-        if state.revisions.remove(conversation_id).is_some() {
-            self.save_revisions(&state);
+        self.withdraw_revision(&mut self.lock(), conversation_id);
+    }
+
+    fn withdraw_revision(&self, state: &mut HubState, conversation_id: &str) {
+        if let Some(revision) = state.revisions.remove(conversation_id) {
+            state.events.retain(|event| !matches!(
+                &event.kind,
+                EventKind::ProposalResolved { proposal_id, outcome: Outcome::RevisionRequested, .. }
+                    if proposal_id == &revision.proposal_id
+            ));
+            self.save_revisions(state);
+            if state.outcomes.forget(&[revision.proposal_id.as_str()]) {
+                self.save_outcomes(state);
+            }
+            if let Err(error) = self
+                .store
+                .forget_agent_proposal_images(&revision.proposal_id)
+            {
+                eprintln!("mcp: could not remove revision images: {error}");
+            }
         }
     }
 
@@ -760,41 +1084,234 @@ impl AgentHub {
         };
         revision.delivered = true;
         self.save_revisions(&state);
+        if state.outcomes.forget(&[proposal_id]) {
+            self.save_outcomes(&state);
+        }
+        drop(state);
+        let _ = self.ui.send(UiEvent::AgentListening {
+            conversation_id: conversation_id.to_owned(),
+        });
+    }
+
+    /// Whether the agent that wrote this draft will hear the feedback: a session rusty-teams resumes, or a connection that called in just now.
+    pub fn revision_reaches_agent(&self, revision: &Revision) -> bool {
+        revision.delivered || self.revision_deadline(revision).is_some()
+    }
+
+    pub fn revision_deadline(&self, revision: &Revision) -> Option<Instant> {
+        if revision.delivered {
+            return None;
+        }
+        let state = self.lock();
+        let writer = scoped_writer(
+            &state,
+            revision.writer.as_deref(),
+            revision.session_id.as_deref(),
+        )?;
+        state
+            .outcomes
+            .deadline(&writer)
+            .filter(|deadline| *deadline > Instant::now())
+    }
+
+    /// Whether this writer polled or called in within the listening window.
+    pub fn listening(&self, writer: &str) -> bool {
+        self.lock().outcomes.listening(writer, Instant::now())
+    }
+
+    /// A poll proves the connection is still listening, even when nothing is delivered.
+    pub fn note_poll(&self, writers: &[String]) {
+        // Only the in-memory listening time changes, so this needs no store write.
+        self.lock().outcomes.touch(writers, Instant::now());
+    }
+
+    /// Marks the poll-delivered proposal outcomes as seen, the same as the legacy tool response
+    /// does, so a poll-only client neither repeats the work nor lets another writer take over.
+    pub fn poll_delivered(&self, proposal_ids: &[&str], writers: &[String]) {
+        self.forget_outcomes(proposal_ids, writers);
+    }
+
+    /// The writer a revision belongs to, also for one saved before writers were stored.
+    pub fn revision_writer(&self, revision: &Revision) -> Option<String> {
+        scoped_writer(
+            &self.lock(),
+            revision.writer.as_deref(),
+            revision.session_id.as_deref(),
+        )
+    }
+
+    /// Notes that these writers called in, and hands them what became of their earlier writes.
+    pub fn take_outcomes(&self, writers: &[String]) -> Vec<UnseenOutcome> {
+        self.take_readable_outcomes(writers, |_, _| true)
+    }
+
+    /// As `take_outcomes`, but only for conversations `readable` still allows by their actual kind.
+    pub fn take_readable_outcomes(
+        &self,
+        writers: &[String],
+        readable: impl Fn(&AgentPolicy, &str) -> bool,
+    ) -> Vec<UnseenOutcome> {
+        let mut state = self.lock();
+        let now = Instant::now();
+        let mut woke: Vec<String> = state
+            .revisions
+            .values()
+            .filter(|revision| {
+                revision
+                    .writer
+                    .as_ref()
+                    .is_some_and(|writer| writers.contains(writer))
+                    && !state
+                        .outcomes
+                        .listening(revision.writer.as_deref().unwrap_or_default(), now)
+            })
+            .map(|revision| revision.conversation_id.clone())
+            .collect();
+        state.outcomes.touch(writers, now);
+        let policy = effective_policy(&state);
+        let visible = state.outcomes.take(writers, |outcome| {
+            policy.enabled
+                && policy.can_read_any_kind(&outcome.conversation_id)
+                && readable(&policy, &outcome.conversation_id)
+        });
+        if !visible.is_empty() {
+            self.save_outcomes(&state);
+        }
+        let mut delivered = false;
+        for outcome in &visible {
+            if let Some(revision) =
+                state
+                    .revisions
+                    .get_mut(&outcome.conversation_id)
+                    .filter(|revision| {
+                        revision.proposal_id == outcome.proposal_id && !revision.delivered
+                    })
+            {
+                revision.delivered = true;
+                delivered = true;
+                woke.push(outcome.conversation_id.clone());
+            }
+        }
+        if delivered {
+            self.save_revisions(&state);
+        }
+        drop(state);
+        for conversation_id in woke {
+            let _ = self.ui.send(UiEvent::AgentListening { conversation_id });
+        }
+        visible
+    }
+
+    /// Drops unseen outcomes without marking a waiting revision delivered. Used when a
+    /// resumed app session already received the feedback in its prompt.
+    pub fn forget_unseen_outcomes(&self, proposal_ids: &[&str], writers: &[String]) {
+        let mut state = self.lock();
+        if state.outcomes.forget_seen(proposal_ids, writers) {
+            self.save_outcomes(&state);
+        }
+    }
+
+    /// Outcomes the agent already read as events need not reach it again.
+    pub fn forget_outcomes(&self, proposal_ids: &[&str], writers: &[String]) {
+        let mut state = self.lock();
+        if state.outcomes.forget_seen(proposal_ids, writers) {
+            self.save_outcomes(&state);
+        }
+        let mut delivered = Vec::new();
+        for revision in state.revisions.values_mut() {
+            if !revision.delivered
+                && proposal_ids.contains(&revision.proposal_id.as_str())
+                && revision
+                    .writer
+                    .as_ref()
+                    .is_some_and(|writer| writers.contains(writer))
+            {
+                revision.delivered = true;
+                delivered.push(revision.conversation_id.clone());
+            }
+        }
+        if !delivered.is_empty() {
+            self.save_revisions(&state);
+        }
+        drop(state);
+        for conversation_id in delivered {
+            let _ = self.ui.send(UiEvent::AgentListening { conversation_id });
+        }
     }
 
     pub fn add_reaction_proposal(
         &self,
         new: NewReactionProposal,
-    ) -> store::Result<ReactionProposal> {
+    ) -> Result<ReactionProposal, String> {
         let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         let reaction = ReactionProposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
             message_id: new.message_id,
-            emoji: new.emoji,
+            action: new.action,
             agent: new.agent,
             writer: new.writer,
             session_id: new.session_id,
             created_at: now_millis(),
             direct,
         };
-        self.store.insert_agent_reaction(&AgentReactionRecord {
-            id: reaction.id.clone(),
-            conversation_id: reaction.conversation_id.clone(),
-            message_id: reaction.message_id.clone(),
-            emoji: reaction.emoji.clone(),
-            agent: reaction.agent.clone(),
-            session_id: reaction.session_id.clone(),
-            created_at: reaction.created_at,
-            state: PENDING_STATE.to_owned(),
-            resolved_at: None,
-        })?;
         let mut state = self.lock();
-        if let Some(previous) = state
+        let key = reaction_key(&reaction);
+        let replaced = state
             .pending_reactions
-            .insert(reaction_key(&reaction), reaction.clone())
-        {
-            self.finish_reaction(&mut state, &previous, ReactionOutcome::Superseded);
+            .get(&key)
+            .map(|previous| previous.id.as_str());
+        if replaced.is_some_and(|id| state.executing_reactions.contains(id)) {
+            return Err("a message change is already in progress; wait for its result".to_owned());
+        }
+        self.store
+            .replace_agent_reaction(
+                &AgentReactionRecord {
+                    id: reaction.id.clone(),
+                    conversation_id: reaction.conversation_id.clone(),
+                    message_id: reaction.message_id.clone(),
+                    emoji: reaction.action.emoji().to_owned(),
+                    agent: reaction.agent.clone(),
+                    session_id: reaction.session_id.clone(),
+                    writer: reaction.writer.clone(),
+                    created_at: reaction.created_at,
+                    state: PENDING_STATE.to_owned(),
+                    resolved_at: None,
+                    action: reaction.action.name().to_owned(),
+                    text: match &reaction.action {
+                        MessageAction::Edit { text, .. } => Some(text.clone()),
+                        _ => None,
+                    },
+                    mentions: match &reaction.action {
+                        MessageAction::Edit { mentions, .. } => mentions
+                            .iter()
+                            .map(|mention| AgentProposalMention {
+                                user_id: mention.user_id.clone(),
+                                name: mention.name.clone(),
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    },
+                },
+                replaced,
+            )
+            .map_err(|error| error.to_string())?;
+        if let Some(previous) = state.pending_reactions.insert(key, reaction.clone()) {
+            let same_writer = scoped_writer(
+                &state,
+                previous.writer.as_deref(),
+                previous.session_id.as_deref(),
+            ) == scoped_writer(
+                &state,
+                reaction.writer.as_deref(),
+                reaction.session_id.as_deref(),
+            );
+            self.finish_reaction(
+                &mut state,
+                &previous,
+                ReactionOutcome::Superseded,
+                same_writer,
+            );
         }
         let _ = self
             .ui
@@ -802,6 +1319,60 @@ impl AgentHub {
         drop(state);
         self.wake.notify_waiters();
         Ok(reaction)
+    }
+
+    pub fn begin_reaction_execution(&self, reaction_id: &str) -> bool {
+        let mut state = self.lock();
+        state
+            .pending_reactions
+            .values()
+            .any(|reaction| reaction.id == reaction_id)
+            && state.executing_reactions.insert(reaction_id.to_owned())
+    }
+
+    pub fn begin_direct_reaction_execution(&self, reaction_id: &str) -> bool {
+        let mut state = self.lock();
+        let Some((key, reaction)) = state
+            .pending_reactions
+            .iter()
+            .find(|(_, reaction)| reaction.id == reaction_id && reaction.direct)
+        else {
+            return false;
+        };
+        if state.executing_reactions.contains(reaction_id) {
+            return false;
+        }
+        let can_write = crate::tools::conversation_kind(&self.store, &reaction.conversation_id)
+            .ok()
+            .flatten()
+            .is_some_and(|kind| {
+                effective_policy(&state).can_write(kind, &reaction.conversation_id)
+            });
+        if !can_write
+            || needs_review(
+                &state,
+                &reaction.conversation_id,
+                reaction.writer.as_deref(),
+            )
+        {
+            let key = key.clone();
+            if let Some(reaction) = state.pending_reactions.get_mut(&key) {
+                reaction.direct = false;
+                let _ = self
+                    .ui
+                    .send(UiEvent::ReactionProposalChanged(reaction.clone()));
+            }
+            return false;
+        }
+        state.executing_reactions.insert(reaction_id.to_owned())
+    }
+
+    pub fn release_reaction_execution(&self, reaction_id: &str) {
+        self.lock().executing_reactions.remove(reaction_id);
+    }
+
+    pub fn reaction_is_executing(&self, reaction_id: &str) -> bool {
+        self.lock().executing_reactions.contains(reaction_id)
     }
 
     pub fn resolve_reaction(&self, reaction_id: &str, outcome: ReactionOutcome) -> bool {
@@ -814,10 +1385,28 @@ impl AgentHub {
         else {
             return false;
         };
-        let Some(reaction) = state.pending_reactions.remove(&key) else {
+        if state.executing_reactions.contains(reaction_id) && outcome != ReactionOutcome::Accepted {
             return false;
-        };
-        self.finish_reaction(&mut state, &reaction, outcome);
+        }
+        let stored =
+            self.store
+                .set_agent_reaction_state(reaction_id, outcome.state(), Some(now_millis()));
+        if !matches!(stored, Ok(true)) {
+            state.executing_reactions.remove(reaction_id);
+            if let Some(reaction) = state.pending_reactions.get_mut(&key) {
+                reaction.direct = false;
+                let _ = self
+                    .ui
+                    .send(UiEvent::ReactionProposalChanged(reaction.clone()));
+            }
+            return false;
+        }
+        state.executing_reactions.remove(reaction_id);
+        let reaction = state
+            .pending_reactions
+            .remove(&key)
+            .expect("proposal exists while locked");
+        self.finish_reaction(&mut state, &reaction, outcome, false);
         let _ = self.ui.send(UiEvent::ReactionProposalRemoved {
             conversation_id: reaction.conversation_id,
             message_id: reaction.message_id,
@@ -841,6 +1430,17 @@ impl AgentHub {
     }
 
     pub fn push_caption(&self, conversation_id: &str, caption_id: &str, speaker: &str, text: &str) {
+        self.push_call_caption(conversation_id, 0, caption_id, speaker, text);
+    }
+
+    pub fn push_call_caption(
+        &self,
+        conversation_id: &str,
+        call_id: u64,
+        caption_id: &str,
+        speaker: &str,
+        text: &str,
+    ) {
         let mut state = self.lock();
         let lines = state
             .captions
@@ -853,8 +1453,10 @@ impl AgentHub {
             at: now_millis(),
         };
         match lines.back_mut() {
-            Some(last) if last.caption_id == caption_id => *last = line,
-            _ => lines.push_back(line),
+            Some((owner, last)) if *owner == call_id && last.caption_id == caption_id => {
+                *last = line
+            }
+            _ => lines.push_back((call_id, line)),
         }
         if lines.len() > CAPTION_CAPACITY {
             lines.pop_front();
@@ -865,8 +1467,18 @@ impl AgentHub {
         self.lock()
             .captions
             .get(conversation_id)
-            .map(|lines| lines.iter().cloned().collect())
+            .map(|lines| lines.iter().map(|(_, line)| line.clone()).collect())
             .unwrap_or_default()
+    }
+
+    pub fn clear_call_captions(&self, conversation_id: &str, call_id: u64) {
+        let mut state = self.lock();
+        if let Some(lines) = state.captions.get_mut(conversation_id) {
+            lines.retain(|(owner, _)| *owner != call_id);
+            if lines.is_empty() {
+                state.captions.remove(conversation_id);
+            }
+        }
     }
 
     pub fn clear_captions(&self, conversation_id: &str) {
@@ -904,15 +1516,109 @@ impl AgentHub {
             }
             return;
         }
-        self.push(EventKind::NewMessage {
-            conversation_id: conversation_id.to_owned(),
-            message_id: message_id.to_owned(),
-            sender,
-            preview: preview.to_owned(),
-        });
+        self.push_at(
+            EventKind::NewMessage {
+                conversation_id: conversation_id.to_owned(),
+                message_id: message_id.to_owned(),
+                sender,
+                preview: preview.to_owned(),
+            },
+            created_at,
+        );
+    }
+
+    /// The latest sequence number, used as the cursor for "start from now".
+    pub fn events_cursor(&self) -> u64 {
+        self.lock().last_seq
+    }
+
+    /// Identifies this process's event sequence; cursors carry it to detect restarts.
+    pub fn events_epoch(&self) -> &str {
+        &self.epoch
+    }
+
+    /// Events after `since` with their strict visibility, plus whether the ring buffer had
+    /// already dropped events the caller asked for. Events with a failed lookup are returned as
+    /// `Unknown` so the subscription can decide whether they are in scope. `writers` narrows
+    /// revision feedback to the connection it was addressed to, as the wait tool does.
+    pub(crate) fn events_since(
+        &self,
+        since: u64,
+        writers: Option<&[String]>,
+    ) -> (Vec<ScannedEvent>, bool) {
+        let state = self.lock();
+        let policy = effective_policy(&state);
+        let dropped = state
+            .events
+            .front()
+            .is_some_and(|first| first.seq > since.saturating_add(1));
+        let events = state
+            .events
+            .iter()
+            .filter(|event| event.seq > since)
+            .map(|event| ScannedEvent {
+                event: event.clone(),
+                // Feedback addressed to another writer is hidden, not skipped: the scan must
+                // still move past it or an empty poll would report truncation forever.
+                visibility: if !revision_addressed_to(event, &state, writers) {
+                    EventVisibility::Hidden
+                } else {
+                    match event.kind.visible_to_events(&self.store, &policy) {
+                        Ok(true) => EventVisibility::Visible,
+                        Ok(false) => EventVisibility::Hidden,
+                        Err(()) => EventVisibility::Unknown,
+                    }
+                },
+            })
+            .collect();
+        (events, dropped)
+    }
+
+    /// Whether the current policy allows subscribing to events, optionally narrowed to one chat.
+    pub fn events_authorized(&self, conversation_id: Option<&str>, meeting_events: bool) -> bool {
+        let state = self.lock();
+        let policy = effective_policy(&state);
+        if meeting_events {
+            return policy.can_organize_meetings();
+        }
+        conversation_id.map_or(policy.enabled, |id| {
+            conversation_readable(&self.store, &policy, id)
+        })
+    }
+
+    /// Whether one conversation is readable under the current policy.
+    pub fn conversation_authorized(&self, conversation_id: &str) -> bool {
+        self.conversation_access(conversation_id).unwrap_or(false)
+    }
+
+    /// Fallible readability check for event polling: a lookup failure is distinct from a denial.
+    pub(crate) fn conversation_access(&self, conversation_id: &str) -> Result<bool, ()> {
+        conversation_access(
+            &self.store,
+            &effective_policy(&self.lock()),
+            conversation_id,
+        )
     }
 
     pub async fn wait_events(&self, since: Option<u64>, timeout: Duration) -> (Vec<Event>, u64) {
+        self.wait_events_scoped(since, timeout, None).await
+    }
+
+    pub async fn wait_events_for(
+        &self,
+        since: Option<u64>,
+        timeout: Duration,
+        writers: &[String],
+    ) -> (Vec<Event>, u64) {
+        self.wait_events_scoped(since, timeout, Some(writers)).await
+    }
+
+    async fn wait_events_scoped(
+        &self,
+        since: Option<u64>,
+        timeout: Duration,
+        writers: Option<&[String]>,
+    ) -> (Vec<Event>, u64) {
         let deadline = tokio::time::Instant::now() + timeout;
         let last_seq = self.lock().last_seq;
         let mut cursor = match since {
@@ -924,7 +1630,7 @@ impl AgentHub {
             let notified = self.wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let (events, next) = self.events_after(cursor);
+            let (events, next) = self.events_after(cursor, writers);
             if !events.is_empty() {
                 return (events, next);
             }
@@ -1001,7 +1707,7 @@ impl AgentHub {
         let _ = self.ui.send(UiEvent::MeetingProposalsChanged);
     }
 
-    fn events_after(&self, cursor: u64) -> (Vec<Event>, u64) {
+    fn events_after(&self, cursor: u64, writers: Option<&[String]>) -> (Vec<Event>, u64) {
         let state = self.lock();
         let policy = effective_policy(&state);
         let events = state
@@ -1009,6 +1715,7 @@ impl AgentHub {
             .iter()
             .filter(|event| event.seq > cursor)
             .filter(|event| event.kind.visible(&policy))
+            .filter(|event| revision_addressed_to(event, &state, writers))
             .cloned()
             .collect();
         (events, state.last_seq.max(cursor))
@@ -1019,7 +1726,7 @@ impl AgentHub {
         let Some(proposal) = state.pending.remove(conversation_id) else {
             return;
         };
-        self.finish(&mut state, &proposal, Outcome::Stale, None);
+        self.finish(&mut state, &proposal, Outcome::Stale, None, false);
         let _ = self.ui.send(UiEvent::ProposalStale(proposal));
         drop(state);
         self.wake.notify_waiters();
@@ -1030,22 +1737,57 @@ impl AgentHub {
         state: &mut HubState,
         reaction: &ReactionProposal,
         outcome: ReactionOutcome,
+        suppress_outcome: bool,
     ) {
-        if let Err(error) =
-            self.store
-                .set_agent_reaction_state(&reaction.id, outcome.state(), Some(now_millis()))
-        {
-            eprintln!("mcp: could not store reaction proposal state: {error}");
-        }
-        push_event(
-            state,
-            EventKind::ReactionResolved {
-                proposal_id: reaction.id.clone(),
-                conversation_id: reaction.conversation_id.clone(),
-                message_id: reaction.message_id.clone(),
+        let (proposal_id, conversation_id, message_id) = (
+            reaction.id.clone(),
+            reaction.conversation_id.clone(),
+            reaction.message_id.clone(),
+        );
+        let event = match reaction.action {
+            MessageAction::React { .. } => EventKind::ReactionResolved {
+                proposal_id,
+                conversation_id,
+                message_id,
                 outcome,
             },
+            _ => EventKind::MessageChangeResolved {
+                proposal_id,
+                conversation_id,
+                message_id,
+                action: reaction.action.name(),
+                outcome,
+            },
+        };
+        push_event(state, event);
+        let writer = scoped_writer(
+            state,
+            reaction.writer.as_deref(),
+            reaction.session_id.as_deref(),
         );
+        if reaction.direct || suppress_outcome || writer.is_none() {
+            return;
+        }
+        let message_id = reaction.message_id.clone();
+        let kind = match reaction.action {
+            MessageAction::React { .. } => OutcomeKind::Reaction { message_id },
+            _ => OutcomeKind::MessageChange {
+                message_id,
+                action: reaction.action.name().to_owned(),
+            },
+        };
+        state.outcomes.record(UnseenOutcome {
+            seq: state.last_seq,
+            proposal_id: reaction.id.clone(),
+            conversation_id: reaction.conversation_id.clone(),
+            kind,
+            outcome: outcome.state().to_owned(),
+            feedback: None,
+            writer,
+            agent: reaction.agent.clone(),
+            session_id: reaction.session_id.clone(),
+        });
+        self.save_outcomes(state);
     }
 
     fn finish(
@@ -1054,6 +1796,7 @@ impl AgentHub {
         proposal: &Proposal,
         outcome: Outcome,
         feedback: Option<String>,
+        suppress_outcome: bool,
     ) {
         if let Err(error) =
             self.store
@@ -1067,13 +1810,38 @@ impl AgentHub {
                 proposal_id: proposal.id.clone(),
                 conversation_id: proposal.conversation_id.clone(),
                 outcome,
-                feedback,
+                feedback: feedback.clone(),
             },
         );
+        let writer = scoped_writer(
+            state,
+            proposal.writer.as_deref(),
+            proposal.session_id.as_deref(),
+        );
+        if proposal.direct || suppress_outcome || writer.is_none() {
+            return;
+        }
+        state.outcomes.record(UnseenOutcome {
+            seq: state.last_seq,
+            proposal_id: proposal.id.clone(),
+            conversation_id: proposal.conversation_id.clone(),
+            kind: OutcomeKind::Message,
+            outcome: outcome.state().to_owned(),
+            feedback,
+            writer,
+            agent: proposal.agent.clone(),
+            session_id: proposal.session_id.clone(),
+        });
+        self.save_outcomes(state);
     }
 
     fn push(&self, kind: EventKind) {
         push_event(&mut self.lock(), kind);
+        self.wake.notify_waiters();
+    }
+
+    fn push_at(&self, kind: EventKind, at: DateTime<Utc>) {
+        push_event_at(&mut self.lock(), kind, at);
         self.wake.notify_waiters();
     }
 
@@ -1082,6 +1850,19 @@ impl AgentHub {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// A draft from before writers were stored still belongs to its session when rusty-teams registered it.
+fn scoped_writer(
+    state: &HubState,
+    writer: Option<&str>,
+    session_id: Option<&str>,
+) -> Option<String> {
+    writer.map(str::to_owned).or_else(|| {
+        session_id
+            .filter(|session_id| state.app_sessions.contains_key(*session_id))
+            .map(|session_id| format!("session:{session_id}"))
+    })
 }
 
 fn effective_policy(state: &HubState) -> AgentPolicy {
@@ -1112,6 +1893,10 @@ fn now_millis() -> DateTime<Utc> {
 }
 
 fn push_event(state: &mut HubState, kind: EventKind) {
+    push_event_at(state, kind, Utc::now());
+}
+
+fn push_event_at(state: &mut HubState, kind: EventKind, at: DateTime<Utc>) {
     state.last_seq += 1;
     if state.events.len() == EVENT_CAPACITY {
         state.events.pop_front();
@@ -1119,7 +1904,20 @@ fn push_event(state: &mut HubState, kind: EventKind) {
     state.events.push_back(Event {
         seq: state.last_seq,
         kind,
+        at,
+        id: uuid::Uuid::new_v4().simple().to_string(),
     });
+}
+
+fn needs_review(state: &HubState, conversation_id: &str, writer: Option<&str>) -> bool {
+    let granted = state
+        .free_writing
+        .get(conversation_id)
+        .is_some_and(|grant| {
+            grant.until > Utc::now()
+                && (grant.holder.is_none() || grant.holder.as_deref() == writer)
+        });
+    state.policy.review && !granted
 }
 
 fn reaction_key(reaction: &ReactionProposal) -> (String, String) {
@@ -1142,12 +1940,35 @@ fn reaction_from_record(record: AgentReactionRecord) -> ReactionProposal {
         id: record.id,
         conversation_id: record.conversation_id,
         message_id: record.message_id,
-        emoji: record.emoji,
+        action: action_from_record(record.action, record.emoji, record.text, record.mentions),
         agent: record.agent,
-        writer: None,
+        writer: record.writer,
         session_id: record.session_id,
         created_at: record.created_at,
         direct: false,
+    }
+}
+
+fn action_from_record(
+    action: String,
+    emoji: String,
+    text: Option<String>,
+    mentions: Vec<AgentProposalMention>,
+) -> MessageAction {
+    match action.as_str() {
+        "unreact" => MessageAction::Unreact { emoji },
+        "edit" => MessageAction::Edit {
+            text: text.unwrap_or_default(),
+            mentions: mentions
+                .into_iter()
+                .map(|mention| ProposalMention {
+                    user_id: mention.user_id,
+                    name: mention.name,
+                })
+                .collect(),
+        },
+        "delete" => MessageAction::Delete,
+        _ => MessageAction::React { emoji },
     }
 }
 
@@ -1207,7 +2028,7 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
             .collect(),
         free_writing_ask: None,
         agent: record.agent,
-        writer: None,
+        writer: record.writer,
         session_id: record.session_id,
         created_at: record.created_at,
         direct: false,
@@ -1256,10 +2077,71 @@ mod tests {
         hub.add_reaction_proposal(NewReactionProposal {
             conversation_id: conversation_id.to_owned(),
             message_id: message_id.to_owned(),
-            emoji: "\u{1F44D}".to_owned(),
+            action: MessageAction::React {
+                emoji: "\u{1F44D}".to_owned(),
+            },
             ..NewReactionProposal::default()
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_dispatched_change_cannot_be_replaced_or_discarded() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let change = |action| NewReactionProposal {
+            conversation_id: "c1".to_owned(),
+            message_id: "m1".to_owned(),
+            action,
+            ..NewReactionProposal::default()
+        };
+        let first = hub
+            .add_reaction_proposal(change(MessageAction::Delete))
+            .unwrap();
+        assert!(hub.begin_reaction_execution(&first.id));
+        assert!(
+            hub.add_reaction_proposal(change(MessageAction::Delete))
+                .is_err()
+        );
+        assert!(!hub.resolve_reaction(&first.id, ReactionOutcome::Discarded));
+        assert!(hub.resolve_reaction(&first.id, ReactionOutcome::Accepted));
+        assert!(
+            hub.add_reaction_proposal(change(MessageAction::Delete))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_queued_direct_delete_goes_to_review_if_the_window_closes() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        store
+            .upsert_chats(&[store::ChatRecord {
+                id: "c1".to_owned(),
+                ..store::ChatRecord::default()
+            }])
+            .unwrap();
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() + chrono::Duration::minutes(1),
+            None,
+            None,
+            true,
+        );
+        let make_change = || NewReactionProposal {
+            conversation_id: "c1".to_owned(),
+            message_id: "m1".to_owned(),
+            action: MessageAction::Delete,
+            direct: true,
+            ..NewReactionProposal::default()
+        };
+        let direct = hub.add_reaction_proposal(make_change()).unwrap();
+        assert!(direct.direct);
+        assert!(hub.begin_direct_reaction_execution(&direct.id));
+        hub.release_reaction_execution(&direct.id);
+
+        hub.stop_free_writing("c1");
+        assert!(!hub.begin_direct_reaction_execution(&direct.id));
+        assert!(!hub.pending_reactions("c1")[0].direct);
+        assert!(hub.begin_reaction_execution(&direct.id));
     }
 
     #[test]
@@ -1379,7 +2261,7 @@ mod tests {
         );
         assert!(hub.needs_review("c1", claude));
         let kinds: Vec<Option<DateTime<Utc>>> = hub
-            .events_after(0)
+            .events_after(0, None)
             .0
             .into_iter()
             .filter_map(|event| match event.kind {
@@ -1475,10 +2357,10 @@ mod tests {
         assert!(!policy.calendar);
         let saved = hub.saved_policy();
         assert!(!saved.enabled && saved.calendar && saved.granted.is_empty());
-        let cursor = hub.events_after(0).1;
+        let cursor = hub.events_after(0, None).1;
         hub.stop_free_writing("c1");
         assert!(!hub.policy().enabled);
-        let (events, _) = hub.events_after(cursor);
+        let (events, _) = hub.events_after(cursor, None);
         assert!(events.is_empty());
         hub.set_policy(AgentPolicy {
             enabled: true,
@@ -1492,9 +2374,9 @@ mod tests {
             None,
             true,
         );
-        let cursor = hub.events_after(0).1;
+        let cursor = hub.events_after(0, None).1;
         hub.stop_free_writing("c1");
-        let (events, _) = hub.events_after(cursor);
+        let (events, _) = hub.events_after(cursor, None);
         assert_eq!(events.len(), 1);
     }
 
@@ -1562,6 +2444,217 @@ mod tests {
         assert!(ui.try_recv().is_err());
     }
 
+    fn write_as(hub: &AgentHub, conversation_id: &str, writer: &str) -> Proposal {
+        hub.add_proposal(NewProposal {
+            conversation_id: conversation_id.to_owned(),
+            text: "hi".to_owned(),
+            agent: Some("claude".to_owned()),
+            writer: Some(writer.to_owned()),
+            ..NewProposal::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_draft_from_another_writer_tells_the_first_its_feedback_was_superseded() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let first = write_as(&hub, "c1", "connection:a");
+        hub.request_revision(&first.id, "shorter").unwrap();
+        write_as(&hub, "c1", "connection:b");
+        let outcomes = hub.take_outcomes(&["connection:a".to_owned()]);
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].proposal_id, first.id);
+        assert_eq!(outcomes[0].outcome, "superseded");
+        assert!(hub.revision("c1").is_none());
+    }
+
+    #[test]
+    fn a_new_draft_from_the_same_writer_withdraws_its_feedback_silently() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let first = write_as(&hub, "c1", "connection:a");
+        hub.request_revision(&first.id, "shorter").unwrap();
+        write_as(&hub, "c1", "connection:a");
+        assert!(hub.take_outcomes(&["connection:a".to_owned()]).is_empty());
+    }
+
+    #[test]
+    fn a_draft_stored_without_writer_still_belongs_to_its_registered_session() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        hub.set_app_sessions(HashMap::from([(
+            "s1".to_owned(),
+            Some("claude".to_owned()),
+        )]));
+        let proposal = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".to_owned(),
+                text: "hi".to_owned(),
+                session_id: Some("s1".to_owned()),
+                ..NewProposal::default()
+            })
+            .unwrap();
+        let revision = hub.request_revision(&proposal.id, "shorter").unwrap();
+        assert_eq!(revision.writer.as_deref(), Some("session:s1"));
+        assert_eq!(hub.take_outcomes(&["session:s1".to_owned()]).len(), 1);
+    }
+
+    #[test]
+    fn a_result_waits_while_its_conversation_is_not_readable() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let proposal = write_as(&hub, "c1", "connection:a");
+        assert!(hub.resolve(&proposal.id, Outcome::Sent));
+        let mine = ["connection:a".to_owned()];
+        assert!(hub.take_readable_outcomes(&mine, |_, _| false).is_empty());
+        assert_eq!(hub.take_readable_outcomes(&mine, |_, _| true).len(), 1);
+    }
+
+    #[test]
+    fn an_agent_that_did_not_wait_hears_the_requested_change_on_its_next_call() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let proposal = write_as(&hub, "c1", "connection:a");
+        hub.request_revision(&proposal.id, "shorter").unwrap();
+        let mine = vec!["connection:a".to_owned()];
+        let outcomes = hub.take_outcomes(&mine);
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].outcome, "revision_requested");
+        assert_eq!(outcomes[0].feedback.as_deref(), Some("shorter"));
+        assert!(hub.take_outcomes(&mine).is_empty());
+    }
+
+    #[test]
+    fn sent_and_discarded_reach_the_writer_but_its_own_replacement_does_not() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let first = write_as(&hub, "c1", "connection:a");
+        let second = write_as(&hub, "c1", "connection:a");
+        assert!(hub.resolve(&second.id, Outcome::Discarded));
+        let sent = write_as(&hub, "c2", "connection:a");
+        assert!(hub.resolve(&sent.id, Outcome::Sent));
+        let outcomes = hub.take_outcomes(&["connection:a".to_owned()]);
+        let seen: Vec<(&str, &str)> = outcomes
+            .iter()
+            .map(|outcome| (outcome.proposal_id.as_str(), outcome.outcome.as_str()))
+            .collect();
+        assert!(!seen.iter().any(|(id, _)| *id == first.id));
+        assert!(seen.contains(&(second.id.as_str(), "discarded")));
+        assert!(seen.contains(&(sent.id.as_str(), "sent")));
+    }
+
+    #[test]
+    fn a_reviewed_reaction_reports_its_outcome_too() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let reaction = hub
+            .add_reaction_proposal(NewReactionProposal {
+                conversation_id: "c1".to_owned(),
+                message_id: "m1".to_owned(),
+                action: MessageAction::Delete,
+                writer: Some("connection:a".to_owned()),
+                ..NewReactionProposal::default()
+            })
+            .unwrap();
+        assert!(hub.resolve_reaction(&reaction.id, ReactionOutcome::Discarded));
+        let outcomes = hub.take_outcomes(&["connection:a".to_owned()]);
+        assert_eq!(outcomes.len(), 1);
+        let event = outcomes[0].to_event();
+        assert_eq!(event["type"], "message_change_resolved");
+        assert_eq!(event["action"], "delete");
+        assert_eq!(event["outcome"], "discarded");
+    }
+
+    #[test]
+    fn unseen_outcomes_survive_a_restart() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let proposal = write_as(&hub, "c1", "session:a");
+        hub.request_revision(&proposal.id, "shorter").unwrap();
+        let (sender, _receiver) = unbounded_channel();
+        let restarted = AgentHub::new(store, open_policy(), sender);
+        restarted.restore_pending().unwrap();
+        let outcomes = restarted.take_outcomes(&["session:a".to_owned()]);
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].proposal_id, proposal.id);
+    }
+
+    #[test]
+    fn only_the_originating_connection_can_claim_the_feedback() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let proposal = write_as(&hub, "c1", "connection:a");
+        let revision = hub.request_revision(&proposal.id, "shorter").unwrap();
+        assert!(!hub.revision_reaches_agent(&revision));
+        assert!(hub.take_outcomes(&["connection:b".to_owned()]).is_empty());
+        let outcomes = hub.take_outcomes(&["connection:a".to_owned()]);
+        assert_eq!(outcomes.len(), 1);
+        assert!(hub.revision_reaches_agent(&hub.revision("c1").unwrap()));
+    }
+
+    #[test]
+    fn dismissing_the_bar_withdraws_the_feedback() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let proposal = write_as(&hub, "c1", "connection:a");
+        hub.request_revision(&proposal.id, "shorter").unwrap();
+        hub.dismiss_revision("c1");
+        assert!(hub.take_outcomes(&["connection:a".to_owned()]).is_empty());
+    }
+
+    #[test]
+    fn cursor_feedback_is_visible_only_to_its_writer_and_can_be_withdrawn() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let proposal = write_as(&hub, "c1", "connection:a");
+        let cursor = hub.events_after(0, None).1;
+        hub.request_revision(&proposal.id, "shorter").unwrap();
+        let other = ["connection:b".to_owned()];
+        let writer = ["connection:a".to_owned()];
+        assert!(hub.events_after(cursor, Some(&other)).0.is_empty());
+        assert_eq!(hub.events_after(cursor, Some(&writer)).0.len(), 1);
+        hub.dismiss_revision("c1");
+        assert!(hub.events_after(cursor, Some(&writer)).0.is_empty());
+    }
+
+    #[test]
+    fn a_replacement_by_another_writer_is_reported() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let previous = write_as(&hub, "c1", "connection:a");
+        write_as(&hub, "c1", "connection:b");
+        let outcomes = hub.take_outcomes(&["connection:a".to_owned()]);
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].proposal_id, previous.id);
+        assert_eq!(outcomes[0].outcome, "superseded");
+    }
+
+    #[test]
+    fn a_pending_proposal_keeps_its_writer_through_a_restart() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let proposal = write_as(&hub, "c1", "session:a");
+        let (sender, _receiver) = unbounded_channel();
+        let restarted = AgentHub::new(store, open_policy(), sender);
+        restarted.restore_pending().unwrap();
+        assert_eq!(
+            restarted.pending_proposal("c1").unwrap().writer.as_deref(),
+            Some("session:a")
+        );
+        restarted.resolve(&proposal.id, Outcome::Discarded);
+        assert!(
+            restarted
+                .take_outcomes(&["session:b".to_owned()])
+                .is_empty()
+        );
+        assert_eq!(restarted.take_outcomes(&["session:a".to_owned()]).len(), 1);
+    }
+
+    #[test]
+    fn the_bar_knows_whether_the_writer_is_still_calling_in() {
+        let (hub, mut ui, _store) = hub_with(open_policy());
+        let proposal = write_as(&hub, "c1", "connection:a");
+        let revision = hub.request_revision(&proposal.id, "shorter").unwrap();
+        assert!(!hub.revision_reaches_agent(&revision));
+        while ui.try_recv().is_ok() {}
+        hub.take_outcomes(&["connection:a".to_owned()]);
+        assert!(hub.revision_reaches_agent(&revision));
+        assert_eq!(
+            ui.try_recv().unwrap(),
+            UiEvent::AgentListening {
+                conversation_id: "c1".to_owned()
+            }
+        );
+    }
+
     #[test]
     fn resolve_clears_the_proposal_and_notifies_the_ui() {
         let (hub, mut ui, store) = hub_with(open_policy());
@@ -1606,6 +2699,20 @@ mod tests {
             receiver.try_recv().unwrap(),
             UiEvent::ProposalChanged(proposal)
         );
+    }
+
+    #[test]
+    fn ending_a_meeting_removes_only_its_captions_from_a_shared_thread() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        hub.push_call_caption("channel", 1, "1", "Ana", "First");
+        hub.push_call_caption("channel", 2, "1", "Bo", "Second");
+        assert_eq!(hub.live_captions("channel").len(), 2);
+        hub.clear_call_captions("channel", 1);
+        let remaining = hub.live_captions("channel");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].text, "Second");
+        hub.clear_call_captions("channel", 2);
+        assert!(hub.live_captions("channel").is_empty());
     }
 
     #[test]
@@ -1758,6 +2865,48 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_or_delete_survives_a_restart_and_reports_its_action() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let edit = hub
+            .add_reaction_proposal(NewReactionProposal {
+                conversation_id: "c1".to_owned(),
+                message_id: "m1".to_owned(),
+                action: MessageAction::Edit {
+                    text: "green now, @Ada".to_owned(),
+                    mentions: vec![ProposalMention {
+                        user_id: "user-ada".to_owned(),
+                        name: "Ada".to_owned(),
+                    }],
+                },
+                ..NewReactionProposal::default()
+            })
+            .unwrap();
+        let delete = hub
+            .add_reaction_proposal(NewReactionProposal {
+                conversation_id: "c1".to_owned(),
+                message_id: "m2".to_owned(),
+                action: MessageAction::Delete,
+                ..NewReactionProposal::default()
+            })
+            .unwrap();
+        let (sender, _receiver) = unbounded_channel();
+        let restored = AgentHub::new(store, open_policy(), sender);
+        restored.restore_pending().unwrap();
+        let mut pending = restored.pending_reactions("c1");
+        pending.sort_by(|left, right| left.message_id.cmp(&right.message_id));
+        assert_eq!(pending, [edit.clone(), delete]);
+        assert!(restored.resolve_reaction(&edit.id, ReactionOutcome::Discarded));
+        assert!(matches!(
+            &restored.lock().events[0].kind,
+            EventKind::MessageChangeResolved {
+                action: "edit",
+                outcome: ReactionOutcome::Discarded,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn restore_pending_reloads_reaction_proposals() {
         let (hub, _ui, store) = hub_with(open_policy());
         let reaction = react(&hub, "c1", "m1");
@@ -1825,6 +2974,7 @@ mod tests {
                 }],
                 agent: None,
                 session_id: None,
+                writer: None,
                 created_at: now_millis(),
                 state: "sent".to_owned(),
                 resolved_at: None,
@@ -1837,6 +2987,24 @@ mod tests {
             .unwrap();
         assert_eq!(store.agent_proposal_image_count(&kept.id).unwrap(), 1);
         assert_eq!(store.agent_proposal_image_count("old").unwrap(), 0);
+    }
+
+    #[test]
+    fn a_renamed_session_keeps_every_credential_and_revokes_them_together() {
+        let (hub, _receiver, _store) = hub_with(open_policy());
+        let launched = hub.session_token("launched");
+        let joined = hub.session_token("named-by-cli");
+        hub.rename_session_tokens("launched", "named-by-cli");
+        assert!([&launched, &joined].contains(&&hub.session_token("named-by-cli")));
+        for token in [&launched, &joined] {
+            assert_eq!(
+                hub.authenticate_session(token).as_deref(),
+                Some("named-by-cli")
+            );
+        }
+        hub.revoke_session_token("named-by-cli");
+        assert_eq!(hub.authenticate_session(&launched), None);
+        assert_eq!(hub.authenticate_session(&joined), None);
     }
 
     #[test]

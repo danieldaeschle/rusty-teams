@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::panic::Location;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags};
@@ -15,6 +15,10 @@ pub const LEGACY_DATA_DIR_NAME: &str = "ms-teams-linux";
 const DATABASE_FILE: &str = "cache.sqlite3";
 const SLOW_WAIT: Duration = Duration::from_millis(50);
 const SLOW_HOLD: Duration = Duration::from_millis(100);
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const WRITER_CACHE_SIZE_KIB: i64 = -16_000;
+const READER_CACHE_SIZE_KIB: i64 = -8_000;
+const JOURNAL_SIZE_LIMIT_BYTES: i64 = 67_108_864;
 const READERS: usize = 3;
 
 static SLOW_LOCK_REPORTER: OnceLock<fn(String)> = OnceLock::new();
@@ -36,12 +40,45 @@ pub fn default_database_path(account: &crate::account::Account) -> Result<PathBu
 
 pub struct Store {
     connection: Mutex<Connection>,
-    /// WAL lets these read while the writer holds `connection`; empty for an in-memory store.
-    readers: Vec<Mutex<Connection>>,
+    /// WAL lets these read while the writer holds `connection`; `None` for an in-memory store.
+    readers: Option<ReaderPool>,
     pub(crate) google_tokens: Mutex<HashMap<String, crate::calendar_accounts::CachedGoogleTokens>>,
     pub(crate) google_token_read_failures: Mutex<HashMap<String, Instant>>,
+    /// Held while the calendar accounts are saved, and from read to save in an update.
+    pub(crate) calendar_accounts_write: Mutex<()>,
     /// A guest org's cache keeps the app's settings in the home org's cache.
     pub(crate) app_settings: std::sync::OnceLock<std::sync::Arc<Store>>,
+}
+
+struct ReaderPool {
+    idle: Mutex<Vec<Connection>>,
+    available: Condvar,
+}
+
+impl ReaderPool {
+    fn new(connections: Vec<Connection>) -> Self {
+        ReaderPool {
+            idle: Mutex::new(connections),
+            available: Condvar::new(),
+        }
+    }
+
+    fn checkout(&self) -> Result<Connection> {
+        let mut idle = self.idle.lock().map_err(|_| Error::Poisoned)?;
+        loop {
+            if let Some(connection) = idle.pop() {
+                return Ok(connection);
+            }
+            idle = self.available.wait(idle).map_err(|_| Error::Poisoned)?;
+        }
+    }
+
+    fn checkin(&self, connection: Connection) {
+        if let Ok(mut idle) = self.idle.lock() {
+            idle.push(connection);
+            self.available.notify_one();
+        }
+    }
 }
 
 impl Store {
@@ -103,6 +140,7 @@ impl Store {
             })?;
         }
         let connection = Connection::open(path)?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         let mut store = Self::from_connection(connection)?;
         #[cfg(unix)]
@@ -110,9 +148,10 @@ impl Store {
             path: path.display().to_string(),
             source,
         })?;
-        store.readers = (0..READERS)
-            .map(|_| open_reader(path).map(Mutex::new))
+        let readers: Vec<Connection> = (0..READERS)
+            .map(|_| open_reader(path))
             .collect::<Result<_>>()?;
+        store.readers = Some(ReaderPool::new(readers));
         Ok(store)
     }
 
@@ -121,14 +160,19 @@ impl Store {
     }
 
     fn from_connection(mut connection: Connection) -> Result<Self> {
+        connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
+        connection.pragma_update(None, "temp_store", "MEMORY")?;
+        connection.pragma_update(None, "cache_size", WRITER_CACHE_SIZE_KIB)?;
+        connection.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES)?;
         migrations::migrate(&mut connection)?;
         Ok(Store {
             connection: Mutex::new(connection),
-            readers: Vec::new(),
+            readers: None,
             google_tokens: Mutex::new(HashMap::new()),
             google_token_read_failures: Mutex::new(HashMap::new()),
+            calendar_accounts_write: Mutex::new(()),
             app_settings: std::sync::OnceLock::new(),
         })
     }
@@ -144,7 +188,7 @@ impl Store {
         let location = Location::caller();
         let asked = Instant::now();
         let connection = self.connection.lock().map_err(|_| Error::Poisoned)?;
-        guard(connection, location, asked)
+        guard(GuardedConnection::Locked(connection), location, asked)
     }
 
     /// A read-only connection, so a long write elsewhere does not block the caller.
@@ -152,19 +196,19 @@ impl Store {
     pub(crate) fn read(&self) -> Result<StoreGuard<'_>> {
         let location = Location::caller();
         let asked = Instant::now();
-        let Some(first) = self.readers.first() else {
+        let Some(pool) = &self.readers else {
             let connection = self.connection.lock().map_err(|_| Error::Poisoned)?;
-            return guard(connection, location, asked);
+            return guard(GuardedConnection::Locked(connection), location, asked);
         };
-        let free = self
-            .readers
-            .iter()
-            .find_map(|reader| reader.try_lock().ok());
-        let connection = match free {
-            Some(connection) => connection,
-            None => first.lock().map_err(|_| Error::Poisoned)?,
-        };
-        guard(connection, location, asked)
+        let connection = pool.checkout()?;
+        guard(
+            GuardedConnection::Pooled {
+                pool,
+                connection: Some(connection),
+            },
+            location,
+            asked,
+        )
     }
 }
 
@@ -188,12 +232,22 @@ fn open_reader(path: &Path) -> Result<Connection> {
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
-    connection.busy_timeout(Duration::from_secs(5))?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    connection.pragma_update(None, "temp_store", "MEMORY")?;
+    connection.pragma_update(None, "cache_size", READER_CACHE_SIZE_KIB)?;
     Ok(connection)
 }
 
+enum GuardedConnection<'a> {
+    Locked(MutexGuard<'a, Connection>),
+    Pooled {
+        pool: &'a ReaderPool,
+        connection: Option<Connection>,
+    },
+}
+
 fn guard<'a>(
-    connection: MutexGuard<'a, Connection>,
+    connection: GuardedConnection<'a>,
     location: &'static Location<'static>,
     asked: Instant,
 ) -> Result<StoreGuard<'a>> {
@@ -213,7 +267,7 @@ fn guard<'a>(
 }
 
 pub(crate) struct StoreGuard<'a> {
-    connection: MutexGuard<'a, Connection>,
+    connection: GuardedConnection<'a>,
     location: &'static Location<'static>,
     taken: Instant,
 }
@@ -222,18 +276,33 @@ impl Deref for StoreGuard<'_> {
     type Target = Connection;
 
     fn deref(&self) -> &Connection {
-        &self.connection
+        match &self.connection {
+            GuardedConnection::Locked(connection) => connection,
+            GuardedConnection::Pooled { connection, .. } => connection
+                .as_ref()
+                .expect("pooled connection present until drop"),
+        }
     }
 }
 
 impl DerefMut for StoreGuard<'_> {
     fn deref_mut(&mut self) -> &mut Connection {
-        &mut self.connection
+        match &mut self.connection {
+            GuardedConnection::Locked(connection) => connection,
+            GuardedConnection::Pooled { connection, .. } => connection
+                .as_mut()
+                .expect("pooled connection present until drop"),
+        }
     }
 }
 
 impl Drop for StoreGuard<'_> {
     fn drop(&mut self) {
+        if let GuardedConnection::Pooled { pool, connection } = &mut self.connection
+            && let Some(connection) = connection.take()
+        {
+            pool.checkin(connection);
+        }
         let held = self.taken.elapsed();
         if held >= SLOW_HOLD {
             report_slow_lock(format!(
@@ -343,5 +412,118 @@ mod tests {
         writer.execute_batch("COMMIT;").unwrap();
         drop(writer);
         assert_eq!(store.meta("key").unwrap().as_deref(), Some("during"));
+    }
+
+    #[test]
+    fn writer_and_reader_connections_apply_tuning_pragmas() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(&directory.path().join("cache.sqlite3")).unwrap();
+        {
+            let writer = store.lock().unwrap();
+            let busy_timeout: i64 = writer
+                .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+                .unwrap();
+            let temp_store: i64 = writer
+                .pragma_query_value(None, "temp_store", |row| row.get(0))
+                .unwrap();
+            let cache_size: i64 = writer
+                .pragma_query_value(None, "cache_size", |row| row.get(0))
+                .unwrap();
+            let journal_size_limit: i64 = writer
+                .pragma_query_value(None, "journal_size_limit", |row| row.get(0))
+                .unwrap();
+            assert_eq!(busy_timeout, 5_000);
+            assert_eq!(temp_store, 2); // MEMORY
+            assert_eq!(cache_size, -16_000);
+            assert_eq!(journal_size_limit, 67_108_864);
+        }
+        {
+            let reader = store.read().unwrap();
+            let busy_timeout: i64 = reader
+                .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+                .unwrap();
+            let temp_store: i64 = reader
+                .pragma_query_value(None, "temp_store", |row| row.get(0))
+                .unwrap();
+            let cache_size: i64 = reader
+                .pragma_query_value(None, "cache_size", |row| row.get(0))
+                .unwrap();
+            assert_eq!(busy_timeout, 5_000);
+            assert_eq!(temp_store, 2); // MEMORY
+            assert_eq!(cache_size, -8_000);
+        }
+
+        let memory = Store::open_in_memory().unwrap();
+        let conn = memory.lock().unwrap();
+        let busy_timeout: i64 = conn
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+            .unwrap();
+        let temp_store: i64 = conn
+            .pragma_query_value(None, "temp_store", |row| row.get(0))
+            .unwrap();
+        let cache_size: i64 = conn
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .unwrap();
+        assert_eq!(busy_timeout, 5_000);
+        assert_eq!(temp_store, 2);
+        assert_eq!(cache_size, -16_000);
+    }
+
+    #[test]
+    fn reader_pool_avoids_head_of_line_blocking_and_handles_concurrency() {
+        use std::sync::{Arc, mpsc};
+        use std::time::Duration;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&directory.path().join("cache.sqlite3")).unwrap());
+        store.set_meta("k", "v").unwrap();
+
+        // Hold all three readers; release only the second while the first and third stay held.
+        // A waiting reader must take the freed connection instead of blocking behind the first.
+        let r1 = store.read().unwrap();
+        let r2 = store.read().unwrap();
+        let r3 = store.read().unwrap();
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (acquired_tx, acquired_rx) = mpsc::channel();
+        let store_for_waiter = Arc::clone(&store);
+        let waiter = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let guard = store_for_waiter.read().unwrap();
+            let value: String = guard
+                .query_row("SELECT value FROM meta WHERE key = 'k'", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(value, "v");
+            acquired_tx.send(()).unwrap();
+        });
+
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        drop(r2);
+        acquired_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("waiting reader must acquire freed reader without waiting on first reader");
+        drop(r1);
+        drop(r3);
+        waiter.join().unwrap();
+
+        // Concurrent readers and writers share the pool cleanly without deadlocking.
+        let mut handles = Vec::new();
+        for thread_idx in 0..12 {
+            let store = Arc::clone(&store);
+            handles.push(std::thread::spawn(move || {
+                for iter in 0..40 {
+                    if thread_idx == 0 && iter % 4 == 0 {
+                        store.set_meta("k", &format!("v-{iter}")).unwrap();
+                    } else {
+                        assert!(store.meta("k").unwrap().is_some());
+                    }
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
     }
 }

@@ -4,11 +4,15 @@ use serde_json::Value;
 use session::{Request, Session};
 
 use super::cookie_fetch::PersonalCookieTransport;
-use super::hosts::{conversations_backward_url, csa_updates_url, messages_url, thread_url};
+use super::hosts::{
+    CSA_FOLDERS_URL, conversations_backward_url, csa_updates_url, messages_backward_url,
+    messages_page_url, messages_url, thread_url,
+};
 use super::protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
 use crate::chat_listing::ConversationPage;
 use crate::error::{Error, Result as ChatResult};
 use crate::messages::{ConversationRef, MessageTransport, Messages, ensure_success};
+use crate::pins::{Folders, parse_folders};
 
 /// Read-only / write / realtime stages from the personal Teams plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +100,12 @@ pub fn sync_token_from_updates(body: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+pub async fn fetch_folders<T: MessageTransport>(transport: &T) -> ChatResult<Folders> {
+    let answer = transport.send(Request::get(CSA_FOLDERS_URL)).await?;
+    ensure_success(&answer)?;
+    parse_folders(&answer.body)
+}
+
 pub async fn fetch_updates<T: MessageTransport>(
     transport: &T,
     sync_token: Option<&str>,
@@ -107,6 +117,53 @@ pub async fn fetch_updates<T: MessageTransport>(
     Ok(answer.body)
 }
 
+const MESSAGES_PAGE_SIZE: usize = 50;
+
+/// One page of personal chatsvc messages plus the `_metadata.backwardLink` cursor for the next
+/// older page (kept on `teams.live.com`).
+#[derive(Debug, Clone, Default)]
+pub struct MessagesPage {
+    pub messages: Vec<Value>,
+    pub next_url: Option<String>,
+    /// Every message that changed since is in this page or a newer one: pages list by last change.
+    pub covered_from_ms: Option<i64>,
+}
+
+/// Fetches a single page of messages for `conversation_id`. Pass `None` for the newest page or
+/// a previous page's `next_url` to load older messages on demand.
+pub async fn fetch_messages_page<T: MessageTransport>(
+    transport: &T,
+    conversation_id: &str,
+    url: Option<&str>,
+) -> ChatResult<MessagesPage> {
+    let target = match url {
+        Some(cursor) => {
+            messages_backward_url(conversation_id, cursor).unwrap_or_else(|| cursor.to_owned())
+        }
+        None => messages_page_url(conversation_id, MESSAGES_PAGE_SIZE),
+    };
+    let answer = transport.send(Request::get(&target)).await?;
+    ensure_success(&answer)?;
+    let messages = native_messages_from_list(&answer.body);
+    let next_url = answer
+        .body
+        .pointer("/_metadata/backwardLink")
+        .and_then(Value::as_str)
+        .and_then(|link| messages_backward_url(conversation_id, link))
+        .filter(|link| link != &target);
+    let covered_from_ms = messages
+        .iter()
+        .filter_map(crate::chat_listing::change_ms)
+        .min();
+    Ok(MessagesPage {
+        messages,
+        next_url,
+        covered_from_ms,
+    })
+}
+
+/// Fetches messages using the legacy `messages_url` window so outbox reconciliation keeps the
+/// same coverage as before. Older pages for scrolling are loaded via [`fetch_messages_page`].
 pub async fn fetch_messages<T: MessageTransport>(
     transport: &T,
     conversation_id: &str,
@@ -347,6 +404,68 @@ mod tests {
         let messages = native_messages_from_list(&body);
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0]["messagetype"], "RichText/Html");
+    }
+
+    #[test]
+    fn personal_folders_reuse_csa_folder_parser() {
+        let body = json!({
+            "folderHierarchyVersion": 7,
+            "conversationFolderOrder": ["fav-1", "custom-1", "recent-1"],
+            "conversationFolders": [
+                {
+                    "id": "recent-1",
+                    "name": "Recent",
+                    "folderType": "RecentChats",
+                    "isDeleted": false,
+                    "isExpanded": true,
+                    "conversationFolderItems": []
+                },
+                {
+                    "id": "custom-1",
+                    "name": "Projects",
+                    "folderType": "UserCreated",
+                    "isDeleted": false,
+                    "isExpanded": false,
+                    "conversationFolderItems": [
+                        {"conversationId": "19:project-a@thread.v2"}
+                    ]
+                },
+                {
+                    "id": "fav-1",
+                    "name": "Favorites",
+                    "folderType": "Favorites",
+                    "isDeleted": false,
+                    "isExpanded": true,
+                    "conversationFolderItems": [
+                        {"conversationId": "19:fav-a@thread.v2"},
+                        {"conversationId": "48:notes"}
+                    ]
+                },
+                {
+                    "id": "teams-1",
+                    "name": "Teams and channels",
+                    "folderType": "TeamsAndChannels",
+                    "isDeleted": false,
+                    "isExpanded": true,
+                    "conversationFolderItems": []
+                }
+            ]
+        });
+        let parsed = parse_folders(&body).unwrap();
+        assert_eq!(parsed.hierarchy_version, 7);
+        assert_eq!(parsed.folders.len(), 3);
+        assert_eq!(parsed.folders[0].id, "fav-1");
+        assert_eq!(
+            parsed.folders[0].conversation_ids,
+            vec!["19:fav-a@thread.v2".to_owned(), "48:notes".to_owned()]
+        );
+        assert_eq!(parsed.folders[1].id, "custom-1");
+        assert!(!parsed.folders[1].expanded);
+        assert_eq!(
+            parsed.folders[1].conversation_ids,
+            vec!["19:project-a@thread.v2".to_owned()]
+        );
+        assert_eq!(parsed.folders[2].id, "recent-1");
     }
 
     #[test]

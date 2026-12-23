@@ -10,9 +10,36 @@ use crate::matte::refine;
 const WIDTH: usize = 648;
 const HEIGHT: usize = 362;
 
-fn gpu() -> Option<GpuEffects> {
+/// Serializes GPU hardware tests in this module so sibling test threads do not contend on
+/// `Shared::in_flight` and trigger `GpuError::Busy` against each other.
+static GPU_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+struct TestGpu {
+    effects: GpuEffects,
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl std::ops::Deref for TestGpu {
+    type Target = GpuEffects;
+
+    fn deref(&self) -> &Self::Target {
+        &self.effects
+    }
+}
+
+impl std::ops::DerefMut for TestGpu {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.effects
+    }
+}
+
+fn gpu() -> Option<TestGpu> {
+    let lock = GPU_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     match GpuEffects::new() {
-        Ok(gpu) => Some(gpu),
+        Ok(effects) => Some(TestGpu {
+            effects,
+            _lock: lock,
+        }),
         Err(error) => {
             assert!(
                 std::env::var("CALLING_GPU_REQUIRED").ok().as_deref() != Some("1"),
@@ -209,4 +236,309 @@ fn odd_widths_match_cpu() {
             Some(&picture_of(width as usize, 361)),
         );
     }
+}
+
+#[test]
+fn streaming_readback_copy_handles_all_alignments_and_lengths() {
+    let mut empty = [];
+    copy_from_readback(&[], &mut empty);
+    let source_backing: Vec<u8> = (0..512)
+        .map(|index| ((index * 37 + 11) % 251) as u8)
+        .collect();
+    for source_offset in 0..16 {
+        for destination_offset in [0usize, 1, 7, 15] {
+            for length in [0, 1, 7, 15, 16, 17, 31, 32, 63, 64, 65, 127, 128, 129, 255] {
+                let source = &source_backing[source_offset..source_offset + length];
+                let mut destination_backing = vec![0xFFu8; destination_offset + length + 16];
+                let destination =
+                    &mut destination_backing[destination_offset..destination_offset + length];
+                copy_from_readback(source, destination);
+                assert_eq!(
+                    destination, source,
+                    "mismatch for source_offset={source_offset} destination_offset={destination_offset} length={length}"
+                );
+                assert!(
+                    destination_backing[..destination_offset]
+                        .iter()
+                        .all(|&byte| byte == 0xFF),
+                    "overwrote before destination slice"
+                );
+                assert!(
+                    destination_backing[destination_offset + length..]
+                        .iter()
+                        .all(|&byte| byte == 0xFF),
+                    "overwrote past destination slice"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[should_panic]
+fn streaming_readback_copy_rejects_mismatched_lengths() {
+    let mut destination = [0u8; 15];
+    copy_from_readback(&[1u8; 16], &mut destination);
+}
+
+#[test]
+fn transient_timeout_does_not_poison_device_and_recovers_on_next_frame() {
+    let Some(mut effects) = gpu() else {
+        return;
+    };
+    let size = 4 * 1024 * 1024usize;
+    let src = effects.upload(
+        "timeout src",
+        &vec![0x5Au8; size],
+        UPLOAD.union(wgpu::BufferUsages::COPY_SRC),
+    );
+    let readback = effects.effects.pool.get(
+        &effects.effects.gpu.device,
+        "cells readback",
+        size,
+        READBACK,
+    );
+    let mut encoder = effects
+        .gpu
+        .device
+        .create_command_encoder(&Default::default());
+    encoder.copy_buffer_to_buffer(&src, 0, &readback, 0, size as u64);
+    let shared = effects.gpu.clone();
+    let mut in_flight = shared.in_flight.lock().unwrap();
+    let timeout_res = shared.finish_with_wait(
+        encoder,
+        &readback,
+        size,
+        Duration::ZERO,
+        &mut in_flight,
+        |_| {},
+    );
+    if matches!(timeout_res, Err(GpuError::Timeout)) {
+        assert!(
+            effects.gpu.check().is_ok(),
+            "transient timeout must not poison the shared GPU device"
+        );
+        assert!(
+            in_flight.is_some(),
+            "timed-out submission must be retained for non-blocking polling"
+        );
+        drop(in_flight);
+        effects.pool.discard("cells readback");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while matches!(effects.poll_in_flight(), Ok(GpuPollStatus::Pending)) {
+            assert!(
+                Instant::now() < deadline,
+                "in-flight submission never finished"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            shared.in_flight.lock().unwrap().is_none(),
+            "completed submission must be cleared after poll_in_flight returns Ready"
+        );
+    } else {
+        drop(in_flight);
+    }
+
+    let mut cpu = frame();
+    let matte = refine(&mask(), Planes::of(&cpu));
+    composite(&mut cpu, &matte, Backdrop::Blur);
+
+    let mut gpu_buf = frame();
+    effects
+        .compose(&mut gpu_buf, &mask(), None)
+        .expect("GPU compose recovers after transient timeout");
+    assert_close(&cpu, &gpu_buf);
+}
+
+#[test]
+fn compose_lock_contention_returns_busy_without_blocking() {
+    let lock = Arc::new(Mutex::new(()));
+    let guard = try_lock_compose(&lock).expect("unlocked compose lock succeeds");
+
+    let contender_lock = lock.clone();
+    let result = std::thread::spawn(move || try_lock_compose(&contender_lock).map(|_| ()))
+        .join()
+        .expect("contender thread finished");
+    assert!(matches!(result, Err(GpuError::Busy)));
+    assert_eq!(GpuComposeError::from(GpuError::Busy), GpuComposeError::Busy);
+
+    drop(guard);
+    assert!(try_lock_compose(&lock).is_ok());
+}
+
+#[test]
+fn overlapping_compose_on_shared_device_returns_busy_without_touching_frame() {
+    let Some(first) = gpu() else {
+        return;
+    };
+    let mut second = GpuEffects::new().expect("second camera start");
+    assert!(Arc::ptr_eq(&first.gpu, &second.gpu));
+
+    let guard = first
+        .gpu
+        .in_flight
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let mut untouched = frame();
+    let before = untouched.data().0.to_vec();
+    let busy = second.compose(&mut untouched, &mask(), None);
+    assert!(matches!(busy, Err(GpuError::Busy)));
+    assert_eq!(untouched.data().0, before.as_slice());
+
+    drop(guard);
+    second
+        .compose(&mut untouched, &mask(), None)
+        .expect("compose succeeds once prior worker releases shared GPU lock");
+}
+
+#[test]
+fn a_new_camera_does_not_submit_behind_unfinished_work_of_the_last_one() {
+    let Some(first) = gpu() else {
+        return;
+    };
+    let shared = first.gpu.clone();
+    let mut second = GpuEffects::new().expect("second camera start");
+    let encoder = shared.device.create_command_encoder(&Default::default());
+    let submission = shared.queue.submit(std::iter::once(encoder.finish()));
+    *shared.in_flight.lock().unwrap() = Some(InFlight {
+        submission,
+        since: Instant::now(),
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut buffer = frame();
+    loop {
+        match second.compose(&mut buffer, &mask(), None) {
+            Ok(()) => break,
+            Err(error) => assert_eq!(error, GpuError::Busy),
+        }
+        assert!(Instant::now() < deadline, "the work never finished");
+    }
+    assert!(shared.in_flight.lock().unwrap().is_none());
+}
+
+#[test]
+fn shared_slot_reports_fresh_open_then_reuse_and_fresh_after_failure() {
+    let mut slot: Option<Result<Arc<AtomicBool>, GpuError>> = None;
+    let mut opens = 0usize;
+
+    let (first, first_reused) = open_or_reuse_shared(
+        &mut slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            opens += 1;
+            Ok(AtomicBool::new(true))
+        },
+    )
+    .expect("first open succeeds");
+    assert!(!first_reused);
+    assert_eq!(opens, 1);
+
+    let (second, second_reused) = open_or_reuse_shared(
+        &mut slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            opens += 1;
+            Ok(AtomicBool::new(true))
+        },
+    )
+    .expect("second open reuses healthy slot");
+    assert!(second_reused);
+    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(opens, 1);
+
+    // Simulate device fault on the shared context; next open must rebuild and report reused = false.
+    first.store(false, Ordering::Relaxed);
+    let (third, third_reused) = open_or_reuse_shared(
+        &mut slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            opens += 1;
+            Ok(AtomicBool::new(true))
+        },
+    )
+    .expect("third open rebuilds after failure");
+    assert!(!third_reused);
+    assert!(!Arc::ptr_eq(&first, &third));
+    assert_eq!(opens, 2);
+}
+
+#[test]
+fn shared_slot_retries_no_adapter_but_caches_disabled_permanently() {
+    let mut transient_slot: Option<Result<Arc<AtomicBool>, GpuError>> = None;
+    let mut transient_opens = 0usize;
+
+    let first = open_or_reuse_shared(
+        &mut transient_slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            transient_opens += 1;
+            Err(GpuError::NoAdapter("transient adapter failure".into()))
+        },
+    );
+    assert!(matches!(first, Err(GpuError::NoAdapter(_))));
+    assert!(
+        transient_slot.is_none(),
+        "NoAdapter must not be cached permanently in the shared slot"
+    );
+    assert_eq!(transient_opens, 1);
+
+    let (recovered, reused) = open_or_reuse_shared(
+        &mut transient_slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            transient_opens += 1;
+            Ok(AtomicBool::new(true))
+        },
+    )
+    .expect("subsequent open after NoAdapter retries and succeeds");
+    assert!(!reused);
+    assert!(recovered.load(Ordering::Relaxed));
+    assert_eq!(transient_opens, 2);
+
+    let mut disabled_slot: Option<Result<Arc<AtomicBool>, GpuError>> = None;
+    let mut disabled_opens = 0usize;
+
+    let first_disabled = open_or_reuse_shared(
+        &mut disabled_slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            disabled_opens += 1;
+            Err(GpuError::Disabled)
+        },
+    );
+    assert!(matches!(first_disabled, Err(GpuError::Disabled)));
+    assert!(matches!(disabled_slot, Some(Err(GpuError::Disabled))));
+    assert_eq!(disabled_opens, 1);
+
+    let second_disabled = open_or_reuse_shared(
+        &mut disabled_slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            disabled_opens += 1;
+            Ok(AtomicBool::new(true))
+        },
+    );
+    assert!(matches!(second_disabled, Err(GpuError::Disabled)));
+    assert_eq!(
+        disabled_opens, 1,
+        "Disabled must stay cached without invoking the opener again"
+    );
+}
+
+#[test]
+fn linux_factory_reports_reused_on_subsequent_open() {
+    let Some(first) = gpu() else {
+        return;
+    };
+    let second = GpuEffects::new().expect("second camera start");
+    assert!(second.reused());
+    assert_eq!(second.open_info().adapter_name, first.adapter_name());
+    assert!(second.open_info().reused);
+
+    let via_factory = LinuxGpuCompositorFactory
+        .open()
+        .expect("factory open reuses shared GPU context");
+    assert!(via_factory.open_info().reused);
+    assert_eq!(via_factory.open_info().adapter_name, first.adapter_name());
 }

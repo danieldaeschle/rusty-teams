@@ -52,7 +52,10 @@ impl Transport for Pages {
         Box::pin(async { Ok(()) })
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+    fn diagnose(
+        &self,
+        _apps: &'static [session::App],
+    ) -> BoxFuture<'_, session::Result<Diagnosis>> {
         Box::pin(async { Ok(Diagnosis::default()) })
     }
 }
@@ -81,6 +84,7 @@ async fn a_new_image_loads_while_chat_sync_is_stalled() {
         &scope,
         HOLD,
         &Value::Null,
+        false,
         false
     ));
     assert!(sync.as_mut().now_or_never().is_none());

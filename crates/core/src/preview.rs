@@ -1,3 +1,6 @@
+use std::ops::Range;
+
+use chatsvc::substrate_search::{HighlightedText, SearchMessage, split_highlights};
 use graph::Message;
 use serde_json::Value;
 use store::{ChatPreview, MessageRecord};
@@ -5,11 +8,44 @@ use store::{ChatPreview, MessageRecord};
 use crate::call_event::{CallEvent, CallPhase, call_event};
 use crate::external_image::is_giphy_url;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
-use crate::roster_event::{RosterChange, roster_event};
+use crate::roster_event::{RosterChange, RosterEvent, roster_event};
 use crate::spans::{Span, html_to_spans};
 use crate::stored::{AttachmentInfo, LOOP_CARD_TYPE, attachments};
 
 const MAX_PREVIEW_CHARS: usize = 200;
+const HIT_START: char = '\u{E000}';
+const HIT_END: char = '\u{E001}';
+const OTHER_TAGS: [&str; 29] = [
+    "b",
+    "strong",
+    "i",
+    "em",
+    "s",
+    "strike",
+    "del",
+    "sup",
+    "sub",
+    "u",
+    "ins",
+    "span",
+    "font",
+    "mark",
+    "code",
+    "a",
+    "at",
+    "br",
+    "li",
+    "emoji",
+    "customemoji",
+    "img",
+    "input",
+    "video",
+    "thead",
+    "tbody",
+    "td",
+    "th",
+    "systemeventmessage",
+];
 
 pub const IMAGE_PREVIEW: &str = "Sent an image";
 pub const GIF_PREVIEW: &str = "\u{1F4F7} GIF";
@@ -48,6 +84,123 @@ struct BodyParts {
     text: String,
     images: usize,
     gifs: usize,
+    org_emoji: Vec<PreviewEmoji>,
+    /// A reply quote goes to other people as Teams writes it: a standard emoji keeps its `:name:`.
+    quoting: bool,
+}
+
+/// An org emoji in a preview: where its `:name:` stands in the text, and its picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewEmoji {
+    pub range: Range<usize>,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextPreview {
+    pub text: String,
+    pub emoji: Vec<PreviewEmoji>,
+}
+
+/// Text and highlights for a search result, falling back to `Preview` when the summary has no text.
+pub fn search_message_preview(message: &SearchMessage) -> HighlightedText {
+    if let Some(summary) = message.highlighted_summary.as_deref() {
+        let highlighted = search_summary(summary);
+        if highlighted
+            .text
+            .split("...")
+            .any(|part| !part.trim().is_empty())
+        {
+            return highlighted;
+        }
+    }
+    search_summary(&message.preview)
+}
+
+/// HTML-to-text for a Substrate summary, keeping `<c0>` highlights and `<ddd/>` gaps.
+fn search_summary(summary: &str) -> HighlightedText {
+    let segments: Vec<&str> = summary.split("<ddd/>").collect();
+    let mut marked = String::new();
+    for (index, segment) in segments.iter().enumerate() {
+        let sanitized = segment
+            .replace(HIT_START, "")
+            .replace(HIT_END, "")
+            .replace("<c0>", "\u{E000}")
+            .replace("</c0>", "\u{E001}");
+        let mut segment = sanitized.as_str();
+        if index > 0
+            && let Some(end) = leading_fragment_end(segment)
+        {
+            segment = &segment[end + 1..];
+        }
+        let leading_space = segment.chars().next().is_some_and(char::is_whitespace);
+        let trailing_space = segment.chars().next_back().is_some_and(char::is_whitespace);
+        let mut parts = BodyParts::default();
+        collect(&html_to_spans(&escape_unknown_tags(segment)), &mut parts);
+        let (text, _) = collapse_at_with_limit(&parts.text, &[], usize::MAX);
+        let text = text.replace(HIT_START, "<c0>").replace(HIT_END, "</c0>");
+        if index > 0 && leading_space && !text.is_empty() {
+            marked.push(' ');
+        }
+        marked.push_str(&text);
+        if index + 1 < segments.len() {
+            if trailing_space && !text.is_empty() {
+                marked.push(' ');
+            }
+            marked.push_str("<ddd/>");
+        }
+    }
+    split_highlights(&marked)
+}
+
+fn leading_fragment_end(segment: &str) -> Option<usize> {
+    let end = segment.find('>')?;
+    if end == 0 || segment[..end].contains('<') {
+        return None;
+    }
+    let quote = match segment.as_bytes()[end - 1] {
+        b'"' => b'"',
+        b'\'' => b'\'',
+        _ => return None,
+    };
+    let prefix = &segment[..end];
+    let assignment = prefix.contains("=\"") || prefix.contains("='");
+    let odd_quotes = prefix.bytes().filter(|byte| *byte == quote).count() % 2 == 1;
+    (assignment || odd_quotes).then_some(end)
+}
+
+fn escape_unknown_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut start = 0;
+    for (index, _) in input.match_indices('<') {
+        out.push_str(&input[start..index]);
+        let after = &input[index + 1..];
+        let after = after.strip_prefix('/').unwrap_or(after);
+        let len = after
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+            .count();
+        let name = after[..len].to_ascii_lowercase();
+        // Markers count as tags so a truncated marker at the end is dropped by the parser.
+        let known = after[len..]
+            .chars()
+            .next()
+            .is_none_or(|next| next.is_whitespace() || matches!(next, '>' | '/'))
+            && name.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+            && (name == "c0"
+                || name == "ddd"
+                || crate::spans::BLOCK_ELEMENTS.contains(&name.as_str())
+                || crate::spans::SKIPPED_ELEMENTS.contains(&name.as_str())
+                || OTHER_TAGS.contains(&name.as_str()));
+        if known {
+            out.push('<');
+        } else {
+            out.push_str("&lt;");
+        }
+        start = index + 1;
+    }
+    out.push_str(&input[start..]);
+    out
 }
 
 /// Plain text of a message body as the chat list shows it: emoji as glyphs, mentions by name, reply quotes and images dropped.
@@ -57,13 +210,42 @@ pub fn preview_text(html: &str) -> Option<String> {
     collapse(&parts.text)
 }
 
+/// [`preview_text`] plus the pictures of its org emoji, for places that can draw them.
+pub fn preview_with_emoji(html: &str) -> Option<TextPreview> {
+    let mut parts = BodyParts::default();
+    collect(&html_to_spans(html), &mut parts);
+    let edges: Vec<usize> = parts
+        .org_emoji
+        .iter()
+        .flat_map(|emoji| [emoji.range.start, emoji.range.end])
+        .collect();
+    let (text, moved) = collapse_at(&parts.text, &edges);
+    if text.is_empty() {
+        return None;
+    }
+    let emoji = parts
+        .org_emoji
+        .into_iter()
+        .zip(moved.chunks_exact(2))
+        .map(|(emoji, edges)| PreviewEmoji {
+            range: edges[0]..edges[1],
+            url: emoji.url,
+        })
+        .filter(|emoji| emoji.range.end <= text.len())
+        .collect();
+    Some(TextPreview { text, emoji })
+}
+
 /// The preview line Teams writes into a reply quote: the text, a camera for images, a page for a file, else nothing.
 /// A video clip parses as its thumbnail image, so it is checked first.
 pub fn quote_preview(html: &str, attachments: &[AttachmentInfo]) -> String {
     if html.contains("<video") {
         return String::new();
     }
-    let mut parts = BodyParts::default();
+    let mut parts = BodyParts {
+        quoting: true,
+        ..BodyParts::default()
+    };
     collect(&html_to_spans(html), &mut parts);
     if let Some(text) = collapse(&parts.text) {
         return text;
@@ -139,10 +321,18 @@ fn collect(spans: &[Span], parts: &mut BodyParts) {
                 parts.text.push(' ');
             }
             Span::Mention { name, .. } => parts.text.push_str(name),
-            Span::CustomEmoji { name, .. } => {
+            Span::CustomEmoji {
+                glyph: Some(glyph), ..
+            } if !parts.quoting => parts.text.push_str(glyph),
+            Span::CustomEmoji { name, url, .. } => {
+                let start = parts.text.len();
                 parts.text.push(':');
                 parts.text.push_str(name);
                 parts.text.push(':');
+                parts.org_emoji.push(PreviewEmoji {
+                    range: start..parts.text.len(),
+                    url: url.clone(),
+                });
             }
             Span::Quote { .. } => {}
             Span::Image { hosted_content_url } if is_giphy_url(hosted_content_url) => {
@@ -184,11 +374,48 @@ fn collect(spans: &[Span], parts: &mut BodyParts) {
 }
 
 fn collapse(text: &str) -> Option<String> {
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.is_empty() {
-        return None;
+    let (collapsed, _) = collapse_at(text, &[]);
+    (!collapsed.is_empty()).then_some(collapsed)
+}
+
+/// `text` with each run of white space as one space, cut at the preview length, and where each of
+/// `edges` (ascending, at character edges) lands in it. Edges past the cut are left out.
+fn collapse_at(text: &str, edges: &[usize]) -> (String, Vec<usize>) {
+    collapse_at_with_limit(text, edges, MAX_PREVIEW_CHARS)
+}
+
+fn collapse_at_with_limit(text: &str, edges: &[usize], max_chars: usize) -> (String, Vec<usize>) {
+    let mut collapsed = String::new();
+    let mut characters = 0;
+    let mut after_space = false;
+    let mut moved = Vec::with_capacity(edges.len());
+    let mut pending = edges.iter().copied().peekable();
+    let space_before =
+        |collapsed: &String, after_space: bool| usize::from(after_space && !collapsed.is_empty());
+    for (index, character) in text.char_indices() {
+        while pending.next_if(|edge| *edge <= index).is_some() {
+            moved.push(collapsed.len() + space_before(&collapsed, after_space));
+        }
+        if character.is_whitespace() {
+            after_space = true;
+            continue;
+        }
+        let needed = 1 + space_before(&collapsed, after_space);
+        if characters + needed > max_chars {
+            if characters < max_chars {
+                collapsed.push(' ');
+            }
+            return (collapsed, moved);
+        }
+        if after_space && !collapsed.is_empty() {
+            collapsed.push(' ');
+        }
+        collapsed.push(character);
+        characters += needed;
+        after_space = false;
     }
-    Some(collapsed.chars().take(MAX_PREVIEW_CHARS).collect())
+    moved.extend(pending.map(|_| collapsed.len() + space_before(&collapsed, after_space)));
+    (collapsed, moved)
 }
 
 fn system_event_preview(detail: &Value) -> Option<&'static str> {
@@ -201,8 +428,10 @@ fn system_event_preview(detail: &Value) -> Option<&'static str> {
         },
         TRANSCRIPT_TYPE => Some(TRANSCRIPT_PREVIEW),
         MEMBERS_JOINED_TYPE => Some(USER_JOINED_PREVIEW),
-        MEMBERS_ADDED_TYPE if added_only_self(detail) => Some(USER_JOINED_PREVIEW),
-        MEMBERS_ADDED_TYPE => Some(USER_ADDED_PREVIEW),
+        MEMBERS_ADDED_TYPE => Some(
+            RosterEvent::from_graph(detail, None)
+                .map_or(USER_ADDED_PREVIEW, |roster| added_preview(&roster)),
+        ),
         _ => None,
     }
 }
@@ -227,19 +456,28 @@ pub(crate) fn moves_the_chat(record: &MessageRecord) -> bool {
     roster_event(record).is_none_or(|roster| roster.change == RosterChange::Added)
 }
 
-fn added_only_self(detail: &Value) -> bool {
-    let Some(initiator) = detail.pointer("/initiator/user/id").and_then(Value::as_str) else {
-        return false;
-    };
-    let members = detail
-        .get("members")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    !members.is_empty()
-        && members
-            .iter()
-            .all(|member| member.get("id").and_then(Value::as_str) == Some(initiator))
+/// [`moves_the_chat`] for the last message the chat listing names.
+pub(crate) fn listed_message_moves_the_chat(message: &Message) -> bool {
+    message
+        .event_detail
+        .as_ref()
+        .and_then(|detail| crate::roster_event::RosterEvent::from_graph(detail, None))
+        .is_none_or(|roster| roster.change == RosterChange::Added)
+}
+
+/// The line of an "added" event: someone who added only themselves joined the chat. The chat
+/// listing and the stored event both read it from the [`RosterEvent`], so they give the same line.
+/// A member named without an id is someone else, as a guest can be.
+fn added_preview(roster: &RosterEvent) -> &'static str {
+    let joined = roster.unknown_members == 0
+        && roster.initiator_id.as_deref().is_some_and(|initiator| {
+            !roster.member_ids.is_empty() && roster.member_ids.iter().all(|id| id == initiator)
+        });
+    if joined {
+        USER_JOINED_PREVIEW
+    } else {
+        USER_ADDED_PREVIEW
+    }
 }
 
 pub(crate) struct OwnedPreview {
@@ -308,7 +546,7 @@ impl OwnedPreview {
         } else if let Some(event) = &event {
             call_phase_preview(event.phase).map(str::to_owned)
         } else if let Some(roster) = &roster {
-            (roster.change == RosterChange::Added).then(|| USER_ADDED_PREVIEW.to_owned())
+            (roster.change == RosterChange::Added).then(|| added_preview(roster).to_owned())
         } else {
             message_preview(&record.body_html, &attachments(record))
         };
@@ -374,6 +612,41 @@ mod tests {
     }
 
     #[test]
+    fn search_summary_does_not_guess_a_leading_fragment_without_ddd() {
+        let summary = r#"href="https://example.test/x">See docs"#;
+        assert_eq!(search_summary(summary).text, summary);
+    }
+
+    #[test]
+    fn search_summary_keeps_less_than_and_generic_text() {
+        let highlighted = search_summary("a < b, <3, Vec<String>");
+        assert_eq!(highlighted.text, "a < b, <3, Vec<String>");
+        assert!(highlighted.hits.is_empty());
+    }
+
+    #[test]
+    fn search_summary_needs_tag_boundary_after_known_tag_name() {
+        let highlighted = search_summary("if (a<b) <c0>return</c0> 1");
+        assert_eq!(highlighted.text, "if (a<b) return 1");
+        assert_eq!(highlighted.hits, [9..15]);
+    }
+
+    #[test]
+    fn search_summary_only_drops_leading_fragment_with_quote_evidence() {
+        let quoted_text = search_summary(r#"<ddd/>echo "<c0>ok</c0>">out.txt"#);
+        assert_eq!(quoted_text.text, "...echo \"ok\">out.txt");
+        assert_eq!(quoted_text.hits, [9..11]);
+
+        let odd_quote = search_summary(r#"<ddd/>.example/a.js">docs"#);
+        assert_eq!(odd_quote.text, "...docs");
+        assert!(odd_quote.hits.is_empty());
+
+        let attribute = search_summary(r#"<ddd/> rel="noreferrer">docs"#);
+        assert_eq!(attribute.text, "...docs");
+        assert!(attribute.hits.is_empty());
+    }
+
+    #[test]
     fn image_only_bodies_are_empty() {
         assert_eq!(preview_text("<p><img src=\"x\"></p>"), None);
         assert_eq!(preview_text("   "), None);
@@ -403,6 +676,102 @@ mod tests {
     }
 
     #[test]
+    fn standard_emoji_sent_as_custom_emoji_read_as_their_glyph() {
+        let graph = r#"<p>All done <customemoji id="tortoise" alt="Tortoise" source="https://example.com/tortoise.png"></customemoji></p>"#;
+        assert_eq!(preview_text(graph).as_deref(), Some("All done 🐢"));
+        let teams = r#"<p>ok <img itemtype="http://schema.skype.com/CustomEmoji" itemid="yes-tone2" alt="Yes" src="https://example.com/yes.png"></p>"#;
+        assert_eq!(preview_text(teams).as_deref(), Some("ok 👍🏼"));
+        let untoned = teams.replace("yes-tone2", "yes");
+        assert_eq!(preview_text(&untoned).as_deref(), Some("ok 👍"));
+    }
+
+    #[test]
+    fn standard_emoji_without_a_glyph_of_their_own_keep_their_name() {
+        // `stingray` is a second name of 🙂 in the table, but Teams draws a stingray.
+        for id in ["stingray", "oreo"] {
+            let html = format!(
+                r#"<p>ok <customemoji id="{id}" alt="{id}" source="https://example.com/a.png"></customemoji></p>"#
+            );
+            assert_eq!(preview_text(&html), Some(format!("ok :{id}:")));
+        }
+    }
+
+    #[test]
+    fn a_standard_emoji_keeps_its_picture_in_the_chat() {
+        let html = r#"<p>ok <customemoji id="tortoise" alt="Tortoise" source="https://example.com/tortoise.png"></customemoji></p>"#;
+        let spans = html_to_spans(html);
+        assert!(spans.iter().any(|span| matches!(
+            span,
+            Span::CustomEmoji { url, glyph: Some(glyph), .. }
+                if url == "https://example.com/tortoise.png" && glyph == "🐢"
+        )));
+        assert!(preview_with_emoji(html).unwrap().emoji.is_empty());
+    }
+
+    #[test]
+    fn org_emoji_keep_their_name_even_when_a_standard_emoji_shares_it() {
+        let teams = r#"<p>ok <img itemtype="http://schema.skype.com/CustomEmoji" itemid="tortoise;0-demo-d2-abc" alt="tortoise" src="https://example.com/org.png"></p>"#;
+        assert_eq!(preview_text(teams).as_deref(), Some("ok :tortoise:"));
+        let graph = r#"<p>ok <customemoji id="MC13" alt="tortoise" source="https://example.com/org.png"></customemoji></p>"#;
+        assert_eq!(preview_text(graph).as_deref(), Some("ok :tortoise:"));
+    }
+
+    fn pictured(html: &str) -> Vec<(String, String)> {
+        let preview = preview_with_emoji(html).unwrap();
+        assert_eq!(Some(&preview.text), preview_text(html).as_ref());
+        preview
+            .emoji
+            .into_iter()
+            .map(|emoji| (preview.text[emoji.range].to_owned(), emoji.url))
+            .collect()
+    }
+
+    #[test]
+    fn org_emoji_carry_their_place_and_picture() {
+        let html = r#"<p>Grüße   an <customemoji id="MC13" alt="Team  Party" source="https://example.com/party.png"></customemoji></p><p> &nbsp;<customemoji id="MC14" alt="ship" source="https://example.com/ship.png"></customemoji>!</p>"#;
+        assert_eq!(
+            pictured(html),
+            [
+                (
+                    ":Team Party:".into(),
+                    "https://example.com/party.png".into()
+                ),
+                (":ship:".into(), "https://example.com/ship.png".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn collapsing_cuts_at_the_preview_length_counting_spaces() {
+        let long = "a".repeat(MAX_PREVIEW_CHARS - 1);
+        for text in [
+            format!("  x \n\t y  "),
+            format!("{long}  b"),
+            format!("{long}b c"),
+            format!("{long}ü  ö"),
+            "\u{a0} ".to_owned(),
+        ] {
+            let expected: String = text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(MAX_PREVIEW_CHARS)
+                .collect();
+            assert_eq!(collapse_at(&text, &[]).0, expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn an_org_emoji_cut_off_by_the_length_limit_has_no_picture() {
+        let html = format!(
+            r#"<p>{}<customemoji id="MC13" alt="ship" source="https://example.com/ship.png"></customemoji></p>"#,
+            "a".repeat(MAX_PREVIEW_CHARS - 3)
+        );
+        assert!(pictured(&html).is_empty());
+    }
+
+    #[test]
     fn reply_quotes_are_left_out() {
         let html = r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="1"><strong>Ada</strong><p>old</p></blockquote><p>new</p>"#;
         assert_eq!(preview_text(html).as_deref(), Some("new"));
@@ -418,6 +787,9 @@ mod tests {
     fn quote_previews_follow_teams_labels() {
         let image = r#"<p><img src="https://graph.microsoft.com/v1.0/chats/19:x/messages/1/hostedContents/aWQ9/$value" alt="image"></p>"#;
         assert_eq!(quote_preview(image, &[]), "\u{1F4F7}");
+        // Other people see the quote: a standard emoji stays as Teams wrote it.
+        let emoji = r#"<p>ok <customemoji id="tortoise" alt="Tortoise" source="https://example.com/t.png"></customemoji></p>"#;
+        assert_eq!(quote_preview(emoji, &[]), "ok :Tortoise:");
         assert_eq!(quote_preview("<p>see</p><img src=\"x\">", &[]), "see");
         let body = r#"<attachment id="a1"></attachment>"#;
         assert_eq!(
@@ -626,6 +998,55 @@ mod tests {
             added(serde_json::json!([{"id": "me"}])).as_deref(),
             Some(USER_JOINED_PREVIEW)
         );
+    }
+
+    #[test]
+    fn a_stored_member_event_gets_the_line_the_chat_listing_gives_it() {
+        let user = |id: &str| serde_json::json!({"user": {"id": id}});
+        let (joined, added) = (USER_JOINED_PREVIEW, USER_ADDED_PREVIEW);
+        for (members, initiator, expected) in [
+            (serde_json::json!([{"id": "me"}]), user("me"), joined),
+            (serde_json::json!([{"id": "other"}]), user("me"), added),
+            (
+                serde_json::json!([{"id": "me"}, {"id": "other"}]),
+                user("me"),
+                added,
+            ),
+            // A member without an id, as a guest can be, is someone else.
+            (
+                serde_json::json!([{"id": "me"}, {"displayName": "Guest"}]),
+                user("me"),
+                added,
+            ),
+            (
+                serde_json::json!([{"id": "bot"}]),
+                serde_json::json!({"application": {"id": "bot"}}),
+                joined,
+            ),
+        ] {
+            let message = graph_message(serde_json::json!({
+                "id": "1",
+                "messageType": "systemEventMessage",
+                "createdDateTime": "2026-12-01T10:00:00Z",
+                "eventDetail": {
+                    "@odata.type": MEMBERS_ADDED_TYPE,
+                    "members": members,
+                    "initiator": initiator,
+                },
+            }));
+            let roster = crate::roster_event::RosterEvent::from_graph(
+                message.event_detail.as_ref().unwrap(),
+                None,
+            )
+            .unwrap();
+            let record = MessageRecord {
+                call_event_json: Some(serde_json::json!({ "roster": roster }).to_string()),
+                ..MessageRecord::default()
+            };
+            let line = OwnedPreview::from_record(&record).text;
+            assert_eq!(line, OwnedPreview::from_graph(&message).text, "{members}");
+            assert_eq!(line.as_deref(), Some(expected), "{members}");
+        }
     }
 
     #[test]

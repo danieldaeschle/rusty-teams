@@ -345,6 +345,47 @@ async fn channel_delta_picks_up_new_and_edited_posts_and_stores_the_link() {
         Some("delta:2")
     );
 }
+#[tokio::test]
+async fn channel_delta_preserves_metadata_from_a_reply_before_an_unchanged_copy() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    let root = thread(30, 30, 1);
+    let unchanged = root.replies[0].clone();
+    let cached = engine
+        .store()
+        .messages_by_id(CHANNEL, &[unchanged.id.clone()])
+        .unwrap();
+    assert_eq!(cached[&unchanged.id].subject, None);
+    assert_eq!(
+        cached[&unchanged.id].importance,
+        store::MessageImportance::Normal
+    );
+
+    let mut enriched = unchanged.clone();
+    enriched.subject = Some("Important reply".to_owned());
+    enriched.importance = Some("high".to_owned());
+
+    // The delta carries the richer reply, then fetching all replies of its root
+    // appends an otherwise identical copy without these optional properties.
+    *fake.delta_items.lock().unwrap() = vec![root, enriched];
+    *fake.thread_replies.lock().unwrap() = vec![unchanged.clone()];
+    let delta = engine.fetch_newer(CHANNEL).await.unwrap();
+    assert!(delta.added.is_empty());
+    assert_eq!(delta.updated.len(), 1);
+    assert_eq!(delta.updated[0].subject.as_deref(), Some("Important reply"));
+    assert_eq!(delta.updated[0].importance, store::MessageImportance::High);
+
+    let stored = engine
+        .store()
+        .messages_by_id(CHANNEL, &[unchanged.id.clone()])
+        .unwrap();
+    let record = &stored[&unchanged.id];
+    assert_eq!(record.subject.as_deref(), Some("Important reply"));
+    assert_eq!(record.importance, store::MessageImportance::High);
+}
+
 /// Post `id` is created and last changed `id` minutes after this time yesterday.
 fn dated_post(id: u32) -> Message {
     let time = chrono::Utc::now() - Duration::days(1) + Duration::minutes(i64::from(id));
@@ -571,7 +612,10 @@ async fn create_channel_sends_the_team_thread_and_own_mailbox_then_refreshes() {
     let source = FakeFolders::new();
     let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
     store_alpha_team(&engine);
-    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    engine
+        .store()
+        .set_meta("me_home_tenant_id", "tenant-1")
+        .unwrap();
     let mut events = engine.subscribe();
 
     engine
@@ -600,7 +644,10 @@ async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description()
     let source = FakeFolders::new();
     let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
     store_alpha_team(&engine);
-    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    engine
+        .store()
+        .set_meta("me_home_tenant_id", "tenant-1")
+        .unwrap();
 
     engine
         .edit_channel("19:secret@thread.tacv2", " Renamed ", None)
@@ -631,7 +678,10 @@ async fn a_deleted_channel_stays_gone_while_graph_still_lists_it() {
         vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
     let source = FakeFolders::new();
     let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
-    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    engine
+        .store()
+        .set_meta("me_home_tenant_id", "tenant-1")
+        .unwrap();
     engine.refresh_sidebar_full().await.unwrap();
     assert!(engine.store().channel(CHANNEL).unwrap().is_some());
 

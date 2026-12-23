@@ -197,15 +197,24 @@ fn mention_entry(mention: &OutgoingMention) -> Option<Value> {
         MentionTarget::User { user_id } => (prefixed_mri(user_id, ORGID_PREFIX), "person"),
         MentionTarget::Everyone { chat_id } => (chat_id.clone(), "everyone"),
         MentionTarget::Channel { channel_id } => (channel_id.clone(), "channel"),
+        MentionTarget::Bot { bot_id, .. } => (chatsvc::bot_mri(bot_id), "bot"),
         MentionTarget::Team { .. } | MentionTarget::Tag { .. } => return None,
     };
-    Some(json!({
+    let mut entry = json!({
         "@type": MENTION_ITEMTYPE,
         "itemid": mention.id.to_string(),
         "mri": mri,
         "mentionType": mention_type,
         "displayName": mention.text,
-    }))
+    });
+    if let MentionTarget::Bot {
+        app_id: Some(app_id),
+        ..
+    } = &mention.target
+    {
+        entry["appId"] = json!(app_id);
+    }
+    Some(entry)
 }
 
 pub(crate) fn chatsvc_mention_html(html: &str, mentions: &[OutgoingMention]) -> String {
@@ -452,6 +461,28 @@ mod tests {
         assert_eq!(entries[0]["mri"], "19:c@thread.tacv2");
         assert_eq!(entries[0]["mentionType"], "channel");
         assert_eq!(entries[0]["itemid"], "1");
+    }
+
+    #[test]
+    fn a_bot_mention_names_the_bot_and_its_app() {
+        let bot = mention(
+            0,
+            MentionTarget::Bot {
+                bot_id: "b1".into(),
+                app_id: Some("app-1".into()),
+            },
+        );
+        assert_eq!(
+            mention_entries(&[bot]).unwrap(),
+            [json!({
+                "@type": "http://schema.skype.com/Mention",
+                "itemid": "0",
+                "mri": "28:b1",
+                "appId": "app-1",
+                "mentionType": "bot",
+                "displayName": "Ada",
+            })]
+        );
     }
 
     #[test]

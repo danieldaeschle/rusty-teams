@@ -3,16 +3,15 @@
 use std::sync::LazyLock;
 
 use rmcp::model::{
-    CacheScope, CustomRequest, CustomResult, ErrorCode, ErrorData, ListResourcesResult,
-    ReadResourceResponse, ReadResourceResult, Resource, ResourceContents,
+    CacheScope, ErrorCode, ErrorData, GetSkillResult, ListResourcesResult, ListSkillsResult,
+    ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, SkillFrontmatter,
+    SkillResource, SkillResources,
 };
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 pub const SKILLS_EXTENSION: &str = "io.modelcontextprotocol/skills";
 const TTL_MS: u64 = 300_000;
-const CACHE_SCOPE: &str = "public";
 
 const CATCH_UP: &str = r#"# Catch up on Teams
 
@@ -98,20 +97,17 @@ impl Skill {
         format!("skill://{}/SKILL.md", self.name)
     }
 
-    fn entry(&self) -> Value {
+    fn manifest(&self) -> rmcp::model::Skill {
         let uri = self.uri();
-        json!({
-            "uri": uri,
-            "frontmatter": {
-                "name": self.name,
-                "description": self.description,
-            },
-            "resources": [{
-                "uri": uri,
-                "digest": self.digest,
-                "size": self.size,
-            }],
-        })
+        rmcp::model::Skill::new(
+            uri.clone(),
+            SkillFrontmatter::new(self.name, self.description),
+            SkillResources::Files(vec![SkillResource::new(
+                uri,
+                self.digest.clone(),
+                self.size,
+            )]),
+        )
     }
 }
 
@@ -130,62 +126,43 @@ static SKILLS: LazyLock<Vec<Skill>> = LazyLock::new(|| {
     ]
 });
 
-#[derive(Deserialize)]
-struct GetParams {
-    uri: Option<String>,
-}
-
 fn skill_by_uri(uri: &str) -> Option<&'static Skill> {
     SKILLS.iter().find(|skill| skill.uri() == uri)
 }
 
-fn add_cache_hints(result: &mut Value) {
-    result["resultType"] = json!("complete");
-    result["ttlMs"] = json!(TTL_MS);
-    result["cacheScope"] = json!(CACHE_SCOPE);
-}
-
-pub fn list_result(include_cache_hints: bool) -> CustomResult {
-    let skills: Vec<Value> = SKILLS.iter().map(Skill::entry).collect();
-    let mut result = json!({ "skills": skills });
+/// The answer to `skills/list`, with cache hints for a peer on 2026-07-28 or later.
+pub fn list_result(include_cache_hints: bool) -> ListSkillsResult {
+    let result = ListSkillsResult::with_all_items(SKILLS.iter().map(Skill::manifest).collect());
     if include_cache_hints {
-        add_cache_hints(&mut result);
+        result
+            .with_ttl_ms(TTL_MS)
+            .with_cache_scope(CacheScope::Public)
+    } else {
+        result
     }
-    CustomResult::new(result)
 }
 
-pub fn get_result(uri: &str, include_cache_hints: bool) -> Result<CustomResult, ErrorData> {
+/// The answer to `skills/get`; an unknown skill is an invalid parameter.
+pub fn get_result(uri: &str, include_cache_hints: bool) -> Result<GetSkillResult, ErrorData> {
     let skill =
         skill_by_uri(uri).ok_or_else(|| ErrorData::invalid_params("unknown skill", None))?;
-    let mut result = json!({ "skill": skill.entry() });
-    if include_cache_hints {
-        add_cache_hints(&mut result);
-    }
-    Ok(CustomResult::new(result))
+    let result = GetSkillResult::new(skill.manifest());
+    Ok(if include_cache_hints {
+        result
+            .with_ttl_ms(TTL_MS)
+            .with_cache_scope(CacheScope::Public)
+    } else {
+        result
+    })
 }
 
-pub fn handle_custom(
-    request: &CustomRequest,
-    include_cache_hints: bool,
-) -> Result<CustomResult, ErrorData> {
-    match request.method.as_str() {
-        "skills/list" => Ok(list_result(include_cache_hints)),
-        "skills/get" => {
-            let params: GetParams = match request.params_as() {
-                Ok(Some(params)) => params,
-                _ => return Err(ErrorData::invalid_params("uri is required", None)),
-            };
-            let uri = params
-                .uri
-                .filter(|uri| !uri.is_empty())
-                .ok_or_else(|| ErrorData::invalid_params("uri is required", None))?;
-            get_result(&uri, include_cache_hints)
-        }
-        other => Err(ErrorData::new(
-            ErrorCode::METHOD_NOT_FOUND,
-            other.to_owned(),
-            None,
-        )),
+/// The error for a request rmcp could not read as one of its own: a `skills/get` without a `uri`
+/// is an invalid parameter, as before rmcp knew the method; anything else is not a method we have.
+pub fn unknown_request(method: &str) -> ErrorData {
+    if method == "skills/get" {
+        ErrorData::invalid_params("uri is required", None)
+    } else {
+        ErrorData::new(ErrorCode::METHOD_NOT_FOUND, method.to_owned(), None)
     }
 }
 
@@ -265,33 +242,33 @@ mod tests {
             hasher.update(skill.content.as_bytes());
             assert_eq!(skill.digest, format!("sha256:{:x}", hasher.finalize()));
             assert_eq!(skill.size, skill.content.len() as u64);
-            let entry = skill.entry();
-            assert_eq!(entry["uri"], skill.uri());
-            assert_eq!(entry["resources"][0]["digest"], skill.digest);
-            assert_eq!(entry["resources"][0]["size"], skill.size);
+            let manifest = skill.manifest();
+            manifest.validate().unwrap();
+            assert_eq!(manifest.uri, skill.uri());
+            let SkillResources::Files(files) = &manifest.resources else {
+                panic!("expected the skill's files");
+            };
+            assert_eq!(files[0].uri, skill.uri());
+            assert_eq!(files[0].digest, skill.digest);
+            assert_eq!(files[0].size, skill.size);
         }
     }
 
     #[test]
     fn list_and_get_follow_the_skill_extension_shape() {
-        let list = list_result(true).0;
-        assert_eq!(list["resultType"], "complete");
-        assert_eq!(list["ttlMs"], TTL_MS);
-        assert_eq!(list["cacheScope"], "public");
-        let skills = list["skills"].as_array().unwrap();
-        assert_eq!(skills.len(), 2);
-        let uri = skills[0]["uri"].as_str().unwrap();
-        let got = get_result(uri, true).unwrap().0;
-        assert_eq!(got["resultType"], "complete");
-        assert_eq!(got["skill"]["uri"], uri);
-        let legacy = list_result(false).0;
-        assert!(legacy.get("resultType").is_none());
-        assert!(legacy.get("ttlMs").is_none());
-        assert!(legacy.get("cacheScope").is_none());
-        let legacy_got = get_result(uri, false).unwrap().0;
-        assert!(legacy_got.get("resultType").is_none());
-        assert!(legacy_got.get("ttlMs").is_none());
-        assert!(legacy_got.get("cacheScope").is_none());
+        let list = list_result(true);
+        assert_eq!(list.ttl_ms, Some(TTL_MS));
+        assert_eq!(list.cache_scope, Some(CacheScope::Public));
+        assert_eq!(list.skills.len(), 2);
+        let uri = list.skills[0].uri.as_str();
+        let got = get_result(uri, true).unwrap();
+        assert_eq!(got.ttl_ms, Some(TTL_MS));
+        assert_eq!(got.cache_scope, Some(CacheScope::Public));
+        assert_eq!(got.skill.uri, uri);
+        let legacy = list_result(false);
+        assert_eq!((legacy.ttl_ms, legacy.cache_scope), (None, None));
+        let legacy_got = get_result(uri, false).unwrap();
+        assert_eq!((legacy_got.ttl_ms, legacy_got.cache_scope), (None, None));
         assert!(matches!(
             get_result("skill://missing/SKILL.md", true),
             Err(ErrorData {
@@ -299,6 +276,18 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn a_request_rmcp_cannot_read_is_answered_by_its_method() {
+        assert_eq!(
+            unknown_request("skills/get").code,
+            ErrorCode::INVALID_PARAMS
+        );
+        assert_eq!(
+            unknown_request("skills/unknown").code,
+            ErrorCode::METHOD_NOT_FOUND
+        );
     }
 
     #[test]

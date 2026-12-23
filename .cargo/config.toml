@@ -1,17 +1,19 @@
 # libwebrtc's prebuilt Windows lib is built with /MT; a /MD Rust build fails to link (RuntimeLibrary mismatch).
 # rust-lld ships with rustup and links much faster than MSVC's link.exe; the Windows test job has used it since
 # it was added. An exported CARGO_TARGET_<triple>_LINKER still wins.
+# /ignore:4099: the static CRT ships without its PDBs, so lld-link would warn on every link.
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld"
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/ignore:4099"]
 
 [target.aarch64-pc-windows-msvc]
 linker = "rust-lld"
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/ignore:4099"]
 
 [target.x86_64-unknown-linux-gnu]
 linker = "clang"
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+runner = "scripts/linux-runner.sh"
 
 # macOS 14 is the minimum: screen and window sharing use ScreenCaptureKit's
 # SCContentSharingPicker (macOS 14+). Ignored by other targets; an exported

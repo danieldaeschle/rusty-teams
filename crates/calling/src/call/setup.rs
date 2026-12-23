@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
 use super::mic_start::MicStart;
+use super::prepared::wait_for_click;
 use super::*;
+use crate::camera::CameraStart;
 use crate::mic_warm::WarmMicrophone;
+use crate::roster::{snapshot_counts, snapshot_is_partial};
 
 pub(super) enum DriveStep {
     Stay,
@@ -31,7 +34,9 @@ pub(super) struct DriveState {
     pub(super) remote_audio_received: bool,
     pub(super) local_video: LocalVideo,
     pub(super) camera_choice: DeviceChoice,
-    pub(super) media_description_request: u32,
+    pub(super) media_description_request: DescriptionRequests,
+    pub(super) description_refusals: mpsc::UnboundedReceiver<Refusal>,
+    pub(super) description_resend: DescriptionResend,
     pub(super) current: PeerSession,
     pub(super) signaling: Arc<Signaling>,
     pub(super) media_leg_id: String,
@@ -72,6 +77,7 @@ pub(super) struct DriveState {
     pub(super) capability: MeetingCapability,
     pub(super) previous_packets: u64,
     pub(super) ticks: u32,
+    pub(super) follow_streams_from_tick: u32,
     pub(super) host_cpu: std::collections::HashMap<u64, u64>,
     pub(super) segmentation_model: Option<&'static str>,
     pub(super) health_sampler: HealthSampler,
@@ -100,6 +106,7 @@ pub(super) struct DriveState {
     pub(super) room_watcher: RoomWatcher,
     pub(super) main_meeting_sent: bool,
     pub(super) local_hold: bool,
+    pub(super) meeting_hold: MeetingHold,
     pub(super) remote_hold: bool,
     pub(super) same_peer: Option<SamePeerOffer>,
     pub(super) send_requests: RequestFilter,
@@ -113,16 +120,145 @@ pub(super) struct DriveState {
     pub(super) share_pending: Option<ShareSource>,
     pub(super) portal_pending: Option<ShareKind>,
     pub(super) glare_resend: Option<GlareResend>,
+    pub(super) share_stop_dispatch_retry: Option<Instant>,
     pub(super) share_carry: ShareCarry,
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
+    pub(super) content_share: Option<whiteboard::ContentShare>,
     pub(super) sent_replacement: Option<Replacement>,
     pub(super) echo_add_tx: mpsc::UnboundedSender<Result<()>>,
     pub(super) echo_add_rx: mpsc::UnboundedReceiver<Result<()>>,
     pub(super) echo_add_pending: bool,
 }
 
+/// Local isolation takes effect before the mixer answers. Keep the latest
+/// request while a previous offer, ICE restart or glare retry owns the peer.
+#[derive(Default)]
+pub(super) struct MeetingHold {
+    mixer_held: bool,
+    pub(super) resume_camera: bool,
+    uncertain: bool,
+    pub(super) requested: Option<bool>,
+    retries: u8,
+}
+
+impl MeetingHold {
+    pub(super) fn request(&mut self, held: bool) {
+        // Only a new command renews the budget, never a peer replacement.
+        self.retries = 0;
+        self.requested = Some(held);
+    }
+
+    pub(super) fn resume_failed(&mut self) {
+        // The mixer is active but the local tracks are still parked.
+        self.requested = Some(true);
+    }
+
+    pub(super) fn park_camera(&mut self, sending: bool, pending: &mut bool) {
+        // During replacement an enabled camera may still be preview-only.
+        let queued = std::mem::take(pending);
+        self.resume_camera |= sending || queued;
+    }
+
+    fn target(change: &Change) -> Option<bool> {
+        match change {
+            Change::Hold { .. } => Some(true),
+            Change::Resume => Some(false),
+            _ => None,
+        }
+    }
+
+    pub(super) fn superseded(&mut self, change: &Change) -> bool {
+        let Some(held) = Self::target(change) else {
+            return false;
+        };
+        // Requeue now, not at promotion: a failed replacement leaves the old
+        // peer alive, and the mixer may already have acted on its offer.
+        self.uncertain = true;
+        self.requested.get_or_insert(held);
+        true
+    }
+
+    pub(super) fn on_new_peer(&mut self) {
+        // A follow-up answer on the replacement may already have set its
+        // streams inactive. Renegotiate even when Resume was queued first.
+        self.uncertain = true;
+        self.requested.get_or_insert(true);
+    }
+
+    // Either direction may have been applied. Keep unrelated renegotiations
+    // inactive and require an answer even if the next request repeats a state.
+    pub(super) fn rolled_back_for_glare(&mut self, change: &Change) {
+        if Self::target(change).is_some() {
+            self.uncertain = true;
+        }
+    }
+
+    // Share the budget across glare and unanswered offers. An alternating
+    // sequence of the two must not keep the negotiation alive forever.
+    fn retry(&mut self) -> bool {
+        if self.retries >= 2 {
+            return false;
+        }
+        self.retries += 1;
+        true
+    }
+
+    pub(super) fn retry_glare(&mut self, change: &Change) -> bool {
+        Self::target(change).is_none() || self.retry()
+    }
+
+    pub(super) fn answer_missing(&mut self, change: &Change) -> bool {
+        let Some(held) = Self::target(change) else {
+            return false;
+        };
+        self.uncertain = true;
+        if self.requested.is_some() {
+            return true;
+        }
+        if !self.retry() {
+            return false;
+        }
+        self.requested = Some(held);
+        true
+    }
+
+    pub(super) fn answered(&mut self, held: bool) -> bool {
+        self.mixer_held = held;
+        self.uncertain = false;
+        // An old Resume must never open this mic after a newer switch away.
+        !held && self.requested != Some(true)
+    }
+
+    pub(super) fn take_offer(&mut self) -> Option<bool> {
+        let requested = self.requested.take()?;
+        (self.uncertain || requested != self.mixer_held).then_some(requested)
+    }
+}
+
 impl DriveState {
+    pub(super) fn signaling_hold(&self) -> bool {
+        if self.is_meeting {
+            self.meeting_hold.mixer_held || self.meeting_hold.uncertain
+        } else {
+            self.local_hold
+        }
+    }
+
+    pub(super) fn playout_enabled(&self) -> bool {
+        !self.audio_disabled && !(self.is_meeting && self.local_hold)
+    }
+
+    pub(super) fn audio_receivers(&self) -> impl Iterator<Item = &RtcAudioTrack> {
+        // The audio device is shared. Silence only this meeting's tracks,
+        // including the replacement peer while a reconnect is in flight.
+        let replacement = self
+            .next
+            .as_ref()
+            .and_then(|next| next.remote_audio.as_ref());
+        self.remote_audio.iter().chain(replacement)
+    }
+
     /// A hold is on its way to the other side.
     pub(super) fn hold_asked(&self) -> bool {
         let is_hold = |change: &Change| matches!(change, Change::Hold { .. });
@@ -136,6 +272,49 @@ impl DriveState {
     }
 }
 
+/// Opens the camera with its background, or goes on with the one from the join preview. Returns
+/// the choice the call keeps using.
+fn open_camera(
+    inner: &Inner,
+    options: &CallOptions,
+    start_camera: bool,
+    accept_mode: AcceptMode,
+    local_video: &mut LocalVideo,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) -> Result<DeviceChoice> {
+    let running_camera = control.running_camera.take().filter(|_| start_camera);
+    let shown_background =
+        running_camera.and_then(|camera| local_video.take_over_camera(camera, &options.camera));
+    if inner.config.wait_for_background && (start_camera || accept_mode == AcceptMode::Video) {
+        let background = control
+            .take_background()?
+            .unwrap_or(BackgroundChoice::Pending);
+        // Loading the same picture again would cover the camera for a moment.
+        if !matches!(&background, BackgroundChoice::Image(path) if shown_background.as_ref() == Some(path))
+        {
+            apply_background(background, local_video, control, timeline);
+        }
+    }
+    let camera_choice = match control.preview_camera.take() {
+        Some(binding) => {
+            let choice = DeviceChoice::Device(binding.key.clone());
+            local_video.bind_preview_camera(binding);
+            choice
+        }
+        _ => options.camera.clone(),
+    };
+    if local_video.camera_previewing() {
+        control.send(CallUpdate::Camera(true));
+    } else if start_camera {
+        match local_video.preview_camera(&camera_choice) {
+            Ok(()) => control.send(CallUpdate::Camera(true)),
+            Err(error) => timeline.record("camera preview failed", error.to_string()),
+        }
+    }
+    Ok(camera_choice)
+}
+
 #[allow(clippy::too_many_arguments, unused_mut)]
 pub(super) async fn prepare(
     inner: &Inner,
@@ -145,7 +324,7 @@ pub(super) async fn prepare(
     live: &mut Live,
     control: &mut CallControl,
 ) -> Result<DriveState> {
-    let own_mri = format!("8:orgid:{}", inner.identity.object_id);
+    let own_mri = inner.own_mri();
     control.send(CallUpdate::OwnIdentity {
         mri: own_mri.clone(),
     });
@@ -209,7 +388,7 @@ pub(super) async fn prepare(
     let (grant, selection) = control
         .until_hangup(async {
             tokio::join!(
-                inner.relay.grant(&inner.session),
+                inner.relay.grant_for(&inner.session, inner.config.personal),
                 inner.relay.resolve_host(&options.relay_host),
             )
         })
@@ -236,7 +415,7 @@ pub(super) async fn prepare(
         options.mic,
     );
     audio.set_track_enabled(false);
-    let mic = match warm_microphone {
+    let mut mic = match warm_microphone {
         _ if !audio.microphone_pending => MicStart::settled(),
         Some(warm) => MicStart::opening(warm),
         // The unmute of the join dialog can arrive during the requests above.
@@ -295,22 +474,25 @@ pub(super) async fn prepare(
     );
     local_video.attach_timeline(timeline.clone());
     local_video.attach_commands(control.command_sender());
-    if inner.config.wait_for_background
-        && (options.start_camera || accept_mode == AcceptMode::Video)
-    {
-        let background = control
-            .take_background()?
-            .unwrap_or(BackgroundChoice::Pending);
-        apply_background(background, &local_video, control, timeline);
+    if let Some(quality) = control.waiting_video_quality() {
+        local_video.set_video_quality(quality);
     }
+    let clicked = control.clicked.take();
+    let prepared = clicked.is_some();
+    let mut start_camera = options.start_camera;
     let mut camera_choice = options.camera.clone();
-    if options.start_camera {
-        match local_video.preview_camera(&camera_choice) {
-            Ok(()) => control.send(CallUpdate::Camera(true)),
-            Err(error) => timeline.record("camera preview failed", error.to_string()),
-        }
+    if !prepared {
+        camera_choice = open_camera(
+            inner,
+            options,
+            start_camera,
+            accept_mode,
+            &mut local_video,
+            control,
+            timeline,
+        )?;
     }
-    let mut media_description_request = 1u32;
+    let (mut media_description_request, description_refusals) = DescriptionRequests::new(1);
 
     let wants_data_channel =
         options.data_channel && spec.as_ref().is_some_and(CallSpec::is_meeting);
@@ -418,7 +600,15 @@ pub(super) async fn prepare(
                     let subscribed = control
                         .until_hangup(signaling.subscribe_meeting(&participant, &links, meeting))
                         .await??;
-                    setup_step(control, signaling.join_meeting(&subscribed, &invitation)).await?
+                    let join = Box::pin(signaling.join_meeting(&subscribed, &invitation, prepared));
+                    if prepared {
+                        // A join cut off half way would stay in the meeting: finish it, then leave.
+                        timeout(SETUP_STEP_TIMEOUT, join).await.map_err(|_| {
+                            Error::Signaling("Teams did not answer in time".into())
+                        })??
+                    } else {
+                        setup_step(control, join).await?
+                    }
                 }
                 _ => setup_step(control, signaling.create_conversation(&invitation)).await?,
             };
@@ -426,7 +616,7 @@ pub(super) async fn prepare(
             if spec.is_people() || matches!(spec, CallSpec::Echo) {
                 control.send(CallUpdate::Progress(Progress::Calling));
             }
-            if let Some(audio) = live.audio.as_ref() {
+            if let Some(audio) = live.audio.as_ref().filter(|_| !prepared) {
                 audio.open_playout();
             }
             if spec.is_people() {
@@ -481,6 +671,7 @@ pub(super) async fn prepare(
                 &current.peer,
                 Some(&track),
                 &teams_offer,
+                None,
                 video_answer,
                 None,
                 None,
@@ -598,6 +789,34 @@ pub(super) async fn prepare(
         }
     };
     let remote = live.remote.clone().expect("remote call set above");
+    if let Some(clicked) = clicked {
+        let now = Box::pin(wait_for_click(control, &mut callbacks, clicked, timeline)).await?;
+        start_camera = now.camera != CameraStart::Off;
+        options.camera = now.choice;
+        match now.camera {
+            CameraStart::Running(camera) => control.hand_over_camera(camera),
+            CameraStart::Preview(binding) => control.bind_preview_camera(binding),
+            CameraStart::Off | CameraStart::Saved => {}
+        }
+        if let Some(quality) = control.waiting_video_quality() {
+            local_video.set_video_quality(quality);
+        }
+        camera_choice = open_camera(
+            inner,
+            options,
+            start_camera,
+            accept_mode,
+            &mut local_video,
+            control,
+            timeline,
+        )?;
+        if mic.pending() && control.unmute_waits() {
+            mic = MicStart::opening(WarmMicrophone::start(&options.input));
+        }
+        if let Some(audio) = live.audio.as_ref() {
+            audio.open_playout();
+        }
+    }
     live.broker_running.store(true, Ordering::SeqCst);
     live.broker = Some(tokio::spawn(poll_broker(
         signaling.clone(),
@@ -621,19 +840,32 @@ pub(super) async fn prepare(
     if muted {
         control.send(CallUpdate::Muted(true));
     }
-    match setup_step(
-        control,
-        signaling.update_endpoint_state(&conversation, &participant, initial.endpoint_is_muted),
-    )
-    .await
-    {
-        Err(Error::Cancelled) => return Err(Error::Cancelled),
-        Err(error) => timeline.record("updateEndpointState failed", error.to_string()),
-        Ok(()) => {}
+    if prepared {
+        setup_step(
+            control,
+            signaling.enter_prepared(&conversation, &participant, initial.endpoint_is_muted),
+        )
+        .await?;
+    } else {
+        match setup_step(
+            control,
+            signaling.update_endpoint_state(&conversation, &participant, initial.endpoint_is_muted),
+        )
+        .await
+        {
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(error) => timeline.record("updateEndpointState failed", error.to_string()),
+            Ok(()) => {}
+        }
     }
 
     // Only the menus need these lists, so they wait until the voice is signaled.
     refresh_cameras(control.updates(), options.video, timeline.clone());
+    live.video_tasks.extend(watch_cameras(
+        control.updates(),
+        options.video,
+        timeline.clone(),
+    ));
     control.send(CallUpdate::SharePicker(current_share_picker()));
     refresh_share_sources(control.updates(), options.video, false);
 
@@ -644,20 +876,31 @@ pub(super) async fn prepare(
     let mut leave_at = hard_deadline;
     let mut reconnect_deadline: Option<Instant> = None;
     let mut next: Option<NextPeer> = None;
-    let mut roster = Roster::default();
+    let mut roster = Roster::for_self(own_mri.clone());
     let roster_report = RosterReport::default();
-    if let Some(snapshot) = &conversation.roster
-        && roster.apply_snapshot(snapshot)
-    {
-        let entries = roster.entries();
+    if let Some(snapshot) = &conversation.roster {
+        let (listed, total) = snapshot_counts(snapshot);
+        let total = total.map_or_else(|| "?".to_owned(), |total| total.to_string());
+        let partial = if snapshot_is_partial(snapshot) {
+            ", partial: later updates may add people"
+        } else {
+            ""
+        };
         timeline.record(
-            "roster",
-            format!(
-                "{} participant(s) from the conversation answer",
-                entries.len()
-            ),
+            "roster answer",
+            format!("{listed} active listed of {total} in the meeting{partial}"),
         );
-        control.send(CallUpdate::Roster(entries));
+        if roster.apply_snapshot(snapshot) {
+            let entries = roster.entries();
+            timeline.record(
+                "roster",
+                format!(
+                    "{} participant(s) from the conversation answer",
+                    entries.len()
+                ),
+            );
+            control.send(CallUpdate::Roster(entries));
+        }
     }
     let mut lobby = false;
     let mut capability = MeetingCapability::default();
@@ -754,7 +997,7 @@ pub(super) async fn prepare(
     }
     // A failed setup preview leaves the button off, so the video call queues nothing.
     let mut start_camera_pending =
-        queued_camera_holds(options.start_camera, local_video.camera_previewing());
+        queued_camera_holds(start_camera, local_video.camera_previewing());
     let mut share_pending: Option<ShareSource> = None;
     let mut portal_pending: Option<ShareKind> = None;
     let mut glare_resend: Option<GlareResend> = None;
@@ -786,6 +1029,8 @@ pub(super) async fn prepare(
         local_video,
         camera_choice,
         media_description_request,
+        description_refusals,
+        description_resend: DescriptionResend::default(),
         current,
         signaling,
         media_leg_id,
@@ -825,6 +1070,7 @@ pub(super) async fn prepare(
         capability,
         previous_packets,
         ticks,
+        follow_streams_from_tick: 0,
         host_cpu,
         segmentation_model,
         health_sampler,
@@ -853,6 +1099,7 @@ pub(super) async fn prepare(
         room_watcher,
         main_meeting_sent,
         local_hold,
+        meeting_hold: MeetingHold::default(),
         remote_hold,
         same_peer,
         send_requests,
@@ -866,9 +1113,11 @@ pub(super) async fn prepare(
         share_pending,
         portal_pending,
         glare_resend,
+        share_stop_dispatch_retry: None,
         share_carry: ShareCarry::Idle,
         deferred_changes,
         remote_direct_share,
+        content_share: None,
         sent_replacement,
         echo_add_tx,
         echo_add_rx,
@@ -893,4 +1142,205 @@ pub(super) async fn prepare(
         );
     }
     Ok(drive_state)
+}
+
+#[cfg(test)]
+mod meeting_hold_tests {
+    use super::{Change, MeetingHold};
+
+    #[test]
+    fn switching_away_again_before_resume_is_answered_keeps_the_microphone_closed() {
+        let mut hold = MeetingHold::default();
+        hold.requested = Some(true);
+        assert_eq!(hold.take_offer(), Some(true));
+        hold.requested = Some(false);
+        assert!(!hold.answered(true));
+        assert_eq!(hold.take_offer(), Some(false));
+        hold.requested = Some(true);
+        assert!(!hold.answered(false));
+        assert_eq!(hold.take_offer(), Some(true));
+        assert!(!hold.answered(true));
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        assert!(hold.answered(false));
+        assert_eq!(hold.take_offer(), None);
+    }
+
+    #[test]
+    fn repeated_holds_preserve_a_queued_camera_start_but_not_an_off_camera() {
+        for (sending, queued) in [(false, true), (true, false), (false, false)] {
+            let mut hold = MeetingHold::default();
+            let mut pending = queued;
+            hold.park_camera(sending, &mut pending);
+            assert!(!pending);
+            hold.park_camera(false, &mut pending);
+            assert_eq!(hold.resume_camera, sending || queued);
+        }
+    }
+
+    #[test]
+    fn failed_replacement_retries_the_latest_request_on_the_surviving_peer() {
+        for held in [true, false] {
+            for newer in [None, Some(!held)] {
+                let mut hold = MeetingHold::default();
+                hold.answered(!held);
+                hold.requested = Some(held);
+                assert_eq!(hold.take_offer(), Some(held));
+                hold.requested = newer;
+                let change = if held { Change::hold() } else { Change::Resume };
+                assert!(hold.superseded(&change));
+                // No on_new_peer() on timeout. Even a reversal matching the last
+                // confirmed state needs a new offer to settle uncertain delivery.
+                assert_eq!(hold.take_offer(), Some(newer.unwrap_or(held)));
+            }
+        }
+    }
+
+    #[test]
+    fn superseded_resume_survives_replacement_unless_a_newer_hold_wins() {
+        for newer in [None, Some(true)] {
+            let mut hold = MeetingHold::default();
+            hold.answered(true);
+            hold.requested = Some(false);
+            assert_eq!(hold.take_offer(), Some(false));
+            hold.requested = newer;
+            assert!(hold.superseded(&Change::Resume));
+            hold.on_new_peer();
+            assert_eq!(hold.take_offer(), Some(newer.unwrap_or(false)));
+        }
+    }
+
+    #[test]
+    fn queued_resume_needs_a_fresh_answer_after_peer_replacement() {
+        let mut hold = MeetingHold::default();
+        hold.answered(true);
+        hold.requested = Some(false);
+        hold.on_new_peer();
+        assert_eq!(hold.take_offer(), Some(false));
+        assert!(hold.answered(false));
+    }
+
+    #[test]
+    fn failed_speaker_start_restores_mixer_hold_until_an_explicit_resume() {
+        let mut hold = MeetingHold::default();
+        hold.answered(true);
+        hold.request(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        assert!(hold.answered(false));
+        hold.resume_failed();
+        assert_eq!(hold.take_offer(), Some(true));
+        assert!(!hold.answered(true));
+        assert_eq!(hold.take_offer(), None);
+        hold.request(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        assert!(hold.answered(false));
+        assert_eq!(hold.take_offer(), None);
+    }
+
+    #[test]
+    fn replacement_requeues_the_last_attempt_without_renewing_retries() {
+        for held in [true, false] {
+            for promoted in [true, false] {
+                let mut hold = MeetingHold::default();
+                let change = if held { Change::hold() } else { Change::Resume };
+                hold.answered(!held);
+                hold.request(held);
+                assert_eq!(hold.take_offer(), Some(held));
+                for _ in 0..2 {
+                    assert!(hold.answer_missing(&change));
+                    assert_eq!(hold.take_offer(), Some(held));
+                }
+                assert!(hold.superseded(&change));
+                if promoted {
+                    hold.on_new_peer();
+                }
+                assert_eq!(hold.take_offer(), Some(held));
+                assert!(!hold.answer_missing(&change));
+                assert_eq!(hold.take_offer(), None);
+            }
+        }
+    }
+
+    #[test]
+    fn unanswered_hold_and_resume_retry_twice_then_allow_a_fresh_request() {
+        for held in [true, false] {
+            let mut hold = MeetingHold::default();
+            let change = if held { Change::hold() } else { Change::Resume };
+            hold.answered(!held);
+            hold.request(held);
+            assert_eq!(hold.take_offer(), Some(held));
+            for _ in 0..2 {
+                assert!(hold.answer_missing(&change));
+                assert_eq!(hold.take_offer(), Some(held));
+            }
+            assert!(!hold.answer_missing(&change));
+            assert_eq!(hold.requested, None);
+            assert!(hold.uncertain);
+            hold.request(held);
+            assert_eq!(hold.take_offer(), Some(held));
+            assert!(hold.answer_missing(&change));
+            assert_eq!(hold.take_offer(), Some(held));
+            assert_eq!(hold.answered(held), !held);
+            assert!(!hold.uncertain);
+        }
+    }
+
+    #[test]
+    fn glare_and_lost_answers_share_one_retry_limit() {
+        let mut hold = MeetingHold::default();
+        hold.answered(true);
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        hold.rolled_back_for_glare(&Change::Resume);
+        assert!(hold.retry_glare(&Change::Resume));
+        assert!(hold.answer_missing(&Change::Resume));
+        assert_eq!(hold.take_offer(), Some(false));
+        assert!(!hold.retry_glare(&Change::Resume));
+    }
+
+    #[test]
+    fn rejected_glare_retry_cannot_rule_out_a_late_resume_answer() {
+        let mut hold = MeetingHold::default();
+        hold.answered(true);
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        hold.rolled_back_for_glare(&Change::Resume);
+        // The late answer is acknowledged without applying it to the peer.
+        assert!(hold.retry_glare(&Change::Resume));
+        // A definite rejection of the retry does not confirm the mixer state.
+        hold.requested = Some(true);
+        assert_eq!(hold.take_offer(), Some(true));
+        assert!(!hold.answered(true));
+        hold.requested = Some(true);
+        assert_eq!(hold.take_offer(), None);
+    }
+
+    #[test]
+    fn lost_resume_answer_requires_a_fresh_hold_even_when_already_parked() {
+        let mut hold = MeetingHold::default();
+        assert!(!hold.answered(true));
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        hold.requested = Some(true);
+        hold.answer_missing(&Change::Resume);
+        assert_eq!(hold.take_offer(), Some(true));
+        // Even a rejection of the new Hold cannot resolve the previous Resume.
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        assert!(hold.answered(false));
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), None);
+    }
+
+    #[test]
+    fn a_lost_hold_answer_needs_a_resume_offer_but_a_rejected_hold_does_not() {
+        let mut hold = MeetingHold::default();
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), None);
+        hold.answer_missing(&Change::hold());
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        hold.on_new_peer();
+        assert_eq!(hold.take_offer(), Some(true));
+    }
 }

@@ -85,6 +85,28 @@ impl Store {
         Ok(transaction.commit()?)
     }
 
+    /// Clear only channels whose last known activity is covered by the server horizon.
+    pub fn mark_channels_read_through(&self, horizon_ms: i64) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "UPDATE channels SET unread = 0
+             WHERE unread != 0 AND last_message_at <= ?1",
+            [horizon_ms],
+        )?;
+        transaction.execute(
+            "UPDATE channels SET read_until = ?1 WHERE COALESCE(read_until, 0) < ?1",
+            [horizon_ms],
+        )?;
+        transaction.execute(
+            "DELETE FROM channel_mentions WHERE channel_id IN (
+                 SELECT id FROM channels WHERE last_message_at <= ?1
+             )",
+            [horizon_ms],
+        )?;
+        Ok(transaction.commit()?)
+    }
+
     pub fn remove_teams_except(&self, kept_team_ids: &[String]) -> Result<usize> {
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
@@ -158,4 +180,63 @@ pub(crate) fn channel_from_row(row: &Row<'_>) -> rusqlite::Result<ChannelRecord>
         last_message_at: optional_from_millis(row.get(4)?),
         unread: row.get(5)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::ChannelMentions;
+
+    #[test]
+    fn mark_channels_read_through_preserves_newer_and_unknown_activity() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_teams(&[TeamRecord {
+                id: "team".into(),
+                name: "Team".into(),
+            }])
+            .unwrap();
+        let channels =
+            [("old", Some(100)), ("new", Some(300)), ("unknown", None)].map(|(id, timestamp)| {
+                ChannelRecord {
+                    id: id.into(),
+                    team_id: "team".into(),
+                    name: id.into(),
+                    membership_type: None,
+                    last_message_at: timestamp.and_then(DateTime::from_timestamp_millis),
+                    unread: true,
+                }
+            });
+        store.upsert_channels(&channels).unwrap();
+        let counts = channels.map(|channel| {
+            (
+                channel.id,
+                ChannelMentions {
+                    personal: 1,
+                    ..Default::default()
+                },
+            )
+        });
+        store.replace_channel_mentions(&counts).unwrap();
+
+        store.mark_channels_read_through(200).unwrap();
+        store.mark_channels_read_through(150).unwrap();
+        assert_eq!(
+            store
+                .channel_read_until("new")
+                .unwrap()
+                .unwrap()
+                .timestamp_millis(),
+            200
+        );
+
+        let sidebar = store.sidebar().unwrap();
+        let team = &sidebar.teams[0];
+        assert!(!store.channel("old").unwrap().unwrap().unread);
+        assert!(team.channel_mentions("old").is_empty());
+        for id in ["new", "unknown"] {
+            assert!(store.channel(id).unwrap().unwrap().unread);
+            assert_eq!(team.channel_mentions(id).personal, 1);
+        }
+    }
 }

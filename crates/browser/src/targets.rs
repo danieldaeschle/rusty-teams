@@ -5,14 +5,11 @@ use url::Url;
 
 use crate::error::BrowserError;
 
-const LOGIN_HOSTS: [&str; 2] = ["login.microsoftonline.com", "login.live.com"];
-/// Outlook tabs earlier versions opened next to Teams; nothing uses them any more.
-const RETIRED_HOSTS: [&str; 2] = ["outlook.office.com", "outlook.cloud.microsoft"];
-/// The real app host, also when a MCAS session proxy sits in front of it
-/// (teams.cloud.microsoft.mcas.ms is teams.cloud.microsoft).
-fn unproxied_host(host: &str) -> &str {
-    host.strip_suffix(session::MCAS_SUFFIX).unwrap_or(host)
-}
+const LOGIN_HOSTS: [&str; 3] = [
+    "login.microsoftonline.com",
+    "login.microsoftonline.us",
+    "login.live.com",
+];
 
 /// True when an app tab is served through the MCAS proxy.
 pub(crate) fn has_mcas_app_tab(tabs: &[Tab]) -> bool {
@@ -21,7 +18,7 @@ pub(crate) fn has_mcas_app_tab(tabs: &[Tab]) -> bool {
             && tab
                 .host
                 .as_deref()
-                .is_some_and(|host| unproxied_host(host) != host)
+                .is_some_and(|host| session::unproxied_host(host) != host)
     })
 }
 
@@ -48,6 +45,13 @@ impl App {
         }
     }
 
+    pub fn park_url(self, mcas: bool) -> &'static str {
+        match self {
+            App::Teams => session::App::Teams.park_url(mcas),
+            App::Personal => session::App::Personal.park_url(mcas),
+        }
+    }
+
     fn park_path(self) -> &'static str {
         match self {
             App::Teams | App::Personal => "/robots.txt",
@@ -56,7 +60,12 @@ impl App {
 
     fn hosts(self) -> &'static [&'static str] {
         match self {
-            App::Teams => &["teams.cloud.microsoft", "teams.microsoft.com"],
+            App::Teams => &[
+                "teams.cloud.microsoft",
+                "teams.microsoft.com",
+                "gov.teams.microsoft.us",
+                "dod.teams.microsoft.us",
+            ],
             App::Personal => &["teams.live.com"],
         }
     }
@@ -183,11 +192,14 @@ pub(crate) fn tab_from_url(id: String, url: &str) -> Tab {
         .ok()
         .and_then(|parsed| parsed.host_str().map(str::to_owned));
     let secure = https_host(url);
-    let app = secure.as_deref().map(unproxied_host).and_then(|host| {
-        KNOWN_APPS
-            .into_iter()
-            .find(|app| app.hosts().contains(&host))
-    });
+    let app = secure
+        .as_deref()
+        .map(session::unproxied_host)
+        .and_then(|host| {
+            KNOWN_APPS
+                .into_iter()
+                .find(|app| app.hosts().contains(&host))
+        });
     let login = secure
         .as_deref()
         .is_some_and(|host| LOGIN_HOSTS.contains(&host))
@@ -219,30 +231,8 @@ pub(crate) fn start_tabs_settled(tabs: &[Tab]) -> bool {
     tabs.iter().any(|tab| tab.web || tab.host.is_some())
 }
 
-/// Microsoft's own domains: an organisation's identity provider is never on one of them.
-const MICROSOFT_DOMAINS: [&str; 9] = [
-    "microsoft.com",
-    "microsoftonline.com",
-    "live.com",
-    "office.com",
-    "office365.com",
-    "microsoft365.com",
-    "cloud.microsoft",
-    "sharepoint.com",
-    "mcas.ms",
-];
-
-fn on_microsoft_domain(host: &str) -> bool {
-    MICROSOFT_DOMAINS.iter().any(|domain| {
-        host == *domain
-            || host
-                .strip_suffix(domain)
-                .is_some_and(|rest| rest.ends_with('.'))
-    })
-}
-
 fn app_host(host: &str) -> bool {
-    let host = unproxied_host(host);
+    let host = session::unproxied_host(host);
     KNOWN_APPS.iter().any(|app| app.hosts().contains(&host))
 }
 
@@ -263,9 +253,9 @@ pub(crate) fn provider_candidates<'a>(tabs: &'a [Tab], apps: &[App]) -> Vec<&'a 
     tabs.iter()
         .filter(|tab| tab.secure && !tab.login && tab.app.is_none())
         .filter(|tab| {
-            tab.host.as_deref().is_some_and(|host| {
-                !RETIRED_HOSTS.contains(&unproxied_host(host)) && !on_microsoft_domain(host)
-            })
+            tab.host
+                .as_deref()
+                .is_some_and(|host| session::is_provider_url(&format!("https://{host}/")))
         })
         .collect()
 }
@@ -309,6 +299,27 @@ pub(crate) fn app_tab(tabs: &[Tab], app: App) -> Option<&Tab> {
     tabs.iter().find(|tab| tab.app == Some(app))
 }
 
+pub(crate) fn app_tab_ids(tabs: &[Tab], app: App) -> Vec<String> {
+    tabs.iter()
+        .filter(|tab| tab.app == Some(app))
+        .map(|tab| tab.id.clone())
+        .collect()
+}
+
+/// The Teams Free tab when the window has no usable work Teams tab: the sign-in ended on a
+/// personal Microsoft account (ADR 0031). A parked Teams tab sleeps at robots.txt, so it is not
+/// a signed-in work session.
+pub(crate) fn personal_only_tab(tabs: &[Tab]) -> Option<&Tab> {
+    if tabs
+        .iter()
+        .any(|tab| tab.app == Some(App::Teams) && !tab.parked)
+    {
+        return None;
+    }
+    tabs.iter()
+        .find(|tab| tab.app == Some(App::Personal) && !tab.parked)
+}
+
 pub(crate) fn attached_target_ids(result: &serde_json::Value) -> HashSet<String> {
     result["targetInfos"]
         .as_array()
@@ -330,7 +341,7 @@ pub(crate) fn closable_tab_ids(
         .filter(|tab| {
             tab.host
                 .as_deref()
-                .is_some_and(|host| RETIRED_HOSTS.contains(&host))
+                .is_some_and(|host| session::RETIRED_HOSTS.contains(&host))
         })
         .map(|tab| tab.id.clone())
         .collect();
@@ -520,12 +531,24 @@ mod tests {
         assert!(!sign_in_pending(&[], &APPS, &HashSet::new()));
         for url in [
             IDP,
+            "https://idp.example.org.mcas.ms/adfs/ls/",
             "https://notmicrosoft.com/",
             "https://sts.contoso-office.com/adfs/ls/",
         ] {
             assert_eq!(
                 provider_candidates(&[page("x", url)], &APPS).len(),
                 1,
+                "{url}"
+            );
+        }
+        for url in [
+            "https://mcas.ms/",
+            "https://evil.mcas.ms/",
+            "https://outlook.office.com.mcas.ms/mail/",
+            "https://contoso.sharepoint.com.mcas.ms/sites/x",
+        ] {
+            assert!(
+                provider_candidates(&[page("x", url)], &APPS).is_empty(),
                 "{url}"
             );
         }
@@ -581,6 +604,38 @@ mod tests {
         let tabs = parse_tabs(list.as_bytes()).unwrap();
         assert!(tabs.iter().all(|tab| !tab.login && tab.app.is_none()));
         assert_eq!(tabs[2].host, None);
+    }
+
+    #[test]
+    fn app_tab_ids_lists_every_tab_of_that_app_even_parked() {
+        let personal = tab_from_url("P".into(), "https://teams.live.com/v2/");
+        let parked = tab_from_url("Q".into(), "https://teams.live.com/robots.txt");
+        let teams = tab_from_url("T".into(), "https://teams.cloud.microsoft/");
+        assert_eq!(
+            app_tab_ids(&[personal, parked, teams], App::Personal),
+            ["P", "Q"]
+        );
+    }
+
+    #[test]
+    fn personal_only_tab_skips_parked_tabs_and_any_work_teams_tab() {
+        let personal = tab_from_url("P".into(), "https://teams.live.com/v2/");
+        assert_eq!(
+            personal_only_tab(std::slice::from_ref(&personal)).map(|tab| tab.id.as_str()),
+            Some("P")
+        );
+        let teams = tab_from_url("T".into(), "https://teams.cloud.microsoft/");
+        assert_eq!(personal_only_tab(&[teams, personal.clone()]), None);
+        let parked_teams = tab_from_url("R".into(), "https://teams.microsoft.com/robots.txt");
+        assert_eq!(
+            personal_only_tab(&[parked_teams, personal.clone()]).map(|tab| tab.id.as_str()),
+            Some("P")
+        );
+        let parked_personal = tab_from_url("Q".into(), "https://teams.live.com/robots.txt");
+        assert_eq!(personal_only_tab(&[parked_personal]), None);
+        let login = tab_from_url("L".into(), "https://login.live.com/");
+        assert_eq!(personal_only_tab(&[login]), None);
+        assert_eq!(personal_only_tab(&[]), None);
     }
 
     #[test]

@@ -150,6 +150,108 @@ pub(crate) fn profile_holder(platform: Platform, profile: &str) -> Option<String
     profile_browser_by_command_line(platform, profile)
 }
 
+/// PID of the Firefox that holds `profile`: its `lock` symlink is `<ip>:+<pid>` (or `<ip>:<pid>`).
+fn firefox_lock_pid(profile: &str) -> Option<u32> {
+    let target = std::fs::read_link(Path::new(profile).join("lock")).ok()?;
+    let text = target.to_str()?;
+    text.rsplit(['+', ':']).next()?.parse().ok()
+}
+
+/// The PID of a running Firefox-family browser that holds `profile` for this app: the lock
+/// names it, it runs as this user, and its command line has `--profile <profile>` and a
+/// `--remote-debugging-port`. The port may differ from the one this start chose: after the
+/// leftover closes its port, the next start can pick another candidate or fallback (#820).
+/// A reused PID or the user's own Firefox never counts. `None` when no such browser holds
+/// the profile. Inside a Flatpak the lock names a host PID.
+pub(crate) fn firefox_profile_holder(platform: Platform, profile: &str) -> Option<String> {
+    if !matches!(platform, Platform::Linux | Platform::Macos) {
+        return None;
+    }
+    if let Some(pid) = firefox_lock_pid(profile) {
+        let running = if crate::host::in_flatpak() {
+            host_alive(&pid.to_string())
+        } else {
+            alive(pid)
+        };
+        if running && firefox_holds_managed_profile(platform, pid, profile) {
+            return Some(pid.to_string());
+        }
+    }
+    firefox_browser_by_command_line(platform, profile)
+}
+
+/// The debugging port on `pid`'s command line, when that line is readable.
+pub(crate) fn firefox_debug_port(platform: Platform, pid: &str) -> Option<u16> {
+    process_command_line(platform, pid).and_then(|command| command_debug_port(&command))
+}
+
+/// Whether `pid` is the process listening on `port`. `Some(false)` when another process
+/// holds the port. `None` when that cannot be told: Windows, WSL, `ss`/`lsof` failed, or
+/// the socket belongs to another user.
+pub(crate) fn pid_listens_on(platform: Platform, pid: &str, port: u16) -> Option<bool> {
+    match localhost_listener(platform, port).ok()? {
+        Listener::Nobody => Some(false),
+        Listener::Hidden => None,
+        Listener::Pid(found) => Some(found.to_string() == pid),
+    }
+}
+
+fn firefox_holds_managed_profile(platform: Platform, pid: u32, profile: &str) -> bool {
+    process_command_line(platform, &pid.to_string())
+        .is_some_and(|command| command_runs_managed_firefox(&command, profile))
+}
+
+/// The main process of a managed Firefox of this user, found in the host's process list when
+/// the lock is missing or names a reused PID.
+fn firefox_browser_by_command_line(platform: Platform, profile: &str) -> Option<String> {
+    if !matches!(platform, Platform::Linux | Platform::Macos) {
+        return None;
+    }
+    let listing = run("ps", &["-x", "-ww", "-o", "pid=,command="]).ok()?;
+    main_firefox_of_profile(&listing, profile)
+}
+
+fn main_firefox_of_profile(listing: &str, profile: &str) -> Option<String> {
+    listing.lines().find_map(|line| {
+        let (pid, command) = line.trim_start().split_once(char::is_whitespace)?;
+        let main = command_runs_managed_firefox(command, profile);
+        (main && pid.parse::<u32>().is_ok()).then(|| pid.to_owned())
+    })
+}
+
+/// The app starts Firefox with `--profile <profile>` and `--remote-debugging-port=<port>`.
+/// Wrappers such as Zen may reorder those arguments. Content processes (`-contentproc`) never
+/// carry them. The port number is not required to match this start: a leftover keeps the port
+/// it was launched with.
+fn command_runs_managed_firefox(command: &str, profile: &str) -> bool {
+    command_runs_firefox_profile(command, profile)
+        && command_debug_port(command).is_some()
+        && !command
+            .split_whitespace()
+            .any(|argument| argument == "-contentproc")
+}
+
+/// `ps` joins the arguments with spaces, so the port argument must end at a space or the end.
+fn command_debug_port(command: &str) -> Option<u16> {
+    const PREFIX: &str = "--remote-debugging-port=";
+    command.match_indices(PREFIX).find_map(|(start, _)| {
+        let before = command[..start].chars().next_back();
+        if !before.is_none_or(|separator| separator == ' ') {
+            None
+        } else {
+            let rest = &command[start + PREFIX.len()..];
+            let digits = rest
+                .chars()
+                .take_while(|character| character.is_ascii_digit())
+                .count();
+            let after = rest[digits..].chars().next();
+            (digits > 0 && after.is_none_or(|separator| separator == ' '))
+                .then(|| rest[..digits].parse().ok())
+                .flatten()
+        }
+    })
+}
+
 /// The main process of a Chromium of this user started with `--user-data-dir=<profile>`, found
 /// in the host's process list. A Flatpak browser writes its sandbox PID into the profile lock,
 /// which the host cannot use, so this is how such a browser is found.
@@ -159,6 +261,44 @@ fn profile_browser_by_command_line(platform: Platform, profile: &str) -> Option<
     }
     let listing = run("ps", &["-x", "-ww", "-o", "pid=,command="]).ok()?;
     main_browser_of_profile(&listing, profile)
+}
+
+/// PIDs whose command line runs `profile`, Chromium or Firefox.
+fn pids_holding_profile(listing: &str, profile: &str) -> Vec<String> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let (pid, command) = line.trim_start().split_once(char::is_whitespace)?;
+            let holds = command_is_known_browser(command)
+                && ((command_runs_chromium_profile(command, profile)
+                    && !command
+                        .split(' ')
+                        .any(|argument| argument.starts_with("--type=")))
+                    || command_runs_firefox_profile(command, profile));
+            (holds && pid.parse::<u32>().is_ok()).then(|| pid.to_owned())
+        })
+        .collect()
+}
+
+/// Stops every browser of this user that still holds `profile`. Sign-out deletes profiles the
+/// current browser selection no longer names, so a leftover holder has to be stopped first.
+pub fn stop_browsers_holding(platform: Platform, profile: &str) -> Result<(), BrowserError> {
+    if !matches!(platform, Platform::Linux | Platform::Macos) {
+        return Ok(());
+    }
+    let listing = run_listing("ps", &["-x", "-ww", "-o", "pid=,command="], None)?;
+    let mut errors = Vec::new();
+    for pid in pids_holding_profile(&listing, profile) {
+        let now = Instant::now();
+        if let Err(error) = stop_pid(platform, &pid, now, now + EXIT_WAIT) {
+            errors.push(error.to_string());
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(BrowserError::Cdp(errors.join("; ")))
+    }
 }
 
 fn main_browser_of_profile(listing: &str, profile: &str) -> Option<String> {
@@ -245,9 +385,45 @@ fn process_command_line(platform: Platform, pid: &str) -> Option<String> {
     (!command.is_empty()).then(|| command.to_owned())
 }
 
+/// The process image, not an unrelated command that happens to name `--profile`.
+fn command_is_known_browser(command: &str) -> bool {
+    let first = command.split_whitespace().next().unwrap_or("");
+    if is_firefox_image(first) || is_chrome_image(first) {
+        return true;
+    }
+    let up_to_flag = command.split(" --").next().unwrap_or(command);
+    is_firefox_image(up_to_flag) || is_chrome_image(up_to_flag)
+}
+
 fn command_runs_firefox_profile(command: &str, profile: &str) -> bool {
-    let flag = format!("--profile {profile}");
-    command.ends_with(&flag) || command.contains(&format!("{flag} "))
+    // `ps` joins arguments with spaces and drops quotes. Match the full profile path, including
+    // spaces, and reject both a longer glued token (`P` in `P-work`) and a following path word
+    // (`P` in `P backup`).
+    for prefix in ["--profile ", "--profile="] {
+        let needle = format!("{prefix}{profile}");
+        let Some(index) = command.find(&needle) else {
+            continue;
+        };
+        let before_ok = command[..index]
+            .chars()
+            .next_back()
+            .is_none_or(|c| c.is_whitespace());
+        if before_ok && firefox_profile_argument_ends(&command[index + needle.len()..]) {
+            return true;
+        }
+    }
+    false
+}
+
+fn firefox_profile_argument_ends(rest: &str) -> bool {
+    match rest.chars().next() {
+        None => true,
+        Some(c) if c.is_whitespace() => {
+            let rest = rest.trim_start();
+            rest.is_empty() || rest.starts_with('-')
+        }
+        _ => false,
+    }
 }
 
 /// Whether `pid` was started with `--user-data-dir=<profile>`. A Flatpak browser writes the PID
@@ -483,6 +659,14 @@ mod tests {
             profile
         ));
         assert!(!command_runs_firefox_profile(
+            &format!("firefox --profile {profile} backup --no-remote"),
+            profile
+        ));
+        assert!(command_runs_firefox_profile(
+            &format!("firefox --profile={profile}"),
+            profile
+        ));
+        assert!(!command_runs_firefox_profile(
             "/Applications/Zen.app/Contents/MacOS/zen --remote-debugging-port=9222",
             profile
         ));
@@ -569,6 +753,105 @@ mod tests {
         )
         .unwrap();
         assert_eq!(profile_lock_pid(profile), Some(363277));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_the_pid_from_a_firefox_profile_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().to_str().unwrap();
+        assert_eq!(firefox_lock_pid(profile), None);
+        std::os::unix::fs::symlink("127.0.1.1:+2592354", directory.path().join("lock")).unwrap();
+        assert_eq!(firefox_lock_pid(profile), Some(2592354));
+        std::fs::remove_file(directory.path().join("lock")).unwrap();
+        std::os::unix::fs::symlink("127.0.0.1:4242", directory.path().join("lock")).unwrap();
+        assert_eq!(firefox_lock_pid(profile), Some(4242));
+    }
+
+    #[test]
+    fn finds_the_main_firefox_of_a_profile_in_the_process_list() {
+        let listing = "\
+  201 /usr/lib/firefox/firefox -contentproc -parentPid 200 2 tab
+  202 /usr/lib/firefox/firefox --profile /p/other --remote-debugging-port=9222
+  203 /opt/zen-browser-bin/zen-bin --headless --no-remote --profile /p/teams --remote-debugging-port=9222 about:blank
+";
+        assert_eq!(
+            main_firefox_of_profile(listing, "/p/teams"),
+            Some("203".into())
+        );
+        assert_eq!(main_firefox_of_profile(listing, "/p/none"), None);
+    }
+
+    #[test]
+    fn a_managed_firefox_command_line_names_the_profile_and_a_debug_port() {
+        let profile = "/tmp/rusty-teams-firefox";
+        let zen = format!(
+            "/opt/zen-browser-bin/zen-bin --headless --no-remote --profile {profile} --remote-debugging-port=9221 https://teams.cloud.microsoft/"
+        );
+        assert!(command_runs_managed_firefox(&zen, profile));
+        assert_eq!(command_debug_port(&zen), Some(9221));
+        assert!(command_runs_managed_firefox(
+            &format!("firefox --remote-debugging-port=9222 --profile {profile} --no-remote"),
+            profile
+        ));
+        assert!(!command_runs_managed_firefox(
+            &format!("firefox --profile {profile}"),
+            profile
+        ));
+        assert!(!command_runs_managed_firefox(
+            "/usr/lib/firefox/firefox --remote-debugging-port=9222",
+            profile
+        ));
+        assert!(!command_runs_managed_firefox(
+            &format!(
+                "/usr/lib/firefox/firefox -contentproc --profile {profile} --remote-debugging-port=9222"
+            ),
+            profile
+        ));
+        assert!(!command_runs_managed_firefox(
+            &format!("firefox --profile {profile}-work --remote-debugging-port=9222 --no-remote"),
+            profile
+        ));
+        assert_eq!(
+            command_debug_port("firefox --remote-debugging-port=9222x"),
+            None
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn another_process_on_the_old_debug_port_is_not_the_firefox_holder() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let pid = std::process::id().to_string();
+        assert_eq!(pid_listens_on(Platform::Linux, &pid, port), Some(true));
+        assert_eq!(pid_listens_on(Platform::Linux, "1", port), Some(false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reused_firefox_lock_pid_is_not_the_profile_holder() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().to_str().unwrap();
+        let pid = orphan("exec sleep 30");
+        std::os::unix::fs::symlink(format!("127.0.1.1:+{pid}"), directory.path().join("lock"))
+            .unwrap();
+        assert_eq!(firefox_profile_holder(Platform::Linux, profile), None);
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", &pid])
+            .status();
+    }
+
+    #[test]
+    fn a_listing_names_the_browser_that_holds_a_profile() {
+        let profile = "/home/joe/snap/firefox/common/rusty-teams-firefox";
+        let listing = format!(
+            "  11 /usr/bin/firefox --profile {profile} --no-remote\n  12 /usr/bin/firefox --profile {profile}-personal\n  13 sleep 30\n  14 sleep --profile {profile}\n"
+        );
+        assert_eq!(
+            pids_holding_profile(&listing, profile),
+            vec!["11".to_owned()]
+        );
     }
 
     #[test]

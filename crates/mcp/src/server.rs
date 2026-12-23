@@ -54,6 +54,7 @@ pub async fn start(
     let auth = AuthState {
         port: addr.port(),
         token,
+        hub: hub.clone(),
     };
     let shutdown = CancellationToken::new();
     let mut config = StreamableHttpServerConfig::default()

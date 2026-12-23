@@ -75,4 +75,9 @@ class VideoEncoderFactory : public webrtc::VideoEncoderFactory {
   // fallback. Owns nothing and points at nothing.
   std::unique_ptr<webrtc::VideoEncoderFactory> software_fallback_factory_;
 };
+
+// Returns true when VA-API is the active primary H.264 hardware encoder
+// backend (i.e. supported and not shadowed by NVENC).
+bool IsVaapiPrimaryH264Encoder();
+
 }  // namespace livekit_ffi

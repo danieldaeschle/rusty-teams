@@ -324,6 +324,17 @@ pub fn missing_input_reported(
     choice != previous && present_or_default(devices, choice) != *choice
 }
 
+/// The app's own device for computer sound, which is no microphone to pick.
+fn is_sound_tap(name: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    return name.contains(crate::loopback_macos::DEVICE_NAME);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = name;
+        false
+    }
+}
+
 fn enumerate(factory: &PeerConnectionFactory) -> DeviceLists {
     let inputs = (0..factory.recording_devices().max(0) as u16)
         .map(|index| AudioDevice {
@@ -331,6 +342,7 @@ fn enumerate(factory: &PeerConnectionFactory) -> DeviceLists {
             guid: factory.recording_device_guid(index),
             name: factory.recording_device_name(index),
         })
+        .filter(|device| !is_sound_tap(&device.name))
         .collect();
     let outputs = (0..factory.playout_devices().max(0) as u16)
         .map(|index| AudioDevice {
@@ -423,26 +435,24 @@ pub fn select_output(factory: &PeerConnectionFactory, choice: &DeviceChoice) -> 
 }
 
 pub fn select_output_index(factory: &PeerConnectionFactory, index: u16) -> bool {
-    factory.stop_playout();
-    let selected = factory.set_playout_device(index);
-    let started = factory.init_playout() && factory.start_playout();
-    #[cfg(windows)]
-    let started = if selected && !started {
-        // Retry once after Bluetooth A2DP/HFP endpoint renegotiation settles.
-        pause_for_endpoint_retry();
+    start_playout_with_retry(|| {
         factory.stop_playout();
-        let reselected = factory.set_playout_device(index);
-        reselected && factory.init_playout() && factory.start_playout()
-    } else {
-        started
-    };
-    #[cfg(windows)]
-    return device_switch_applied(selected, started);
-    #[cfg(not(windows))]
-    {
-        let _ = started;
-        selected
+        let selected = factory.set_playout_device(index);
+        let started = factory.init_playout() && factory.start_playout();
+        (selected, started)
+    })
+}
+
+fn start_playout_with_retry(mut attempt: impl FnMut() -> (bool, bool)) -> bool {
+    let (selected, started) = attempt();
+    if device_switch_applied(selected, started) {
+        return true;
     }
+    // Bluetooth A2DP/HFP endpoint renegotiation can briefly reject startup.
+    #[cfg(windows)]
+    pause_for_endpoint_retry();
+    let (selected, started) = attempt();
+    device_switch_applied(selected, started)
 }
 
 #[cfg(test)]
@@ -565,6 +575,23 @@ mod tests {
             ),
             Some(1)
         );
+    }
+
+    #[test]
+    fn playout_retries_once_and_requires_both_selection_and_startup() {
+        for (outcomes, expected) in [
+            (vec![(true, true)], true),
+            (vec![(true, false), (true, true)], true),
+            (vec![(true, false), (true, false)], false),
+            (vec![(false, true), (false, true)], false),
+        ] {
+            let mut attempts = outcomes.into_iter();
+            assert_eq!(
+                start_playout_with_retry(|| attempts.next().unwrap()),
+                expected
+            );
+            assert_eq!(attempts.next(), None);
+        }
     }
 
     #[test]

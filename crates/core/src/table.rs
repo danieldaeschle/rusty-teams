@@ -1,12 +1,14 @@
 use serde::{Deserialize, Serialize};
 
-use crate::draft::{CUSTOM_EMOJI_MARK, Draft, Mark};
+use crate::draft::{CUSTOM_EMOJI_MARK, Draft, Mark, range_within};
 use crate::markdown::escape_html;
 
 pub const TABLE_MARK: char = '\u{FFFB}';
 pub const PICKER_COLUMNS: usize = 7;
 pub const PICKER_ROWS: usize = 5;
 const EMPTY_CELL: &str = "&nbsp;";
+/// The most cells filling short rows may create (`Table::fills_within_budget`).
+const MAX_FILLED_CELLS: usize = 100_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Cell {
@@ -87,19 +89,29 @@ impl Table {
             .map(|row| row.into_iter().unzip())
             .unzip();
         let mut table = Table::from_rows(texts);
-        if table.rows.len() == marks.len() {
-            for (row, cells) in marks.into_iter().enumerate() {
-                for (column, cell_marks) in cells.into_iter().enumerate() {
-                    let cell = Cell::new(row, column);
-                    let text = table.cell(cell).unwrap_or_default().to_owned();
-                    table.set_cell_draft(cell, &Draft::inline(&text, &cell_marks));
-                }
-            }
+        let formatted = marks.iter().flatten().any(|cell| !cell.is_empty());
+        if formatted && table.rows.len() == marks.len() {
+            let columns = table.column_count();
+            table.marks = marks
+                .into_iter()
+                .zip(&table.rows)
+                .map(|(cells, texts)| {
+                    let mut row: Vec<Vec<Mark>> = cells
+                        .into_iter()
+                        .zip(texts)
+                        .map(|(cell_marks, text)| Draft::inline(text, &cell_marks).marks().to_vec())
+                        .collect();
+                    row.resize_with(columns, Vec::new);
+                    row
+                })
+                .collect();
+            table.tidy_marks();
         }
         table
     }
 
-    /// Short rows are filled up to the widest one.
+    /// Short rows are filled up to the widest one. Check `fills_within_budget` first for rows
+    /// from outside the app: one very long row would fill every other row up to it.
     pub fn from_rows(mut rows: Vec<Vec<String>>) -> Table {
         rows.retain(|row| !row.is_empty());
         let columns = rows.iter().map(Vec::len).max().unwrap_or(1);
@@ -114,6 +126,53 @@ impl Table {
             marks: Vec::new(),
             header_rows: 0,
         }
+    }
+
+    /// Whether filling these rows up to the widest stays within `MAX_FILLED_CELLS`, or within
+    /// the cells they already have when those are more.
+    pub fn fills_within_budget<Item>(rows: &[Vec<Item>]) -> bool {
+        let rows = rows.iter().filter(|row| !row.is_empty());
+        let given_cells: usize = rows.clone().map(Vec::len).sum();
+        let widest = rows.clone().map(Vec::len).max().unwrap_or(0);
+        widest.saturating_mul(rows.count()) <= MAX_FILLED_CELLS.max(given_cells)
+    }
+
+    /// The rows of a table from outside the draft (clipboard metadata, a stored message) with
+    /// each cell format on whole characters of its cell, and the header rows among them. Rows
+    /// may still differ in width: `from_rich_rows` fills them.
+    pub fn fitted_rows(&self) -> (Vec<Vec<(String, Vec<Mark>)>>, usize) {
+        let rows = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(row, texts)| {
+                texts
+                    .iter()
+                    .enumerate()
+                    .map(|(column, text)| {
+                        let marks = self
+                            .cell_marks(Cell::new(row, column))
+                            .iter()
+                            .filter_map(|mark| {
+                                Some(Mark {
+                                    range: range_within(text, &mark.range)?,
+                                    kind: mark.kind.clone(),
+                                })
+                            })
+                            .collect();
+                        (text.clone(), marks)
+                    })
+                    .collect()
+            })
+            .collect();
+        // Empty rows are dropped while rebuilding, so only the header rows that stay count.
+        let header_rows = self
+            .rows
+            .iter()
+            .take(self.header_rows)
+            .filter(|row| !row.is_empty())
+            .count();
+        (rows, header_rows)
     }
 
     pub fn with_header_rows(mut self, header_rows: usize) -> Table {
@@ -503,5 +562,51 @@ mod tests {
         assert_eq!(rows, [["A", "B"], ["1", "2 | 3"]]);
         assert!(markdown_table(&["a | b", "c | d"]).is_none());
         assert!(markdown_table(&["| a | b |", "|---|"]).is_none());
+    }
+
+    #[test]
+    fn small_ragged_rows_fit_the_budget_but_one_huge_row_does_not() {
+        let small = vec![vec!["a".to_owned()], vec!["b".to_owned(), "c".to_owned()]];
+        assert!(Table::fills_within_budget(&small));
+        assert_eq!(Table::from_rows(small).rows, [["a", ""], ["b", "c"]]);
+
+        let mut huge = vec![vec!["x".to_owned()]; 49_999];
+        huge.push(vec!["y".to_owned(); 50_000]);
+        assert!(!Table::fills_within_budget(&huge));
+        let square = vec![vec!["x".to_owned(); 400]; 400];
+        assert!(Table::fills_within_budget(&square));
+    }
+
+    #[test]
+    fn fitting_keeps_only_the_header_rows_that_survive() {
+        let table = Table {
+            rows: vec![vec!["H".into()], Vec::new(), vec!["B".into()]],
+            marks: Vec::new(),
+            header_rows: 2,
+        };
+        let (rows, header_rows) = table.fitted_rows();
+        assert_eq!(header_rows, 1);
+        let fitted = Table::from_rich_rows(rows).with_header_rows(header_rows);
+        assert_eq!(fitted.rows, [["H"], ["B"]]);
+        assert_eq!(fitted.header_rows(), 1);
+    }
+
+    #[test]
+    fn rich_rows_keep_each_cell_format_in_a_large_table() {
+        let bold = |end| {
+            vec![Mark {
+                range: 0..end,
+                kind: crate::draft::MarkKind::Bold,
+            }]
+        };
+        let rows: Vec<Vec<(String, Vec<Mark>)>> = (0..300)
+            .map(|_| (0..300).map(|_| ("ab".to_owned(), bold(1))).collect())
+            .collect();
+        let started = std::time::Instant::now();
+        let table = Table::from_rich_rows(rows);
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+        assert_eq!(table.cell_marks(Cell::new(299, 299)), bold(1));
+        let plain = Table::from_rich_rows(vec![vec![("a".to_owned(), Vec::new())]]);
+        assert_eq!(plain, Table::from_rows(vec![vec!["a".into()]]));
     }
 }

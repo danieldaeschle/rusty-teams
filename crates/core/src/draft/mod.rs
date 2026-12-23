@@ -29,10 +29,7 @@ const FENCE: &str = "```";
 const PLAIN_LANGUAGE: &str = "plaintext";
 const MARKDOWN_INDENT: usize = 2;
 
-static TYPED_LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[([^\]\n]+)\]\(([^)\s]+)\)$").unwrap());
-static LINK_AT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\[([^\]\n]+)\]\(([^)\s]+)\)").unwrap());
+static TYPED_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([^\]\n]+)\]\(").unwrap());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum SizeStep {
@@ -438,16 +435,20 @@ impl DraftLine {
 
 pub type Edit = (Range<usize>, String);
 
+mod convert;
 mod edits;
 mod html;
 mod lines;
 mod marks;
+mod paste_colors;
 mod shortcuts;
 
 use edits::Journal;
 pub use edits::{changed_span, map_offset, reverse_edits};
 pub use html::has_markdown;
 use html::hex_color;
+pub(crate) use marks::range_within;
+pub use paste_colors::{FONT_COLORS, HIGHLIGHT_COLORS};
 pub use shortcuts::link_url;
 
 /// Composer text plus formatting. List and quote lines carry their marker in `text`.

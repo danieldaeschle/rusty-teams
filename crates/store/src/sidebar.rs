@@ -1,5 +1,7 @@
+#[cfg(test)]
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use rusqlite::params;
 
@@ -57,15 +59,13 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        team_rows.sort_by(|left, right| {
-            match (left.position, right.position) {
-                (Some(left), Some(right)) => left.cmp(&right),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            }
-            .then_with(|| compare_names(&left.team.name, &right.team.name))
-            .then_with(|| left.team.id.cmp(&right.team.id))
+        team_rows.sort_by_cached_key(|row| {
+            (
+                row.position.is_none(),
+                row.position.unwrap_or(i64::MAX),
+                sort_key(&row.team.name),
+                row.team.id.clone(),
+            )
         });
         let mut channel_rows: Vec<ChannelRow> = connection
             .prepare_cached(
@@ -87,12 +87,12 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        channel_rows.sort_by(|left, right| {
-            right
-                .general
-                .cmp(&left.general)
-                .then_with(|| compare_names(&left.channel.name, &right.channel.name))
-                .then_with(|| left.channel.id.cmp(&right.channel.id))
+        channel_rows.sort_by_cached_key(|row| {
+            (
+                !row.general,
+                sort_key(&row.channel.name),
+                row.channel.id.clone(),
+            )
         });
         let mut mentions: HashMap<String, ChannelMentions> = connection
             .prepare_cached("SELECT channel_id, personal, channel, team FROM channel_mentions")?
@@ -119,11 +119,14 @@ impl Store {
                 mentions: HashMap::new(),
             })
             .collect();
+        let team_index: HashMap<String, usize> = teams
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.team.id.clone(), index))
+            .collect();
         for row in channel_rows {
-            if let Some(team) = teams
-                .iter_mut()
-                .find(|team| team.team.id == row.channel.team_id)
-            {
+            if let Some(&index) = team_index.get(&row.channel.team_id) {
+                let team = &mut teams[index];
                 if row.hidden {
                     team.hidden_channel_ids.push(row.channel.id.clone());
                 }
@@ -144,6 +147,10 @@ impl Store {
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
         transaction.execute("DELETE FROM team_layout", [])?;
+        transaction.execute(
+            "DELETE FROM meta WHERE key GLOB 'verified_team_thread:*'",
+            [],
+        )?;
         transaction.execute("DELETE FROM channel_layout", [])?;
         transaction.execute("DELETE FROM channel_tabs", [])?;
         {
@@ -151,6 +158,11 @@ impl Store {
                 "INSERT OR REPLACE INTO team_layout
                     (team_id, position, hidden, owner, add_channel, add_private_channel, edit_channel, delete_channel)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            let mut thread_insert = transaction.prepare_cached(
+                // Reject ambiguous layouts. A second General designation invalidates the mapping.
+                "INSERT INTO meta (key, value) VALUES ('verified_team_thread:' || ?1, ?2)
+                 ON CONFLICT (key) DO UPDATE SET value = ''",
             )?;
             let mut channel_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_layout
@@ -173,6 +185,9 @@ impl Store {
                     team.rights.delete_channel
                 ])?;
                 for channel in &team.channels {
+                    if channel.general {
+                        thread_insert.execute(params![team.team_id, channel.channel_id])?;
+                    }
                     channel_insert.execute(params![
                         channel.channel_id,
                         channel.general,
@@ -267,6 +282,21 @@ impl Store {
             .transpose()?)
     }
 
+    /// Mention rosters and tags require one service-confirmed General channel
+    /// that still belongs to this team. Never infer its identity from a name.
+    pub fn verified_team_thread_id(&self, team_id: &str) -> Result<Option<String>> {
+        let connection = self.read()?;
+        Ok(connection
+            .prepare_cached(
+                "SELECT channels.id FROM channels JOIN meta ON channels.id = meta.value
+                 WHERE channels.team_id = ?1 AND meta.key = 'verified_team_thread:' || ?1
+                   AND meta.value <> ''",
+            )?
+            .query_map([team_id], |row| row.get(0))?
+            .next()
+            .transpose()?)
+    }
+
     pub fn set_channel_notifications(
         &self,
         channel_id: &str,
@@ -330,6 +360,7 @@ impl Store {
     }
 }
 
+#[cfg(test)]
 fn compare_names(left: &str, right: &str) -> Ordering {
     sort_key(left).cmp(&sort_key(right))
 }
@@ -348,27 +379,27 @@ pub struct NameSortKey(Vec<(u8, u32)>, String, String);
 const PUNCTUATION_ORDER: &str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
 
 const LETTER_FOLDS: &[(&str, &str)] = &[
-    ("àáâãäåāăą", "a"),
+    ("àáâãäåāăąạảấầẩẫậắằẳẵặ", "a"),
     ("æ", "ae"),
     ("çćĉċč", "c"),
     ("ďđ", "d"),
-    ("èéêëēĕėęě", "e"),
+    ("èéêëēĕėęěẹẻẽếềểễệ", "e"),
     ("ĝğġģ", "g"),
     ("ĥħ", "h"),
-    ("ìíîïĩīĭįıǐ", "i"),
+    ("ìíîïĩīĭįıǐỉị", "i"),
     ("ĵ", "j"),
     ("ķ", "k"),
     ("ĺļľŀł", "l"),
     ("ñńņňŉ", "n"),
-    ("òóôõöøōŏőǒ", "o"),
+    ("òóôõöøōŏőǒơọỏốồổỗộớờởỡợ", "o"),
     ("œ", "oe"),
     ("ŕŗř", "r"),
     ("śŝşšș", "s"),
     ("ß", "ss"),
     ("ţťŧț", "t"),
-    ("ùúûüũūŭůűųǔ", "u"),
+    ("ùúûüũūŭůűųǔưụủứừửữự", "u"),
     ("ŵ", "w"),
-    ("ýÿŷ", "y"),
+    ("ýÿŷỳỵỷỹ", "y"),
     ("źżž", "z"),
     // Cyrillic letters that sort with a base letter in Ukrainian and Russian order.
     ("ґ", "г"),
@@ -376,39 +407,81 @@ const LETTER_FOLDS: &[(&str, &str)] = &[
     ("ії", "и"),
 ];
 
-fn primary_weights(character: char) -> Vec<(u8, u32)> {
+static BASE_LETTERS: LazyLock<HashMap<char, &'static str>> = LazyLock::new(|| {
+    LETTER_FOLDS
+        .iter()
+        .flat_map(|(variants, base)| variants.chars().map(|variant| (variant, *base)))
+        .collect()
+});
+
+fn base_letters(lowercase: char) -> Option<&'static str> {
+    if lowercase.is_ascii() {
+        return None;
+    }
+    BASE_LETTERS.get(&lowercase).copied()
+}
+
+/// An accent stored as its own character after the letter, as in "e\u{301}".
+fn is_combining_accent(character: char) -> bool {
+    matches!(character, '\u{300}'..='\u{36f}')
+}
+
+/// Lower case without accents, so a search for "elodie" finds "Élodie".
+pub fn folded_name(name: &str) -> String {
+    let mut folded = String::with_capacity(name.len());
+    for character in name.chars().flat_map(char::to_lowercase) {
+        match base_letters(character) {
+            Some(base) => folded.push_str(base),
+            None if is_combining_accent(character) => {}
+            None => folded.push(character),
+        }
+    }
+    folded
+}
+
+fn push_primary_weights(character: char, out: &mut Vec<(u8, u32)>) {
     if character.is_whitespace() {
-        return vec![(0, 0)];
+        out.push((0, 0));
+        return;
     }
     if let Some(position) = PUNCTUATION_ORDER.find(character) {
-        return vec![(1, position as u32)];
+        out.push((1, position as u32));
+        return;
     }
     if character.is_ascii_digit() || character.is_alphabetic() {
         let class = if character.is_numeric() { 2 } else { 3 };
-        if let Some((_, base)) = LETTER_FOLDS
-            .iter()
-            .find(|(variants, _)| variants.contains(character))
-        {
-            return base.chars().map(|letter| (class, letter as u32)).collect();
+        if let Some(base) = base_letters(character) {
+            for letter in base.chars() {
+                out.push((class, letter as u32));
+            }
+            return;
         }
-        return vec![(class, character as u32)];
+        out.push((class, character as u32));
+        return;
     }
-    vec![(1, PUNCTUATION_ORDER.len() as u32 + character as u32)]
+    out.push((1, PUNCTUATION_ORDER.len() as u32 + character as u32));
 }
 
 fn sort_key(name: &str) -> (Vec<(u8, u32)>, String) {
-    let lowered: String = name
-        .trim_start()
-        .chars()
-        .flat_map(char::to_lowercase)
-        .collect();
-    let primary = lowered.chars().flat_map(primary_weights).collect();
+    let trimmed = name.trim_start();
+    let mut lowered = String::with_capacity(trimmed.len());
+    for character in trimmed.chars() {
+        if character.is_ascii() {
+            lowered.push(character.to_ascii_lowercase());
+        } else {
+            lowered.extend(character.to_lowercase());
+        }
+    }
+    let mut primary = Vec::with_capacity(lowered.len());
+    for character in lowered.chars() {
+        push_primary_weights(character, &mut primary);
+    }
     (primary, lowered)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{compare_names, name_sort_key};
+    use super::{compare_names, folded_name, name_sort_key};
     use std::cmp::Ordering;
 
     #[test]
@@ -430,6 +503,15 @@ mod tests {
         let mut names = ["Zoé", "anna", "Élodie", "Anna", "Österreich"];
         names.sort_by_cached_key(|name| name_sort_key(name));
         assert_eq!(names, ["Anna", "anna", "Élodie", "Österreich", "Zoé"]);
+    }
+
+    #[test]
+    fn folded_names_have_no_case_and_no_accents() {
+        assert_eq!(folded_name("Élodie Weiß"), "elodie weiss");
+        assert_eq!(folded_name("Łukasz ØRSTED"), "lukasz orsted");
+        assert_eq!(folded_name("İbrahim Nguyễn"), "ibrahim nguyen");
+        assert_eq!(folded_name("Zoe\u{308}"), "zoe");
+        assert_eq!(folded_name("Release 42 / 日本"), "release 42 / 日本");
     }
 
     #[test]

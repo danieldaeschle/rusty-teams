@@ -10,7 +10,6 @@ use gpui_kit::*;
 use super::AppShell;
 use crate::i18n::tr;
 use crate::theme;
-use crate::views::title_bar::TITLE_BAR_HEIGHT;
 
 pub const SHOW_APPS_TAG: &str = "shell/title-bar/show-apps";
 pub const RAIL_FLYOUT_TAG: &str = "shell/rail-flyout";
@@ -77,7 +76,7 @@ impl AppShell {
                 .id("rail-flyout-backdrop")
                 .occlude()
                 .absolute()
-                .top(px(TITLE_BAR_HEIGHT))
+                .top_0()
                 .left_0()
                 .right_0()
                 .bottom_0()

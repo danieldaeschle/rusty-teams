@@ -12,10 +12,12 @@ mod sessions;
 mod settings;
 mod template;
 
-pub use action::{ANSWER_WORKING_DIR, AgentAction, BUILD_WORKING_DIR};
+pub use action::{ANSWER_WORKING_DIR, AgentAction, BUILD_WORKING_DIR, answers_without_tool_limit};
 pub use catalog::{CliHit, already_installed, resolve_program, scan_clis};
 pub use chat::{ChatMessage, ChatReply, ToolCall, ToolSpec, complete_text, list_models, next_turn};
-pub use context::{MessageContext, ThreadMessage, build_prompt, build_session_prompt};
+pub use context::{
+    MessageContext, ThreadMessage, build_prompt, build_session_prompt, build_wakeup_prompt,
+};
 pub use desktop_sessions::{DesktopSession, desktop_sessions};
 pub use inbox::{DeliveryError, deliver, inbox_frame};
 pub use invocation::{

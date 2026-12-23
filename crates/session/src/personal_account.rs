@@ -1,4 +1,155 @@
-//! Detects when Microsoft refuses work-only Teams resources for a personal (MSA) account.
+//! Detects when Microsoft refuses work-only Teams resources for a personal (MSA) account,
+//! and reads the signed-in personal account name from the Teams Free page cache.
+
+use serde_json::Value;
+
+/// Personal ready check and account name from the Teams Free page's MSAL cache. Bearers never
+/// leave the page; only a fresh `auth.fl.teams` token and, when the cache names one, the signed-in
+/// account name come back.
+pub const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
+  const now = Date.now();
+  let activeHome = null;
+  const accounts = [];
+  const tokens = [];
+  const add = (value, homeAccountId) => {
+    if (typeof value !== 'string') return;
+    const trimmed = value.trim();
+    if (!trimmed || !trimmed.includes('@')) return;
+    if (accounts.some((seen) => seen.name.toLowerCase() === trimmed.toLowerCase())) return;
+    accounts.push({name: trimmed, home: homeAccountId || null});
+  };
+  const fromClaims = (claims, home) => {
+    if (!claims || typeof claims !== 'object') return;
+    add(claims.preferred_username, home);
+    add(claims.upn, home);
+    add(claims.email, home);
+    add(claims.unique_name, home);
+  };
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i) || '';
+    let entry;
+    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
+    if (!entry || typeof entry !== 'object') continue;
+    if (key.endsWith('active-account-filters') && entry.homeAccountId) activeHome = entry.homeAccountId;
+    add(entry.username, entry.homeAccountId);
+    add(entry.preferred_username, entry.homeAccountId);
+    add(entry.upn, entry.homeAccountId);
+    add(entry.email, entry.homeAccountId);
+    fromClaims(entry.claims, entry.homeAccountId);
+    fromClaims(entry.idTokenClaims, entry.homeAccountId);
+    if (entry.credentialType !== 'AccessToken') continue;
+    if (entry.tokenType && entry.tokenType !== 'Bearer') continue;
+    if (typeof entry.secret !== 'string' || !entry.secret) continue;
+    if (Number(entry.expiresOn) * 1000 <= now) continue;
+    if (/auth\.fl\.teams\.microsoft\.com/i.test(entry.target || '')) {
+      tokens.push(entry.homeAccountId || null);
+    }
+  }
+  // Bind the name and the ready token to the same account. A token seen before the
+  // active-account record must not mark another identity ready.
+  if (activeHome) {
+    const active = accounts.find((entry) => entry.home === activeHome);
+    if (!active) return {ready: false, account: null};
+    return {ready: tokens.some((home) => home === activeHome), account: active.name};
+  }
+  const homes = [];
+  for (const account of accounts) {
+    if (account.home && !homes.includes(account.home)) homes.push(account.home);
+  }
+  for (const home of tokens) {
+    if (home && !homes.includes(home)) homes.push(home);
+  }
+  if (homes.length > 1) return {ready: false, account: null};
+  const home = homes.length === 1 ? homes[0] : null;
+  const named = home
+    ? accounts.find((entry) => entry.home === home)
+    : (accounts.length === 1 ? accounts[0] : null);
+  if (accounts.length > 1 && !named) return {ready: false, account: null};
+  // A token without a home account id does not prove the named account is ready.
+  const ready = tokens.some((tokenHome) => (home ? tokenHome === home : !tokenHome));
+  return {ready, account: named ? named.name : null};
+})()"#;
+
+/// What the Teams Free page reports about its session.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PersonalSignIn {
+    pub ready: bool,
+    pub account: Option<String>,
+}
+
+/// The account name only when the page is ready for that same account. A name without a
+/// matching fresh token stays unnamed so the handoff keeps waiting instead of switching early.
+pub fn ready_personal_account(sign_in: &PersonalSignIn) -> Option<String> {
+    if !sign_in.ready {
+        return None;
+    }
+    sign_in
+        .account
+        .as_deref()
+        .map(str::trim)
+        .filter(|account| !account.is_empty())
+        .map(str::to_owned)
+}
+
+/// How the destination Teams Free profile compares with the account saved at the handoff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersonalAccountCheck {
+    Match,
+    Mismatch,
+    Unverified,
+}
+
+/// Whether an account name in the handoff names the same Microsoft account. Names compare
+/// case-insensitively, as Microsoft does.
+pub fn personal_accounts_match(expected: &str, actual: &str) -> bool {
+    expected.trim().eq_ignore_ascii_case(actual.trim())
+}
+
+/// Compares the account the handoff expects with what the personal page reports. With no
+/// expected name the path is explicit (for example `--personal`) and no check is required;
+/// otherwise a missing name or a not-ready page stays unverified instead of being accepted.
+pub fn check_personal_account(
+    expected: Option<&str>,
+    sign_in: &PersonalSignIn,
+) -> PersonalAccountCheck {
+    let Some(expected) = expected
+        .map(str::trim)
+        .filter(|expected| !expected.is_empty())
+    else {
+        return PersonalAccountCheck::Match;
+    };
+    if !sign_in.ready {
+        return PersonalAccountCheck::Unverified;
+    }
+    match sign_in
+        .account
+        .as_deref()
+        .map(str::trim)
+        .filter(|account| !account.is_empty())
+    {
+        Some(actual) if personal_accounts_match(expected, actual) => PersonalAccountCheck::Match,
+        Some(_) => PersonalAccountCheck::Mismatch,
+        None => PersonalAccountCheck::Unverified,
+    }
+}
+
+pub fn parse_personal_sign_in(value: &Value) -> PersonalSignIn {
+    if let Some(ready) = value.as_bool() {
+        return PersonalSignIn {
+            ready,
+            account: None,
+        };
+    }
+    PersonalSignIn {
+        ready: value.get("ready").and_then(Value::as_bool).unwrap_or(false),
+        account: value
+            .get("account")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|account| !account.is_empty())
+            .map(str::to_owned),
+    }
+}
 
 /// Where Microsoft holds up a personal account until its owner accepts updated terms of use. Other
 /// pages of that host, e.g. a password reset, are ones the user opened in the sign-in window.
@@ -73,5 +224,197 @@ mod tests {
             "Application 'ic3' is configured for use by Azure Active Directory users only. \
              Please do not use the /consumers endpoint to serve this request."
         ));
+    }
+
+    #[test]
+    fn a_personal_sign_in_report_distinguishes_missing_and_different_accounts() {
+        let sign_in = |ready, account: Option<&str>| PersonalSignIn {
+            ready,
+            account: account.map(str::to_owned),
+        };
+        assert_eq!(
+            parse_personal_sign_in(
+                &serde_json::json!({"ready": true, "account": " Ada@Example.Test "})
+            ),
+            sign_in(true, Some("Ada@Example.Test"))
+        );
+        assert_eq!(
+            parse_personal_sign_in(&Value::Bool(true)),
+            sign_in(true, None)
+        );
+        assert_eq!(
+            parse_personal_sign_in(&serde_json::json!({"ready": true, "account": " "})),
+            sign_in(true, None)
+        );
+        assert_eq!(
+            check_personal_account(None, &sign_in(true, Some("b@example.test"))),
+            PersonalAccountCheck::Match
+        );
+        assert_eq!(
+            check_personal_account(
+                Some("A@example.test"),
+                &sign_in(true, Some("a@example.test"))
+            ),
+            PersonalAccountCheck::Match
+        );
+        assert_eq!(
+            check_personal_account(
+                Some("a@example.test"),
+                &sign_in(true, Some("b@example.test"))
+            ),
+            PersonalAccountCheck::Mismatch
+        );
+        assert_eq!(
+            check_personal_account(Some("a@example.test"), &sign_in(true, None)),
+            PersonalAccountCheck::Unverified
+        );
+        assert_eq!(
+            check_personal_account(
+                Some("a@example.test"),
+                &sign_in(false, Some("a@example.test"))
+            ),
+            PersonalAccountCheck::Unverified
+        );
+    }
+
+    #[test]
+    fn the_personal_sign_in_expression_reports_ready_and_account() {
+        assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("auth\\.fl\\.teams\\.microsoft\\.com"));
+        assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("AccessToken"));
+        assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("expiresOn"));
+        assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("username"));
+        assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("active-account-filters"));
+        assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("homeAccountId"));
+    }
+
+    #[test]
+    fn the_page_report_binds_ready_to_the_active_account() {
+        let report = |entries: &str| {
+            let script = format!(
+                "const store = new Map({entries});
+                 global.localStorage = {{
+                   get length() {{ return store.size; }},
+                   key(i) {{ return [...store.keys()][i]; }},
+                   getItem(k) {{ return store.get(k) ?? null; }}
+                 }};
+                 Promise.resolve({PERSONAL_SIGN_IN_EXPRESSION}).then((value) => {{
+                   process.stdout.write(JSON.stringify(value));
+                 }});"
+            );
+            let output = std::process::Command::new("node")
+                .args(["-e", &script])
+                .output()
+                .expect("node runs the Teams Free page probe");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            parse_personal_sign_in(&serde_json::from_slice(&output.stdout).unwrap())
+        };
+        let fresh = (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600)
+            .to_string();
+        let token = |home: &str| {
+            format!(
+                r#"{{"credentialType":"AccessToken","tokenType":"Bearer","secret":"t","expiresOn":"{fresh}","target":"https://auth.fl.teams.microsoft.com","homeAccountId":"{home}"}}"#
+            )
+        };
+        let account =
+            |name: &str, home: &str| format!(r#"{{"username":"{name}","homeAccountId":"{home}"}}"#);
+
+        // Token A is stored before the active-account record for B, and B has no fresh token.
+        let mixed = report(&format!(
+            r#"[
+              ["token-a", {}],
+              ["account-a", {}],
+              ["account-b", {}],
+              ["msal.active-account-filters", "{{\"homeAccountId\":\"home-b\"}}"]
+            ]"#,
+            serde_json::to_string(&token("home-a")).unwrap(),
+            serde_json::to_string(&account("ada@example.test", "home-a")).unwrap(),
+            serde_json::to_string(&account("bea@example.test", "home-b")).unwrap(),
+        ));
+        assert_eq!(
+            mixed,
+            PersonalSignIn {
+                ready: false,
+                account: Some("bea@example.test".into())
+            }
+        );
+        assert_eq!(
+            check_personal_account(Some("bea@example.test"), &mixed),
+            PersonalAccountCheck::Unverified
+        );
+        assert_eq!(ready_personal_account(&mixed), None);
+
+        let matched = report(&format!(
+            r#"[
+              ["token-b", {}],
+              ["account-b", {}],
+              ["msal.active-account-filters", "{{\"homeAccountId\":\"home-b\"}}"]
+            ]"#,
+            serde_json::to_string(&token("home-b")).unwrap(),
+            serde_json::to_string(&account("bea@example.test", "home-b")).unwrap(),
+        ));
+        assert_eq!(
+            check_personal_account(Some("bea@example.test"), &matched),
+            PersonalAccountCheck::Match
+        );
+        assert_eq!(
+            ready_personal_account(&matched).as_deref(),
+            Some("bea@example.test")
+        );
+
+        let ambiguous = report(&format!(
+            r#"[
+              ["token-a", {}],
+              ["account-a", {}],
+              ["token-b", {}],
+              ["account-b", {}]
+            ]"#,
+            serde_json::to_string(&token("home-a")).unwrap(),
+            serde_json::to_string(&account("ada@example.test", "home-a")).unwrap(),
+            serde_json::to_string(&token("home-b")).unwrap(),
+            serde_json::to_string(&account("bea@example.test", "home-b")).unwrap(),
+        ));
+        assert_eq!(
+            ambiguous,
+            PersonalSignIn {
+                ready: false,
+                account: None
+            }
+        );
+
+        // No active-account record, one named account, and a fresh token with no home id.
+        let unkeyed = report(&format!(
+            r#"[
+              ["token", {}],
+              ["account-a", {}]
+            ]"#,
+            serde_json::to_string(&serde_json::json!({
+                "credentialType": "AccessToken",
+                "tokenType": "Bearer",
+                "secret": "t",
+                "expiresOn": fresh,
+                "target": "https://auth.fl.teams.microsoft.com"
+            }))
+            .unwrap(),
+            serde_json::to_string(&account("ada@example.test", "home-a")).unwrap(),
+        ));
+        assert_eq!(
+            unkeyed,
+            PersonalSignIn {
+                ready: false,
+                account: Some("ada@example.test".into())
+            }
+        );
+        assert_eq!(
+            check_personal_account(Some("ada@example.test"), &unkeyed),
+            PersonalAccountCheck::Unverified
+        );
     }
 }

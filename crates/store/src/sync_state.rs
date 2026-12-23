@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::error::Result;
 use crate::models::SyncState;
@@ -8,8 +8,39 @@ use crate::time::{optional_from_millis, optional_to_millis};
 impl Store {
     pub fn sync_state(&self, conversation_id: &str) -> Result<Option<SyncState>> {
         let connection = self.read()?;
-        let state = connection
-            .query_row(
+        read_sync_state(&connection, conversation_id)
+    }
+
+    pub fn set_sync_state(&self, conversation_id: &str, state: &SyncState) -> Result<()> {
+        let connection = self.lock()?;
+        write_sync_state(&connection, conversation_id, state)
+    }
+
+    /// Read and merge sync progress in one write transaction. The callback must not call Store.
+    pub fn update_sync_state<T>(
+        &self,
+        conversation_id: &str,
+        update: impl FnOnce(&mut SyncState) -> T,
+    ) -> Result<T> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let before = read_sync_state(&transaction, conversation_id)?;
+        let mut state = before.clone().unwrap_or_default();
+        let result = update(&mut state);
+        if before.as_ref() != Some(&state) {
+            write_sync_state(&transaction, conversation_id, &state)?;
+        }
+        transaction.commit()?;
+        Ok(result)
+    }
+}
+
+pub(crate) fn read_sync_state(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Option<SyncState>> {
+    let state = connection
+        .query_row(
                 "SELECT newest_seen, oldest_loaded, has_more, older_cursor, delta_link FROM sync_state WHERE conversation_id = ?1",
                 [conversation_id],
                 |row| {
@@ -23,12 +54,15 @@ impl Store {
                 },
             )
             .optional()?;
-        Ok(state)
-    }
+    Ok(state)
+}
 
-    pub fn set_sync_state(&self, conversation_id: &str, state: &SyncState) -> Result<()> {
-        let connection = self.lock()?;
-        connection.execute(
+pub(crate) fn write_sync_state(
+    connection: &Connection,
+    conversation_id: &str,
+    state: &SyncState,
+) -> Result<()> {
+    connection.execute(
             "INSERT INTO sync_state (conversation_id, newest_seen, oldest_loaded, has_more, older_cursor, delta_link)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (conversation_id) DO UPDATE SET
@@ -44,6 +78,5 @@ impl Store {
                 state.delta_link,
             ],
         )?;
-        Ok(())
-    }
+    Ok(())
 }

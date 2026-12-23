@@ -28,9 +28,15 @@ runs:
           libx11-dev libxcb1-dev libxext-dev libxfixes-dev libxdamage-dev \
           libxrandr-dev libxcomposite-dev libwayland-dev libpipewire-0.3-dev
 
-        # apt.llvm.org's llvm.sh adds their apt repo and installs clang-21 (lld-21
-        # and friends alongside). The distro clang above stays: it carries
+        # clang-21 from apt.llvm.org. The distro clang above stays: it carries
         # libclang-dev, which bindgen loads for nokhwa, and mold is the linker.
-        curl -fsSL --retry 3 https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
-        sudo bash "$RUNNER_TEMP/llvm.sh" 21
-        sudo apt-get install --no-install-recommends -y clang-21
+        # The repo key is checked against its fingerprint instead of running llvm.sh as root.
+        llvm_key="$RUNNER_TEMP/llvm.asc"
+        curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$llvm_key"
+        gpg --show-keys --with-colons "$llvm_key" | grep -qx 'fpr:::::::::6084F3CF814B57C1CF12EFD515CF4D18AF4F7421:'
+        sudo install -D -m 0644 "$llvm_key" /etc/apt/keyrings/llvm.asc
+        codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+        echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-21 main" |
+          sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
+        sudo apt-get update
+        sudo apt-get install --no-install-recommends -y clang-21 lld-21

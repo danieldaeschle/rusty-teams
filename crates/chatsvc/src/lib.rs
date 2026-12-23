@@ -1,6 +1,7 @@
 pub mod activity_feed;
 pub mod activity_mentions;
 pub mod ams;
+mod authz;
 pub mod bot_profiles;
 pub mod caldav;
 pub mod calendar;
@@ -17,6 +18,7 @@ pub mod copilot;
 pub mod custom_emojis;
 pub mod drafts;
 pub mod emotions;
+pub mod endpoints;
 mod error;
 pub mod forward;
 pub mod gifs;
@@ -24,6 +26,7 @@ pub mod google_calendar;
 pub mod graph_events;
 pub mod ical;
 mod json_id;
+pub use authz::forget_skype_tokens;
 pub use json_id::id_text;
 pub mod language_settings;
 pub mod links;
@@ -31,6 +34,8 @@ mod mask;
 pub mod members;
 pub mod messages;
 pub mod messaging_policy;
+pub mod outlook_cloud_settings;
+pub mod outlook_people_calendars;
 pub mod personal;
 pub mod pins;
 pub mod post_follow;
@@ -69,14 +74,15 @@ pub use caldav::{
 pub use calendar::{
     Attendee, AttendeeResponseCounts, BusyTime, Calendar, CalendarEvent, CalendarSource,
     CreatedEvent, DialIn, EventAttendee, HomeCalendar, NewEvent, OtherCalendar, PersonSchedule,
-    Reminder, Repeat, Reply, ResponseType, ShowAs, apply_event_details, join_info_text,
-    meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
+    Reminder, Repeat, Reply, ResponseType, ScheduleItem, ShowAs, apply_event_details,
+    join_info_text, meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
     new_event_body_with_join, normalize_join_url, parse_calendar_events, parse_created_event,
-    parse_graph_events, strip_html, truncate_preview,
+    parse_graph_events, same_meeting, strip_html, truncate_preview,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{
     CardActions, ChatApp, InvokeRequest, InvokeResponse, TaskContent, TaskContinue, TaskResponse,
+    bot_guid, bot_mri,
 };
 pub use channel_notifications::{ChannelNotificationLevel, ChannelNotifications, ChannelSettings};
 pub use channel_visibility::{ChannelKind, ChannelMembership, ChannelTarget, ChannelVisibility};
@@ -100,17 +106,17 @@ pub use google_calendar::{
     rrule_for_repeat, wait_for_code,
 };
 pub use ical::{
-    CalDavEventDraft, build_vevent, exclude_occurrence_from_ics, expand_events, parse_calendar,
-    teams_join_url,
+    CalDavEventDraft, ExpansionBudget, build_vevent, exclude_occurrence_from_ics, expand_events,
+    parse_calendar, teams_join_url,
 };
 pub use language_settings::{
     LanguageSettings, LanguageSettingsClient, TranslationBehavior, authoring_patch, behavior_patch,
     parse_language_settings, target_patch,
 };
 pub use links::{
-    LinkImage, LinkInfo, MessageLinks, ams_full_size_url, hosted_content_image_url,
-    image_proxy_url, is_ams_image_url, is_ams_object_url, is_inline_image_preview,
-    is_link_image_url,
+    LinkImage, LinkInfo, MessageLinks, ams_full_size_url, card_image_proxy_url,
+    hosted_content_image_url, image_proxy_url, is_ams_image_url, is_ams_object_url,
+    is_inline_image_preview, is_link_image_url, org_emoji_arrival_url,
 };
 pub use mask::mask_conversation_id;
 pub use members::{
@@ -119,18 +125,18 @@ pub use members::{
 };
 pub use messages::{ConversationRef, Messages};
 pub use pins::{
-    ChannelLayout, ChannelTab, Folder, FolderKind, Folders, PinnedChannels, PinnedChats,
-    PinnedMessage, Pins, TeamLayout, TeamRights,
+    ChannelLayout, ChannelTab, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
+    PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout, TeamRights,
 };
 pub use post_follow::{PostFollowState, parse_post_follow_states};
 pub use presence::{
-    ActivityReporting, ForcedAvailability, ForcedKind, PresenceLookup, PresenceService,
-    PresenceStatus, StatusNote, UserPresence, WorkLocation, WorkLocationKind, WorkLocationSource,
-    error_status, is_endpoint_missing,
+    ActivityReporting, EndpointPresence, ForcedAvailability, ForcedKind, PresenceLookup,
+    PresenceService, PresenceStatus, StatusNote, UserPresence, WorkLocation, WorkLocationKind,
+    WorkLocationSource, error_status, is_endpoint_missing,
 };
 pub use reactions::{
     CustomEmoji, custom_emoji, emotion_glyph, emotion_key, emotion_keys, insert_skin_tone,
-    reaction_glyph_for_key, reaction_key, reaction_keys,
+    is_diverse_emoji, reaction_glyph_for_key, reaction_key, reaction_keys,
 };
 pub use read_horizon::ReadHorizon;
 pub use realtime::{
@@ -156,7 +162,7 @@ pub use substrate_search::{
 pub use team_admin::{
     ChannelEdit, ChannelPrivacy, ExistingChannel, Mailbox, NewChannel, TeamAdmin,
 };
-pub use tenants::{Tenant, list_tenants};
+pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
 pub use transcripts::{MeetingTranscript, Recording, TranscriptError, TranscriptTurn, Transcripts};
 pub use translate::{

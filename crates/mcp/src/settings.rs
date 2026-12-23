@@ -41,10 +41,14 @@ pub fn load_or_create_token(store: &Store) -> store::Result<String> {
     }
 }
 
-pub fn regenerate_token(store: &Store) -> store::Result<String> {
+pub(crate) fn random_token() -> String {
     let mut bytes = [0_u8; TOKEN_BYTES];
     rand::rng().fill_bytes(&mut bytes);
-    let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub fn regenerate_token(store: &Store) -> store::Result<String> {
+    let token = random_token();
     store.set_meta(TOKEN_KEY, &token)?;
     Ok(token)
 }

@@ -754,6 +754,8 @@ impl RenderOnce for Input {
             .focused(focused)
             .disabled(disabled)
             .track_focus(&frame_focus_handle)
+            // The editor inside holds keyboard focus; dictation apps need the text field reported.
+            .a11y_focused_by(presentation.focus_handle())
             .when(disabled, |this| {
                 this.capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
             })

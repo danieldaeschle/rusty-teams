@@ -1,0 +1,80 @@
+//! What the shell offers to the features below it: globals it sets, and actions that need its windows.
+
+use std::sync::Arc;
+
+use gpui_kit::*;
+
+use crate::activity_center::ActivityCenter;
+use crate::app_state::AppState;
+use crate::chat_list_width::ChatListWidth;
+use crate::user_activity::UserInput;
+
+/// Installed by the shell. Without it, as in a test of one feature, the actions do nothing.
+#[derive(Clone, Copy)]
+pub struct AppHooks {
+    pub pop_out_chat: fn(&Entity<AppState>, &str, &mut App),
+    pub main_window: fn(&App) -> Option<AnyWindowHandle>,
+    /// The loaded orgs, the home org first.
+    pub loaded_orgs: fn(&App) -> Vec<Entity<AppState>>,
+    pub activity_for: fn(&Entity<AppState>, &App) -> Option<Entity<ActivityCenter>>,
+    pub confirm_sign_out: fn(&Entity<AppState>, &mut Window, &mut App),
+    /// True when a quit now would show a question first.
+    pub quit_would_ask: fn(&App) -> bool,
+    /// Quits, or asks in the main window first.
+    pub request_quit: fn(&mut App),
+}
+
+impl Global for AppHooks {}
+
+pub fn pop_out_chat(state: &Entity<AppState>, chat_id: &str, cx: &mut App) {
+    if let Some(hooks) = cx.try_global::<AppHooks>().copied() {
+        (hooks.pop_out_chat)(state, chat_id, cx);
+    }
+}
+
+pub fn loaded_orgs(cx: &App) -> Vec<Entity<AppState>> {
+    cx.try_global::<AppHooks>()
+        .map(|hooks| (hooks.loaded_orgs)(cx))
+        .unwrap_or_default()
+}
+
+/// The activity feed of `state`, once its views exist.
+pub fn activity_for(state: &Entity<AppState>, cx: &App) -> Option<Entity<ActivityCenter>> {
+    (cx.try_global::<AppHooks>()?.activity_for)(state, cx)
+}
+
+pub fn confirm_sign_out(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
+    if let Some(hooks) = cx.try_global::<AppHooks>().copied() {
+        (hooks.confirm_sign_out)(state, window, cx);
+    }
+}
+
+pub fn quit_would_ask(cx: &App) -> bool {
+    cx.try_global::<AppHooks>()
+        .is_some_and(|hooks| (hooks.quit_would_ask)(cx))
+}
+
+pub fn request_quit(cx: &mut App) {
+    if let Some(hooks) = cx.try_global::<AppHooks>().copied() {
+        (hooks.request_quit)(cx);
+    }
+}
+
+pub fn main_window(cx: &App) -> Option<AnyWindowHandle> {
+    (cx.try_global::<AppHooks>()?.main_window)(cx)
+}
+
+pub struct UserInputHandle(pub Arc<UserInput>);
+
+impl Global for UserInputHandle {}
+
+pub struct UserActive(pub tokio::sync::watch::Receiver<bool>);
+
+impl Global for UserActive {}
+
+/// The width while the edge is dragged, for the views that wrap text to it. The app state only
+/// gets it on release.
+#[derive(Default)]
+pub struct LiveChatListWidth(pub Option<ChatListWidth>);
+
+impl Global for LiveChatListWidth {}

@@ -40,10 +40,17 @@ pub struct ChatRecord {
     pub last_event_system: bool,
     pub keeps_stored_preview: bool,
     pub without_last_message: bool,
+    /// Not stored: the listed last message does not move the chat (a departure, a removal, a rename,
+    /// an app install), so a stored chat keeps its time.
+    pub keeps_stored_time: bool,
     /// The group chat's own picture; `None` draws its members' faces.
     pub picture_url: Option<String>,
     /// Not stored: whether `picture_url` came from a source that says so, so `None` clears the stored picture.
     pub picture_known: bool,
+    /// Not stored: `last_read_at` and `unread` are the server's read state, so they replace the
+    /// stored ones; no `last_read_at` then means never read. Without it the later of the stored
+    /// and the given read time counts.
+    pub read_from_server: bool,
 }
 
 impl ChatRecord {
@@ -72,6 +79,7 @@ pub struct FolderRecord {
     pub name: String,
     pub kind: String,
     pub expanded: bool,
+    pub sort_type: Option<String>,
     pub conversation_ids: Vec<String>,
 }
 
@@ -108,12 +116,14 @@ pub struct SavedRecording {
     pub url: String,
     pub name: Option<String>,
     pub duration_seconds: Option<u64>,
+    /// When it began, from the cached start event of the same call.
+    pub began_at: Option<DateTime<Utc>>,
 }
 
 impl SavedRecording {
-    /// About when the recording began: ready time minus its length, or the ready time when
-    /// Teams gave no length.
-    pub fn started_at(&self) -> DateTime<Utc> {
+    /// Without a start event: the ready time minus the length, or the ready time when Teams gave
+    /// no length. That is up to some minutes late, as Teams tells of it after the recording ended.
+    pub fn estimated_start(&self) -> DateTime<Utc> {
         self.duration_seconds
             .and_then(|seconds| i64::try_from(seconds).ok())
             .and_then(chrono::Duration::try_seconds)
@@ -141,6 +151,14 @@ pub struct MessageRecord {
     pub subject: Option<String>,
     pub call_event_json: Option<String>,
     pub importance: MessageImportance,
+}
+
+impl MessageRecord {
+    /// Whether this copy is a later version of the same message than `other`: edited later, or
+    /// deleted while `other` is not. As the store's upsert orders them (`keep_newer`).
+    pub fn newer_than(&self, other: &MessageRecord) -> bool {
+        (self.deleted && !other.deleted) || self.edited_at > other.edited_at
+    }
 }
 
 /// Graph `chatMessage.importance`; chatsvc keeps the same value in the message property `importance`.
@@ -470,6 +488,7 @@ pub struct AgentProposalRecord {
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub state: String,
@@ -494,10 +513,17 @@ pub struct AgentReactionRecord {
     pub id: String,
     pub conversation_id: String,
     pub message_id: String,
+    /// Empty for an edit or a delete.
     pub emoji: String,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub state: String,
     pub resolved_at: Option<DateTime<Utc>>,
+    /// "react", "unreact", "edit" or "delete".
+    pub action: String,
+    /// The new text of an edit.
+    pub text: Option<String>,
+    pub mentions: Vec<AgentProposalMention>,
 }

@@ -243,7 +243,7 @@ fn millis_property(conversation: &Value, name: &str) -> Option<i64> {
 pub fn thread_url(region: &str, thread_id: &str) -> String {
     format!(
         "https://teams.cloud.microsoft/api/chatsvc/{region}/v1/users/ME/conversations/{}?view=msnp24Equivalent",
-        thread_id.replace(':', "%3A").replace('@', "%40")
+        encode(thread_id)
     )
 }
 

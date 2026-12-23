@@ -1,54 +1,86 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use chrono::Utc;
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use crate::error::Result;
 use crate::models::{ConversationHit, MessageRecord, SearchHit};
+use crate::sidebar::folded_name;
 use crate::store::{Store, json_ids};
 use crate::text::plain_text;
 use crate::time::from_millis;
 
 const SNIPPET_TOKENS: i64 = 12;
 const SENDER_FILTER: &str = "from:";
+// Removed conversations keep their cached history, but must not take a slot in the result limit.
+const LISTED_CONVERSATION: &str = "(k.conversation_id IN (SELECT id FROM chats)
+    OR k.conversation_id IN (SELECT id FROM channels))";
+
+// bm25 is lower for a better match. The text counts more than the sender, and a message of today
+// three times as much as a very old one, two times after a month.
+const BEST_AND_RECENT_FIRST: &str = "bm25(message_search, 1.0, 0.3)
+    * (1.0 + 2.0 / (1.0 + max(0, ?3 - m.created_at) / (30 * 86400000.0)))";
+const LANGUAGE_SIGNS: [char; 2] = ['#', '+'];
+const FIRST_CJK_CHARACTER: char = '\u{2e80}';
 
 pub const HIGHLIGHT_START: char = '\u{1}';
 pub const HIGHLIGHT_END: char = '\u{2}';
 
-pub(crate) fn index_message(connection: &Connection, message: &MessageRecord) -> Result<()> {
+pub(crate) fn index_message(
+    connection: &Connection,
+    message: &MessageRecord,
+    body: &str,
+) -> Result<()> {
     let existing: Option<i64> = connection
-        .query_row(
+        .prepare_cached(
             "SELECT id FROM search_keys WHERE conversation_id = ?1 AND message_id = ?2",
+        )?
+        .query_row(
             params![message.conversation_id, message.message_id],
             |row| row.get(0),
         )
         .optional()?;
-    let body = if message.deleted {
-        String::new()
-    } else {
-        plain_text(&message.body_html)
-    };
     if body.is_empty() {
         if let Some(id) = existing {
-            connection.execute("DELETE FROM message_search WHERE rowid = ?1", [id])?;
-            connection.execute("DELETE FROM search_keys WHERE id = ?1", [id])?;
+            connection
+                .prepare_cached("DELETE FROM message_search WHERE rowid = ?1")?
+                .execute([id])?;
+            connection
+                .prepare_cached("DELETE FROM search_keys WHERE id = ?1")?
+                .execute([id])?;
         }
         return Ok(());
     }
+    let sender = message.sender_name.as_deref().unwrap_or_default();
     let id = match existing {
         Some(id) => {
-            connection.execute("DELETE FROM message_search WHERE rowid = ?1", [id])?;
+            let current: Option<(String, String)> = connection
+                .prepare_cached("SELECT body, sender FROM message_search WHERE rowid = ?1")?
+                .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()?;
+            if current
+                .as_ref()
+                .is_some_and(|(indexed_body, indexed_sender)| {
+                    indexed_body == body && indexed_sender == sender
+                })
+            {
+                return Ok(());
+            }
+            connection
+                .prepare_cached("DELETE FROM message_search WHERE rowid = ?1")?
+                .execute([id])?;
             id
         }
         None => {
-            connection.execute(
-                "INSERT INTO search_keys (conversation_id, message_id) VALUES (?1, ?2)",
-                params![message.conversation_id, message.message_id],
-            )?;
+            connection
+                .prepare_cached(
+                    "INSERT INTO search_keys (conversation_id, message_id) VALUES (?1, ?2)",
+                )?
+                .execute(params![message.conversation_id, message.message_id])?;
             connection.last_insert_rowid()
         }
     };
-    connection.execute(
-        "INSERT INTO message_search (rowid, body, sender) VALUES (?1, ?2, ?3)",
-        params![id, body, message.sender_name.as_deref().unwrap_or_default()],
-    )?;
+    connection
+        .prepare_cached("INSERT INTO message_search (rowid, body, sender) VALUES (?1, ?2, ?3)")?
+        .execute(params![id, body, sender])?;
     Ok(())
 }
 
@@ -68,7 +100,8 @@ pub(crate) fn backfill(transaction: &Transaction<'_>) -> Result<()> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for message in &rows {
-        index_message(transaction, message)?;
+        let body = plain_text(&message.body_html);
+        index_message(transaction, message, &body)?;
     }
     Ok(())
 }
@@ -82,15 +115,109 @@ fn match_expression(query: &str) -> Option<String> {
                 Some(rest) => ("sender : ", rest),
                 None => ("", word),
             };
+            let prefix = if language_name(text).is_some() {
+                ""
+            } else {
+                "*"
+            };
             text.chars()
                 .any(char::is_alphanumeric)
-                .then(|| format!("{column}\"{}\"*", text.replace('"', "\"\"")))
+                .then(|| format!("{column}\"{}\"{prefix}", text.replace('"', "\"\"")))
         })
         .collect();
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
+/// As a prefix, one letter matches almost every message. One CJK character is a word.
+fn is_single_letter(word: &str) -> bool {
+    let folded = folded_name(word);
+    let mut letters = folded.chars().filter(|letter| letter.is_alphanumeric());
+    let first = letters.next();
+    letters.next().is_none()
+        && first.is_some_and(|letter| letter.is_alphabetic() && !is_cjk(letter))
+}
+
+/// "c#" or "c++". The index leaves out the signs, so as a prefix it would match every C word.
+fn language_name(word: &str) -> Option<&str> {
+    let is_around = |sign: char| !sign.is_alphanumeric() && !LANGUAGE_SIGNS.contains(&sign);
+    let name = word.trim_matches(is_around);
+    (is_single_letter(name) && name.ends_with(LANGUAGE_SIGNS)).then_some(name)
+}
+
+fn language_names(query: &str) -> Vec<String> {
+    query
+        .split_whitespace()
+        .filter_map(language_name)
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// A Chinese, Japanese or Korean character, which can be a word of its own.
+pub fn is_cjk(character: char) -> bool {
+    character.is_alphabetic() && character >= FIRST_CJK_CHARACTER
+}
+
+fn without_single_letters(query: &str) -> String {
+    let words: Vec<&str> = query
+        .split_whitespace()
+        .filter(|word| !is_single_letter(word) || language_name(word).is_some())
+        .collect();
+    words.join(" ")
+}
+
+fn search_hit(row: &Row<'_>) -> rusqlite::Result<SearchHit> {
+    Ok(SearchHit {
+        conversation_id: row.get(0)?,
+        message_id: row.get(1)?,
+        sender_name: row.get(2)?,
+        created_at: from_millis(row.get(3)?),
+        snippet: row.get(4)?,
+    })
+}
+
 impl Store {
+    /// Best match first, with newer messages ahead of older ones. Snippets as in `search_messages`.
+    pub fn best_messages(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
+        let Some(expression) = match_expression(&without_single_letters(query)) else {
+            return Ok(Vec::new());
+        };
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(&format!(
+            "WITH best AS MATERIALIZED (
+                 SELECT k.id AS id, {BEST_AND_RECENT_FIRST} AS score
+                 FROM message_search
+                 JOIN search_keys k ON k.id = message_search.rowid
+                 JOIN messages m ON m.conversation_id = k.conversation_id AND m.message_id = k.message_id
+                 WHERE message_search MATCH ?1 AND {LISTED_CONVERSATION}
+                   AND NOT EXISTS (
+                       SELECT 1 FROM json_each(?4)
+                       WHERE instr(lower(message_search.body), value) = 0)
+                 ORDER BY score, m.created_at DESC LIMIT ?2)
+             SELECT k.conversation_id, k.message_id, m.sender_name, m.created_at,
+                    snippet(message_search, 0, char({}), char({}), '...', {SNIPPET_TOKENS})
+             FROM message_search
+             JOIN best ON best.id = message_search.rowid
+             JOIN search_keys k ON k.id = message_search.rowid
+             JOIN messages m ON m.conversation_id = k.conversation_id AND m.message_id = k.message_id
+             WHERE message_search MATCH ?1 AND message_search.rowid IN (SELECT id FROM best)
+             ORDER BY best.score, m.created_at DESC",
+            HIGHLIGHT_START as u32, HIGHLIGHT_END as u32
+        ))?;
+        let now = Utc::now().timestamp_millis();
+        let hits = statement
+            .query_map(
+                params![
+                    expression,
+                    limit as i64,
+                    now,
+                    json_ids(&language_names(query))
+                ],
+                search_hit,
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(hits)
+    }
+
     /// Newest first. Snippets wrap matches in `HIGHLIGHT_START` and `HIGHLIGHT_END`.
     pub fn search_messages(
         &self,
@@ -114,20 +241,16 @@ impl Store {
                    JOIN search_keys k ON k.id = message_search.rowid
                    JOIN messages m ON m.conversation_id = k.conversation_id AND m.message_id = k.message_id
                    WHERE message_search MATCH ?1 AND (?2 IS NULL OR k.conversation_id = ?2)
+                     AND {LISTED_CONVERSATION}
                    ORDER BY m.created_at DESC LIMIT ?3)
              ORDER BY m.created_at DESC",
             HIGHLIGHT_START as u32, HIGHLIGHT_END as u32
         ))?;
         let hits = statement
-            .query_map(params![expression, conversation_id, limit as i64], |row| {
-                Ok(SearchHit {
-                    conversation_id: row.get(0)?,
-                    message_id: row.get(1)?,
-                    sender_name: row.get(2)?,
-                    created_at: from_millis(row.get(3)?),
-                    snippet: row.get(4)?,
-                })
-            })?
+            .query_map(
+                params![expression, conversation_id, limit as i64],
+                search_hit,
+            )?
             .collect::<rusqlite::Result<_>>()?;
         Ok(hits)
     }
@@ -155,6 +278,7 @@ impl Store {
                    JOIN search_keys k ON k.id = message_search.rowid
                    JOIN messages m ON m.conversation_id = k.conversation_id AND m.message_id = k.message_id
                    WHERE message_search MATCH ?1 AND k.conversation_id IN (SELECT value FROM json_each(?2))
+                     AND {LISTED_CONVERSATION}
                    ORDER BY m.created_at DESC LIMIT ?3)
              ORDER BY m.created_at DESC",
             HIGHLIGHT_START as u32, HIGHLIGHT_END as u32
@@ -162,15 +286,7 @@ impl Store {
         let hits = statement
             .query_map(
                 params![expression, json_ids(conversation_ids), limit as i64],
-                |row| {
-                    Ok(SearchHit {
-                        conversation_id: row.get(0)?,
-                        message_id: row.get(1)?,
-                        sender_name: row.get(2)?,
-                        created_at: from_millis(row.get(3)?),
-                        snippet: row.get(4)?,
-                    })
-                },
+                search_hit,
             )?
             .collect::<rusqlite::Result<_>>()?;
         Ok(hits)
@@ -208,11 +324,21 @@ mod tests {
             match_expression("from:ada rep\"ort").unwrap(),
             "sender : \"ada\"* \"rep\"\"ort\"*"
         );
+        assert_eq!(match_expression("c# gui").unwrap(), "\"c#\" \"gui\"*");
     }
 
     #[test]
     fn expression_drops_punctuation_only_words() {
         assert!(match_expression("- ::").is_none());
         assert!(match_expression("   ").is_none());
+    }
+
+    #[test]
+    fn single_letters_are_noise_but_digits_and_cjk_words_are_not() {
+        assert_eq!(without_single_letters("node j"), "node");
+        assert_eq!(without_single_letters("é j. (a в"), "");
+        assert_eq!(without_single_letters("release 5 木"), "release 5 木");
+        assert_eq!(without_single_letters("from:a js"), "from:a js");
+        assert_eq!(without_single_letters("c# C++ c"), "c# C++");
     }
 }

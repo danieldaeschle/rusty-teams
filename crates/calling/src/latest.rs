@@ -6,7 +6,8 @@ struct Slot<T> {
     dropped: u64,
 }
 
-/// A one-place mailbox: a new value replaces an unread one, so a slow reader always gets the newest and nothing queues up.
+/// A one-place mailbox: `put` replaces an unread value so a slow reader gets the newest, while
+/// `skip_if_unread` lets a producer skip expensive work until the reader takes the waiting value.
 pub struct Latest<T> {
     slot: Mutex<Slot<T>>,
     wake: Condvar,
@@ -49,9 +50,24 @@ impl<T> Latest<T> {
         }
     }
 
+    /// Returns `true` (and counts a drop) while an unread value is already waiting for the reader.
+    pub fn skip_if_unread(&self) -> bool {
+        let mut slot = self.slot.lock().expect("latest slot lock");
+        if !slot.closed && slot.newest.is_some() {
+            slot.dropped += 1;
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn close(&self) {
         self.slot.lock().expect("latest slot lock").closed = true;
         self.wake.notify_all();
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.slot.lock().expect("latest slot lock").closed
     }
 
     pub fn dropped(&self) -> u64 {
@@ -74,6 +90,23 @@ mod tests {
         }
         assert_eq!(latest.take(), Some(3));
         assert_eq!(latest.dropped(), 2);
+    }
+
+    #[test]
+    fn skip_if_unread_tracks_drops_until_reader_takes_the_value() {
+        let latest = Latest::default();
+        assert!(!latest.skip_if_unread());
+        assert_eq!(latest.dropped(), 0);
+        latest.put(1);
+        assert!(latest.skip_if_unread());
+        assert_eq!(latest.dropped(), 1);
+        assert_eq!(latest.take(), Some(1));
+        assert!(!latest.skip_if_unread());
+        assert_eq!(latest.dropped(), 1);
+        latest.put(2);
+        latest.close();
+        assert!(!latest.skip_if_unread());
+        assert_eq!(latest.dropped(), 1);
     }
 
     #[test]

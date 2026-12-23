@@ -7,6 +7,9 @@ use crate::app::{App, find_app_tab, has_login_tab};
 use crate::error::Result;
 use crate::events::{TabControl, TabEvents, open};
 use crate::http::list_targets;
+use crate::personal_account::{
+    PERSONAL_SIGN_IN_EXPRESSION, parse_personal_sign_in, ready_personal_account,
+};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub type OpenedTab = (TabControl, Option<TabEvents>);
@@ -27,7 +30,8 @@ pub trait Transport: Send + Sync {
     /// Reloads the app so it fetches tokens again.
     fn wake(&self, app: App) -> BoxFuture<'_, Result<()>>;
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>>;
+    /// Reports whether a tab for the session's configured apps is available.
+    fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>>;
 
     /// Whether the OS signed the work tab in with a personal account and Microsoft holds that
     /// sign-in up on its terms of use. No token and no refusal ever comes from there.
@@ -50,6 +54,21 @@ pub trait Transport: Send + Sync {
 
     /// While held the host must not navigate the app on its own (no parking).
     fn hold(&self, _app: App, _held: bool) {}
+
+    /// The host stopped the browser on purpose. Page calls must not start it again.
+    fn resting(&self) -> bool {
+        false
+    }
+
+    /// The account name the signed-in Personal page names, when that same account is ready.
+    /// Defaults to opening the Personal tab and evaluating the shared page probe.
+    fn personal_account(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            let (control, _) = self.open(App::Personal, false).await.ok()??;
+            let value = control.evaluate(PERSONAL_SIGN_IN_EXPRESSION).await.ok()?;
+            ready_personal_account(&parse_personal_sign_in(&value))
+        })
+    }
 }
 
 pub struct CdpTransport {
@@ -106,15 +125,50 @@ impl Transport for CdpTransport {
         })
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+    fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
         Box::pin(async move {
             let targets = list_targets(&self.endpoint).await?;
             Ok(Diagnosis {
                 login_pending: has_login_tab(&targets),
-                app_tab_open: App::ALL
+                app_tab_open: apps
                     .iter()
                     .any(|&app| find_app_tab(&targets, app).is_some()),
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn diagnose_recognizes_personal_tab() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let body = r#"[{"type":"page","url":"https://teams.live.com/v2/","webSocketDebuggerUrl":"ws://127.0.0.1/1"}]"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let transport = CdpTransport::new(&endpoint);
+        let diagnosis = transport.diagnose(&App::PERSONAL).await.unwrap();
+        assert!(diagnosis.app_tab_open);
+        assert!(!diagnosis.login_pending);
+        let work = transport.diagnose(&App::ALL).await.unwrap();
+        assert!(!work.app_tab_open);
+        assert!(!work.login_pending);
+        server.await.unwrap();
     }
 }

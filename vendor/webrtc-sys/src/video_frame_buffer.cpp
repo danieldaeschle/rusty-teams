@@ -55,7 +55,11 @@ unsigned int VideoFrameBuffer::height() const {
 }
 
 std::unique_ptr<I420Buffer> VideoFrameBuffer::to_i420() const {
-  return std::make_unique<I420Buffer>(buffer_->ToI420());
+  auto i420 = buffer_->ToI420();
+  if (!i420) {
+    return nullptr;
+  }
+  return std::make_unique<I420Buffer>(std::move(i420));
 }
 
 // const_cast is valid here because we take the ownership on the rust side

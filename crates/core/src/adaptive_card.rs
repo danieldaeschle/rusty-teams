@@ -55,6 +55,7 @@ const PIXEL_SUFFIX: &str = "px";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdaptiveCard {
+    pub teams_app_id: Option<String>,
     pub full_width: bool,
     pub items: Vec<CardItem>,
     pub actions: Vec<CardAction>,
@@ -254,6 +255,9 @@ pub struct CardIcon {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardColumn {
+    /// A column with an id can be shown or hidden by `Action.ToggleVisibility`.
+    pub id: Option<String>,
+    pub visible: bool,
     pub width: ColumnWidth,
     pub layout: ContainerLayout,
     pub target_width: Option<TargetWidth>,
@@ -552,11 +556,15 @@ impl AdaptiveCard {
         if items.is_empty() && actions.is_empty() {
             return None;
         }
-        let full_width = object
-            .get("msTeams")
-            .and_then(|settings| string_field(settings, "width"))
-            .is_some_and(|width| width.eq_ignore_ascii_case("full"));
+        // Teams documents the setting as `msteams` ("Full width Adaptive Card"); `msTeams` is
+        // also seen.
+        let full_width = [TEAMS_SETTINGS_KEY, "msTeams"]
+            .iter()
+            .filter_map(|key| object.get(*key))
+            .filter_map(|settings| string_field(settings, "width"))
+            .any(|width| width.eq_ignore_ascii_case("full"));
         Some(AdaptiveCard {
+            teams_app_id: None,
             full_width,
             items,
             actions,
@@ -604,6 +612,7 @@ impl AdaptiveCard {
     /// The URL of every image the card can show, nested containers and cards behind a show-card button included.
     pub fn image_urls(&self) -> Vec<&str> {
         let mut urls = Vec::new();
+        urls.extend(self.layout.background_image.as_deref());
         collect_image_urls(&self.items, &self.actions, &mut urls);
         urls
     }
@@ -619,6 +628,32 @@ fn collect_image_urls<'card>(
             CardElement::Image(image) => urls.push(&image.url),
             CardElement::ImageSet(images) => urls.extend(images.iter().map(|image| &*image.url)),
             CardElement::Actions(set) => collect_image_urls(&[], set, urls),
+            CardElement::Carousel(carousel) => {
+                for page in &carousel.pages {
+                    urls.extend(page.layout.background_image.as_deref());
+                }
+            }
+            CardElement::Container { layout, .. } => {
+                urls.extend(layout.background_image.as_deref());
+            }
+            CardElement::Columns { columns, layout } => {
+                urls.extend(layout.background_image.as_deref());
+                for column in columns {
+                    urls.extend(column.layout.background_image.as_deref());
+                }
+            }
+            CardElement::Input(input) => {
+                if let crate::card_inputs::CardInputKind::Text(text) = &input.kind {
+                    if let Some(inline) = &text.inline_action {
+                        urls.extend(inline.icon_url.as_deref());
+                    }
+                }
+            }
+            CardElement::Media(media) => {
+                if let Some(poster) = &media.poster_url {
+                    urls.push(poster);
+                }
+            }
             _ => {}
         }
         for nested in item.element.nested_items() {
@@ -626,8 +661,11 @@ fn collect_image_urls<'card>(
         }
     }
     for action in actions {
+        if let Some(CardActionIcon::Url(url)) = &action.icon {
+            urls.push(url);
+        }
         if let CardActionKind::ShowCard(card) = &action.kind {
-            collect_image_urls(&card.items, &card.actions, urls);
+            urls.extend(card.image_urls());
         }
     }
 }
@@ -640,6 +678,13 @@ fn collect_visibility(
     for item in items {
         if let Some(id) = &item.id {
             visibility.insert(id.clone(), item.visible);
+        }
+        if let CardElement::Columns { columns, .. } = &item.element {
+            for column in columns {
+                if let Some(id) = &column.id {
+                    visibility.insert(id.clone(), column.visible);
+                }
+            }
         }
         for nested in item.element.nested_items() {
             collect_visibility(nested, &[], visibility);
@@ -728,8 +773,17 @@ fn collect_lines(items: &[CardItem], lines: &mut Vec<String>) {
             CardElement::ProgressRing(ring) => lines.extend(ring.label.clone()),
             _ => {}
         }
-        for nested in item.element.nested_items() {
-            collect_lines(nested, lines);
+        match &item.element {
+            CardElement::Columns { columns, .. } => {
+                for column in columns.iter().filter(|column| column.visible) {
+                    collect_lines(&column.items, lines);
+                }
+            }
+            element => {
+                for nested in element.nested_items() {
+                    collect_lines(nested, lines);
+                }
+            }
         }
     }
 }
@@ -1041,10 +1095,17 @@ fn parse_column_set(value: &Value) -> Option<CardElement> {
         .get("columns")?
         .as_array()?
         .iter()
-        .filter(|column| is_visible(column))
         .filter_map(|column| {
+            // A hidden column is kept only when it has an id, so a toggle can show it.
+            let id = string_field(column, "id").map(str::to_owned);
+            let visible = is_visible(column);
+            if !visible && id.is_none() {
+                return None;
+            }
             let items = parse_items(column.get("items"));
             (!items.is_empty()).then(|| CardColumn {
+                id,
+                visible,
                 width: parse_column_width(column.get("width")),
                 layout: ContainerLayout::parse(column),
                 target_width: parse_target_width(column),

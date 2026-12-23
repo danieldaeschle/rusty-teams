@@ -1462,6 +1462,7 @@ dependencies = [
  "taffy",
  "thiserror 2.0.17",
  "ttf-parser",
+ "unicode-bidi",
  "url",
  "usvg",
  "uuid",

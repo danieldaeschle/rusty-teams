@@ -300,6 +300,14 @@ impl GraphicalEnvironment {
         }) {
             command.env_remove(DRIVERS_LEFT_OUT);
         }
+        // Match the exact font list set by app_base::linux_fonts.
+        const OWN_FONT_FILE: &str = "RUSTY_TEAMS_FONTCONFIG_FILE";
+        if let Some(installed) = std::env::var_os(OWN_FONT_FILE) {
+            if std::env::var_os("FONTCONFIG_FILE").as_ref() == Some(&installed) {
+                command.env_remove("FONTCONFIG_FILE");
+            }
+            command.env_remove(OWN_FONT_FILE);
+        }
     }
 
     /// Returns the compositor this environment selects: Wayland, then X11, then headless.

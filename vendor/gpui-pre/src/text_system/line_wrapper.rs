@@ -537,6 +537,10 @@ impl LineWrapper {
         // Bengali (https://en.wikipedia.org/wiki/Bengali_(Unicode_block))
         matches!(c, '\u{0980}'..='\u{09FF}') ||
 
+        matches!(c, '\u{0590}'..='\u{08FF}') ||
+        matches!(c, '\u{FB1D}'..='\u{FDFF}') ||
+        matches!(c, '\u{FE70}'..='\u{FEFC}') ||
+
         // Some other known special characters that should be treated as word characters,
         // e.g. `a-b`, `var_name`, `I'm`/`won’t`, '@mention`, `#hashtag`, `100%`, `3.1415`,
         // `2^3`, `a~b`, `a=1`, `Self::new`, etc. Trailing punctuation like `,`, `.`, `:`, `;`
@@ -1257,6 +1261,10 @@ mod tests {
         assert_word("see)");
         assert_word("quoted”");
         assert_word("well…");
+        assert_word("مرحبا،");
+        assert_word("مُحَمَّد");
+        assert_word("كيف؟");
+        assert_word("שלום");
 
         // Space
         assert_not_word("foo bar");

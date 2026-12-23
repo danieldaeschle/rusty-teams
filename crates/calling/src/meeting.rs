@@ -10,8 +10,23 @@ const MEETING_PROPERTY: &str = "meeting";
 const ACTIVE_STATUS: &str = "Active";
 const MILLISECOND_EPOCH_FLOOR: i64 = 1_000_000_000_000;
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LiveAttendance {
+    pub count: usize,
+    pub people: Vec<LiveAttendee>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveAttendee {
+    pub user_id: Option<String>,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveMeeting {
+    pub subject: Option<String>,
+    pub started_at: Option<i64>,
+    pub attendance: LiveAttendance,
     pub thread_id: String,
     pub message_id: Option<String>,
     pub conversation_url: Option<String>,
@@ -50,7 +65,7 @@ fn as_object(value: &Value) -> Option<Value> {
     }
 }
 
-fn expiration_seconds(value: &Value) -> Option<i64> {
+fn epoch_seconds(value: &Value) -> Option<i64> {
     let raw = value.as_i64().or_else(|| value.as_str()?.parse().ok())?;
     Some(if raw >= MILLISECOND_EPOCH_FLOOR {
         raw / 1000
@@ -87,7 +102,7 @@ pub fn live_meeting(thread_id: &str, properties: &Value, now_unix: i64) -> Optio
             if state["status"].as_str() != Some(ACTIVE_STATUS) {
                 return None;
             }
-            let expiration = expiration_seconds(&state["expiration"]);
+            let expiration = epoch_seconds(&state["expiration"]);
             if expiration.is_some_and(|expires| expires <= now_unix) {
                 return None;
             }
@@ -100,6 +115,18 @@ pub fn live_meeting(thread_id: &str, properties: &Value, now_unix: i64) -> Optio
             let info = &state["meetingInfo"];
             let fallback = meeting.as_ref();
             Some(LiveMeeting {
+                subject: property_text(info, "subject")
+                    .or_else(|| property_text(&state, "subject")),
+                started_at: epoch_seconds(&state["startTime"])
+                    .or_else(|| {
+                        state["startTime"]
+                            .as_str()?
+                            .parse::<chrono::DateTime<chrono::Utc>>()
+                            .ok()
+                            .map(|time| time.timestamp())
+                    })
+                    .filter(|start| *start > 0 && *start <= now_unix),
+                attendance: live_attendance(&state),
                 thread_id: thread_id.to_owned(),
                 message_id,
                 conversation_url: property_text(&state, "conversationUrl"),
@@ -115,8 +142,30 @@ pub fn live_meeting(thread_id: &str, properties: &Value, now_unix: i64) -> Optio
         .next()
 }
 
+fn live_attendance(state: &Value) -> LiveAttendance {
+    let participants = state["participants"].as_array();
+    let people = participants
+        .into_iter()
+        .flatten()
+        .filter_map(|person| {
+            let name = property_text(person, "displayName")?;
+            let user_id = property_text(person, "mri")
+                .and_then(|mri| mri.strip_prefix("8:orgid:").map(str::to_owned));
+            Some(LiveAttendee { name, user_id })
+        })
+        .take(2)
+        .collect();
+    let count = state["participantCount"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or_else(|| participants.map_or(0, Vec::len));
+    LiveAttendance { people, count }
+}
+
 pub async fn fetch_live_meeting(session: &Session, thread_id: &str) -> Result<Option<LiveMeeting>> {
-    let url = chatsvc::conversations::thread_url(CHATSVC_REGION, thread_id);
+    let url = chatsvc::endpoints::resolve(session).await.rewrite_url(
+        &chatsvc::conversations::thread_url(CHATSVC_REGION, thread_id),
+    );
     let response = session.send(Request::get(url), &ic3_scope()).await?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -147,6 +196,25 @@ mod tests {
             "meetingData": {"meetingCode": "123", "passcode": "pw"},
         })
         .to_string()
+    }
+
+    #[test]
+    fn the_live_preview_uses_only_supplied_attendees_and_keeps_the_total() {
+        let properties = json!({"awareness_conversationLiveState:42": {
+            "status": "Active", "startTime": (NOW - 7320) * 1000,
+            "meetingInfo": {"subject":"Design review"},
+            "participantCount": 6,
+            "participants": [{"displayName":"Alex","mri":"8:orgid:alex"}, {"displayName":"Sam"}]
+        }});
+        let meeting = live_meeting("channel", &properties, NOW).unwrap();
+        assert_eq!(meeting.subject.as_deref(), Some("Design review"));
+        assert_eq!(meeting.started_at, Some(NOW - 7320));
+        assert_eq!(meeting.attendance.count, 6);
+        assert_eq!(
+            meeting.attendance.people[0].user_id.as_deref(),
+            Some("alex")
+        );
+        assert_eq!(meeting.attendance.people[1].name, "Sam");
     }
 
     #[test]

@@ -107,7 +107,10 @@ impl AudioSetup {
                     factory.set_adm_recording_enabled(false);
                 }
             }
-            if has_output && *output != DeviceChoice::SystemDefault {
+            // A shared ADM can still point at the parked meeting's explicit speaker.
+            if has_output
+                && (*output != DeviceChoice::SystemDefault || factory.platform_adm_ref_count() > 1)
+            {
                 devices::select_output(factory, output);
             }
         }
@@ -190,6 +193,10 @@ impl AudioSetup {
 
     pub fn uses_devices(&self) -> bool {
         self.platform_acquired && self.feeder.is_none()
+    }
+
+    pub(crate) fn uses_platform_playout(&self) -> bool {
+        self.platform_acquired
     }
 
     pub async fn stop(self) {

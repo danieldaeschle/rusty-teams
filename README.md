@@ -91,7 +91,8 @@ Expect dropped audio or video, failed joins and crashes. For an important call, 
 <summary><b>Agents (MCP)</b></summary>
 
 - Local MCP server, off by default (Settings > MCP)
-- Agents read the chats you allow and propose replies or reactions. You send them, agents never do.
+- Choose which chats and channels agents can read. With write access, they can also send messages, edit or delete your messages, and add or remove your reactions.
+- You review each change by default. You can [skip review temporarily in one chat](docs/agent-actions.md#message-permissions).
 - One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor
 - Hand a message to a coding-agent CLI from the message toolbar
 
@@ -112,7 +113,8 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
-| Download | `.exe` (x64, ARM64) | `.tar.gz`, AppImage, deb, rpm, Arch package, Flatpak | `.app` (Apple Silicon, macOS 14+) |
+| Supported | x64 and ARM64 | x86_64 on Wayland | macOS 14+ on Apple Silicon only (no Intel builds) |
+| Download | `.exe` | `.tar.gz`, AppImage, deb, rpm, Arch package, Flatpak | `.app` |
 | Sign-in | Embedded WebView2 | Your browser, headless | Your browser, headless |
 | Tray | Yes | StatusNotifierItem | Menu bar |
 | Updates | Download in the background, restart when idle | Asks, when installed under `~/.local`. Flatpak does not check | Opens the release page |
@@ -125,13 +127,14 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 - The browser runs headless with its own profile and only shows a window when Teams asks you to sign in.
 - `--endpoint` connects to a Chrome you started yourself.
 - On macOS, if clicking Chrome in the Dock opens no window after Rusty Teams starts, quit both apps and run `open --env TEAMS_CHROME_FIRST=1 -a "Rusty Teams"`. For that run, Rusty Teams starts Google Chrome hidden before its own headless Chrome if Chrome is closed. This can restore personal tabs. The two profiles stay separate.
-- On macOS, the Firefox Dock icon can activate the headless Teams session without opening a window. Run `open -n -a Firefox` to open your regular Firefox window, or pick a different Teams session browser under Settings > General.
+- On macOS, Rusty Teams starts Firefox, Zen, LibreWolf or Floorp in the background first when that app is closed, so the Dock icon still opens your own browser. This can restore personal tabs. The two profiles stay separate.
 
 </details>
 
 <details>
 <summary><b>Linux details</b></summary>
 
+- **X11:** best-effort fallback only, not a supported Linux session. Before working on an X11-only fix, check the [X11 contribution policy](CONTRIBUTING.md#linux-x11).
 - **Install:** on first start the app offers to install itself to `~/.local/share/rusty-teams/teams` and add a menu entry. Settings > General can install, replace or remove it. A deb, rpm, Flatpak, Nix or AppImage install brings its own menu entry, so the app neither offers nor shows the install there; a copy installed before can still be removed.
 - **Tray:** any StatusNotifierItem host, also from the Flatpak: KDE Plasma natively, GNOME with the AppIndicator extension, a Quickshell bar on Hyprland.
 - **Window id:** `rusty-teams`, for window manager rules.
@@ -219,11 +222,27 @@ Google Calendar refresh tokens use the OS keyring, keyed by account id; access t
 
 | Crate | Job |
 |---|---|
-| `app` | GPUI desktop app, binary `teams` |
+| `app` | Binary `teams`: main window, sign-in, loaded orgs, quitting |
+| `app-agents-state` | Agent runs, MCP server state, proposals, activity center |
 | `app-state` | Session the window reads and writes: chats, rows, call actions |
 | `app-call-model` | Call window state: tiles, roster, stage, captions |
-| `app-ui-kit` | Shared widgets: message text, layout, settings controls |
-| `app-base` | Theme, formatting, diagnostics, images, updater |
+| `app-conversation` | The open chat or channel: messages, posts, reactions, proposals |
+| `app-composer` | Message composer, toolbars, attachments |
+| `app-call` | Call and meeting windows, pre-join, calls page |
+| `app-calendar` | Calendar views, event dialog, meeting proposals |
+| `app-calendar-state` | Calendar grid, preferences, accounts, changes to events |
+| `app-sidebar` | Rail, chat and channel list, activity panel, status menu |
+| `app-notify` | Notification center, toasts and call cards |
+| `app-settings` | Settings dialog |
+| `app-agents` | Agents panel, start dialog and settings |
+| `app-people` | Profile card, switcher, new chat, chat and channel menus |
+| `app-viewers` | Image, video and text viewer, Mermaid diagrams |
+| `app-cards` | Adaptive cards and task dialogs |
+| `app-widgets` | Shared views that read the app state: avatar, title bar, shortcuts |
+| `app-ui-kit` | Theme, emoji, message text, layout, plain widgets |
+| `app-desktop` | Tray, badge, toasts, sounds, one running instance |
+| `app-demo` | Sample content of the demo |
+| `app-base` | Languages, formatting, diagnostics, downloads, updater |
 | `agents` | Local coding-agent CLIs: profiles, actions, running a prompt |
 | `core` | Sync engine, draft model, people ranking, cards |
 | `store` | SQLite cache, migrations, search, image file cache |
@@ -265,7 +284,7 @@ Building a macOS `.app` requires the Xcode Command Line Tools and [rustup](https
 | Tests | `cargo test` |
 | Windows `.exe` from WSL or Linux | `scripts/build-windows.sh crates/app teams` |
 | macOS `.app` for Apple Silicon | `scripts/build-macos.sh crates/app teams` |
-| macOS `.app` for Intel Macs | `MACOS_TARGET=x86_64-apple-darwin scripts/build-macos.sh crates/app teams` |
+| macOS `.app` for Intel Macs (unsupported source build) | `MACOS_TARGET=x86_64-apple-darwin scripts/build-macos.sh crates/app teams` |
 | Linux packages in `dist/release` (deb and rpm need [nfpm](https://nfpm.goreleaser.com)) | `packaging/linux/package.sh` |
 | Against Chrome on a debug port | `cargo run -p app -- --endpoint http://127.0.0.1:9222` |
 | Sign-in Chrome with its debug port, for `scripts/*.mjs` (any program on the computer can then drive the session) | `TEAMS_DEBUG_PORT=1 cargo run -p app` |

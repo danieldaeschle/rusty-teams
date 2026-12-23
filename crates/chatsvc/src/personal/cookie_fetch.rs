@@ -18,6 +18,9 @@ const PERSONAL_FETCH_HOSTS: &[HostRule] = &[
     HostRule::Exact("noam.presence.teams.live.com"),
     HostRule::Exact("emea.presence.teams.live.com"),
     HostRule::Exact("apac.presence.teams.live.com"),
+    HostRule::Exact("api.flightproxy.skype.com"),
+    HostRule::Exact("edge.skype.com"),
+    HostRule::Exact("go.trouter.skype.com"),
 ];
 
 pub(super) const PERSONAL_COOKIE_FETCH: &str =
@@ -54,9 +57,9 @@ impl MessageTransport for PersonalCookieTransport {
                 App::Personal,
                 PERSONAL_COOKIE_FETCH,
                 &skype_fetch_args(&request),
+                request.method != session::Method::Get,
             )
-            .await
-            .map_err(|error| Error::UnexpectedAnswer(error.to_string()))?;
+            .await?;
         Ok(skype_fetch_answer(answer))
     }
 }

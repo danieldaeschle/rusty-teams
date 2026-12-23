@@ -182,6 +182,7 @@ async fn run_with_token_splices_body_after_the_token_lookup() {
             "return {ok: !!token};",
             &json!({"host": "h"}),
             true,
+            false,
         )
         .await
         .unwrap();
@@ -202,7 +203,7 @@ async fn run_with_token_maps_missing_token_to_typed_errors() {
     let session = Session::connect(&tab.endpoint).await.unwrap();
     let scope = Scope::new("https://ic3.teams.office.com", "Teams.AccessAsUser.All");
     let error = session
-        .run_with_token(App::Teams, &scope, "return 1;", &json!({}), false)
+        .run_with_token(App::Teams, &scope, "return 1;", &json!({}), false, false)
         .await
         .unwrap_err();
     assert!(matches!(error, Error::NoFreshToken { .. }), "{error}");
@@ -210,7 +211,7 @@ async fn run_with_token_maps_missing_token_to_typed_errors() {
     let tab = start_tab(json!({"noToken": true, "refreshError": "the app is not granted x"})).await;
     let session = Session::connect(&tab.endpoint).await.unwrap();
     let error = session
-        .run_with_token(App::Teams, &scope, "return 1;", &json!({}), false)
+        .run_with_token(App::Teams, &scope, "return 1;", &json!({}), false, false)
         .await
         .unwrap_err();
     assert!(matches!(error, Error::LoginRequired(_)), "{error}");

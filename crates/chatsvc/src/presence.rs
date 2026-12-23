@@ -11,6 +11,7 @@ mod base;
 mod lookup;
 
 pub use base::{PresenceEndpoint, endpoint_from_answer};
+pub(crate) use lookup::non_empty_str;
 pub use lookup::{MAX_PRESENCE_IDS, PresenceLookup, UserPresence};
 
 const PRESENCE_SCOPE: &str = "user_impersonation";
@@ -18,7 +19,7 @@ const ORGID_PREFIX: &str = "8:orgid:";
 const PINNED_NOTE_SUFFIX: &str = "<pinnednote></pinnednote>";
 const NEVER_EXPIRES: &str = "9999-12-31T23:59:59.999Z";
 const NEVER_YEAR: i32 = 9999;
-const OFFLINE_ACTIVITY: &str = "OffWork";
+pub(super) const OFFLINE_ACTIVITY: &str = "OffWork";
 const WEB_USER_AGENT: &str = "Teams-V2-Web";
 const ENDPOINT_ID_HEADER: &str = "x-ms-endpoint-id";
 
@@ -53,6 +54,34 @@ impl ForcedKind {
             "Away" => Some(ForcedKind::Away),
             "Offline" => Some(ForcedKind::Offline),
             _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EndpointPresence {
+    #[default]
+    Available,
+    InACall,
+    InAConferenceCall,
+    Presenting,
+}
+
+impl EndpointPresence {
+    pub fn availability(self) -> &'static str {
+        match self {
+            EndpointPresence::Available => "Available",
+            EndpointPresence::InACall | EndpointPresence::InAConferenceCall => "Busy",
+            EndpointPresence::Presenting => "DoNotDisturb",
+        }
+    }
+
+    pub fn activity(self) -> &'static str {
+        match self {
+            EndpointPresence::Available => "Available",
+            EndpointPresence::InACall => "InACall",
+            EndpointPresence::InAConferenceCall => "InAConferenceCall",
+            EndpointPresence::Presenting => "Presenting",
         }
     }
 }
@@ -175,9 +204,22 @@ impl<T: CardTransport> PresenceService<T> {
         endpoint_id: &str,
         reporting: ActivityReporting,
     ) -> Result<()> {
+        self.register_endpoint_with_presence(endpoint_id, reporting, EndpointPresence::Available)
+            .await
+    }
+
+    pub async fn register_endpoint_with_presence(
+        &self,
+        endpoint_id: &str,
+        reporting: ActivityReporting,
+        presence: EndpointPresence,
+    ) -> Result<()> {
         let (url, resource) = self.url("/me/endpoints/").await;
-        let mut request =
-            Request::with_body(Method::Put, &url, endpoint_body(endpoint_id, reporting));
+        let mut request = Request::with_body(
+            Method::Put,
+            &url,
+            endpoint_body(endpoint_id, reporting, presence),
+        );
         request.headers = endpoint_headers(endpoint_id);
         self.send(request, &url, resource).await.map(drop)
     }
@@ -265,11 +307,15 @@ pub fn is_endpoint_missing(error: &Error) -> bool {
     error_status(error) == Some(404)
 }
 
-fn endpoint_body(endpoint_id: &str, reporting: ActivityReporting) -> Value {
+fn endpoint_body(
+    endpoint_id: &str,
+    reporting: ActivityReporting,
+    presence: EndpointPresence,
+) -> Value {
     json!({
         "id": endpoint_id,
-        "availability": "Available",
-        "activity": "Available",
+        "availability": presence.availability(),
+        "activity": presence.activity(),
         "activityReporting": reporting.code(),
         "deviceType": "Web",
     })
@@ -570,6 +616,37 @@ mod tests {
             .unwrap();
         let (request, _) = only_request(&service);
         assert_eq!(request.body.unwrap()["activityReporting"], "Direct");
+    }
+
+    #[tokio::test]
+    async fn register_endpoint_with_presence_publishes_call_and_presenting_states() {
+        for (presence, availability, activity) in [
+            (EndpointPresence::Available, "Available", "Available"),
+            (EndpointPresence::InACall, "Busy", "InACall"),
+            (
+                EndpointPresence::InAConferenceCall,
+                "Busy",
+                "InAConferenceCall",
+            ),
+            (EndpointPresence::Presenting, "DoNotDisturb", "Presenting"),
+        ] {
+            let service = service(200, Value::Null);
+            service
+                .register_endpoint_with_presence("epid-1", ActivityReporting::Transport, presence)
+                .await
+                .unwrap();
+            let (request, _) = only_request(&service);
+            assert_eq!(
+                request.body,
+                Some(json!({
+                    "id": "epid-1",
+                    "availability": availability,
+                    "activity": activity,
+                    "activityReporting": "Transport",
+                    "deviceType": "Web",
+                }))
+            );
+        }
     }
 
     #[tokio::test]

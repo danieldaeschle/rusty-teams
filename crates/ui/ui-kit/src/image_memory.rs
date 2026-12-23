@@ -1,0 +1,554 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::{
+    App, AppContext, Context, Entity, EntityId, Global, ImageCacheError, ImageCacheItem,
+    ImageSource, RenderImage, Resource, Window, hash,
+};
+use image::imageops::FilterType;
+use image::{Frame, ImageFormat, ImageReader};
+
+const BUDGET_BYTES: u64 = 48 * MEGABYTE;
+const KEEP_RECENT: Duration = Duration::from_secs(10);
+const REPORT_EVERY: Duration = Duration::from_secs(60);
+const SWEEP_DELAY: Duration = Duration::from_secs(1);
+const MEGABYTE: u64 = 1024 * 1024;
+const PREVIEW_EDGE: u32 = 720;
+
+/// An image source whose decoded pixels are freed again once the image has been off screen for a while and the budget is full.
+pub fn bounded(source: impl Into<ImageSource>) -> ImageSource {
+    match source.into() {
+        ImageSource::Resource(resource) => ImageSource::Custom(Arc::new(move |window, cx| {
+            load(Request::Full(&resource), window, cx)
+        })),
+        other => other,
+    }
+}
+
+/// Like [`bounded`], but a still picture is decoded scaled down to at most [`PREVIEW_EDGE`] pixels, for thumbnails of full-size photos.
+pub fn preview(path: PathBuf) -> ImageSource {
+    let path: Arc<Path> = path.into();
+    ImageSource::Custom(Arc::new(move |window, cx| {
+        load(Request::Preview(&path), window, cx)
+    }))
+}
+
+#[derive(Clone, Copy)]
+enum Request<'a> {
+    Full(&'a Resource),
+    Preview(&'a Arc<Path>),
+}
+
+struct SharedImages(Entity<BoundedImages>);
+
+impl Global for SharedImages {}
+
+pub fn cached_image(source: &ImageSource, cx: &App) -> Option<Arc<RenderImage>> {
+    let ImageSource::Resource(resource) = source else {
+        return None;
+    };
+    let images = cx.try_global::<SharedImages>()?.0.read(cx);
+    let key = hash(resource);
+    images.entries.get(&key)?.pixels.loaded()
+}
+
+fn load(
+    request: Request,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    let images = match cx.try_global::<SharedImages>() {
+        Some(shared) => shared.0.clone(),
+        None => {
+            let images = cx.new(|_| BoundedImages::default());
+            cx.set_global(SharedImages(images.clone()));
+            images
+        }
+    };
+    let handle = images.clone();
+    images.update(cx, |images, cx| images.load(request, &handle, window, cx))
+}
+
+enum Pixels {
+    Item(ImageCacheItem),
+    Decoding { waiting: Vec<EntityId> },
+    Decoded(Arc<RenderImage>),
+}
+
+impl Pixels {
+    /// The decoded image, which may also be uploaded to a window's sprite atlas.
+    fn loaded(&self) -> Option<Arc<RenderImage>> {
+        match self {
+            Pixels::Item(item) => item.get()?.ok(),
+            Pixels::Decoding { .. } => None,
+            Pixels::Decoded(image) => Some(image.clone()),
+        }
+    }
+}
+
+struct Entry {
+    pixels: Pixels,
+    last_use: Instant,
+    bytes: u64,
+}
+
+/// An evicted image whose texture a window may still show: a cached view replays its last frame's sprites without
+/// calling [`load`], so the atlas tile must outlive the entry until no scene can reference it any more.
+struct Retired {
+    image: Arc<RenderImage>,
+    bytes: u64,
+}
+
+#[derive(Default)]
+struct BoundedImages {
+    entries: HashMap<u64, Entry>,
+    /// Evicted since the current sweep started; they join the next one.
+    retired: HashMap<u64, Retired>,
+    /// Retired images whose windows have all been refreshed; their textures are dropped when the sweep finishes.
+    sweep: Option<HashMap<u64, Retired>>,
+    sweep_scheduled: bool,
+    released_textures: u64,
+    released_bytes: u64,
+    last_report: Option<Instant>,
+}
+
+impl BoundedImages {
+    fn load(
+        &mut self,
+        request: Request,
+        handle: &Entity<Self>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        let now = Instant::now();
+        let key = match request {
+            Request::Full(resource) => hash(resource),
+            Request::Preview(path) => hash(&(path, PREVIEW_EDGE)),
+        };
+        self.restore(key, now, handle, cx);
+        let entry = self.entries.entry(key).or_insert_with(|| Entry {
+            pixels: match request {
+                Request::Full(resource) => Pixels::Item(ImageCacheItem::new(resource, cx)),
+                Request::Preview(path) => {
+                    start_preview(handle, key, path.clone(), cx);
+                    Pixels::Decoding {
+                        waiting: Vec::new(),
+                    }
+                }
+            },
+            last_use: now,
+            bytes: 0,
+        });
+        entry.last_use = now;
+        let result = match &mut entry.pixels {
+            Pixels::Item(item) => item.use_image(window),
+            Pixels::Decoding { waiting } => {
+                let view = window.current_view();
+                if !waiting.contains(&view) {
+                    waiting.push(view);
+                }
+                None
+            }
+            Pixels::Decoded(image) => Some(Ok(image.clone())),
+        };
+        if entry.bytes == 0
+            && let Some(Ok(image)) = &result
+        {
+            entry.bytes = decoded_bytes(image);
+            self.trim(now, handle, cx);
+        }
+        result
+    }
+
+    /// Puts a retired image asked for again back into the cache and trims, since it counts against the budget again.
+    /// It is the most recently used entry, so this trim never evicts it.
+    fn restore(&mut self, key: u64, now: Instant, handle: &Entity<Self>, cx: &mut App) {
+        if self.entries.contains_key(&key) {
+            return;
+        }
+        let Some(retired) = self.revive(key) else {
+            return;
+        };
+        self.entries.insert(
+            key,
+            Entry {
+                pixels: Pixels::Decoded(retired.image),
+                last_use: now,
+                bytes: retired.bytes,
+            },
+        );
+        self.trim(now, handle, cx);
+    }
+
+    /// Takes back an evicted image that is asked for again before its texture was dropped: the same pixels and tile.
+    fn revive(&mut self, key: u64) -> Option<Retired> {
+        self.retired
+            .remove(&key)
+            .or_else(|| self.sweep.as_mut()?.remove(&key))
+    }
+
+    fn finish_preview(
+        &mut self,
+        key: u64,
+        path: Arc<Path>,
+        decoded: Option<RenderImage>,
+        cx: &mut App,
+    ) {
+        let Some(entry) = self.entries.get_mut(&key) else {
+            return;
+        };
+        let pixels = match decoded {
+            Some(image) => Pixels::Decoded(Arc::new(image)),
+            None => Pixels::Item(ImageCacheItem::new(&Resource::Path(path), cx)),
+        };
+        if let Pixels::Decoding { waiting } = std::mem::replace(&mut entry.pixels, pixels) {
+            for view in waiting {
+                cx.notify(view);
+            }
+        }
+    }
+
+    /// Evicts the entries over budget. Their loaded images are retired, and a sweep drops their textures later.
+    fn trim(&mut self, now: Instant, handle: &Entity<Self>, cx: &mut App) {
+        let sizes: Vec<(u64, Instant, u64)> = self
+            .entries
+            .iter()
+            .map(|(key, entry)| (*key, entry.last_use, entry.bytes))
+            .collect();
+        for key in evictions(sizes, now) {
+            if let Some(entry) = self.entries.remove(&key)
+                && let Some(image) = entry.pixels.loaded()
+            {
+                self.retired.insert(
+                    key,
+                    Retired {
+                        image,
+                        bytes: entry.bytes,
+                    },
+                );
+            }
+        }
+        self.schedule_sweep(handle, cx);
+        if self
+            .last_report
+            .is_none_or(|last| now.duration_since(last) >= REPORT_EVERY)
+        {
+            self.last_report = Some(now);
+            self.report();
+        }
+    }
+
+    fn report(&self) {
+        let kept_bytes: u64 = self.entries.values().map(|entry| entry.bytes).sum();
+        let textures = self
+            .entries
+            .values()
+            .filter(|entry| entry.pixels.loaded().is_some())
+            .count();
+        let pending = self
+            .retired
+            .values()
+            .chain(self.sweep.iter().flat_map(|sweep| sweep.values()));
+        let (pending_count, pending_bytes) = pending.fold((0, 0), |(count, bytes), retired| {
+            (count + 1, bytes + retired.bytes)
+        });
+        app_base::diagnostics::record(&format!(
+            "images: {} kept ({} MB, {} textures), {} textures ({} MB) waiting for release, {} textures ({} MB) released so far",
+            self.entries.len(),
+            kept_bytes / MEGABYTE,
+            textures,
+            pending_count,
+            pending_bytes / MEGABYTE,
+            self.released_textures,
+            self.released_bytes / MEGABYTE
+        ));
+    }
+
+    /// Starts a sweep after [`SWEEP_DELAY`], so evictions are batched and windows are refreshed at most about once a second.
+    fn schedule_sweep(&mut self, handle: &Entity<Self>, cx: &mut App) {
+        if self.sweep.is_some() || self.sweep_scheduled || self.retired.is_empty() {
+            return;
+        }
+        self.sweep_scheduled = true;
+        after_delay(handle, cx, Self::start_sweep);
+    }
+
+    /// Refreshes every window, then drops the retired textures one [`SWEEP_DELAY`] later.
+    ///
+    /// Why that is safe: `refresh` marks a window dirty and refreshing until its next `draw`. A dirty window draws before
+    /// it presents anything (window.rs, the frame request handler), and a refreshing draw repaints every view instead of
+    /// replaying cached ones (view.rs). So after the refresh a window either has not drawn yet, and its next frame is
+    /// built from scratch, or it has drawn, and its scene holds only images painted through [`load`] since, which revives
+    /// any retired image it asks for (taking it out of the sweep). Either way no scene can show a texture the sweep drops.
+    /// The delay only lets visible windows draw first, so an image still on screen is revived instead of decoded again.
+    /// A hidden or minimized window that never draws does not hold the sweep up.
+    fn start_sweep(&mut self, cx: &mut Context<Self>) {
+        self.sweep_scheduled = false;
+        if self.sweep.is_some() || self.retired.is_empty() {
+            return;
+        }
+        for window in cx.windows() {
+            // Fails for a window that is being updated right now (for example, drawing), where `refresh` may be ignored:
+            // retry later.
+            if window.update(cx, |_, window, _| window.refresh()).is_err() {
+                let handle = cx.entity();
+                self.schedule_sweep(&handle, cx);
+                return;
+            }
+        }
+        self.sweep = Some(std::mem::take(&mut self.retired));
+        after_delay(&cx.entity(), cx, Self::finish_sweep);
+    }
+
+    fn finish_sweep(&mut self, cx: &mut Context<Self>) {
+        let Some(sweep) = &self.sweep else {
+            return;
+        };
+        let images: Vec<Arc<RenderImage>> = sweep
+            .values()
+            .map(|retired| retired.image.clone())
+            .collect();
+        for window in cx.windows() {
+            let images = images.clone();
+            let dropped = window.update(cx, |_, window, _| {
+                for image in images {
+                    window.drop_image(image).ok();
+                }
+            });
+            if dropped.is_err() {
+                // That window is drawing right now. Dropping again where it already happened is a no-op.
+                after_delay(&cx.entity(), cx, Self::finish_sweep);
+                return;
+            }
+        }
+        if let Some(sweep) = self.sweep.take() {
+            for retired in sweep.into_values() {
+                self.released_textures += 1;
+                self.released_bytes += retired.bytes;
+            }
+        }
+        let handle = cx.entity();
+        self.schedule_sweep(&handle, cx);
+    }
+}
+
+fn after_delay(
+    handle: &Entity<BoundedImages>,
+    cx: &mut App,
+    step: fn(&mut BoundedImages, &mut Context<BoundedImages>),
+) {
+    let images = handle.downgrade();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(SWEEP_DELAY).await;
+        images.update(cx, step).ok();
+    })
+    .detach();
+}
+
+fn start_preview(handle: &Entity<BoundedImages>, key: u64, path: Arc<Path>, cx: &mut App) {
+    let images = handle.downgrade();
+    cx.spawn(async move |cx| {
+        let source = path.clone();
+        let decoded = cx
+            .background_executor()
+            .spawn(async move { decode_preview(&source) })
+            .await;
+        images
+            .update(cx, |images, cx| {
+                images.finish_preview(key, path, decoded, cx)
+            })
+            .ok();
+    })
+    .detach();
+}
+
+fn decode_preview(path: &Path) -> Option<RenderImage> {
+    let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    if !matches!(
+        reader.format()?,
+        ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Bmp
+    ) {
+        return None;
+    }
+    let decoded = reader.decode().ok()?;
+    let scaled = if decoded.width().max(decoded.height()) > PREVIEW_EDGE {
+        decoded.resize(PREVIEW_EDGE, PREVIEW_EDGE, FilterType::Triangle)
+    } else {
+        decoded
+    };
+    let mut pixels = scaled.to_rgba8();
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Some(RenderImage::new(vec![Frame::new(pixels)]))
+}
+
+fn decoded_bytes(image: &RenderImage) -> u64 {
+    (0..image.frame_count())
+        .map(|frame| {
+            let size = image.size(frame);
+            u64::from(size.width.0.max(0) as u32) * u64::from(size.height.0.max(0) as u32) * 4
+        })
+        .sum::<u64>()
+        .max(1)
+}
+
+fn evictions(mut sizes: Vec<(u64, Instant, u64)>, now: Instant) -> Vec<u64> {
+    let mut total: u64 = sizes.iter().map(|(_, _, bytes)| bytes).sum();
+    sizes.sort_by_key(|(_, last_use, _)| *last_use);
+    let mut evicted = Vec::new();
+    for (key, last_use, bytes) in sizes {
+        if total <= BUDGET_BYTES || now.duration_since(last_use) < KEEP_RECENT {
+            break;
+        }
+        total -= bytes;
+        evicted.push(key);
+    }
+    evicted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::TestAppContext;
+
+    #[test]
+    fn the_oldest_images_go_until_the_rest_fits() {
+        let now = Instant::now() + Duration::from_secs(600);
+        let sizes = vec![
+            (1, now - Duration::from_secs(300), 40 * MEGABYTE),
+            (2, now - Duration::from_secs(200), 30 * MEGABYTE),
+            (3, now - Duration::from_secs(100), 20 * MEGABYTE),
+        ];
+        assert_eq!(evictions(sizes, now), vec![1, 2]);
+    }
+
+    #[test]
+    fn images_shown_just_now_stay_even_over_budget() {
+        let now = Instant::now() + Duration::from_secs(600);
+        let sizes = vec![
+            (1, now - Duration::from_secs(2), 50 * MEGABYTE),
+            (2, now, 50 * MEGABYTE),
+        ];
+        assert!(evictions(sizes, now).is_empty());
+    }
+
+    #[test]
+    fn nothing_goes_under_budget() {
+        let now = Instant::now() + Duration::from_secs(600);
+        assert!(evictions(vec![(1, now - Duration::from_secs(300), MEGABYTE)], now).is_empty());
+    }
+
+    fn decoded(width: u32, height: u32) -> Pixels {
+        let pixels = image::RgbaImage::new(width, height);
+        Pixels::Decoded(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+    }
+
+    fn retired(bytes: u64) -> Retired {
+        Retired {
+            image: decoded(1, 1).loaded().unwrap(),
+            bytes,
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_evicted_image_waits_for_a_sweep_and_comes_back_unchanged(cx: &mut TestAppContext) {
+        let now = Instant::now() + Duration::from_secs(600);
+        let images = cx.new(|_| BoundedImages::default());
+        images.update(cx, |images, cx| {
+            let old = decoded(1, 1);
+            let old_id = old.loaded().unwrap().id;
+            let entry = |pixels, age, bytes| Entry {
+                pixels,
+                last_use: now - Duration::from_secs(age),
+                bytes,
+            };
+            images.entries.insert(1, entry(old, 300, 32 * MEGABYTE));
+            let decoding = Pixels::Decoding {
+                waiting: Vec::new(),
+            };
+            images.entries.insert(2, entry(decoding, 400, 0));
+            images
+                .entries
+                .insert(3, entry(decoded(1, 1), 0, 32 * MEGABYTE));
+
+            let handle = cx.entity();
+            images.trim(now, &handle, cx);
+
+            assert_eq!(images.entries.keys().copied().collect::<Vec<_>>(), vec![3]);
+            assert_eq!(images.retired.keys().copied().collect::<Vec<_>>(), vec![1]);
+            assert_eq!(images.released_textures, 0);
+            let revived = images.revive(1).unwrap();
+            assert_eq!(revived.image.id, old_id);
+            assert_eq!(revived.bytes, 32 * MEGABYTE);
+            assert!(images.retired.is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_revived_image_trims_older_entries_but_stays_itself(cx: &mut TestAppContext) {
+        let now = Instant::now() + Duration::from_secs(600);
+        let images = cx.new(|_| BoundedImages::default());
+        images.update(cx, |images, cx| {
+            let entry = |age, bytes| Entry {
+                pixels: decoded(1, 1),
+                last_use: now - Duration::from_secs(age),
+                bytes,
+            };
+            images.entries.insert(1, entry(300, 32 * MEGABYTE));
+            images.entries.insert(2, entry(0, 10 * MEGABYTE));
+            images.retired.insert(5, retired(32 * MEGABYTE));
+
+            let handle = cx.entity();
+            images.restore(5, now, &handle, cx);
+
+            let mut kept = images.entries.keys().copied().collect::<Vec<_>>();
+            kept.sort();
+            assert_eq!(kept, vec![2, 5]);
+            assert_eq!(images.retired.keys().copied().collect::<Vec<_>>(), vec![1]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_sweep_refreshes_first_and_drops_what_was_not_asked_for_again(cx: &mut TestAppContext) {
+        cx.add_empty_window();
+        let images = cx.new(|_| BoundedImages::default());
+        images.update(cx, |images, cx| {
+            images.retired.insert(7, retired(5 * MEGABYTE));
+            images.retired.insert(8, retired(3 * MEGABYTE));
+            images.start_sweep(cx);
+            assert!(images.retired.is_empty());
+            assert_eq!(images.sweep.as_ref().unwrap().len(), 2);
+            assert_eq!(images.released_textures, 0, "nothing goes before the delay");
+            assert!(
+                images.revive(8).is_some(),
+                "an image drawn again comes back"
+            );
+            images.finish_sweep(cx);
+            assert!(images.sweep.is_none());
+            assert_eq!(images.released_textures, 1);
+            assert_eq!(images.released_bytes, 5 * MEGABYTE);
+        });
+    }
+
+    #[test]
+    fn a_large_photo_is_decoded_scaled_down_and_an_animation_is_left_to_gpui() {
+        let directory = tempfile::tempdir().unwrap();
+        let photo = directory.path().join("photo");
+        image::RgbaImage::new(3000, 2000)
+            .save_with_format(&photo, ImageFormat::Png)
+            .unwrap();
+        let decoded = decode_preview(&photo).unwrap();
+        assert_eq!(
+            (decoded.size(0).width.0, decoded.size(0).height.0),
+            (720, 480)
+        );
+        let animation = directory.path().join("animation");
+        image::RgbaImage::new(10, 10)
+            .save_with_format(&animation, ImageFormat::Gif)
+            .unwrap();
+        assert!(decode_preview(&animation).is_none());
+    }
+}

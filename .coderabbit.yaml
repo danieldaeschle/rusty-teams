@@ -1,4 +1,8 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: >-
+  Be brief and direct. Per finding: one line on the problem, one on the impact,
+  then the fix as a suggestion. No praise, no filler. Mention a repeated pattern once.
 knowledge_base:
   code_guidelines:
     # AGENTS.md and CLAUDE.md are read by default. GUARDRAILS.md decides where the app must
@@ -10,10 +14,32 @@ reviews:
   # Inline comments only for the findings that matter most. "chill" and "assertive" add
   # smaller points that contributors chase push after push.
   profile: quiet
-  path_filters:
-    # Throwaway experiments, not shipped.
-    - "!spikes/**"
+  # Requests changes for major findings and approves once those threads are resolved and the
+  # latest commit is reviewed: the approval is the "clean" signal.
+  auto_approvals:
+    enabled: true
+    min_blocking_severity: major
+  auto_review:
+    auto_incremental_review: true
+    # The default pauses after 5 reviewed pushes, so the last pushes of a long PR got no review.
+    auto_pause_after_reviewed_commits: 0
+    drafts: false
+  collapse_walkthrough: true
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  in_progress_fortune: false
+  poem: false
   path_instructions:
+    - path: "**/*"
+      instructions: |
+        Comment only on issues that block merging: bugs, security, data loss and GUARDRAILS.md
+        violations. Ignore style and formatting; rustfmt and CI handle them. Mention a repeated
+        pattern once, in the summary.
     - path: "crates/**/*.rs"
       instructions: |
         - Code under cfg(windows) is not compiled by the Linux and macOS tests; check it by reading.
@@ -30,7 +56,7 @@ reviews:
         Never change a migration that is already on main; add a new one. Each migration number
         must be unique, and migrations run per org store when it opens. Say what cached or user
         data a migration deletes.
-    - path: "crates/app-base/locales/**"
+    - path: "crates/ui/base/locales/**"
       instructions: |
         Every key must keep the placeholders of en.yml. Texts that Teams also shows should use
         Teams' wording in that language. Do not comment on style choices that are not wrong.

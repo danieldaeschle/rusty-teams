@@ -78,13 +78,20 @@ impl SelectableText {
         color: Hsla,
         window: &mut Window,
     ) {
-        let (Some(start), Some(end)) = (
-            layout.position_for_index(range.start),
-            layout.position_for_index(range.end),
-        ) else {
-            return;
-        };
-        for bounds in selection_quad_bounds(start, end, layout.bounds(), layout.line_height()) {
+        let selected = layout
+            .reordered_bounds_for_range(range.clone())
+            .or_else(|| {
+                let start = layout.position_for_index(range.start)?;
+                let end = layout.position_for_index(range.end)?;
+                Some(selection_quad_bounds(
+                    start,
+                    end,
+                    layout.bounds(),
+                    layout.line_height(),
+                ))
+            })
+            .unwrap_or_default();
+        for bounds in selected {
             window.paint_quad(PaintQuad {
                 bounds,
                 background: color.into(),

@@ -1,0 +1,34 @@
+[package]
+name = "app-call"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+test-support = []
+
+[lib]
+doctest = false
+
+[dev-dependencies]
+app-conversation = { workspace = true, features = ["test-support"] }
+app-state = { workspace = true, features = ["test-support"] }
+app-viewers = { workspace = true, features = ["test-support"] }
+app-widgets = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+store.workspace = true
+
+[dependencies]
+app-base.workspace = true
+app-call-model.workspace = true
+app-conversation.workspace = true
+app-people.workspace = true
+app-state.workspace = true
+app-ui-kit.workspace = true
+app-viewers.workspace = true
+app-widgets.workspace = true
+calling.workspace = true
+chrono.workspace = true
+gpui-kit.workspace = true

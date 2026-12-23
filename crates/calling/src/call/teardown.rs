@@ -21,6 +21,7 @@ pub(super) struct Live {
     pub(super) skip_leave: bool,
     pub(super) cancel_leave: bool,
     pub(super) video_tasks: Vec<JoinHandle<()>>,
+    pub(super) record_tasks: Vec<JoinHandle<()>>,
     pub(super) video_counters: Arc<VideoCounters>,
 }
 
@@ -28,7 +29,7 @@ pub(super) async fn stop_local_publish(
     local_video: &mut LocalVideo,
     remote: &RemoteCall,
     media_links: &BTreeMap<String, String>,
-    request_id: &mut u32,
+    requests: &mut DescriptionRequests,
     control: &CallControl,
     timeline: &Timeline,
 ) {
@@ -64,16 +65,19 @@ pub(super) async fn stop_local_publish(
     if descriptions.is_empty() {
         return;
     }
-    *request_id += 1;
-    let id = *request_id;
+    let id = requests.next_id();
     match remote
         .signaling
         .update_media_descriptions(&url, &descriptions, id)
         .await
     {
-        Ok(()) => timeline.record(
+        Ok(DescriptionsAnswer::Accepted) => timeline.record(
             "updateMediaDescriptions",
             format!("publish off before leave, request {id}"),
+        ),
+        Ok(DescriptionsAnswer::EscalationInProgress) => timeline.record(
+            "updateMediaDescriptions failed",
+            format!("publish off before leave, request {id}: 491 escalation in progress"),
         ),
         Err(error) => timeline.record(
             "updateMediaDescriptions failed",
@@ -143,6 +147,9 @@ pub(super) async fn tear_down(
         peer.close();
     }
     for task in live.video_tasks.drain(..) {
+        task.abort();
+    }
+    for task in live.record_tasks.drain(..) {
         task.abort();
     }
     if let Some(route_id) = &live.route_id {

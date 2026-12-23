@@ -159,7 +159,9 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
-    fn team_thread_id(&self, team_id: &str) -> Result<String> {
+    /// The Teams service names a team by its thread id, the id of its General channel; the
+    /// store keeps Graph's group id.
+    pub(crate) fn team_thread_id(&self, team_id: &str) -> Result<String> {
         self.store
             .team_thread_id(team_id)?
             .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))

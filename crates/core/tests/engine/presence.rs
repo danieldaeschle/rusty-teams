@@ -235,6 +235,30 @@ async fn presence_subscribes_watched_users_once_the_endpoint_is_known() {
     );
 }
 #[tokio::test]
+async fn a_reconnect_subscribes_again_and_reads_everyone_once() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.watch_presence(&ids(&["bob", "ada"])).await.unwrap();
+    engine
+        .presence_endpoint(trouter_endpoint("e1"))
+        .await
+        .unwrap();
+    *fake.presence_answers.lock().unwrap() = vec![Presence {
+        user_id: "ada".to_owned(),
+        availability: "Offline".to_owned(),
+        activity: Some("OutOfOffice".to_owned()),
+    }];
+    engine.presence_reconnected().await.unwrap();
+    assert_eq!(
+        fake.presence_subscriptions.lock().unwrap().last().cloned(),
+        Some(("e1".to_owned(), ids(&["ada", "bob"]), true))
+    );
+    assert_eq!(
+        engine.presence("ada").unwrap().availability,
+        Availability::Offline
+    );
+}
+#[tokio::test]
 async fn pushed_presence_announces_changes_once() {
     let fake = Arc::new(Fake::default());
     let engine = engine_with(&fake, SyncConfig::default());

@@ -75,15 +75,48 @@ async fn user_scheduling(
     Ok((addresses, outbox))
 }
 
+/// Resolves a server's `<d:href>`. The client sends the password to the result, so it stays on the
+/// base's site: the same host, or one of its parent domain (iCloud moves `caldav.icloud.com` to
+/// `p52-caldav.icloud.com`), and never from https to http.
 pub fn resolve_url(base: &str, href: &str) -> Result<String> {
-    if href.starts_with("http://") || href.starts_with("https://") {
-        return Ok(href.to_owned());
-    }
     let base = Url::parse(base).map_err(|e| Error::UnexpectedAnswer(e.to_string()))?;
-    Ok(base
+    let resolved = base
         .join(href)
-        .map_err(|e| Error::UnexpectedAnswer(e.to_string()))?
-        .to_string())
+        .map_err(|e| Error::UnexpectedAnswer(e.to_string()))?;
+    if !same_site(&base, &resolved) {
+        return Err(Error::UnexpectedAnswer(format!(
+            "CalDAV refused a link to another site: {}",
+            resolved.host_str().unwrap_or_default()
+        )));
+    }
+    reject_https_downgrade(base.as_str(), resolved.as_str())?;
+    Ok(resolved.to_string())
+}
+
+fn same_site(base: &Url, resolved: &Url) -> bool {
+    if !matches!(resolved.scheme(), "http" | "https") {
+        return false;
+    }
+    let (Some(base_host), Some(host)) = (base.host_str(), resolved.host_str()) else {
+        return false;
+    };
+    if host == base_host {
+        return resolved.port_or_known_default() == base.port_or_known_default()
+            || resolved.scheme() != base.scheme();
+    }
+    // Without a public suffix list a parent such as `co.uk` must not count as a site: its first
+    // label has to be longer than any second-level suffix (co, com, org, ac, gov).
+    let site = match base_host.split_once('.') {
+        Some((_, parent))
+            if parent
+                .split_once('.')
+                .is_some_and(|(label, _)| label.len() > 3) =>
+        {
+            parent
+        }
+        _ => base_host,
+    };
+    resolved.port().is_none() && host.ends_with(&format!(".{site}"))
 }
 
 pub fn reject_https_downgrade(from: &str, to: &str) -> Result<()> {
@@ -93,4 +126,33 @@ pub fn reject_https_downgrade(from: &str, to: &str) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod resolve_tests {
+    use super::resolve_url;
+
+    #[test]
+    fn hrefs_stay_on_the_servers_site() {
+        let base = "https://caldav.icloud.com/dav/";
+        assert_eq!(
+            resolve_url(base, "/123/principal/").unwrap(),
+            "https://caldav.icloud.com/123/principal/"
+        );
+        assert_eq!(
+            resolve_url(base, "https://p52-caldav.icloud.com/123/calendars/").unwrap(),
+            "https://p52-caldav.icloud.com/123/calendars/"
+        );
+        for foreign in [
+            "http://other.example/steal",
+            "//other.example/steal",
+            "https://other.example/steal",
+            "http://caldav.icloud.com/dav/",
+            "https://caldav.icloud.com:8443/dav/",
+            "file:///etc/passwd",
+        ] {
+            assert!(resolve_url(base, foreign).is_err(), "{foreign}");
+        }
+        assert!(resolve_url("https://dav.example.co.uk/", "https://evil.co.uk/").is_err());
+    }
 }

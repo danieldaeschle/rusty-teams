@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -19,50 +20,51 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+# CI runs this with -I, which leaves the script's own folder out of the path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import os_version  # noqa: E402
+
 TITLE_PATTERN = re.compile(r"^(feat|fix|perf|refactor|docs|test|chore|ci|build)(\([a-z0-9-]+\))?!?: \S")
 UI_DIRECTORIES = ("views", "settings", "agents")
 # notify/ holds both: these draw toasts and call cards, center.rs and the rest are logic only.
 UI_NOTIFY_FILES = ("toast", "agent_toast", "ring_view", "meeting_view")
+# Every app crate draws, except these; app-ui-kit counts as a whole below.
+LOGIC_CRATES = ("agents-state", "base", "calendar-state", "call-model", "demo", "desktop", "state")
 UI_PATH_PATTERN = re.compile(
-    rf"^crates/app/src/({'|'.join(UI_DIRECTORIES)})/"
-    rf"|^crates/app/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
-    r"|^crates/app/src/[^/]+_view\.rs$|^crates/app-ui-kit/src/|/locales/"
+    rf"^crates/(app|ui/(?!({'|'.join(LOGIC_CRATES)})/)[a-z-]+)/src/({'|'.join(UI_DIRECTORIES)})/"
+    rf"|^crates/ui/notify/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
+    r"|^crates/app/src/[^/]+_view\.rs$|^crates/ui/ui-kit/src/|/locales/"
 )
 IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\(|<img\s|<video\s|github\.com/user-attachments/|\.(png|jpe?g|gif|webp|mp4|webm)\b", re.IGNORECASE)
 ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rusty-teams/issues/|(?<![\w/&])#)(\d+)\b")
 NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible change", re.IGNORECASE | re.MULTILINE)
 PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")
-WINDOWS_CODE_PATTERN = re.compile(r"^\+.*(cfg\((all\()?windows|target_os\s*=\s*\"windows\")", re.MULTILINE)
+CFG_TOKEN = re.compile(
+    r'(?:br|cr|r)(?P<hashes>#{0,255})"|//[^\n]*|/\*|'
+    r"'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|[^\n])|[^'\\\n])'|"
+    r'"(?:\\.|[^"\\])*"|[a-zA-Z_]\w*|[^\s]'
+)
+BLOCK_COMMENT_BOUNDARY = re.compile(r'/\*|\*/')
+PLATFORM_LITERAL = re.compile(r'"[a-zA-Z0-9_-]+"')
+# A patch comes from a PR and can contain arbitrary nested expressions.
+MAX_CFG_DEPTH = 32
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
 # "Not run: Windows" does not count: the line has to say where this build was tested.
-TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
-# The three families, and the distributions the `distro:` issue labels use, because a Linux report
-# usually names its distribution rather than "Linux". Spelled "arch linux" rather than "arch": on
-# its own that word also means the CPU architecture, and "on arch arm64 only" would then pass.
-TESTED_SYSTEMS = (
-    "mac os",
-    "macos",
-    "linux",
-    "windows",
-    "arch linux",
-    "archlinux",
-    "cachyos",
-    "debian",
-    "fedora",
-    "manjaro",
-    "mint",
-    "nixos",
-    "omarchy",
-    "opensuse",
-    "ubuntu",
-    "zorin",
-)
-# Spaced names are matched across any run of whitespace, so "mac  os" counts.
-TESTED_NAMES = "|".join(re.escape(name).replace(r"\ ", r"\s+") for name in TESTED_SYSTEMS)
+TESTED_EXAMPLE = "Tested: 0.6.1 on Linux (Fedora 43)"
+# The rest of the line names the system; os_version reads it.
 TESTED_ON_PATTERN = re.compile(
-    rf"(?i)\btested:\s*(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)\s+on\s+(?:{TESTED_NAMES})\b"
+    r"(?i)(?<!not )\btested:\s*(?:rusty\s+teams\s+)?(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)"
+    r"(?:[ \t]*\([^()\n]*\))?(?:[ \t]+on)?[ \t]+(?P<system>[^\n]+)"
 )
+# Open pull requests from before this instant may name the system without its version.
+SYSTEM_VERSION_SINCE = datetime(2026, 12, 24, tzinfo=timezone.utc)
+# The line the PR template starts with. Left as it is, it says nothing, so it does not fill the section.
+TESTED_PLACEHOLDER = "Tested: APP_VERSION on OS_AND_VERSION"
+# The triage bot sets the `platform:` labels from this line.
+AFFECTS_EXAMPLE = "Affects: Linux, macOS"
+AFFECTS_PLACEHOLDER = "Affects: PLATFORMS"
 # Open pull requests from before this instant keep the old Tests rule.
 TESTED_ON_SINCE = datetime(2026, 11, 30, tzinfo=timezone.utc)
 
@@ -120,6 +122,9 @@ def parse_sections(body: str) -> dict[str, str]:
     current_heading = None
     current_lines: list[str] = []
     for line in strip_comments(body).splitlines():
+        # The Affects line sits in the Summary, which has to say more than that.
+        if line.strip() == TESTED_PLACEHOLDER or os_version.AFFECTS_PATTERN.match(re.sub(r"[*`]", "", line)):
+            continue
         heading = SECTION_HEADING_PATTERN.match(line)
         if heading:
             if current_heading is not None:
@@ -153,13 +158,16 @@ def non_empty_lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if line.strip()]
 
 
+def changes_app(pull_request: PullRequest) -> bool:
+    return any(changed.path.startswith(("crates/", "vendor/")) for changed in pull_request.files)
+
+
 def needs_tested_line(pull_request: PullRequest) -> bool:
     """App and vendor diffs opened on or after TESTED_ON_SINCE name the version and OS."""
-    app_change = any(
-        path.startswith("crates/") or path.startswith("vendor/") for path in (changed.path for changed in pull_request.files)
-    )
-    if not app_change:
-        return False
+    return changes_app(pull_request) and opened_since(pull_request, TESTED_ON_SINCE)
+
+
+def opened_since(pull_request: PullRequest, instant: datetime) -> bool:
     if not pull_request.created_at:
         return True
     try:
@@ -168,8 +176,163 @@ def needs_tested_line(pull_request: PullRequest) -> bool:
         return True
     if opened.tzinfo is None:
         opened = opened.replace(tzinfo=timezone.utc)
-    return opened >= TESTED_ON_SINCE
+    return opened >= instant
 
+
+def names_tested_system(tests: str, with_version: bool) -> bool:
+    accepts = os_version.starts_with_versioned_system if with_version else os_version.starts_with_system
+    # Bold or code marks around a part of the line change nothing.
+    return any(accepts(line["system"]) for line in TESTED_ON_PATTERN.finditer(re.sub(r"[*`]", "", tests)))
+
+
+def platform_predicate(tokens: list[str]) -> str | None:
+    if tokens == ["windows"]:
+        return "windows"
+    if len(tokens) == 3 and tokens[:2] == ["target_os", "="] and PLATFORM_LITERAL.fullmatch(tokens[2]):
+        return tokens[2][1:-1]
+    return None
+
+
+def predicate_terms(tokens: list[str]) -> list[list[str]]:
+    """Split a predicate list at top-level commas and stop at its closing parenthesis."""
+    terms: list[list[str]] = []
+    start = depth = 0
+    for index, token in enumerate(tokens):
+        if depth == 0 and token in (",", ")"):
+            if start != index:
+                terms.append(tokens[start:index])
+            if token == ")":
+                return terms
+            start = index + 1
+        elif token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+    if start < len(tokens):
+        terms.append(tokens[start:])
+    return terms
+
+
+def applies_to_windows(tokens: list[str], depth: int = 0) -> bool | None:
+    if depth == MAX_CFG_DEPTH:
+        return None
+    platform = platform_predicate(tokens)
+    if platform is not None:
+        return platform == "windows"
+    if tokens == ["unix"]:
+        return False
+    if len(tokens) < 3 or tokens[1] != "(" or tokens[-1] != ")":
+        return None
+    operator = tokens[0]
+    values = [applies_to_windows(term, depth + 1) for term in predicate_terms(tokens[2:])]
+    if operator == "not" and len(values) == 1 and values[0] is not None:
+        return not values[0]
+    if operator == "all":
+        return False if False in values else None if None in values else True
+    if operator == "any":
+        return True if True in values else None if None in values else False
+    return None
+
+
+def requires_windows_note(tokens: list[str], depth: int = 0) -> bool:
+    if depth == MAX_CFG_DEPTH:
+        return False
+    if platform_predicate(tokens) == "windows":
+        return True
+    if len(tokens) < 3 or tokens[1] != "(" or tokens[-1] != ")":
+        return False
+    terms = predicate_terms(tokens[2:])
+    if tokens[0] == "all":
+        return applies_to_windows(tokens) is not False and any(requires_windows_note(term, depth + 1) for term in terms)
+    if tokens[0] == "any":
+        platforms = [platform_predicate(term) for term in terms]
+        return (
+            ("windows" in platforms and None not in platforms)
+            or (bool(terms) and all(requires_windows_note(term, depth + 1) for term in terms))
+        )
+    return False
+
+
+def cfg_tokens(source: str):
+    """Yield tokens without rescanning a raw string or comment body."""
+    cursor = 0
+    while match := CFG_TOKEN.search(source, cursor):
+        cursor = match.end()
+        if (hashes := match["hashes"]) is not None:
+            terminator = '"' + hashes
+            end = source.find(terminator, cursor)
+            cursor = end + len(terminator) if end >= 0 else len(source)
+        elif match[0] == "/*":
+            depth = 1
+            for boundary in BLOCK_COMMENT_BOUNDARY.finditer(source, cursor):
+                depth += 1 if boundary[0] == "/*" else -1
+                if depth == 0:
+                    cursor = boundary.end()
+                    break
+            else:
+                cursor = len(source)
+            continue
+        elif match[0].startswith("//"):
+            continue
+        yield match
+
+
+def cargo_target_touches_windows(line: str) -> bool:
+    header = line.strip()
+    if not header.startswith("["):
+        return False
+    try:
+        targets = tomllib.loads(header).get("target", {})
+    except tomllib.TOMLDecodeError:
+        return False
+    if not isinstance(targets, dict):
+        return False
+    for target in targets:
+        tokens = [match[0] for match in cfg_tokens(target)]
+        if tokens[:2] == ["cfg", "("] and tokens[-1] == ")" and requires_windows_note(tokens[2:-1]):
+            return True
+    return False
+
+
+def patch_touches_windows(patch: str, path: str) -> bool:
+    if not path.endswith((".rs", ".toml")):
+        return False
+    for hunk in re.split(r"^@@.*$", patch, flags=re.MULTILINE):
+        lines = [line for line in hunk.splitlines() if line.startswith(("+", " "))]
+        if path.endswith(".toml"):
+            if any(cargo_target_touches_windows(line[1:]) for line in lines if line.startswith("+")):
+                return True
+            continue
+        source = "\n".join(lines)
+        added_starts = [match.start() for match in re.finditer(r"^\+", source, re.MULTILINE)]
+        if not added_starts:
+            continue
+        # Keep offsets while removing the diff prefix before tokenizing multiline predicates.
+        source = re.sub(r"^[+ ]", " ", source, flags=re.MULTILINE)
+        tokens = list(cfg_tokens(source))
+        for index, match in enumerate(tokens):
+            if match[0] not in ("cfg", "cfg_attr"):
+                continue
+            start = index + 1
+            if start < len(tokens) and tokens[start][0] == "!":
+                start += 1
+            if start >= len(tokens) or tokens[start][0] != "(":
+                continue
+            condition = []
+            depth = 0
+            for offset in range(start + 1, len(tokens)):
+                token = tokens[offset][0]
+                if depth == 0 and token in (",", ")"):
+                    break
+                condition.append(token)
+                depth += (token == "(") - (token == ")")
+            if not condition:
+                continue
+            ending = tokens[start + len(condition)].end()
+            line_start = source.rfind("\n", 0, match.start()) + 1
+            if any(line_start <= position < ending for position in added_starts) and requires_windows_note(condition):
+                return True
+    return False
 
 def check(pull_request: PullRequest) -> list[str]:
     """Returns one line per missing item, empty when the PR is ready for review."""
@@ -210,12 +373,22 @@ def check(pull_request: PullRequest) -> list[str]:
             )
 
     tests = find_section(sections, "Tests") or ""
-    if tests and needs_tested_line(pull_request) and not TESTED_ON_PATTERN.search(tests):
+    with_version = opened_since(pull_request, SYSTEM_VERSION_SINCE)
+    if tests and needs_tested_line(pull_request) and not names_tested_system(tests, with_version):
         missing.append(
-            f"**Tests**: name the app version and where you tested, for example `{TESTED_EXAMPLE}`. "
-            "A distribution name counts as well, for example `Tested: 0.6.1 on Ubuntu 24.04`."
+            f"**Tests**: name the app version and the OS with its version, for example `{TESTED_EXAMPLE}`, "
+            "`Tested: 0.6.1 on Windows 11` or `Tested: 0.6.1 on macOS 26`. "
+            "`on Linux` alone is not enough: name the distribution and its version."
+            if with_version
+            else "**Tests**: name the app version and where you tested, for example `Tested: 0.6.1 on Linux`."
         )
-    touches_windows = any(WINDOWS_CODE_PATTERN.search(changed.patch) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
+    if with_version and changes_app(pull_request) and os_version.affected_platforms(pull_request.body) is None:
+        missing.append(
+            f"**Affects**: say on which systems the app changes, for example `Affects: all` or `{AFFECTS_EXAMPLE}`. "
+            "Write only `all`, `none` (a refactor or test nobody notices) or the names Linux, Windows and macOS on the line. "
+            "The `platform:` labels come from it."
+        )
+    touches_windows = any(patch_touches_windows(changed.patch, changed.path) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
     if tests and touches_windows and "windows" not in tests.lower():
         missing.append("**Tests**: the change touches Windows-only code. Say whether you built and ran it on Windows.")
 
@@ -346,9 +519,13 @@ def update_labels(github: GitHub, number: int, labels: list[str], ready: bool) -
 def convert_to_draft(github: GitHub, node_id: str) -> None:
     query = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId } }"
     try:
-        github.request("POST", "https://api.github.com/graphql", {"query": query, "variables": {"id": node_id}})
+        response = github.request("POST", "https://api.github.com/graphql", {"query": query, "variables": {"id": node_id}})
     except urllib.error.HTTPError as error:
         print(f"::warning::could not convert to draft: {error}")
+        return
+    # GraphQL reports a refused mutation with status 200 and an "errors" list.
+    for error in (response or {}).get("errors") or []:
+        print(f"::warning::could not convert to draft: {error.get('message')}")
 
 
 def run_gate(github: GitHub, number: int, enforce: bool) -> bool:

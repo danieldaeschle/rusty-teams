@@ -45,10 +45,27 @@ Delegate a message to a coding-agent CLI. Hover a message, click the robot butto
 | Claude Code (WSL) | WSL default distro | Claude stream-json | `wt.exe wsl.exe --cd {cwd} -e claude --resume {session_id}` |
 | Claude Code (Windows) | Windows | Claude stream-json | `wt.exe -d {cwd} claude --resume {session_id}` |
 | Copilot CLI (WSL) | WSL default distro | Copilot JSON | `wt.exe wsl.exe --cd {cwd} -e copilot --resume {session_id}` |
+| DeepSeek Harness | This computer | Plain text | empty |
+| Hermes Agent | This computer | Plain text | empty |
 | Custom | Windows | Plain text | empty |
 
-## Limits
+DeepSeek Harness and Hermes Agent take no MCP config file flag. To let them reply inside
+Teams, add the app's `teams` MCP server (Streamable HTTP; URL and token in Settings > MCP)
+to the CLI's own configuration: Hermes Agent's MCP server settings, or an
+`@deepseek-ai/dsh-mcp-client` row with `serverName: teams`, transport `streamable-http` and
+the `Authorization: Bearer <token>` header in the DeepSeek Harness profile the command uses.
 
-| Topic | State |
+## Message permissions
+
+In **Settings > MCP**, choose which chats and channels agents can read. Turn on **Write messages and reactions** to let agents propose changes. Agents can edit or delete only your own messages and remove only your own reactions.
+
+**Review before sending** is on by default. Review drafts above the composer and accept or discard other changes under the original message. Turning off review lets agents act as you wherever they have write access.
+
+You can also skip review for a limited time in one chat. The control you use determines who gets access.
+
+| Control | Effect |
 |---|---|
-| Replies | Agents never send on their own. They write through the MCP tool `write_message`, and the user reviews each message unless review is off (Settings > MCP) |
+| **Send and allow for** on a draft | Only the session or MCP connection that proposed the draft can skip review. The timer starts immediately, even if the draft fails to send. |
+| **Let an agent write here** in the chat menu | All connected agents can read and write in this chat, even if you left it out of your selection in Settings. This starts the MCP server if it was off. |
+
+Both options let agents send messages, edit or delete your messages, and add or remove your reactions without review. Your usual settings apply again when time runs out or you select **Stop** in the chat.

@@ -16,8 +16,8 @@ mod other_calendars;
 mod reminders;
 mod schedule;
 
-pub use availability::{BusyTime, PersonSchedule, parse_schedules};
-pub use merge::{HomeCalendar, merge_calendar_events, normalize_join_url};
+pub use availability::{BusyTime, PersonSchedule, ScheduleItem, parse_schedules};
+pub use merge::{HomeCalendar, merge_calendar_events, normalize_join_url, same_meeting};
 pub use other_calendars::{
     OtherCalendar, missing_permission, parse_graph_events, parse_group_calendars,
     parse_mailbox_calendars,

@@ -1154,3 +1154,283 @@ async fn a_catch_up_without_any_boundary_keeps_the_stored_messages_in_view() {
     assert_eq!(state.oldest_loaded, Some(base() + Duration::minutes(10)));
     assert_eq!(shown(&engine), ["m0010"]);
 }
+
+#[tokio::test]
+async fn folder_chats_load_once_without_advancing_recent_pages() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = numbered_chats(10);
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_limit: 5,
+            chat_page_size: 5,
+            ..Default::default()
+        },
+    );
+    engine.refresh_sidebar().await.unwrap();
+    let id = "19:older@unq.gbl.spaces";
+    fake.fetchable_chats
+        .lock()
+        .unwrap()
+        .push(chat(id, Some("Older"), 1, 0, ME, false));
+    engine
+        .store()
+        .replace_folders(
+            &[store::FolderRecord {
+                id: "folder".into(),
+                name: "Folder".into(),
+                kind: "UserCreated".into(),
+                expanded: true,
+                sort_type: None,
+                conversation_ids: vec![id.into(), id.into(), "19:channel@thread.tacv2".into()],
+            }],
+            &[],
+        )
+        .unwrap();
+    engine.fill_folder_chats().await.unwrap();
+    engine.fill_folder_chats().await.unwrap();
+    assert!(engine.store().chat(id).unwrap().is_some());
+    assert_eq!(*fake.single_chat_calls.lock().unwrap(), 1);
+    assert_eq!(engine.load_older_chats().await.unwrap(), 5);
+}
+
+#[tokio::test]
+async fn folder_chat_missing_from_lookup_uses_history() {
+    let fake = Arc::new(Fake::default());
+    let id = "19:older@unq.gbl.spaces";
+    let mut chats = numbered_chats(15);
+    chats[8].id = id.into();
+    *fake.chats.lock().unwrap() = chats;
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_limit: 5,
+            chat_page_size: 5,
+            ..Default::default()
+        },
+    );
+    engine.refresh_sidebar().await.unwrap();
+    engine
+        .store()
+        .replace_folders(
+            &[store::FolderRecord {
+                id: "folder".into(),
+                name: "Folder".into(),
+                kind: "UserCreated".into(),
+                expanded: true,
+                sort_type: None,
+                conversation_ids: vec![id.into(), id.into(), "19:channel@thread.tacv2".into()],
+            }],
+            &[],
+        )
+        .unwrap();
+    engine.fill_folder_chats().await.unwrap();
+    engine.fill_folder_chats().await.unwrap();
+    assert!(engine.store().chat(id).unwrap().is_some());
+    assert_eq!(*fake.single_chat_calls.lock().unwrap(), 1);
+    assert_eq!(engine.load_older_chats().await.unwrap(), 5);
+}
+
+#[tokio::test]
+async fn folder_group_chat_loads_and_a_channel_does_not() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = numbered_chats(5);
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    let id = "19:group@thread.v2";
+    fake.fetchable_chats
+        .lock()
+        .unwrap()
+        .push(chat(id, Some("Group"), 1, 0, ME, false));
+    engine
+        .store()
+        .replace_folders(
+            &[store::FolderRecord {
+                id: "folder".into(),
+                name: "Folder".into(),
+                kind: "Favorites".into(),
+                expanded: true,
+                sort_type: None,
+                conversation_ids: vec![id.into(), "19:channel@thread.tacv2".into()],
+            }],
+            &[],
+        )
+        .unwrap();
+    engine.fill_folder_chats().await.unwrap();
+    engine.fill_folder_chats().await.unwrap();
+    assert!(engine.store().chat(id).unwrap().is_some());
+    assert!(
+        engine
+            .store()
+            .chat("19:channel@thread.tacv2")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(*fake.single_chat_calls.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn folder_chat_on_a_later_page_is_not_forgotten_after_the_first_page() {
+    let fake = Arc::new(Fake::default());
+    let id = "19:later@unq.gbl.spaces";
+    let mut chats = numbered_chats(15);
+    chats[12].id = id.into();
+    *fake.chats.lock().unwrap() = chats;
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_limit: 5,
+            chat_page_size: 5,
+            ..Default::default()
+        },
+    );
+    engine.refresh_sidebar().await.unwrap();
+    engine
+        .store()
+        .replace_folders(
+            &[store::FolderRecord {
+                id: "folder".into(),
+                name: "Folder".into(),
+                kind: "UserCreated".into(),
+                expanded: true,
+                sort_type: None,
+                conversation_ids: vec![id.into()],
+            }],
+            &[],
+        )
+        .unwrap();
+    assert!(!engine.fill_folder_chats().await.unwrap());
+    assert!(engine.store().chat(id).unwrap().is_none());
+    assert_eq!(*fake.single_chat_calls.lock().unwrap(), 1);
+    engine.fill_folder_chats().await.unwrap();
+    assert!(engine.store().chat(id).unwrap().is_some());
+    assert_eq!(*fake.single_chat_calls.lock().unwrap(), 2);
+    assert_eq!(engine.load_older_chats().await.unwrap(), 5);
+    engine.fill_folder_chats().await.unwrap();
+    assert_eq!(*fake.single_chat_calls.lock().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn folder_chat_waits_out_an_older_page_already_in_flight() {
+    let fake = Arc::new(Fake::default());
+    let id = "19:later@unq.gbl.spaces";
+    let mut chats = numbered_chats(15);
+    chats[12].id = id.into();
+    *fake.chats.lock().unwrap() = chats;
+    let engine = Arc::new(engine_with(
+        &fake,
+        SyncConfig {
+            chat_limit: 5,
+            chat_page_size: 5,
+            ..Default::default()
+        },
+    ));
+    engine.refresh_sidebar().await.unwrap();
+    engine
+        .store()
+        .replace_folders(
+            &[store::FolderRecord {
+                id: "folder".into(),
+                name: "Folder".into(),
+                kind: "UserCreated".into(),
+                expanded: true,
+                sort_type: None,
+                conversation_ids: vec![id.into()],
+            }],
+            &[],
+        )
+        .unwrap();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *fake.pause_older_pages.lock().unwrap() = Some(gate.clone());
+    let loading = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.load_older_chats().await })
+    };
+    while !engine.is_loading_older_chats() {
+        tokio::task::yield_now().await;
+    }
+    engine.fill_folder_chats().await.unwrap();
+    assert!(engine.store().chat(id).unwrap().is_none());
+    *fake.pause_older_pages.lock().unwrap() = None;
+    gate.notify_one();
+    loading.await.unwrap().unwrap();
+    engine.fill_folder_chats().await.unwrap();
+    engine.fill_folder_chats().await.unwrap();
+    assert!(
+        engine.store().chat(id).unwrap().is_some(),
+        "an in-flight page must not count as a finished search"
+    );
+}
+
+#[tokio::test]
+async fn a_generic_folder_chat_403_is_retried_once_it_clears() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = numbered_chats(5);
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    let id = "19:held@unq.gbl.spaces";
+    fake.chat_failures
+        .lock()
+        .unwrap()
+        .insert(id.to_owned(), 403);
+    engine
+        .store()
+        .replace_folders(
+            &[store::FolderRecord {
+                id: "folder".into(),
+                name: "Folder".into(),
+                kind: "UserCreated".into(),
+                expanded: true,
+                sort_type: None,
+                conversation_ids: vec![id.into()],
+            }],
+            &[],
+        )
+        .unwrap();
+    assert!(engine.fill_folder_chats().await.is_err());
+    fake.chat_failures.lock().unwrap().remove(id);
+    fake.fetchable_chats
+        .lock()
+        .unwrap()
+        .push(chat(id, Some("Held"), 1, 0, ME, false));
+    engine.fill_folder_chats().await.unwrap();
+    assert!(engine.store().chat(id).unwrap().is_some());
+    assert_eq!(*fake.single_chat_calls.lock().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_failed_folder_history_page_is_read_again() {
+    let fake = Arc::new(Fake::default());
+    let id = "19:older@unq.gbl.spaces";
+    let mut chats = numbered_chats(15);
+    chats[8].id = id.into();
+    *fake.chats.lock().unwrap() = chats;
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_limit: 5,
+            chat_page_size: 5,
+            ..Default::default()
+        },
+    );
+    engine.refresh_sidebar().await.unwrap();
+    engine
+        .store()
+        .replace_folders(
+            &[store::FolderRecord {
+                id: "folder".into(),
+                name: "Folder".into(),
+                kind: "UserCreated".into(),
+                expanded: true,
+                sort_type: None,
+                conversation_ids: vec![id.into()],
+            }],
+            &[],
+        )
+        .unwrap();
+    *fake.chats_fail.lock().unwrap() = true;
+    assert!(engine.fill_folder_chats().await.is_err());
+    *fake.chats_fail.lock().unwrap() = false;
+    assert!(engine.fill_folder_chats().await.unwrap());
+    assert!(engine.store().chat(id).unwrap().is_some());
+}

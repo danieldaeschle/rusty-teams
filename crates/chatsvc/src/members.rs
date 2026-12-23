@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use session::{Method, Request, Session};
 
+use crate::conversations::thread_url;
 use crate::error::{Error, Result};
 use crate::messages::{MessageTransport, SessionMessageTransport, encode, ensure_success};
 use crate::pins::DEFAULT_REGION;
@@ -150,6 +151,26 @@ fn created_thread_id(body: &Value) -> Option<String> {
     decoded.starts_with("19:").then(|| decoded.into_owned())
 }
 
+fn one_to_one_candidates(first_user_id: &str, second_user_id: &str) -> Vec<String> {
+    let mut pair =
+        [first_user_id, second_user_id].map(|id| id.strip_prefix(ORGID_PREFIX).unwrap_or(id));
+    pair.sort();
+    let sorted = format!("19:{}_{}@unq.gbl.spaces", pair[0], pair[1]);
+    if pair[0] == pair[1] {
+        vec![sorted]
+    } else {
+        let reversed = format!("19:{}_{}@unq.gbl.spaces", pair[1], pair[0]);
+        vec![sorted, reversed]
+    }
+}
+
+fn should_reprobe_one_to_one(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::UnexpectedAnswer(_) | Error::Session(session::Error::Api { status: 409, .. })
+    )
+}
+
 /// Teams renames a group chat by setting the thread property `topic`; an empty topic removes the name.
 pub fn topic_request(region: &str, thread_id: &str, topic: &str) -> Request {
     Request::with_body(
@@ -251,6 +272,56 @@ impl<T: MessageTransport> ThreadMembers<T> {
                 answer.status, answer.body
             ))
         })
+    }
+
+    async fn find_existing_conversation(&self, candidates: &[String]) -> Result<Option<String>> {
+        for candidate in candidates {
+            let answer = self
+                .transport
+                .send(Request::get(thread_url(&self.region, candidate)))
+                .await?;
+            if answer.is_success() {
+                return Ok(Some(candidate.clone()));
+            }
+            if !matches!(answer.status, 400 | 403 | 404) {
+                ensure_success(&answer)?;
+            }
+        }
+        Ok(None)
+    }
+
+    /// Opening a new 1:1 only needs a local draft id. The sorted candidate is provisional.
+    pub async fn one_to_one_id(&self, first_user_id: &str, second_user_id: &str) -> Result<String> {
+        let candidates = one_to_one_candidates(first_user_id, second_user_id);
+        Ok(self
+            .find_existing_conversation(&candidates)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| candidates[0].clone()))
+    }
+
+    /// Only for send recovery: another client may have created the thread since it was opened.
+    pub async fn ensure_one_to_one(
+        &self,
+        first_user_id: &str,
+        second_user_id: &str,
+    ) -> Result<String> {
+        let candidates = one_to_one_candidates(first_user_id, second_user_id);
+        if let Some(existing) = self.find_existing_conversation(&candidates).await? {
+            return Ok(existing);
+        }
+        let mut members = vec![user_mri(first_user_id), user_mri(second_user_id)];
+        members.sort();
+        members.dedup();
+        match self.create_one_to_one(&members).await {
+            Ok(thread_id) => Ok(thread_id),
+            Err(error) if should_reprobe_one_to_one(&error) => self
+                .find_existing_conversation(&candidates)
+                .await?
+                .ok_or(error),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn set_topic(&self, thread_id: &str, topic: &str) -> Result<()> {
@@ -374,24 +445,30 @@ mod tests {
     const THREAD: &str = "19:abc@thread.v2";
 
     struct Recorder {
-        status: u16,
+        answers: Mutex<std::collections::VecDeque<(u16, Value)>>,
         requests: Mutex<Vec<Request>>,
     }
 
     impl MessageTransport for &Recorder {
         async fn send(&self, request: Request) -> Result<ApiResponse> {
             self.requests.lock().unwrap().push(request);
+            let (status, body) = self
+                .answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("unexpected request");
             Ok(ApiResponse {
-                status: self.status,
-                body: Value::Null,
+                status,
+                body,
                 retry_after: None,
             })
         }
     }
 
-    fn recorder(status: u16) -> Recorder {
+    fn recorder(answers: impl IntoIterator<Item = (u16, Value)>) -> Recorder {
         Recorder {
-            status,
+            answers: Mutex::new(answers.into_iter().collect()),
             requests: Mutex::new(Vec::new()),
         }
     }
@@ -442,16 +519,87 @@ mod tests {
 
     #[tokio::test]
     async fn add_sends_one_request_and_reports_failures() {
-        let ok = recorder(200);
+        let ok = recorder([(200, Value::Null)]);
         ThreadMembers::with_transport(&ok, "emea")
             .add(THREAD, &["user-a".to_owned()], HistoryShare::All, NOW)
             .await
             .unwrap();
         assert_eq!(ok.requests.lock().unwrap().len(), 1);
-        let refused = recorder(403);
+        let refused = recorder([(403, Value::Null)]);
         let result = ThreadMembers::with_transport(&refused, "emea")
             .remove(THREAD, "user-a")
             .await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn opening_a_pair_only_probes_and_prefers_an_existing_thread() {
+        let sorted = "19:ann_bob@unq.gbl.spaces";
+        let reversed = "19:bob_ann@unq.gbl.spaces";
+        for (statuses, expected) in [
+            (vec![200], sorted),
+            (vec![404, 200], reversed),
+            (vec![404, 404], sorted),
+            (vec![503], sorted),
+        ] {
+            let transport = recorder(statuses.into_iter().map(|status| (status, Value::Null)));
+            let id = ThreadMembers::with_transport(&transport, "emea")
+                .one_to_one_id("8:orgid:bob", "ann")
+                .await
+                .unwrap();
+            assert_eq!(id, expected);
+            assert!(transport.answers.lock().unwrap().is_empty());
+            let requests = transport.requests.lock().unwrap();
+            for (request, candidate) in requests.iter().zip([sorted, reversed]) {
+                assert_eq!(request.method, Method::Get);
+                assert_eq!(request.url, thread_url("emea", candidate));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_pair_posts_a_unique_fixed_roster_and_uses_the_returned_id() {
+        let transport = recorder([
+            (404, Value::Null),
+            (404, Value::Null),
+            (
+                201,
+                json!({"location":"/v1/threads/19%3Abob_ann%40unq.gbl.spaces"}),
+            ),
+        ]);
+        let id = ThreadMembers::with_transport(&transport, "emea")
+            .ensure_one_to_one("bob", "ann")
+            .await
+            .unwrap();
+        assert_eq!(id, "19:bob_ann@unq.gbl.spaces");
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            thread_url("emea", "19:ann_bob@unq.gbl.spaces")
+        );
+        assert_eq!(requests[1].url, thread_url("emea", &id));
+        assert_eq!(requests[2].method, Method::Post);
+        assert_eq!(requests[2].url, threads_url("emea"));
+        let body = requests[2].body.as_ref().unwrap();
+        assert_eq!(body["properties"]["fixedRoster"], true);
+        assert_eq!(body["properties"]["uniquerosterthread"], true);
+        assert_eq!(
+            body["members"],
+            json!([
+                {"id":"8:orgid:ann","role":"Admin"}, {"id":"8:orgid:bob","role":"Admin"}
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn reversed_thread_is_reused_even_after_a_create_race() {
+        for statuses in [vec![404, 200], vec![404, 404, 409, 404, 200]] {
+            let transport = recorder(statuses.into_iter().map(|status| (status, Value::Null)));
+            let id = ThreadMembers::with_transport(&transport, "emea")
+                .ensure_one_to_one("ann", "bob")
+                .await
+                .unwrap();
+            assert_eq!(id, "19:bob_ann@unq.gbl.spaces");
+        }
     }
 }

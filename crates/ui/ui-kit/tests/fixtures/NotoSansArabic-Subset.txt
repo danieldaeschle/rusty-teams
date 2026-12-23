@@ -1,0 +1,9 @@
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)
+
+Noto Sans Arabic 2.013, Regular, cut down to the letters of "این شً" for mark_tests.rs:
+
+hb-subset "NotoSansArabic[wght].ttf" --text='این شً' --variations=wght=400 --name-IDs='*' --output-file=NotoSansArabic-Subset.ttf
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+The license text is in crates/app/assets/fonts/NotoColorEmoji-OFL.txt and at
+https://openfontlicense.org

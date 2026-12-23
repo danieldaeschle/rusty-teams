@@ -151,13 +151,13 @@ impl Transport for PipeTransport {
         })
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+    fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
         Box::pin(async move {
             let pipe = self.pipe()?;
             let pages = self.pages(&pipe).await?;
             Ok(Diagnosis {
                 login_pending: pages.iter().any(|(_, url)| is_login_url(url)),
-                app_tab_open: App::ALL
+                app_tab_open: apps
                     .iter()
                     .any(|&app| pages.iter().any(|(_, url)| app.is_app_url(url))),
             })
@@ -176,9 +176,12 @@ async fn serve(
     loop {
         tokio::select! {
             command = commands.recv(), if commands_open => match command {
-                Some(command) => {
+                Some(mut command) => {
                     let (pipe, session) = (pipe.clone(), session.clone());
                     tokio::spawn(async move {
+                        if !command.begin_dispatch() {
+                            return;
+                        }
                         let outcome = pipe
                             .call(&command.method, command.params.clone(), Some(&session))
                             .await
@@ -480,7 +483,7 @@ mod tests {
         ]);
         let transport = transport(&pipe);
         soon(transport.check()).await.unwrap();
-        let diagnosis = soon(transport.diagnose()).await.unwrap();
+        let diagnosis = soon(transport.diagnose(&App::ALL)).await.unwrap();
         assert!(diagnosis.login_pending);
         assert!(diagnosis.app_tab_open);
     }

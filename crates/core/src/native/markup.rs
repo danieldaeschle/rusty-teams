@@ -137,36 +137,36 @@ impl<'a> Element<'a> {
     }
 
     /// The text between this element's tags and what follows its closing tag, nested elements of the same name included.
+    /// One pass over the tags; deeper nesting than `MAX_NESTING` counts as unclosed.
     fn inner_and_rest(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
         let open = format!("<{}", self.name);
         let close = format!("</{}>", self.name);
         let inner_start = self.tag.len();
         let mut depth = 1;
         let mut position = inner_start;
-        while depth > 0 {
-            let next_close = text[position..].find(&close)? + position;
-            match text[position..].find(&open).map(|found| found + position) {
-                Some(next_open)
-                    if next_open < next_close && opens_element(text, next_open, &open) =>
-                {
-                    depth += 1;
-                    position = next_open + open.len();
+        loop {
+            let at = text[position..].find('<')? + position;
+            if text[at..].starts_with(&close) {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((&text[inner_start..at], &text[at + close.len()..]));
                 }
-                _ => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some((
-                            &text[inner_start..next_close],
-                            &text[next_close + close.len()..],
-                        ));
-                    }
-                    position = next_close + close.len();
+                position = at + close.len();
+            } else if text[at..].starts_with(&open) && opens_element(text, at, &open) {
+                depth += 1;
+                if depth > MAX_NESTING {
+                    return None;
                 }
+                position = at + open.len();
+            } else {
+                position = at + 1;
             }
         }
-        None
     }
 }
+
+/// Deeper than any quote, mention or emoticon Teams nests; a body past it is left as it is.
+const MAX_NESTING: usize = 32;
 
 /// Each leading Teams reply and the body remaining after it.
 pub(crate) fn inline_quotes(
@@ -290,6 +290,25 @@ pub(crate) fn plain_text(html: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thousands_of_unclosed_tags_are_rewritten_in_one_pass() {
+        let body = format!("{}</ss>", "<ss type=\"smile\">".repeat(7000));
+        let started = std::time::Instant::now();
+        let rewritten = graph_body(&body, &[]);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(rewritten.html.matches("<ss").count() >= 6999);
+    }
+
+    #[test]
+    fn nested_elements_of_the_same_name_still_close_at_their_own_tag() {
+        let text = "<blockquote a><blockquote b>x</blockquote>y</blockquote>z";
+        let element = Element::open_at(text).unwrap();
+        assert_eq!(
+            element.inner_and_rest(text),
+            Some(("<blockquote b>x</blockquote>y", "z"))
+        );
+    }
 
     #[test]
     fn reply_itemtype_must_be_a_complete_token() {

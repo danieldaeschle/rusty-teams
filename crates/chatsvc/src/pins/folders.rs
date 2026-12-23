@@ -23,6 +23,8 @@ pub struct Folder {
     pub name: String,
     pub kind: FolderKind,
     pub expanded: bool,
+    /// Raw `sortType` as the server sends it, e.g. `UserDefinedCustomOrder` or `MostRecent`.
+    pub sort_type: Option<String>,
     pub conversation_ids: Vec<String>,
 }
 
@@ -120,6 +122,10 @@ fn parse_folder(folder: &Value) -> Option<Folder> {
             .get("isExpanded")
             .and_then(Value::as_bool)
             .unwrap_or(true),
+        sort_type: folder
+            .get("sortType")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         conversation_ids: folder
             .get("conversationFolderItems")
             .and_then(Value::as_array)
@@ -255,12 +261,14 @@ fn is_full_state(body: &Value) -> bool {
 }
 
 /// A write answer may omit folders without the partial flag (seen as a sidebar left with only the
-/// target section after a chat move); it counts as the state only when it keeps every known folder.
+/// target section after a chat move); it counts as the state only when it keeps every known folder,
+/// and the sort of each folder that had one.
 fn keeps_folders(before: &Folders, after: &Folders) -> bool {
-    before
-        .folders
-        .iter()
-        .all(|folder| after.folders.iter().any(|kept| kept.id == folder.id))
+    before.folders.iter().all(|folder| {
+        after.folders.iter().any(|kept| {
+            kept.id == folder.id && (folder.sort_type.is_none() || kept.sort_type.is_some())
+        })
+    })
 }
 
 impl<T: CsaTransport> Pins<T> {
@@ -324,6 +332,24 @@ impl<T: CsaTransport> Pins<T> {
                 Method::Put,
                 Some(folder_id),
                 json!({"folderName": name}),
+            )))
+        })
+        .await
+    }
+
+    pub async fn set_folder_sort(&self, folder_id: &str, sort_type: &str) -> Result<Folders> {
+        self.write(|state| {
+            let folder = state.find(folder_id)?;
+            if !matches!(folder.kind, FolderKind::Favorites | FolderKind::UserCreated) {
+                return Err(Error::SystemFolder(folder_id.to_owned()));
+            }
+            if folder.sort_type.as_deref() == Some(sort_type) {
+                return Ok(None);
+            }
+            Ok(Some(FolderWrite::reread(
+                Method::Put,
+                Some(folder_id),
+                json!({"sortType": sort_type}),
             )))
         })
         .await
@@ -429,8 +455,16 @@ impl<T: CsaTransport> Pins<T> {
                     };
                 }
                 412 if attempt == 0 => {
+                    // The conflict answer is trusted on the same terms as a success answer, and
+                    // only when it is newer than the state the write was planned from.
                     state = match parse_folders(&answer.body) {
-                        Ok(current) if is_full_state(&answer.body) => current,
+                        Ok(current)
+                            if is_full_state(&answer.body)
+                                && keeps_folders(&state, &current)
+                                && current.hierarchy_version > state.hierarchy_version =>
+                        {
+                            current
+                        }
                         _ => self.folders().await?,
                     };
                 }
@@ -516,6 +550,28 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_sort_type_of_each_folder() {
+        let body = json!({
+            "folderHierarchyVersion": 5,
+            "conversationFolders": [
+                {"id": "f", "folderType": "Favorites", "sortType": "MostRecent", "conversationFolderItems": []},
+                {"id": "a", "name": "A", "folderType": "UserCreated", "sortType": "UserDefinedCustomOrder", "conversationFolderItems": []},
+                {"id": "r", "folderType": "RecentChats", "conversationFolderItems": []}
+            ]
+        });
+        let parsed = parse_folders(&body).unwrap();
+        let sorts: Vec<Option<&str>> = parsed
+            .folders
+            .iter()
+            .map(|folder| folder.sort_type.as_deref())
+            .collect();
+        assert_eq!(
+            sorts,
+            [Some("MostRecent"), Some("UserDefinedCustomOrder"), None]
+        );
+    }
+
+    #[test]
     fn reorder_swaps_with_an_adjacent_target_in_both_directions() {
         let order: Vec<String> = ["q", "a", "f", "r", "m"].map(String::from).to_vec();
         assert_eq!(
@@ -542,6 +598,7 @@ mod tests {
                     name: (*id).to_owned(),
                     kind: *kind,
                     expanded: true,
+                    sort_type: None,
                     conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
                 })
                 .collect(),

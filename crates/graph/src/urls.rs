@@ -62,6 +62,15 @@ pub fn user_direct_reports(user_id: &str) -> String {
     )
 }
 
+pub fn places_rooms() -> String {
+    format!("{GRAPH}/v1.0/places/microsoft.graph.room?$top=100")
+}
+
+/// At most the first 100 rooms, without paging. Only the beta has it.
+pub fn find_rooms() -> String {
+    format!("{GRAPH}/beta/me/findRooms")
+}
+
 pub fn mailbox_settings() -> String {
     format!("{GRAPH}/v1.0/me/mailboxSettings")
 }
@@ -157,8 +166,10 @@ pub fn channel_members(team_id: &str, channel_id: &str) -> String {
 }
 
 pub fn channel_member_list(team_id: &str, channel_id: &str) -> String {
+    // Shared channels also admit people through other teams. Graph's
+    // allMembers supports every channel type and supplies its own nextLink.
     format!(
-        "{GRAPH}/v1.0/teams/{}/channels/{}/members?$top=999",
+        "{GRAPH}/v1.0/teams/{}/channels/{}/allMembers",
         segment(team_id),
         segment(channel_id)
     )
@@ -247,10 +258,8 @@ pub fn joined_teams() -> String {
 }
 
 pub fn team_tags(team_id: &str) -> String {
-    format!(
-        "{GRAPH}/v1.0/teams/{}/tags?$select=id,displayName,memberCount",
-        segment(team_id)
-    )
+    // List teamworkTags supports $filter and $top, but not $select.
+    format!("{GRAPH}/v1.0/teams/{}/tags", segment(team_id))
 }
 
 pub fn channels(team_id: &str) -> String {
@@ -360,6 +369,11 @@ pub fn user_by_address(address: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn team_tags_use_the_documented_collection_without_select() {
+        assert_eq!(team_tags("t 1"), format!("{GRAPH}/v1.0/teams/t%201/tags"));
+    }
 
     #[test]
     fn channel_members_ask_for_ids_only_in_large_pages() {

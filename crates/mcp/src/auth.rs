@@ -1,10 +1,27 @@
+use crate::hub::AgentHub;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::header::{AUTHORIZATION, HOST, ORIGIN};
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use std::sync::Arc;
 use subtle::ConstantTimeEq;
+
+#[derive(Clone, Debug)]
+pub(crate) enum Caller {
+    Global,
+    Session(String),
+}
+
+impl Caller {
+    pub(crate) fn session_id(&self) -> Option<&str> {
+        match self {
+            Self::Global => None,
+            Self::Session(id) => Some(id),
+        }
+    }
+}
 
 pub const MAX_BODY_BYTES: usize = 24 * 1024 * 1024;
 const LOOPBACK_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
@@ -14,6 +31,7 @@ const BEARER_PREFIX: &str = "Bearer ";
 pub struct AuthState {
     pub port: u16,
     pub token: String,
+    pub hub: Arc<AgentHub>,
 }
 
 impl AuthState {
@@ -60,16 +78,24 @@ fn header_text(headers: &HeaderMap, name: axum::http::HeaderName) -> Option<&str
 
 pub async fn require_auth(
     State(auth): State<AuthState>,
-    request: Request<Body>,
+    mut request: Request<Body>,
     next: Next,
 ) -> Response {
     let headers = request.headers();
     if !auth.host_allowed(headers) || !auth.origin_allowed(headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !auth.token_valid(headers) {
+    let caller = if auth.token_valid(headers) {
+        Caller::Global
+    } else if let Some(session) = header_text(headers, AUTHORIZATION)
+        .and_then(|value| value.strip_prefix(BEARER_PREFIX))
+        .and_then(|token| auth.hub.authenticate_session(token))
+    {
+        Caller::Session(session)
+    } else {
         return StatusCode::UNAUTHORIZED.into_response();
-    }
+    };
+    request.extensions_mut().insert(caller);
     next.run(request).await
 }
 
@@ -87,6 +113,11 @@ mod tests {
         AuthState {
             port: 47615,
             token: "secret".to_owned(),
+            hub: AgentHub::new(
+                Arc::new(store::Store::open_in_memory().unwrap()),
+                crate::policy::AgentPolicy::default(),
+                tokio::sync::mpsc::unbounded_channel().0,
+            ),
         }
     }
 

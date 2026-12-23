@@ -22,6 +22,58 @@ const CAMERA_BLOCKED: &str = "attendeeVideoRestricted";
 const CAMERA_RELEASED: &str = "attendeeVideoUnrestricted";
 const BOT_PREFIX: &str = "28:";
 
+fn active_participants(snapshot: &Value) -> Vec<&Value> {
+    snapshot["participants"]
+        .as_object()
+        .map(|participants| {
+            participants
+                .values()
+                .filter(|participant| participant["state"].as_str() == Some(ACTIVE))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Active people an answer lists, and how many the meeting has by its own count.
+pub(crate) fn snapshot_counts(snapshot: &Value) -> (usize, Option<u64>) {
+    let listed = active_participants(snapshot).len();
+    let total = snapshot["participantCounts"]["totalParticipants"].as_u64();
+    (listed, total)
+}
+
+/// The answer leaves people out: it lists at most the joiner while the meeting counts more
+/// (seen in channel meetings, docs/decisions/0062), or it was given to someone waiting in the lobby, who sees
+/// nobody in the call. What `totalParticipants` counts is not documented: it may include
+/// people a roster never lists (phone, overflow, streaming). So a total above the listed
+/// count does not make an answer partial when it lists other people. With only the joiner
+/// listed it does, even if the others are such people: then the answer sets no floor for
+/// people it leaves out, and someone who left before it can come back from a queued older
+/// update until their departure arrives or a complete answer comes in.
+/// A `MultiPartyEndpoint` push covers the entire list (docs/decisions/0047) and carries no
+/// membership state to count, so it is never partial.
+pub(crate) fn snapshot_is_partial(snapshot: &Value) -> bool {
+    if snapshot["type"] == "MultiPartyEndpoint" {
+        return false;
+    }
+    let active = active_participants(snapshot);
+    let listed = active.len();
+    let total = snapshot["participantCounts"]["totalParticipants"].as_u64();
+    let lists_only_the_joiner = listed <= 1 && total.is_some_and(|total| (listed as u64) < total);
+    let any_endpoint = |kind: &str| {
+        active.iter().any(|participant| {
+            participant["endpoints"]
+                .as_object()
+                .is_some_and(|endpoints| {
+                    endpoints
+                        .values()
+                        .any(|endpoint| endpoint.get(kind).is_some())
+                })
+        })
+    };
+    let from_lobby = any_endpoint("lobby") && !any_endpoint("call");
+    lists_only_the_joiner || from_lobby
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishedState {
     pub state_id: String,
@@ -79,6 +131,7 @@ pub struct Member {
     pub mri: String,
     pub display_name: String,
     pub muted: bool,
+    pub on_hold: bool,
     pub server_muted: bool,
     pub in_lobby: bool,
     pub audio_sources: Vec<u32>,
@@ -100,6 +153,7 @@ pub struct RosterEntry {
     pub mri: String,
     pub display_name: String,
     pub muted: bool,
+    pub on_hold: bool,
     pub in_lobby: bool,
     pub has_video: bool,
     pub sharing: bool,
@@ -114,11 +168,28 @@ pub struct RosterEntry {
 pub struct Roster {
     members: Vec<Member>,
     snapshot_sequence: Option<u64>,
+    own_mri: Option<String>,
+    waiting_sequence: Option<u64>,
+    /// Below this, a delta does not bring back someone a snapshot left out.
+    absence_floor: Option<u64>,
+    /// The part of `absence_floor` that comes from snapshots taken while you
+    /// were in the meeting.
+    meeting_floor: Option<u64>,
     departed_versions: BTreeMap<String, u64>,
+    /// Present people a partial answer listed: updates at or below its sequence number are
+    /// older than the answer's state for them.
+    listed_floors: BTreeMap<String, u64>,
     pub lobby_count: u32,
 }
 
 impl Roster {
+    pub fn for_self(own_mri: impl Into<String>) -> Self {
+        Self {
+            own_mri: Some(own_mri.into()),
+            ..Self::default()
+        }
+    }
+
     pub fn members(&self) -> &[Member] {
         &self.members
     }
@@ -130,6 +201,7 @@ impl Roster {
                 mri: member.mri.clone(),
                 display_name: member.display_name.clone(),
                 muted: member.muted,
+                on_hold: member.on_hold,
                 in_lobby: member.in_lobby,
                 has_video: member.video_source.is_some(),
                 sharing: member.screen_source.is_some(),
@@ -158,7 +230,11 @@ impl Roster {
         let Some(participants) = body["participants"].as_object() else {
             return self.lobby_count != old_lobby_count;
         };
-        for (mri, participant) in participants {
+        // Your own entry goes first: admitting you clears the floor before the
+        // people already in the meeting are read.
+        let mut ordered: Vec<(&String, &Value)> = participants.iter().collect();
+        ordered.sort_by_key(|(mri, _)| self.own_mri.as_deref() != Some(mri.as_str()));
+        for (mri, participant) in ordered {
             let state = participant["state"].as_str().or_else(|| {
                 let endpoints = participant["endpoints"].as_object()?;
                 // Full endpoint rosters need not carry the Delta membership
@@ -199,10 +275,23 @@ impl Roster {
             let known = self.members.iter().position(|member| &member.mri == mri);
             // An omitted participant was absent at the full snapshot, even if a
             // queued delta naming them only arrives after the conversation answer.
-            if known.is_none() && self.snapshot_sequence.is_some_and(|seq| version <= seq) {
+            if known.is_none() && self.absence_floor.is_some_and(|seq| version <= seq) {
+                continue;
+            }
+            if known.is_none()
+                && waits_in_lobby(participant)
+                && self.waiting_sequence.is_some_and(|seq| version <= seq)
+            {
                 continue;
             }
             if known.is_some_and(|index| self.members[index].version > version) {
+                continue;
+            }
+            if self
+                .listed_floors
+                .get(mri)
+                .is_some_and(|floor| version <= *floor)
+            {
                 continue;
             }
             if state != Some(ACTIVE) {
@@ -215,12 +304,21 @@ impl Roster {
                 continue;
             }
             self.departed_versions.remove(mri);
+            self.listed_floors.remove(mri);
             let member = member_from(
                 mri,
                 participant,
                 version,
                 known.map(|index| &self.members[index]),
             );
+            // Snapshots from before admission did not see the meeting; people
+            // already in it now arrive with older versions.
+            if self.own_mri.as_deref() == Some(mri.as_str())
+                && known.is_some_and(|index| self.members[index].in_lobby)
+                && !member.in_lobby
+            {
+                self.absence_floor = self.meeting_floor;
+            }
             match known {
                 Some(index) => self.members[index] = member,
                 None => self.members.push(member),
@@ -232,7 +330,7 @@ impl Roster {
     pub(crate) fn stale_snapshot(&self, snapshot: &Value) -> bool {
         snapshot["sequenceNumber"]
             .as_u64()
-            .zip(self.snapshot_sequence)
+            .zip(self.snapshot_sequence.max(self.waiting_sequence))
             .is_some_and(|(seq, floor)| seq < floor)
     }
 
@@ -242,25 +340,170 @@ impl Roster {
             .is_some_and(|seq| self.snapshot_sequence.is_none_or(|floor| seq > floor))
     }
 
+    /// While you wait in the lobby, Teams lists only the lobby, not the people in
+    /// the meeting. They arrive after admission with versions older than that
+    /// roster, so it must neither set the floor nor drop them.
+    fn waiting_in(&self, snapshot: &Value) -> bool {
+        let Some(own_mri) = &self.own_mri else {
+            return false;
+        };
+        waits_in_lobby(&snapshot["participants"][own_mri])
+    }
+
+    /// A roster that shows you in the lobby with an entry no newer than your
+    /// admission is out of date: it cannot stand in for the meeting roster
+    /// recovery asked for. A newer entry means you were sent back.
+    pub(crate) fn outdated_lobby_view(&self, snapshot: &Value) -> bool {
+        let Some(own_mri) = self.own_mri.as_deref() else {
+            return false;
+        };
+        // Read as `apply_update` reads it: without a version, the roster's sequence.
+        let listed_version = snapshot["participants"][own_mri]["version"]
+            .as_u64()
+            .or_else(|| snapshot["sequenceNumber"].as_u64())
+            .unwrap_or_default();
+        self.waiting_in(snapshot)
+            && self.members.iter().any(|member| {
+                member.mri == own_mri && !member.in_lobby && member.version >= listed_version
+            })
+    }
+
+    fn in_meeting(&self, snapshot: &Value) -> bool {
+        let Some(own_mri) = &self.own_mri else {
+            return true;
+        };
+        snapshot["participants"][own_mri]["endpoints"]
+            .as_object()
+            .is_some_and(|endpoints| endpoints.values().any(|ep| ep.get("call").is_some()))
+    }
+
     /// A conversation answer lists everyone present; deltas only ever name who changed.
+    /// Some answers list only part of the meeting (seen in channel meetings): then it is no
+    /// proof that someone it leaves out is gone, and their updates still count.
     pub fn apply_snapshot(&mut self, snapshot: &Value) -> bool {
         if self.stale_snapshot(snapshot) {
             return false;
         }
         let before = self.members.clone();
         let old_lobby_count = self.lobby_count;
+        let waiting = self.waiting_in(snapshot);
+        let in_meeting = self.in_meeting(snapshot);
+        let partial = snapshot_is_partial(snapshot);
+        let refloored = if waiting {
+            Vec::new()
+        } else {
+            self.lift_listed_floors(snapshot)
+        };
         self.apply_update(snapshot);
+        if partial && !waiting {
+            self.floor_listed(snapshot);
+            return self.members != before || self.lobby_count != old_lobby_count;
+        }
+        if let Some(sequence) = snapshot["sequenceNumber"].as_u64() {
+            for mri in refloored {
+                if self.members.iter().any(|member| member.mri == mri) {
+                    self.listed_floors.insert(mri, sequence);
+                }
+            }
+        }
         if let (Some(sequence), Some(listed)) = (
             snapshot["sequenceNumber"].as_u64(),
             snapshot["participants"].as_object(),
         ) {
-            self.members
-                .retain(|member| listed.contains_key(&member.mri) || member.version > sequence);
-            let floor = self.snapshot_sequence.unwrap_or_default().max(sequence);
-            self.snapshot_sequence = Some(floor);
-            self.departed_versions.retain(|_, version| *version > floor);
+            let departed = &mut self.departed_versions;
+            let listed_floors = &self.listed_floors;
+            self.members.retain(|member| {
+                let keep = listed.contains_key(&member.mri)
+                    || member.version > sequence
+                    || listed_floors
+                        .get(&member.mri)
+                        .is_some_and(|floor| sequence <= *floor)
+                    || (waiting && !member.in_lobby);
+                // A lobby roster sets no floor, so keep the order of a guest it
+                // drops: an older update of theirs must not bring them back.
+                if !keep && waiting && member.version > 0 {
+                    let left = departed.entry(member.mri.clone()).or_default();
+                    *left = (*left).max(member.version);
+                }
+                keep
+            });
+            self.listed_floors
+                .retain(|id, _| self.members.iter().any(|member| member.mri == *id));
+            if waiting {
+                self.waiting_sequence =
+                    Some(self.waiting_sequence.unwrap_or_default().max(sequence));
+                return self.members != before || self.lobby_count != old_lobby_count;
+            }
+            self.snapshot_sequence = Some(self.snapshot_sequence.unwrap_or_default().max(sequence));
+            self.absence_floor = Some(self.absence_floor.unwrap_or_default().max(sequence));
+            // Departures below the meeting floor stay covered after admission
+            // lowers the absence floor to it.
+            if in_meeting {
+                let meeting_floor = self.meeting_floor.unwrap_or_default().max(sequence);
+                self.meeting_floor = Some(meeting_floor);
+                self.departed_versions
+                    .retain(|_, version| *version > meeting_floor);
+            }
         }
         self.members != before || self.lobby_count != old_lobby_count
+    }
+
+    /// A partial answer is still current for everyone it lists: an update for them from
+    /// before its sequence number cannot replace the answer's state. Someone it lists who is
+    /// not present (left, or listed without being active) stays out until an update newer
+    /// than the answer. A partial answer removes nobody it leaves out: they may be present.
+    fn floor_listed(&mut self, snapshot: &Value) {
+        let (Some(sequence), Some(listed)) = (
+            snapshot["sequenceNumber"].as_u64(),
+            snapshot["participants"].as_object(),
+        ) else {
+            return;
+        };
+        for mri in listed.keys() {
+            match self.members.iter().find(|member| &member.mri == mri) {
+                Some(_) => {
+                    let listed = self.listed_floors.entry(mri.clone()).or_default();
+                    *listed = (*listed).max(sequence);
+                }
+                None => {
+                    let left = self.departed_versions.entry(mri.clone()).or_default();
+                    *left = (*left).max(sequence);
+                }
+            }
+        }
+    }
+
+    /// An answer newer than an earlier partial one is the current state of everyone it
+    /// lists, even when their own version is not above that answer's floor (the listed
+    /// floor of someone present, or the departure floor of someone it showed as gone).
+    /// Lift those floors so the answer applies. A partial answer then sets its own floors
+    /// (`floor_listed`); after a complete one the caller puts the listed floor back at the
+    /// answer's sequence number for those present, and the absence floor covers the rest,
+    /// so older updates stay out.
+    fn lift_listed_floors(&mut self, snapshot: &Value) -> Vec<String> {
+        let (Some(sequence), Some(listed)) = (
+            snapshot["sequenceNumber"].as_u64(),
+            snapshot["participants"].as_object(),
+        ) else {
+            return Vec::new();
+        };
+        let below = |floor: Option<&u64>| floor.is_some_and(|floor| *floor < sequence);
+        let lifted: Vec<String> = listed
+            .keys()
+            .filter(|mri| {
+                below(self.listed_floors.get(*mri)) || below(self.departed_versions.get(*mri))
+            })
+            .cloned()
+            .collect();
+        for mri in &lifted {
+            if below(self.listed_floors.get(mri)) {
+                self.listed_floors.remove(mri);
+            }
+            if below(self.departed_versions.get(mri)) {
+                self.departed_versions.remove(mri);
+            }
+        }
+        lifted
     }
 
     pub fn transfer_replacement(&self, own_mri: &str) -> Option<Replacement> {
@@ -463,6 +706,15 @@ pub fn direct_roster(members: &[(&str, &str)]) -> Value {
     serde_json::json!({"participants": participants})
 }
 
+fn waits_in_lobby(participant: &Value) -> bool {
+    participant["endpoints"]
+        .as_object()
+        .is_some_and(|endpoints| {
+            endpoints.values().any(|ep| ep.get("lobby").is_some())
+                && !endpoints.values().any(|ep| ep.get("call").is_some())
+        })
+}
+
 fn live_endpoint(endpoint: &Value) -> bool {
     endpoint["call"].is_object()
         && endpoint["endpointState"]["endpointProperties"]["preheatProperties"] != 1
@@ -499,24 +751,56 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             .iter()
             .any(|endpoint| endpoint_server_muted(endpoint))
     };
+    // Teams checks the first unmapped endpoint, not the mute flag or the
+    // participant's membership state. Reduced updates can omit endpoints.
+    let on_hold = if participant.get("endpoints").is_none() {
+        previous.is_some_and(|member| member.on_hold)
+    } else {
+        !in_lobby
+            && endpoints
+                .iter()
+                .find(|endpoint| endpoint["mappedTo"].is_null())
+                .and_then(|endpoint| {
+                    let media = endpoint
+                        .get("mappedParticipant")
+                        .unwrap_or(&endpoint["call"]);
+                    media["mediaStreams"].as_array()
+                })
+                .is_some_and(|streams| {
+                    !streams.is_empty()
+                        && streams
+                            .iter()
+                            .all(|stream| stream["direction"] == "inactive")
+                })
+    };
     let audio_sources = in_call
         .iter()
         .flat_map(|endpoint| audio_streams(endpoint))
         .filter_map(|stream| source_id(&stream["sourceId"]))
         .collect();
-    let role = ROLE_KEYS
-        .iter()
-        .filter_map(|key| participant[*key].as_str())
-        .find_map(MeetingRole::parse);
+    // Reduced updates can omit the role too.
+    let role = if ROLE_KEYS.iter().all(|key| participant.get(*key).is_none()) {
+        previous.and_then(|member| member.role)
+    } else {
+        ROLE_KEYS
+            .iter()
+            .filter_map(|key| participant[*key].as_str())
+            .find_map(MeetingRole::parse)
+    };
     Member {
         mri: mri.to_owned(),
         display_name,
         muted,
+        on_hold,
         server_muted,
         in_lobby,
         audio_sources,
-        video_source: sending_source(&in_call, VIDEO),
-        screen_source: sending_source(&in_call, SCREEN),
+        video_source: (!on_hold)
+            .then(|| sending_source(&in_call, VIDEO))
+            .flatten(),
+        screen_source: (!on_hold)
+            .then(|| sending_source(&in_call, SCREEN))
+            .flatten(),
         streams: stream_summaries(&in_call),
         hand: published_state(participant, &endpoints, RAISE_HANDS),
         spotlight: published_state(participant, &endpoints, SPOTLIGHT),
@@ -734,6 +1018,76 @@ mod tests {
     }
 
     #[test]
+    fn hold_requires_every_stream_inactive_and_resume_keeps_the_participant() {
+        let mut roster = Roster::default();
+        let mut person = participant("Ana", 1, ACTIVE, true, 201);
+        person["endpoints"]["ep"]["call"]["mediaStreams"] = json!([
+            {"type": "audio", "direction": "recvonly"},
+            {"type": "video", "direction": "inactive"},
+            {"type": "data", "direction": "inactive"}
+        ]);
+        roster.apply(&delta(json!({"ana": person})));
+        assert!(roster.entries()[0].muted);
+        assert!(!roster.entries()[0].on_hold);
+
+        person["version"] = json!(2);
+        person["endpoints"]["ep"]["call"]["mediaStreams"][0]["direction"] = json!("inactive");
+        person["endpoints"]["companion"] = json!({
+            "mappedTo": "ep", "call": {"mediaStreams": [{"type": "video", "direction": "sendrecv", "sourceId": 5}]}
+        });
+        assert!(roster.apply(&delta(json!({"ana": person}))));
+        assert!(roster.entries()[0].on_hold);
+        assert!(!roster.entries()[0].has_video);
+        assert_eq!(roster.members()[0].mri, "ana");
+        roster.apply(&delta(json!({"ana": {"version": 3, "state": "active"}})));
+        assert!(roster.entries()[0].on_hold);
+
+        person["version"] = json!(4);
+        person["endpoints"]["ep"]["call"]["mediaStreams"][0]["direction"] = json!("sendrecv");
+        assert!(roster.apply(&delta(json!({"ana": person}))));
+        assert_eq!(roster.entries().len(), 1);
+        assert!(!roster.entries()[0].on_hold);
+    }
+
+    #[test]
+    fn a_role_stays_until_an_update_names_another_one() {
+        let mut roster = Roster::default();
+        let mut person = participant("Ana", 1, ACTIVE, false, 201);
+        person["meetingRole"] = json!("attendee");
+        roster.apply(&delta(json!({"ana": person})));
+        let mut role_after = |version: u64, change: Value| {
+            let mut update = json!({"version": version, "state": "active"});
+            update
+                .as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            roster.apply(&delta(json!({"ana": update})));
+            roster.entries()[0].role
+        };
+        assert_eq!(role_after(2, json!({})), Some(MeetingRole::Attendee));
+        assert_eq!(
+            role_after(3, json!({"role": "presenter"})),
+            Some(MeetingRole::Presenter)
+        );
+        assert_eq!(role_after(4, json!({"meetingRole": null})), None);
+    }
+
+    #[test]
+    fn empty_incomplete_or_partly_active_streams_are_not_hold() {
+        for streams in [
+            json!([]),
+            json!([{"type":"audio"}]),
+            json!([{"type":"audio","direction":"inactive"}, {"type":"data","direction":"sendrecv"}]),
+        ] {
+            let mut roster = Roster::default();
+            let mut person = participant("Ana", 1, ACTIVE, false, 201);
+            person["endpoints"]["ep"]["call"]["mediaStreams"] = streams;
+            roster.apply(&delta(json!({"ana": person})));
+            assert!(!roster.entries()[0].on_hold);
+        }
+    }
+
+    #[test]
     fn older_versions_are_ignored() {
         let mut roster = Roster::default();
         roster.apply(&delta(
@@ -772,6 +1126,239 @@ mod tests {
             let update = delta(json!({"guest": participant("Guest", version, ACTIVE, false, 201)}));
             assert_eq!(roster.apply(&update), version > 9);
         }
+        assert_eq!(roster.members().len(), 1);
+    }
+
+    #[test]
+    fn a_partial_join_answer_lets_people_it_left_out_come_in() {
+        let mut roster = Roster::default();
+        let me = participant("Me", 3, ACTIVE, false, 101);
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 9,
+            "participantCounts": {"totalParticipants": 3},
+            "participants": {"me": me},
+        }));
+        assert_eq!(roster.members().len(), 1);
+        for (mri, version) in [("ana", 4), ("bob", 7)] {
+            let update = delta(json!({mri: participant(mri, version, ACTIVE, false, 201)}));
+            assert!(roster.apply(&update));
+        }
+        assert_eq!(roster.members().len(), 3);
+    }
+
+    #[test]
+    fn an_answer_given_in_the_lobby_lets_the_people_in_the_call_come_in() {
+        let mut roster = Roster::default();
+        let waiting = json!({"version": 3, "state": ACTIVE, "details": {"displayName": "Me"}, "endpoints": {"ep": {"lobby": {"mediaStreams": []}}}});
+        roster.apply_snapshot(&json!({"sequenceNumber": 9, "participants": {"me": waiting}}));
+        let update = delta(json!({"ana": participant("Ana", 4, ACTIVE, false, 201)}));
+        assert!(roster.apply(&update));
+        assert_eq!(roster.members().len(), 2);
+    }
+
+    #[test]
+    fn the_join_answer_fixture_is_complete_and_keeps_stale_deltas_out() {
+        let answer: Value = serde_json::from_str(JOIN_ANSWER).unwrap();
+        assert!(!snapshot_is_partial(&answer["roster"]));
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&answer["roster"]);
+        let stale = delta(json!({"8:orgid:gone": participant("Gone", 2, ACTIVE, false, 901)}));
+        assert!(!roster.apply(&stale));
+    }
+
+    #[test]
+    fn a_partial_answer_keeps_old_updates_out_for_the_people_it_lists() {
+        let mut roster = Roster::default();
+        let waiting = json!({"version": 3, "state": ACTIVE, "details": {"displayName": "Me"}, "endpoints": {"ep": {"lobby": {"mediaStreams": []}}}});
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 9,
+            "participantCounts": {"totalParticipants": 3},
+            "participants": {"me": waiting, "ana": {"version": 5, "state": "inactive"}},
+        }));
+        assert_eq!(roster.members().len(), 1);
+        // Ana left before the answer: a queued older delta must not bring her back.
+        let old = delta(json!({"ana": participant("Ana", 7, ACTIVE, false, 201)}));
+        assert!(!roster.apply(&old));
+        // My own older state cannot replace the answer's either.
+        let old_me = delta(json!({"me": participant("Me", 8, ACTIVE, false, 101)}));
+        assert!(!roster.apply(&old_me));
+        // Nor one at the answer's own sequence number.
+        let same_me = delta(json!({"me": participant("Me", 9, ACTIVE, false, 101)}));
+        assert!(!roster.apply(&same_me));
+        assert!(roster.members()[0].in_lobby);
+        // A newer update of mine still counts.
+        let new_me = delta(json!({"me": participant("Me", 10, ACTIVE, false, 101)}));
+        assert!(roster.apply(&new_me));
+        assert!(!roster.members()[0].in_lobby);
+        // Someone the answer left out still comes in, and newer updates still count.
+        let bob = delta(json!({"bob": participant("Bob", 6, ACTIVE, false, 301)}));
+        assert!(roster.apply(&bob));
+        let back = delta(json!({"ana": participant("Ana", 10, ACTIVE, false, 201)}));
+        assert!(roster.apply(&back));
+        assert_eq!(roster.members().len(), 3);
+    }
+
+    #[test]
+    fn a_full_roster_does_not_override_a_newer_listed_participant() {
+        let mut roster = Roster::default();
+        let me = participant("Me", 3, ACTIVE, false, 101);
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 9,
+            "participantCounts": {"totalParticipants": 3},
+            "participants": {"me": me.clone()},
+        }));
+        roster.apply_snapshot(&json!({
+            "type": "MultiPartyEndpoint",
+            "sequenceNumber": 5,
+            "participants": {},
+        }));
+        assert_eq!(roster.members()[0].mri, "me");
+        roster.apply_snapshot(&json!({
+            "type": "MultiPartyEndpoint",
+            "sequenceNumber": 10,
+            "participants": {"me": me},
+        }));
+        assert!(!roster.apply(&delta(json!({
+            "me": {"version": 9, "state": "inactive"},
+        }))));
+        assert_eq!(roster.members()[0].mri, "me");
+    }
+
+    #[test]
+    fn a_newer_complete_answer_updates_someone_a_partial_answer_listed() {
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 9,
+            "participantCounts": {"totalParticipants": 3},
+            "participants": {"ana": participant("Ana", 3, ACTIVE, false, 201)},
+        }));
+        assert!(!roster.members()[0].muted);
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 10,
+            "participants": {"ana": participant("Ana", 4, ACTIVE, true, 201)},
+        }));
+        assert!(roster.members()[0].muted);
+        // Older updates still cannot replace the complete answer.
+        let old = delta(json!({"ana": participant("Ana", 9, ACTIVE, false, 201)}));
+        assert!(!roster.apply(&old));
+        assert!(roster.members()[0].muted);
+    }
+
+    #[test]
+    fn a_newer_partial_answer_updates_someone_an_older_answer_listed() {
+        let mut roster = Roster::default();
+        let partial = |sequence: u64, ana: Value| {
+            json!({
+                "sequenceNumber": sequence,
+                "participantCounts": {"totalParticipants": 3},
+                "participants": {"ana": ana},
+            })
+        };
+        roster.apply_snapshot(&partial(9, participant("Ana", 3, ACTIVE, false, 201)));
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 10,
+            "participants": {"ana": participant("Ana", 4, ACTIVE, false, 201)},
+        }));
+        roster.apply_snapshot(&partial(11, participant("Ana", 10, ACTIVE, true, 201)));
+        assert!(roster.members()[0].muted);
+        let old = delta(json!({"ana": participant("Ana", 11, ACTIVE, false, 201)}));
+        assert!(!roster.apply(&old));
+        assert!(roster.members()[0].muted);
+    }
+
+    #[test]
+    fn a_newer_complete_answer_brings_back_someone_a_partial_answer_showed_gone() {
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 9,
+            "participantCounts": {"totalParticipants": 3},
+            "participants": {
+                "me": participant("Me", 2, ACTIVE, false, 101),
+                "ana": {"version": 3, "state": "inactive"},
+            },
+        }));
+        assert_eq!(roster.members().len(), 1);
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 10,
+            "participants": {
+                "me": participant("Me", 2, ACTIVE, false, 101),
+                "ana": participant("Ana", 4, ACTIVE, false, 201),
+            },
+        }));
+        assert_eq!(roster.members().len(), 2);
+        let old = delta(json!({"ana": {"version": 9, "state": "inactive"}}));
+        assert!(!roster.apply(&old));
+        assert_eq!(roster.members().len(), 2);
+    }
+
+    #[test]
+    fn after_a_partial_answer_someone_seen_leaving_stays_out() {
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 9,
+            "participantCounts": {"totalParticipants": 3},
+            "participants": {"me": participant("Me", 3, ACTIVE, false, 101)},
+        }));
+        let joined = delta(json!({"ana": participant("Ana", 4, ACTIVE, false, 201)}));
+        let left = delta(json!({"ana": {"version": 6, "state": "inactive"}}));
+        // Older than the answer, but the answer left Ana out: her join counts.
+        assert!(roster.apply(&joined));
+        assert!(roster.apply(&left));
+        // Delivered again after her departure, the older join cannot bring her back.
+        assert!(!roster.apply(&joined));
+        assert_eq!(roster.members().len(), 1);
+    }
+
+    #[test]
+    fn a_full_endpoint_push_with_counts_is_complete_and_removes_who_left() {
+        let mut roster = Roster::default();
+        roster.apply(&delta(json!({
+            "ana": participant("Ana", 1, ACTIVE, false, 201),
+            "gone": participant("Bo", 1, ACTIVE, false, 301),
+        })));
+        let mut ana = participant("Ana", 4, ACTIVE, false, 201);
+        ana.as_object_mut().unwrap().remove("state");
+        let full = json!({"type": "MultiPartyEndpoint", "sequenceNumber": 5,
+            "participantCounts": {"totalParticipants": 2},
+            "participants": {"ana": ana}});
+        assert!(!snapshot_is_partial(&full));
+        assert!(roster.apply(&full));
+        assert_eq!(roster.entries().len(), 1);
+        assert_eq!(roster.entries()[0].mri, "ana");
+    }
+
+    #[test]
+    fn a_total_above_an_answer_that_lists_others_is_no_partial_answer() {
+        let mut participants = serde_json::Map::new();
+        for (index, mri) in ["me", "ana", "bob"].into_iter().enumerate() {
+            let version = u64::try_from(index).unwrap() + 2;
+            participants.insert(mri.into(), participant(mri, version, ACTIVE, false, 101));
+        }
+        assert!(!snapshot_is_partial(&json!({
+            "sequenceNumber": 9,
+            "participantCounts": {"totalParticipants": 40},
+            "participants": participants,
+        })));
+    }
+
+    #[test]
+    fn a_host_whose_call_leg_is_not_up_yet_is_no_lobby_answer() {
+        let host = json!({"version": 3, "state": ACTIVE, "details": {"displayName": "Host"}, "endpoints": {"ep": {"endpointState": {}}}});
+        assert!(!snapshot_is_partial(
+            &json!({"sequenceNumber": 9, "participants": {"host": host}})
+        ));
+    }
+
+    #[test]
+    fn a_complete_join_answer_still_keeps_stale_deltas_out() {
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 9,
+            "participantCounts": {"totalParticipants": 1},
+            "participants": {"me": participant("Me", 3, ACTIVE, false, 101)},
+        }));
+        let stale = delta(json!({"gone": participant("Gone", 7, ACTIVE, false, 201)}));
+        assert!(!roster.apply(&stale));
         assert_eq!(roster.members().len(), 1);
     }
 
@@ -1382,6 +1969,231 @@ mod tests {
         assert!(!roster.apply(&delta(json!({
             "8:orgid:gone": participant("Gone", 3, "active", false, 201)
         }))));
+    }
+
+    fn waiting(name: &str, version: u64) -> Value {
+        json!({"version": version, "state": "active", "details": {"displayName": name},
+               "endpoints": {"ep": {"lobby": {"mediaStreams": []}}}})
+    }
+
+    fn lobby_snapshot(sequence: u64, participants: Value) -> Value {
+        json!({"type": "MultiPartyEndpoint", "sequenceNumber": sequence, "participants": participants})
+    }
+
+    fn mris(roster: &Roster) -> Vec<&str> {
+        let mut mris: Vec<&str> = roster.members().iter().map(|m| m.mri.as_str()).collect();
+        mris.sort();
+        mris
+    }
+
+    #[test]
+    fn people_already_in_the_meeting_show_after_the_lobby_admits_you() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(9, json!({"8:orgid:me": waiting("Me", 8)})));
+        assert_eq!(roster.is_in_lobby("8:orgid:me"), Some(true));
+        roster.apply(
+            &json!({"type": "Delta", "sequenceNumber": 12, "participants": {
+                "8:orgid:me": participant("Me", 12, "active", false, 201),
+                "8:orgid:ana": participant("Ana", 4, "active", false, 301),
+            }}),
+        );
+        assert_eq!(roster.is_in_lobby("8:orgid:me"), Some(false));
+        assert_eq!(roster.name_of("8:orgid:ana"), Some("Ana"));
+    }
+
+    #[test]
+    fn a_floor_set_before_the_lobby_is_cleared_on_admission() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(
+            9,
+            json!({"8:orgid:me": {"version": 8, "state": "active", "details": {"displayName": "Me"}}}),
+        ));
+        roster.apply(&json!({"type": "Delta", "sequenceNumber": 10, "participants": {"8:orgid:me": waiting("Me", 10)}}));
+        assert_eq!(roster.is_in_lobby("8:orgid:me"), Some(true));
+        roster.apply(
+            &json!({"type": "Delta", "sequenceNumber": 12, "participants": {
+                "8:orgid:me": participant("Me", 12, "active", false, 201),
+                "8:orgid:ana": participant("Ana", 4, "active", false, 301),
+            }}),
+        );
+        assert_eq!(roster.name_of("8:orgid:ana"), Some("Ana"));
+    }
+
+    #[test]
+    fn a_late_lobby_roster_does_not_drop_people_after_admission() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(
+            &json!({"type": "Delta", "sequenceNumber": 12, "participants": {
+                "8:orgid:me": participant("Me", 12, "active", false, 201),
+                "8:orgid:ana": participant("Ana", 4, "active", false, 301),
+            }}),
+        );
+        roster.apply(&lobby_snapshot(9, json!({"8:orgid:me": waiting("Me", 8)})));
+        assert_eq!(mris(&roster), ["8:orgid:ana", "8:orgid:me"]);
+        assert_eq!(roster.is_in_lobby("8:orgid:me"), Some(false));
+        assert!(roster.apply(&delta(
+            json!({"8:orgid:ana": participant("Ana", 5, "active", true, 301)})
+        )));
+    }
+
+    #[test]
+    fn a_lobby_roster_drops_lobby_guests_who_left() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(
+            9,
+            json!({
+                "8:orgid:me": waiting("Me", 8),
+                "8:orgid:bob": waiting("Bob", 7),
+            }),
+        ));
+        roster.apply(&lobby_snapshot(11, json!({"8:orgid:me": waiting("Me", 8)})));
+        assert_eq!(mris(&roster), ["8:orgid:me"]);
+    }
+
+    #[test]
+    fn an_older_lobby_roster_does_not_bring_back_a_guest_who_left() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(11, json!({"8:orgid:me": waiting("Me", 8)})));
+        assert!(!roster.apply(&lobby_snapshot(
+            9,
+            json!({"8:orgid:me": waiting("Me", 8), "8:orgid:bob": waiting("Bob", 7)}),
+        )));
+        assert_eq!(mris(&roster), ["8:orgid:me"]);
+    }
+
+    #[test]
+    fn a_queued_lobby_delta_does_not_bring_back_a_guest_who_left() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(
+            9,
+            json!({"8:orgid:me": waiting("Me", 8), "8:orgid:bob": waiting("Bob", 7)}),
+        ));
+        roster.apply(&lobby_snapshot(11, json!({"8:orgid:me": waiting("Me", 8)})));
+        assert!(!roster.apply(&delta(json!({"8:orgid:bob": waiting("Bob", 7)}))));
+        assert_eq!(mris(&roster), ["8:orgid:me"]);
+    }
+
+    #[test]
+    fn admission_keeps_rejecting_older_snapshots() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(
+            9,
+            json!({"8:orgid:me": participant("Me", 8, "active", false, 201)}),
+        ));
+        roster.apply(&delta(json!({"8:orgid:me": waiting("Me", 10)})));
+        roster.apply(&delta(
+            json!({"8:orgid:me": participant("Me", 12, "active", false, 201)}),
+        ));
+        assert!(!roster.apply(&lobby_snapshot(
+            8,
+            json!({"8:orgid:me": participant("Me", 8, "active", false, 201),
+                   "8:orgid:bob": participant("Bob", 4, "active", false, 301)}),
+        )));
+        assert_eq!(mris(&roster), ["8:orgid:me"]);
+    }
+
+    #[test]
+    fn readmission_keeps_the_floor_of_the_meeting_roster() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(
+            9,
+            json!({"8:orgid:me": participant("Me", 8, "active", false, 201)}),
+        ));
+        roster.apply(&delta(json!({"8:orgid:me": waiting("Me", 10)})));
+        roster.apply(&delta(json!({
+            "8:orgid:me": participant("Me", 12, "active", false, 201),
+            "8:orgid:gone": participant("Gone", 5, "active", false, 301),
+        })));
+        assert_eq!(mris(&roster), ["8:orgid:me"]);
+    }
+
+    #[test]
+    fn a_lobby_roster_after_admission_is_out_of_date() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        let lobby_view = lobby_snapshot(9, json!({"8:orgid:me": waiting("Me", 8)}));
+        roster.apply(&lobby_view);
+        assert!(!roster.outdated_lobby_view(&lobby_view));
+        roster.apply(&delta(
+            json!({"8:orgid:me": participant("Me", 12, "active", false, 201)}),
+        ));
+        assert!(
+            roster
+                .outdated_lobby_view(&lobby_snapshot(13, json!({"8:orgid:me": waiting("Me", 8)})))
+        );
+        assert!(!roster.outdated_lobby_view(&lobby_snapshot(
+            14,
+            json!({"8:orgid:me": waiting("Me", 14)})
+        )));
+    }
+
+    #[test]
+    fn a_versionless_lobby_roster_is_read_at_its_sequence() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(9, json!({"8:orgid:me": waiting("Me", 8)})));
+        roster.apply(&delta(
+            json!({"8:orgid:me": participant("Me", 12, "active", false, 201)}),
+        ));
+        let versionless = |sequence| {
+            let mut me = waiting("Me", 0);
+            me.as_object_mut().unwrap().remove("version");
+            lobby_snapshot(sequence, json!({"8:orgid:me": me}))
+        };
+        assert!(roster.outdated_lobby_view(&versionless(11)));
+        assert!(!roster.outdated_lobby_view(&versionless(14)));
+    }
+
+    #[test]
+    fn a_bot_kept_across_a_lobby_roster_still_takes_stop_commands() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(
+            9,
+            json!({"8:orgid:me": participant("Me", 8, "active", false, 201),
+                   "28:bot": recorder_bot(5, true)}),
+        ));
+        assert!(roster.caption_bot().is_some());
+        roster.apply(&delta(json!({"8:orgid:me": waiting("Me", 10)})));
+        roster.apply(&lobby_snapshot(
+            11,
+            json!({"8:orgid:me": waiting("Me", 10)}),
+        ));
+        // A lobby roster cannot see the bot, so it stays the target: hiding it
+        // would drop a stop for a recorder that is still running.
+        assert_eq!(mris(&roster), ["28:bot", "8:orgid:me"]);
+        assert_eq!(
+            roster.caption_bot().map(|bot| bot.mri.as_str()),
+            Some("28:bot")
+        );
+    }
+
+    #[test]
+    fn a_guest_dropped_by_a_lobby_roster_keeps_their_order() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(9, json!({"8:orgid:me": waiting("Me", 8)})));
+        roster.apply(&delta(json!({"8:orgid:bob": waiting("Bob", 10)})));
+        roster.apply(&lobby_snapshot(11, json!({"8:orgid:me": waiting("Me", 8)})));
+        assert_eq!(mris(&roster), ["8:orgid:me"]);
+        assert!(!roster.apply(&delta(
+            json!({"8:orgid:bob": participant("Bob", 7, "active", false, 301)})
+        )));
+        assert_eq!(mris(&roster), ["8:orgid:me"]);
+        assert!(roster.apply(&delta(
+            json!({"8:orgid:bob": participant("Bob", 12, "active", false, 301)})
+        )));
+    }
+
+    #[test]
+    fn an_admitted_organizer_with_only_lobby_guests_listed_keeps_the_floor() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(
+            9,
+            json!({
+                "8:orgid:me": participant("Me", 8, "active", false, 201),
+                "8:orgid:bob": waiting("Bob", 7),
+            }),
+        ));
+        assert!(!roster.apply(&delta(
+            json!({"8:orgid:gone": participant("Gone", 3, "active", false, 401)})
+        )));
     }
 
     #[test]

@@ -136,7 +136,7 @@ async fn the_sign_in_browser_runs_on_its_pipe_with_no_port() {
         // The session reaches the page over the pipe, wherever the signed-out page went.
         let transport = browser::session_transport(&browser, "http://127.0.0.1:1");
         transport.check().await.unwrap();
-        let diagnosis = transport.diagnose().await.unwrap();
+        let diagnosis = transport.diagnose(&App::ALL).await.unwrap();
         println!("diagnosis: {diagnosis:?}");
         if let Some((control, _)) = transport.open(App::Teams, false).await.unwrap() {
             let answer = control.evaluate("6 * 7").await.unwrap();
