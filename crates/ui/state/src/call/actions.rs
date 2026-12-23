@@ -850,6 +850,9 @@ impl AppState {
         }
         if let CallUpdate::Muted(muted) = &update {
             self.system_mic.saw_mute(call_id, *muted);
+            if self.call.as_ref().is_some_and(|call| call.id == call_id) {
+                self.system_mic.show_mute(*muted);
+            }
         }
         if self.is_held_call(call_id) {
             self.apply_held_call_update(update, cx);
@@ -1327,6 +1330,7 @@ impl AppState {
 
     pub fn select_call_input(&mut self, choice: DeviceChoice, _cx: &mut Context<Self>) {
         self.save_call_input(choice.clone());
+        self.system_mic.follow_microphone(&choice);
         self.send_call_command(CallCommand::SelectInput(choice));
     }
 

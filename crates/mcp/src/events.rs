@@ -65,6 +65,14 @@ const EVENT_TYPES: &[EventType] = &[
         payload_schema: proposal_payload,
     },
     EventType {
+        name: "teams.proposal_held",
+        title: "Draft held for review",
+        description: "A message that was on its way out waits for the user after all.",
+        kind: "proposal_held",
+        conversation_filter: true,
+        payload_schema: held_payload,
+    },
+    EventType {
         name: "teams.reaction_proposal_resolved",
         title: "Reaction proposal resolved",
         description: "The user accepted, discarded or replaced a proposed reaction.",
@@ -173,6 +181,17 @@ fn proposal_payload() -> Value {
     })
 }
 
+fn held_payload() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "proposal_id": {"type": "string"},
+            "conversation_id": {"type": "string"}
+        },
+        "required": ["proposal_id", "conversation_id"]
+    })
+}
+
 fn reaction_proposal_payload() -> Value {
     json!({
         "type": "object",
@@ -255,6 +274,7 @@ fn kind_name(kind: &EventKind) -> &'static str {
         EventKind::UserTyping { .. } => "user_typing",
         EventKind::UserSent { .. } => "user_sent",
         EventKind::ProposalResolved { .. } => "proposal_resolved",
+        EventKind::ProposalHeld { .. } => "proposal_held",
         EventKind::ReactionResolved { .. } => "reaction_resolved",
         EventKind::MessageChangeResolved { .. } => "message_change_resolved",
         EventKind::ReactionChanged { .. } => "reaction_changed",

@@ -33,7 +33,9 @@ common:
   copied: Skopírované
   open_link: Otvoriť odkaz
   copy_link: Kopírovať odkaz
+  open_in: "Otvoriť v"
   open_in_app: "Otvoriť v počítačovej aplikácii"
+  open_in_browser: "Otvoriť v prehliadači"
   preview: "Náhľad"
   search: "Hľadať"
   unknown: "Neznáme"
@@ -1534,6 +1536,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtrovať zoznam iba na neprečítané chaty"
     find_in_chat: "Hľadať v chate"
     full_screen: "Celá obrazovka"
+    go_back: "Prejsť späť"
+    go_forward: "Prejsť dopredu"
     go_to_a_specific_chat_or_channel: "Prejsť na konkrétny chat alebo kanál"
     go_to_compose_box: "Prejsť do poľa na písanie správy"
     go_to_next_unread_conversation: "Prejsť na nasledujúcu neprečítanú konverzáciu"
@@ -1839,12 +1843,15 @@ proposal:
   minutes_ago: "pred %{count} min"
   hours_ago: "pred %{count} h"
   days_ago: "pred %{count} d"
+  return_to_posts: Ak chcete upraviť tento koncept, vráťte sa k príspevkom v kanáli.
+  composer_busy: Pred úpravou tohto konceptu dokončite alebo vymažte aktuálny koncept.
   proposes_post: "Agent %{agent} navrhuje príspevok"
   proposes_reply: "Agent %{agent} navrhuje odpoveď"
   outdated: "Odpoveď agenta %{agent} je neaktuálna – odpovedali ste o %{time}"
   could_not_send: "Nepodarilo sa odoslať – %{reason}"
   read_only: "režim iba na čítanie"
   not_connected: "zatiaľ nepripojené"
+  needs_review: "teraz potrebuje vašu kontrolu"
   mentions: "Zmienenia: %{names}"
   edit: Upraviť
   discard: Zahodiť
@@ -2751,7 +2758,9 @@ team_page:
   owners: "Vlastníci"
   search_placeholder: "Hľadať členov"
 title_bar:
+  back: "Späť"
   demo: "Ukážka"
+  forward: "Dopredu"
   read_only: "Iba na čítanie"
 transfer:
   consult_first: "Najprv sa poradiť"

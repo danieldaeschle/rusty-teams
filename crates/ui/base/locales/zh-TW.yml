@@ -33,7 +33,9 @@ common:
   copied: 已複製
   open_link: 開啟連結
   copy_link: 複製連結
+  open_in: "開啟方式"
   open_in_app: "在傳統型應用程式中開啟"
+  open_in_browser: "在瀏覽器中開啟"
   preview: "預覽"
   search: "搜尋"
   unknown: "未知"
@@ -1534,6 +1536,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "只顯示未讀聊天以篩選聊天清單"
     find_in_chat: "在聊天中尋找"
     full_screen: "全螢幕"
+    go_back: "上一頁"
+    go_forward: "下一頁"
     go_to_a_specific_chat_or_channel: "前往特定聊天或頻道"
     go_to_compose_box: "移至撰寫方塊"
     go_to_next_unread_conversation: "前往下一個未讀對話"
@@ -1839,12 +1843,15 @@ proposal:
   minutes_ago: "%{count} 分鐘前"
   hours_ago: "%{count} 小時前"
   days_ago: "%{count} 天前"
+  return_to_posts: "請返回頻道貼文以編輯此草稿。"
+  composer_busy: "請先完成或清除目前的草稿，再編輯此草稿。"
   proposes_post: "%{agent} 建議發佈一則貼文"
   proposes_reply: "%{agent} 建議回覆"
   outdated: "%{agent} 的回覆已過時——您已在 %{time} 回應"
   could_not_send: "無法傳送 - %{reason}"
   read_only: "唯讀模式"
   not_connected: "尚未連線"
+  needs_review: "現在需要您審核"
   mentions: "提及：%{names}"
   edit: 編輯
   discard: 捨棄
@@ -2751,7 +2758,9 @@ team_page:
   owners: "擁有者"
   search_placeholder: "搜尋成員"
 title_bar:
+  back: "上一頁"
   demo: "示範"
+  forward: "下一頁"
   read_only: "唯讀"
 transfer:
   consult_first: "先諮詢對方"

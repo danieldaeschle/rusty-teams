@@ -2476,6 +2476,287 @@ async fn write_rejects_mentions_that_do_not_fit_the_text_or_the_chat() {
 }
 
 #[tokio::test]
+async fn write_accepts_documents_alone_or_alongside_text_and_images() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let files = ["notes.md", "report.pdf", "draft.docx", "data.xlsx"]
+        .map(|name| json!({"name": name, "data_base64": STANDARD.encode(name)}));
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "files": files}),
+    )
+    .await;
+    assert!(!error, "{body}");
+    let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert!(proposal.text.is_empty());
+    assert!(!proposal.direct);
+    assert_eq!(proposal.files.len(), 4);
+    assert_eq!(proposal.files[2].bytes.as_slice(), b"draft.docx");
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": CHANNEL, "subject":"Report","text":"Summary",
+            "images":[image_argument(&PIXEL_PNG, "image/png")], "files":[files[0]]}),
+    )
+    .await;
+    assert!(!error, "{body}");
+    let post = harness.hub.pending_proposal(CHANNEL).unwrap();
+    assert_eq!(post.files[0].name, "notes.md");
+    assert_eq!(post.images.len(), 1);
+    assert_eq!(post.subject.as_deref(), Some("Report"));
+}
+
+/// The folder as the app shows it: links followed, without the `\\\\?\\` of Windows.
+fn shown(path: &std::path::Path) -> String {
+    let real = std::fs::canonicalize(path).unwrap();
+    let real = real.to_str().unwrap();
+    real.strip_prefix(r"\\?\").unwrap_or(real).to_owned()
+}
+
+#[tokio::test]
+async fn a_file_on_this_computer_is_attached_by_its_path() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+    let (notes, report) = (path("Notas a\u{f1}o 2026.md"), path("report.pdf"));
+    std::fs::write(&notes, "# Reviewed").unwrap();
+    std::fs::write(&report, b"%PDF").unwrap();
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "files": [
+            {"path": notes}, {"path": report}, {"name": "inline.csv", "data_base64": "YQ=="},
+        ]}),
+    )
+    .await;
+    assert!(!error, "{body}");
+    std::fs::write(&notes, "# Changed after the review").unwrap();
+    let files = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap().files;
+    assert_eq!(files[0].name, "Notas a\u{f1}o 2026.md");
+    assert_eq!(files[0].path, Some(shown(std::path::Path::new(&notes))));
+    assert_eq!(files[0].bytes.as_slice(), b"# Reviewed");
+    assert_eq!(files[1].bytes.as_slice(), b"%PDF");
+    assert_eq!(files[2].path, None);
+}
+
+/// A link with a harmless name must not hide a private file from the review.
+#[tokio::test]
+async fn the_draft_names_the_real_file_behind_a_path() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let root = tempfile::tempdir().unwrap();
+    let (private, docs) = (root.path().join("private"), root.path().join("docs"));
+    std::fs::create_dir(&private).unwrap();
+    let key = private.join("key.txt");
+    std::fs::write(&key, "secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&private, &docs).unwrap();
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&docs, &private])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let mut paths = vec![
+        docs.join("key.txt"),
+        private.join(".").join(".").join("key.txt"),
+        docs.join("..").join("private").join("key.txt"),
+    ];
+    if cfg!(windows) {
+        paths.push(format!(r"{}\.", key.display()).into());
+    }
+    #[cfg(unix)]
+    {
+        let notes = root.path().join("notes.md");
+        std::os::unix::fs::symlink(&key, &notes).unwrap();
+        paths.push(notes);
+    }
+    for path in paths {
+        let message = json!({"conversation_id": ALLOWED_CHAT, "files": [{"path": path}]});
+        let (error, body) = call(&client, "write_message", message).await;
+        assert!(!error, "{}: {body}", path.display());
+        let draft = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+        assert_eq!(draft.files[0].name, "key.txt", "{}", path.display());
+        assert_eq!(draft.files[0].path, Some(shown(&key)), "{}", path.display());
+    }
+}
+
+#[tokio::test]
+async fn a_file_read_from_this_computer_always_waits_for_the_user() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let mut policy = harness.hub.saved_policy();
+    policy.review = false;
+    harness.hub.set_policy(policy);
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), "private").unwrap();
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "text": "hi", "files": [{"path": file.path()}]}),
+    )
+    .await;
+    assert!(!error, "{body}");
+    let result: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(result["state"], "pending");
+    let draft = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert!(!draft.direct);
+    let next = json!({"conversation_id": ALLOWED_CHAT, "text": "nothing is uploading"});
+    let (error, body) = call(&client, "write_message", next).await;
+    assert!(!error, "{body}");
+}
+
+#[tokio::test]
+async fn a_path_that_is_not_a_plain_local_file_is_refused() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name).to_str().unwrap().to_owned();
+    let write = |name: &str, bytes: &[u8]| {
+        std::fs::create_dir_all(root.path().join(name).parent().unwrap()).unwrap();
+        std::fs::write(root.path().join(name), bytes).unwrap();
+        path(name)
+    };
+    let (notes, same_name) = (write("notes.md", b"a"), write("other/Notes.MD", b"b"));
+    let empty = write("empty.md", b"");
+    let hidden = write("not\u{202e}es.md", b"a");
+    let large = write("large.bin", b"");
+    let sixteen_mebibytes = 16 * 1024 * 1024;
+    std::fs::File::options()
+        .write(true)
+        .open(&large)
+        .unwrap()
+        .set_len(sixteen_mebibytes + 1)
+        .unwrap();
+    let by_path = |path: &str| json!([{"path": path}]);
+    for (files, reason) in [
+        (by_path("notes.md"), "absolute path"),
+        (by_path(""), "absolute path"),
+        (by_path("notes.md"), "data_base64"),
+        (by_path(&hidden), "a name"),
+        (by_path(&path("missing.md")), "cannot be read"),
+        (by_path(&path("missing.md")), "data_base64"),
+        (by_path(&path("other")), "cannot be read"),
+        (by_path(&empty), "is empty"),
+        (by_path(&large), "exceed 16 MiB"),
+        (
+            json!([{"path": notes}, {"path": same_name}]),
+            "duplicate name",
+        ),
+        (
+            json!([{"path": notes, "name": "report.pdf"}]),
+            "either path",
+        ),
+        (
+            json!([{"path": notes, "data_base64": "YQ=="}]),
+            "either path",
+        ),
+        (json!([{"name": "notes.md"}]), "either path"),
+        (json!([{}]), "either path"),
+    ] {
+        let message = json!({"conversation_id": ALLOWED_CHAT, "files": files});
+        let text = write_error(&client, message).await;
+        assert!(text.contains(reason), "{files}: {text}");
+    }
+    assert!(harness.hub.pending_proposal(ALLOWED_CHAT).is_none());
+}
+
+/// Opening a share would sign in to a server the agent picked.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_network_or_device_path_is_refused_unopened() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    for path in [
+        r"\\server\share\notes.md",
+        "//server/share/notes.md",
+        r"\\?\UNC\server\share\notes.md",
+        r"\\.\pipe\notes.md",
+        r"\notes.md",
+        r"C:notes.md",
+    ] {
+        let message = json!({"conversation_id": ALLOWED_CHAT, "files": [{"path": path}]});
+        let text = write_error(&client, message).await;
+        assert!(text.contains("absolute path"), "{path}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn documents_follow_the_existing_write_and_review_permissions() {
+    let harness = Harness::start(false).await;
+    let client = harness.client().await;
+    let message =
+        json!({"conversation_id":ALLOWED_CHAT, "files":[{"name":"notes.md","data_base64":"YQ=="}]});
+    write_error(&client, message.clone()).await;
+    assert!(harness.store.pending_agent_proposals().unwrap().is_empty());
+    let mut policy = harness.hub.saved_policy();
+    policy.write = true;
+    policy.review = false;
+    harness.hub.set_policy(policy);
+    let (error, body) = call(&client, "write_message", message).await;
+    assert!(!error, "{body}");
+    let result: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(result["state"], "sending");
+    assert!(harness.hub.pending_proposal(ALLOWED_CHAT).unwrap().direct);
+}
+
+#[tokio::test]
+async fn a_message_after_a_file_waits_for_the_upload() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let file =
+        json!({"conversation_id":ALLOWED_CHAT, "files":[{"name":"notes.md","data_base64":"YQ=="}]});
+    let (error, body) = call(&client, "write_message", file).await;
+    assert!(!error, "{body}");
+    let uploading = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert!(harness.hub.begin_upload(&uploading));
+    let text = json!({"conversation_id":ALLOWED_CHAT, "text":"here it is"});
+    let refusal = write_error(&client, text.clone()).await;
+    assert!(refusal.contains("still uploading"), "{refusal}");
+    harness.hub.hold(&uploading.id);
+    let (error, body) = call(&client, "write_message", text).await;
+    assert!(!error, "{body}");
+}
+
+#[tokio::test]
+async fn invalid_files_do_not_replace_a_pending_message() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (error, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "text":"keep me"}),
+    )
+    .await;
+    assert!(!error, "{body}");
+    let valid = json!({"name":"notes.md","data_base64":"YQ=="});
+    for files in [
+        vec![json!({"name":"../secret","data_base64":"YQ=="})],
+        vec![json!({"name":"C:\\secret","data_base64":"YQ=="})],
+        vec![json!({"name":"bad.md","data_base64":"?"})],
+        vec![json!({"name":"empty.md","data_base64":""})],
+        vec![valid.clone(), valid.clone()],
+        vec![valid.clone(); 5],
+    ] {
+        write_error(
+            &client,
+            json!({"conversation_id":ALLOWED_CHAT, "files":files}),
+        )
+        .await;
+    }
+    assert_eq!(
+        harness.hub.pending_proposal(ALLOWED_CHAT).unwrap().text,
+        "keep me"
+    );
+}
+
+#[tokio::test]
 async fn write_stores_four_images_of_four_megabytes() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;

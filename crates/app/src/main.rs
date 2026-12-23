@@ -42,7 +42,9 @@ use app_sidebar::chat_filter;
 use app_ui_kit::render;
 use app_ui_kit::{appearance, theme, window_corners, zoom};
 use app_viewers::{mermaid, video_player};
-use app_widgets::{active_appearance, active_locale, i18n, keyboard_layout, main_window};
+use app_widgets::{
+    active_appearance, active_locale, i18n, keyboard_layout, main_window, nav_history,
+};
 #[cfg(windows)]
 use state::webview_sign_in;
 use state::{

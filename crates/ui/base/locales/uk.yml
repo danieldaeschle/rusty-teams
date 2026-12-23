@@ -33,7 +33,9 @@ common:
   copied: Скопійовано
   open_link: Відкрити посилання
   copy_link: Копіювати посилання
+  open_in: "Відкрити в"
   open_in_app: "Відкрити в класичній програмі"
+  open_in_browser: "Відкрити у браузері"
   preview: "Попередній перегляд"
   search: "Пошук"
   unknown: "Невідомо"
@@ -1534,6 +1536,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Показати в списку лише непрочитані чати"
     find_in_chat: "Знайти в чаті"
     full_screen: "На весь екран"
+    go_back: "Перейти назад"
+    go_forward: "Перейти вперед"
     go_to_a_specific_chat_or_channel: "Перейти до певного чату або каналу"
     go_to_compose_box: "Перейти до поля введення"
     go_to_next_unread_conversation: "Перейти до наступної непрочитаної розмови"
@@ -1839,12 +1843,15 @@ proposal:
   minutes_ago: "%{count} хв тому"
   hours_ago: "%{count} год тому"
   days_ago: "%{count} дн. тому"
+  return_to_posts: "Поверніться до дописів каналу, щоб змінити цю чернетку."
+  composer_busy: "Завершіть або очистьте поточну чернетку, перш ніж змінювати цю."
   proposes_post: "%{agent} пропонує допис"
   proposes_reply: "%{agent} пропонує відповідь"
   outdated: "Відповідь %{agent} застаріла — ви відповіли о %{time}"
   could_not_send: "Не вдалося надіслати — %{reason}"
   read_only: "режим лише читання"
   not_connected: "ще не підключено"
+  needs_review: "тепер потрібна ваша перевірка"
   mentions: "Згадки: %{names}"
   edit: Змінити
   discard: Відхилити
@@ -2751,7 +2758,9 @@ team_page:
   owners: "Власники"
   search_placeholder: "Пошук учасників"
 title_bar:
+  back: "Назад"
   demo: "Демо"
+  forward: "Вперед"
   read_only: "Лише читання"
 transfer:
   consult_first: "Спершу проконсультуватися"
