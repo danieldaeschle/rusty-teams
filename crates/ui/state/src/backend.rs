@@ -1068,6 +1068,7 @@ async fn refresh_loop(
                     continue;
                 }
                 let folders = engine.refresh_folders().await;
+                let folders_read = Instant::now();
                 let folder_chats = engine.fill_folder_chats().await;
                 if let Err(error) = &folder_chats {
                     crate::diagnostics::record(format!("sync: folder chats unavailable: {error}"));
@@ -1084,7 +1085,7 @@ async fn refresh_loop(
                 // A guest org's refusal has its own sign-in window.
                 if open_guest.is_none() {
                     let error = folders.as_ref().err().map(ToString::to_string);
-                    let read = folder_login.read_ended(error.as_deref(), Instant::now());
+                    let read = folder_login.read_ended(error.as_deref(), folders_read);
                     if let Some(line) = read.line {
                         crate::diagnostics::record(line);
                     }
