@@ -323,31 +323,6 @@ fn now_unix() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-/// Resolves a call notice payload: a catalog key with up to two details (`%{detail}`,
-/// `%{detail2}`). A detail that is itself a `calls.notice.` key is translated first.
-pub(super) fn localize_call_notice(payload: &str) -> String {
-    use app_base::ui_locale::{NOTICE_DETAIL_SEP, tr, tr_with};
-    let mut parts = payload.split(NOTICE_DETAIL_SEP);
-    let key = parts.next().unwrap_or_default();
-    let details: Vec<String> = parts
-        .map(|detail| {
-            if detail.starts_with("calls.notice.") && !detail.contains(' ') {
-                tr(detail)
-            } else {
-                detail.to_owned()
-            }
-        })
-        .collect();
-    match details.as_slice() {
-        [] => localize_notice(payload),
-        [first] => tr_with(key, &[("detail", first.as_str())]),
-        [first, second, ..] => tr_with(
-            key,
-            &[("detail", first.as_str()), ("detail2", second.as_str())],
-        ),
-    }
-}
-
 impl AppState {
     pub fn start_test_call(&mut self, cx: &mut Context<Self>) {
         if self.call.is_some() {
@@ -900,7 +875,7 @@ impl AppState {
                     self.camera_starting.set(None);
                     cx.notify();
                 }
-                self.raise_notice(localize_call_notice(&text), None, cx);
+                self.raise_notice(localize_notice(&text), None, cx);
                 return;
             }
             CallUpdate::WhiteboardUrl(url) => {

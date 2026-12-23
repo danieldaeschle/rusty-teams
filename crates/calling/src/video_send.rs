@@ -353,6 +353,19 @@ impl LocalVideo {
         self.quality = quality;
     }
 
+    /// Reopens a running camera only for another quality: opening it takes seconds.
+    pub fn change_video_quality(
+        &mut self,
+        quality: VideoQuality,
+        choice: &DeviceChoice,
+    ) -> Result<()> {
+        if self.quality == quality {
+            return Ok(());
+        }
+        self.quality = quality;
+        self.refresh_camera_capture(choice)
+    }
+
     pub fn set_motion(&mut self, motion: bool) {
         self.share_fps.store(
             if motion {
@@ -1841,6 +1854,31 @@ mod tests {
             video.camera_selection(&choice),
             CameraSelection::Saved(choice)
         );
+    }
+
+    #[tokio::test]
+    async fn a_running_camera_reopens_only_for_another_quality() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let hub = VideoHub::new(sender.clone());
+        let mut video = LocalVideo::new(
+            &crate::devices::shared_factory(),
+            VideoMode::Pattern,
+            hub.clone(),
+            sender,
+        );
+        let choice = DeviceChoice::SystemDefault;
+        video.set_video_quality(VideoQuality::P1080);
+        video.preview_camera(&choice).unwrap();
+        let opened = hub.camera_generation();
+        video
+            .change_video_quality(VideoQuality::P1080, &choice)
+            .unwrap();
+        assert_eq!(hub.camera_generation(), opened);
+        video
+            .change_video_quality(VideoQuality::P720, &choice)
+            .unwrap();
+        assert_ne!(hub.camera_generation(), opened);
+        assert!(video.camera_previewing());
     }
 
     #[tokio::test]

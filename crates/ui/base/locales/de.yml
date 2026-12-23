@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Nach Zeitplan pausiert"
     end_manual: "Manuelle Pause beenden"
     schedule_error: "Die wöchentliche Pause konnte nicht gespeichert werden."
+    turn_off_all: Alle Benachrichtigungen ausschalten
+    turn_off_all_detail: "Keine Toasts, Desktop-Benachrichtigungen, Töne, Klingeln, Besprechungserinnerungen oder blinkende Taskleiste. Ungelesen-Markierungen bleiben"
     flash_taskbar: Taskleiste bei Benachrichtigungen blinken lassen
     flash_taskbar_detail: "Bei neuen Nachrichten, bis Sie das Fenster öffnen"
     play_sounds: Töne bei Benachrichtigungen abspielen
@@ -1125,6 +1127,32 @@ calendar:
     add_calendar: Kalender hinzufügen
     my_calendars: Meine Kalender
     outlook_groups: Gruppen
+    people_calendars: "Kalender von Personen"
+    show_this_only: "Nur diesen anzeigen"
+    hide_calendar: "Diesen Kalender ausblenden"
+    people_not_saved: "Die Änderung wurde nicht in Ihrem Konto gespeichert."
+    person_not_loaded: "Dieser Kalender konnte nicht geladen werden."
+    color: "Farbe"
+    color_automatic: "Automatisch"
+    color_custom: "Benutzerdefiniert"
+    color_hue: "Farbton"
+    color_saturation: "Sättigung"
+    color_brightness: "Helligkeit"
+    move_up: "Nach oben"
+    move_down: "Nach unten"
+    move_to: "Verschieben nach"
+    rename_group: "Umbenennen"
+    delete_group: "Löschen"
+    delete_group_text: "Die Gruppe %{name} wird gelöscht."
+    new_group: "Neue Kalendergruppe"
+    group_name: "Gruppenname"
+    arrange_by_name: "Nach Name anordnen"
+    add_from_directory: "Aus Verzeichnis hinzufügen"
+    add_from_directory_hint: "Wählen Sie Personen aus Ihrer Organisation aus, um deren Kalender zu sehen."
+    add_other_calendar: "Andere Kalender"
+    merge: "Zusammenführen"
+    merge_tip: "Alle ausgewählten Kalender in einer Ansicht zeigen"
+    split_tip: "Kalender nebeneinander zeigen"
     outlook_no_access: Kein Zugriff
     show_all: Alle anzeigen
     show_fewer: Weniger anzeigen
@@ -2678,6 +2706,7 @@ switcher:
   message_in_conversation: "in %{conversation}"
   group_channels: "Kanäle"
   group_chat_subtitle: "Gruppenchat, %{count} Teilnehmende"
+  group_chat_with_member: "Gruppenchat mit %{name}, %{count} Teilnehmende"
   group_chats: "Chats"
   group_messages: "Nachrichten"
   group_people: "Personen"

@@ -1,16 +1,52 @@
+use store::folded_name;
+
+/// Case and accents are ignored.
 pub fn score(query: &str, candidate: &str) -> Option<i64> {
-    let query: Vec<char> = query
-        .to_lowercase()
+    let query: Vec<char> = folded_name(query)
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
     if query.is_empty() {
         return Some(0);
     }
-    let lowered: Vec<char> = candidate.to_lowercase().chars().collect();
+    let lowered: Vec<char> = folded_name(candidate).chars().collect();
     let plain = score_plain(&query, &lowered, false);
     let word_starts = score_plain(&query, &lowered, true);
     plain.max(word_starts)
+}
+
+/// The words of a query. Signs such as the ones in "c#" or "r&d" are part of their word.
+pub fn words(query: &str) -> impl Iterator<Item = &str> {
+    query
+        .split(|character: char| character.is_whitespace() || ",;.-_'’".contains(character))
+        .filter(|word| !word.is_empty())
+}
+
+/// Whether each word of the query starts a word of the candidate, both without case and accents.
+pub fn starts_words(folded_query: &str, folded_candidate: &str) -> bool {
+    let starts_a_word = |wanted: &str| {
+        folded_candidate.match_indices(wanted).any(|(index, _)| {
+            let before = folded_candidate[..index].chars().next_back();
+            before.is_none_or(|character| !character.is_alphanumeric())
+        })
+    };
+    words(folded_query).next().is_some() && words(folded_query).all(starts_a_word)
+}
+
+/// Whether the query is made of the first letters of words in order, as in "cw" or "annalena".
+pub fn is_made_of_word_starts(folded_query: &str, folded_candidate: &str) -> bool {
+    let query: Vec<char> = words(folded_query).flat_map(str::chars).collect();
+    let mut found_up_to = vec![0];
+    for word in words(folded_candidate) {
+        for start in found_up_to.clone() {
+            let letters = query[start..].iter().zip(word.chars());
+            let shared = letters.take_while(|(wanted, letter)| **wanted == *letter);
+            found_up_to.extend((start + 1..).zip(shared).map(|(end, _)| end));
+        }
+        found_up_to.sort_unstable();
+        found_up_to.dedup();
+    }
+    !query.is_empty() && found_up_to.contains(&query.len())
 }
 
 fn is_word_start(candidate: &[char], index: usize) -> bool {
@@ -128,7 +164,36 @@ mod tests {
     }
 
     #[test]
-    fn case_is_ignored() {
+    fn case_and_accents_are_ignored() {
         assert!(score("ALPHA", "alpha").is_some());
+        assert_eq!(score("elodie", "Élodie"), score("elodie", "Elodie"));
+        assert_eq!(score("Müller", "Muller"), score("muller", "Muller"));
+    }
+
+    #[test]
+    fn initials_and_joined_names_are_made_of_word_starts() {
+        assert!(is_made_of_word_starts("cw", "christoph maria wiechert"));
+        assert!(is_made_of_word_starts("chwie", "christoph wiechert"));
+        assert!(is_made_of_word_starts("obrien", "conan o'brien"));
+        assert!(is_made_of_word_starts("annalena", "anna lena berg"));
+        assert!(!is_made_of_word_starts("js", "jonas"));
+        assert!(!is_made_of_word_starts("berg", "ada lindberg"));
+        assert!(!is_made_of_word_starts("wc", "christoph wiechert"));
+        assert!(!is_made_of_word_starts("c#", "carl berg"));
+        assert!(!is_made_of_word_starts(" ", "carl berg"));
+    }
+
+    #[test]
+    fn word_starts_need_every_word_of_the_query() {
+        assert!(starts_words("love ada", "ada lovelace"));
+        assert!(starts_words("marie-e", "marie-elodie petit"));
+        assert!(starts_words("o'bri", "conan o'brien"));
+        assert!(!starts_words("lace", "ada lovelace"));
+        assert!(!starts_words(":)", "ada lovelace"));
+        assert!(starts_words("lovelace, ada", "ada lovelace"));
+        assert!(starts_words("c#", "the c# guild"));
+        assert!(!starts_words("c#", "carl berg"));
+        assert!(!starts_words("r&d", "rita dunn"));
+        assert!(!starts_words("ada grace", "ada lovelace"));
     }
 }

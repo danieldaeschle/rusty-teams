@@ -24,6 +24,7 @@ pub struct MediaNegotiator {
     own_offer_pending: bool,
     same_peer_offer_pending: bool,
     path_before_server_escalation: Option<MediaPath>,
+    path_before_own_answer: Option<MediaPath>,
 }
 
 impl Default for MediaNegotiator {
@@ -33,6 +34,7 @@ impl Default for MediaNegotiator {
             own_offer_pending: false,
             same_peer_offer_pending: false,
             path_before_server_escalation: None,
+            path_before_own_answer: None,
         }
     }
 }
@@ -93,6 +95,7 @@ impl MediaNegotiator {
             return MediaAction::Ignore;
         }
         self.own_offer_pending = false;
+        self.path_before_own_answer = Some(self.path);
         self.path = MediaPath::Mixer;
         MediaAction::ApplyOnNewPeer
     }
@@ -120,12 +123,16 @@ impl MediaNegotiator {
         }
     }
 
-    pub fn server_escalation_done(&mut self) {
+    pub fn escalation_done(&mut self) {
         self.path_before_server_escalation = None;
+        self.path_before_own_answer = None;
     }
 
     pub fn escalation_failed(&mut self) {
         self.own_offer_pending = false;
+        if let Some(path) = self.path_before_own_answer.take() {
+            self.path = path;
+        }
     }
 
     pub fn escalate_after_mixer_answer(&mut self) -> bool {
@@ -155,6 +162,10 @@ impl MediaNegotiator {
         if std::mem::take(&mut self.same_peer_offer_pending) {
             return RejectedOffer::SamePeer;
         }
+        self.reject_new_peer()
+    }
+
+    pub(crate) fn reject_new_peer(&mut self) -> RejectedOffer {
         if std::mem::take(&mut self.own_offer_pending) {
             return RejectedOffer::NewPeer;
         }
@@ -345,6 +356,18 @@ mod tests {
             negotiator.on_renegotiation(false, false),
             MediaAction::AnswerOnSamePeer
         );
+    }
+
+    #[test]
+    fn an_answered_mixer_offer_that_never_connects_restores_the_direct_path() {
+        let mut negotiator = MediaNegotiator::default();
+        negotiator.on_acceptance(false, true);
+        assert_eq!(negotiator.on_acceptance(true, true), MediaAction::Escalate);
+        assert_eq!(negotiator.on_media_answer(), MediaAction::ApplyOnNewPeer);
+        assert_eq!(negotiator.path(), MediaPath::Mixer);
+        negotiator.escalation_failed();
+        assert_eq!(negotiator.path(), MediaPath::Direct);
+        assert!(negotiator.begin_same_peer_offer());
     }
 
     #[test]

@@ -52,7 +52,41 @@ pub(super) async fn promote_escalation(
     // Whatever stopped the preview also turned the button off: drop the queued start.
     s.start_camera_pending =
         queued_camera_holds(s.start_camera_pending, s.local_video.camera_previewing());
-    if camera_may_start(s.start_camera_pending, s.next.is_some(), possible) {
+    let start_camera = camera_may_start(s.start_camera_pending, s.next.is_some(), possible);
+    // A successful escalation clears deferred changes. On failure the direct peer still needs the stop.
+    let another_offer_pending =
+        s.next.is_some() || s.same_peer.is_some() || s.glare_resend.is_some();
+    let retry_dispatch = s
+        .share_stop_dispatch_retry
+        .is_some_and(|at| at <= Instant::now());
+    if s.local_video.sharing() {
+        s.deferred_changes
+            .retain(|change| *change != Change::Share(false));
+        s.share_stop_dispatch_retry = None;
+    } else if s.negotiator.path() == MediaPath::Direct
+        && !start_camera
+        && !another_offer_pending
+        && (retry_dispatch || s.deferred_changes.contains(&Change::Share(false)))
+        && !control.camera_start_waits()
+    {
+        take_share_stop_retry(&mut s.deferred_changes, false);
+        s.share_stop_dispatch_retry = None;
+        match commands::try_offer_share_stop(s, timeline, Some(control)).await {
+            Ok(()) => {}
+            Err(Error::Cancelled) if control.end_meeting_next() => return Ok(DriveStep::Stay),
+            Err(Error::Cancelled) => {
+                return Ok(commands::hangup(s, live, control, timeline, state).await);
+            }
+            Err(error) => {
+                timeline.record("share offer failed", error.to_string());
+                if !retry_dispatch {
+                    // Only a failed dispatch gets a second attempt.
+                    s.share_stop_dispatch_retry = Some(Instant::now() + SHARE_STOP_RETRY_DELAY);
+                }
+            }
+        }
+    }
+    if start_camera {
         s.start_camera_pending = false;
         control.defer(CallCommand::SetCamera(true));
     }
@@ -98,7 +132,8 @@ pub(super) async fn promote_escalation(
             "new peer connection connected, old one dropped",
         );
         s.deferred_changes.clear();
-        s.negotiator.server_escalation_done();
+        s.share_stop_dispatch_retry = None;
+        s.negotiator.escalation_done();
         if s.is_meeting && s.local_hold {
             // Confirm the latest request on the replacement leg.
             s.meeting_hold.on_new_peer();
@@ -464,6 +499,20 @@ pub(super) async fn on_callback(
                     });
                 }
                 MediaAction::Escalate => {
+                    defer_share_stop_resend(&mut s.glare_resend, &mut s.deferred_changes);
+                    if !s.local_video.has_share_line()
+                        && s.same_peer
+                            .take_if(|offer| offer.change == Change::Share(false))
+                            .is_some()
+                    {
+                        // The share line has ended here. Hold the stop back during the
+                        // upgrade: the direct peer needs it only when the upgrade fails.
+                        s.same_peer_deadline = None;
+                        s.same_peer_grace_until = None;
+                        s.negotiator.same_peer_offer_failed();
+                        rollback_offer(&s.current.peer).await;
+                        s.deferred_changes.push(Change::Share(false));
+                    }
                     let pending = escalate(
                         &s.factory,
                         &s.grant,
@@ -751,7 +800,8 @@ pub(super) async fn on_callback(
                             }
                         }
                         share_carry_failed(s, options, live, control, timeline);
-                        if s.layout == Layout::OneToOne {
+                        if s.layout == Layout::OneToOne && s.negotiator.path() != MediaPath::Direct
+                        {
                             s.start_camera_pending = false;
                             drop_local_media(&mut s.local_video, control);
                             // Its capture is gone: starting it later would capture
@@ -884,9 +934,11 @@ pub(super) async fn on_callback(
                                     close_pending_peer(&session.peer);
                                     if s.next.is_none() {
                                         s.negotiator.server_escalation_failed();
-                                        for change in s.deferred_changes.drain(..) {
-                                            undo_change(change, &mut s.local_video, control);
-                                        }
+                                        undo_deferred_changes(
+                                            &mut s.deferred_changes,
+                                            &mut s.local_video,
+                                            control,
+                                        );
                                     }
                                     // The server may have applied the answer: tell it this peer
                                     // is gone, as when the answer could not be built.
@@ -909,9 +961,11 @@ pub(super) async fn on_callback(
                         Err(error) => {
                             if s.next.is_none() {
                                 s.negotiator.server_escalation_failed();
-                                for change in s.deferred_changes.drain(..) {
-                                    undo_change(change, &mut s.local_video, control);
-                                }
+                                undo_deferred_changes(
+                                    &mut s.deferred_changes,
+                                    &mut s.local_video,
+                                    control,
+                                );
                             }
                             if let Some(url) = &rejection_link {
                                 let _ = s
@@ -1413,22 +1467,14 @@ pub(super) async fn on_callback(
                 resend.at = Instant::now();
             }
         }
-        Ok(CallEvent::Rejection(_))
-            if !s
-                .same_peer
+        Ok(CallEvent::Rejection(body)) => match reject_matching_offer(
+            &mut s.negotiator,
+            &path,
+            s.same_peer
                 .as_ref()
-                .is_some_and(|pending| answers_offer(&path, &pending.reply_tags))
-                && !s
-                    .next
-                    .as_ref()
-                    .is_some_and(|pending| answers_offer(&path, &pending.reply_tags)) =>
-        {
-            timeline.record(
-                "rejection ignored",
-                "it names an offer that is no longer pending",
-            );
-        }
-        Ok(CallEvent::Rejection(body)) => match s.negotiator.on_rejection() {
+                .map(|pending| pending.reply_tags.as_slice()),
+            s.next.as_ref().map(|pending| pending.reply_tags.as_slice()),
+        ) {
             RejectedOffer::SamePeer => {
                 s.same_peer_deadline = None;
                 s.same_peer_grace_until = None;
@@ -1459,7 +1505,7 @@ pub(super) async fn on_callback(
                     }
                 }
                 share_carry_failed(s, options, live, control, timeline);
-                if s.layout == Layout::OneToOne {
+                if s.layout == Layout::OneToOne && s.negotiator.path() != MediaPath::Direct {
                     s.start_camera_pending = false;
                     drop_local_media(&mut s.local_video, control);
                     // Its capture is gone: starting it later would capture
@@ -1471,7 +1517,10 @@ pub(super) async fn on_callback(
                     "offer rejected, staying on the old peer connection",
                 );
             }
-            RejectedOffer::None => {}
+            RejectedOffer::None => timeline.record(
+                "rejection ignored",
+                "it names an offer that is no longer pending",
+            ),
         },
         Ok(CallEvent::MediaAcknowledgement(ack)) => {
             let tag = callback_tag(&path).unwrap_or_default();

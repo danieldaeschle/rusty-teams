@@ -15,11 +15,69 @@ use chatsvc::{
 };
 
 use crate::CalendarState;
+use crate::call::calendar_prefs::save_calendar_prefs;
 use crate::runtime;
 
+fn own_calendars_shown(accounts: &CalendarAccounts) -> bool {
+    accounts.outlook_selected
+        || accounts.outlook_calendars.iter().any(|c| c.selected)
+        || accounts
+            .google_accounts
+            .iter()
+            .any(|account| account.calendars.iter().any(|c| c.selected))
+        || accounts
+            .caldav_accounts
+            .iter()
+            .any(|account| account.calendars.iter().any(|c| c.selected))
+        || accounts.ics_subscriptions.iter().any(|c| c.selected)
+}
+
+fn turn_own_calendars_off(accounts: &mut CalendarAccounts) {
+    accounts.outlook_selected = false;
+    for calendar in &mut accounts.outlook_calendars {
+        calendar.selected = false;
+    }
+    for account in &mut accounts.google_accounts {
+        for calendar in &mut account.calendars {
+            calendar.selected = false;
+        }
+    }
+    for account in &mut accounts.caldav_accounts {
+        for calendar in &mut account.calendars {
+            calendar.selected = false;
+        }
+    }
+    for subscription in &mut accounts.ics_subscriptions {
+        subscription.selected = false;
+    }
+}
+
 impl CalendarState {
+    /// The accounts as the calendar shows them: hidden own calendars are not ticked.
     pub fn calendar_accounts(&self) -> CalendarAccounts {
-        load_calendar_accounts(&self.store)
+        let mut accounts = load_calendar_accounts(&self.store);
+        if self.calendar_prefs.own_hidden {
+            turn_own_calendars_off(&mut accounts);
+        }
+        accounts
+    }
+
+    /// The stored accounts for a change of a tick, and whether the own calendars were hidden.
+    /// The change shows them again with the ticks they had, so none drops out of the agenda and
+    /// the reminders unasked. A hidden calendar looks unticked: a click on it means on.
+    fn accounts_to_tick(&mut self) -> (CalendarAccounts, bool) {
+        let hidden = self.calendar_prefs.own_hidden;
+        self.set_own_hidden(false);
+        (load_calendar_accounts(&self.store), hidden)
+    }
+
+    fn set_own_hidden(&mut self, hidden: bool) {
+        // The newest choice counts: a "Show this only" that fails later leaves it alone.
+        self.people_calendars.hidden_by_only = None;
+        if self.calendar_prefs.own_hidden != hidden {
+            self.calendar_prefs.own_hidden = hidden;
+            save_calendar_prefs(&self.store, &self.calendar_prefs);
+        }
     }
 
     pub fn google_connect_pending(&self) -> Option<&str> {
@@ -57,6 +115,7 @@ impl CalendarState {
         cx.spawn(async move |this, cx| match connecting.await {
             Ok(Ok(_)) => {
                 this.update(cx, |state, cx| {
+                    state.set_own_hidden(false);
                     state.raise_notice(tr("settings.calendar.caldav_connected"), cx);
                     state.refresh_calendar(cx);
                     state.forget_calendar_cache();
@@ -100,14 +159,14 @@ impl CalendarState {
         calendar_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let mut accounts = load_calendar_accounts(&self.store);
+        let (mut accounts, hidden) = self.accounts_to_tick();
         if let Some(calendar) = accounts.caldav_account_mut(account_id).and_then(|account| {
             account
                 .calendars
                 .iter_mut()
                 .find(|calendar| calendar.id == calendar_id)
         }) {
-            calendar.selected = !calendar.selected;
+            calendar.selected = hidden || !calendar.selected;
         }
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
@@ -132,6 +191,7 @@ impl CalendarState {
         cx.spawn(async move |this, cx| match connecting.await {
             Ok(Ok(_)) => {
                 this.update(cx, |state, cx| {
+                    state.set_own_hidden(false);
                     state.raise_notice(tr("settings.calendar.ics_connected"), cx);
                     state.refresh_calendar(cx);
                     state.forget_calendar_cache();
@@ -169,13 +229,13 @@ impl CalendarState {
         subscription_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let mut accounts = load_calendar_accounts(&self.store);
+        let (mut accounts, hidden) = self.accounts_to_tick();
         if let Some(subscription) = accounts
             .ics_subscriptions
             .iter_mut()
             .find(|subscription| subscription.id == subscription_id)
         {
-            subscription.selected = !subscription.selected;
+            subscription.selected = hidden || !subscription.selected;
         }
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
@@ -212,14 +272,14 @@ impl CalendarState {
         calendar_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let mut accounts = load_calendar_accounts(&self.store);
+        let (mut accounts, hidden) = self.accounts_to_tick();
         if let Some(calendar) = accounts.google_account_mut(account_id).and_then(|account| {
             account
                 .calendars
                 .iter_mut()
                 .find(|calendar| calendar.id == calendar_id)
         }) {
-            calendar.selected = !calendar.selected;
+            calendar.selected = hidden || !calendar.selected;
         }
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
@@ -235,7 +295,7 @@ impl CalendarState {
         on: bool,
         cx: &mut Context<Self>,
     ) {
-        let mut accounts = load_calendar_accounts(&self.store);
+        let (mut accounts, _) = self.accounts_to_tick();
         if let Some(account) = accounts.google_account_mut(account_id) {
             for calendar in &mut account.calendars {
                 calendar.selected = on;
@@ -247,8 +307,8 @@ impl CalendarState {
     }
 
     pub fn toggle_outlook_calendar_selected(&mut self, cx: &mut Context<Self>) {
-        let mut accounts = load_calendar_accounts(&self.store);
-        accounts.outlook_selected = !accounts.outlook_selected;
+        let (mut accounts, hidden) = self.accounts_to_tick();
+        accounts.outlook_selected = hidden || !accounts.outlook_selected;
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.forget_calendar_cache();
@@ -263,13 +323,13 @@ impl CalendarState {
         group: bool,
         cx: &mut Context<Self>,
     ) {
-        let mut accounts = load_calendar_accounts(&self.store);
+        let (mut accounts, hidden) = self.accounts_to_tick();
         if let Some(calendar) = accounts
             .outlook_calendars
             .iter_mut()
             .find(|calendar| calendar.id == calendar_id && calendar.group == group)
         {
-            calendar.selected = !calendar.selected;
+            calendar.selected = hidden || !calendar.selected;
         }
         self.save_outlook_selection(&accounts, cx);
     }
@@ -282,7 +342,7 @@ impl CalendarState {
         selected: bool,
         cx: &mut Context<Self>,
     ) {
-        let mut accounts = load_calendar_accounts(&self.store);
+        let (mut accounts, _) = self.accounts_to_tick();
         if !group {
             accounts.outlook_selected = selected;
         }
@@ -292,6 +352,25 @@ impl CalendarState {
             }
         }
         self.save_outlook_selection(&accounts, cx);
+    }
+
+    /// Whether any calendar besides the people's calendars is on.
+    pub fn own_calendars_shown(&self) -> bool {
+        own_calendars_shown(&self.calendar_accounts())
+    }
+
+    /// Leaves only the people's calendars in the grid. The own ones stay on for the agenda and
+    /// the reminders.
+    pub fn hide_own_calendars(&mut self, cx: &mut Context<Self>) {
+        if self.own_calendars_shown() {
+            self.set_own_hidden(true);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn show_own_calendars(&mut self, cx: &mut Context<Self>) {
+        self.set_own_hidden(false);
+        cx.notify();
     }
 
     fn save_outlook_selection(&mut self, accounts: &CalendarAccounts, cx: &mut Context<Self>) {
@@ -385,6 +464,7 @@ impl CalendarState {
                         state.google_connect_pending = None;
                         let mut args = std::collections::HashMap::new();
                         args.insert("email".to_owned(), email);
+                        state.set_own_hidden(false);
                         state.raise_notice(tr_args("settings.calendar.connected", &args), cx);
                         state.refresh_calendar(cx);
                         cx.notify();
@@ -478,4 +558,28 @@ async fn finish_google_connect(
     accounts.connect_google(account);
     save_calendar_accounts(&store, &accounts).map_err(|error| describe_store(&error))?;
     Ok(email)
+}
+
+#[cfg(test)]
+mod own_calendar_tests {
+    use super::*;
+
+    #[test]
+    fn turning_the_own_calendars_off_reaches_every_source() {
+        let mut accounts = CalendarAccounts {
+            outlook_calendars: vec![store::OutlookCalendarInfo::new(
+                "holidays", "Holidays", false,
+            )],
+            ics_subscriptions: vec![store::IcsSubscription {
+                id: "ics".into(),
+                url: "https://example.com/a.ics".into(),
+                summary: "Feed".into(),
+                selected: true,
+            }],
+            ..CalendarAccounts::default()
+        };
+        assert!(own_calendars_shown(&accounts));
+        turn_own_calendars_off(&mut accounts);
+        assert!(!own_calendars_shown(&accounts));
+    }
 }

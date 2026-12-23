@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Zamanlamaya göre duraklatıldı"
     end_manual: "Elle başlatılan duraklatmayı bitir"
     schedule_error: "Haftalık duraklatma kaydedilemedi."
+    turn_off_all: Tüm bildirimleri kapat
+    turn_off_all_detail: "Açılır bildirim, masaüstü bildirimi, ses, zil, toplantı hatırlatıcısı ve görev çubuğu yanıp sönmesi olmaz. Okunmamış rozetleri kalır"
     flash_taskbar: Bildirim geldiğinde görev çubuğunu yanıp söndür
     flash_taskbar_detail: Yeni iletilerde, pencereyi açana kadar
     play_sounds: Bildirimlerle birlikte ses çal
@@ -1125,6 +1127,32 @@ calendar:
     add_calendar: Takvim ekle
     my_calendars: Takvimlerim
     outlook_groups: Gruplar
+    people_calendars: "Kişilerin takvimleri"
+    show_this_only: "Yalnızca bunu göster"
+    hide_calendar: "Bu takvimi gizle"
+    people_not_saved: "Değişiklik hesabınıza kaydedilmedi."
+    person_not_loaded: "Bu takvim yüklenemedi."
+    color: "Renk"
+    color_automatic: "Otomatik"
+    color_custom: "Özel"
+    color_hue: "Ton"
+    color_saturation: "Doygunluk"
+    color_brightness: "Parlaklık"
+    move_up: "Yukarı taşı"
+    move_down: "Aşağı taşı"
+    move_to: "Şuraya taşı"
+    rename_group: "Yeniden adlandır"
+    delete_group: "Sil"
+    delete_group_text: "%{name} grubu silinecek."
+    new_group: "Yeni takvim grubu"
+    group_name: "Grup adı"
+    arrange_by_name: "Ada göre düzenle"
+    add_from_directory: "Dizinden ekle"
+    add_from_directory_hint: "Takvimlerini görmek için kuruluşunuzdan kişileri seçin."
+    add_other_calendar: "Diğer takvimler"
+    merge: "Birleştir"
+    merge_tip: "Seçili tüm takvimleri tek görünümde göster"
+    split_tip: "Takvimleri yan yana göster"
     outlook_no_access: Erişim yok
     show_all: Tümünü göster
     show_fewer: Daha az göster
@@ -2678,6 +2706,7 @@ switcher:
   message_in_conversation: "%{conversation} içinde"
   group_channels: Kanallar
   group_chat_subtitle: Grup sohbeti, %{count} katılımcı
+  group_chat_with_member: "%{name} ile grup sohbeti, %{count} katılımcı"
   group_chats: Sohbetler
   group_messages: İletiler
   group_people: Kişiler

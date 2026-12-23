@@ -1687,6 +1687,9 @@ impl AppState {
                 detail_changed |= self
                     .directory
                     .set_hide_offline_badge(&presence.user_id, hide_offline_badge);
+                detail_changed |= self
+                    .directory
+                    .set_device_type(&presence.user_id, presence.device_type.clone());
                 updates.push(PresenceUpdate {
                     user_id: presence.user_id,
                     availability: presence.availability,
@@ -2598,7 +2601,10 @@ impl AppState {
                     cx.notify();
                 }
             }
-            BackendEvent::LiveRetry(retry) => self.live_retry = Some(retry),
+            BackendEvent::LiveRetry(retry) => {
+                self.live_retry = Some(retry);
+                cx.notify();
+            }
             BackendEvent::Calls(launcher, session) => {
                 self.live_session = Some(session);
                 launcher.set_default_camera(self.call_camera.clone());

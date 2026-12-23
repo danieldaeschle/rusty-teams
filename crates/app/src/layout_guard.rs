@@ -292,10 +292,12 @@ pub(crate) mod frames {
     ];
     const AGENTS_LIST: &str = "shell/islands/sidebar/agents";
     const CALENDAR: &str = "shell/islands/calendar";
-    use crate::views::calendar_picker::{CALENDAR_PANE_TAG, MINI_MONTH_TAG};
+    use crate::views::calendar_picker::{
+        CALENDAR_PANE_TAG, MINI_MONTH_TAG, PEOPLE_FAILED_TAG, PERSON_LOADING_TAG,
+    };
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG,
-        CALENDAR_SPAN_BUTTON_TAG,
+        CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG, PEOPLE_LOADING_TAG, PEOPLE_NOTICE_TAG,
     };
     const CHAT_FILTER_TAGS: &[&str] = &[FILTER_TAG, FILTER_PILLS_TAG];
     const CHAT_FILTER_OPEN_TAGS: &[&str] = &[FILTER_INPUT_TAG, FILTER_EMPTY_TAG];
@@ -5097,6 +5099,170 @@ pub(crate) mod frames {
             f32::from(button.size.width) >= needed,
             "view button {button:?} has no room for its icon, arrow and padding ({needed} px)"
         );
+    }
+
+    /// A colleague's calendar stands beside the own one. Both keep readable days in a narrow
+    /// window: the row of calendars scrolls sideways and stays inside the calendar.
+    #[gpui_kit::test]
+    fn a_ticked_colleague_makes_the_calendar_scroll_sideways(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1024.), px(640.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        let bounds = |visual: &mut VisualTestContext, tag: &'static str| {
+            collect(visual, Some(tag));
+            visual.debug_bounds(tag).expect(tag)
+        };
+        let panels = bounds(&mut visual, CALENDAR_PANELS_TAG);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width, "one calendar fits");
+
+        let state = visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx)
+        });
+        let person =
+            visual.update(|_, cx| state.read(cx).people_calendars.list.people[0].id.clone());
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.toggle_person_calendar(&person, cx))
+        });
+        visual.run_until_parked();
+        assert_eq!(bounds(&mut visual, CALENDAR_PANELS_TAG), panels);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert!(
+            days.size.width > panels.size.width,
+            "{days:?} in {panels:?}"
+        );
+
+        // Merged, everyone shares one grid, which fits.
+        let merge = |visual: &mut VisualTestContext, on: bool| {
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    state.update_calendar_prefs(|prefs| prefs.merge_people = on, cx)
+                })
+            });
+            visual.run_until_parked();
+        };
+        merge(&mut visual, true);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width);
+        merge(&mut visual, false);
+
+        // "Show this only" leaves one calendar, which fits again.
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.show_only_person_calendar(&person, cx))
+        });
+        visual.run_until_parked();
+        assert!(!visual.update(|_, cx| state.read(cx).own_calendars_shown()));
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width);
+
+        // The own calendars stay on for the agenda and the reminders. A click on one shows them
+        // again, with the ticks they had.
+        let stored = |visual: &mut VisualTestContext| {
+            visual.update(|_, cx| {
+                let app = cx.global::<AppHandle>().0.clone();
+                store::load_calendar_accounts(&app.read(cx).store)
+            })
+        };
+        let kept = stored(&mut visual);
+        assert!(kept.outlook_selected);
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.toggle_outlook_calendar_selected(cx))
+        });
+        visual.run_until_parked();
+        assert_eq!(stored(&mut visual), kept);
+        assert!(visual.update(|_, cx| state.read(cx).calendar_accounts() == kept));
+    }
+
+    /// A list of people that did not load says so in the calendar list, also when there is no
+    /// earlier list to show.
+    #[gpui_kit::test]
+    fn a_failed_list_of_people_shows_in_the_calendar_list(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(PEOPLE_FAILED_TAG).is_none());
+
+        visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx).update(cx, |state, cx| {
+                state.people_calendars.list = Default::default();
+                state.people_calendars.list_failed = true;
+                cx.notify();
+            })
+        });
+        visual.run_until_parked();
+        collect(&mut visual, Some(PEOPLE_FAILED_TAG));
+        let pane = visual.debug_bounds(CALENDAR_PANE_TAG).expect("pane");
+        let failed = visual.debug_bounds(PEOPLE_FAILED_TAG).expect("notice");
+        assert!(
+            failed.left() >= pane.left() && failed.right() <= pane.right(),
+            "{failed:?} in {pane:?}"
+        );
+        assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_none());
+
+        // The narrow calendar has no list, so the grid says it.
+        visual.simulate_resize(size(px(900.), px(800.)));
+        visual.run_until_parked();
+        collect(&mut visual, Some(PEOPLE_NOTICE_TAG));
+        assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_none());
+        assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_some());
+    }
+
+    /// A colleague whose entries are still on their way is marked in every layout: an empty
+    /// calendar would look like free time.
+    #[gpui_kit::test]
+    fn a_colleagues_calendar_says_that_it_is_loading(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(PERSON_LOADING_TAG).is_none());
+        assert!(visual.debug_bounds(PEOPLE_LOADING_TAG).is_none());
+
+        // Ticked, but nothing was loaded for this id.
+        let state = visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx)
+        });
+        let unread = |visual: &mut VisualTestContext, id: &str| {
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    let person = &mut state.people_calendars.list.people[0];
+                    person.id = id.to_owned();
+                    person.selected = true;
+                    cx.notify();
+                })
+            });
+            visual.run_until_parked();
+        };
+        unread(&mut visual, "unread");
+        collect(&mut visual, Some(PERSON_LOADING_TAG));
+        let pane = visual.debug_bounds(CALENDAR_PANE_TAG).expect("pane");
+        let row = visual.debug_bounds(PERSON_LOADING_TAG).expect("row mark");
+        assert!(row.left() >= pane.left() && row.right() <= pane.right());
+        assert!(visual.debug_bounds(PEOPLE_LOADING_TAG).is_some());
+
+        // One grid without the list has neither a title nor a row to mark.
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.update_calendar_prefs(|prefs| prefs.merge_people = true, cx)
+            })
+        });
+        visual.simulate_resize(size(px(900.), px(800.)));
+        visual.run_until_parked();
+        // The change loaded the demo people again.
+        unread(&mut visual, "unread-again");
+        collect(&mut visual, Some(PEOPLE_LOADING_TAG));
+        assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_none());
+        assert!(visual.debug_bounds(PEOPLE_LOADING_TAG).is_some());
     }
 
     /// Opens Calls in the narrowest window at `zoom` and returns History's filters, each

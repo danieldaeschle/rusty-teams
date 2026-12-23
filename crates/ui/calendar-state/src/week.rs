@@ -495,6 +495,7 @@ impl CalendarState {
                 &store::load_calendar_accounts(&self.store),
                 monday,
             ));
+            self.load_demo_people(monday);
             if let Some(app) = self.app.upgrade() {
                 events.extend(app.read(cx).demo_meetings.iter().cloned());
             }
@@ -522,6 +523,7 @@ impl CalendarState {
             self.calendar_week.failures.clear();
             self.calendar_changed(cx);
         }
+        self.load_people_calendars((from, to), cx);
         // Grid load needs only the signed-in session, never the calling engine.
         let Some(engine) = self.engine(cx) else {
             self.calendar_week.pending = true;
