@@ -1602,7 +1602,7 @@ impl ServerHandler for TeamsTools {
     async fn on_custom_request(
         &self,
         request: CustomRequest,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CustomResult, ErrorData> {
         let supported = supports_cache_hints(&context);
         if request.method.starts_with("events/") {

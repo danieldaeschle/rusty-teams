@@ -723,7 +723,7 @@ async fn serves_mcp_events_poll_subscriptions() {
         )))
         .await
         .unwrap();
-    let ServerResult::CustomResult(listed) = listed else {
+    let rmcp::model::ServerResult::CustomResult(listed) = listed else {
         panic!("expected custom result");
     };
     assert_eq!(listed.0["resultType"], "complete");
@@ -743,7 +743,7 @@ async fn serves_mcp_events_poll_subscriptions() {
         )))
         .await
         .unwrap();
-    let ServerResult::CustomResult(start) = start else {
+    let rmcp::model::ServerResult::CustomResult(start) = start else {
         panic!("expected custom result");
     };
     assert_eq!(start.0["resultType"], "complete");
@@ -773,7 +773,7 @@ async fn serves_mcp_events_poll_subscriptions() {
         )))
         .await
         .unwrap();
-    let ServerResult::CustomResult(polled) = polled else {
+    let rmcp::model::ServerResult::CustomResult(polled) = polled else {
         panic!("expected custom result");
     };
     let events = polled.0["events"].as_array().unwrap();
