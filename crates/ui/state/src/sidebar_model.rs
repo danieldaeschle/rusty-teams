@@ -505,6 +505,14 @@ pub fn channel_unread(sidebar: &Sidebar, channel_id: &str) -> bool {
         .any(|channel| channel.id == channel_id && channel.unread)
 }
 
+pub fn channel_kind_of(sidebar: &Sidebar, channel_id: &str) -> ChannelKind {
+    sidebar
+        .teams
+        .iter()
+        .find(|team| team.channels.iter().any(|channel| channel.id == channel_id))
+        .map_or(ChannelKind::Posts, |team| channel_kind(team, channel_id))
+}
+
 pub fn any_unread_channel(sidebar: &Sidebar) -> bool {
     sidebar
         .teams
@@ -1104,6 +1112,19 @@ mod tests {
         assert_eq!(channel_kind(&entry, "a"), ChannelKind::Threads);
         assert_eq!(channel_kind(&entry, "b"), ChannelKind::Posts);
         assert_eq!(channel_kind(&entry, "unknown"), ChannelKind::Posts);
+    }
+
+    #[test]
+    fn a_channel_is_found_in_whichever_team_holds_it() {
+        let mut threads = team("t1", false, &["a"], &[]);
+        threads.threaded_channel_ids = vec!["a".to_owned()];
+        let sidebar = Sidebar {
+            teams: vec![team("t2", false, &["b"], &[]), threads],
+            ..Default::default()
+        };
+        assert_eq!(channel_kind_of(&sidebar, "a"), ChannelKind::Threads);
+        assert_eq!(channel_kind_of(&sidebar, "b"), ChannelKind::Posts);
+        assert_eq!(channel_kind_of(&sidebar, "unknown"), ChannelKind::Posts);
     }
 
     fn team(

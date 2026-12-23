@@ -103,11 +103,11 @@ use crate::read_state::ReadTrigger;
 use crate::render::hooks::{QuoteJump, with_quote_jump};
 use crate::rows::{
     Delivery, LocalImage, MessageRow, PendingReactions, Row, RowContext, StartInfo, flat_rows,
-    message_text, placeholder_rows, thread_list_rows, thread_rows,
+    message_text, placeholder_rows, thread_channel_rows, thread_list_rows, thread_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
-use crate::sidebar_model::Face;
+use crate::sidebar_model::{ChannelKind, Face};
 use crate::theme;
 use crate::translation::TranslationLine;
 use crate::typing::typing_tooltip;
@@ -433,6 +433,7 @@ struct RebuildPlan {
     missing_thread: bool,
     start: Option<StartInfo>,
     channel_post_order: ChannelPostOrder,
+    channel_kind: ChannelKind,
 }
 
 struct LoadedRecords {
@@ -510,7 +511,12 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
             }
         },
         ViewMode::ThreadList => (
-            thread_list_rows(records, context, has_older, plan.channel_post_order),
+            match plan.channel_kind {
+                ChannelKind::Threads => thread_channel_rows(records, context, has_older),
+                ChannelKind::Posts => {
+                    thread_list_rows(records, context, has_older, plan.channel_post_order)
+                }
+            },
             has_older,
         ),
         ViewMode::Thread(root_id) => (thread_rows(records, root_id, context), false),
