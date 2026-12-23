@@ -63,7 +63,12 @@ pub fn set_window_icon(window: &Window, png: &[u8]) {
     super::x11_input::set_window_icon(window, png);
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub fn set_window_icon(_window: &Window, _png: &[u8]) {
+    super::macos_badge::set_unbundled_dock_icon();
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn set_window_icon(_window: &Window, _png: &[u8]) {}
 
 pub fn window_minimized(_handle: NativeHandle) -> bool {
