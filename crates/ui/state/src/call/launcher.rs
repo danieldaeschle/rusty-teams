@@ -128,7 +128,12 @@ impl CallLauncher {
             if let Some(attempt) = attempt.take() {
                 attempt.abort();
             }
-            let attempt_done = self.starts.attempt_done.lock().expect("attempt_done lock").take();
+            let attempt_done = self
+                .starts
+                .attempt_done
+                .lock()
+                .expect("attempt_done lock")
+                .take();
             let previous = self.engine.borrow().clone();
             self.engine.send_replace(None);
             (previous, attempt_done)
@@ -226,65 +231,6 @@ impl CallLauncher {
         launcher
     }
 
-    /// Starts the personal Teams Free calling engine (`cpconv`, `edge.skype.com/trap/tokens`,
-    /// `go.trouter.skype.com`, `X-Skypetoken` via `PersonalCookieTransport`).
-    pub fn start_personal(
-        transport: Arc<dyn Transport>,
-        ringable: bool,
-        identity: calling::signaling::SelfIdentity,
-        on_event: impl Fn(EngineEvent) + Send + 'static,
-    ) -> Arc<CallLauncher> {
-        let launcher = Arc::new(CallLauncher {
-            engine: watch::channel(None).0,
-            starts: Arc::default(),
-            default_camera: Mutex::new(DeviceChoice::SystemDefault),
-            default_mic: Mutex::new(MicSettings::default()),
-            task: Mutex::new(None),
-            predecessor_done: watch::channel(true).1,
-        });
-        let running = launcher.clone();
-        let sessions = Arc::new(OnceCell::new());
-        let handle = crate::runtime::handle().spawn(async move {
-            let Some((engine, mut events)) = start_with_retry(
-                || {
-                    let transport = transport.clone();
-                    let sessions = sessions.clone();
-                    let identity = identity.clone();
-                    let running_for_attempt = running.clone();
-                    async move {
-                        let (engine, events) =
-                            start_personal_engine(transport, sessions, ringable, identity).await?;
-                        if !running_for_attempt.publish_started_engine(&engine) {
-                            engine.stop().await;
-                            return Err(calling::Error::Signaling("launcher cancelled".into()));
-                        }
-                        Ok((engine, events))
-                    }
-                },
-                &running.starts,
-                start_refused,
-                &START_RETRY_STEPS,
-                START_RETRY_STEADY,
-            )
-            .await
-            else {
-                return;
-            };
-            if running.starts.cancelled.load(Ordering::SeqCst) {
-                engine.stop().await;
-                return;
-            }
-            crate::diagnostics::record(
-                "calls: personal engine ready (personal trouter / cpconv)",
-            );
-            while let Some(event) = events.recv().await {
-                on_event(event);
-            }
-        });
-        *launcher.task.lock().expect("launcher task lock") = Some(handle);
-        launcher
-    }
-
     /// Starts the personal Teams Free calling engine from an already-verified personal
     /// `Session` (e.g. from `BackendEvent::PersonalSession`), preserving the shared revocation
     /// flag while giving `poll_session` its own page queue via `with_independent_page_queue()`.
@@ -363,9 +309,7 @@ impl CallLauncher {
                 engine.stop().await;
                 return;
             }
-            crate::diagnostics::record(
-                "calls: personal engine ready (personal trouter / cpconv)",
-            );
+            crate::diagnostics::record("calls: personal engine ready (personal trouter / cpconv)");
             while let Some(event) = events.recv().await {
                 on_event(event);
             }
@@ -814,8 +758,7 @@ async fn start_engine(
         .get_or_try_init(|| async move {
             let session =
                 Session::with_transport(transport.clone(), SessionConfig::for_app()).await?;
-            let poll_session =
-                Session::with_transport(transport, SessionConfig::for_app()).await?;
+            let poll_session = Session::with_transport(transport, SessionConfig::for_app()).await?;
             Ok::<_, calling::Error>((session, poll_session))
         })
         .await?
@@ -844,28 +787,6 @@ async fn start_engine(
     Ok((engine, events))
 }
 
-async fn start_personal_engine(
-    transport: Arc<dyn Transport>,
-    sessions: Arc<OnceCell<(Session, Session)>>,
-    ringable: bool,
-    identity: calling::signaling::SelfIdentity,
-) -> calling::Result<(
-    CallEngine,
-    tokio::sync::mpsc::UnboundedReceiver<EngineEvent>,
-)> {
-    let (session, poll_session) = sessions
-        .get_or_try_init(|| async move {
-            let session =
-                Session::with_transport(transport.clone(), SessionConfig::for_personal()).await?;
-            let poll_session =
-                Session::with_transport(transport, SessionConfig::for_personal()).await?;
-            Ok::<_, calling::Error>((session, poll_session))
-        })
-        .await?
-        .clone();
-    start_personal_engine_with_sessions(session, poll_session, ringable, identity).await
-}
-
 async fn start_personal_engine_with_sessions(
     session: Session,
     poll_session: Session,
@@ -890,9 +811,9 @@ async fn start_personal_engine_with_sessions(
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match recovery.recv().await {
-                Ok(detail) => {
-                    crate::diagnostics::record(format!("calls: personal trouter recovery: {detail}"))
-                }
+                Ok(detail) => crate::diagnostics::record(format!(
+                    "calls: personal trouter recovery: {detail}"
+                )),
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             }

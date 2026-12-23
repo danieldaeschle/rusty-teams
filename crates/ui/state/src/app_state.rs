@@ -1705,6 +1705,25 @@ impl AppState {
         }
     }
 
+    fn refresh_personal_call_launcher(
+        &mut self,
+        old_session_revoked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let call_active = self.call.is_some() || self.held_call.is_some();
+        if old_session_revoked && !call_active {
+            if let Some(launcher) = self.call_launcher.take() {
+                self.personal_call_stop = launcher.shutdown();
+            }
+            let had_rings = !self.rings.is_empty();
+            self.rings = Rings::default();
+            if had_rings {
+                cx.emit(AppEvent::Ring);
+            }
+        }
+        self.ensure_personal_call_launcher(cx);
+    }
+
     fn ensure_personal_call_launcher(&mut self, cx: &mut Context<Self>) {
         if self.call_launcher.is_some() {
             return;
@@ -1722,12 +1741,11 @@ impl AppState {
             object_id: chatsvc::personal::mri_for_user_id(&me.user_id),
             display_name: me.display_name.clone(),
         };
-        let (ring_tx, mut ring_rx) =
-            tokio::sync::mpsc::unbounded_channel::<calling::EngineEvent>();
+        let (ring_tx, mut ring_rx) = tokio::sync::mpsc::unbounded_channel::<calling::EngineEvent>();
         let after = self.personal_call_stop.take();
         let launcher = crate::call::launcher::CallLauncher::start_personal_from_session_after(
             session,
-            true,
+            !self.mode.read_only,
             identity,
             after,
             move |event| {
@@ -2935,6 +2953,10 @@ impl AppState {
                 self.relaunch_once(cx, "os sso refused", true, false);
             }
             BackendEvent::PersonalSession(session) => {
+                let old_session_revoked = self
+                    .personal_session
+                    .as_ref()
+                    .is_some_and(session::Session::is_revoked);
                 self.personal_session = Some(session.clone());
                 let waiting = self.directory.waiting_presence_ids();
                 // One request per batch: a failed one must not discard what the others found. An id
@@ -2948,15 +2970,7 @@ impl AppState {
                 }
                 self.resend_pending_receipts(&session);
                 self.start_personal_realtime(session.clone(), cx);
-                if let Some(launcher) = self.call_launcher.take() {
-                    self.personal_call_stop = launcher.shutdown();
-                }
-                let had_rings = !self.rings.is_empty();
-                self.rings = Rings::default();
-                if had_rings {
-                    cx.emit(AppEvent::Ring);
-                }
-                self.ensure_personal_call_launcher(cx);
+                self.refresh_personal_call_launcher(old_session_revoked, cx);
                 self.resend_outbox(cx);
                 cx.emit(AppEvent::Directory);
             }
@@ -3636,6 +3650,53 @@ mod tests {
         app.read_with(cx, |state, _| {
             assert_eq!(state.quick_view, None);
             assert!(state.pending_jump.is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn repeated_personal_session_events_keep_live_launcher(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let first_session = super::test_engine(store.clone()).remote().session().clone();
+        let next_session = super::test_engine(store.clone()).remote().session().clone();
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            state.directory.me = Some(Person {
+                user_id: "me-id".into(),
+                display_name: "Me".into(),
+            });
+            state.personal_session = Some(first_session.clone());
+            state.refresh_personal_call_launcher(false, cx);
+            let first = state
+                .call_launcher
+                .clone()
+                .expect("first PersonalSession starts launcher");
+            state.personal_session = Some(first_session.clone());
+            state.refresh_personal_call_launcher(false, cx);
+            let second = state
+                .call_launcher
+                .clone()
+                .expect("second PersonalSession keeps launcher");
+            assert!(
+                Arc::ptr_eq(&first, &second),
+                "reconnect PersonalSession must keep the live launcher"
+            );
+            first_session.revoke();
+            let old_revoked = state
+                .personal_session
+                .as_ref()
+                .is_some_and(session::Session::is_revoked);
+            state.personal_session = Some(next_session);
+            state.refresh_personal_call_launcher(old_revoked, cx);
+            let replaced = state
+                .call_launcher
+                .clone()
+                .expect("revoked PersonalSession replaces launcher");
+            assert!(
+                !Arc::ptr_eq(&first, &replaced),
+                "revoked PersonalSession must replace the launcher"
+            );
+            let _ = replaced.shutdown();
         });
     }
 
