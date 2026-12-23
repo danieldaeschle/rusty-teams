@@ -245,6 +245,9 @@ settings:
     confirm_quit_in_call_detail_macos: "當按下 ⌘Q、選單列的「結束」或關閉視窗將會掛斷進行中的通話時先確認"
     ask_where_to_save: 一律詢問檔案的儲存位置
     ask_where_to_save_detail: 每次下載檔案時顯示儲存對話方塊。關閉時直接存到「下載項目」資料夾
+    away_after: "無操作多久後顯示為離開"
+    away_after_detail: "沒有鍵盤或滑鼠輸入多久後，您的狀態會變為「離開」。選擇「永不」時，只要應用程式在執行，即使螢幕已鎖定，也會維持「有空」"
+    away_after_never: "永不"
     sign_in_browser: Teams 工作階段瀏覽器
     sign_in_browser_detail: "Teams 會在這個瀏覽器的獨立設定檔中執行，登入後會隱藏。選「自動」會使用您的預設瀏覽器（需為 Chromium 或 Firefox 核心）。變更後會重新啟動應用程式。"
     sign_in_browser_port_note: "此瀏覽器會保留本機偵錯連接埠開啟，這台電腦上的其他程式可能藉此控制您的 Teams 工作階段。改用 Chromium 核心瀏覽器可避免此情況。"

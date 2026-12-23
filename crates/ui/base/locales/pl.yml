@@ -245,6 +245,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Pyta, zanim ⌘Q, Zakończ na pasku menu lub zamknięcie okna przerwie trwające połączenie"
     ask_where_to_save: Zawsze pytaj, gdzie zapisać pliki
     ask_where_to_save_detail: Pokazuje okno zapisu dla każdego pobieranego pliku. Wyłączone zapisuje w folderze Pobrane
+    away_after: "Pokazuj mnie jako Nieobecny po"
+    away_after_detail: "Czas bez użycia klawiatury lub myszy, po którym status zmieni się na Nieobecny. Nigdy zachowuje status Dostępny, dopóki aplikacja działa, także przy zablokowanym ekranie"
+    away_after_never: "Nigdy"
     sign_in_browser: Przeglądarka sesji Teams
     sign_in_browser_detail: "Teams działa we własnym profilu tej przeglądarki, ukrytym po zalogowaniu. Automatycznie wybiera domyślną przeglądarkę, jeśli opiera się na Chromium lub Firefoksie. Zmiana uruchamia aplikację ponownie."
     sign_in_browser_port_note: "Ta przeglądarka utrzymuje otwarty lokalny port debugowania, przez który inne programy na tym komputerze mogą sterować Twoją sesją Teams. Przeglądarka oparta na Chromium tego unika."
