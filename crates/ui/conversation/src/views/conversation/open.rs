@@ -1047,7 +1047,7 @@ impl ConversationView {
                 .collect()
         };
         if in_feed {
-            place_local_rows(&mut rows, local, plan.channel_post_order);
+            place_local_rows(&mut rows, local, plan.channel_post_order, plan.channel_kind);
         } else {
             rows.extend(local.into_iter().map(|row| Row::Message(Box::new(row))));
         }
