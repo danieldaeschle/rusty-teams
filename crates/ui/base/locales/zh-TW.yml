@@ -954,6 +954,7 @@ calls:
     without_video: "%{count} 位未開啟視訊"
   mini:
     back_to_call: "返回通話"
+    hide: "隱藏"
   options:
     attendee_camera: "允許出席者使用攝影機"
     attendee_mic: "允許出席者使用麥克風"

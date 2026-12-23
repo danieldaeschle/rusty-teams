@@ -954,6 +954,7 @@ calls:
     without_video: "%{count} without video"
   mini:
     back_to_call: "Back to call"
+    hide: "Hide"
   options:
     attendee_camera: "Allow camera for attendees"
     attendee_mic: "Allow mic for attendees"

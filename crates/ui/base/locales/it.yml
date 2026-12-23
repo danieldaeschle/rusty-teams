@@ -954,6 +954,7 @@ calls:
     without_video: "%{count} senza video"
   mini:
     back_to_call: Torna alla chiamata
+    hide: Nascondi
   options:
     attendee_camera: Consenti la fotocamera ai partecipanti
     attendee_mic: Consenti il microfono ai partecipanti

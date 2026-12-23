@@ -954,6 +954,7 @@ calls:
     without_video: Görüntüsüz %{count} kişi
   mini:
     back_to_call: Aramaya dön
+    hide: Gizle
   options:
     attendee_camera: Katılımcılar için kameraya izin ver
     attendee_mic: Katılımcılar için mikrofona izin ver

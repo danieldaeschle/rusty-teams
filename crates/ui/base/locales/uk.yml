@@ -954,6 +954,7 @@ calls:
     without_video: "Без відео: %{count}"
   mini:
     back_to_call: "Повернутися до виклику"
+    hide: "Сховати"
   options:
     attendee_camera: "Дозволити камеру учасникам"
     attendee_mic: "Дозволити мікрофон учасникам"

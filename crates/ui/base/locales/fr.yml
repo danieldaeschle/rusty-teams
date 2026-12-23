@@ -954,6 +954,7 @@ calls:
     without_video: "%{count} sans vidéo"
   mini:
     back_to_call: "Retour à l'appel"
+    hide: "Masquer"
   options:
     attendee_camera: "Autoriser la caméra pour les participants"
     attendee_mic: "Autoriser le micro pour les participants"
