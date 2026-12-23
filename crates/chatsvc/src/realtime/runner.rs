@@ -163,6 +163,7 @@ impl Attached {
         let control = self.control.clone();
         let stop_expression = self.stop_expression.clone();
         let script_identifier = self.script_identifier.clone();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let _ = tokio::time::timeout(STOP_STEP_TIMEOUT, control.evaluate(&stop_expression))
                 .await;
@@ -171,9 +172,10 @@ impl Attached {
                 control.remove_injected_script(&script_identifier),
             )
             .await;
+            let _ = done_tx.send(());
         });
         track_pending_cleanup(task);
-        wait_pending_cleanup().await;
+        let _ = done_rx.await;
     }
 }
 
