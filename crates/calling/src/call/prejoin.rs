@@ -7,7 +7,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::teardown::poll_broker;
 use crate::CallEngine;
-use crate::roster::{Member, Roster};
+use crate::roster::{Member, Roster, snapshot_is_partial};
 use crate::signaling::{LeaveReason, MeetingTarget, Signaling};
 use crate::timeline::Timeline;
 use crate::trouter_events::{CallEvent, classify, decode_body};
@@ -37,13 +37,12 @@ impl PreviewRoster {
     fn update(&mut self, body: &Value, snapshot: bool, own_mri: &str) -> Option<Attendance> {
         let sequence = body["sequenceNumber"].as_u64();
         let snapshot = snapshot || body["type"] == "MultiPartyEndpoint";
-        // A snapshot covers everyone. A newer delta, however, may concern
-        // someone else: let Roster check member versions and departures.
         // An empty snapshot clears the list; an empty delta names no changes.
         let has_list = body["participants"]
             .as_object()
             .is_some_and(|people| snapshot || !people.is_empty());
-        let full_snapshot = snapshot && has_list;
+        let has_snapshot = snapshot && has_list;
+        let full_snapshot = has_snapshot && !snapshot_is_partial(body);
         // A full list can complete a count received at the same sequence.
         let stale_count = sequence
             .zip(self.count_sequence)
@@ -55,16 +54,19 @@ impl PreviewRoster {
         {
             return None;
         }
-        if full_snapshot {
+        if has_snapshot {
             // A sequenced snapshot can retain newer members from queued deltas.
-            if sequence.is_none() {
+            if full_snapshot && sequence.is_none() {
                 self.roster = Roster::default();
             }
             self.roster.apply_preview_snapshot(body);
-            self.snapshot_sequence = sequence.or(self.snapshot_sequence);
-            // A delayed full list can fill gaps between member deltas, but
-            // cannot replace a newer headcount that had no complete list.
-            self.complete = !stale_count || self.complete;
+            // A partial answer leaves queued names for omitted people valid.
+            // Roster checks versions and departures for everyone it listed.
+            if full_snapshot {
+                self.snapshot_sequence = sequence.or(self.snapshot_sequence);
+                // A delayed full list cannot replace a newer headcount.
+                self.complete = !stale_count || self.complete;
+            }
         } else if !self.roster.apply(body) && stale_count {
             return None;
         }
@@ -515,6 +517,33 @@ mod tests {
         assert_eq!(roster.update(&latest, false, ME).unwrap().count, 2);
         assert_eq!(roster.update(&delayed, true, ME).unwrap().count, 3);
         assert!(roster.update(&first, true, ME).is_none());
+    }
+
+    #[test]
+    fn a_partial_answer_allows_queued_names_only_for_people_it_omitted() {
+        let mut roster = PreviewRoster::default();
+        let answer = json!({"sequenceNumber":9, "participantCounts":{"totalParticipants":3},
+            "participants":{"8:orgid:me":{"state":"active"}, "gone":{"state":"inactive"}}});
+        let initial = roster.update(&answer, true, ME).unwrap();
+        assert_eq!(initial.count, 2);
+        assert!(initial.people.is_empty());
+
+        let queued = json!({"sequenceNumber":7, "participantCounts":{"totalParticipants":5},
+        "participants":{
+            "gone":{"state":"active","details":{"displayName":"Gone"}},
+            "a":{"state":"active","details":{"displayName":"Ana"}}
+        }});
+        let attendance = roster.update(&queued, false, ME).unwrap();
+        assert_eq!(attendance.count, 2);
+        assert_eq!(attendance.people.len(), 1);
+        assert_eq!(attendance.people[0].name, "Ana");
+
+        let full = json!({"type":"MultiPartyEndpoint","sequenceNumber":9,"participants":{}});
+        assert_eq!(
+            roster.update(&full, false, ME).unwrap(),
+            Attendance::default()
+        );
+        assert!(roster.update(&queued, false, ME).is_none());
     }
 
     #[test]
