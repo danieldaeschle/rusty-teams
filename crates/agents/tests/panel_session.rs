@@ -503,12 +503,24 @@ while True:
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "available_commands_update", "availableCommands": []}}})
             sys.exit(1)
         if "DIE_AFTER_WORK" in text:
-            # Starts on the question, with ECHO after echoing it in two parts, then dies before
-            # it answers.
-            if "ECHO" in text:
+            # Starts on the question, then dies before it answers. Before it starts, EMPTY_FIRST
+            # sends an empty user chunk, NOTE_FIRST a user message of its own, ECHO_CONTEXT
+            # echoes the prompt after context it adds, ECHO_LINES line by line without the line
+            # breaks, and ECHO in two parts.
+            user_parts = []
+            if "EMPTY_FIRST" in text:
+                user_parts.append("")
+            if "NOTE_FIRST" in text:
+                user_parts.append("a note the adapter adds")
+            if "ECHO_CONTEXT" in text:
+                user_parts.append("<context>The open file is main.rs.</context>\n" + text)
+            elif "ECHO_LINES" in text:
+                user_parts.extend(text.split("\n"))
+            elif "ECHO" in text:
                 half = len(text) // 2
-                for part in (text[:half], text[half:]):
-                    emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": part}}}})
+                user_parts.extend((text[:half], text[half:]))
+            for part in user_parts:
+                emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": part}}}})
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "working"}}}})
             sys.exit(1)
         if "DIE_AFTER_FILE_READ" in text or "DIE_AFTER_TERMINAL" in text:
@@ -1585,8 +1597,11 @@ async fn history_an_acp_agent_replays_after_loading_the_session_does_not_take_up
     // A continuation loads the session first. An agent that replays its conversation only after
     // answering `session/load` sends that history after the prompt was written: it is not work on
     // the prompt, also when the agent then dies before it read it, and the app keeps what the run
-    // carries. Its answer still counts. An agent that replays before answering, as ACP has it, or
-    // echoes the prompt, is counted at its first work.
+    // carries. Its answer still counts. Neither that history nor what follows it before a request
+    // is part of the answer, because the two cannot be told apart. An agent that replays before
+    // answering, as ACP has it, or echoes the prompt, also after context it adds, after an empty
+    // chunk or line by line, is counted at its first work, which is part of the answer. A user
+    // message of its own before it starts reads as history in a loaded session.
     for (session, prompt, completed, taken) in [
         ("acp-late-replay-1", "DIE_AFTER_COMMANDS", false, false),
         ("acp-late-replay-2", "DIE_AFTER_WORK", false, false),
@@ -1594,6 +1609,30 @@ async fn history_an_acp_agent_replays_after_loading_the_session_does_not_take_up
         ("acp-loaded-4", "DIE_AFTER_WORK", false, true),
         ("acp-with-history-5", "DIE_AFTER_WORK", false, true),
         ("acp-loaded-6", "ECHO_THEN_DIE_AFTER_WORK", false, true),
+        (
+            "acp-loaded-7",
+            "ECHO_CONTEXT_THEN_DIE_AFTER_WORK",
+            false,
+            true,
+        ),
+        (
+            "acp-loaded-8",
+            "EMPTY_FIRST_THEN_DIE_AFTER_WORK",
+            false,
+            true,
+        ),
+        (
+            "acp-loaded-9",
+            "ECHO_LINES_THEN_DIE_AFTER_WORK\n\nwith a second line",
+            false,
+            true,
+        ),
+        (
+            "acp-loaded-10",
+            "NOTE_FIRST_THEN_DIE_AFTER_WORK",
+            false,
+            false,
+        ),
     ] {
         let plan = resume_invocation(
             &profile,
@@ -1614,14 +1653,64 @@ async fn history_an_acp_agent_replays_after_loading_the_session_does_not_take_up
             "{session}: {:?}",
             out.status
         );
+        // What the run shows: its answer, its steps and its final text.
+        let mut shown = String::new();
+        if let RunStatus::Completed { final_text } = &out.status {
+            shown.push_str(final_text);
+        }
         let mut sent = 0;
         while let Ok(update) = rx.try_recv() {
-            sent += usize::from(update == RunUpdate::PromptSent);
+            match update {
+                RunUpdate::PromptSent => sent += 1,
+                RunUpdate::Event(
+                    RunEvent::Text(text) | RunEvent::Step(text) | RunEvent::Final(text),
+                ) => shown.push_str(&text),
+                _ => {}
+            }
         }
         assert_eq!(sent, usize::from(taken), "{session}");
+        assert!(!shown.contains("earlier"), "{session}: {shown}");
+        assert_eq!(
+            shown.contains("working"),
+            taken && prompt.contains("DIE_AFTER_WORK"),
+            "{session}: {shown}"
+        );
     }
     let loaded = std::fs::read_to_string(dir.path().join("load.log")).unwrap();
-    assert_eq!(loaded.lines().count(), 6, "{loaded}");
+    assert_eq!(loaded.lines().count(), 10, "{loaded}");
+
+    // A new session has no conversation to replay: a user message the agent sends before it
+    // starts does not hold back its work.
+    let plan = build_invocation(
+        &profile,
+        &action,
+        "NOTE_FIRST_THEN_DIE_AFTER_WORK",
+        "sid-new",
+        None,
+        None,
+    )
+    .unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (_stop, stop_rx) = oneshot::channel();
+    let out = run(plan, OutputFormat::Acp, tx, stop_rx).await;
+    assert!(
+        matches!(out.status, RunStatus::Failed { .. }),
+        "{:?}",
+        out.status
+    );
+    let mut sent = 0;
+    let mut answer = String::new();
+    while let Ok(update) = rx.try_recv() {
+        match update {
+            RunUpdate::PromptSent => sent += 1,
+            RunUpdate::Event(RunEvent::Text(text)) => answer.push_str(&text),
+            _ => {}
+        }
+    }
+    assert_eq!(sent, 1);
+    assert_eq!(answer, "working");
+    let loaded = std::fs::read_to_string(dir.path().join("load.log")).unwrap();
+    assert_eq!(loaded.lines().count(), 10, "{loaded}");
 }
 
 #[tokio::test]

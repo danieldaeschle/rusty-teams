@@ -1447,6 +1447,7 @@ pub(crate) async fn run_actor(
                     None,
                     false,
                     None,
+                    false,
                 )
                 .await;
                 let turn_accepted = matches!(outcome, PanelTurnOutcome::Completed { .. })
@@ -1549,22 +1550,38 @@ fn is_turn_update(params: &Value) -> bool {
 /// replays late. ACP has it replay that conversation before it answers `session/load`, where the
 /// handshake reads it. An agent that replays it after that answer sends it after the prompt was
 /// written, and a conversation starts with the user's side of a turn. So once the user's side of a
-/// turn that is not this prompt echoed came before any work, no update counts as work on the
-/// prompt: the history that follows cannot be told from the answer. The answer to the prompt and
-/// the agent's requests still count. A late replay that does not start with the user's side of a
-/// turn, such as the end of one that the answer to `session/load` overtook, is not told apart.
-#[derive(Default)]
+/// turn that does not carry this prompt came before any work, no update counts as work on the
+/// prompt, and none is part of the answer until a request shows the agent at work: the history
+/// that follows cannot be told from the answer. The reply to `session/prompt` and the agent's
+/// requests still count. A user message of the agent's own before its work is taken for history
+/// too. A late replay that does not start with the user's side of a turn, such as the end of one
+/// that the answer to `session/load` overtook, is not told apart. A new session has no
+/// conversation to replay.
 struct TakeUpWatch {
-    /// The text of the user's side of a turn that the agent sent since its last work.
+    /// The session was opened with `session/load`.
+    loaded: bool,
+    /// The text of the user's side of a turn that the agent sent since its last work, without
+    /// its whitespace.
     user_turn: Option<String>,
     /// The agent may be replaying the session's conversation.
     replaying: bool,
 }
 
 impl TakeUpWatch {
+    fn new(loaded: bool) -> Self {
+        Self {
+            loaded,
+            user_turn: None,
+            replaying: false,
+        }
+    }
+
     /// Whether `params`, a `session/update` of the turn's session, shows the agent at work on
     /// `prompt`.
     fn shows_work(&mut self, params: &Value, prompt: &str) -> bool {
+        if !self.loaded {
+            return is_turn_update(params);
+        }
         if self.replaying {
             return false;
         }
@@ -1573,18 +1590,17 @@ impl TakeUpWatch {
             .and_then(Value::as_str)
             == Some("user_message_chunk")
         {
-            // The prompt is one text block: other content is not this prompt.
-            let text = params
-                .pointer("/update/content")
+            let content = params.pointer("/update/content");
+            let text = content
                 .filter(|content| content.get("type").and_then(Value::as_str) == Some("text"))
                 .and_then(|content| content.get("text"))
                 .and_then(Value::as_str);
-            match text {
-                Some(text) => self
-                    .user_turn
-                    .get_or_insert_with(String::new)
-                    .push_str(text),
-                None => self.replaying = true,
+            // An empty chunk is no message. Other content than text starts the user's side of a
+            // turn but adds nothing to compare: the prompt is one text block, so a turn is its
+            // echo by its text alone.
+            if text.is_none_or(|text| !text.trim().is_empty()) {
+                let turn = self.user_turn.get_or_insert_with(String::new);
+                turn.extend(without_whitespace(text.unwrap_or_default()));
             }
             return false;
         }
@@ -1592,12 +1608,28 @@ impl TakeUpWatch {
             return false;
         }
         if let Some(user_turn) = self.user_turn.take()
-            && user_turn.trim() != prompt.trim()
+            && !echoes(&user_turn, prompt)
         {
             self.replaying = true;
         }
         !self.replaying
     }
+}
+
+/// Whether the user's side of a turn, `user_turn` without its whitespace, echoes `prompt`: it
+/// carries the prompt, also with context the agent added. Whitespace is not compared at all,
+/// because where the agent split the echo may stand for a line break it dropped or for nothing.
+fn echoes(user_turn: &str, prompt: &str) -> bool {
+    let prompt: String = without_whitespace(prompt).collect();
+    if prompt.is_empty() {
+        user_turn.is_empty()
+    } else {
+        user_turn.contains(&prompt)
+    }
+}
+
+fn without_whitespace(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().filter(|c| !c.is_whitespace())
 }
 
 /// True for a request an agent makes only while it works on a question: a permission for a tool
@@ -1620,6 +1652,8 @@ fn report_prompt_taken(prompt_sent: &mut Option<&mpsc::UnboundedSender<RunUpdate
 /// `session/prompt` without an error, or reported work on it ([`TakeUpWatch`]), asked a permission
 /// for it or asked for the client's files or terminals first.
 /// A prompt that was only written, and that the agent then failed or rejected, is not reported.
+/// `loaded_session` says the session was opened with `session/load`, whose conversation the agent
+/// may replay late; it is read only with `prompt_sent`.
 #[allow(clippy::too_many_arguments)]
 async fn run_single_turn(
     proc: &mut AcpProcess,
@@ -1630,6 +1664,7 @@ async fn run_single_turn(
     allowed_root: Option<&str>,
     allow_wakeups: bool,
     mut prompt_sent: Option<&mpsc::UnboundedSender<RunUpdate>>,
+    loaded_session: bool,
 ) -> (PanelTurnOutcome, bool, bool) {
     let prompt_id = match proc
         .writer
@@ -1678,7 +1713,7 @@ async fn run_single_turn(
     let mut emitted_thinking = false;
     let mut saw_tool_since_text = false;
     let mut saw_update = false;
-    let mut take_up = TakeUpWatch::default();
+    let mut take_up = TakeUpWatch::new(loaded_session);
     let mut interrupt_requested = false;
     let mut cancel_sent = false;
     let mut interrupt_deadline: Option<tokio::time::Instant> = None;
@@ -1902,13 +1937,17 @@ async fn run_single_turn(
                                     if prompt_sent.is_some() && take_up.shows_work(&params, prompt) {
                                         report_prompt_taken(&mut prompt_sent);
                                     }
-                                    handle_session_update(
-                                        &params,
-                                        &mut streamed_text,
-                                        &mut emitted_thinking,
-                                        &mut saw_tool_since_text,
-                                        events,
-                                    );
+                                    // History replayed late is not part of the answer either,
+                                    // until a request shows the agent at work on the prompt.
+                                    if prompt_sent.is_none() || !take_up.replaying {
+                                        handle_session_update(
+                                            &params,
+                                            &mut streamed_text,
+                                            &mut emitted_thinking,
+                                            &mut saw_tool_since_text,
+                                            events,
+                                        );
+                                    }
                                 }
                             }
                             IncomingMessage::Response { .. } | IncomingMessage::MalformedResponse { .. } => {}
@@ -2346,6 +2385,7 @@ pub(crate) async fn run_oneshot_action(
         allowed_root,
         supports_load,
         Some(&prompt_sent),
+        resume_session_id.is_some(),
     )
     .await;
     drop(prompt_sent);
@@ -2743,39 +2783,76 @@ mod tests {
             })
         }
         let text = |text: &str| json!({ "type": "text", "text": text });
+        let user = |content: Value| update("user_message_chunk", content);
         let answer = update("agent_message_chunk", text("an answer"));
-        let prompt = "This is a scheduled wake-up.";
+        let prompt = "This is a scheduled wake-up.\n\nContinue the user's task.";
 
         // Work at once, as a compliant agent sends it: the first answer chunk counts.
-        let mut watch = TakeUpWatch::default();
+        let mut watch = TakeUpWatch::new(true);
         assert!(!watch.shows_work(&update("available_commands_update", Value::Null), prompt));
         assert!(watch.shows_work(&answer, prompt));
 
-        // The prompt echoed, also in parts, is not history: the work after it counts.
-        let mut watch = TakeUpWatch::default();
-        assert!(!watch.shows_work(&update("user_message_chunk", text("This is a ")), prompt));
-        assert!(!watch.shows_work(
-            &update("user_message_chunk", text("scheduled wake-up.")),
-            prompt
-        ));
+        // The prompt echoed is not history: the work after it counts. Also in parts cut inside a
+        // word, line by line without the line breaks, after context the agent added, or after an
+        // empty chunk.
+        let echoed: [&[Value]; 5] = [
+            &[
+                user(text("This is a sched")),
+                user(text("uled wake-up.\n\nContinue the user's task.")),
+            ],
+            &[
+                user(text("This is a scheduled wake-up.")),
+                user(text("")),
+                user(text("Continue the user's task.")),
+            ],
+            &[user(text(&format!(
+                "<context>The open file is main.rs.</context>\n{prompt}\n(Sent from the editor.)"
+            )))],
+            &[user(text("")), user(text(" \n")), user(text(prompt))],
+            &[
+                user(json!({ "type": "image", "data": "", "mimeType": "image/png" })),
+                user(text(prompt)),
+            ],
+        ];
+        for (case, chunks) in echoed.iter().enumerate() {
+            let mut watch = TakeUpWatch::new(true);
+            for chunk in *chunks {
+                assert!(!watch.shows_work(chunk, prompt), "echo {case}");
+            }
+            assert!(watch.shows_work(&answer, prompt), "echo {case}");
+            assert!(!watch.replaying, "echo {case}");
+        }
+
+        // An empty chunk is no user's side of a turn: the work after it counts.
+        let mut watch = TakeUpWatch::new(true);
+        assert!(!watch.shows_work(&user(text("")), prompt));
         assert!(watch.shows_work(&answer, prompt));
 
         // An earlier question first: what follows is the session's history, never counted.
-        let mut watch = TakeUpWatch::default();
-        assert!(!watch.shows_work(
-            &update("user_message_chunk", text("earlier question")),
-            prompt
-        ));
+        let mut watch = TakeUpWatch::new(true);
+        assert!(!watch.shows_work(&user(text("earlier question")), prompt));
         assert!(!watch.shows_work(&answer, prompt));
+        assert!(watch.replaying);
         assert!(!watch.shows_work(&update("tool_call", Value::Null), prompt));
-        assert!(!watch.shows_work(&update("user_message_chunk", text(prompt)), prompt));
+        assert!(!watch.shows_work(&user(text(prompt)), prompt));
         assert!(!watch.shows_work(&answer, prompt));
 
-        // The user's side of a turn in other content than text is not this prompt either.
-        let mut watch = TakeUpWatch::default();
-        let image = json!({ "type": "image", "data": "", "mimeType": "image/png" });
-        assert!(!watch.shows_work(&update("user_message_chunk", image), prompt));
+        // Part of the prompt is not its echo either.
+        let mut watch = TakeUpWatch::new(true);
+        assert!(!watch.shows_work(&user(text("This is a scheduled wake-up.")), prompt));
         assert!(!watch.shows_work(&answer, prompt));
+
+        // The user's side of a turn in other content than text does not carry this prompt.
+        let mut watch = TakeUpWatch::new(true);
+        let image = json!({ "type": "image", "data": "", "mimeType": "image/png" });
+        assert!(!watch.shows_work(&user(image), prompt));
+        assert!(!watch.shows_work(&answer, prompt));
+
+        // A new session has no conversation to replay: its first work counts, whatever came first.
+        let mut watch = TakeUpWatch::new(false);
+        assert!(!watch.shows_work(&user(text("earlier question")), prompt));
+        assert!(watch.shows_work(&answer, prompt));
+        assert!(!watch.replaying);
     }
 
     #[test]

@@ -1509,6 +1509,10 @@ async fn read_until(stream: &mut TcpStream, done: impl Fn(&str) -> bool) -> Stri
     received
 }
 
+/// A call the server's token check let in, whose handler starts only after its run ended, is
+/// refused in `call_with_outcomes` and leaves the next run's draft alone. Its first check refuses
+/// it here; that `begin_write` refuses a token taken back between that check and the write is the
+/// hub test `a_write_let_in_before_its_run_ended_is_refused_once_its_token_is_taken_back`.
 #[tokio::test]
 async fn a_write_let_in_before_its_run_ended_does_not_replace_the_next_runs_draft() {
     let harness = Harness::start(true).await;
