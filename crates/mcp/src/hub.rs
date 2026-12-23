@@ -679,11 +679,13 @@ impl AgentHub {
         }
         let number = state.next_write;
         state.next_write += 1;
-        state
-            .writes
-            .entry(session_id.to_owned())
-            .or_default()
-            .insert(number);
+        // The call may name the session as it was called when the request came in.
+        let session_id = state
+            .renamed_sessions
+            .get(session_id)
+            .cloned()
+            .unwrap_or_else(|| session_id.to_owned());
+        state.writes.entry(session_id).or_default().insert(number);
         Some(WriteInFlight {
             hub: self.clone(),
             credential: credential.to_owned(),
@@ -3831,6 +3833,25 @@ mod tests {
         tokio::time::timeout(long, hub.writes_settled("s2", mark))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_write_that_names_a_renamed_session_counts_for_the_id_it_has_now() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let token = hub.session_token("s1");
+        // The request came in as "s1"; its handler starts after the CLI renamed the session twice.
+        hub.rename_session("s1", "s2", true);
+        hub.rename_session("s2", "s3", true);
+        let write = hub.begin_write("s1", &token).unwrap();
+        let mark = hub.take_back(std::slice::from_ref(&token));
+        assert!(hub.writes_pending("s3", mark));
+        assert!(
+            tokio::time::timeout(SHORT, hub.writes_settled("s3", mark))
+                .await
+                .is_err()
+        );
+        drop(write);
+        assert!(!hub.writes_pending("s3", mark));
     }
 
     #[tokio::test]

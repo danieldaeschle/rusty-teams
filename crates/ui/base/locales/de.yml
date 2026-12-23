@@ -1742,7 +1742,7 @@ conversation:
     suggest_decisions: "Welche Entscheidungen wurden getroffen?"
     suggest_open: "Was sind offene Punkte?"
     suggest_summary: "Diesen Chat zusammenfassen"
-    timed_out: "Der Agent hat zu lange gebraucht und wurde gestoppt."
+    timed_out: "Der Agent hat zu lange gebraucht."
     title: "Agenten"
     handoff_in_progress: "Die Agenten-Sitzung dieses Chats wird gerade in einem Terminal geöffnet. Fragen Sie erneut, sobald dies abgeschlossen ist."
     reset_in_progress: "Neuer Chat wird noch gespeichert. Versuchen Sie es in einem Moment erneut."

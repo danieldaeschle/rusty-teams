@@ -1742,7 +1742,7 @@ conversation:
     suggest_decisions: "What decisions were made?"
     suggest_open: "What are open items?"
     suggest_summary: "Summarize this chat"
-    timed_out: "The agent took too long and was stopped."
+    timed_out: "The agent took too long."
     title: "Agents"
     handoff_in_progress: "This chat's agent session is being opened in a terminal. Ask again once that has finished."
     reset_in_progress: "New chat is still being saved. Try again in a moment."

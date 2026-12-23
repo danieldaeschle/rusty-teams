@@ -1758,7 +1758,7 @@ conversation:
     handoff_save_failed: "Odovzdanie chatu s agentom sa nepodarilo uložiť: %{error}"
     handoff_rollback_failed: "Uložená relácia agenta zostáva odpojená, pretože sa nepodarilo vrátiť odovzdanie späť (%{error}). Znova otvorte chat alebo kliknite na Otvoriť v termináli a skúste ju obnoviť."
     handoff_cancel_rollback_failed: "Uložená relácia agenta zostáva po zrušení odovzdania odpojená (%{error}). Znova otvorte chat a skúste ju obnoviť."
-    timed_out: "Agentovi to trvalo príliš dlho, preto bol zastavený."
+    timed_out: "Agentovi to trvalo príliš dlho."
     codex_profile_unsupported: "Neodoslané: panel Agenti nedokáže použiť profil Codex \"%{profile}\" agenta %{name} (codex app-server profily neprijíma), takže otázka by sa mohla dostať k inému modelu alebo poskytovateľovi. Použite agenta Codex, ktorého príkaz neuvádza žiadny profil, a model vyberte v ponuke modelov v paneli."
     codex_provider_unsupported: "Neodoslané: panel Agenti nedokáže použiť \"%{option}\" agenta %{name}, takže otázka by sa mohla dostať k inému poskytovateľovi modelov, než akého uvádza jeho príkaz. Použite agenta, ktorého príkaz nevyberá žiadneho poskytovateľa."
     recovering: "Neodoslané: zastavuje sa agent, ktorý ešte bežal, keď sa aplikácia zatvorila. Skúste to o chvíľu znova."

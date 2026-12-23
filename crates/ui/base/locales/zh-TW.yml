@@ -1694,7 +1694,7 @@ conversation:
     suggest_decisions: "做了哪些決定？"
     suggest_open: "有哪些未完成事項？"
     suggest_summary: "摘要此聊天"
-    timed_out: "代理程式花費太久時間，已被停止。"
+    timed_out: "代理程式花費太久時間。"
     codex_profile_unsupported: "未傳送：代理程式面板無法套用 %{name} 的 Codex 設定檔「%{profile}」（codex app-server 不接受設定檔），問題可能會送到其他模型或提供者。請使用命令中未指定設定檔的 Codex 代理程式，並在面板的模型選單中選擇模型。"
     codex_provider_unsupported: "未傳送：代理程式面板無法套用 %{name} 的「%{option}」，問題可能會送到與命令所指定不同的模型提供者。請使用命令中未選擇提供者的代理程式。"
     recovering: "未傳送：應用程式關閉時仍在執行的代理程式正在停止。請稍後再試。"

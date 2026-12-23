@@ -3,6 +3,9 @@ use chrono::Local;
 use super::*;
 
 const WAKEUPS_KEY: &str = "agents.wakeups";
+/// The wakeups of the sessions in a terminal. Not in `WAKEUPS_KEY`: an earlier version of the app
+/// knows nothing of the terminals, and would start the agent beside the user.
+const HELD_WAKEUPS_KEY: &str = "agents.wakeups_in_terminal";
 const IN_TERMINAL_KEY: &str = "agents.in_terminal";
 const OPENING_KEY: &str = "agents.opening_in_terminal";
 const RUNS_NOT_SAVED: &str = "the agent runs could not be saved";
@@ -71,13 +74,46 @@ fn load_meta<T: serde::de::DeserializeOwned + Default>(store: &store::Store, key
 }
 
 pub(super) fn load(store: &store::Store) -> Vec<PendingWakeup> {
-    load_meta(store, WAKEUPS_KEY)
+    let mut wakeups: Vec<PendingWakeup> = load_meta(store, WAKEUPS_KEY);
+    let held: Vec<PendingWakeup> = load_meta(store, HELD_WAKEUPS_KEY);
+    for wakeup in held {
+        // One its session asked an earlier version for since has replaced it.
+        let replaced = wakeups
+            .iter()
+            .any(|known| known.session_id == wakeup.session_id);
+        if !replaced {
+            wakeups.push(wakeup);
+        }
+    }
+    wakeups
 }
 
-pub(super) fn save(store: &store::Store, wakeups: &[PendingWakeup]) -> Result<(), String> {
-    let json = serde_json::to_string(wakeups).map_err(|error| error.to_string())?;
+/// The values of `WAKEUPS_KEY` and `HELD_WAKEUPS_KEY`. Both are always saved together: a wakeup is
+/// in one of them.
+fn wakeup_records(
+    wakeups: &[PendingWakeup],
+    in_terminal: impl Fn(&str) -> bool,
+) -> Result<(String, String), String> {
+    let (held, ahead): (Vec<_>, Vec<_>) = wakeups
+        .iter()
+        .partition(|wakeup| in_terminal(&wakeup.session_id));
+    let json = |wakeups: &[&PendingWakeup]| {
+        serde_json::to_string(wakeups).map_err(|error| error.to_string())
+    };
+    Ok((json(&ahead)?, json(&held)?))
+}
+
+pub(super) fn save(
+    store: &store::Store,
+    wakeups: &[PendingWakeup],
+    in_terminal: impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    let (ahead, held) = wakeup_records(wakeups, in_terminal)?;
     store
-        .set_meta(WAKEUPS_KEY, &json)
+        .set_metas(&[
+            (WAKEUPS_KEY, ahead.as_str()),
+            (HELD_WAKEUPS_KEY, held.as_str()),
+        ])
         .map_err(|error| error.to_string())
 }
 
@@ -198,8 +234,10 @@ impl AgentRuns {
         let mut wakeups = self.wakeups.clone();
         wakeups.retain(|existing| existing.session_id != session_id);
         wakeups.push(pending.clone());
-        save(&self.app.read(cx).store, &wakeups)
-            .map_err(|error| format!("could not save the wake-up: {error}"))?;
+        save(&self.app.read(cx).store, &wakeups, |session_id| {
+            self.stays_in_terminal(session_id)
+        })
+        .map_err(|error| format!("could not save the wake-up: {error}"))?;
         self.wakeups = wakeups;
         self.held_wakeups.remove(&session_id);
         if let Some(step) = self.wakeup_step(&session_id)
@@ -816,14 +854,22 @@ impl AgentRuns {
         if self.rename_unsaved {
             return false;
         }
-        let saved = save(&self.app.read(cx).store, &self.wakeups);
+        let saved = save(&self.app.read(cx).store, &self.wakeups, |session_id| {
+            self.stays_in_terminal(session_id)
+        });
         if let Err(error) = &saved {
             log::warn!("agents: could not save the wake-ups: {error}");
         }
         saved.is_ok()
     }
 
-    /// Only the sessions still in a terminal, and with a run left to continue them.
+    /// The session is still in a terminal, and has a run left to continue it.
+    fn stays_in_terminal(&self, session_id: &str) -> bool {
+        self.latest_run_of(session_id).is_some() && self.is_in_terminal(session_id)
+    }
+
+    /// Only the sessions that stay in a terminal. With the wakeups, which are saved by whether
+    /// their session does.
     fn save_in_terminal(&self, cx: &App) -> Result<(), String> {
         if self.rename_unsaved {
             return Err(RUNS_NOT_SAVED.to_owned());
@@ -831,9 +877,7 @@ impl AgentRuns {
         let current: HashMap<&String, &u64> = self
             .in_terminal
             .iter()
-            .filter(|(session_id, _)| {
-                self.latest_run_of(session_id).is_some() && self.is_in_terminal(session_id)
-            })
+            .filter(|(session_id, _)| self.stays_in_terminal(session_id))
             .collect();
         let opening: HashMap<&String, &Option<u64>> = self
             .opening
@@ -842,10 +886,15 @@ impl AgentRuns {
             .collect();
         let json = serde_json::to_string(&current).map_err(|error| error.to_string())?;
         let opening = serde_json::to_string(&opening).map_err(|error| error.to_string())?;
+        let (ahead, held) = wakeup_records(&self.wakeups, |session_id| {
+            self.stays_in_terminal(session_id)
+        })?;
         self.app
             .read(cx)
             .store
             .set_metas(&[
+                (WAKEUPS_KEY, ahead.as_str()),
+                (HELD_WAKEUPS_KEY, held.as_str()),
                 (IN_TERMINAL_KEY, json.as_str()),
                 (OPENING_KEY, opening.as_str()),
             ])

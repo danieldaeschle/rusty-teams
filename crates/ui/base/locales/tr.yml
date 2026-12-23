@@ -1742,7 +1742,7 @@ conversation:
     suggest_decisions: "Hangi kararlar alındı?"
     suggest_open: "Açık konular neler?"
     suggest_summary: "Bu sohbeti özetle"
-    timed_out: "Agent çok uzun sürdü ve durduruldu."
+    timed_out: "Agent çok uzun sürdü."
     title: "Agent'lar"
     handoff_in_progress: "Bu sohbetin agent oturumu terminalde açılıyor. İşlem tamamlandıktan sonra yeniden sorun."
     reset_in_progress: "Yeni sohbet hala kaydediliyor. Birazdan tekrar deneyin."

@@ -1742,7 +1742,7 @@ conversation:
     suggest_decisions: "Quelles décisions ont été prises ?"
     suggest_open: "Quels sont les points en suspens ?"
     suggest_summary: "Résumer cette conversation"
-    timed_out: "L'agent a mis trop de temps et a été arrêté."
+    timed_out: "L'agent a mis trop de temps."
     title: "Agents"
     handoff_in_progress: "La session d'agent de cette conversation est en cours d'ouverture dans un terminal. Posez votre question une fois l'opération terminée."
     reset_in_progress: "La nouvelle conversation est encore en cours d'enregistrement. Réessayez dans un instant."

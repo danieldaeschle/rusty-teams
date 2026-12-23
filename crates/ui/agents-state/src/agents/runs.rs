@@ -3679,7 +3679,7 @@ pub(super) mod tests {
             prompt: "check".to_owned(),
             reason: "PR".to_owned(),
         };
-        super::wakeups::save(&store, &[wakeup]).unwrap();
+        super::wakeups::save(&store, &[wakeup], |_| false).unwrap();
         let runs = cx.update(|cx| {
             crate::agent_api::init(store.clone(), false, cx);
             let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
@@ -3973,6 +3973,76 @@ pub(super) mod tests {
             assert_eq!(stored.state, RunState::Stopped);
             assert!(stored.pending_prompt.is_none());
         });
+    }
+
+    /// An earlier version of the app reads `agents.wakeups` only, and knows of no terminals.
+    #[gpui_kit::test]
+    fn a_wakeup_of_a_session_in_a_terminal_is_not_saved_where_an_earlier_version_fires_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, runs) = setup(cx, "true");
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        let sessions_in = |key: &str| {
+            let json = store.meta(key).unwrap().unwrap();
+            let wakeups: Vec<PendingWakeup> = serde_json::from_str(&json).unwrap();
+            let sessions = wakeups.into_iter().map(|wakeup| wakeup.session_id);
+            sessions.collect::<Vec<_>>()
+        };
+        let ahead = || sessions_in("agents.wakeups");
+        let held = || sessions_in("agents.wakeups_in_terminal");
+        let later = |session_id: &str| PendingWakeup {
+            due_at: Utc::now() + chrono::Duration::hours(1),
+            ..wakeup_of(session_id)
+        };
+        let before = cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                for id in [1, 2] {
+                    runs.runs.push(AgentRun {
+                        agent_id: "fake".to_owned(),
+                        ..finished_run(id)
+                    });
+                }
+                runs.wakeups = vec![later("session-1"), later("session-2")];
+                assert!(runs.save_wakeups(cx));
+                assert_eq!(ahead(), ["session-1", "session-2"]);
+                // Before the terminal starts: the app may end while it does.
+                let before = runs.mark_opening("session-1", cx).unwrap();
+                assert_eq!(ahead(), ["session-2"]);
+                assert_eq!(held(), ["session-1"]);
+                runs.persist(cx);
+                before
+            })
+        });
+        // A restart knows it, and still holds it.
+        cx.update(|cx| {
+            let reloaded = cx.new(|cx| AgentRuns::new(app.clone(), cx));
+            let runs = reloaded.read(cx);
+            assert!(runs.wakeup_of("session-1").is_some());
+            assert!(runs.wakeup_of("session-2").is_some());
+            assert!(runs.is_in_terminal("session-1"));
+        });
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                // The terminal was refused.
+                runs.take_back_from_terminal(before, cx);
+                assert_eq!(ahead(), ["session-1", "session-2"]);
+                assert!(held().is_empty());
+                // It starts this time, and a wakeup saved later stays apart too.
+                runs.mark_in_terminal("session-1", cx);
+                assert!(runs.save_wakeups(cx));
+                assert_eq!(ahead(), ["session-2"]);
+                assert_eq!(held(), ["session-1"]);
+            })
+        });
+        // The session asked an earlier version for another one meanwhile: that one counts.
+        let newer = later("session-1");
+        store
+            .set_meta(
+                "agents.wakeups",
+                &serde_json::to_string(&[newer.clone()]).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(super::wakeups::load(&store), [newer]);
     }
 
     fn wakeup_of(session_id: &str) -> PendingWakeup {

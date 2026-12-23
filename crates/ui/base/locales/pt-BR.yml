@@ -1695,7 +1695,7 @@ conversation:
     suggest_decisions: "Quais decisões foram tomadas?"
     suggest_open: "Quais são os itens em aberto?"
     suggest_summary: "Resuma este chat"
-    timed_out: "O agente demorou demais e foi interrompido."
+    timed_out: "O agente demorou demais."
     title: "Agentes"
     handoff_in_progress: "A sessão do agente deste chat está sendo aberta em um terminal. Pergunte novamente quando isso terminar."
     reset_in_progress: "O novo chat ainda está sendo salvo. Tente novamente em instantes."

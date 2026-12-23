@@ -1742,7 +1742,7 @@ conversation:
     suggest_decisions: "做出了哪些决定？"
     suggest_open: "还有哪些待办事项？"
     suggest_summary: "总结此聊天"
-    timed_out: "智能体耗时过长，已停止。"
+    timed_out: "智能体耗时过长。"
     title: "智能体"
     handoff_in_progress: "正在终端中打开此聊天的智能体会话。请在完成后再次提问。"
     reset_in_progress: "新对话仍在保存。请稍后再试。"

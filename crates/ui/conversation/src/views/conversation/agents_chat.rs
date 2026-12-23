@@ -108,13 +108,6 @@ struct PanelSessionRegistry {
     /// Being handed to a terminal right now (the old processes are stopping). No pane starts a
     /// turn on them meanwhile; the entry goes when the handoff succeeds or is abandoned.
     handing_off: HashSet<(String, String)>,
-    /// The generation of the New chat the store took last for each `(chat id, agent id)` in this
-    /// run. A pane that still shows another drops the cleared transcript and session before it
-    /// asks or saves. A reset that is not stored yet is not published: a pane does not drop its
-    /// history for a reset that may still fail (other panes do not ask meanwhile).
-    generations: HashMap<(String, String), u64>,
-    /// The New chats of each `(chat id, agent id)` in this run, which `generations` follows.
-    resets: HashMap<(String, String), ResetState>,
     /// Their process could not be confirmed stopped: not even a terminal opens them, nor does the
     /// app after a restart (see [`Self::record_unconfirmed`]).
     unconfirmed: HashSet<(String, String)>,
@@ -147,9 +140,26 @@ struct PanelSessionRegistry {
     /// so a sibling window cannot drive the same session concurrently and a stale turn finishing
     /// cannot release a newer turn's reservation on the same pane.
     active_turns: HashMap<(String, String), (EntityId, u64)>,
-    /// The session each chat last ran, under its [`Self::start_key`], from the moment its answer
-    /// ends. A sibling pane that asks before the store holds it continues it too.
-    started: HashMap<(String, String), StartedSession>,
+    /// What the panes of each org share about its chats, by the org's store. Orgs name some chats
+    /// alike: each has its own notes (`48:notes`).
+    chats: Vec<(Arc<store::Store>, PanelChats)>,
+}
+
+impl Global for PanelSessionRegistry {}
+
+/// What the panes of one org share about its chats.
+#[derive(Default)]
+struct PanelChats {
+    /// The generation of the New chat the store took last for each `(chat id, agent id)` in this
+    /// run. A pane that still shows another drops the cleared transcript and session before it
+    /// asks or saves. A reset that is not stored yet is not published: a pane does not drop its
+    /// history for a reset that may still fail (other panes do not ask meanwhile).
+    generations: HashMap<(String, String), u64>,
+    /// The New chats of each `(chat id, agent id)` in this run, which `generations` follows.
+    resets: HashMap<(String, String), ResetState>,
+    /// The session each chat last ran, by `(chat id, agent id, generation)`, from the moment its
+    /// answer ends. A sibling pane that asks before the store holds it continues it too.
+    started: HashMap<(String, String, u64), StartedSession>,
     /// Failed handoff rollbacks keyed by `(chat id, agent id)` so reopening the chat or retrying
     /// can conditionally clear the stale fence without overwriting any newer session.
     pending_handoff_rollbacks: HashMap<(String, String), PendingHandoffRollback>,
@@ -161,8 +171,6 @@ struct PanelSessionRegistry {
     /// version and is not taken (see `merge_panel_session`).
     destination_versions: HashMap<(String, String), (Option<String>, u64)>,
 }
-
-impl Global for PanelSessionRegistry {}
 
 #[derive(Clone)]
 struct StartedSession {
@@ -223,52 +231,24 @@ impl PanelSessionRegistry {
         (agent_id.to_owned(), session_id.to_owned())
     }
 
-    /// The version for a pane of `chat_id` that held `held` for another address and now sees
-    /// `destination`. Every pane of the chat that sees the same edit gets the same version. With
-    /// one of its own each, the store would take the completed answer of the pane with the lower
-    /// one for a save from before the edit, and drop it. Counted per chat, like the saved record:
-    /// the version another chat was saved with says nothing about this one, and a pane that
-    /// took it over would be ahead of the panes that show the chat already.
-    fn destination_changed_to(
-        &mut self,
-        chat_id: &str,
-        agent_id: &str,
-        destination: &Option<String>,
-        held: u64,
-    ) -> u64 {
-        let key = (chat_id.to_owned(), agent_id.to_owned());
-        let next = match self.destination_versions.get(&key) {
-            // Another pane saw this edit first.
-            Some((seen, version)) if seen == destination && *version > held => *version,
-            known => known
-                .map_or(0, |(_, version)| *version)
-                .max(held)
-                .saturating_add(1),
-        };
-        self.destination_versions
-            .insert(key, (destination.clone(), next));
-        next
+    /// What the panes of the org that keeps `store` share about its chats, when they do.
+    fn chats(&self, store: &Arc<store::Store>) -> Option<&PanelChats> {
+        self.chats
+            .iter()
+            .find(|(known, _)| Arc::ptr_eq(known, store))
+            .map(|(_, chats)| chats)
     }
 
-    /// The version for a pane whose saved record of `chat_id` is for `destination`, at `held`.
-    fn destination_version(
-        &mut self,
-        chat_id: &str,
-        agent_id: &str,
-        destination: &Option<String>,
-        held: u64,
-    ) -> u64 {
-        let key = (chat_id.to_owned(), agent_id.to_owned());
-        let version = match self.destination_versions.get(&key) {
-            Some((seen, version)) if seen == destination => (*version).max(held),
-            // Another address was seen since this chat was saved: the agent was edited back to
-            // this one, which is an edit like any other.
-            Some((_, version)) if *version >= held => version.saturating_add(1),
-            _ => held,
-        };
-        self.destination_versions
-            .insert(key, (destination.clone(), version));
-        version
+    fn chats_mut(&mut self, store: &Arc<store::Store>) -> &mut PanelChats {
+        let known = self
+            .chats
+            .iter()
+            .position(|(known, _)| Arc::ptr_eq(known, store));
+        let index = known.unwrap_or_else(|| {
+            self.chats.push((Arc::clone(store), PanelChats::default()));
+            self.chats.len() - 1
+        });
+        &mut self.chats[index].1
     }
 
     /// No pane may resume the session.
@@ -443,6 +423,148 @@ impl PanelSessionRegistry {
         }
     }
 
+    /// Actors that ran the session and are going away (or are gone and not harvested yet), other
+    /// than `own`. Only the tests read it: panes go through `claim_other_handles`, which also
+    /// retires idle siblings.
+    #[cfg(test)]
+    fn retiring_elsewhere(
+        &self,
+        agent_id: &str,
+        session_id: &str,
+        own: &agents::PanelInterruptHandle,
+    ) -> Vec<agents::PanelInterruptHandle> {
+        self.live_handles(agent_id, session_id)
+            .into_iter()
+            .filter(|handle| {
+                (handle.is_shutting_down() || handle.is_closed()) && !handle.same_session(own)
+            })
+            .collect()
+    }
+
+    /// Claims exclusive ownership of `(agent_id, session_id)` for `own`: returns every other
+    /// live/retiring actor running that session and immediately signals shutdown on any idle
+    /// sibling actor so at most one process ever drives the native session across windows.
+    fn claim_other_handles(
+        &self,
+        agent_id: &str,
+        session_id: &str,
+        own: &agents::PanelInterruptHandle,
+    ) -> Vec<agents::PanelInterruptHandle> {
+        let others: Vec<agents::PanelInterruptHandle> = self
+            .live_handles(agent_id, session_id)
+            .into_iter()
+            .filter(|handle| !handle.same_session(own))
+            .collect();
+        for handle in &others {
+            if !handle.is_shutting_down() && !handle.is_closed() {
+                retire_in_background(handle);
+            }
+        }
+        others
+    }
+
+    /// Whether an actor that holds the session answers a question of another pane, on whatever id
+    /// its session goes by now.
+    fn answers_elsewhere(&self, agent_id: &str, session_id: &str, pane: EntityId) -> bool {
+        self.live_handles(agent_id, session_id)
+            .iter()
+            .filter(|holder| !holder.is_shutting_down() && !holder.is_closed())
+            .any(|holder| {
+                self.live
+                    .iter()
+                    .filter(|(_, _, handle)| handle.same_session(holder))
+                    .filter_map(|(agent, session, _)| {
+                        self.active_turns.get(&Self::key(agent, session))
+                    })
+                    .any(|(owner, _)| *owner != pane)
+            })
+    }
+
+    /// The `active_turns` key of a question starting the first native session of a chat's
+    /// generation in the org that keeps `store` (no session id exists yet). Session ids never
+    /// contain NUL.
+    fn start_key(
+        store: &Arc<store::Store>,
+        chat_id: &str,
+        agent_id: &str,
+        generation: u64,
+    ) -> (String, String) {
+        let org = Arc::as_ptr(store);
+        (
+            agent_id.to_owned(),
+            format!("\u{0}start\u{0}{org:p}\u{0}{chat_id}\u{0}{generation}"),
+        )
+    }
+
+    fn release_active_turn(&mut self, pane: EntityId, turn_token: u64) {
+        self.active_turns
+            .retain(|_, owner| *owner != (pane, turn_token));
+    }
+
+    fn release_pane_active_turns(&mut self, pane: EntityId) {
+        self.active_turns.retain(|_, (owner, _)| *owner != pane);
+    }
+
+    fn live_handles(&self, agent_id: &str, session_id: &str) -> Vec<agents::PanelInterruptHandle> {
+        self.live
+            .iter()
+            // Closed ones too: one may have closed since the last harvest, and its stop result
+            // must still be read. Waiting for a closed actor returns at once.
+            .filter(|(agent, session, _)| agent == agent_id && session == session_id)
+            .map(|(_, _, handle)| handle.clone())
+            .collect()
+    }
+}
+
+impl PanelChats {
+    /// The version for a pane of `chat_id` that held `held` for another address and now sees
+    /// `destination`. Every pane of the chat that sees the same edit gets the same version. With
+    /// one of its own each, the store would take the completed answer of the pane with the lower
+    /// one for a save from before the edit, and drop it. Counted per chat, like the saved record:
+    /// the version another chat was saved with says nothing about this one, and a pane that
+    /// took it over would be ahead of the panes that show the chat already.
+    fn destination_changed_to(
+        &mut self,
+        chat_id: &str,
+        agent_id: &str,
+        destination: &Option<String>,
+        held: u64,
+    ) -> u64 {
+        let key = (chat_id.to_owned(), agent_id.to_owned());
+        let next = match self.destination_versions.get(&key) {
+            // Another pane saw this edit first.
+            Some((seen, version)) if seen == destination && *version > held => *version,
+            known => known
+                .map_or(0, |(_, version)| *version)
+                .max(held)
+                .saturating_add(1),
+        };
+        self.destination_versions
+            .insert(key, (destination.clone(), next));
+        next
+    }
+
+    /// The version for a pane whose saved record of `chat_id` is for `destination`, at `held`.
+    fn destination_version(
+        &mut self,
+        chat_id: &str,
+        agent_id: &str,
+        destination: &Option<String>,
+        held: u64,
+    ) -> u64 {
+        let key = (chat_id.to_owned(), agent_id.to_owned());
+        let version = match self.destination_versions.get(&key) {
+            Some((seen, version)) if seen == destination => (*version).max(held),
+            // Another address was seen since this chat was saved: the agent was edited back to
+            // this one, which is an edit like any other.
+            Some((_, version)) if *version >= held => version.saturating_add(1),
+            _ => held,
+        };
+        self.destination_versions
+            .insert(key, (destination.clone(), version));
+        version
+    }
+
     /// New chat starts. Other panes learn it once it is stored.
     fn begin_reset(&mut self, key: (String, String), token: u64, pane: EntityId) {
         self.resets
@@ -530,91 +652,6 @@ impl PanelSessionRegistry {
             .flatten()
             .filter(move |(_, resetting_pane)| *resetting_pane != pane)
             .map(|(token, _)| *token)
-    }
-
-    /// Actors that ran the session and are going away (or are gone and not harvested yet), other
-    /// than `own`. Only the tests read it: panes go through `claim_other_handles`, which also
-    /// retires idle siblings.
-    #[cfg(test)]
-    fn retiring_elsewhere(
-        &self,
-        agent_id: &str,
-        session_id: &str,
-        own: &agents::PanelInterruptHandle,
-    ) -> Vec<agents::PanelInterruptHandle> {
-        self.live_handles(agent_id, session_id)
-            .into_iter()
-            .filter(|handle| {
-                (handle.is_shutting_down() || handle.is_closed()) && !handle.same_session(own)
-            })
-            .collect()
-    }
-
-    /// Claims exclusive ownership of `(agent_id, session_id)` for `own`: returns every other
-    /// live/retiring actor running that session and immediately signals shutdown on any idle
-    /// sibling actor so at most one process ever drives the native session across windows.
-    fn claim_other_handles(
-        &self,
-        agent_id: &str,
-        session_id: &str,
-        own: &agents::PanelInterruptHandle,
-    ) -> Vec<agents::PanelInterruptHandle> {
-        let others: Vec<agents::PanelInterruptHandle> = self
-            .live_handles(agent_id, session_id)
-            .into_iter()
-            .filter(|handle| !handle.same_session(own))
-            .collect();
-        for handle in &others {
-            if !handle.is_shutting_down() && !handle.is_closed() {
-                retire_in_background(handle);
-            }
-        }
-        others
-    }
-
-    /// Whether an actor that holds the session answers a question of another pane, on whatever id
-    /// its session goes by now.
-    fn answers_elsewhere(&self, agent_id: &str, session_id: &str, pane: EntityId) -> bool {
-        self.live_handles(agent_id, session_id)
-            .iter()
-            .filter(|holder| !holder.is_shutting_down() && !holder.is_closed())
-            .any(|holder| {
-                self.live
-                    .iter()
-                    .filter(|(_, _, handle)| handle.same_session(holder))
-                    .filter_map(|(agent, session, _)| {
-                        self.active_turns.get(&Self::key(agent, session))
-                    })
-                    .any(|(owner, _)| *owner != pane)
-            })
-    }
-
-    /// The `active_turns` key of a question starting the first native session of a chat's
-    /// generation (no session id exists yet). Session ids never contain NUL.
-    fn start_key(chat_id: &str, agent_id: &str, generation: u64) -> (String, String) {
-        (
-            agent_id.to_owned(),
-            format!("\u{0}start\u{0}{chat_id}\u{0}{generation}"),
-        )
-    }
-
-    fn release_active_turn(&mut self, pane: EntityId, turn_token: u64) {
-        self.active_turns
-            .retain(|_, owner| *owner != (pane, turn_token));
-    }
-
-    fn release_pane_active_turns(&mut self, pane: EntityId) {
-        self.active_turns.retain(|_, (owner, _)| *owner != pane);
-    }
-
-    fn live_handles(&self, agent_id: &str, session_id: &str) -> Vec<agents::PanelInterruptHandle> {
-        self.live
-            .iter()
-            // Closed ones too: one may have closed since the last harvest, and its stop result
-            // must still be read. Waiting for a closed actor returns at once.
-            .filter(|(agent, session, _)| agent == agent_id && session == session_id)
-            .map(|(_, _, handle)| handle.clone())
-            .collect()
     }
 }
 
@@ -1163,9 +1200,9 @@ impl ConversationView {
             return;
         };
         let key = (chat_id.clone(), agent_id.clone());
-        let matches_rollback = cx
-            .try_global::<PanelSessionRegistry>()
-            .and_then(|registry| registry.rolled_back_handoffs.get(&key))
+        let matches_rollback = self
+            .panel_chats(cx)
+            .and_then(|chats| chats.rolled_back_handoffs.get(&key))
             .is_some_and(|(generation, sid)| {
                 *generation == self.agents_chat.store_generation && sid == &detached_sid
             });
@@ -1198,9 +1235,9 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let key = (chat_id.to_owned(), agent_id.to_owned());
-        let Some(pending) = cx
-            .try_global::<PanelSessionRegistry>()
-            .and_then(|registry| registry.pending_handoff_rollbacks.get(&key).cloned())
+        let Some(pending) = self
+            .panel_chats(cx)
+            .and_then(|chats| chats.pending_handoff_rollbacks.get(&key).cloned())
         else {
             return;
         };
@@ -1215,11 +1252,11 @@ impl ConversationView {
             pending.restore_context_sent,
             pending.previous_handoff_session_id.as_deref(),
         ) {
-            let registry = cx.default_global::<PanelSessionRegistry>();
-            registry.pending_handoff_rollbacks.remove(&key);
+            let chats = self.panel_chats_mut(cx);
+            chats.pending_handoff_rollbacks.remove(&key);
             if let Some(saved) = restored {
                 if saved.handoff_session_id.as_deref() != Some(pending.session_id.as_str()) {
-                    registry
+                    chats
                         .rolled_back_handoffs
                         .insert(key.clone(), (saved.generation, pending.session_id.clone()));
                 }
@@ -1382,11 +1419,10 @@ impl ConversationView {
             }
             return;
         }
-        let registry = cx.default_global::<PanelSessionRegistry>();
-        registry
+        cx.default_global::<PanelSessionRegistry>()
             .handed_off
             .remove(&PanelSessionRegistry::key(&key.1, session_id));
-        registry
+        self.panel_chats_mut(cx)
             .rolled_back_handoffs
             .insert(key.clone(), (generation, session_id.to_owned()));
         self.clear_detached_handoff_snapshot(key, generation, session_id);
@@ -1947,12 +1983,10 @@ impl ConversationView {
                 let registry = cx.default_global::<PanelSessionRegistry>();
                 registry.handing_off.remove(&registry_key);
                 registry.handed_off.insert(registry_key.clone());
-                registry
-                    .pending_handoff_rollbacks
-                    .remove(&(chat_id.clone(), loaded_agent.clone()));
-                registry
-                    .rolled_back_handoffs
-                    .remove(&(chat_id.clone(), loaded_agent.clone()));
+                let chats = registry.chats_mut(&store);
+                let key = (chat_id.clone(), loaded_agent.clone());
+                chats.pending_handoff_rollbacks.remove(&key);
+                chats.rolled_back_handoffs.remove(&key);
                 this.agents_chat.session_id = None;
                 this.agents_chat.detached_session = None;
                 this.agents_chat.sent_initial_context = false;
@@ -2016,9 +2050,10 @@ impl ConversationView {
                     let updated = this.update(cx, |this, cx| {
                         let registry = cx.default_global::<PanelSessionRegistry>();
                         registry.handing_off.remove(&registry_key);
-                        registry.pending_handoff_rollbacks.remove(&persist_key);
+                        let chats = registry.chats_mut(&store);
+                        chats.pending_handoff_rollbacks.remove(&persist_key);
                         if let Some(entry) = rolled_back_entry.clone() {
-                            registry
+                            chats
                                 .rolled_back_handoffs
                                 .insert(persist_key.clone(), entry);
                         }
@@ -2047,9 +2082,10 @@ impl ConversationView {
                         let _ = cx.update(|cx| {
                             let registry = cx.default_global::<PanelSessionRegistry>();
                             registry.handing_off.remove(&registry_key);
-                            registry.pending_handoff_rollbacks.remove(&persist_key);
+                            let chats = registry.chats_mut(&store);
+                            chats.pending_handoff_rollbacks.remove(&persist_key);
                             if let Some(entry) = rolled_back_entry {
-                                registry.rolled_back_handoffs.insert(persist_key, entry);
+                                chats.rolled_back_handoffs.insert(persist_key, entry);
                             }
                         });
                     }
@@ -2079,6 +2115,7 @@ impl ConversationView {
                         let registry = cx.default_global::<PanelSessionRegistry>();
                         registry.handing_off.remove(&registry_key);
                         registry
+                            .chats_mut(&store)
                             .pending_handoff_rollbacks
                             .insert(persist_key.clone(), pending.clone());
                         this.app
@@ -2090,6 +2127,7 @@ impl ConversationView {
                             let registry = cx.default_global::<PanelSessionRegistry>();
                             registry.handing_off.remove(&registry_key);
                             registry
+                                .chats_mut(&store)
                                 .pending_handoff_rollbacks
                                 .insert(persist_key, pending);
                         });
@@ -2468,13 +2506,25 @@ impl ConversationView {
         registry.harvest();
     }
 
+    /// What the panes of this org share about its chats.
+    fn panel_chats<'a>(&self, cx: &'a App) -> Option<&'a PanelChats> {
+        cx.try_global::<PanelSessionRegistry>()?
+            .chats(&self.app.read(cx).store)
+    }
+
+    fn panel_chats_mut<'a>(&self, cx: &'a mut App) -> &'a mut PanelChats {
+        let store = self.app.read(cx).store.clone();
+        cx.default_global::<PanelSessionRegistry>()
+            .chats_mut(&store)
+    }
+
     /// Another pane's New chat for this pane's chat and agent is not stored yet.
     fn reset_pending_elsewhere(&self, cx: &Context<Self>) -> bool {
         let Some(key) = &self.agents_chat.loaded_key else {
             return false;
         };
-        cx.try_global::<PanelSessionRegistry>()
-            .is_some_and(|registry| registry.reset_pending_elsewhere(key, cx.entity_id()))
+        self.panel_chats(cx)
+            .is_some_and(|chats| chats.reset_pending_elsewhere(key, cx.entity_id()))
     }
 
     /// New chat ran for this pane's chat and agent in another pane of this app: drop the cleared
@@ -2484,21 +2534,18 @@ impl ConversationView {
             return;
         };
         let pane = cx.entity_id();
-        let Some(generation) = cx
-            .try_global::<PanelSessionRegistry>()
-            .and_then(|registry| {
-                let key = (chat_id.clone(), agent_id.clone());
-                // The pane's own reset is not settled, or it restored the record of a reset that
-                // is stored but not published yet: it holds a newer generation than the shared
-                // one and keeps it.
-                if registry.reset_pending_in(&key, pane)
-                    || registry.is_pending_generation(&key, self.agents_chat.store_generation)
-                {
-                    return None;
-                }
-                registry.generations.get(&key).copied()
-            })
-        else {
+        let Some(generation) = self.panel_chats(cx).and_then(|chats| {
+            let key = (chat_id.clone(), agent_id.clone());
+            // The pane's own reset is not settled, or it restored the record of a reset that
+            // is stored but not published yet: it holds a newer generation than the shared
+            // one and keeps it.
+            if chats.reset_pending_in(&key, pane)
+                || chats.is_pending_generation(&key, self.agents_chat.store_generation)
+            {
+                return None;
+            }
+            chats.generations.get(&key).copied()
+        }) else {
             return;
         };
         if generation == self.agents_chat.store_generation {
@@ -2529,10 +2576,10 @@ impl ConversationView {
         let Some(key) = &self.agents_chat.loaded_key else {
             return;
         };
-        let Some(registry) = cx.try_global::<PanelSessionRegistry>() else {
+        let Some(chats) = self.panel_chats(cx) else {
             return;
         };
-        for token in registry.resets_elsewhere(key, cx.entity_id()) {
+        for token in chats.resets_elsewhere(key, cx.entity_id()) {
             for turn in &mut self.agents_chat.turns {
                 if turn.answer.is_running() {
                     turn.generations.push(token);
@@ -2668,8 +2715,10 @@ impl ConversationView {
         let mut newly_retired = Vec::new();
         let pane = cx.entity_id();
         if let Some((chat_id, agent_id)) = &self.agents_chat.loaded_key {
+            let key = (chat_id.clone(), agent_id.clone());
+            self.panel_chats_mut(cx)
+                .begin_reset(key, generation_token, pane);
             let registry = cx.default_global::<PanelSessionRegistry>();
-            registry.begin_reset((chat_id.clone(), agent_id.clone()), generation_token, pane);
             for session in [
                 self.agents_chat.session_id.clone(),
                 self.agents_chat.retire_after_turn.clone(),
@@ -2720,9 +2769,10 @@ impl ConversationView {
             let (writing, write) = tokio::sync::watch::channel(());
             // Stored in the order they were clicked, also from other panes: an earlier one that
             // came last would clear what was asked since.
-            let registry = cx.default_global::<PanelSessionRegistry>();
-            let earlier = registry.reset_writes(&key);
-            registry.track_reset_write(key.clone(), write);
+            let chats = self.panel_chats_mut(cx);
+            let earlier = chats.reset_writes(&key);
+            chats.track_reset_write(key.clone(), write);
+            let org = store.clone();
             self.enqueue_panel_persist_after(
                 earlier,
                 Box::new(move || {
@@ -2747,12 +2797,13 @@ impl ConversationView {
                         Ok(Ok((committed, sequence))) => Some((committed.generation, *sequence)),
                         _ => None,
                     };
-                    registry.settle_reset(&key, generation_token, stored);
+                    let chats = registry.chats_mut(&org);
+                    chats.settle_reset(&key, generation_token, stored);
                     match &result {
                         // Another New chat is now the one the panes follow: this result is
                         // stale and must not take the pane back to this reset's generation.
                         Ok(Ok((committed, _))) => {
-                            return registry.generations.get(&key) != Some(&committed.generation);
+                            return chats.generations.get(&key) != Some(&committed.generation);
                         }
                         _ => {
                             // The store kept the old record and its session: so does this app.
@@ -2862,14 +2913,13 @@ impl ConversationView {
             self.interrupt_agents_chat();
             self.shutdown_live_session();
             let store_gen = self.agents_chat.store_generation;
-            let next_ver = cx
-                .default_global::<PanelSessionRegistry>()
-                .destination_changed_to(
-                    &chat_id,
-                    &profile.id,
-                    &expected_destination,
-                    self.agents_chat.destination_version,
-                );
+            let held = self.agents_chat.destination_version;
+            let next_ver = self.panel_chats_mut(cx).destination_changed_to(
+                &chat_id,
+                &profile.id,
+                &expected_destination,
+                held,
+            );
             self.load_saved_panel_session(None);
             self.agents_chat.store_generation = store_gen;
             self.agents_chat.loaded_destination = expected_destination;
@@ -2905,14 +2955,12 @@ impl ConversationView {
                 if record.destination != expected_destination
                     && (record.destination.is_some() || expected_destination.is_some()) =>
             {
-                let next_ver = cx
-                    .default_global::<PanelSessionRegistry>()
-                    .destination_changed_to(
-                        &chat_id,
-                        &profile.id,
-                        &expected_destination,
-                        record.destination_version,
-                    );
+                let next_ver = self.panel_chats_mut(cx).destination_changed_to(
+                    &chat_id,
+                    &profile.id,
+                    &expected_destination,
+                    record.destination_version,
+                );
                 (
                     Some(SavedPanelSession {
                         session_id: None,
@@ -2932,14 +2980,13 @@ impl ConversationView {
         if let Some(confirmed) = confirmed_session.filter(|_| !mismatched_destination) {
             self.agents_chat.stored_session_id = confirmed;
         }
-        self.agents_chat.destination_version = cx
-            .default_global::<PanelSessionRegistry>()
-            .destination_version(
-                &chat_id,
-                &profile.id,
-                &expected_destination,
-                self.agents_chat.destination_version,
-            );
+        let held = self.agents_chat.destination_version;
+        self.agents_chat.destination_version = self.panel_chats_mut(cx).destination_version(
+            &chat_id,
+            &profile.id,
+            &expected_destination,
+            held,
+        );
         self.agents_chat.loaded_destination = expected_destination;
         self.agents_chat.loaded_snapshot_seq = if mismatched_destination {
             None
@@ -3075,12 +3122,12 @@ impl ConversationView {
         // A New chat was stored after this write: its result names the older generation and must
         // not bring back what the reset cleared. A reset that is stored but not published yet is
         // still pending and newer than anything published.
-        if let Some(registry) = cx.try_global::<PanelSessionRegistry>()
-            && registry
+        if let Some(chats) = self.panel_chats(cx)
+            && chats
                 .generations
                 .get(key)
                 .is_some_and(|published| *published != committed.generation)
-            && !registry.is_pending_generation(key, committed.generation)
+            && !chats.is_pending_generation(key, committed.generation)
         {
             self.sync_reset_generation(cx);
             cx.notify();
@@ -3400,9 +3447,9 @@ impl ConversationView {
         );
         // After every New chat clicked before, also in another pane: such a reset would clear what
         // is stored here. If the reset fails, the answers join the record that stayed.
-        let resets = cx
-            .try_global::<PanelSessionRegistry>()
-            .map(|registry| registry.reset_writes(&key))
+        let resets = self
+            .panel_chats(cx)
+            .map(|chats| chats.reset_writes(&key))
             .unwrap_or_default();
         let (result_tx, result_rx) = tokio::sync::oneshot::channel();
         self.enqueue_panel_persist_after(
@@ -3457,9 +3504,10 @@ impl ConversationView {
         // before it and be erased; and until this pane's own reset is settled, its place among
         // the resets is unknown (another one may be stored after it), so its generation might
         // be stale. API agents save to the same record, so this comes first.
-        if cx
-            .default_global::<PanelSessionRegistry>()
-            .reset_pending(&(chat_id.to_owned(), agent_id.to_owned()))
+        let key = (chat_id.to_owned(), agent_id.to_owned());
+        if self
+            .panel_chats(cx)
+            .is_some_and(|chats| chats.reset_pending(&key))
         {
             return Some(RESET_IN_PROGRESS_KEY);
         }
@@ -3521,6 +3569,7 @@ impl ConversationView {
         }
         self.adopt_started_session(chat_id, agent_id, cx);
         let pane_id = cx.entity_id();
+        let store = self.app.read(cx).store.clone();
         let registry = cx.default_global::<PanelSessionRegistry>();
         let pending_handoff_sid = self
             .agents_chat
@@ -3556,6 +3605,7 @@ impl ConversationView {
                     || registry.answers_elsewhere(agent_id, session_id, pane_id)
             }
             None => busy_elsewhere(&PanelSessionRegistry::start_key(
+                &store,
                 chat_id,
                 agent_id,
                 self.agents_chat.store_generation,
@@ -3701,8 +3751,12 @@ impl ConversationView {
         let pane_id = cx.entity_id();
         // Reserved below by a question that starts the chat's first native session; a sibling
         // that asks meanwhile waits (`agents_chat_refusal`).
-        let start_key =
-            PanelSessionRegistry::start_key(&chat_id, &agent_id, self.agents_chat.store_generation);
+        let start_key = PanelSessionRegistry::start_key(
+            &self.app.read(cx).store,
+            &chat_id,
+            &agent_id,
+            self.agents_chat.store_generation,
+        );
         if let Some(session_id) = self.agents_chat.session_id.clone()
             && cx
                 .default_global::<PanelSessionRegistry>()
@@ -4358,13 +4412,15 @@ impl ConversationView {
                     });
                 if self.is_agents_chat_busy() && !predates_reset {
                     let pane_id = cx.entity_id();
+                    let start_key = PanelSessionRegistry::start_key(
+                        &self.app.read(cx).store,
+                        chat_id,
+                        agent_id,
+                        self.agents_chat.store_generation,
+                    );
                     cx.default_global::<PanelSessionRegistry>()
                         .active_turns
-                        .entry(PanelSessionRegistry::start_key(
-                            chat_id,
-                            agent_id,
-                            self.agents_chat.store_generation,
-                        ))
+                        .entry(start_key)
                         .or_insert((pane_id, turn_token));
                 }
             }
@@ -4559,10 +4615,12 @@ impl ConversationView {
             destination: pane.loaded_destination.clone(),
             context_sent: pane.sent_initial_context,
         };
-        cx.default_global::<PanelSessionRegistry>().started.insert(
-            PanelSessionRegistry::start_key(chat_id, agent_id, pane.store_generation),
-            started,
+        let key = (
+            chat_id.to_owned(),
+            agent_id.to_owned(),
+            pane.store_generation,
         );
+        self.panel_chats_mut(cx).started.insert(key, started);
     }
 
     /// The agent could not resume `session_id`: it is no longer what a sibling pane starts with.
@@ -4574,26 +4632,37 @@ impl ConversationView {
         session_id: &str,
         cx: &mut App,
     ) {
-        let key =
-            PanelSessionRegistry::start_key(chat_id, agent_id, self.agents_chat.store_generation);
-        let registry = cx.default_global::<PanelSessionRegistry>();
-        if registry
+        let key = (
+            chat_id.to_owned(),
+            agent_id.to_owned(),
+            self.agents_chat.store_generation,
+        );
+        let chats = self.panel_chats_mut(cx);
+        if chats
             .started
             .get(&key)
             .is_some_and(|started| started.session_id == session_id)
         {
-            registry.started.remove(&key);
+            chats.started.remove(&key);
         }
     }
 
     fn adopt_started_session(&mut self, chat_id: &str, agent_id: &str, cx: &mut App) {
+        let store = self.app.read(cx).store.clone();
         let pane = &mut self.agents_chat;
         if pane.session_id.is_some() || pane.detached_session.is_some() {
             return;
         }
         let registry = cx.default_global::<PanelSessionRegistry>();
-        let key = PanelSessionRegistry::start_key(chat_id, agent_id, pane.store_generation);
-        let Some(started) = registry.started.get(&key).filter(|started| {
+        let key = (
+            chat_id.to_owned(),
+            agent_id.to_owned(),
+            pane.store_generation,
+        );
+        let started = registry
+            .chats(&store)
+            .and_then(|chats| chats.started.get(&key));
+        let Some(started) = started.filter(|started| {
             started.destination == pane.loaded_destination
                 && pane.handoff_session_id.as_deref() != Some(started.session_id.as_str())
                 && !registry.is_retired(agent_id, &started.session_id)
@@ -5281,8 +5350,9 @@ mod tests {
     use store::Store;
 
     use super::{
-        AgentsAnswer, AgentsChatTurn, PanelSessionRegistry, build_fresh_fallback_prompt,
-        build_stateful_prompt, chat_history, input_placeholder, newly_arrived_messages,
+        AgentsAnswer, AgentsChatTurn, PanelChats, PanelSessionRegistry,
+        build_fresh_fallback_prompt, build_stateful_prompt, chat_history, input_placeholder,
+        newly_arrived_messages,
     };
     use crate::agents::message_context;
     use crate::app_state::{AppState, Mode};
@@ -5291,46 +5361,46 @@ mod tests {
     #[test]
     fn every_pane_that_sees_an_address_edit_gets_the_same_version() {
         let (x, y) = (Some("x".to_owned()), Some("y".to_owned()));
-        let mut registry = PanelSessionRegistry::default();
+        let mut chats = PanelChats::default();
         // Two panes show the agent at X, as saved.
-        assert_eq!(registry.destination_version("chat", "api", &x, 0), 0);
-        assert_eq!(registry.destination_version("chat", "api", &x, 0), 0);
+        assert_eq!(chats.destination_version("chat", "api", &x, 0), 0);
+        assert_eq!(chats.destination_version("chat", "api", &x, 0), 0);
         // The address is edited to Y: both see it, one after the other.
-        assert_eq!(registry.destination_changed_to("chat", "api", &y, 0), 1);
-        assert_eq!(registry.destination_changed_to("chat", "api", &y, 0), 1);
+        assert_eq!(chats.destination_changed_to("chat", "api", &y, 0), 1);
+        assert_eq!(chats.destination_changed_to("chat", "api", &y, 0), 1);
         // A pane that opens the chat only now, saved for X, sees the same edit.
-        assert_eq!(registry.destination_changed_to("chat", "api", &y, 0), 1);
+        assert_eq!(chats.destination_changed_to("chat", "api", &y, 0), 1);
         // Back to X is another edit, also for a pane that was hidden while Y was there and
         // still holds what it had for X: its saves from then stay older than this.
-        assert_eq!(registry.destination_changed_to("chat", "api", &x, 1), 2);
-        assert_eq!(registry.destination_changed_to("chat", "api", &x, 1), 2);
-        assert_eq!(registry.destination_version("chat", "api", &x, 0), 2);
+        assert_eq!(chats.destination_changed_to("chat", "api", &x, 1), 2);
+        assert_eq!(chats.destination_changed_to("chat", "api", &x, 1), 2);
+        assert_eq!(chats.destination_version("chat", "api", &x, 0), 2);
         // Edited back while no pane looked: a chat saved for Y is newer than what was seen.
-        assert_eq!(registry.destination_version("chat", "api", &y, 1), 3);
+        assert_eq!(chats.destination_version("chat", "api", &y, 1), 3);
         // After a restart nothing is known but what the chat was saved with.
-        let mut registry = PanelSessionRegistry::default();
-        assert_eq!(registry.destination_version("chat", "api", &y, 3), 3);
-        assert_eq!(registry.destination_changed_to("chat", "api", &x, 3), 4);
+        let mut chats = PanelChats::default();
+        assert_eq!(chats.destination_version("chat", "api", &y, 3), 3);
+        assert_eq!(chats.destination_changed_to("chat", "api", &x, 3), 4);
         // Another agent has its own.
-        assert_eq!(registry.destination_version("chat", "other", &x, 0), 0);
+        assert_eq!(chats.destination_version("chat", "other", &x, 0), 0);
     }
 
     #[test]
     fn a_chat_saved_with_a_higher_version_does_not_move_the_panes_of_another() {
         let y = Some("y".to_owned());
-        let mut registry = PanelSessionRegistry::default();
+        let mut chats = PanelChats::default();
         // Two panes show chat A, saved at 12.
-        assert_eq!(registry.destination_version("a", "api", &y, 12), 12);
-        assert_eq!(registry.destination_version("a", "api", &y, 12), 12);
+        assert_eq!(chats.destination_version("a", "api", &y, 12), 12);
+        assert_eq!(chats.destination_version("a", "api", &y, 12), 12);
         // One of them visits chat B, saved for the same address at 37, and comes back.
-        assert_eq!(registry.destination_version("b", "api", &y, 37), 37);
+        assert_eq!(chats.destination_version("b", "api", &y, 37), 37);
         // It is where the pane that stayed is: a save of either is as new as the other's.
-        assert_eq!(registry.destination_version("a", "api", &y, 12), 12);
+        assert_eq!(chats.destination_version("a", "api", &y, 12), 12);
         // An edit seen in chat B counts for chat B.
         let x = Some("x".to_owned());
-        assert_eq!(registry.destination_changed_to("b", "api", &x, 37), 38);
-        assert_eq!(registry.destination_changed_to("a", "api", &x, 12), 13);
-        assert_eq!(registry.destination_changed_to("a", "api", &x, 12), 13);
+        assert_eq!(chats.destination_changed_to("b", "api", &x, 37), 38);
+        assert_eq!(chats.destination_changed_to("a", "api", &x, 12), 13);
+        assert_eq!(chats.destination_changed_to("a", "api", &x, 12), 13);
     }
 
     fn turn(question: &str, answer: AgentsAnswer) -> AgentsChatTurn {
@@ -6597,58 +6667,57 @@ mod tests {
 
     #[test]
     fn overlapping_new_chats_follow_the_store_and_block_other_panes() {
-        use super::PanelSessionRegistry;
         use gpui_kit::EntityId;
         let key = ("chat".to_owned(), "agent".to_owned());
         let (a, b, c) = (EntityId::from(1), EntityId::from(2), EntityId::from(3));
-        let mut registry = PanelSessionRegistry::default();
-        registry.begin_reset(key.clone(), 11, a);
-        registry.begin_reset(key.clone(), 22, b);
+        let mut chats = PanelChats::default();
+        chats.begin_reset(key.clone(), 11, a);
+        chats.begin_reset(key.clone(), 22, b);
         // Both pending: no pane asks, not even one of the two that clicked. Nothing is published
         // yet, so no pane drops its history for a reset that may still fail.
-        assert!(registry.reset_pending_elsewhere(&key, a));
-        assert!(registry.reset_pending_elsewhere(&key, b));
-        assert!(registry.reset_pending_elsewhere(&key, c));
-        assert!(registry.reset_pending(&key));
-        assert!(!registry.generations.contains_key(&key));
+        assert!(chats.reset_pending_elsewhere(&key, a));
+        assert!(chats.reset_pending_elsewhere(&key, b));
+        assert!(chats.reset_pending_elsewhere(&key, c));
+        assert!(chats.reset_pending(&key));
+        assert!(!chats.generations.contains_key(&key));
 
         // A is stored first and published. B is still pending: B keeps its own generation (its
         // reset is stored after A's) and may ask; the third pane may not.
-        registry.settle_reset(&key, 11, Some((11, 1)));
-        assert_eq!(registry.generations[&key], 11);
-        assert!(registry.reset_pending_in(&key, b));
-        assert!(!registry.reset_pending_elsewhere(&key, b));
-        assert!(registry.reset_pending_elsewhere(&key, c));
+        chats.settle_reset(&key, 11, Some((11, 1)));
+        assert_eq!(chats.generations[&key], 11);
+        assert!(chats.reset_pending_in(&key, b));
+        assert!(!chats.reset_pending_elsewhere(&key, b));
+        assert!(chats.reset_pending_elsewhere(&key, c));
 
         // B is stored after A: B counts.
         // B's own pending reset still holds B's questions: its place among the resets is unknown.
-        assert!(registry.reset_pending(&key));
-        registry.settle_reset(&key, 22, Some((22, 2)));
-        assert_eq!(registry.generations[&key], 22);
-        assert!(!registry.reset_pending_elsewhere(&key, c));
-        assert!(!registry.reset_pending(&key));
-        assert!(!registry.reset_pending_in(&key, b));
+        assert!(chats.reset_pending(&key));
+        chats.settle_reset(&key, 22, Some((22, 2)));
+        assert_eq!(chats.generations[&key], 22);
+        assert!(!chats.reset_pending_elsewhere(&key, c));
+        assert!(!chats.reset_pending(&key));
+        assert!(!chats.reset_pending_in(&key, b));
 
         // A late result of an earlier reset does not win over the store's last one.
-        registry.begin_reset(key.clone(), 33, a);
-        registry.begin_reset(key.clone(), 44, b);
-        registry.settle_reset(&key, 44, Some((44, 4)));
-        registry.settle_reset(&key, 33, Some((33, 3)));
-        assert_eq!(registry.generations[&key], 44);
+        chats.begin_reset(key.clone(), 33, a);
+        chats.begin_reset(key.clone(), 44, b);
+        chats.settle_reset(&key, 44, Some((44, 4)));
+        chats.settle_reset(&key, 33, Some((33, 3)));
+        assert_eq!(chats.generations[&key], 44);
 
         // A pane that restored the stored record of a reset not published yet keeps it.
-        registry.begin_reset(key.clone(), 50, b);
-        assert!(registry.is_pending_generation(&key, 50));
-        assert!(!registry.is_pending_generation(&key, 44));
-        registry.settle_reset(&key, 50, Some((50, 5)));
-        assert!(!registry.is_pending_generation(&key, 50));
-        assert_eq!(registry.generations[&key], 50);
+        chats.begin_reset(key.clone(), 50, b);
+        assert!(chats.is_pending_generation(&key, 50));
+        assert!(!chats.is_pending_generation(&key, 44));
+        chats.settle_reset(&key, 50, Some((50, 5)));
+        assert!(!chats.is_pending_generation(&key, 50));
+        assert_eq!(chats.generations[&key], 50);
 
         // A failed reset publishes nothing: the panes keep what the store holds.
-        registry.begin_reset(key.clone(), 55, a);
-        registry.settle_reset(&key, 55, None);
-        assert_eq!(registry.generations[&key], 50);
-        assert!(!registry.reset_pending_elsewhere(&key, c));
+        chats.begin_reset(key.clone(), 55, a);
+        chats.settle_reset(&key, 55, None);
+        assert_eq!(chats.generations[&key], 50);
+        assert!(!chats.reset_pending_elsewhere(&key, c));
     }
 
     #[test]
@@ -6829,7 +6898,7 @@ mod tests {
                     turn("running", streaming()),
                 ];
                 // The pop-out pressed New chat.
-                cx.default_global::<super::PanelSessionRegistry>()
+                this.panel_chats_mut(cx)
                     .generations
                     .insert(("chat".to_owned(), "mine".to_owned()), 42);
                 this.sync_reset_generation(cx);
@@ -6840,6 +6909,70 @@ mod tests {
                 let ids: Vec<_> = pane.turns.iter().map(|turn| turn.id.as_str()).collect();
                 assert_eq!(ids, ["running"]);
             })
+        });
+    }
+
+    /// Orgs name some chats alike: each has its own notes (`48:notes`).
+    #[gpui_kit::test]
+    fn panes_of_two_orgs_share_nothing_about_chats_of_the_same_id(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, home, _runs, home_store) = agent_mode_view(cx);
+        let guest_store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&guest_store);
+        let (_guest_handle, guest) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(guest_store.clone(), Mode::default());
+                state.selection = Some(crate::demo::first_selection());
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update(|cx| {
+            let chat_id = home.read(cx).copilot_chat_id().unwrap();
+            assert_eq!(guest.read(cx).copilot_chat_id(), Some(chat_id.clone()));
+            let key = (chat_id.clone(), "mine".to_owned());
+            for view in [&home, &guest] {
+                view.update(cx, |this, cx| {
+                    this.restore_agents_chat_if_needed(cx);
+                });
+            }
+            let refusal = |view: &gpui_kit::Entity<ConversationView>, cx: &mut gpui_kit::App| {
+                view.update(cx, |this, cx| {
+                    let profile = crate::agents::chat_agent_profile(cx).unwrap();
+                    this.agents_chat_refusal(&chat_id, &profile, cx)
+                })
+            };
+            let elsewhere = gpui_kit::EntityId::from(u64::MAX);
+
+            // A first question runs in the home org, then a New chat is being saved there.
+            let start_key = PanelSessionRegistry::start_key(&home_store, &chat_id, "mine", 0);
+            let registry = cx.default_global::<PanelSessionRegistry>();
+            registry
+                .active_turns
+                .insert(start_key.clone(), (elsewhere, 1));
+            assert_eq!(refusal(&home, cx), Some(super::SESSION_BUSY_ELSEWHERE_KEY));
+            assert_eq!(refusal(&guest, cx), None);
+            let registry = cx.default_global::<PanelSessionRegistry>();
+            registry.active_turns.remove(&start_key);
+            let chats = registry.chats_mut(&home_store);
+            chats.begin_reset(key.clone(), 7, elsewhere);
+            assert_eq!(refusal(&home, cx), Some(super::RESET_IN_PROGRESS_KEY));
+            assert_eq!(refusal(&guest, cx), None);
+            let registry = cx.default_global::<PanelSessionRegistry>();
+            let chats = registry.chats_mut(&home_store);
+            chats.settle_reset(&key, 7, None);
+
+            // The home org's session is no session of the guest org's chat.
+            home.update(cx, |this, cx| {
+                this.agents_chat.session_id = Some("sid-home".to_owned());
+                this.publish_started_session(&chat_id, "mine", cx);
+            });
+            assert_eq!(refusal(&guest, cx), None);
+            assert_eq!(guest.read(cx).agents_chat.session_id, None);
         });
     }
 
@@ -6869,7 +7002,7 @@ mod tests {
                     turn("settled", AgentsAnswer::ready("old".to_owned())),
                     turn("running", streaming()),
                 ];
-                cx.default_global::<super::PanelSessionRegistry>()
+                this.panel_chats_mut(cx)
                     .begin_reset(key.clone(), 42, popout);
                 crate::agents::store::reset_panel_session(&store, &chat_id, "mine", 42, None, 0)
                     .unwrap();
@@ -6907,8 +7040,7 @@ mod tests {
         let publish = |token: u64, stored: Option<(u64, u64)>, cx: &mut TestAppContext| {
             cx.update(|cx| {
                 view.update(cx, |this, cx| {
-                    cx.default_global::<super::PanelSessionRegistry>()
-                        .settle_reset(&key, token, stored);
+                    this.panel_chats_mut(cx).settle_reset(&key, token, stored);
                     this.sync_reset_generation(cx);
                 })
             })
@@ -6916,7 +7048,7 @@ mod tests {
         publish(42, Some((42, 1)), cx);
         cx.update(|cx| {
             view.update(cx, |this, cx| {
-                cx.default_global::<super::PanelSessionRegistry>()
+                this.panel_chats_mut(cx)
                     .begin_reset(key.clone(), 43, popout);
                 this.agents_chat.turns.push(turn("second", streaming()));
                 let epoch = this.agents_chat.generation;
@@ -6927,6 +7059,7 @@ mod tests {
         assert_eq!(ids(&view, cx), ["running", "second"]);
         cx.update(|cx| {
             cx.default_global::<super::PanelSessionRegistry>()
+                .chats_mut(&store)
                 .begin_reset(key.clone(), 44, popout);
         });
         publish(44, Some((44, 2)), cx);
@@ -6963,10 +7096,10 @@ mod tests {
                         turn("settled", AgentsAnswer::ready("old".to_owned())),
                         turn(&id, answer),
                     ];
-                    let registry = cx.default_global::<super::PanelSessionRegistry>();
+                    let chats = this.panel_chats_mut(cx);
                     for (pane, token) in tokens.into_iter().enumerate() {
                         let pane = EntityId::from(u64::MAX - pane as u64);
-                        registry.begin_reset(key.clone(), token, pane);
+                        chats.begin_reset(key.clone(), token, pane);
                     }
                     crate::agents::store::reset_panel_session(
                         &store, &chat_id, "mine", taken, None, 0,
@@ -6985,8 +7118,7 @@ mod tests {
                 cx.update(|cx| {
                     view.update(cx, |this, cx| {
                         let stored = (token == taken).then_some((token, round));
-                        cx.default_global::<super::PanelSessionRegistry>()
-                            .settle_reset(&key, token, stored);
+                        this.panel_chats_mut(cx).settle_reset(&key, token, stored);
                         this.sync_reset_generation(cx);
                     })
                 });
@@ -7123,9 +7255,9 @@ mod tests {
             view.update(cx, |this, cx| {
                 this.restore_agents_chat_if_needed(cx);
                 this.agents_chat.turns.push(turn("second", streaming()));
-                let registry = cx.default_global::<super::PanelSessionRegistry>();
-                registry.begin_reset(key.clone(), 99, other);
-                registry.track_reset_write(key.clone(), write);
+                let chats = this.panel_chats_mut(cx);
+                chats.begin_reset(key.clone(), 99, other);
+                chats.track_reset_write(key.clone(), write);
             })
         });
         settle_and_leave("second", cx);
@@ -7261,14 +7393,16 @@ mod tests {
                     cx,
                 );
                 assert_eq!(this.agents_chat.session_id, None);
+                let start_key = PanelSessionRegistry::start_key(
+                    &this.app.read(cx).store,
+                    &chat_id,
+                    "mine",
+                    this.agents_chat.store_generation,
+                );
                 assert_eq!(
                     cx.default_global::<PanelSessionRegistry>()
                         .active_turns
-                        .get(&PanelSessionRegistry::start_key(
-                            &chat_id,
-                            "mine",
-                            this.agents_chat.store_generation,
-                        )),
+                        .get(&start_key),
                     Some(&(pane, 3))
                 );
                 (pane, generation)
@@ -7597,7 +7731,8 @@ mod tests {
                 assert_eq!(this.terminal_session_id(), None);
                 let registry = cx.default_global::<super::PanelSessionRegistry>();
                 assert!(registry.handed_off.contains(&fence));
-                assert!(!registry.rolled_back_handoffs.contains_key(&key));
+                let chats = this.panel_chats_mut(cx);
+                assert!(!chats.rolled_back_handoffs.contains_key(&key));
                 // The pane shows the later handoff, for the user to confirm again.
                 assert_eq!(this.agents_chat.handoff_number, second);
                 assert_eq!(this.handed_off_session(cx).as_deref(), Some("sid-1"));
@@ -7711,7 +7846,7 @@ mod tests {
                         confirmed_session_id: None,
                     },
                 );
-                cx.default_global::<super::PanelSessionRegistry>()
+                this.panel_chats_mut(cx)
                     .rolled_back_handoffs
                     .insert(key.clone(), (0, "sid-1".to_owned()));
 
@@ -7746,7 +7881,7 @@ mod tests {
                 // A sibling's New chat for this chat and agent is still being saved. Every try
                 // says so, and the pane keeps its suggested prompts.
                 let sibling = gpui_kit::EntityId::from(u64::MAX);
-                cx.default_global::<super::PanelSessionRegistry>()
+                this.panel_chats_mut(cx)
                     .begin_reset(key.clone(), 7, sibling);
                 for _ in 0..2 {
                     assert!(!this.ask_agents_chat("Summarize".to_owned(), cx));
@@ -7756,8 +7891,7 @@ mod tests {
                         Some(crate::i18n::tr(super::RESET_IN_PROGRESS_KEY))
                     );
                 }
-                cx.default_global::<super::PanelSessionRegistry>()
-                    .settle_reset(&key, 7, None);
+                this.panel_chats_mut(cx).settle_reset(&key, 7, None);
 
                 // Another pane is opening this pane's session in a terminal.
                 this.agents_chat.session_id = Some("sid-1".to_owned());

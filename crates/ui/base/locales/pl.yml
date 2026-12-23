@@ -1742,7 +1742,7 @@ conversation:
     suggest_decisions: "Jakie decyzje zostały podjęte?"
     suggest_open: "Jakie sprawy są otwarte?"
     suggest_summary: "Podsumuj ten czat"
-    timed_out: "Agent odpowiadał zbyt długo i został zatrzymany."
+    timed_out: "Agent odpowiadał zbyt długo."
     title: "Agenci"
     handoff_in_progress: "Sesja agenta tego czatu jest właśnie otwierana w terminalu. Zapytaj ponownie po zakończeniu."
     reset_in_progress: "Nowy czat jest wciąż zapisywany. Spróbuj ponownie za chwilę."
