@@ -17,7 +17,7 @@ use crate::transfer::{self, TransferTarget};
 use crate::trouter_events::{CallbackLinks, acceptance_links, acknowledgement_links};
 use crate::video_layout::MediaDescription;
 
-pub const EPCONV_URL: &str = "https://api-emea.flightproxy.teams.microsoft.com/api/v2/epconv";
+pub const EPCONV_URL: &str = chatsvc::endpoints::DEFAULT_CONVERSATION_SERVICE;
 pub const ECHO_BOT_MRI: &str = "28:cf28171e-fcfd-47e4-a1d6-79460b0b3ca0";
 pub const CHATSVC_REGION: &str = "emea";
 const CLIENT_HEADER: &str = "SkypeSpaces/1415/26091712213/os=windows; osVer=NT 10.0; deviceType=computer; browser=chrome; browserVer=155.0.0.0/TsCallingVersion=2026.36.01.5/Ovb=97a9cc3f0dd74681da27f28dfcebcf05da30ef6e";
@@ -167,6 +167,15 @@ fn plain_https(url: &str) -> Result<Url> {
         .ok_or_else(|| Error::Signaling("link is not plain https".into()))
 }
 
+fn trusted_epconv_url(url: String) -> String {
+    let cleaned = url.trim_end_matches('/').to_owned();
+    if ensure_teams_url(&cleaned).is_ok() && cleaned.to_ascii_lowercase().contains("/epconv") {
+        cleaned
+    } else {
+        EPCONV_URL.to_owned()
+    }
+}
+
 /// Bearer requests only go to Teams hosts; links come from server answers.
 pub fn ensure_teams_url(url: &str) -> Result<()> {
     trusted_teams_url(url).map(|_| ())
@@ -236,6 +245,17 @@ pub(crate) fn signaling_failure_detail(status: u16, body: &str) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DescriptionsAnswer {
+    Accepted,
+    /// The mixer is still taking the call over and refused the change; it may be sent again.
+    EscalationInProgress,
+}
+
+fn escalation_in_progress(body: &Value) -> bool {
+    body["operationFailure"]["code"].as_i64() == Some(491)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeaveReason {
     Hangup,
     Cancel,
@@ -253,6 +273,7 @@ pub struct Signaling {
     timeline: Timeline,
     endpoint_state_sequence: std::sync::atomic::AtomicU32,
     state_sequence: std::sync::atomic::AtomicU32,
+    epconv_url: String,
 }
 
 pub struct Invitation<'a> {
@@ -303,6 +324,16 @@ impl Signaling {
         routing: TenantRouting,
         timeline: Timeline,
     ) -> Self {
+        Self::with_epconv(session, poll_session, routing, timeline, EPCONV_URL)
+    }
+
+    pub fn with_epconv(
+        session: Session,
+        poll_session: Session,
+        routing: TenantRouting,
+        timeline: Timeline,
+        epconv_url: impl Into<String>,
+    ) -> Self {
         Signaling {
             session,
             poll_session,
@@ -311,6 +342,7 @@ impl Signaling {
             timeline,
             endpoint_state_sequence: std::sync::atomic::AtomicU32::new(2),
             state_sequence: std::sync::atomic::AtomicU32::new(0),
+            epconv_url: trusted_epconv_url(epconv_url.into()),
         }
     }
 
@@ -455,7 +487,7 @@ impl Signaling {
             .send_traced(
                 "POST epconv",
                 Method::Post,
-                EPCONV_URL,
+                &self.epconv_url,
                 epconv_body(invitation),
             )
             .await?;
@@ -470,7 +502,12 @@ impl Signaling {
     ) -> Result<Conversation> {
         let body = subscribe_body(from, callbacks, meeting);
         let response = self
-            .send_traced("POST epconv subscribe", Method::Post, EPCONV_URL, body)
+            .send_traced(
+                "POST epconv subscribe",
+                Method::Post,
+                &self.epconv_url,
+                body,
+            )
             .await?;
         conversation_from(&response.body)
     }
@@ -484,7 +521,7 @@ impl Signaling {
     ) -> Result<(MeetingTarget, Conversation)> {
         let body = crate::join::resolve_body(from, callbacks, meeting_data);
         let response = self
-            .send_traced("POST epconv resolve", Method::Post, EPCONV_URL, body)
+            .send_traced("POST epconv resolve", Method::Post, &self.epconv_url, body)
             .await?;
         let target = crate::join::target_from_answer(&response.body, meeting_data)?;
         Ok((target, conversation_from(&response.body)?))
@@ -596,7 +633,7 @@ impl Signaling {
         url: &str,
         descriptions: &[MediaDescription],
         request_id: u32,
-    ) -> Result<()> {
+    ) -> Result<DescriptionsAnswer> {
         let body = json!({
             "UpdateMediaDescriptions": {
                 "mediaDescriptions": {
@@ -605,8 +642,19 @@ impl Signaling {
                 },
             },
         });
-        self.post_json("POST updateMediaDescriptions", url, body)
-            .await
+        let response = self
+            .exchange_raw(
+                &self.session,
+                self.request(Method::Post, url, Some(body)),
+                None,
+            )
+            .await?;
+        let in_progress = escalation_in_progress(&response.body);
+        match self.check_response("POST updateMediaDescriptions", response, false) {
+            Ok(_) => Ok(DescriptionsAnswer::Accepted),
+            Err(_) if in_progress => Ok(DescriptionsAnswer::EscalationInProgress),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn add_echo_bot(
@@ -915,6 +963,7 @@ impl Signaling {
                 captions::COMMAND_SCRIPT,
                 &arguments,
                 false,
+                true,
             )
             .await?;
         let status = answer["status"].as_u64().unwrap_or_default();
@@ -1896,6 +1945,20 @@ mod tests {
             .is_ok()
         );
         assert!(ensure_teams_url(EPCONV_URL).is_ok());
+        assert!(
+            ensure_teams_url("https://api-amer.flightproxy.teams.microsoft.com/api/v2/epconv")
+                .is_ok()
+        );
+        assert_eq!(
+            trusted_epconv_url(
+                "https://api-amer.flightproxy.teams.microsoft.com/api/v2/epconv/".into()
+            ),
+            "https://api-amer.flightproxy.teams.microsoft.com/api/v2/epconv"
+        );
+        assert_eq!(
+            trusted_epconv_url("https://evil.example/api/v2/epconv".into()),
+            EPCONV_URL
+        );
         assert!(ensure_teams_url("https://teams.microsoft.com/trap/tokens").is_ok());
         assert!(ensure_teams_url("https://conv-euno-06-prod-aks.conv.skype.com/conv/1").is_err());
         assert!(ensure_teams_url("https://evil.example/?x=.teams.microsoft.com").is_err());
@@ -2341,6 +2404,17 @@ mod tests {
             Some("19:a1b2_f74e@unq.gbl.spaces")
         );
         assert_eq!(one_to_one_thread("a1b2", "28:bot"), None);
+    }
+
+    #[test]
+    fn only_an_escalation_in_progress_refusal_may_be_sent_again() {
+        let refused = json!({"operationFailure": {"reason": "clientError", "code": 491, "subCode": 10027, "phrase": "Escalation in progress."}});
+        assert!(escalation_in_progress(&refused));
+        let other = json!({"operationFailure": {"reason": "clientError", "code": 415}});
+        assert!(!escalation_in_progress(&other));
+        let offer_glare = json!({"mediaNegotiationFailure": {"code": 491}});
+        assert!(!escalation_in_progress(&offer_glare));
+        assert!(!escalation_in_progress(&Value::Null));
     }
 
     #[test]

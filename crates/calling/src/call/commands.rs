@@ -196,6 +196,9 @@ async fn offer_hold(
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
     if let Err(error) = try_offer_share_stop(s, timeline, None).await {
         timeline.record("share offer failed", error.to_string());
+        if s.negotiator.path() == MediaPath::Direct {
+            s.share_stop_dispatch_retry = Some(Instant::now() + SHARE_STOP_RETRY_DELAY);
+        }
     }
 }
 
@@ -204,12 +207,25 @@ pub(super) async fn try_offer_share_stop(
     timeline: &Timeline,
     recovery_control: Option<&mut CallControl>,
 ) -> Result<()> {
+    let direct = s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct;
+    let camera_mid = s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID);
+    let share_mid = if direct {
+        stop_direct_share_line(
+            &s.current.peer,
+            camera_mid,
+            s.current.held_camera_mid.as_deref(),
+            &mut s.layout_plan,
+            &mut s.local_video,
+        )
+    } else {
+        s.local_video.share_mid()
+    };
     let (browser_offer, signaled, reply_tags) = offer_same_peer(
         &s.current,
-        s.local_video.share_mid(),
+        share_mid,
         &s.layout_plan,
         s.layout,
-        s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+        camera_mid,
         s.signaling_hold(),
         s.local_video.camera_on(),
         false,

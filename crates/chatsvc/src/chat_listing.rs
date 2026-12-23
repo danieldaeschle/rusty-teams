@@ -95,11 +95,7 @@ impl<T: MessageTransport> ChatListing<T> {
     }
 
     pub async fn conversation(&self, conversation_id: &str) -> Result<Value> {
-        let url = format!(
-            "{}/{}?{VIEW}",
-            self.conversations_url(),
-            encode(conversation_id)
-        );
+        let url = crate::conversations::thread_url(&self.region, conversation_id);
         self.get(&url).await
     }
 
@@ -111,6 +107,38 @@ impl<T: MessageTransport> ChatListing<T> {
             encode(thread_id)
         );
         self.get(&url).await
+    }
+
+    /// A channel's thread summary may only contain the current user. Teams reads
+    /// the complete roster from the paged members collection instead.
+    pub async fn channel_members(&self, channel_id: &str) -> Result<Vec<Value>> {
+        let base = format!(
+            "https://teams.cloud.microsoft/api/chatsvc/{}/v1/threads/{}/members",
+            self.region,
+            encode(channel_id)
+        );
+        let mut url = format!("{base}?{VIEW}&selectMemberRoles=User%7CAdmin%7CGuest&pageSize=100");
+        let mut members = Vec::new();
+        let mut visited = std::collections::HashSet::new();
+        while visited.insert(url.clone()) {
+            let mut page = self.get(&url).await?;
+            let rows = page["members"]
+                .as_array_mut()
+                .ok_or_else(|| Error::UnexpectedAnswer("missing channel members".into()))?;
+            members.append(rows);
+            let Some(link) = page["nextLink"].as_str().filter(|s| !s.is_empty()) else {
+                return Ok(members);
+            };
+            let query = page_query(PageTarget::Members(channel_id), link)
+                .ok()
+                .flatten()
+                .filter(|q| !q.is_empty())
+                .ok_or_else(|| Error::UnexpectedAnswer("invalid channel roster link".into()))?;
+            url = format!("{base}?{query}");
+        }
+        Err(Error::UnexpectedAnswer(
+            "repeated channel roster link".into(),
+        ))
     }
 
     /// The newest page of the plain message list, as the Teams web client reads a chat's history.
@@ -175,7 +203,7 @@ impl<T: MessageTransport> ChatListing<T> {
     /// listing's host, so the token never leaves it. `None` (logged without ids or query) for
     /// anything else, and for `\`, `.` or `..` anywhere in the path, also percent-encoded.
     fn older_page_url(&self, conversation_id: &str, link: &str) -> Option<String> {
-        let query = match older_page_query(conversation_id, link) {
+        let query = match page_query(PageTarget::Messages(conversation_id), link) {
             Ok(query) => query,
             Err(shape) => {
                 log::debug!("chat history: older-page link not followed ({shape})");
@@ -225,12 +253,14 @@ const PROXY_HOSTS: [&str; 6] = [
     "dod.teams.microsoft.us",
 ];
 
-/// The query of an older-page `link` of `conversation_id`'s message list, or, when the link is
+enum PageTarget<'a> {
+    Messages(&'a str),
+    Members(&'a str),
+}
+
+/// The query of a page link for the same collection, or, when the link is
 /// not followed, a description of its host and path shape without ids, tokens or query.
-fn older_page_query(
-    conversation_id: &str,
-    link: &str,
-) -> std::result::Result<Option<String>, String> {
+fn page_query(target: PageTarget<'_>, link: &str) -> std::result::Result<Option<String>, String> {
     // The parser would read `\` as `/`, drop tabs and newlines, and resolve dot segments: judge
     // the link as sent.
     let raw_path = raw_path(link);
@@ -278,11 +308,17 @@ fn older_page_query(
     } else {
         return Err(shape());
     };
-    let ["users", me, "conversations", conversation, "messages"] = tail else {
-        return Err(shape());
+    let (expected, conversation) = match (target, tail) {
+        (PageTarget::Messages(id), ["users", me, "conversations", conversation, "messages"])
+            if me.eq_ignore_ascii_case("me") =>
+        {
+            (id, conversation)
+        }
+        (PageTarget::Members(id), ["threads", conversation, "members"]) => (id, conversation),
+        _ => return Err(shape()),
     };
     let named = percent_decode_str(conversation).decode_utf8().ok();
-    if !me.eq_ignore_ascii_case("me") || named.as_deref() != Some(conversation_id) {
+    if named.as_deref() != Some(expected) {
         return Err(shape());
     }
     Ok(parsed.query().map(str::to_owned))
@@ -320,7 +356,7 @@ fn arrival_ms(message: &Value) -> Option<i64> {
 }
 
 /// When the message last changed: its `version`, else its arrival.
-fn change_ms(message: &Value) -> Option<i64> {
+pub(crate) fn change_ms(message: &Value) -> Option<i64> {
     message
         .get("version")
         .and_then(crate::json_id::id_text)
@@ -383,6 +419,35 @@ mod tests {
             answers: Mutex::new(answers.into()),
             requests: Mutex::new(Vec::new()),
         }
+    }
+
+    #[tokio::test]
+    async fn channel_roster_follows_member_pages_on_the_original_proxy() {
+        let transport = canned(vec![
+            json!({"members":[{"id":"8:orgid:self"}],"nextLink":"https://emea.ng.msg.teams.microsoft.com/v1/threads/19%3Ach/members?skip=1"}),
+            json!({"members":[{"id":"8:orgid:other"}]}),
+        ]);
+        let listing = ChatListing::with_transport(&transport, "emea");
+        let members = listing.channel_members("19:ch").await.unwrap();
+        assert_eq!(
+            members,
+            [json!({"id":"8:orgid:self"}), json!({"id":"8:orgid:other"})]
+        );
+        let urls = transport.requests.lock().unwrap();
+        assert_eq!(
+            urls[1],
+            "https://teams.cloud.microsoft/api/chatsvc/emea/v1/threads/19%3Ach/members?skip=1"
+        );
+    }
+
+    #[tokio::test]
+    async fn channel_roster_rejects_links_to_another_thread_instead_of_returning_partial_results() {
+        let transport = canned(vec![
+            json!({"members":[{"id":"8:orgid:self"}],"nextLink":"https://emea.ng.msg.teams.microsoft.com/v1/threads/other/members?skip=1"}),
+        ]);
+        let listing = ChatListing::with_transport(&transport, "emea");
+        assert!(listing.channel_members("private").await.is_err());
+        assert_eq!(transport.requests.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

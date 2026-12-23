@@ -1,0 +1,71 @@
+[package]
+name = "app-desktop"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+socket2 = "0.6"
+
+[dependencies]
+app-base.workspace = true
+calling.workspace = true
+chatsvc.workspace = true
+chrono.workspace = true
+futures-channel = "0.3"
+futures-util = { workspace = true, features = ["io"] }
+gpui-kit.workspace = true
+log = "0.4"
+raw-window-handle = "0.6"
+resvg = { version = "0.46", default-features = false, features = ["text"] }
+serde.workspace = true
+store.workspace = true
+tokio.workspace = true
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rodio = { version = "0.22", default-features = false, features = ["playback", "mp3"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSDockTile", "NSResponder", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", features = ["blocking"] }
+libpulse-binding = "2.30.1"
+libpulse-simple-binding = "2.29.0"
+x11rb = { version = "0.13", features = ["shape"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.21", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+rodio = { version = "0.22", default-features = false, features = ["playback", "mp3"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

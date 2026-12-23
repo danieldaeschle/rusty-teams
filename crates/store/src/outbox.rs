@@ -37,6 +37,17 @@ impl Store {
         Ok(transaction.commit()?)
     }
 
+    pub fn outbox_conversation(&self, id: &str) -> Result<Option<String>> {
+        let connection = self.read()?;
+        Ok(connection
+            .query_row(
+                "SELECT conversation_id FROM outbox WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn outbox_for_conversation(&self, conversation_id: &str) -> Result<Vec<OutboxRecord>> {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(

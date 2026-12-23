@@ -14,13 +14,14 @@ use crate::events::CoreEvent;
 use crate::folders::FolderSource;
 use crate::links::LinkPreview;
 use crate::mapping::{flatten_thread, message_record};
-use crate::people::{DirectoryCache, TagCache};
+use crate::people::{DirectoryCache, MentionCache};
 use crate::presence::Presence;
 use crate::preview::OwnedPreview;
 use crate::receipts::ReceiptCache;
 use crate::remote::{Remote, RemotePage};
 use crate::roster_event::thread_activity_record;
 use crate::scheduled::NOTES_CHAT_ID;
+use crate::user_writes::UserWrites;
 
 const EVENT_CAPACITY: usize = 64;
 const MAX_EMPTY_OLDER_PAGES: usize = 5;
@@ -125,11 +126,20 @@ pub struct SyncEngine<R: Remote = Graph> {
     my_tenant_id: OnceCell<String>,
     pub(crate) chat_list_settings_lock: tokio::sync::Mutex<()>,
     pub(crate) folder_source: Option<Arc<dyn FolderSource>>,
-    /// Counts completed section and pin writes, so a folder read that started before one of
-    /// them answers with older sections and must not overwrite them (issue #290).
-    pub(crate) folder_writes: AtomicU64,
-    /// Makes the counter check and the cache store one step against a completed write.
+    /// Section, pin and collapse writes, so a folder read that overlapped one answers with older
+    /// sections and must not overwrite them (issue #290).
+    pub(crate) folder_writes: UserWrites,
+    /// Channel and team hides and channel notification changes, for the team layout read.
+    pub(crate) layout_writes: UserWrites,
+    /// Skin tone and default reaction writes, for the chat list settings read.
+    pub(crate) settings_writes: UserWrites,
+    /// Makes a refresh's check and its cache store one step against a write's own store.
     pub(crate) folder_write_lock: tokio::sync::Mutex<()>,
+    /// The newest expand or collapse of each section, so an older one never stores over it.
+    pub(crate) folder_toggles: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    /// Per section, when its last expand or collapse started or finished, on `folder_toggle_seq`.
+    pub(crate) folder_toggles_touched: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    pub(crate) folder_toggle_seq: AtomicU64,
     pub(crate) presences: Mutex<HashMap<String, Presence>>,
     pub(crate) watched_presence: Mutex<HashSet<String>>,
     pub(crate) presence_endpoint: Mutex<Option<TrouterEndpoint>>,
@@ -142,7 +152,7 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) images_in_flight: Mutex<HashSet<String>>,
     pub(crate) image_files: Option<ImageFileCache>,
     pub(crate) directory_cache: Mutex<DirectoryCache>,
-    pub(crate) tag_cache: Mutex<TagCache>,
+    pub(crate) mention_cache: MentionCache,
     preview_changed: AtomicBool,
     pub(crate) receipts: ReceiptCache,
     pub(crate) channel_folders: Mutex<HashMap<String, DriveFolder>>,
@@ -159,6 +169,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) forwards_healed: Mutex<HashSet<String>>,
     pub(crate) chat_states: Mutex<HashMap<String, ConversationState>>,
     pub(crate) app_channel_horizon_ms: Mutex<i64>,
+    /// Held while the stored count of failed departure checks is read and written.
+    pub(crate) departure_tries_lock: Mutex<()>,
     pub(crate) mark_all_channels_lock: tokio::sync::Mutex<()>,
     pub(crate) activity: Mutex<crate::activity_sync::ActivityState>,
     pub(crate) chat_paging: Mutex<ChatPaging>,
@@ -195,8 +207,13 @@ impl<R: Remote> SyncEngine<R> {
             my_user_id: OnceCell::new(),
             my_tenant_id: OnceCell::new(),
             folder_source: None,
-            folder_writes: AtomicU64::new(0),
+            folder_writes: UserWrites::default(),
+            layout_writes: UserWrites::default(),
+            settings_writes: UserWrites::default(),
             folder_write_lock: tokio::sync::Mutex::new(()),
+            folder_toggles: std::sync::Mutex::default(),
+            folder_toggles_touched: std::sync::Mutex::default(),
+            folder_toggle_seq: AtomicU64::new(0),
             chat_list_settings_lock: tokio::sync::Mutex::new(()),
             presences: Mutex::new(HashMap::new()),
             watched_presence: Mutex::new(HashSet::new()),
@@ -208,7 +225,7 @@ impl<R: Remote> SyncEngine<R> {
             images_in_flight: Mutex::new(HashSet::new()),
             image_files: None,
             directory_cache: Mutex::new(DirectoryCache::new()),
-            tag_cache: Mutex::new(TagCache::default()),
+            mention_cache: MentionCache::default(),
             preview_changed: AtomicBool::new(false),
             receipts: ReceiptCache::default(),
             channel_folders: Mutex::new(HashMap::new()),
@@ -222,6 +239,7 @@ impl<R: Remote> SyncEngine<R> {
             forwards_healed: Mutex::new(HashSet::new()),
             chat_states: Mutex::new(HashMap::new()),
             app_channel_horizon_ms: Mutex::new(0),
+            departure_tries_lock: Mutex::default(),
             mark_all_channels_lock: tokio::sync::Mutex::new(()),
             activity: Mutex::new(crate::activity_sync::ActivityState::default()),
             folder_chat_paging: Mutex::new(chat_paging.clone()),
@@ -492,7 +510,8 @@ impl<R: Remote> SyncEngine<R> {
         Ok(user.id)
     }
 
-    pub(crate) async fn my_tenant_id(&self) -> Result<String> {
+    /// The tenant of the signed-in account, cached after the first lookup.
+    pub async fn my_tenant_id(&self) -> Result<String> {
         let tenant = self
             .my_tenant_id
             .get_or_try_init(|| async {
@@ -928,6 +947,18 @@ impl<R: Remote> SyncEngine<R> {
                 &preview.as_store(),
                 fill_unknown,
             )?;
+            // The chat listing confirms it later; a live arrival must not wait for it.
+            if fill_unknown
+                && !preview.system
+                && self
+                    .store
+                    .meta(META_USER_ID)?
+                    .is_some_and(|me| preview.sender_id.as_ref() != Some(&me))
+            {
+                changed |= self
+                    .store
+                    .mark_chat_unread_since_read(&newest.conversation_id, newest.created_at)?;
+            }
         }
         if let Some(call) = calls.into_iter().max_by_key(|record| record.created_at) {
             changed |= self

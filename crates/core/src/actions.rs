@@ -4,7 +4,7 @@ use graph::{
     FileReference, MessageExtras, MessageTarget, OutgoingMention, Recipient, UploadDestination,
     UploadedFile, hosted_image_order,
 };
-use store::MessageRecord;
+use store::{ChatRecord, MessageRecord};
 
 use crate::avatars::GroupPicture;
 use crate::engine::{Conversation, META_USER_ID, SyncEngine, error_status};
@@ -19,6 +19,18 @@ use crate::notes_chat::is_notes_chat;
 use crate::remote::Remote;
 use crate::scheduled::NOTES_CHAT_ID;
 use crate::teams_quote::{mention_entries, teams_quote};
+
+#[derive(Debug, Clone)]
+pub struct SentMessage {
+    pub record: MessageRecord,
+    pub kept_target_draft: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveredChat {
+    pub conversation_id: String,
+    pub kept_target_draft: bool,
+}
 
 impl<R: Remote> SyncEngine<R> {
     pub async fn send_message(
@@ -57,15 +69,31 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         extras: &MessageExtras,
     ) -> Result<MessageRecord> {
-        let conversation = match self.resolve(conversation_id).await? {
+        self.send_message_with_rekey(conversation_id, html, thread_root_id, mentions, extras)
+            .await
+            .map(|sent| sent.record)
+    }
+
+    pub async fn send_message_with_rekey(
+        &self,
+        conversation_id: &str,
+        html: &str,
+        thread_root_id: Option<&str>,
+        mentions: &[MentionInput],
+        extras: &MessageExtras,
+    ) -> Result<SentMessage> {
+        let (conversation, unknown) = match self.resolve(conversation_id).await {
             // A flat send in a channel meeting's chat is sent to chatsvc under the meeting's
             // thread id, as Teams sends it. It is not a new channel post.
-            Conversation::Channel { .. }
+            Ok(Conversation::Channel { .. })
                 if thread_root_id.is_none() && is_meeting_thread(conversation_id) =>
             {
-                Conversation::Chat
+                (Conversation::Chat, None)
             }
-            resolved => resolved,
+            Err(error @ Error::UnknownConversation(_)) if thread_root_id.is_none() => {
+                (Conversation::Chat, Some(error))
+            }
+            result => (result?, None),
         };
         let mentions = match conversation {
             Conversation::Chat => self.with_bot_app_ids(conversation_id, mentions).await,
@@ -74,17 +102,42 @@ impl<R: Remote> SyncEngine<R> {
         let (html, mentions) = outgoing(&conversation, html, &mentions)?;
         let sent = match (conversation, thread_root_id) {
             (Conversation::Chat, None) => {
-                let sent = self
-                    .send_via_chatsvc(
-                        &ConversationRef::chat(conversation_id),
-                        None,
-                        &html,
-                        &mentions,
-                        extras,
-                        None,
-                    )
-                    .await?;
-                return self.cache_sent(conversation_id, &sent.message, &html, extras);
+                let send = async |id: &str| {
+                    let sent = self
+                        .send_via_chatsvc(
+                            &ConversationRef::chat(id),
+                            None,
+                            &html,
+                            &mentions,
+                            extras,
+                            None,
+                        )
+                        .await?;
+                    self.cache_sent(id, &sent.message, &html, extras)
+                };
+                // AMS grants access to the upload by thread ID, before the message is posted.
+                let chat = if let Some(error) = unknown {
+                    self.recover_one_on_one(conversation_id, error).await?
+                } else if !extras.images.is_empty()
+                    && self.unconfirmed_chat(conversation_id)?
+                    && let Some(chat) = self.ensure_one_on_one_for_send(conversation_id).await?
+                {
+                    chat
+                } else {
+                    match send(conversation_id).await {
+                        Ok(record) => {
+                            return Ok(SentMessage {
+                                record,
+                                kept_target_draft: false,
+                            });
+                        }
+                        Err(error) => self.recover_one_on_one(conversation_id, error).await?,
+                    }
+                };
+                return Ok(SentMessage {
+                    record: send(&chat.conversation_id).await?,
+                    kept_target_draft: chat.kept_target_draft,
+                });
             }
             (Conversation::Channel { team_id }, Some(root_id)) => {
                 self.remote
@@ -107,7 +160,93 @@ impl<R: Remote> SyncEngine<R> {
                 ));
             }
         };
-        self.cache_sent(conversation_id, &sent, &html, extras)
+        let record = self.cache_sent(conversation_id, &sent, &html, extras)?;
+        Ok(SentMessage {
+            record,
+            kept_target_draft: false,
+        })
+    }
+
+    fn unconfirmed_chat(&self, conversation_id: &str) -> Result<bool> {
+        // A local draft has a creation timestamp too.
+        Ok(self.store.sync_state(conversation_id)?.is_none()
+            && self.store.message_count(conversation_id)? == 0
+            && self
+                .store
+                .chat(conversation_id)?
+                .is_none_or(|chat| !chat_confirmed_by_server(&chat)))
+    }
+
+    pub fn is_missing_unconfirmed_one_on_one(
+        &self,
+        chat: &ChatRecord,
+        error: &Error,
+    ) -> Result<bool> {
+        Ok(!chat_confirmed_by_server(chat)
+            && error.is_missing_thread()
+            && crate::native::one_on_one_ids(&chat.id).is_some()
+            && self.unconfirmed_chat(&chat.id)?)
+    }
+
+    fn is_missing_stored_unconfirmed_one_on_one(
+        &self,
+        chat_id: &str,
+        error: &Error,
+    ) -> Result<bool> {
+        match self.store.chat(chat_id)? {
+            Some(chat) => self.is_missing_unconfirmed_one_on_one(&chat, error),
+            None => Ok(false),
+        }
+    }
+
+    /// Recover a missing 1:1 only on send, scheduling or the outbox's pre-resend check.
+    pub async fn recover_one_on_one(
+        &self,
+        conversation_id: &str,
+        error: Error,
+    ) -> Result<RecoveredChat> {
+        if !error.is_missing_thread() && !matches!(error, Error::UnknownConversation(_)) {
+            return Err(error);
+        }
+        self.ensure_one_on_one_for_send(conversation_id)
+            .await?
+            .ok_or(error)
+    }
+
+    async fn ensure_one_on_one_for_send(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Option<RecoveredChat>> {
+        let my_user_id = self.my_user_id().await?;
+        let Some(partner) = one_on_one_partner(conversation_id, &my_user_id) else {
+            return Ok(None);
+        };
+        let created = self.remote.ensure_one_on_one(&my_user_id, &partner).await?;
+        let target_id = created.id.clone();
+        if self.store.chat(&target_id)?.is_none() {
+            let mut record = self.partner_chat_record(&created, &my_user_id);
+            if record.title.is_empty()
+                && let Some(old) = self.store.chat(conversation_id)?
+            {
+                record.title = old.title;
+            }
+            self.store.upsert_chats(&[record])?;
+        }
+        let mut kept_target_draft = false;
+        if target_id != conversation_id {
+            kept_target_draft = self.store.rekey_chat(conversation_id, &target_id)?;
+            let _ = self.events.send(crate::events::CoreEvent::ChatRekeyed {
+                old_id: conversation_id.to_owned(),
+                new_id: target_id.clone(),
+                kept_target_draft,
+            });
+        } else {
+            let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        }
+        Ok(Some(RecoveredChat {
+            conversation_id: target_id,
+            kept_target_draft,
+        }))
     }
 
     /// Quoted reply in Teams' chatsvc shape; channels answer in the thread of `message_id`.
@@ -575,11 +714,7 @@ impl<R: Remote> SyncEngine<R> {
             return self.mark_channel_read(conversation_id).await;
         }
         let now = Utc::now();
-        let last_message_at = self
-            .store
-            .chat(conversation_id)?
-            .and_then(|chat| chat.last_message_at)
-            .unwrap_or(now);
+        let last_message_at = self.store.newest_listed_at(conversation_id)?.unwrap_or(now);
         self.remote
             .set_read_horizon(
                 conversation_id,
@@ -694,9 +829,11 @@ impl<R: Remote> SyncEngine<R> {
         channel_id: &str,
         notifications: store::ChannelNotifications,
     ) -> Result<()> {
+        let _write = self.layout_writes.begin();
         self.remote
             .set_channel_notifications(channel_id, notifications)
             .await?;
+        let _guard = self.folder_write_lock.lock().await;
         self.store
             .set_channel_notifications(channel_id, notifications)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
@@ -704,23 +841,22 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn hide_chat(&self, chat_id: &str) -> Result<()> {
-        if is_notes_chat(chat_id) {
-            self.remote
-                .set_chat_hidden_at(chat_id, Some(Utc::now().timestamp_millis()))
-                .await?;
-            self.store.remove_chats(&[chat_id.to_owned()])?;
-            let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
-            return Ok(());
-        }
-        self.remote
+        match self
+            .remote
             .set_chat_hidden_at(chat_id, Some(Utc::now().timestamp_millis()))
-            .await?;
-        let hidden_after = self
-            .store
-            .chat(chat_id)?
-            .and_then(|chat| chat.last_message_at)
-            .unwrap_or_else(Utc::now);
-        self.with_locally_hidden(|locally| locally.hide(chat_id, hidden_after))?;
+            .await
+        {
+            Ok(()) if is_notes_chat(chat_id) => {}
+            Ok(()) => {
+                let hidden_after = self
+                    .store
+                    .newest_listed_at(chat_id)?
+                    .unwrap_or_else(Utc::now);
+                self.with_locally_hidden(|locally| locally.hide(chat_id, hidden_after))?;
+            }
+            Err(error) if self.is_missing_stored_unconfirmed_one_on_one(chat_id, &error)? => {}
+            Err(error) => return Err(error),
+        }
         self.store.remove_chats(&[chat_id.to_owned()])?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
@@ -741,17 +877,19 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Teams' "Remove chat history": the chat stays hidden until a message newer than the last one.
     pub async fn remove_chat_history(&self, chat_id: &str) -> Result<()> {
-        let last_message_at = self
-            .store
-            .chat(chat_id)?
-            .and_then(|chat| chat.last_message_at);
+        let last_message_at = self.store.newest_listed_at(chat_id)?;
         let cleared_until_ms = cleared_until_ms(last_message_at, Utc::now());
-        self.remote
+        match self
+            .remote
             .clear_chat_history(chat_id, cleared_until_ms)
-            .await?;
-        self.with_locally_hidden(|locally| {
-            locally.hide(chat_id, last_message_at.unwrap_or_else(Utc::now))
-        })?;
+            .await
+        {
+            Ok(()) => self.with_locally_hidden(|locally| {
+                locally.hide(chat_id, last_message_at.unwrap_or_else(Utc::now))
+            })?,
+            Err(error) if self.is_missing_stored_unconfirmed_one_on_one(chat_id, &error)? => {}
+            Err(error) => return Err(error),
+        }
         self.store.remove_chats(&[chat_id.to_owned()])?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
@@ -1184,6 +1322,26 @@ pub(crate) fn outgoing(
 /// A channel meeting's chat: its conversation id is the meeting's thread (`19:meeting_…`).
 fn is_meeting_thread(conversation_id: &str) -> bool {
     conversation_id.starts_with("19:meeting_")
+}
+
+fn chat_confirmed_by_server(chat: &ChatRecord) -> bool {
+    chat.last_message_preview.is_some()
+        || chat.last_message_deleted
+        || chat.last_message_sender_id.is_some()
+}
+
+fn one_on_one_partner(chat_id: &str, my_user_id: &str) -> Option<String> {
+    let [first, second] = crate::native::one_on_one_ids(chat_id)?;
+    if first == second {
+        return None;
+    }
+    if first == my_user_id {
+        Some(second)
+    } else if second == my_user_id {
+        Some(first)
+    } else {
+        None
+    }
 }
 
 fn missing_attachment_id() -> Error {

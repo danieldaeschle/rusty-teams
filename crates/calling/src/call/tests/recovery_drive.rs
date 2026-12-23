@@ -191,6 +191,7 @@ async fn run_meeting(outcome: Outcome) {
         },
         endpoint("before"),
         Liveness::default(),
+        crate::signaling::EPCONV_URL,
     );
     let mut diagnostics = engine.subscribe_recovery();
     let options = CallOptions {

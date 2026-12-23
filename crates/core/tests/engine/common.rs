@@ -22,6 +22,10 @@ pub(crate) const CHAT_LINK_PREFIX: &str = "chat-before:";
 pub(crate) fn base() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 10, 6, 8, 0, 0).unwrap()
 }
+pub(crate) fn missing_thread() -> Error {
+    let body = json!({"errorCode":404, "message":r#"{"subCode":"LocationLookupFailed"}"#});
+    chatsvc::Error::Session(session::Error::api(404, "chatsvc", body)).into()
+}
 pub(crate) fn message(id: u32, minute: i64, body: &str) -> Message {
     serde_json::from_value(json!({
         "id": format!("m{id:04}"),
@@ -58,6 +62,12 @@ pub(crate) fn chat(
         "viewpoint": {"lastMessageReadDateTime": (base() + Duration::minutes(read_minute)).to_rfc3339(), "isHidden": hidden},
     }))
     .unwrap()
+}
+fn empty_one_on_one(id: &str) -> Chat {
+    Chat {
+        last_message_preview: None,
+        ..chat(id, None, 40, 40, ME, false)
+    }
 }
 pub(crate) fn translated(messages: &[chatsvc::TranslateRequest]) -> Vec<chatsvc::Translation> {
     messages
@@ -135,6 +145,10 @@ pub(crate) struct Fake {
     pub(crate) chatsvc_posts: Mutex<Vec<(String, String, String, serde_json::Value)>>,
     pub(crate) folder_requests: Mutex<usize>,
     pub(crate) directory_users: Mutex<Vec<User>>,
+    pub(crate) roster_delay: std::time::Duration,
+    pub(crate) denied_roster: bool,
+    pub(crate) channel_roster: Mutex<Option<Vec<Member>>>,
+    pub(crate) missing_mention_scopes: bool,
     pub(crate) horizons: Mutex<Vec<chatsvc::MemberHorizon>>,
     pub(crate) horizon_calls: Mutex<usize>,
     pub(crate) thread_activities: Mutex<Vec<chatsvc::ThreadActivity>>,
@@ -153,6 +167,10 @@ pub(crate) struct Fake {
     pub(crate) invoke_answer: Mutex<Option<chatsvc::InvokeResponse>>,
     pub(crate) muted_states: Mutex<Vec<(String, bool)>>,
     pub(crate) hidden_states: Mutex<Vec<(String, bool)>>,
+    /// Chats hidden at a time (chatsvc `hiddenTime`), without the hidden flag.
+    pub(crate) timed_hides: Mutex<Vec<(String, i64)>>,
+    pub(crate) next_hide_error: Mutex<Option<Error>>,
+    pub(crate) next_clear_history_error: Mutex<Option<Error>>,
     pub(crate) read_states: Mutex<Vec<(String, chatsvc::ReadHorizon)>>,
     pub(crate) notes_placeholder: Mutex<bool>,
     pub(crate) chats_fail: Mutex<bool>,
@@ -166,6 +184,7 @@ pub(crate) struct Fake {
     pub(crate) link_info_calls: Mutex<usize>,
     pub(crate) translate_calls: Mutex<Vec<String>>,
     pub(crate) scheduled: Mutex<Vec<ScheduledCall>>,
+    pub(crate) next_schedule_error: Mutex<Option<Error>>,
     pub(crate) own_status_answer: Mutex<chatsvc::PresenceStatus>,
     pub(crate) availability_puts: Mutex<Vec<Option<chatsvc::ForcedAvailability>>>,
     pub(crate) note_puts: Mutex<Vec<Option<chatsvc::StatusNote>>>,
@@ -180,6 +199,8 @@ pub(crate) struct Fake {
     pub(crate) app_channel_horizon_ms: Mutex<i64>,
     pub(crate) chat_pictures: Mutex<Vec<SentPicture>>,
     pub(crate) allow_paste_internet_image: Mutex<Option<bool>>,
+    pub(crate) next_post_error: Mutex<Option<Error>>,
+    pub(crate) created_one_on_one_id: Mutex<Option<String>>,
     /// Optional `(entered, release)` gates to pause specific async remote calls deterministically.
     pub(crate) pause_newest_chat_fetch:
         Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
@@ -249,6 +270,29 @@ impl Fake {
         ChatsPage { items, next_link }
     }
 }
+impl chatsvc::messages::MessageTransport for &Handle {
+    async fn send(&self, request: session::Request) -> chatsvc::Result<session::ApiResponse> {
+        self.record(format!("{} {}", request.method.as_str(), request.url));
+        let (status, body) = match request.method {
+            session::Method::Get => (404, json!({})),
+            session::Method::Post => {
+                assert_eq!(request.url, chatsvc::members::threads_url("emea"));
+                let id = self.created_one_on_one_id.lock().unwrap();
+                (
+                    201,
+                    json!({"id": id.as_ref().expect("unexpected thread creation")}),
+                )
+            }
+            _ => panic!("unexpected thread request"),
+        };
+        Ok(session::ApiResponse {
+            status,
+            body,
+            retry_after: None,
+        })
+    }
+}
+
 impl Remote for Handle {
     async fn server_suggestions(
         &self,
@@ -330,6 +374,14 @@ impl Remote for Handle {
                 json!({}),
             )))
         })
+    }
+
+    async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
+        self.record(format!("full roster {channel_id}"));
+        Ok(vec![
+            serde_json::from_value(json!({"userId":ME,"displayName":"Me Myself"})).unwrap(),
+            serde_json::from_value(json!({"userId":"quiet","displayName":"Ada Artist"})).unwrap(),
+        ])
     }
 
     async fn chat_members(&self, _chat_id: &str) -> Result<Vec<Member>> {
@@ -709,6 +761,9 @@ impl Remote for Handle {
     ) -> Result<String> {
         let conversation_id = conversation.conversation_id();
         self.record(format!("chatsvc post {conversation_id}"));
+        if let Some(error) = self.next_post_error.lock().unwrap().take() {
+            return Err(error);
+        }
         self.chatsvc_posts.lock().unwrap().push((
             conversation_id,
             html.to_owned(),
@@ -817,6 +872,16 @@ impl Remote for Handle {
                     hidden_at_ms: None,
                 }),
         );
+        let timed = self.timed_hides.lock().unwrap().clone();
+        states.extend(
+            timed
+                .into_iter()
+                .map(|(id, hidden_at_ms)| chatsvc::ConversationState {
+                    id,
+                    hidden_at_ms: Some(hidden_at_ms),
+                    ..chatsvc::ConversationState::default()
+                }),
+        );
         let read = self.read_states.lock().unwrap().clone();
         states.extend(
             read.into_iter()
@@ -863,7 +928,20 @@ impl Remote for Handle {
     async fn set_chat_hidden_at(&self, chat_id: &str, hidden_at_ms: Option<i64>) -> Result<()> {
         let hidden = hidden_at_ms.map_or("none".to_owned(), |_| "now".to_owned());
         self.record(format!("hidden at {chat_id} {hidden}"));
-        Ok(())
+        self.next_hide_error
+            .lock()
+            .unwrap()
+            .take()
+            .map_or(Ok(()), Err)
+    }
+
+    async fn clear_chat_history(&self, chat_id: &str, cleared_until_ms: i64) -> Result<()> {
+        self.record(format!("clear history {chat_id} {cleared_until_ms}"));
+        self.next_clear_history_error
+            .lock()
+            .unwrap()
+            .take()
+            .map_or(Ok(()), Err)
     }
 
     async fn set_channel_notifications(
@@ -946,8 +1024,17 @@ impl Remote for Handle {
     }
 
     async fn create_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat> {
-        self.record(format!("one_on_one {my_user_id} {user_id}"));
-        Ok(chat("19:new@thread.v2", None, 40, 40, ME, false))
+        let id = chatsvc::ThreadMembers::with_transport(self, "emea")
+            .one_to_one_id(my_user_id, user_id)
+            .await?;
+        Ok(empty_one_on_one(&id))
+    }
+
+    async fn ensure_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat> {
+        let id = chatsvc::ThreadMembers::with_transport(self, "emea")
+            .ensure_one_to_one(my_user_id, user_id)
+            .await?;
+        Ok(empty_one_on_one(&id))
     }
 
     async fn create_group(
@@ -1290,6 +1377,9 @@ impl Remote for Handle {
             send_at,
             display_name.to_owned(),
         ));
+        if let Some(error) = self.next_schedule_error.lock().unwrap().take() {
+            return Err(error);
+        }
         Ok(chatsvc::ScheduledDraft {
             id: "d1".to_owned(),
             client_message_id: "1".to_owned(),
@@ -1426,9 +1516,39 @@ impl Remote for Handle {
         Ok(())
     }
 
+    async fn channel_members(&self, team_id: &str, channel_id: &str) -> Result<Vec<Member>> {
+        self.record(format!("roster {team_id} {channel_id}"));
+        if !self.roster_delay.is_zero() {
+            tokio::time::sleep(self.roster_delay).await;
+        }
+        if self.missing_mention_scopes {
+            return Err(graph::Error::Session(session::Error::LoginRequired(String::new())).into());
+        }
+        if self.denied_roster {
+            return Err(graph::Error::NotAMember.into());
+        }
+        self.channel_roster.lock().unwrap().clone().ok_or_else(|| {
+            graph::Error::Session(session::Error::api(0, "offline", json!({}))).into()
+        })
+    }
+
+    async fn team_tag_cards(&self, thread: &str) -> Result<Vec<chatsvc::pins::TagCard>> {
+        self.record(format!("cards {thread}"));
+        Ok(vec![chatsvc::pins::TagCard {
+            tag_id: "short".into(),
+            tag_name: "Artists".into(),
+            member_count: Some(3),
+        }])
+    }
+
     async fn team_tags(&self, team_id: &str) -> Result<Vec<graph::Tag>> {
         self.record(format!("tags {team_id}"));
+        if self.missing_mention_scopes {
+            return Err(graph::Error::Session(session::Error::LoginRequired(String::new())).into());
+        }
         Ok(vec![
+            serde_json::from_value(json!({"id":"empty", "displayName":"Empty", "memberCount":0}))
+                .unwrap(),
             serde_json::from_value(
                 json!({"id": "tag-design", "displayName": "Designers", "memberCount": 4}),
             )
@@ -1442,10 +1562,14 @@ impl Remote for Handle {
         if !configured.is_empty() {
             return Ok(configured);
         }
-        Ok(vec![
-            serde_json::from_value(json!({"id": "user-ada", "displayName": "Ada Example"}))
-                .unwrap(),
-        ])
+        let needle = query.trim().trim_start_matches('@').to_lowercase();
+        if !needle.is_empty() && "ada example".contains(&needle) {
+            return Ok(vec![
+                serde_json::from_value(json!({"id": "user-ada", "displayName": "Ada Example"}))
+                    .unwrap(),
+            ]);
+        }
+        Ok(Vec::new())
     }
 }
 pub(crate) fn engine_with(fake: &Arc<Fake>, config: SyncConfig) -> SyncEngine<Handle> {

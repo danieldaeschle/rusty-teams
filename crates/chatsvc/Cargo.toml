@@ -9,14 +9,14 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+log = "0.4"
 base64.workspace = true
 chrono.workspace = true
 chrono-tz = "0.10"
 iana-time-zone = "0.1"
-log = "0.4"
 futures-util.workspace = true
 percent-encoding.workspace = true
-quick-xml = "0.41"
+quick-xml = "0.43"
 rand = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "form"] }
 rrule = "0.14"

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -100,6 +100,8 @@ struct Inner {
     timeouts: Timeouts,
     operation: Mutex<()>,
     wanted: AtomicBool,
+    /// The idle work browser was stopped on purpose and must not come back until a call needs it.
+    asleep: AtomicBool,
     /// Teams of this profile runs behind the MCAS proxy, loaded from the marker next to the
     /// mode file.
     mcas: AtomicBool,
@@ -107,6 +109,8 @@ struct Inner {
     bidi: Option<Bidi>,
     /// How long the Teams page has fresh tokens but none for IC3, for the sign-in fallback.
     other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
+    /// When the home sign-in window opened, in unix ms. 0 while there is none.
+    sign_in_since_ms: AtomicU64,
     /// The port's owner, kept while the port answers; this profile's browser only while its
     /// process runs, so a listener that replaced it is checked again.
     owner: std::sync::Mutex<Option<Owner>>,
@@ -175,6 +179,12 @@ pub(crate) fn start_urls(apps: &[App], mcas: bool) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn park_urls(apps: &[App], mcas: bool) -> Vec<String> {
+    apps.iter()
+        .map(|app| app.park_url(mcas).to_owned())
+        .collect()
+}
+
 /// Teams opened in a guest tenant, as its deep links do; that tenant's sign-in (e.g. MFA) shows there.
 /// `None` for anything that is not a tenant id.
 pub fn tenant_start_url(tenant_id: &str) -> Option<String> {
@@ -212,7 +222,7 @@ pub(crate) fn jitter_between(min: Duration, max: Duration, random: u64) -> Durat
     }
 }
 
-fn random_u64() -> u64 {
+pub(crate) fn random_u64() -> u64 {
     use std::hash::{BuildHasher, Hasher, RandomState};
     RandomState::new().build_hasher().finish()
 }
@@ -265,8 +275,10 @@ impl Browser {
                 timeouts,
                 operation: Mutex::new(()),
                 wanted: AtomicBool::new(false),
+                asleep: AtomicBool::new(false),
                 mcas,
                 other_wait: std::sync::Mutex::new(None),
+                sign_in_since_ms: AtomicU64::new(0),
                 owner: std::sync::Mutex::new(None),
                 launches: tokio::sync::watch::Sender::new(0),
                 login_hint: std::sync::OnceLock::new(),
@@ -525,6 +537,7 @@ impl Browser {
     pub async fn ensure_running(&self) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
         self.inner.wanted.store(true, Ordering::SeqCst);
+        let waking = self.inner.asleep.load(Ordering::SeqCst);
         if self.is_running().await {
             if self.port_taken().await {
                 return Err(BrowserError::PortTaken(self.inner.config.port));
@@ -535,14 +548,23 @@ impl Browser {
                 crate::launch::FIRST_FIREFOX_START.call_once(|| {});
             }
             self.adopt_session_locked().await?;
-            return self.ensure_tabs_locked().await;
+            self.ensure_tabs_locked().await?;
+            self.inner.asleep.store(false, Ordering::SeqCst);
+            return Ok(());
         }
-        match self.launch_locked(true).await {
+        // A sleeping session comes back on the park page, not the Teams web app.
+        let urls = if waking {
+            park_urls(self.inner.apps, self.behind_mcas())
+        } else {
+            start_urls(self.inner.apps, self.behind_mcas())
+        };
+        match self.launch_with_urls_locked(true, urls).await {
             Ok(()) => {}
             Err(BrowserError::PortBusy(_)) => self.ensure_tabs_locked().await?,
             Err(error) => return Err(error),
         }
         self.dedupe_app_tabs_locked().await;
+        self.inner.asleep.store(false, Ordering::SeqCst);
         Ok(())
     }
 
@@ -589,13 +611,23 @@ impl Browser {
     }
 
     pub async fn teams_has_msal_cache(&self) -> bool {
+        self.teams_msal_cache(false).await
+    }
+
+    /// Same cache check as [`Browser::teams_has_msal_cache`], including a tab parked on `robots.txt`.
+    /// Sleep uses this: the park page is the Teams origin, so the token cache is still readable.
+    pub async fn teams_has_msal_cache_on_parked_tab(&self) -> bool {
+        self.teams_msal_cache(true).await
+    }
+
+    async fn teams_msal_cache(&self, allow_parked: bool) -> bool {
         let Ok(tabs) = self.tabs().await else {
             return false;
         };
         let Some(tab) = targets::app_tab(&tabs, App::Teams) else {
             return false;
         };
-        if tab.parked {
+        if tab.parked && !allow_parked {
             return false;
         }
         let expression = "(() => { let access = false, refresh = false; for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i) || ''; if (key.includes('accesstoken')) access = true; if (key.includes('refreshtoken')) refresh = true; } return access && refresh; })()";
@@ -678,7 +710,8 @@ impl Browser {
         if tab.parked {
             return PageTokens::None;
         }
-        let tokens = self.page_tokens_of(tab).await;
+        let since_ms = self.inner.sign_in_since_ms.load(Ordering::SeqCst);
+        let tokens = self.page_tokens_of(tab, since_ms).await;
         // only forget when no tab at all is proxied, else a plain tab next to a proxied one
         // would flip the flag on every poll. any fresh token shows the plain host works
         if tokens != PageTokens::None && !targets::has_mcas_app_tab(&tabs) {
@@ -687,9 +720,11 @@ impl Browser {
         tokens
     }
 
-    async fn page_tokens_of(&self, tab: &Tab) -> crate::sign_in_ready::PageTokens {
+    /// `since_ms` 0 counts every token, else only the ones of a sign-in after it
+    async fn page_tokens_of(&self, tab: &Tab, since_ms: u64) -> crate::sign_in_ready::PageTokens {
         use crate::sign_in_ready::{PageTokens, page_tokens};
-        let expression = crate::sign_in_ready::PAGE_EXPRESSION.as_str();
+        let expression = crate::sign_in_ready::page_expression(since_ms);
+        let expression = expression.as_str();
         if let Some(bidi) = &self.inner.bidi {
             let evaluate = tokio::time::timeout(
                 self.inner.timeouts.probe,
@@ -722,34 +757,32 @@ impl Browser {
     }
 
     async fn teams_page_flag(&self, expression: &str) -> bool {
-        let Ok(tabs) = self.tabs().await else {
-            return false;
-        };
-        let Some(tab) = targets::app_tab(&tabs, App::Teams) else {
-            return false;
-        };
+        self.teams_page_value(expression)
+            .await
+            .is_some_and(|value| crate::sign_in_ready::guest_sign_in_ready(&value))
+    }
+
+    /// What `expression` gives on the Teams tab. `None` without such a tab, or when it is parked.
+    async fn teams_page_value(&self, expression: &str) -> Option<Value> {
+        let tabs = self.tabs().await.ok()?;
+        let tab = targets::app_tab(&tabs, App::Teams)?;
         if tab.parked {
-            return false;
+            return None;
         }
-        let value = if let Some(bidi) = &self.inner.bidi {
+        if let Some(bidi) = &self.inner.bidi {
             let evaluate = tokio::time::timeout(
                 self.inner.timeouts.probe,
                 bidi.evaluate(&tab.id, expression),
             );
-            match evaluate.await {
-                Ok(Ok(value)) => value,
-                _ => return false,
-            }
+            evaluate.await.ok()?.ok()
         } else {
-            let Some(devtools) = self.devtools() else {
-                return false;
-            };
+            let devtools = self.devtools()?;
             let params = json!({
                 "expression": expression,
                 "returnByValue": true,
                 "awaitPromise": true
             });
-            let Some(value) = devtools
+            devtools
                 .page_call(
                     &tab.id,
                     "Runtime.evaluate",
@@ -759,12 +792,7 @@ impl Browser {
                 .await
                 .ok()
                 .and_then(|value| value.pointer("/result/value").cloned())
-            else {
-                return false;
-            };
-            value
-        };
-        crate::sign_in_ready::guest_sign_in_ready(&value)
+        }
     }
 
     /// Closes the login pages of `tenants` (Chromium only; Firefox keeps them). Returns how many.
@@ -893,7 +921,7 @@ impl Browser {
     pub async fn login_window(&self) -> Result<(), BrowserError> {
         // the window starts on the plain host, behind MCAS the sign-in redirects to the proxy
         // by itself. So a user who is not behind MCAS anymore gets the plain origin back.
-        self.login_window_impl(start_urls(self.inner.apps, false), true)
+        self.open_window(start_urls(self.inner.apps, false), true)
             .await
     }
 
@@ -982,22 +1010,32 @@ impl Browser {
     /// The visible window, opened on `urls` unless it is already showing.
     /// A guest sign-in passes that tenant's Teams URL.
     pub async fn login_window_at(&self, urls: Vec<String>) -> Result<(), BrowserError> {
-        self.login_window_impl(urls, false).await
+        self.open_window(urls, false).await
     }
 
-    async fn login_window_impl(
-        &self,
-        urls: Vec<String>,
-        clear_stale_auth: bool,
-    ) -> Result<(), BrowserError> {
+    async fn open_window(&self, urls: Vec<String>, home: bool) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
+        // a showing window can be in the middle of a sign-in, leave its storage alone
         if self.is_visible_managed() && self.is_running().await && !self.port_taken().await {
             return Ok(());
         }
-        if clear_stale_auth {
+        if home && self.primary_app() == App::Teams {
+            let script = session::forget_sign_in_script(session::AfterForget::Blank);
+            if !self.port_taken().await
+                && self.teams_page_value(&script).await == Some(Value::Bool(true))
+            {
+                log::info!("Teams asked to sign in again: removed its old login");
+            }
+        }
+        if home {
             self.clear_stale_teams_auth_locked().await;
         }
+        let since_ms = if home { unix_millis() } else { 0 };
+        self.inner
+            .sign_in_since_ms
+            .store(since_ms, Ordering::SeqCst);
         self.inner.wanted.store(true, Ordering::SeqCst);
+        self.inner.asleep.store(false, Ordering::SeqCst);
         self.stop_locked(false).await?;
         self.launch_with_urls_locked(false, urls).await
     }
@@ -1015,7 +1053,9 @@ impl Browser {
         let Some(tab) = targets::app_tab(&tabs, App::Teams) else {
             return;
         };
-        if self.page_tokens_of(tab).await == crate::sign_in_ready::PageTokens::Ic3 {
+        // the health of the cache: every valid token counts, also one from before the last
+        // sign-in window. the cutoff is only for when the current sign-in is done
+        if self.page_tokens_of(tab, 0).await == crate::sign_in_ready::PageTokens::Ic3 {
             return;
         }
         let expression = crate::sign_in_ready::CLEAR_STALE_AUTH_EXPRESSION;
@@ -1057,6 +1097,12 @@ impl Browser {
             .await
     }
 
+    /// Headless on the park page, so sign-in does not reload the Teams web app (ADR 0059).
+    pub async fn headless_parked(&self) -> Result<(), BrowserError> {
+        self.headless_on(park_urls(self.inner.apps, self.behind_mcas()))
+            .await
+    }
+
     /// Headless again, with Teams opened in `tenant_id` so the shared tab stays in the guest org
     /// after its sign-in window hides. A plain load (`teams.cloud.microsoft/` without `tenantId`)
     /// is the home org.
@@ -1075,6 +1121,7 @@ impl Browser {
             return Ok(());
         }
         self.inner.wanted.store(true, Ordering::SeqCst);
+        self.inner.asleep.store(false, Ordering::SeqCst);
         self.stop_locked(false).await?;
         self.launch_with_urls_locked(true, urls).await
     }
@@ -1116,11 +1163,107 @@ impl Browser {
         self.stop_locked(false).await
     }
 
+    /// Stops the idle headless browser. The watchdog leaves it down until [`Browser::wake_from_sleep`].
+    /// `stop` keeps the MSAL cache-key cookie, so the next start can still read the token cache.
+    pub async fn fall_asleep(&self) -> Result<(), BrowserError> {
+        self.fall_asleep_if(|| true, false).await
+    }
+
+    /// Like [`Browser::fall_asleep`], but only if `still_idle` still holds after the operation lock.
+    /// Rechecks the sign-in window, login state and, for Chromium, that the Teams tab is parked.
+    pub async fn fall_asleep_if_idle(
+        &self,
+        still_idle: impl FnOnce() -> bool + Send,
+    ) -> Result<(), BrowserError> {
+        self.fall_asleep_if(still_idle, true).await
+    }
+
+    async fn fall_asleep_if(
+        &self,
+        still_idle: impl FnOnce() -> bool + Send,
+        recheck: bool,
+    ) -> Result<(), BrowserError> {
+        let _guard = self.inner.operation.lock().await;
+        // Same lock as wake and stop, so a wake cannot reclaim the process and then lose it.
+        if recheck && !self.sleep_still_allowed(still_idle).await {
+            return Ok(());
+        }
+        self.inner.asleep.store(true, Ordering::SeqCst);
+        self.inner.wanted.store(false, Ordering::SeqCst);
+        if let Err(error) = self.stop_locked(false).await {
+            self.inner.asleep.store(false, Ordering::SeqCst);
+            self.inner.wanted.store(true, Ordering::SeqCst);
+            return Err(error);
+        }
+        log::info!("managed browser asleep");
+        Ok(())
+    }
+
+    async fn sleep_still_allowed(&self, still_idle: impl FnOnce() -> bool + Send) -> bool {
+        if !still_idle() || self.is_visible_managed() || self.is_asleep() {
+            return false;
+        }
+        let Ok(status) = self.status().await else {
+            return false;
+        };
+        if !status.running || status.login_state == LoginState::Required {
+            return false;
+        }
+        if self.behind_mcas() {
+            return false;
+        }
+        if self.inner.bidi.is_none()
+            && !status
+                .tabs
+                .iter()
+                .any(|tab| tab.app == Some(App::Teams) && tab.parked)
+        {
+            return false;
+        }
+        true
+    }
+
+    pub fn is_asleep(&self) -> bool {
+        self.inner.asleep.load(Ordering::SeqCst)
+    }
+
+    /// Starts the sleeping browser headless: parked for a token lookup, or on the Teams start URL to renew.
+    pub async fn wake_from_sleep(&self, parked: bool) -> Result<(), BrowserError> {
+        let _guard = self.inner.operation.lock().await;
+        if !self.inner.asleep.load(Ordering::SeqCst) && self.is_running().await {
+            return Ok(());
+        }
+        self.inner.wanted.store(true, Ordering::SeqCst);
+        let mcas = self.behind_mcas();
+        let urls = if parked && !mcas {
+            park_urls(self.inner.apps, mcas)
+        } else {
+            start_urls(self.inner.apps, mcas)
+        };
+        if self.is_running().await {
+            // Sleep holds this lock until the process is gone. A live process here was not asleep.
+            self.inner.asleep.store(false, Ordering::SeqCst);
+            return Ok(());
+        }
+        self.launch_with_urls_locked(true, urls).await?;
+        self.inner.asleep.store(false, Ordering::SeqCst);
+        log::info!(
+            "managed browser awake on {}",
+            if parked && !mcas {
+                "the park page"
+            } else {
+                "Teams"
+            }
+        );
+        Ok(())
+    }
+
     /// Like [`Browser::stop`], but kills the listener when it does not close in time.
     /// `Ok` only when nothing listens on the port any more.
     pub async fn stop_or_kill(&self) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
         self.inner.wanted.store(false, Ordering::SeqCst);
+        self.inner.asleep.store(false, Ordering::SeqCst);
         self.stop_locked(true).await
     }
 
@@ -1585,6 +1728,12 @@ impl Browser {
             _ => None,
         }
     }
+}
+
+fn unix_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
 }
 
 /// Gives MSAL's session-cookie cache key an expiry so the next start can still read the token
