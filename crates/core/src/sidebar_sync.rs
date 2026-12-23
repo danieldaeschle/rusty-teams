@@ -85,7 +85,8 @@ impl<R: Remote> SyncEngine<R> {
             self.refresh_activity_feed(),
             self.remote.chats_page(self.config.chat_page_size)
         );
-        self.drop_chats_hidden_by_chatsvc(states.as_deref())?;
+        let first_listed = first_page.as_ref().map_or(&[][..], |page| &page.items[..]);
+        self.drop_chats_hidden_by_chatsvc(states.as_deref(), first_listed)?;
         let mut page = first_page?;
         loop {
             self.resolve_bot_partners(&page.items, &my_user_id).await;
@@ -152,7 +153,12 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
-    fn drop_chats_hidden_by_chatsvc(&self, states: Option<&[ConversationState]>) -> Result<()> {
+    /// `listed`: the chats of the listing's first page, fetched alongside `states`.
+    fn drop_chats_hidden_by_chatsvc(
+        &self,
+        states: Option<&[ConversationState]>,
+        listed: &[graph::Chat],
+    ) -> Result<()> {
         let states = states.unwrap_or_default();
         let reported: Vec<&str> = states
             .iter()
@@ -176,6 +182,17 @@ impl<R: Remote> SyncEngine<R> {
                     .map(|chat| (chat.id, chat.last_message_at))
                     .collect()
             });
+        // A listed departure or rename counts as the listing counts it (`history_cleared`): the
+        // chat keeps its older time, but was active at the departure. A chat the first page lists
+        // after its hide time is left to the listing, which keeps it and its stored row.
+        let departures = self
+            .store
+            .chat_listed_departures(&timed_ids)
+            .unwrap_or_default();
+        let listed_times: HashMap<&str, DateTime<Utc>> = listed
+            .iter()
+            .filter_map(|chat| Some((chat.id.as_str(), chat.last_message_time()?)))
+            .collect();
         let hidden_by_time: Vec<&str> = states
             .iter()
             .filter(|state| {
@@ -183,7 +200,12 @@ impl<R: Remote> SyncEngine<R> {
                     return false;
                 };
                 cached_times.get(&state.id).is_some_and(|last_message_at| {
-                    last_message_at.is_none_or(|last| last.timestamp_millis() <= hidden_at_ms)
+                    let departure = departures.get(&state.id).copied().flatten();
+                    let listed = listed_times.get(state.id.as_str()).copied();
+                    (*last_message_at)
+                        .max(departure)
+                        .max(listed)
+                        .is_none_or(|last| last.timestamp_millis() <= hidden_at_ms)
                 })
             })
             .map(|state| state.id.as_str())
@@ -621,8 +643,19 @@ impl<R: Remote> SyncEngine<R> {
     fn any_chat_changed(&self, records: &[ChatRecord]) -> Result<bool> {
         let ids: Vec<String> = records.iter().map(|record| record.id.clone()).collect();
         let cached = self.store.chat_last_message_times(&ids)?;
+        let departures = if records.iter().any(|record| record.keeps_stored_time) {
+            self.store.chat_listed_departures(&ids)?
+        } else {
+            HashMap::new()
+        };
         Ok(records.iter().any(|record| match cached.get(&record.id) {
             None => true,
+            // A departure or rename keeps the stored time, which is older than the listed one: it
+            // is new only when it is newer than the departure listed before.
+            Some(cached_time) if record.keeps_stored_time => {
+                let listed_before = departures.get(&record.id).copied().flatten();
+                record.last_message_at > listed_before.max(*cached_time)
+            }
             Some(cached_time) => record.last_message_at > *cached_time,
         }))
     }

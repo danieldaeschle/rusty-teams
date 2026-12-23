@@ -429,8 +429,16 @@ impl<T: CsaTransport> Pins<T> {
                     };
                 }
                 412 if attempt == 0 => {
+                    // The conflict answer is trusted on the same terms as a success answer, and
+                    // only when it is newer than the state the write was planned from.
                     state = match parse_folders(&answer.body) {
-                        Ok(current) if is_full_state(&answer.body) => current,
+                        Ok(current)
+                            if is_full_state(&answer.body)
+                                && keeps_folders(&state, &current)
+                                && current.hierarchy_version > state.hierarchy_version =>
+                        {
+                            current
+                        }
                         _ => self.folders().await?,
                     };
                 }

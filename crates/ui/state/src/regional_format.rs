@@ -51,6 +51,7 @@ impl AppState {
     pub fn apply_regional_format(&self) {
         let style = self.regional_style(&self.regional_prefs, &SystemFormat::read());
         format::set_date_style(Some(style));
+        teams_core::set_quote_time_formatter(app_base::format::quote_time_label);
     }
 
     /// The mailbox language can move the first day of week and the date labels.
@@ -77,7 +78,7 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Weekday;
+    use chrono::{Local, TimeZone, Utc, Weekday};
 
     use super::*;
 
@@ -90,5 +91,54 @@ mod tests {
         assert_eq!(load_regional_prefs(&store).first_day, Some(Weekday::Sat));
         store.set_meta(CALENDAR_PREFS_KEY, "{}").unwrap();
         assert_eq!(load_regional_prefs(&store).first_day, Some(Weekday::Sat));
+    }
+
+    #[test]
+    fn quoted_reply_time_uses_the_regional_format() {
+        use app_base::regional::{ClockPreference, Region};
+        use teams_core::{QuoteInfo, Span, html_to_spans};
+
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, crate::app_state::Mode::default());
+        state.regional_prefs.region = Some(Region::UnitedStates);
+        state.regional_prefs.clock = ClockPreference::Hours12;
+        state.apply_regional_format();
+        let local = Local
+            .with_ymd_and_hms(2026, 12, 18, 14, 19, 0)
+            .single()
+            .expect("local time");
+        let millis = local.with_timezone(&Utc).timestamp_millis();
+        let html = teams_core::quote_html(&QuoteInfo {
+            message_id: millis.to_string(),
+            preview: "earlier".to_owned(),
+            sender_name: Some("Ada".to_owned()),
+        });
+        assert!(
+            html.contains(&format!(
+                "<span itemprop=\"time\" itemid=\"{millis}\"></span>"
+            )),
+            "{html}"
+        );
+        let spans = html_to_spans(&html);
+        let [Span::Quote { children, .. }] = spans.as_slice() else {
+            panic!("expected a quote, got {spans:?}");
+        };
+        assert!(
+            children.contains(&Span::Text(" 12/18/2026 2:19 PM".to_owned())),
+            "{children:?}"
+        );
+
+        state.regional_prefs.region = Some(Region::Germany);
+        state.regional_prefs.clock = ClockPreference::Hours24;
+        state.apply_regional_format();
+        let spans = html_to_spans(&html);
+        let [Span::Quote { children, .. }] = spans.as_slice() else {
+            panic!("expected a quote, got {spans:?}");
+        };
+        assert!(
+            children.contains(&Span::Text(" 18.12.2026 14:19".to_owned())),
+            "{children:?}"
+        );
+        format::set_date_style(None);
     }
 }

@@ -21,7 +21,13 @@
 #include <dlfcn.h>
 #include <pipewire/pipewire.h>
 #include <spa/buffer/meta.h>
+// Ubuntu 22.04 (the release build) has PipeWire 0.3.48: no buffers.h yet, param.h
+// declares SPA_PARAM_BUFFERS_*. Newer versions moved them to buffers.h.
+#if __has_include(<spa/param/buffers.h>)
 #include <spa/param/buffers.h>
+#else
+#include <spa/param/param.h>
+#endif
 #include <spa/param/video/format-utils.h>
 #include <spa/pod/builder.h>
 #include <spa/pod/iter.h>
@@ -850,10 +856,11 @@ struct PipeWireDmaBufStream::Impl
     const struct spa_pod_prop* mod_prop =
         spa_pod_find_prop(param, nullptr, SPA_FORMAT_VIDEO_modifier);
     const bool has_modifier = (mod_prop != nullptr);
+    // SPA_VIDEO_FLAG_MODIFIER_FIXATION_REQUIRED says the same, but PipeWire 0.3.48
+    // does not have it; newer parsers set it from this property flag.
     const bool needs_fixation =
         has_modifier &&
-        ((mod_prop->flags & SPA_POD_PROP_FLAG_DONT_FIXATE) != 0 ||
-         (info.flags & SPA_VIDEO_FLAG_MODIFIER_FIXATION_REQUIRED) != 0);
+        (mod_prop->flags & SPA_POD_PROP_FLAG_DONT_FIXATE) != 0;
 
     if (needs_fixation) {
       if (self->force_memfd) {
@@ -1287,7 +1294,6 @@ std::unique_ptr<PipeWireDmaBufStream> PipeWireDmaBufStream::Start(
       .bound_id = nullptr,
       .add_mem = nullptr,
       .remove_mem = nullptr,
-      .bound_props = nullptr,
   };
 
   static const struct pw_stream_events kStreamEvents = {

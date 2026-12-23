@@ -23,7 +23,7 @@ use crate::views::actions::{
     DeleteTable, DeleteTableColumn, DeleteTableRow, InsertTableColumnLeft, InsertTableColumnRight,
     InsertTableRowAbove, InsertTableRowBelow,
 };
-use crate::views::draft_style::marks_style;
+use crate::views::draft_style::{emoji_fonts, marks_style};
 
 pub(super) const TOKEN_PREFIX: &str = "table-";
 const CELL_MAX_ROWS: usize = 12;
@@ -53,7 +53,7 @@ pub(super) struct CellFormat {
 }
 
 impl TableView {
-    fn shape(&self) -> (usize, usize) {
+    pub(super) fn shape(&self) -> (usize, usize) {
         (self.cells.len(), self.cells.first().map_or(0, Vec::len))
     }
 }
@@ -381,8 +381,12 @@ impl Composer {
         let mono = cx.theme().mono_font_family.clone();
         for (row, styles) in view.styles.iter().enumerate() {
             for (column, (text, ranges)) in styles.iter().enumerate() {
-                let (text_styles, fills) =
-                    marks_style(table.cell_marks(Cell::new(row, column)), mono.clone());
+                let cell = Cell::new(row, column);
+                let marks = table.cell_marks(cell);
+                // The first font for a byte wins, as in `draft_style`.
+                let mut text_styles = emoji_fonts(table.cell(cell).unwrap_or_default());
+                let (mark_styles, fills) = marks_style(marks, mono.clone());
+                text_styles.extend(mark_styles);
                 text.set(text_styles, cx);
                 ranges.set(fills, cx);
             }
@@ -518,7 +522,7 @@ impl Composer {
         cx.notify();
     }
 
-    fn cell_input(&self, token_id: &str, cell: Cell) -> Option<Entity<TextareaState>> {
+    pub(super) fn cell_input(&self, token_id: &str, cell: Cell) -> Option<Entity<TextareaState>> {
         self.tables
             .get(token_id)?
             .cells

@@ -83,7 +83,7 @@ When an issue is opened, the triage bot asks a model through the Copilot CLI (`.
 
 Build setup is in the [README](README.md#build-from-source), the Windows cross build in [docs/build-windows.md](docs/build-windows.md). The everyday commands (demo run, format, tests, UI check) are in [AGENTS.md](AGENTS.md#commands).
 
-A new dependency must have a license from the `allow` list in [deny.toml](deny.toml) and come from crates.io. The Dependencies workflow checks this, and known security advisories, with `cargo deny check`. It runs when `Cargo.toml` or `Cargo.lock` changes, and every Monday.
+A new dependency must have a license from the `allow` list in [deny.toml](deny.toml) and come from crates.io. The Dependencies workflow checks this, and known security advisories, with `cargo deny check`. It runs when `Cargo.toml` or `Cargo.lock` changes, and every Monday. The release build writes `THIRD_PARTY_LICENSES`, the notices every package ships, from the dependencies. The same workflow fails when a new crate has no license text: add it to `packaging/licenses/` (`python3 .github/scripts/third_party_licenses.py --check` names the crate).
 
 ## Translations
 

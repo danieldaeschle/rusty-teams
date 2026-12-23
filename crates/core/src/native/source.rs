@@ -186,7 +186,11 @@ impl<'a> NativeChats<'a> {
         let rows = ChatListing::new(self.session)
             .channel_members(channel_id)
             .await?;
-        self.named_members(super::chat::roster_members(&rows)).await
+        Ok(channel_profiles(
+            &UserProfiles::new(self.session),
+            super::chat::roster_members(&rows),
+        )
+        .await)
     }
 
     async fn named_members(&self, members: Vec<NativeMember>) -> Result<Vec<Member>> {
@@ -380,6 +384,49 @@ impl<'a> NativeChats<'a> {
     }
 }
 
+/// Editor focus is speculative. Reuse known names but keep any new profiles
+/// in the channel picker only. A failed federation lookup must not record a
+/// negative result that outlives the picker's retry interval.
+async fn channel_profiles<T: chatsvc::pins::CsaTransport>(
+    lookup: &UserProfiles<T>,
+    members: Vec<NativeMember>,
+) -> Vec<Member> {
+    let mut profiles = HashMap::new();
+    let mut missing = Vec::new();
+    for member in &members {
+        if let Some(profile) = known_profile(&member.user_id)
+            && profile.display_name.is_some()
+        {
+            profiles.insert(member.user_id.clone(), profile);
+        } else {
+            missing.push(member.user_id.clone());
+        }
+    }
+    if let Ok(found) = lookup.fetch(&missing).await {
+        for profile in found {
+            profiles.insert(profile.user_id.clone(), profile);
+        }
+        missing.retain(|id| !profiles.contains_key(id));
+    }
+    if let Ok(external) = lookup.fetch_federated(&missing).await {
+        for profile in external {
+            profiles.insert(profile.user_id.clone(), profile);
+        }
+    }
+    members
+        .into_iter()
+        .filter_map(|mut member| {
+            let profile = profiles.get(&member.user_id);
+            member.name = profile.and_then(|p| p.display_name.clone());
+            serde_json::from_value(graph_member(
+                &member,
+                profile.and_then(|p| p.email.as_deref()),
+            ))
+            .ok()
+        })
+        .collect()
+}
+
 /// Directory people for profiles found outside the own organization, remembered as external.
 pub fn remember_external(
     guest_tenant: Option<&str>,
@@ -413,6 +460,15 @@ pub fn remember_external(
 }
 
 /// Who is on the chat's roster as last read from the chat service; empty for a 1:1.
+/// Whether the kept roster of the chat is from before a change that could not be read yet.
+pub fn roster_is_outdated(chat_id: &str) -> bool {
+    ROSTERS
+        .lock()
+        .unwrap()
+        .get(chat_id)
+        .is_some_and(|(version, _)| version.is_empty())
+}
+
 pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
     ROSTERS
         .lock()
@@ -684,6 +740,44 @@ fn profile_email(user_id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn channel_profile_retry_recovers_federated_members_without_persisting_profiles() {
+        use serde_json::json;
+        use session::{ApiResponse, Request};
+        struct Profiles(std::cell::Cell<bool>);
+        impl chatsvc::pins::CsaTransport for Profiles {
+            async fn send(&self, request: Request) -> chatsvc::Result<ApiResponse> {
+                let body = if request.url.contains("fetchFederated") {
+                    if !self.0.replace(true) {
+                        return Err(chatsvc::Error::UnexpectedAnswer("offline".into()));
+                    }
+                    json!([{"objectId":"picker-guest", "displayName":"Guest"}])
+                } else {
+                    json!([{"objectId":"picker-local", "displayName":"Local"}])
+                };
+                Ok(ApiResponse {
+                    status: 200,
+                    body,
+                    retry_after: None,
+                })
+            }
+        }
+        let lookup = super::UserProfiles::with_transport(Profiles(false.into()), "emea");
+        let roster = || {
+            super::super::chat::roster_members(&[
+                json!({"id":"8:orgid:picker-local"}),
+                json!({"id":"8:orgid:picker-guest"}),
+            ])
+        };
+        let first = super::channel_profiles(&lookup, roster()).await;
+        assert_eq!(first[0].display_name.as_deref(), Some("Local"));
+        assert!(first[1].display_name.is_none());
+        let retry = super::channel_profiles(&lookup, roster()).await;
+        assert_eq!(retry[1].display_name.as_deref(), Some("Guest"));
+        let known = super::PROFILES.lock().unwrap();
+        assert!(!known.contains_key("picker-local") && !known.contains_key("picker-guest"));
+    }
+
     /// Tests that take saved profiles would otherwise take each other's.
     static STALE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

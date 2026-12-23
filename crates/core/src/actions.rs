@@ -714,11 +714,7 @@ impl<R: Remote> SyncEngine<R> {
             return self.mark_channel_read(conversation_id).await;
         }
         let now = Utc::now();
-        let last_message_at = self
-            .store
-            .chat(conversation_id)?
-            .and_then(|chat| chat.last_message_at)
-            .unwrap_or(now);
+        let last_message_at = self.store.newest_listed_at(conversation_id)?.unwrap_or(now);
         self.remote
             .set_read_horizon(
                 conversation_id,
@@ -833,9 +829,11 @@ impl<R: Remote> SyncEngine<R> {
         channel_id: &str,
         notifications: store::ChannelNotifications,
     ) -> Result<()> {
+        let _write = self.layout_writes.begin();
         self.remote
             .set_channel_notifications(channel_id, notifications)
             .await?;
+        let _guard = self.folder_write_lock.lock().await;
         self.store
             .set_channel_notifications(channel_id, notifications)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
@@ -852,8 +850,7 @@ impl<R: Remote> SyncEngine<R> {
             Ok(()) => {
                 let hidden_after = self
                     .store
-                    .chat(chat_id)?
-                    .and_then(|chat| chat.last_message_at)
+                    .newest_listed_at(chat_id)?
                     .unwrap_or_else(Utc::now);
                 self.with_locally_hidden(|locally| locally.hide(chat_id, hidden_after))?;
             }
@@ -880,10 +877,7 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Teams' "Remove chat history": the chat stays hidden until a message newer than the last one.
     pub async fn remove_chat_history(&self, chat_id: &str) -> Result<()> {
-        let last_message_at = self
-            .store
-            .chat(chat_id)?
-            .and_then(|chat| chat.last_message_at);
+        let last_message_at = self.store.newest_listed_at(chat_id)?;
         let cleared_until_ms = cleared_until_ms(last_message_at, Utc::now());
         match self
             .remote

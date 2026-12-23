@@ -1,5 +1,5 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
+use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::*;
 
 use crate::theme;
@@ -32,6 +32,22 @@ pub fn filled_icon(name: IconName, size: f32, color: Hsla) -> Icon {
 
 pub fn menu_icon(name: IconName) -> Icon {
     Icon::new(name)
+}
+
+/// A menu row with its hint, such as a shortcut, at the right edge.
+pub fn menu_hint_row(label: String, hint: String) -> Div {
+    h_flex()
+        .w_full()
+        .gap(px(16.))
+        .items_center()
+        .justify_between()
+        .child(label)
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(theme::text_muted())
+                .child(hint),
+        )
 }
 
 pub fn symbol(name: &str, size: f32, color: Hsla) -> Icon {
@@ -212,6 +228,8 @@ pub fn page_header(title: &str) -> Div {
         .child(
             div()
                 .flex_1()
+                .min_w_0()
+                .truncate()
                 .text_size(px(16.))
                 .font_weight(FontWeight::BOLD)
                 .child(title.to_owned()),

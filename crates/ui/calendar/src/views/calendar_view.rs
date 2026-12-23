@@ -3,7 +3,7 @@ use std::time::Duration;
 use app_base::format::{self, WeekdayWidth, weekday_name};
 use chatsvc::outlook_cloud_settings::ShortenEvents;
 use chatsvc::{CalendarEvent, ResponseType, join_info_text};
-use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, Offset, Timelike, Utc};
+use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -471,7 +471,7 @@ impl CalendarView {
         let top = selection.start_minute as f32 / 60. * row;
         let height = (selection.end_minute - selection.start_minute) as f32 / 60. * row;
         // The times New meeting will open with, so the label and the form agree.
-        let label = selection.form_times(grid_offset(), &Local).label();
+        let label = selection.form_times(Local).label();
         div()
             .absolute()
             .top(px(top))
@@ -1118,19 +1118,13 @@ fn gutter_width() -> f32 {
     }
 }
 
-/// The one UTC offset the hour grid lays every shown day out with.
-fn grid_offset() -> FixedOffset {
-    Local::now().offset().fix()
-}
-
 /// The form times of a picked block, shortened as Teams web shortens a meeting made from the grid
 /// (Outlook's "end meetings early"). The form ends a block that runs to midnight at 23:59, so a
 /// late start can leave no time: the block is then kept as picked.
-fn shortened_form<Tz: chrono::TimeZone>(
+fn shortened_form<Tz: chrono::TimeZone + Copy>(
     picked: SlotSelection,
     shorten: ShortenEvents,
-    offset: FixedOffset,
-    zone: &Tz,
+    zone: Tz,
 ) -> FormTimes {
     let (start_minute, end_minute) = shorten.apply(picked.start_minute, picked.end_minute);
     let shortened = SlotSelection {
@@ -1138,11 +1132,15 @@ fn shortened_form<Tz: chrono::TimeZone>(
         end_minute,
         ..picked
     }
-    .form_times(offset, zone);
-    if shortened.end > shortened.start {
+    .form_times(zone);
+    let full = picked.form_times(zone);
+    // Times a daylight saving switch skips move to when the clock resumes, which can leave the
+    // shortened block longer than the picked one: the picked times then.
+    let within = shortened.start >= full.start && shortened.end <= full.end;
+    if shortened.end > shortened.start && within {
         shortened
     } else {
-        picked.form_times(offset, zone)
+        full
     }
 }
 
@@ -1154,7 +1152,7 @@ fn open_meeting_for(
     cx: &mut App,
 ) {
     let shorten = calendar(&state, cx).read(cx).shorten_events;
-    let form = shortened_form(picked, shorten, grid_offset(), &Local);
+    let form = shortened_form(picked, shorten, Local);
     open_new_meeting_at(state, form.date, form.start, form.end, window, cx);
 }
 
@@ -1388,11 +1386,10 @@ impl Render for CalendarView {
         let send_response = state.rsvp_send_response;
         let failures = state.calendar_week.failures.clone();
         let loading = state.calendar_week.loading && events.is_empty();
-        let offset = grid_offset();
         let span = state.calendar_week.span;
         let layout = state.calendar_layout();
         let dates = state.calendar_dates();
-        let days = week_days(&events, &dates, offset);
+        let days = week_days(&events, &dates, Local);
         // A picked block goes away once its day scrolls out of view or Month shows.
         if self.slot_selection.is_some_and(|picked| {
             span == CalendarSpan::Month || !picked.fits(&dates, self.step_minutes())
@@ -1452,7 +1449,6 @@ impl Render for CalendarView {
                                 &events,
                                 &colors,
                                 today,
-                                offset,
                                 layout.weekdays(),
                                 send_response,
                             ))
@@ -1479,7 +1475,7 @@ impl Render for CalendarView {
 
 #[cfg(test)]
 mod tests {
-    use super::{FixedOffset, SlotSelection, header_labels, shortened_form, source_label};
+    use super::{SlotSelection, header_labels, shortened_form, source_label};
     use chatsvc::outlook_cloud_settings::{ShortenEvents, ShortenScope};
     use chatsvc::{CalendarEvent, CalendarSource};
 
@@ -1513,7 +1509,6 @@ mod tests {
     #[test]
     fn a_late_start_never_leaves_a_midnight_block_without_time() {
         let date = chrono::NaiveDate::from_ymd_opt(2026, 10, 14).unwrap();
-        let utc = FixedOffset::east_opt(0).unwrap();
         let time = |hour, minute| chrono::NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
         let block = |start_minute, end_minute| SlotSelection {
             date,
@@ -1526,9 +1521,9 @@ mod tests {
             long_minutes: 10,
         };
         // 23:30-24:00 starting 29 minutes late would be 23:59-23:59 in the form.
-        let kept = shortened_form(block(1410, 1440), late, utc, &utc);
+        let kept = shortened_form(block(1410, 1440), late, chrono::Utc);
         assert_eq!((kept.start, kept.end), (time(23, 30), time(23, 59)));
-        let shortened = shortened_form(block(780, 870), late, utc, &utc);
+        let shortened = shortened_form(block(780, 870), late, chrono::Utc);
         assert_eq!(
             (shortened.start, shortened.end),
             (time(13, 10), time(14, 30))
@@ -1537,7 +1532,28 @@ mod tests {
             scope: ShortenScope::EndEarly,
             ..late
         };
-        let ended = shortened_form(block(1380, 1440), early, utc, &utc);
+        let ended = shortened_form(block(1380, 1440), early, chrono::Utc);
         assert_eq!((ended.start, ended.end), (time(23, 0), time(23, 50)));
+    }
+
+    #[test]
+    fn shortening_never_lengthens_a_block_across_the_skipped_hour() {
+        // Rome goes from 02:00 to 03:00 on 28 March 2027.
+        let date = chrono::NaiveDate::from_ymd_opt(2027, 3, 28).unwrap();
+        let time = |hour, minute| chrono::NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
+        let early = ShortenEvents {
+            scope: ShortenScope::EndEarly,
+            short_minutes: 5,
+            long_minutes: 15,
+        };
+        // 02:00-03:15 ends at 03:00 when shortened, where the skipped start lands too: the
+        // block would get its length back from there, to 04:00.
+        let picked = SlotSelection {
+            date,
+            start_minute: 120,
+            end_minute: 195,
+        };
+        let form = shortened_form(picked, early, chrono_tz::Europe::Rome);
+        assert_eq!((form.start, form.end), (time(3, 0), time(3, 15)));
     }
 }

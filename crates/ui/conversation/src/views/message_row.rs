@@ -21,7 +21,7 @@ use super::reaction_picker::PickHandler;
 use super::reaction_pills::{ReactionControls, reaction_pills};
 use super::reaction_proposal_pill::{ReactionPill, reaction_pill};
 use super::scheduled_toolbar::{ScheduledMenu, scheduled_toolbar};
-use super::toolbar_placement::{HoverChange, TimelineBounds, placed_toolbar};
+use super::toolbar_placement::{HoverChange, TimelineBounds, ToolbarOverflow, placed_toolbar};
 use super::translation_line::{TranslationActions, translation_line};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, run_chip};
@@ -568,11 +568,17 @@ fn bubble(
         };
         element = element.child(placed.child(bubble_meta(row, index, own, saved)));
     }
+    let toolbar_overflow = if right_aligned {
+        ToolbarOverflow::Left
+    } else {
+        ToolbarOverflow::Right
+    };
     if let Some(menu) = extras.menu {
         element = element.child(placed_toolbar(
             message_toolbar(menu, cx),
             extras.timeline.clone(),
             TOOLBAR_RIGHT_INSET,
+            toolbar_overflow,
         ));
     }
     if let Some(menu) = extras.scheduled_menu {
@@ -580,6 +586,7 @@ fn bubble(
             scheduled_toolbar(menu),
             extras.timeline.clone(),
             TOOLBAR_RIGHT_INSET,
+            toolbar_overflow,
         ));
     }
     element
