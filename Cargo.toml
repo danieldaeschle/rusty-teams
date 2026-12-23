@@ -14,7 +14,7 @@ members = [
     "crates/webview",
     "crates/ui/*",
 ]
-exclude = ["spikes/*", "vendor"]
+exclude = ["vendor"]
 resolver = "2"
 
 [workspace.package]
