@@ -539,9 +539,6 @@ pub struct AgentRuns {
     /// The wakeup each continuation woke for. The saved wakeup goes only once the run's agent has
     /// the prompt (`accept`), and a run that failed keeps it for Retry.
     woke_for: HashMap<u64, PendingWakeup>,
-    /// The ACP runs whose first Teams tool call the MCP server watches for (`watch_prompt`): it
-    /// shows their agent took up the prompt, as `PromptSent` does. True once a call showed it.
-    prompt_watch: HashMap<u64, bool>,
 }
 
 impl EventEmitter<AgentRunsEvent> for AgentRuns {}
@@ -623,7 +620,6 @@ impl AgentRuns {
             run_tokens: HashMap::new(),
             resuming_revisions: HashMap::new(),
             woke_for: HashMap::new(),
-            prompt_watch: HashMap::new(),
         };
         agent_runs.end_waiting_runs(cx);
         mcp_bridge::set_app_sessions(agent_runs.app_sessions(), cx);
@@ -1732,7 +1728,7 @@ impl AgentRuns {
             launched_as.teams_mcp = acp.mcp.is_some();
             if let Some(endpoint) = &acp.mcp {
                 self.run_tokens.insert(run_id, endpoint.token.clone());
-                self.watch_prompt(run_id, cx);
+                self.withhold_carried(run_id, cx);
             }
         } else if let Some(token) = session_token {
             self.run_tokens.insert(run_id, token);
@@ -1857,7 +1853,7 @@ impl AgentRuns {
                 return;
             }
             RunUpdate::PromptSent => {
-                self.prompt_reported(run_id, cx);
+                self.accept(run_id, cx);
                 return;
             }
         };
@@ -1910,10 +1906,11 @@ impl AgentRuns {
         self.stops.remove(&run_id);
         self.stopping.remove(&run_id);
         let was_resuming = self.resuming.remove(&run_id);
-        self.unwatch_prompt(run_id, cx);
         if let Some(token) = self.run_tokens.remove(&run_id) {
             mcp_bridge::revoke_token(&token, cx);
         }
+        // After its token is gone, so no late call of its agent gets them.
+        crate::agent_api::release_carried(run_id, cx);
         let wakeup_step = self
             .get(run_id)
             .and_then(|run| self.wakeup_step(&run.session_id));
@@ -3724,7 +3721,7 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_teams_call_shows_once_that_an_acp_agent_took_up_its_prompt(cx: &mut TestAppContext) {
+    fn a_teams_call_does_not_show_that_an_acp_agent_took_up_its_prompt(cx: &mut TestAppContext) {
         let (app, runs) = setup(cx, "true");
         let origin = acp_run(1, true, Some("native-1"));
         let session_id = origin.session_id.clone();
@@ -3787,145 +3784,72 @@ pub(super) mod tests {
             state: RunState::Running,
             ..acp_run(id, true, Some("native-1"))
         };
-        let woke_up = |reason: &str| PendingWakeup {
-            reason: reason.to_owned(),
-            ..wakeup_of(&session_id)
+        let feedback = || {
+            vec![crate::agents::HeldRevision {
+                conversation_id: "19:chat".to_owned(),
+                proposal_id: "p1".to_owned(),
+                prompt: "change p1".to_owned(),
+                step: "Changes requested".to_owned(),
+            }]
         };
 
-        // It sends the feedback on p1 and was woken by a wakeup. Its agent streams nothing, and
-        // its first Teams call shows it took up the prompt: the feedback the prompt carries is
-        // seen at once, so that call does not bring it a second time.
-        let first = woke_up("PR 31");
+        // It sends the feedback on p1 and was woken by a wakeup, in a session the user had opened
+        // in a terminal. Its adapter calls a Teams tool, as it may while it loads the session, and
+        // then fails without a word on the prompt. The call does not bring the feedback the
+        // prompt carries, and spends nothing: the feedback and the wakeup stay for Retry, and
+        // the terminal keeps the session.
+        let woke = wakeup_of(&session_id);
         cx.update(|cx| {
             runs.update(cx, |runs, cx| {
-                runs.runs.extend([origin, continuation(2)]);
+                runs.runs.push(origin);
+                runs.next_id = 2;
+                runs.mark_in_terminal(&session_id, cx).unwrap();
+                runs.runs.push(continuation(2));
                 runs.next_id = 3;
-                runs.resuming_revisions.insert(
-                    2,
-                    vec![crate::agents::HeldRevision {
-                        conversation_id: "19:chat".to_owned(),
-                        proposal_id: "p1".to_owned(),
-                        prompt: "change p1".to_owned(),
-                        step: "Changes requested".to_owned(),
-                    }],
-                );
-                runs.wakeups.push(first.clone());
+                runs.resuming_revisions.insert(2, feedback());
+                runs.wakeups.push(woke.clone());
                 runs.save_wakeups(cx);
-                runs.woke_for.insert(2, first.clone());
-                runs.watch_prompt(2, cx);
-                crate::agent_api::session_called(&session_id, cx);
+                runs.woke_for.insert(2, woke.clone());
+                runs.withhold_carried(2, cx);
+                assert!(crate::agent_api::call_brings(&session_id, cx).is_empty());
             })
         });
-        assert!(unseen_proposals(cx).is_empty());
+        cx.run_until_parked();
         cx.update(|cx| {
             runs.update(cx, |runs, cx| {
-                // The app hears of the call: the wakeup is spent.
-                runs.prompt_called_in(2, cx);
-                assert!(runs.wakeup_of(&session_id).is_none());
-                // The agent says so as well later, which counts for nothing more: had it counted
-                // again, it would spend an equal wakeup of the session.
-                runs.wakeups.push(first.clone());
-                runs.apply_update(2, agents::RunUpdate::PromptSent, cx);
-                assert_eq!(runs.wakeup_of(&session_id), Some(&first));
-                runs.wakeups.clear();
-                runs.save_wakeups(cx);
-                runs.finish(2, Some(super::failed_outcome("gone".to_owned())), cx);
+                assert_eq!(runs.wakeup_of(&session_id), Some(&woke));
+                assert!(runs.is_in_terminal(&session_id));
+                let failed = super::failed_outcome("session/load failed".to_owned());
+                runs.finish(2, Some(failed), cx);
+                assert!(runs.is_in_terminal(&session_id));
+                assert_eq!(runs.woke_for.get(&2), Some(&woke));
+                assert_eq!(runs.resuming_revisions.get(&2), Some(&feedback()));
             })
         });
-        assert!(saved_wakeups(cx).is_empty());
+        assert_eq!(saved_wakeups(cx), [woke.clone()]);
+        assert_eq!(unseen_proposals(cx), ["p1"]);
 
-        // The adapter crashes right after its call, before the app heard of the call: the end of
-        // the run counts it, and the wakeup does not run again at the next start.
-        let second = woke_up("PR 32");
+        // The next one calls as well, and then its adapter says it took up the prompt: that
+        // spends both, and gives the app the session back.
         cx.update(|cx| {
             runs.update(cx, |runs, cx| {
                 runs.runs.push(continuation(3));
                 runs.next_id = 4;
-                runs.wakeups.push(second.clone());
-                runs.save_wakeups(cx);
-                runs.woke_for.insert(3, second.clone());
-                runs.watch_prompt(3, cx);
-                crate::agent_api::session_called(&session_id, cx);
-                let crashed = super::failed_outcome("ACP agent exited before answering".to_owned());
-                runs.finish(3, Some(crashed), cx);
+                let revisions = runs.resuming_revisions.remove(&2).unwrap();
+                runs.resuming_revisions.insert(3, revisions);
+                let wakeup = runs.woke_for.remove(&2).unwrap();
+                runs.woke_for.insert(3, wakeup);
+                runs.withhold_carried(3, cx);
+                assert!(crate::agent_api::call_brings(&session_id, cx).is_empty());
+                runs.apply_update(3, agents::RunUpdate::PromptSent, cx);
                 assert!(runs.wakeup_of(&session_id).is_none());
+                assert!(!runs.is_in_terminal(&session_id));
+                runs.finish(3, Some(super::failed_outcome("gone".to_owned())), cx);
+                assert!(crate::agent_api::call_brings(&session_id, cx).is_empty());
             })
         });
         assert!(saved_wakeups(cx).is_empty());
-
-        // No call and no other sign: the adapter died before it took up the prompt. The wakeup
-        // stays saved, for Retry and the next start.
-        let third = woke_up("PR 33");
-        cx.update(|cx| {
-            runs.update(cx, |runs, cx| {
-                runs.runs.push(continuation(4));
-                runs.next_id = 5;
-                runs.wakeups.push(third.clone());
-                runs.save_wakeups(cx);
-                runs.woke_for.insert(4, third.clone());
-                runs.watch_prompt(4, cx);
-                let crashed = super::failed_outcome("ACP agent exited before answering".to_owned());
-                runs.finish(4, Some(crashed), cx);
-                assert_eq!(runs.wakeup_of(&session_id), Some(&third));
-                assert_eq!(runs.woke_for.get(&4), Some(&third));
-            })
-        });
-        assert_eq!(saved_wakeups(cx), [third]);
-    }
-
-    #[gpui_kit::test]
-    fn the_server_tells_the_runs_that_a_teams_call_took_up_an_acp_prompt(cx: &mut TestAppContext) {
-        let (app, runs) = setup(cx, "true");
-        let origin = acp_run(1, true, Some("native-1"));
-        let session_id = origin.session_id.clone();
-        cx.update(|cx| {
-            crate::agent_api::init(app.read(cx).store.clone(), false, cx);
-            // As in the app: the server's events reach the runs through this handle.
-            cx.set_global(crate::agents::runs::AgentRunsHandle(runs.clone()));
-        });
-        let saved_wakeups =
-            |cx: &mut TestAppContext| cx.update(|cx| super::wakeups::load(&app.read(cx).store));
-        // A continuation of the session over ACP with the Teams tools, woken by a wakeup.
-        let woke = wakeup_of(&session_id);
-        cx.update(|cx| {
-            runs.update(cx, |runs, cx| {
-                let continuation = AgentRun {
-                    session_id: session_id.clone(),
-                    state: RunState::Running,
-                    ..acp_run(2, true, Some("native-1"))
-                };
-                runs.runs.extend([origin, continuation]);
-                runs.next_id = 3;
-                runs.wakeups.push(woke.clone());
-                runs.save_wakeups(cx);
-                runs.woke_for.insert(2, woke.clone());
-                runs.watch_prompt(2, cx);
-            })
-        });
-
-        // Its agent streams nothing and makes a Teams call. The call alone spends nothing: the
-        // runs hear of it from the event the server sends the app.
-        cx.update(|cx| {
-            crate::agent_api::session_called(&session_id, cx);
-            assert_eq!(runs.read(cx).wakeup_of(&session_id), Some(&woke));
-        });
-        cx.run_until_parked();
-        cx.update(|cx| {
-            let runs = runs.read(cx);
-            assert!(runs.wakeup_of(&session_id).is_none());
-            assert_eq!(runs.prompt_watch.get(&2), Some(&true));
-        });
-        assert!(saved_wakeups(cx).is_empty());
-
-        // The run fails later: the wakeup it took up does not come back for Retry.
-        cx.update(|cx| {
-            runs.update(cx, |runs, cx| {
-                runs.finish(2, Some(super::failed_outcome("gone".to_owned())), cx);
-                assert!(runs.wakeup_of(&session_id).is_none());
-            })
-        });
-        cx.run_until_parked();
-        assert!(saved_wakeups(cx).is_empty());
+        assert!(unseen_proposals(cx).is_empty());
     }
 
     #[gpui_kit::test]

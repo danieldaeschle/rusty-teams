@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
+use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
@@ -25,7 +26,7 @@ use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, RecentScope, Store};
 use crate::auth::Caller;
 use crate::hub::{
     AgentHub, FreeWritingAsk, MessageAction, NewProposal, NewReactionProposal, ProposalImage,
-    ProposalMention,
+    ProposalMention, WriteInFlight,
 };
 use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, MEETINGS_DISABLED, availability_request,
@@ -431,6 +432,13 @@ fn authenticated_caller(context: &RequestContext<RoleServer>) -> Caller {
         .and_then(|parts| parts.extensions.get::<Caller>())
         .cloned()
         .unwrap_or(Caller::Global)
+}
+
+/// The count of the call being handled, for a tool that writes in a blocking task: the task goes
+/// on when the handler is dropped, so it holds the count itself. `None` for a call not counted.
+#[derive(Clone)]
+struct CountedWrite {
+    _guard: Option<Arc<WriteInFlight>>,
 }
 
 /// A session_id in the arguments is only a claim: a run's own credential decides it, the global token gets none.
@@ -858,6 +866,7 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<WriteMessageParams>,
         client: Peer<RoleServer>,
+        Extension(counted): Extension<CountedWrite>,
     ) -> Result<String, String> {
         ensure_short(&[
             ("conversation_id", &params.conversation_id),
@@ -930,7 +939,7 @@ impl TeamsTools {
                 });
         let text = text.to_owned();
         let (proposal, not_mentioned) = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
+            let _held = (permit, counted);
             let people = people_of(&store, &conversation_id)?;
             let explicit = validate_mentions(
                 source.as_ref(),
@@ -1554,7 +1563,7 @@ impl TeamsTools {
     async fn call_with_outcomes(
         &self,
         request: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
+        mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let tool = request.name.clone();
         let caller = authenticated_caller(&context);
@@ -1566,25 +1575,24 @@ impl TeamsTools {
         }
         // The session a token proves counts from the first call on, so a run that connects again
         // through /mcp sees what it proposed before even when wait_for_event comes first.
-        if let Caller::Session { id, credential } = &caller {
+        if let Caller::Session { id, .. } = &caller {
             self.writer(Some(id));
-            // A call shows the agent took up the prompt the app handed it. What that carries is
-            // seen first, so this call does not attach it again. Not for a call whose token was
-            // taken back meanwhile: its run has ended, and the session awaits a later run's.
-            self.hub.session_called_with(id, credential);
         }
-        // Counted until this handler ends, which it does also when its caller has given up or
-        // lost its connection: the app frees the session for its next run only then. Refused
-        // when its token was taken back after the request came in: its run has ended, and the
-        // next run of the session may have a draft that this one would replace.
-        let _write = match &caller {
-            Caller::Session { id, credential } if self.may_write(&tool) => Some(
-                self.hub
-                    .begin_write(id, credential)
-                    .ok_or_else(|| ErrorData::invalid_request(TAKEN_BACK, None))?,
-            ),
+        // Counted until this handler and a blocking task it writes in have ended, which they do
+        // also when the caller has given up or lost its connection: the app frees the session for
+        // its next run only then. Refused when its token was taken back after the request came
+        // in: its run has ended, and the next run of the session may have a draft that this one
+        // would replace.
+        let write = match &caller {
+            Caller::Session { id, credential } if self.may_write(&tool) => {
+                Some(Arc::new(self.hub.begin_write(id, credential).ok_or_else(
+                    || ErrorData::invalid_request(TAKEN_BACK, None),
+                )?))
+            }
             _ => None,
         };
+        let counted = CountedWrite { _guard: write };
+        context.extensions.insert(counted.clone());
         let request = with_proven_session(request, caller);
         let mut response = self
             .tool_router

@@ -71,6 +71,9 @@ struct AcpProcess {
     /// The session has not answered a prompt yet: the next one carries the system instructions and
     /// the full context (`fresh_prompt`).
     awaiting_first_prompt: bool,
+    /// The session was opened with `session/load`, and the agent has not worked on a prompt since:
+    /// it may still replay the conversation ([`TakeUpWatch`]).
+    history_may_come: bool,
     /// The agent advertised `session/close`: its session is closed before the process goes.
     close_supported: bool,
 }
@@ -1198,7 +1201,12 @@ async fn spawn_and_initialize(
             }
 
             let awaiting_first_prompt = started_fresh || !replayed_history;
-            Ok((session_id, awaiting_first_prompt, close_supported))
+            Ok((
+                session_id,
+                awaiting_first_prompt,
+                !started_fresh,
+                close_supported,
+            ))
         };
         run_handshake(
             handshake,
@@ -1210,10 +1218,11 @@ async fn spawn_and_initialize(
         )
         .await
     };
-    let ((session_id, awaiting_first_prompt, close_supported), agent) = match handshake_result {
-        Ok(started) => started,
-        Err(ended) => return ended,
-    };
+    let ((session_id, awaiting_first_prompt, history_may_come, close_supported), agent) =
+        match handshake_result {
+            Ok(started) => started,
+            Err(ended) => return ended,
+        };
 
     let _ = events.send(PanelSessionEvent::SessionReady(session_id.clone()));
 
@@ -1224,6 +1233,7 @@ async fn spawn_and_initialize(
         line_buf,
         session_id,
         awaiting_first_prompt,
+        history_may_come,
         close_supported,
     })
 }
@@ -1447,7 +1457,6 @@ pub(crate) async fn run_actor(
                     None,
                     false,
                     None,
-                    false,
                 )
                 .await;
                 let turn_accepted = matches!(outcome, PanelTurnOutcome::Completed { .. })
@@ -1556,10 +1565,15 @@ fn is_turn_update(params: &Value) -> bool {
 /// requests still count. A user message of the agent's own before its work is taken for history
 /// too. A late replay that does not start with the user's side of a turn, such as the end of one
 /// that the answer to `session/load` overtook, is not told apart. A new session has no
-/// conversation to replay.
+/// conversation to replay, and one is over once the agent is at work on a prompt.
+///
+/// In the panel an echo of the prompt also ends the replay: what follows it is the answer. Not for
+/// a message action, whose prompt can be in the history word for word (a wakeup's text).
 struct TakeUpWatch {
-    /// The session was opened with `session/load`.
-    loaded: bool,
+    /// The agent may still replay the session's conversation ([`AcpProcess::history_may_come`]).
+    history_may_come: bool,
+    /// An echo of the prompt ends a replay (the panel).
+    echo_ends_replay: bool,
     /// The text of the user's side of a turn that the agent sent since its last work, without
     /// its whitespace.
     user_turn: Option<String>,
@@ -1568,21 +1582,28 @@ struct TakeUpWatch {
 }
 
 impl TakeUpWatch {
-    fn new(loaded: bool) -> Self {
+    fn new(history_may_come: bool, echo_ends_replay: bool) -> Self {
         Self {
-            loaded,
+            history_may_come,
+            echo_ends_replay,
             user_turn: None,
             replaying: false,
         }
     }
 
+    /// The agent is at work on the prompt: what comes from now on is no history.
+    fn at_work(&mut self) {
+        self.history_may_come = false;
+        self.replaying = false;
+    }
+
     /// Whether `params`, a `session/update` of the turn's session, shows the agent at work on
     /// `prompt`.
     fn shows_work(&mut self, params: &Value, prompt: &str) -> bool {
-        if !self.loaded {
+        if !self.history_may_come {
             return is_turn_update(params);
         }
-        if self.replaying {
+        if self.replaying && !self.echo_ends_replay {
             return false;
         }
         if params
@@ -1601,16 +1622,19 @@ impl TakeUpWatch {
             if text.is_none_or(|text| !text.trim().is_empty()) {
                 let turn = self.user_turn.get_or_insert_with(String::new);
                 turn.extend(without_whitespace(text.unwrap_or_default()));
+                if self.replaying && echoes(turn, prompt) {
+                    self.at_work();
+                }
             }
             return false;
         }
         if !is_turn_update(params) {
             return false;
         }
-        if let Some(user_turn) = self.user_turn.take()
-            && !echoes(&user_turn, prompt)
-        {
-            self.replaying = true;
+        match self.user_turn.take() {
+            Some(user_turn) if !echoes(&user_turn, prompt) => self.replaying = true,
+            _ if !self.replaying => self.at_work(),
+            _ => {}
         }
         !self.replaying
     }
@@ -1652,8 +1676,9 @@ fn report_prompt_taken(prompt_sent: &mut Option<&mpsc::UnboundedSender<RunUpdate
 /// `session/prompt` without an error, or reported work on it ([`TakeUpWatch`]), asked a permission
 /// for it or asked for the client's files or terminals first.
 /// A prompt that was only written, and that the agent then failed or rejected, is not reported.
-/// `loaded_session` says the session was opened with `session/load`, whose conversation the agent
-/// may replay late; it is read only with `prompt_sent`.
+/// Only a message action passes it; the panel, which passes `None`, needs no such report.
+/// Either way, history of a loaded session that the agent replays late is neither streamed nor
+/// part of the answer. A panel turn that ends without anything told from it fails and says so.
 #[allow(clippy::too_many_arguments)]
 async fn run_single_turn(
     proc: &mut AcpProcess,
@@ -1664,7 +1689,6 @@ async fn run_single_turn(
     allowed_root: Option<&str>,
     allow_wakeups: bool,
     mut prompt_sent: Option<&mpsc::UnboundedSender<RunUpdate>>,
-    loaded_session: bool,
 ) -> (PanelTurnOutcome, bool, bool) {
     let prompt_id = match proc
         .writer
@@ -1713,7 +1737,8 @@ async fn run_single_turn(
     let mut emitted_thinking = false;
     let mut saw_tool_since_text = false;
     let mut saw_update = false;
-    let mut take_up = TakeUpWatch::new(loaded_session);
+    let in_panel = prompt_sent.is_none();
+    let mut take_up = TakeUpWatch::new(proc.history_may_come, in_panel);
     let mut interrupt_requested = false;
     let mut cancel_sent = false;
     let mut interrupt_deadline: Option<tokio::time::Instant> = None;
@@ -1807,6 +1832,11 @@ async fn run_single_turn(
                                     .as_ref()
                                     .and_then(|val| val.get("stopReason"))
                                     .and_then(Value::as_str);
+                                // An agent that is stopped may not have read the prompt yet, and
+                                // its history can still come with the next one.
+                                if stop_reason != Some("cancelled") {
+                                    proc.history_may_come = false;
+                                }
                                 match stop_reason {
                                     Some("cancelled") => {
                                         return stopped_turn(streamed_text, &proc.session_id, events, true);
@@ -1824,6 +1854,16 @@ async fn run_single_turn(
                                     {
                                         return failed_turn(
                                             format!("The agent stopped early ({reason})."),
+                                            &proc.session_id,
+                                            events,
+                                            true,
+                                        );
+                                    }
+                                    // Nothing after the history was told from it. Not an empty
+                                    // answer: the agent may have given one.
+                                    Some("end_turn") if in_panel && take_up.replaying => {
+                                        return failed_turn(
+                                            "The agent sent its earlier conversation again, and its answer could not be told from it. Ask again.".to_owned(),
                                             &proc.session_id,
                                             events,
                                             true,
@@ -1871,6 +1911,8 @@ async fn run_single_turn(
                                     && is_for_session(&params, &proc.session_id)
                                 {
                                     report_prompt_taken(&mut prompt_sent);
+                                    take_up.at_work();
+                                    proc.history_may_come = false;
                                 }
                                 let writer = &mut proc.writer;
                                 let reply = async move {
@@ -1934,12 +1976,13 @@ async fn run_single_turn(
                                 // others it holds.
                                 if method == "session/update" && is_for_session(&params, &proc.session_id) {
                                     saw_update = true;
-                                    if prompt_sent.is_some() && take_up.shows_work(&params, prompt) {
+                                    if take_up.shows_work(&params, prompt) {
                                         report_prompt_taken(&mut prompt_sent);
                                     }
+                                    proc.history_may_come = take_up.history_may_come;
                                     // History replayed late is not part of the answer either,
                                     // until a request shows the agent at work on the prompt.
-                                    if prompt_sent.is_none() || !take_up.replaying {
+                                    if !take_up.replaying {
                                         handle_session_update(
                                             &params,
                                             &mut streamed_text,
@@ -2337,6 +2380,7 @@ pub(crate) async fn run_oneshot_action(
         line_buf,
         session_id,
         awaiting_first_prompt: false,
+        history_may_come: resume_session_id.is_some(),
         close_supported,
     };
 
@@ -2385,7 +2429,6 @@ pub(crate) async fn run_oneshot_action(
         allowed_root,
         supports_load,
         Some(&prompt_sent),
-        resume_session_id.is_some(),
     )
     .await;
     drop(prompt_sent);
@@ -2788,7 +2831,7 @@ mod tests {
         let prompt = "This is a scheduled wake-up.\n\nContinue the user's task.";
 
         // Work at once, as a compliant agent sends it: the first answer chunk counts.
-        let mut watch = TakeUpWatch::new(true);
+        let mut watch = TakeUpWatch::new(true, false);
         assert!(!watch.shows_work(&update("available_commands_update", Value::Null), prompt));
         assert!(watch.shows_work(&answer, prompt));
 
@@ -2815,7 +2858,7 @@ mod tests {
             ],
         ];
         for (case, chunks) in echoed.iter().enumerate() {
-            let mut watch = TakeUpWatch::new(true);
+            let mut watch = TakeUpWatch::new(true, false);
             for chunk in *chunks {
                 assert!(!watch.shows_work(chunk, prompt), "echo {case}");
             }
@@ -2824,12 +2867,12 @@ mod tests {
         }
 
         // An empty chunk is no user's side of a turn: the work after it counts.
-        let mut watch = TakeUpWatch::new(true);
+        let mut watch = TakeUpWatch::new(true, false);
         assert!(!watch.shows_work(&user(text("")), prompt));
         assert!(watch.shows_work(&answer, prompt));
 
         // An earlier question first: what follows is the session's history, never counted.
-        let mut watch = TakeUpWatch::new(true);
+        let mut watch = TakeUpWatch::new(true, false);
         assert!(!watch.shows_work(&user(text("earlier question")), prompt));
         assert!(!watch.shows_work(&answer, prompt));
         assert!(watch.replaying);
@@ -2837,19 +2880,35 @@ mod tests {
         assert!(!watch.shows_work(&user(text(prompt)), prompt));
         assert!(!watch.shows_work(&answer, prompt));
 
+        // In the panel, an echo after the history ends it, and what follows is the answer, also
+        // when the agent then sends a user message of its own.
+        let mut watch = TakeUpWatch::new(true, true);
+        assert!(!watch.shows_work(&user(text("earlier question")), prompt));
+        assert!(!watch.shows_work(&answer, prompt));
+        assert!(!watch.shows_work(&update("agent_thought_chunk", Value::Null), prompt));
+        assert!(!watch.shows_work(&user(text("another one")), prompt));
+        assert!(!watch.shows_work(&answer, prompt));
+        assert!(!watch.shows_work(&user(text("This is a scheduled wake-up.")), prompt));
+        assert!(watch.replaying);
+        assert!(!watch.shows_work(&user(text("Continue the user's task.")), prompt));
+        assert!(!watch.replaying);
+        assert!(watch.shows_work(&answer, prompt));
+        assert!(!watch.shows_work(&user(text("a note")), prompt));
+        assert!(watch.shows_work(&answer, prompt));
+
         // Part of the prompt is not its echo either.
-        let mut watch = TakeUpWatch::new(true);
+        let mut watch = TakeUpWatch::new(true, false);
         assert!(!watch.shows_work(&user(text("This is a scheduled wake-up.")), prompt));
         assert!(!watch.shows_work(&answer, prompt));
 
         // The user's side of a turn in other content than text does not carry this prompt.
-        let mut watch = TakeUpWatch::new(true);
+        let mut watch = TakeUpWatch::new(true, false);
         let image = json!({ "type": "image", "data": "", "mimeType": "image/png" });
         assert!(!watch.shows_work(&user(image), prompt));
         assert!(!watch.shows_work(&answer, prompt));
 
         // A new session has no conversation to replay: its first work counts, whatever came first.
-        let mut watch = TakeUpWatch::new(false);
+        let mut watch = TakeUpWatch::new(false, false);
         assert!(!watch.shows_work(&user(text("earlier question")), prompt));
         assert!(watch.shows_work(&answer, prompt));
         assert!(!watch.replaying);

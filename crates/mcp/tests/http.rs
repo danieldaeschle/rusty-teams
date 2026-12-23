@@ -1248,7 +1248,7 @@ async fn a_run_neither_replaces_nor_withdraws_another_agents_draft() {
 }
 
 #[tokio::test]
-async fn a_change_the_prompt_carries_does_not_come_again_with_its_agents_first_call() {
+async fn a_change_the_prompt_carries_does_not_come_again_with_a_call_of_its_agent() {
     let harness = Harness::start(true).await;
     harness
         .hub
@@ -1265,24 +1265,19 @@ async fn a_change_the_prompt_carries_does_not_come_again_with_its_agents_first_c
     let first = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
     harness.hub.request_revision(&first, "shorter").unwrap();
 
-    // The app continues the session with a prompt that carries the change. The agent's first
-    // call shows it took the prompt up, and does not bring the change a second time.
-    harness.hub.await_prompt("mine", 2, vec![first.clone()]);
+    // The app continues the session with a prompt that carries the change. No call brings the
+    // change a second time, nor does it say that the agent has the prompt: the change stays
+    // unseen.
+    harness.hub.withhold_carried(2, vec![first.clone()]);
     let result = call_raw(&run, "list_chats", json!({})).await;
     assert_eq!(result.content.len(), 1, "{:?}", result.content);
-    assert!(
-        !harness.hub.prompt_dropped(2),
-        "the call took the prompt up"
-    );
+    let wait = json!({"since": 0, "timeout_seconds": 1});
+    let (is_error, body) = call(&run, "wait_for_event", wait).await;
+    assert!(!is_error && !body.contains("revision_requested"), "{body}");
+    assert!(!harness.hub.revision(ALLOWED_CHAT).unwrap().delivered);
 
-    // A continuation that ends before its agent called leaves the change unseen: it still
-    // reaches the agent with its next call.
-    let (is_error, body) = call(&run, "write_message", write("Shorter")).await;
-    assert!(!is_error, "{body}");
-    let second = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
-    harness.hub.request_revision(&second, "friendlier").unwrap();
-    harness.hub.await_prompt("mine", 3, vec![second.clone()]);
-    assert!(harness.hub.prompt_dropped(3));
+    // The run failed before its agent had the prompt: the change comes with the next call.
+    harness.hub.release_carried(2);
     let result = call_raw(&run, "list_chats", json!({})).await;
     let outcomes = result
         .content
@@ -1291,7 +1286,7 @@ async fn a_change_the_prompt_carries_does_not_come_again_with_its_agents_first_c
         .map(|text| json_of(&text.text))
         .unwrap();
     let outcome = &outcomes["your_outcomes"][0];
-    assert_eq!(outcome["proposal_id"], second.as_str());
+    assert_eq!(outcome["proposal_id"], first.as_str());
     assert_eq!(outcome["outcome"], "revision_requested");
 }
 
@@ -1442,6 +1437,62 @@ async fn a_write_holds_its_session_until_the_server_has_made_it_also_without_its
     let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
     assert_eq!(proposal.writer.as_deref(), Some("session:mine"));
     assert_eq!(proposal.images.len(), 1);
+}
+
+/// The app never drops a handler, but the work of one that is dropped goes on in its blocking
+/// task. Here the server's runtime ends, which drops the handler and leaves that task.
+#[test]
+fn a_write_holds_its_session_until_it_is_made_also_when_its_handler_is_dropped() {
+    let long = std::time::Duration::from_secs(10);
+    let (entered, mut writing) = tokio::sync::mpsc::unbounded_channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let held = HeldWrite {
+        entered,
+        release: Mutex::new(released),
+    };
+    // With one thread, all its tasks have been dropped once `shutdown_background` returns.
+    let current_thread = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    };
+    let server = current_thread();
+    let (harness, mark) = server.block_on(async {
+        let harness = Harness::start_holding(true, false, false, Some(held)).await;
+        let token = harness.hub.tokens().for_run("acp", "mine");
+        let run = harness.run_client(&token).await;
+        let write = CallToolRequestParams::new("write_message").with_arguments(
+            json!({
+                "conversation_id": ALLOWED_CHAT,
+                "text": "look",
+                "images": [image_argument(&PIXEL_PNG, "image/png")],
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+        );
+        tokio::spawn(async move { run.call_tool(write).await });
+        tokio::time::timeout(long, writing.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let mark = harness.hub.take_back(std::slice::from_ref(&token));
+        (harness, mark)
+    });
+
+    server.shutdown_background();
+    assert!(harness.hub.writes_pending("mine", mark));
+    assert!(harness.hub.pending_proposal(ALLOWED_CHAT).is_none());
+
+    // Once the session is free, the draft is there.
+    release.send(()).unwrap();
+    current_thread()
+        .block_on(async {
+            tokio::time::timeout(long, harness.hub.writes_settled("mine", mark)).await
+        })
+        .unwrap();
+    assert!(harness.hub.pending_proposal(ALLOWED_CHAT).is_some());
 }
 
 #[tokio::test]

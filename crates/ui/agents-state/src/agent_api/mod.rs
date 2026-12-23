@@ -391,14 +391,14 @@ pub(crate) fn lets_writes_in(session_id: &str, token: &str, cx: &App) -> bool {
     hub.begin_write(session_id, token).is_some()
 }
 
-/// A Teams tool call from `session_id` begins, as the server sees one.
+/// The drafts whose results a Teams tool call from `session_id` brings its agent.
 #[cfg(test)]
-pub(crate) fn session_called(session_id: &str, cx: &App) {
-    handle(cx)
-        .expect("agent_api::init")
-        .read(cx)
-        .hub
-        .session_called(session_id);
+pub(crate) fn call_brings(session_id: &str, cx: &App) -> Vec<String> {
+    let hub = &handle(cx).expect("agent_api::init").read(cx).hub;
+    hub.take_outcomes(&[format!("session:{session_id}")])
+        .into_iter()
+        .map(|outcome| outcome.proposal_id)
+        .collect()
 }
 
 pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
@@ -728,25 +728,18 @@ pub fn forget_unseen_outcomes(proposal_ids: &[&str], writers: &[String], cx: &Ap
     }
 }
 
-/// See [`mcp::AgentHub::await_prompt`]. False when there is no server to watch the calls.
-pub fn await_prompt(session_id: &str, run: u64, carried: Vec<String>, cx: &App) -> bool {
-    let Some(api) = handle(cx) else {
-        return false;
-    };
-    api.read(cx).hub.await_prompt(session_id, run, carried);
-    true
-}
-
-/// See [`mcp::AgentHub::prompt_taken`].
-pub fn prompt_taken(run: u64, cx: &App) {
+/// See [`mcp::AgentHub::withhold_carried`].
+pub fn withhold_carried(run: u64, carried: Vec<String>, cx: &App) {
     if let Some(api) = handle(cx) {
-        api.read(cx).hub.prompt_taken(run);
+        api.read(cx).hub.withhold_carried(run, carried);
     }
 }
 
-/// See [`mcp::AgentHub::prompt_dropped`]: true also when no server watched it.
-pub fn prompt_dropped(run: u64, cx: &App) -> bool {
-    handle(cx).is_none_or(|api| api.read(cx).hub.prompt_dropped(run))
+/// See [`mcp::AgentHub::release_carried`].
+pub fn release_carried(run: u64, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.release_carried(run);
+    }
 }
 
 pub fn dismiss_revision(conversation_id: &str, cx: &mut App) {
@@ -1001,12 +994,6 @@ impl AgentApi {
         if let mcp::UiEvent::WakeupScheduled(wakeup) = event {
             if let Some(runs) = crate::agents::runs_handle(cx) {
                 cx.defer(move |cx| runs.update(cx, |runs, cx| runs.schedule_wakeup(wakeup, cx)));
-            }
-            return;
-        }
-        if let mcp::UiEvent::PromptTakenUp { run } = event {
-            if let Some(runs) = crate::agents::runs_handle(cx) {
-                cx.defer(move |cx| runs.update(cx, |runs, cx| runs.prompt_called_in(run, cx)));
             }
             return;
         }

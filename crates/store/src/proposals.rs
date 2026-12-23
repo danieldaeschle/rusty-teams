@@ -60,6 +60,28 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// Makes a stored draft the one that waits in its conversation. What waited there is closed in
+    /// the same step, so a crash never leaves two.
+    pub fn publish_agent_proposal(
+        &self,
+        proposal_id: &str,
+        published_at: DateTime<Utc>,
+    ) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "UPDATE agent_proposals SET state = 'superseded', resolved_at = ?2
+             WHERE conversation_id = (SELECT conversation_id FROM agent_proposals WHERE id = ?1)
+             AND state = ?3 AND id <> ?1",
+            params![proposal_id, to_millis(published_at), PENDING_STATE],
+        )?;
+        transaction.execute(
+            "UPDATE agent_proposals SET state = ?2 WHERE id = ?1",
+            params![proposal_id, PENDING_STATE],
+        )?;
+        Ok(transaction.commit()?)
+    }
+
     /// Oldest first.
     pub fn pending_agent_proposals(&self) -> Result<Vec<AgentProposalRecord>> {
         let connection = self.read()?;

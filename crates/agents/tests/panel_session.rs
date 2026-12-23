@@ -339,6 +339,14 @@ script_dir = os.path.dirname(os.path.abspath(__file__))
 def marker(name):
     open(os.path.join(script_dir, name), "w").close()
 
+def update(kind, **fields):
+    emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": kind, **fields}}})
+
+def replay_history():
+    update("user_message_chunk", content={"type": "text", "text": "earlier question"})
+    update("agent_message_chunk", content={"type": "text", "text": "earlier answer"})
+    update("tool_call", toolCallId="t0", title="earlier tool")
+
 def model_option(current):
     return {
         "id": "model",
@@ -410,9 +418,7 @@ while True:
         if "late-replay" in session_id:
             # Against ACP, replays the conversation only after answering: it reaches the client
             # after the prompt was written, before the agent reads it.
-            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "earlier question"}}}})
-            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "earlier answer"}}}})
-            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "tool_call", "toolCallId": "t0", "title": "earlier tool"}}})
+            replay_history()
             memory.append("earlier question")
     elif method == "session/new":
         new_sessions += 1
@@ -534,6 +540,24 @@ while True:
                 emit({"jsonrpc": "2.0", "id": "c1", "method": "terminal/create", "params": {"sessionId": owner, "command": "cargo", "args": ["test"]}})
             await_response("c1")
             sys.exit(1)
+        if "USER_CHUNK_ANSWER" in text:
+            # Answers after a user message: the prompt in two parts with ECHO, else its own note.
+            half = len(text) // 2
+            parts = (text[:half], text[half:]) if "ECHO" in text else ("a note the adapter adds",)
+            for part in parts:
+                update("user_message_chunk", content={"type": "text", "text": part})
+            update("tool_call", toolCallId="t1", title="new tool")
+            update("agent_message_chunk", content={"type": "text", "text": "new answer"})
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+            continue
+        if "REPLAY_AFTER_CANCEL" in text:
+            # Is stopped before it starts, and replays the conversation only after that.
+            marker("acp-waits-for-cancel")
+            while json.loads(sys.stdin.readline()).get("method") != "session/cancel":
+                pass
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
+            replay_history()
+            continue
         if "QUIET_ANSWER" in text:
             emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
             continue
@@ -1711,6 +1735,110 @@ async fn history_an_acp_agent_replays_after_loading_the_session_does_not_take_up
     assert_eq!(answer, "working");
     let loaded = std::fs::read_to_string(dir.path().join("load.log")).unwrap();
     assert_eq!(loaded.lines().count(), 10, "{loaded}");
+}
+
+#[tokio::test]
+async fn history_an_acp_agent_replays_late_is_not_shown_as_the_panels_answer() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
+    // The session comes back on the picked model, so no request after `session/load` reads the
+    // late history before the question is sent.
+    let start = |saved: &str| {
+        let mut config = acp_session_config(dir.path(), &shim, "--restores-model", Some(saved));
+        config.model_override = Some("claude-sonnet-4.6".to_owned());
+        PanelSession::start(config)
+    };
+    async fn ask(session: &mut PanelSession, question: &str) -> (PanelTurnOutcome, String) {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(30),
+            session.ask(question.to_owned(), question.to_owned(), tx),
+        )
+        .await
+        .expect("the question must not hang");
+        // What the panel shows while the turn runs.
+        let shown: String = drained(&mut rx)
+            .into_iter()
+            .filter_map(|event| match event {
+                PanelSessionEvent::Step(text) | PanelSessionEvent::TextDelta(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        (outcome, shown)
+    }
+
+    // The history comes first. An echo of the question ends it, and so does a request. Without
+    // either, the answer cannot be told from the history: the turn says so, and is no empty
+    // answer. The next question is answered as usual, also after a user message of the agent's own.
+    for (saved, question, answer) in [
+        ("acp-late-replay-1", "QUIET_ANSWER", None),
+        ("acp-late-replay-2", "ECHO_PROMPT", None),
+        (
+            "acp-late-replay-3",
+            "ECHO_USER_CHUNK_ANSWER",
+            Some("new answer"),
+        ),
+        ("acp-late-replay-4", "with tools", Some("allow=allow-1")),
+    ] {
+        let mut session = start(saved);
+        let (outcome, shown) = ask(&mut session, question).await;
+        assert!(!shown.contains("earlier"), "{saved}: {shown}");
+        match (&outcome, answer) {
+            (PanelTurnOutcome::Completed { final_text, .. }, Some(answer)) => {
+                assert!(final_text.starts_with(answer), "{saved}: {final_text}");
+                assert!(shown.contains(answer), "{saved}: {shown}");
+            }
+            (PanelTurnOutcome::Failed { message, .. }, None) => {
+                assert!(message.contains("could not be told"), "{saved}: {message}");
+                assert_eq!(shown, "", "{saved}");
+            }
+            _ => panic!("{saved}: {outcome:?}"),
+        }
+        let (next, shown) = ask(&mut session, "USER_CHUNK_ANSWER").await;
+        assert!(
+            matches!(&next, PanelTurnOutcome::Completed { final_text, .. } if final_text == "new answer"),
+            "{saved}: {next:?}"
+        );
+        assert!(shown.contains("new tool"), "{saved}: {shown}");
+        session.shutdown();
+    }
+
+    // A stopped question the agent may not have read: the history can still come with the next.
+    let mut session = start("acp-loaded-5");
+    let interrupt = session.interrupt_handle();
+    let ((stopped, _), ()) = tokio::join!(ask(&mut session, "REPLAY_AFTER_CANCEL"), async {
+        wait_for_marker(dir.path(), "acp-waits-for-cancel").await;
+        interrupt.interrupt();
+    });
+    assert!(
+        matches!(&stopped, PanelTurnOutcome::Interrupted { partial_text, .. } if partial_text.is_empty()),
+        "{stopped:?}"
+    );
+    let (next, shown) = ask(&mut session, "ECHO_USER_CHUNK_ANSWER").await;
+    assert!(
+        matches!(&next, PanelTurnOutcome::Completed { final_text, .. } if final_text == "new answer"),
+        "{next:?}"
+    );
+    assert!(!shown.contains("earlier"), "{shown}");
+    session.shutdown();
+
+    // A question stopped while the history comes shows none of it.
+    let mut session = start("acp-late-replay-6");
+    let interrupt = session.interrupt_handle();
+    std::fs::remove_file(dir.path().join("acp-waits-for-cancel")).unwrap();
+    let ((stopped, shown), ()) = tokio::join!(ask(&mut session, "REPLAY_AFTER_CANCEL"), async {
+        wait_for_marker(dir.path(), "acp-waits-for-cancel").await;
+        interrupt.interrupt();
+    });
+    assert!(
+        matches!(&stopped, PanelTurnOutcome::Interrupted { partial_text, .. } if partial_text.is_empty()),
+        "{stopped:?}"
+    );
+    assert_eq!(shown, "");
+    session.shutdown();
 }
 
 #[tokio::test]

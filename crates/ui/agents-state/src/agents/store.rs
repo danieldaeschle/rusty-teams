@@ -228,6 +228,20 @@ struct PanelFence {
     handoff_number: u64,
 }
 
+impl PanelGeneration {
+    fn fence(&self) -> PanelFence {
+        PanelFence {
+            generation: self.generation,
+            handoff_session_id: self.handoff_session_id.clone(),
+            handoff_number: self.handoff_number,
+        }
+    }
+
+    fn record(self) -> SavedPanelSession {
+        fence_record(&self.conversation_id, &self.agent_id, self.fence())
+    }
+}
+
 fn try_load_panel_generations(store: &Store) -> Result<Vec<PanelGeneration>, String> {
     let Some(json) = store
         .meta(PANEL_GENERATIONS_KEY)
@@ -247,11 +261,7 @@ fn panel_fence(
     generations
         .iter()
         .find(|entry| entry.conversation_id == conversation_id && entry.agent_id == agent_id)
-        .map(|entry| PanelFence {
-            generation: entry.generation,
-            handoff_session_id: entry.handoff_session_id.clone(),
-            handoff_number: entry.handoff_number,
-        })
+        .map(PanelGeneration::fence)
 }
 
 #[cfg(test)]
@@ -341,6 +351,22 @@ fn save_panel_sessions_with_fence(
         .map_err(|error| error.to_string())
 }
 
+/// Every record a pane can be given: the transcripts, then what the fences know of their keys. This
+/// is every place in the store that can name a session, so [`find_panel_session`] and
+/// [`load_unconfirmed_panel_sessions`] both read it. The fences are read only when asked for; a
+/// list that cannot be read is an error in its place.
+fn panel_records(store: &Store) -> impl Iterator<Item = Result<SavedPanelSession, String>> {
+    let lists: [fn(&Store) -> Result<Vec<SavedPanelSession>, String>; 2] =
+        [try_load_panel_sessions, |store| {
+            let fences = try_load_panel_generations(store)?;
+            Ok(fences.into_iter().map(PanelGeneration::record).collect())
+        }];
+    lists.into_iter().flat_map(|load| match load(store) {
+        Ok(records) => records.into_iter().map(Ok).collect(),
+        Err(error) => vec![Err(error)],
+    })
+}
+
 /// The stored record for `(conversation_id, agent_id)`. A record cleared by New chat is returned
 /// too (with no turns) so the view learns its generation, also after the transcript was evicted.
 /// `None` when nothing is stored or the store cannot be read.
@@ -349,19 +375,13 @@ pub fn find_panel_session(
     conversation_id: &str,
     agent_id: &str,
 ) -> Option<SavedPanelSession> {
-    let found = try_load_panel_sessions(store)
-        .ok()?
-        .into_iter()
-        .find(|session| session.conversation_id == conversation_id && session.agent_id == agent_id);
-    if found.is_some() {
-        return found;
-    }
-    let fence = panel_fence(
-        &try_load_panel_generations(store).ok()?,
-        conversation_id,
-        agent_id,
-    )?;
-    Some(fence_record(conversation_id, agent_id, fence))
+    panel_records(store)
+        .find(|record| {
+            record.as_ref().map_or(true, |record| {
+                record.conversation_id == conversation_id && record.agent_id == agent_id
+            })
+        })?
+        .ok()
 }
 
 /// What a view learns of a key whose record was evicted: only its fence.
@@ -979,7 +999,7 @@ pub fn reset_panel_session(
 /// agent's id is never given to another one, so no pane can show them or open its sessions again,
 /// and its handoffs guard nothing. An id an agent has again is kept. What stops a session's
 /// processes ([`save_panel_processes`]) stays; a session not confirmed stopped is left out at the
-/// next load, as no transcript names it any more.
+/// next load, as nothing names it any more.
 pub fn forget_deleted_panel_agents(store: &Store, settings: &AgentSettings) -> Result<(), String> {
     let deleted = deleted_agent_ids(settings);
     if deleted.is_empty() {
@@ -1030,8 +1050,8 @@ fn agent_deleted(store: &Store, agent_id: &str) -> bool {
 }
 
 /// The `(agent id, session id)` of the panel sessions whose process could not be confirmed stopped,
-/// as [`save_unconfirmed_panel_sessions`] left them. Those no saved transcript names any more are
-/// left out: nothing would reopen them.
+/// as [`save_unconfirmed_panel_sessions`] left them. Those neither a saved transcript nor a handoff
+/// names any more are left out: nothing would reopen them.
 pub fn load_unconfirmed_panel_sessions(store: &Store) -> HashSet<(String, String)> {
     let mut sessions: HashSet<(String, String)> = store
         .meta(UNCONFIRMED_PANEL_SESSIONS_KEY)
@@ -1039,13 +1059,19 @@ pub fn load_unconfirmed_panel_sessions(store: &Store) -> HashSet<(String, String
         .flatten()
         .and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default();
-    if !sessions.is_empty()
-        && let Ok(saved) = try_load_panel_sessions(store)
-    {
+    if sessions.is_empty() {
+        return sessions;
+    }
+    // Continue here moves a session from its fence to a transcript: not between the two reads.
+    let _guard = PANEL_SESSIONS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Ok(records) = panel_records(store).collect::<Result<Vec<_>, _>>() {
         sessions.retain(|(agent_id, session_id)| {
-            saved.iter().any(|record| {
+            records.iter().any(|record| {
                 let named = [&record.session_id, &record.handoff_session_id];
-                record.agent_id == *agent_id && named.contains(&&Some(session_id.clone()))
+                record.agent_id == *agent_id
+                    && named.into_iter().flatten().any(|named| named == session_id)
             })
         });
     }
@@ -2275,6 +2301,54 @@ mod tests {
         let found = find_panel_session(&store, "chat-1", "claude").unwrap();
         assert_eq!(found.session_id.as_deref(), Some("sid-1"));
         assert_eq!(found.handoff_session_id, None);
+    }
+
+    #[test]
+    fn a_session_not_confirmed_stopped_stays_marked_while_only_its_handoff_names_it() {
+        let store = Store::open_in_memory().unwrap();
+        let key = |session_id: &str| ("claude".to_owned(), session_id.to_owned());
+        let hand_off = || {
+            let started = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]);
+            upsert_panel_session(&store, started).unwrap();
+            let commit = commit_panel_handoff(&store, detach("sid-1"), "sid-1").unwrap();
+            // Newer chats push the transcript out: only the fence names the session.
+            evict_all(&store);
+            commit.saved.handoff_number
+        };
+        let handoff = hand_off();
+        let other_agent = ("codex".to_owned(), "sid-1".to_owned());
+        let marked = HashSet::from([key("sid-1"), key("sid-unnamed"), other_agent]);
+        assert!(save_unconfirmed_panel_sessions(&store, &marked));
+        // Continue here can still restore it after a restart, so it is still marked.
+        let named = HashSet::from([key("sid-1")]);
+        assert_eq!(load_unconfirmed_panel_sessions(&store), named);
+
+        // Taken back, the transcript names it. Once New chat clears that, nothing does.
+        take_back_panel_session(
+            &store,
+            write(0, SessionIdWrite::Keep, &[], &[]),
+            "sid-1",
+            handoff,
+        )
+        .unwrap();
+        assert_eq!(load_unconfirmed_panel_sessions(&store), named);
+        reset_panel_session(&store, "chat-1", "claude", 0, None, 0).unwrap();
+        assert!(load_unconfirmed_panel_sessions(&store).is_empty());
+
+        // Nor does anything once its agent is deleted.
+        hand_off();
+        assert_eq!(load_unconfirmed_panel_sessions(&store), named);
+        let settings = AgentSettings {
+            agents: Vec::new(),
+            retired_agent_ids: vec!["claude".to_owned()],
+            ..AgentSettings::default()
+        };
+        forget_deleted_panel_agents(&store, &settings).unwrap();
+        assert!(load_unconfirmed_panel_sessions(&store).is_empty());
+
+        // A list that cannot be read may name them: every marker is kept.
+        store.set_meta(PANEL_GENERATIONS_KEY, "{not json").unwrap();
+        assert_eq!(load_unconfirmed_panel_sessions(&store), marked);
     }
 
     #[test]

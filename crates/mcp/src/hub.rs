@@ -20,6 +20,8 @@ use crate::tokens::AgentTokens;
 const EVENT_CAPACITY: usize = 1000;
 const CAPTION_CAPACITY: usize = 2000;
 const PENDING_STATE: &str = "pending";
+/// A draft that is stored but not published yet. A start leaves it out.
+const UNPUBLISHED_STATE: &str = "unpublished";
 const PROPOSAL_PERMITS: usize = 4;
 const MAX_PENDING_MEETINGS: usize = 5;
 pub const MIN_WAKEUP_DELAY: Duration = Duration::from_secs(60);
@@ -393,19 +395,6 @@ pub enum UiEvent {
     AgentListening {
         conversation_id: String,
     },
-    /// A tool call from its session showed that the agent of the app's run `run` took up the
-    /// prompt [`AgentHub::await_prompt`] was told of.
-    PromptTakenUp {
-        run: u64,
-    },
-}
-
-/// A prompt handed to the agent of an app session that it has not been seen to take up.
-struct AwaitedPrompt {
-    /// The app's number for the run that handed it.
-    run: u64,
-    /// The drafts whose requested changes the prompt carries.
-    carried: Vec<String>,
 }
 
 #[derive(Default)]
@@ -425,8 +414,9 @@ struct HubState {
     session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
     outcomes: Outcomes,
-    /// By app session: the prompt its agent was handed and has not been seen to take up.
-    awaited_prompts: HashMap<String, AwaitedPrompt>,
+    /// By run of the app: the drafts whose requested changes its prompt carries
+    /// ([`AgentHub::withhold_carried`]).
+    in_prompts: HashMap<u64, Vec<String>>,
     /// The calls that may write and are being handled, by the app session they came from. Each
     /// has a number of its own, counted up in `next_write`.
     writes: HashMap<String, BTreeSet<u64>>,
@@ -492,8 +482,9 @@ impl AgentHub {
     }
 
     /// Counts a call that may write from the app session `session_id` until the guard is dropped,
-    /// when its handler has finished. `None` when `credential`, the token the call came with, has
-    /// been taken back since the server let its request in: the call is refused.
+    /// when its handler and what that started have finished. `None` when `credential`, the token
+    /// the call came with, has been taken back since the server let its request in: the call is
+    /// refused.
     pub fn begin_write(
         self: &Arc<Self>,
         session_id: &str,
@@ -730,13 +721,6 @@ impl AgentHub {
             .flatten()
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default();
-        for revision in state
-            .revisions
-            .values()
-            .filter(|revision| !revision.delivered)
-        {
-            let _ = self.ui.send(UiEvent::RevisionRequested(revision.clone()));
-        }
     }
 
     fn save_outcomes(&self, state: &HubState) {
@@ -899,15 +883,62 @@ impl AgentHub {
         if !state.pending_meetings.is_empty() {
             let _ = self.ui.send(UiEvent::MeetingProposalsChanged);
         }
+        // One draft waits per conversation and one change per message: the newest. An older row is
+        // left when its result could not be stored, and is closed here so it does not come back.
+        let newest: HashMap<String, String> = records
+            .iter()
+            .map(|record| (record.conversation_id.clone(), record.id.clone()))
+            .collect();
         for record in records {
             let proposal = proposal_from_record(record);
+            let revised = state
+                .revisions
+                .get(&proposal.conversation_id)
+                .map(|revision| revision.proposal_id == proposal.id);
+            let closed = if newest.get(&proposal.conversation_id) != Some(&proposal.id) {
+                Some(Outcome::Superseded)
+            } else if revised == Some(true) {
+                Some(Outcome::RevisionRequested)
+            } else {
+                None
+            };
+            if let Some(outcome) = closed {
+                self.store_outcome(&proposal.id, outcome);
+                continue;
+            }
+            // The app ended after it published this draft and before it withdrew the changes the
+            // draft answers.
+            if revised.is_some() {
+                self.withdraw_revision(&mut state, &proposal.conversation_id);
+            }
             let _ = self.ui.send(UiEvent::ProposalChanged(proposal.clone()));
             state
                 .pending
                 .insert(proposal.conversation_id.clone(), proposal);
         }
-        for record in reactions {
-            let reaction = reaction_from_record(record);
+        for revision in state
+            .revisions
+            .values()
+            .filter(|revision| !revision.delivered)
+        {
+            let _ = self.ui.send(UiEvent::RevisionRequested(revision.clone()));
+        }
+        let reactions: Vec<_> = reactions.into_iter().map(reaction_from_record).collect();
+        let newest: HashMap<_, String> = reactions
+            .iter()
+            .map(|reaction| (reaction_key(reaction), reaction.id.clone()))
+            .collect();
+        for reaction in reactions {
+            if newest.get(&reaction_key(&reaction)) != Some(&reaction.id) {
+                if let Err(error) = self.store.set_agent_reaction_state(
+                    &reaction.id,
+                    ReactionOutcome::Superseded.state(),
+                    Some(now_millis()),
+                ) {
+                    eprintln!("mcp: could not store reaction state: {error}");
+                }
+                continue;
+            }
             let _ = self
                 .ui
                 .send(UiEvent::ReactionProposalChanged(reaction.clone()));
@@ -939,6 +970,13 @@ impl AgentHub {
         if session_refused_draft(&self.lock(), &proposal) {
             return Err(OTHER_WRITERS_DRAFT.to_owned());
         }
+        self.store_draft(&proposal)?;
+        self.publish_draft(proposal)
+    }
+
+    /// Stores a draft with its images, which can be large, without the hub's lock. It does not
+    /// wait for the user before [`AgentHub::publish_draft`].
+    fn store_draft(&self, proposal: &Proposal) -> Result<(), String> {
         self.store
             .insert_agent_proposal(&AgentProposalRecord {
                 id: proposal.id.clone(),
@@ -969,22 +1007,23 @@ impl AgentHub {
                 session_id: proposal.session_id.clone(),
                 writer: proposal.writer.clone(),
                 created_at: proposal.created_at,
-                state: PENDING_STATE.to_owned(),
+                state: UNPUBLISHED_STATE.to_owned(),
                 resolved_at: None,
             })
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string())
+    }
+
+    /// Makes a stored draft the one that waits for the user, in the store and here under one lock.
+    fn publish_draft(&self, proposal: Proposal) -> Result<Proposal, String> {
         let mut state = self.lock();
         // Another writer may have written here while the draft was being stored.
         if session_refused_draft(&state, &proposal) {
-            if let Err(error) = self.store.set_agent_proposal_state(
-                &proposal.id,
-                Outcome::Superseded.state(),
-                Some(now_millis()),
-            ) {
-                eprintln!("mcp: could not store proposal state: {error}");
-            }
+            self.store_outcome(&proposal.id, Outcome::Superseded);
             return Err(OTHER_WRITERS_DRAFT.to_owned());
         }
+        self.store
+            .publish_agent_proposal(&proposal.id, now_millis())
+            .map_err(|error| error.to_string())?;
         // What waits is replaced; an earlier writer other than this one hears `superseded`.
         let new_writer = scoped_writer(
             &state,
@@ -1249,8 +1288,16 @@ impl AgentHub {
             .collect();
         state.outcomes.touch(writers, now);
         let policy = effective_policy(&state);
-        let visible = state.outcomes.take(writers, |outcome| {
-            policy.enabled
+        let HubState {
+            outcomes,
+            in_prompts,
+            ..
+        } = &mut *state;
+        let visible = outcomes.take(writers, |outcome| {
+            let withheld = outcome.outcome == Outcome::RevisionRequested.state()
+                && in_prompt(in_prompts, &outcome.proposal_id);
+            !withheld
+                && policy.enabled
                 && policy.can_read_any_kind(&outcome.conversation_id)
                 && readable(&policy, &outcome.conversation_id)
         });
@@ -1330,63 +1377,18 @@ impl AgentHub {
         true
     }
 
-    /// The app hands the agent of `session_id` a prompt of its run `run`, with the requested
-    /// changes to the drafts `carried`. Those stay unseen until the agent takes the prompt up, so
-    /// one that never does still gets them. Its first tool call shows it did: they are not
-    /// attached to that call again, and the app hears [`UiEvent::PromptTakenUp`].
-    pub fn await_prompt(&self, session_id: &str, run: u64, carried: Vec<String>) {
-        self.lock()
-            .awaited_prompts
-            .insert(session_id.to_owned(), AwaitedPrompt { run, carried });
+    /// The prompt of the app's run `run` carries the requested changes to the drafts `carried`:
+    /// until the run ends (`release_carried`) no call gets them, which would bring them twice. A
+    /// call does not tell that the agent has the prompt, because an ACP adapter has its token
+    /// before it loads the session. So they stay unseen, for a later run, until the app drops
+    /// them (`forget_unseen_outcomes`).
+    pub fn withhold_carried(&self, run: u64, carried: Vec<String>) {
+        self.lock().in_prompts.insert(run, carried);
     }
 
-    /// The agent of `run` said it took up its prompt. What the prompt carries is seen in the same
-    /// step, so a tool call of its session that comes meanwhile does not get it.
-    pub fn prompt_taken(&self, run: u64) {
-        let mut state = self.lock();
-        if let Some((session_id, prompt)) = take_awaited(&mut state, run) {
-            self.forget_carried(&mut state, &session_id, &prompt.carried);
-        }
-    }
-
-    /// The run `run` ended. True when its prompt was still awaited: no tool call took it up, and
-    /// what it carries stays unseen.
-    pub fn prompt_dropped(&self, run: u64) -> bool {
-        take_awaited(&mut self.lock(), run).is_some()
-    }
-
-    /// A tool call from `session_id` begins. An agent calls only while it works on a prompt, so
-    /// the one it was handed is taken up: what that carries is seen before the call collects
-    /// the results it attaches. The tools call it as each call begins.
-    pub fn session_called(&self, session_id: &str) {
-        self.take_up_prompt(self.lock(), session_id);
-    }
-
-    /// [`AgentHub::session_called`] for a call that came with `credential`. Nothing when that was
-    /// taken back since the server let the call in: the call is from a run that has ended, and
-    /// the prompt the session awaits now is a later run's.
-    pub fn session_called_with(&self, session_id: &str, credential: &str) {
-        let state = self.lock();
-        if self.credential_live(&state, credential) {
-            self.take_up_prompt(state, session_id);
-        }
-    }
-
-    fn take_up_prompt(&self, mut state: MutexGuard<'_, HubState>, session_id: &str) {
-        let Some(prompt) = state.awaited_prompts.remove(session_id) else {
-            return;
-        };
-        self.forget_carried(&mut state, session_id, &prompt.carried);
-        drop(state);
-        let _ = self.ui.send(UiEvent::PromptTakenUp { run: prompt.run });
-    }
-
-    fn forget_carried(&self, state: &mut HubState, session_id: &str, carried: &[String]) {
-        let carried: Vec<&str> = carried.iter().map(String::as_str).collect();
-        let writers = [format!("{SESSION_WRITER}{session_id}")];
-        if state.outcomes.forget_seen(&carried, &writers) {
-            self.save_outcomes(state);
-        }
+    /// The run `run` ended: what its prompt carried and is still unseen comes with the next call.
+    pub fn release_carried(&self, run: u64) {
+        self.lock().in_prompts.remove(&run);
     }
 
     pub fn add_reaction_proposal(
@@ -1827,16 +1829,19 @@ impl AgentHub {
                         ..
                     },
                     Some(writers),
-                ) => state
-                    .revisions
-                    .get(conversation_id)
-                    .is_some_and(|revision| {
-                        revision.proposal_id == *proposal_id
-                            && revision
-                                .writer
-                                .as_ref()
-                                .is_some_and(|writer| writers.contains(writer))
-                    }),
+                ) => {
+                    !in_prompt(&state.in_prompts, proposal_id)
+                        && state
+                            .revisions
+                            .get(conversation_id)
+                            .is_some_and(|revision| {
+                                revision.proposal_id == *proposal_id
+                                    && revision
+                                        .writer
+                                        .as_ref()
+                                        .is_some_and(|writer| writers.contains(writer))
+                            })
+                }
                 // The join link of one caller's meeting is not for the others.
                 (EventKind::MeetingResolved { writer, .. }, Some(writers)) => writer
                     .as_ref()
@@ -1917,6 +1922,15 @@ impl AgentHub {
         self.save_outcomes(state);
     }
 
+    fn store_outcome(&self, proposal_id: &str, outcome: Outcome) {
+        if let Err(error) =
+            self.store
+                .set_agent_proposal_state(proposal_id, outcome.state(), Some(now_millis()))
+        {
+            eprintln!("mcp: could not store proposal state: {error}");
+        }
+    }
+
     fn finish(
         &self,
         state: &mut HubState,
@@ -1925,12 +1939,7 @@ impl AgentHub {
         feedback: Option<String>,
         suppress_outcome: bool,
     ) {
-        if let Err(error) =
-            self.store
-                .set_agent_proposal_state(&proposal.id, outcome.state(), Some(now_millis()))
-        {
-            eprintln!("mcp: could not store proposal state: {error}");
-        }
+        self.store_outcome(&proposal.id, outcome);
         push_event(
             state,
             EventKind::ProposalResolved {
@@ -1974,14 +1983,12 @@ impl AgentHub {
     }
 }
 
-/// Removes the awaited prompt of the run `run`, with its session.
-fn take_awaited(state: &mut HubState, run: u64) -> Option<(String, AwaitedPrompt)> {
-    let session_id = state
-        .awaited_prompts
-        .iter()
-        .find(|(_, prompt)| prompt.run == run)
-        .map(|(session_id, _)| session_id.clone())?;
-    state.awaited_prompts.remove_entry(&session_id)
+/// Whether the prompt of a running run carries the requested changes to the draft `proposal_id`.
+fn in_prompt(in_prompts: &HashMap<u64, Vec<String>>, proposal_id: &str) -> bool {
+    in_prompts
+        .values()
+        .flatten()
+        .any(|carried| carried == proposal_id)
 }
 
 /// A draft from before writers were stored still belongs to its session when rusty-teams registered it.
@@ -2907,86 +2914,60 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_first_call_of_a_session_takes_up_its_prompt_and_what_it_carries_once() {
+    #[tokio::test]
+    async fn a_change_a_running_prompt_carries_comes_with_no_call_and_is_not_seen() {
         let (hub, mut ui, store) = hub_with(open_policy());
         let mine = ["session:s1".to_owned()];
         let carried = write_as(&hub, "c1", "session:s1");
         hub.request_revision(&carried.id, "shorter").unwrap();
         let other = write_as(&hub, "c2", "session:s1");
         assert!(hub.resolve(&other.id, Outcome::Discarded));
-        hub.await_prompt("s1", 7, vec![carried.id.clone()]);
+        let ids = |outcomes: Vec<UnseenOutcome>| -> Vec<String> {
+            outcomes.into_iter().map(|kept| kept.proposal_id).collect()
+        };
+        let asks_changes = |events: &[Event]| {
+            events.iter().any(|event| {
+                matches!(
+                    &event.kind,
+                    EventKind::ProposalResolved { proposal_id, outcome: Outcome::RevisionRequested, .. }
+                        if *proposal_id == carried.id
+                )
+            })
+        };
+        let now = Duration::ZERO;
+        hub.withhold_carried(7, vec![carried.id.clone()]);
         while ui.try_recv().is_ok() {}
-        // A call of another session takes nothing up.
-        hub.session_called("s2");
-        assert!(ui.try_recv().is_err());
-        hub.session_called("s1");
-        assert_eq!(ui.try_recv().unwrap(), UiEvent::PromptTakenUp { run: 7 });
-        // The requested change the prompt carries is seen, also after a restart; the other
-        // result is not.
+        // A call of the run gets the other result only, and so does a wait for events that
+        // starts before the change was asked for.
+        assert_eq!(ids(hub.take_outcomes(&mine)), [other.id.clone()]);
+        let (events, _) = hub.wait_events_for(None, Some(0), now, &mine).await;
+        assert!(!events.is_empty() && !asks_changes(&events), "{events:?}");
+        assert!(!hub.revision("c1").unwrap().delivered);
+        // The app ends meanwhile: the change waits for the next run.
         let (sender, _receiver) = unbounded_channel();
         let restarted = AgentHub::new(store, open_policy(), sender);
         restarted.restore_pending().unwrap();
-        let kept = restarted.take_outcomes(&mine);
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].proposal_id, other.id);
-        let kept = hub.take_outcomes(&mine);
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].proposal_id, other.id);
-        // Once: a later call takes up nothing, and the run's end finds nothing awaited.
-        hub.session_called("s1");
-        while let Ok(event) = ui.try_recv() {
-            assert!(!matches!(event, UiEvent::PromptTakenUp { .. }), "{event:?}");
-        }
-        assert!(!hub.prompt_dropped(7));
+        assert_eq!(ids(restarted.take_outcomes(&mine)), [carried.id.clone()]);
+
+        // The run ended without its agent having the prompt: the change comes with the next call.
+        hub.release_carried(7);
+        let (events, _) = hub.wait_events_for(None, Some(0), now, &mine).await;
+        assert!(asks_changes(&events), "{events:?}");
+        assert_eq!(ids(hub.take_outcomes(&mine)), [carried.id.clone()]);
+        assert!(hub.revision("c1").unwrap().delivered);
     }
 
     #[test]
-    fn a_call_of_a_run_that_ended_takes_up_no_later_prompt() {
-        let (hub, mut ui, _store) = hub_with(open_policy());
-        let mine = ["session:s1".to_owned()];
-        let ended = hub.session_token("s1");
-        hub.take_back(std::slice::from_ref(&ended));
-        let carried = write_as(&hub, "c1", "session:s1");
-        hub.request_revision(&carried.id, "shorter").unwrap();
-        let next = hub.session_token("s1");
-        hub.await_prompt("s1", 8, vec![carried.id.clone()]);
-        while ui.try_recv().is_ok() {}
-        // A call the ended run's agent sent late leaves the next run's prompt awaited.
-        hub.session_called_with("s1", &ended);
-        assert!(ui.try_recv().is_err());
-        // The next run's own call takes it up.
-        hub.session_called_with("s1", &next);
-        assert_eq!(ui.try_recv().unwrap(), UiEvent::PromptTakenUp { run: 8 });
-        assert!(hub.take_outcomes(&mine).is_empty());
-    }
-
-    #[test]
-    fn a_prompt_no_call_took_up_leaves_what_it_carries_unseen() {
-        let (hub, mut ui, _store) = hub_with(open_policy());
+    fn a_change_the_agent_has_from_its_prompt_does_not_come_after_the_run() {
+        let (hub, _ui, _store) = hub_with(open_policy());
         let mine = ["session:s1".to_owned()];
         let carried = write_as(&hub, "c1", "session:s1");
         hub.request_revision(&carried.id, "shorter").unwrap();
-        hub.await_prompt("s1", 7, vec![carried.id.clone()]);
-        // The run ended first: the change still reaches the agent's next call.
-        assert!(hub.prompt_dropped(7));
-        assert!(!hub.prompt_dropped(7));
-        while ui.try_recv().is_ok() {}
-        hub.session_called("s1");
-        assert!(ui.try_recv().is_err());
-        assert_eq!(hub.take_outcomes(&mine).len(), 1);
-
-        // The agent said it took up the prompt: what that carries is seen at once, and a call
-        // that comes after takes up nothing.
-        let next = write_as(&hub, "c2", "session:s1");
-        hub.request_revision(&next.id, "longer").unwrap();
-        hub.await_prompt("s1", 8, vec![next.id.clone()]);
-        hub.prompt_taken(8);
+        hub.withhold_carried(7, vec![carried.id.clone()]);
+        // What the app does once the agent took up the prompt.
+        hub.forget_unseen_outcomes(&[&carried.id], &mine);
+        hub.release_carried(7);
         assert!(hub.take_outcomes(&mine).is_empty());
-        while ui.try_recv().is_ok() {}
-        hub.session_called("s1");
-        assert!(ui.try_recv().is_err());
-        assert!(!hub.prompt_dropped(8));
     }
 
     #[test]
@@ -3019,6 +3000,148 @@ mod tests {
         assert!(hub.pending_proposal("c2").is_some());
         hub.message_arrived("c2", "m2", true, Utc::now(), None, "mine");
         assert!(hub.pending_proposal("c2").is_none());
+    }
+
+    fn restart(store: &Arc<Store>) -> (Arc<AgentHub>, UnboundedReceiver<UiEvent>) {
+        let (sender, receiver) = unbounded_channel();
+        let hub = AgentHub::new(store.clone(), open_policy(), sender);
+        hub.restore_pending().unwrap();
+        (hub, receiver)
+    }
+
+    fn draft(id: &str, writer: &str, second: i64) -> Proposal {
+        Proposal {
+            id: id.to_owned(),
+            conversation_id: "c1".to_owned(),
+            reply_to_message_id: None,
+            subject: None,
+            text: id.to_owned(),
+            mentions: Vec::new(),
+            images: Vec::new(),
+            free_writing_ask: None,
+            agent: None,
+            writer: Some(writer.to_owned()),
+            session_id: None,
+            created_at: DateTime::from_timestamp(second, 0).unwrap(),
+            direct: false,
+        }
+    }
+
+    #[test]
+    fn a_draft_that_lost_the_race_does_not_come_back_after_a_crash() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let first = draft("first", "connection:a", 1);
+        let late = draft("late", "session:run", 2);
+        // Both passed the first check while nothing waited, and the app ends before the second.
+        hub.store_draft(&first).unwrap();
+        hub.publish_draft(first.clone()).unwrap();
+        hub.store_draft(&late).unwrap();
+
+        let (restarted, mut ui) = restart(&store);
+        assert_eq!(restarted.pending_proposal("c1"), Some(first.clone()));
+        assert_eq!(ui.try_recv().unwrap(), UiEvent::ProposalChanged(first));
+        assert!(ui.try_recv().is_err());
+
+        assert_eq!(hub.publish_draft(late), Err(OTHER_WRITERS_DRAFT.to_owned()));
+        assert_eq!(hub.pending_proposal("c1").unwrap().id, "first");
+        assert_eq!(store.pending_agent_proposals().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn publishing_a_draft_closes_the_one_it_replaces_in_the_same_step() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        // Written first, published last: what counts is the publication, not `created_at`.
+        let published_last = draft("last", "connection:b", 1);
+        hub.store_draft(&published_last).unwrap();
+        hub.store_draft(&draft("replaced", "connection:a", 2))
+            .unwrap();
+        store
+            .publish_agent_proposal("replaced", now_millis())
+            .unwrap();
+        // The app ends right after the store has the second one.
+        store.publish_agent_proposal("last", now_millis()).unwrap();
+        let pending = store.pending_agent_proposals().unwrap();
+        assert_eq!(pending.len(), 1);
+        let (restarted, _ui) = restart(&store);
+        assert_eq!(restarted.pending_proposal("c1"), Some(published_last));
+    }
+
+    #[test]
+    fn a_start_closes_older_rows_left_pending() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        for (id, second) in [("old", 1), ("new", 2)] {
+            hub.store_draft(&draft(id, "connection:a", second)).unwrap();
+            // As after a failed store write: nothing closed the older one.
+            store
+                .set_agent_proposal_state(id, PENDING_STATE, None)
+                .unwrap();
+        }
+        let old = react(&hub, "c1", "m1");
+        let new = react(&hub, "c1", "m1");
+        for (reaction, second) in [(&old, 1), (&new, 2)] {
+            store
+                .set_agent_reaction_state(&reaction.id, "superseded", None)
+                .unwrap();
+            store
+                .insert_agent_reaction(&AgentReactionRecord {
+                    id: format!("again-{second}"),
+                    conversation_id: "c1".to_owned(),
+                    message_id: "m1".to_owned(),
+                    emoji: "x".to_owned(),
+                    agent: None,
+                    session_id: None,
+                    writer: None,
+                    created_at: DateTime::from_timestamp(second, 0).unwrap(),
+                    state: PENDING_STATE.to_owned(),
+                    resolved_at: None,
+                    action: "react".to_owned(),
+                    text: None,
+                    mentions: Vec::new(),
+                })
+                .unwrap();
+        }
+
+        let (restarted, _ui) = restart(&store);
+        assert_eq!(restarted.pending_proposal("c1").unwrap().id, "new");
+        assert_eq!(restarted.pending_reactions("c1")[0].id, "again-2");
+        assert!(restarted.resolve("new", Outcome::Discarded));
+        assert!(restarted.resolve_reaction("again-2", ReactionOutcome::Discarded));
+        let (again, mut ui) = restart(&store);
+        assert!(again.pending_proposal("c1").is_none());
+        assert!(again.pending_reactions("c1").is_empty());
+        assert!(ui.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_start_keeps_the_new_draft_or_the_changes_it_answers_not_both() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let asked = write_as(&hub, "c1", "session:run");
+        let revision = hub.request_revision(&asked.id, "shorter").unwrap();
+        // The state of the old draft could not be stored: the changes asked of it still wait.
+        store
+            .set_agent_proposal_state(&asked.id, PENDING_STATE, None)
+            .unwrap();
+        let (restarted, mut ui) = restart(&store);
+        assert!(restarted.pending_proposal("c1").is_none());
+        assert_eq!(restarted.revision("c1"), Some(revision.clone()));
+        assert_eq!(ui.try_recv().unwrap(), UiEvent::RevisionRequested(revision));
+
+        // The app ends after the store has the new draft and before the changes are withdrawn.
+        let answer = draft("answer", "session:run", 1);
+        hub.store_draft(&answer).unwrap();
+        store
+            .publish_agent_proposal("answer", now_millis())
+            .unwrap();
+        let (restarted, mut ui) = restart(&store);
+        assert_eq!(restarted.pending_proposal("c1"), Some(answer.clone()));
+        assert!(restarted.revision("c1").is_none());
+        assert_eq!(ui.try_recv().unwrap(), UiEvent::ProposalChanged(answer));
+        assert!(ui.try_recv().is_err());
+        assert!(
+            restarted
+                .take_outcomes(&["session:run".to_owned()])
+                .is_empty()
+        );
     }
 
     #[test]
