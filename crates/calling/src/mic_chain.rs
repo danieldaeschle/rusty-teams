@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use libwebrtc::native::apm::AudioProcessingModule;
 
 use crate::audio::SAMPLE_RATE;
@@ -77,9 +75,14 @@ impl MicChain {
         self.dump(3, frame);
         let mut over_budget = false;
         if let Some(noise_stage) = self.ml_noise.as_mut() {
-            let started = Instant::now();
-            noise_stage.process_pcm(0, frame);
-            over_budget = noise_stage.over_budget(started.elapsed());
+            if noise_stage.in_cooldown() {
+                noise_stage.tick_cooldown();
+                noise_stage.process_fallback_ns_pcm(0, frame);
+            } else if let Some(elapsed) = noise_stage.process_pcm_timed(0, frame) {
+                over_budget = noise_stage.over_budget(elapsed);
+            } else {
+                noise_stage.process_fallback_ns_pcm(0, frame);
+            }
         }
         if over_budget {
             self.fall_back_to_webrtc_noise_suppression();

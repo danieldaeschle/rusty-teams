@@ -72,6 +72,10 @@ settings:
     music_mode_detail: Yankı engellemeyi korur, geri kalanını kapatır
     report: Her aramadan sonra bir test raporu kaydet
     report_detail: Takma adlandırılmış, bu bilgisayarda kalır
+    no_second_ringer: "Yok"
+    second_ringer: "İkincil zil"
+    second_ringer_detail: "Biri sizi aradığında burada da çalar"
+    second_ringer_missing: "%{device} (bağlı değil)"
     soft_focus_high: Yüksek
     soft_focus_low: Düşük
     soft_focus_medium: Orta
@@ -277,6 +281,8 @@ settings:
     scheduled_now: "Zamanlamaya göre duraklatıldı"
     end_manual: "Elle başlatılan duraklatmayı bitir"
     schedule_error: "Haftalık duraklatma kaydedilemedi."
+    turn_off_all: Tüm bildirimleri kapat
+    turn_off_all_detail: "Açılır bildirim, masaüstü bildirimi, ses, zil, toplantı hatırlatıcısı ve görev çubuğu yanıp sönmesi olmaz. Okunmamış rozetleri kalır"
     flash_taskbar: Bildirim geldiğinde görev çubuğunu yanıp söndür
     flash_taskbar_detail: Yeni iletilerde, pencereyi açana kadar
     play_sounds: Bildirimlerle birlikte ses çal
@@ -348,6 +354,10 @@ settings:
     channel_posts_detail: Bir kanalın Gönderiler akışındaki gönderilerin sırası
     density: İleti yoğunluğu
     read_receipts: Okundu bilgileri
+    status_icons: "İleti durumu simgeleri"
+    status_icons_detail: "Kendi iletilerinizin gönderildiğini ve görüldüğünü nasıl gösterdiği"
+    status_icons_teams: "Teams (daire ve göz)"
+    status_icons_ticks: "Onay işaretleri"
     message_actions: İleti eylemlerini sağ tıklamada göster
     muted_section: Sessize alınan öğeleri kendi bölümlerinde göster
     enter_to: İleti yazarken Enter tuşuna basınca
@@ -495,6 +505,7 @@ sign_out:
   title: Oturum kapatılsın mı?
   body: "%{app} yeniden başlar ve bu hesabı bu cihazdan kaldırır: oturum, önbelleğe alınmış sohbetler, taslaklar ve uygulama ayarları. Sohbetleriniz Teams'te kalır."
   in_call: Hâlâ bir aramadasınız. Oturumu kapatmak aramayı sonlandırır.
+  other_account: "%{typed} olarak oturum açınca önce %{signed_in} hesabının bu cihazdaki oturumu kapatılır."
   demo: Demo modunda oturum kapatılamaz.
   custom_session: Uygulama --database veya --endpoint ile çalışırken oturum kapatılamaz.
   incomplete: Oturum kapatma tamamlanmadı. Yeniden denemek için uygulamayı yeniden başlatın.
@@ -573,9 +584,11 @@ install:
   open_release: Sürümü aç
   up_to_date: Rusty Teams güncel
   update_failed: "Güncelleme denetimi başarısız oldu: %{detail}"
+  download_failed: "Güncelleme indirilemedi: %{detail}"
 calls:
   notice:
     not_connected: Henüz Teams'e bağlanılmadı
+    already_in_call: "Zaten bir aramadasınız"
     call_elsewhere: Başka bir kuruluşta zaten bir aramadasınız
     read_only: Salt okunur modda aramalar kapalı
     not_callable: Bu sohbet aranamaz
@@ -772,6 +785,18 @@ calls:
     repeat: "Yinelenme"
     details: Ayrıntılar
     details_placeholder: Ayrıntı ekleyin
+    location: "Konum"
+    location_placeholder: "Oda veya konum ekleyin"
+    rooms: "Odalar"
+    rooms_suggested: "Öneriler"
+    rooms_browse: "Tüm odalara göz at"
+    rooms_loading: "Odalar yükleniyor…"
+    rooms_failed: "Odalar yüklenemedi. Yine de bir konum yazabilirsiniz."
+    rooms_none: "Oda bulunamadı. Yine de bir konum yazabilirsiniz."
+    room_available: "Uygun"
+    room_unavailable: "Uygun değil"
+    rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
+    rooms_not_booked: "Toplantı oluşturuldu, ancak hiçbir Outlook takvimine kaydedilmedi; bu yüzden odalar ayrılmamış olabilir. %{url}"
     teams_link_added: Teams toplantı bağlantısı eklendi
     show_as: Şöyle göster
     show_as_free: Boş
@@ -809,12 +834,11 @@ calls:
     layout_speaker: Konuşmacı
     layout_content: İçeriğe odaklan
     in_this_call: Bu aramada
+    in_this_meeting: Bu toplantıda
     group_organizers: Düzenleyenler
     group_presenters: Sunucular
     group_attendees: Katılımcılar
     role_organizer: Düzenleyen
-    role_presenter: Sunucu
-    role_attendee: Katılımcı
     level_good: İyi
     level_poor: Zayıf
     level_bad: Kötü
@@ -1111,6 +1135,32 @@ calendar:
     add_calendar: Takvim ekle
     my_calendars: Takvimlerim
     outlook_groups: Gruplar
+    people_calendars: "Kişilerin takvimleri"
+    show_this_only: "Yalnızca bunu göster"
+    hide_calendar: "Bu takvimi gizle"
+    people_not_saved: "Değişiklik hesabınıza kaydedilmedi."
+    person_not_loaded: "Bu takvim yüklenemedi."
+    color: "Renk"
+    color_automatic: "Otomatik"
+    color_custom: "Özel"
+    color_hue: "Ton"
+    color_saturation: "Doygunluk"
+    color_brightness: "Parlaklık"
+    move_up: "Yukarı taşı"
+    move_down: "Aşağı taşı"
+    move_to: "Şuraya taşı"
+    rename_group: "Yeniden adlandır"
+    delete_group: "Sil"
+    delete_group_text: "%{name} grubu silinecek."
+    new_group: "Yeni takvim grubu"
+    group_name: "Grup adı"
+    arrange_by_name: "Ada göre düzenle"
+    add_from_directory: "Dizinden ekle"
+    add_from_directory_hint: "Takvimlerini görmek için kuruluşunuzdan kişileri seçin."
+    add_other_calendar: "Diğer takvimler"
+    merge: "Birleştir"
+    merge_tip: "Seçili tüm takvimleri tek görünümde göster"
+    split_tip: "Takvimleri yan yana göster"
     outlook_no_access: Erişim yok
     show_all: Tümünü göster
     show_fewer: Daha az göster
@@ -1452,6 +1502,8 @@ shortcuts:
     filter_chat_list_by_chats_only: Sohbet listesini yalnızca sohbetlere göre filtrele
     filter_chat_list_by_meeting_chats_only: Sohbet listesini yalnızca toplantı sohbetlerine göre filtrele
     filter_chat_list_by_muted_chats_only: Sohbet listesini yalnızca sessize alınan sohbetlere göre filtrele
+    mark_all_as_read: Tümünü okundu olarak işaretle
+    collapse_all_sections: Tüm bölümleri daralt
     filter_chat_list_by_unread_chats_only: Sohbet listesini yalnızca okunmamış sohbetlere göre filtrele
     find_in_chat: Sohbette bul
     full_screen: Tam ekran
@@ -1847,6 +1899,7 @@ composer:
     add_someone: "Sohbete birini ekle"
     channel: Kanal
     everyone: "Sohbetteki herkese bildir"
+    not_in_chat: "Bu sohbette değil"
     suggestions: "Öneriler"
     tag: Etiket
     team: Ekip
@@ -2609,6 +2662,7 @@ switcher:
   message_in_conversation: "%{conversation} içinde"
   group_channels: Kanallar
   group_chat_subtitle: Grup sohbeti, %{count} katılımcı
+  group_chat_with_member: "%{name} ile grup sohbeti, %{count} katılımcı"
   group_chats: Sohbetler
   group_messages: İletiler
   group_people: Kişiler

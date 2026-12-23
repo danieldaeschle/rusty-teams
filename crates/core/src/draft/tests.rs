@@ -1717,3 +1717,224 @@ fn indenting_or_restyling_a_long_selected_list_takes_linear_time() {
     assert!(draft.text().starts_with("1. a\n2. a\n3. a\n"));
     assert!(draft.text().ends_with(&format!("\n{count}. a")));
 }
+
+fn sent(html: &str) -> Draft {
+    Draft::from_spans(&crate::html_to_spans(html))
+}
+
+#[test]
+fn converting_a_sent_message_again_changes_nothing() {
+    for html in [
+        "<b>a <i>b</i></b> c",
+        "<code>**x**</code> <a href=\"https://example.com/a_b_c\">a *b* c</a>",
+        "<a href=\"https://example.com/a_b_c\">https://example.com/a_b_c</a> x",
+        "<ul><li>one<ul><li><b>two</b></li></ul></li></ul>end",
+        "<ol start=\"3\"><li>three</li><li>four</li></ol>",
+        "<h2>T</h2>text<blockquote>q <s>r</s></blockquote>",
+        "<pre class=\"language-rust\"><code># a<br>```<br>- b</code></pre>",
+        "<table><tr><td><b>1</b></td><td>**2**</td></tr></table>",
+        "é <b>ü😀</b> ñ",
+        "<code>x</code> <b>b <code>y</code> c</b> <code>z</code>",
+    ] {
+        let draft = sent(html);
+        assert_eq!(draft.clone().into_markdown().to_html(), draft.to_html());
+    }
+}
+
+#[test]
+fn new_markdown_joins_the_formatting_around_it() {
+    let mut draft = sent("<b>big</b> x");
+    let edited = "big _new_ [l](https://example.com) x";
+    draft.apply_edit(edited, edited.len() - 2, None);
+    let html = draft.into_markdown().to_html();
+    assert!(html.starts_with("<b>big"), "{html}");
+    assert!(html.contains("<i>new</i>"), "{html}");
+    assert!(html.contains("<a href=\"https://example.com\">"), "{html}");
+    assert!(!html.contains('_') && !html.contains('['), "{html}");
+}
+
+#[test]
+fn a_format_around_hidden_parts_keeps_its_place() {
+    let mut draft = Draft::plain("é **a code b** z");
+    let code = draft.text().find("code").unwrap();
+    draft.toggle(code..code + 4, MarkKind::Code);
+    let end = draft.text().len();
+    draft.toggle(end - 1..end, MarkKind::Strike);
+    assert_eq!(
+        draft.into_markdown().to_html(),
+        "é <b>a <code>code</code> b</b> <s>z</s>"
+    );
+}
+
+#[test]
+fn hidden_parts_shorter_than_their_placeholder_keep_the_rest_in_place() {
+    let mut draft = Draft::plain("x **b** y *é* z");
+    draft.toggle(0..1, MarkKind::Code);
+    let at = draft.text().find('y').unwrap();
+    draft.toggle(at..at + 1, MarkKind::Code);
+    let end = draft.text().len();
+    draft.toggle(end - 1..end, MarkKind::Strike);
+    assert_eq!(
+        draft.into_markdown().to_html(),
+        "<code>x</code> <b>b</b> <code>y</code> <i>é</i> <s>z</s>"
+    );
+}
+
+#[test]
+fn a_link_made_while_typing_does_not_hide_a_markdown_link() {
+    let mut draft = Draft::plain("[site](https://example.com) x");
+    assert!(draft.autolink_typed("[site](https://example.com) ".len()));
+    assert_eq!(
+        draft.into_markdown().to_html(),
+        "<a href=\"https://example.com\">site</a> x"
+    );
+}
+
+#[test]
+fn only_a_closed_fence_becomes_a_code_block() {
+    let open = Draft::plain("a\n```\n**b**").into_markdown();
+    assert_eq!(open.to_html(), "a<br>```<br><b>b</b>");
+    let closed = Draft::plain("```rust\nx\n```\nb\n```\nc").into_markdown();
+    assert_eq!(closed.plain_text(), "x\nb\n```\nc");
+    assert!(matches!(closed.lines()[0], LineKind::Code(_)));
+    let nothing = Draft::plain("```\n```").into_markdown();
+    assert_eq!(nothing.text(), "```\n```");
+}
+
+#[test]
+fn a_typed_fence_closes_only_the_end_of_a_block() {
+    let block = |code: &str| sent(&format!("<pre><code>{code}</code></pre>"));
+    let mut draft = block("a<br>```");
+    let end = draft.text().len();
+    let cursor = draft.close_typed_fence(end).unwrap();
+    assert_eq!(cursor, draft.text().len());
+    assert_eq!(draft.lines().last(), Some(&LineKind::Text));
+    assert_eq!(draft.plain_text(), "a\n");
+    for code in ["```", "a```", "a<br>````"] {
+        let mut draft = block(code);
+        let end = draft.text().len();
+        assert_eq!(draft.close_typed_fence(end), None, "{code}");
+    }
+    let mut middle = block("a<br>```<br>b");
+    let at = middle.text().find("```").unwrap() + 3;
+    assert_eq!(middle.close_typed_fence(at), None);
+}
+
+#[test]
+fn an_image_stays_out_of_markdown_tables_and_code_blocks() {
+    for text in ["| a |\n|---|\n| \u{FFFC} |", "```\n\u{FFFC}\n```"] {
+        let draft = Draft::plain(text).into_markdown();
+        assert_eq!(draft.text(), text);
+    }
+}
+
+#[test]
+fn a_mention_keeps_its_place_next_to_new_formatting() {
+    let convert = |text: &str| {
+        let at = text.rfind("@Ada").unwrap();
+        let mention = (crate::MentionInput::user("u1", "Ada"), at..at + 4);
+        Draft::plain(text)
+            .markdown_with_mentions(&[mention], Some(0..text.len()))
+            .map(|(draft, inputs)| crate::apply_mentions(&draft.to_html(), &inputs).0)
+    };
+    let at = "<at id=\"0\">Ada</at>";
+    assert_eq!(convert("**x** @Ada").unwrap(), format!("<b>x</b> {at}"));
+    assert_eq!(convert("**@Ada**").unwrap(), format!("<b>{at}</b>"));
+    assert_eq!(
+        convert("`@Ada` and @Ada").unwrap(),
+        format!("<code>@Ada</code> and {at}")
+    );
+    assert_eq!(
+        convert("- a\n- @Ada").unwrap(),
+        format!("<ul><li>a</li><li>{at}</li></ul>")
+    );
+    // Code cannot hold a mention: the message goes out as it was typed.
+    assert_eq!(convert("**x** `@Ada`"), None);
+    // A block that cannot hold one stays text.
+    assert_eq!(
+        convert("```\n@Ada\n```").unwrap(),
+        format!("```<br>{at}<br>```")
+    );
+}
+
+#[test]
+fn an_image_behind_a_url_stays_out_of_the_link() {
+    let html = Draft::plain("**a** https://example.com/x\u{FFFC} b")
+        .into_markdown()
+        .to_html();
+    assert!(html.starts_with("<b>a</b> "), "{html}");
+    assert_eq!(html.matches('\u{FFFC}').count(), 1, "{html}");
+}
+
+/// `before` as it was sent, with its text edited to `after`.
+fn resent(before: &str, after: &str) -> String {
+    let mut draft = sent(before);
+    let old = draft.text().to_owned();
+    draft.apply_edit(after, after.len(), None);
+    let typed = (old != after).then(|| {
+        let (start, _, end) = changed_span(&old, after);
+        start..end
+    });
+    let (draft, _) = draft.markdown_with_mentions(&[], typed).unwrap();
+    draft.to_html()
+}
+
+#[test]
+fn an_edit_leaves_literal_markers_it_did_not_touch() {
+    for (before, after, html) in [
+        ("**a** b", "**a** b", "**a** b"),
+        ("**a** b", "**a** b _c_", "**a** b <i>c</i>"),
+        (
+            "<b>x **a** y</b>",
+            "x **a** y _c_",
+            "<b>x **a** y <i>c</i></b>",
+        ),
+        ("<b>x y</b>", "x _c_ y", "<b>x <i>c</i> y</b>"),
+        ("`a` b", "`a` b `c`", "`a` b <code>c</code>"),
+        ("**a b**", "**a _c_ b**", "**a <i>c</i> b**"),
+        (
+            "- a<br># b",
+            "- a\n# b\n- c",
+            "- a<br># b<ul><li>c</li></ul>",
+        ),
+        ("```<br>a<br>```", "```\na\n```\nb", "```<br>a<br>```<br>b"),
+        ("| a |<br>|---|", "| a |\n|---|\nb", "| a |<br>|---|<br>b"),
+    ] {
+        assert_eq!(resent(before, after), html, "{before} -> {after}");
+    }
+}
+
+#[test]
+fn an_edit_can_complete_markdown_that_was_sent_broken() {
+    for (before, after, html) in [
+        ("**a* b", "**a** b", "<b>a</b> b"),
+        ("a** b", "**a** b", "<b>a</b> b"),
+        (
+            "[a](https://b.c",
+            "[a](https://b.c)",
+            "<a href=\"https://b.c\">a</a>",
+        ),
+        ("** a**", "**a**", "<b>a</b>"),
+        ("a", "- a", "<ul><li>a</li></ul>"),
+    ] {
+        assert_eq!(resent(before, after), html, "{before} -> {after}");
+    }
+    assert!(resent("```<br>a", "```\na\n```").contains("<code>a</code>"));
+}
+
+#[test]
+fn an_oversized_markdown_table_stays_text() {
+    let cells = "|a".repeat(4_000);
+    let text = format!(
+        "{cells}|\n{}|\n{}",
+        "|---".repeat(4_000),
+        "|b|\n".repeat(4_000)
+    );
+    for draft in [
+        Draft::plain(&text).into_markdown(),
+        Draft::from_markdown(&text),
+    ] {
+        assert!(!draft.lines().iter().any(LineKind::is_table));
+        assert!(draft.text().ends_with("|b|\n"));
+    }
+}

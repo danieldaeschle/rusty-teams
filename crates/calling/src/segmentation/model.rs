@@ -7,8 +7,8 @@ const CHANNELS: usize = 4;
 
 pub(crate) const MEDIAPIPE_BYTES: &[u8] =
     include_bytes!("../../assets/selfie_segmentation_landscape.onnx");
-pub(crate) const MODNET_BYTES: &[u8] =
-    include_bytes!("../../assets/modnet_webcam_portrait_matting.onnx");
+pub(crate) const PP_HUMANSEG_BYTES: &[u8] =
+    include_bytes!("../../assets/pp_humansegv2_portrait.onnx");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputRange {
@@ -19,7 +19,7 @@ pub enum InputRange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Network {
     MediaPipe,
-    Modnet,
+    PpHumanSeg,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,18 +38,11 @@ pub const MEDIAPIPE: ModelSpec = ModelSpec {
     height: 144,
     range: InputRange::Unit,
 };
-pub const MODNET_SMALL: ModelSpec = ModelSpec {
-    name: "modnet-320x192",
-    network: Network::Modnet,
+pub const PP_HUMANSEG: ModelSpec = ModelSpec {
+    name: "pp-portrait-320x192",
+    network: Network::PpHumanSeg,
     width: 320,
     height: 192,
-    range: InputRange::Signed,
-};
-pub const MODNET_LARGE: ModelSpec = ModelSpec {
-    name: "modnet-512x288",
-    network: Network::Modnet,
-    width: 512,
-    height: 288,
     range: InputRange::Signed,
 };
 
@@ -57,7 +50,7 @@ impl ModelSpec {
     pub(crate) fn bytes(&self) -> &'static [u8] {
         match self.network {
             Network::MediaPipe => MEDIAPIPE_BYTES,
-            Network::Modnet => MODNET_BYTES,
+            Network::PpHumanSeg => PP_HUMANSEG_BYTES,
         }
     }
 
@@ -103,18 +96,21 @@ impl ModelSpec {
     }
 
     pub(crate) fn mask(&self, output: &[f32]) -> Option<Mask> {
-        if output.len() != self.width * self.height {
-            return None;
-        }
+        let cells = self.width * self.height;
+        let output = match self.network {
+            // Two planes, background first.
+            Network::PpHumanSeg if output.len() == 2 * cells => &output[cells..],
+            Network::MediaPipe if output.len() == cells => output,
+            _ => return None,
+        };
         let mask = Mask::new(
             self.width,
             self.height,
             output.iter().map(|value| value.clamp(0., 1.)).collect(),
         );
-        Some(if self.network == Network::Modnet {
-            mask.into_matte()
-        } else {
-            mask
+        Some(match self.network {
+            Network::MediaPipe => mask,
+            Network::PpHumanSeg => mask.into_tight(),
         })
     }
 }
@@ -128,7 +124,7 @@ mod tests {
         let tiny = ModelSpec {
             width: 2,
             height: 1,
-            ..MODNET_SMALL
+            ..PP_HUMANSEG
         };
         let rgba = [255, 0, 51, 255, 0, 255, 102, 255];
         let signed = tiny.input_from_rgba(&rgba);
@@ -145,6 +141,11 @@ mod tests {
         .input_from_rgba(&rgba);
         assert!((unit[4] - 0.2).abs() < 1e-6 && (unit[5] - 0.4).abs() < 1e-6);
         assert!(tiny.mask(&[0.5]).is_none());
-        assert_eq!(tiny.mask(&[1.5, -0.2]).unwrap().values, vec![1., 0.]);
+        let person = tiny.mask(&[0., 1., 1.5, -0.2]).unwrap();
+        assert_eq!(
+            person.values,
+            vec![1., 0.],
+            "the background plane is left out"
+        );
     }
 }

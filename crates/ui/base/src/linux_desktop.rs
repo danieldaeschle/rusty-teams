@@ -132,6 +132,9 @@ pub const TRAY_GLYPH_NAME: &str = "rusty-teams-tray-symbolic";
 /// presence dot; it is deleted so no name the app no longer serves is left behind.
 pub const STALE_TRAY_GLYPH_NAMES: [&str; 1] = ["rusty-teams-tray-unread-symbolic"];
 
+/// License texts `site/install.sh` puts next to the binary.
+const INSTALLER_NOTICES: [&str; 2] = ["teams-LICENSE", "teams-THIRD_PARTY_LICENSES"];
+
 /// Removes the menu entry and the installed binary (with a staged update). Sign-in
 /// and cache stay. A running installed copy keeps running.
 pub fn uninstall(layout: &Layout) -> io::Result<()> {
@@ -140,6 +143,9 @@ pub fn uninstall(layout: &Layout) -> io::Result<()> {
     let install_dir = layout.install_dir();
     remove(layout.installed_binary())?;
     remove(install_dir.join(format!("{BINARY_FILE_NAME}.old")))?;
+    for name in INSTALLER_NOTICES {
+        remove(install_dir.join(name))?;
+    }
     if install_dir.join("update").is_dir() {
         fs::remove_dir_all(install_dir.join("update"))?;
     }
@@ -228,6 +234,9 @@ fn exec_quoted(path: &Path) -> String {
     quoted.replace('\\', r"\\")
 }
 
+/// The entry declares `StartupNotify=false`: the app never completes a
+/// startup-notification sequence, and a launcher that waits for one (GNOME
+/// Shell) keeps the busy cursor until the launch times out.
 pub fn desktop_entry(executable: &Path) -> String {
     format!(
         "[Desktop Entry]\n\
@@ -239,6 +248,7 @@ pub fn desktop_entry(executable: &Path) -> String {
          TryExec={try_exec}\n\
          Icon={ICON_NAME}\n\
          StartupWMClass={DESKTOP_ID}\n\
+         StartupNotify=false\n\
          Terminal=false\n\
          Categories=Network;InstantMessaging;Chat;\n\
          Keywords=Teams;Chat;Microsoft;\n",
@@ -251,6 +261,37 @@ pub fn desktop_entry(executable: &Path) -> String {
 pub fn write_desktop_entry(layout: &Layout, executable: &Path) -> io::Result<()> {
     fs::create_dir_all(layout.applications_dir())?;
     fs::write(layout.desktop_file(), desktop_entry(executable))
+}
+
+/// Keys the current template gained over the previous one. An entry that still
+/// matches the previous template byte for byte gets them on the next start, so
+/// an update reaches existing installs; a customized entry is left untouched.
+const TEMPLATE_ADDITIONS: [&str; 1] = ["StartupNotify=false\n"];
+
+/// Rewrites the menu entry only when it is a regular file byte-identical to the
+/// previous template, adding the keys it gained since. A symlink, a special file
+/// or any customization is left untouched, like AppRun leaves foreign launchers.
+/// Returns true when it rewrote the entry.
+pub fn migrate_desktop_entry(layout: &Layout, executable: &Path) -> bool {
+    let path = layout.desktop_file();
+    let Ok(metadata) = fs::symlink_metadata(&path) else {
+        return false;
+    };
+    if !metadata.file_type().is_file() {
+        return false;
+    }
+    let Ok(existing) = fs::read_to_string(&path) else {
+        return false;
+    };
+    let fresh = desktop_entry(executable);
+    let mut previous = fresh.clone();
+    for key in TEMPLATE_ADDITIONS {
+        previous = previous.replacen(key, "", 1);
+    }
+    if existing != previous {
+        return false;
+    }
+    fs::write(&path, fresh).is_ok()
 }
 
 /// Lets the menu and task manager pick up a new entry or icon right away. Every tool
@@ -444,6 +485,7 @@ mod tests {
         );
         assert!(entry.contains("Icon=rusty-teams\n"));
         assert!(entry.contains("StartupWMClass=rusty-teams\n"));
+        assert!(entry.contains("StartupNotify=false\n"));
     }
 
     fn assert_installed(installed: &Path, layout: &Layout, content: &[u8]) {
@@ -512,6 +554,9 @@ mod tests {
         install_binary(&downloads.join("teams"), &layout).unwrap();
         fs::create_dir_all(layout.install_dir().join("update")).unwrap();
         fs::write(layout.install_dir().join("update").join("teams"), b"v2").unwrap();
+        for notice in INSTALLER_NOTICES {
+            fs::write(layout.install_dir().join(notice), b"MIT").unwrap();
+        }
 
         uninstall(&layout).unwrap();
 
@@ -574,5 +619,58 @@ mod tests {
             assert_eq!((written.width(), written.height()), (size, size));
         }
         assert!(install_icon(&layout, b"not an image").is_err());
+    }
+
+    #[test]
+    fn an_unmodified_old_entry_gains_the_new_keys() {
+        let home = tempfile::tempdir().unwrap();
+        let layout = Layout::new(home.path());
+        let executable = layout.installed_binary();
+        let fresh = desktop_entry(&executable);
+        let previous = fresh.replacen("StartupNotify=false\n", "", 1);
+        fs::create_dir_all(layout.applications_dir()).unwrap();
+        fs::write(layout.desktop_file(), &previous).unwrap();
+        assert!(migrate_desktop_entry(&layout, &executable));
+        assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), fresh);
+        // Already migrated: left alone.
+        assert!(!migrate_desktop_entry(&layout, &executable));
+    }
+
+    #[test]
+    fn a_customized_entry_is_never_rewritten() {
+        let home = tempfile::tempdir().unwrap();
+        let layout = Layout::new(home.path());
+        let executable = layout.installed_binary();
+        let previous = desktop_entry(&executable).replacen("StartupNotify=false\n", "", 1);
+        fs::create_dir_all(layout.applications_dir()).unwrap();
+        // An extra key, or a different Exec line: both count as customization.
+        let other_exec = previous.replacen(
+            &format!("Exec={}\n", exec_quoted(&executable)),
+            "Exec=/usr/bin/other\n",
+            1,
+        );
+        assert_ne!(other_exec, previous);
+        for customized in [format!("{previous}X-Custom=1\n"), other_exec] {
+            fs::write(layout.desktop_file(), &customized).unwrap();
+            assert!(!migrate_desktop_entry(&layout, &executable));
+            assert_eq!(
+                fs::read_to_string(layout.desktop_file()).unwrap(),
+                customized
+            );
+        }
+    }
+
+    #[test]
+    fn a_linked_entry_is_never_rewritten() {
+        let home = tempfile::tempdir().unwrap();
+        let layout = Layout::new(home.path());
+        let executable = layout.installed_binary();
+        let previous = desktop_entry(&executable).replacen("StartupNotify=false\n", "", 1);
+        fs::create_dir_all(layout.applications_dir()).unwrap();
+        let target = home.path().join("elsewhere.desktop");
+        fs::write(&target, &previous).unwrap();
+        std::os::unix::fs::symlink(&target, layout.desktop_file()).unwrap();
+        assert!(!migrate_desktop_entry(&layout, &executable));
+        assert_eq!(fs::read_to_string(&target).unwrap(), previous);
     }
 }
