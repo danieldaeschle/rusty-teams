@@ -10,7 +10,7 @@ use gpui_kit::*;
 use super::shortcuts::{StartAudioCall, StartVideoCall};
 use super::widgets::{icon, menu_icon};
 use crate::app_state::{AppState, Selection};
-use crate::call::{is_echo_chat, plan_for_chat};
+use crate::call::{has_group_room, is_echo_chat, plan_for_chat};
 use crate::i18n::tr;
 use crate::theme;
 
@@ -79,7 +79,9 @@ pub fn header_call_controls(
         controls.push(channel_meet_now_button(app, channel_id, compact));
     }
     let callable = chat.is_some_and(|chat| {
-        is_echo_chat(chat) || plan_for_chat(chat, state.directory.me.as_ref()).is_some()
+        is_echo_chat(chat)
+            || has_group_room(chat)
+            || plan_for_chat(chat, state.directory.me.as_ref()).is_some()
     });
     if let Some(chat) = chat.filter(|_| callable) {
         let meet_now = chat.kind == GROUP_KIND && !is_echo_chat(chat);
