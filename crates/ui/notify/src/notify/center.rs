@@ -80,8 +80,16 @@ const DEMO_CALL_ENV: &str = "TEAMS_DEMO_CALL";
 const DEMO_SCENE_DELAY: Duration = Duration::from_millis(1500);
 const AGENT_BODY_LINES: usize = 2;
 
+/// The cards the main window shows itself, in the order they stack.
+pub(super) struct InAppCards {
+    pub corner: super::rules::Corner,
+    pub toasts: Vec<(u64, f32)>,
+    pub calls: Vec<(CallToast, f32)>,
+    pub hide_all: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum CallToast {
+pub(super) enum CallToast {
     Ring(u64),
     Meeting(u64),
 }
@@ -382,6 +390,11 @@ impl NotificationCenter {
         &self.app
     }
 
+    /// The org that calls and meeting reminders reach, whichever org the window shows.
+    pub(super) fn home(&self) -> &Entity<AppState> {
+        &self.home
+    }
+
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
@@ -508,8 +521,13 @@ impl NotificationCenter {
     pub fn update_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         let previous = self.settings.sounds.clone();
         let was_off = self.settings.all_off;
+        let was_in_app = self.settings.in_app_only;
         change(&mut self.settings);
         settings::save(&self.app.read(cx).store, &self.settings);
+        if self.settings.in_app_only != was_in_app {
+            // Windows and desktop banners close, or open for what is on screen.
+            self.sync_windows(cx);
+        }
         if self.settings.all_off != was_off {
             if self.settings.all_off
                 && let Some(native) = self.main_native
@@ -678,7 +696,7 @@ impl NotificationCenter {
     /// `false` while the Linux desktop shows the notifications, which takes text only.
     fn draws_own_cards(&self) -> bool {
         #[cfg(target_os = "linux")]
-        return self.desktop.is_none();
+        return self.desktop.is_none() || self.settings.in_app_only;
         #[cfg(not(target_os = "linux"))]
         true
     }
@@ -1093,7 +1111,41 @@ impl NotificationCenter {
     }
 
     fn visible_ids(&self) -> Vec<u64> {
+        if self.settings.in_app_only {
+            return Vec::new();
+        }
         self.stack.visible().iter().map(|toast| toast.id).collect()
+    }
+
+    /// The visible toasts and their heights, top to bottom.
+    fn toast_heights(&self, cx: &mut App) -> Vec<(u64, f32)> {
+        self.stack
+            .visible()
+            .iter()
+            .map(|toast| {
+                let lines = match &toast.agent {
+                    Some(agent) => wrapped_lines(&agent.body, layout::AGENT_BODY_WIDTH, cx),
+                    None => {
+                        let text = describe(toast, shows_preview(&self.settings));
+                        preview_lines(&self.drawn_preview(toast, &text, cx).text, cx)
+                    }
+                };
+                (toast.id, layout::toast_height(toast, lines))
+            })
+            .collect()
+    }
+
+    /// What the main window draws when notifications stay inside the app.
+    pub(super) fn in_app_cards(&self, cx: &mut App) -> Option<InAppCards> {
+        if !self.settings.in_app_only || self.settings.all_off {
+            return None;
+        }
+        Some(InAppCards {
+            corner: self.settings.corner,
+            toasts: self.toast_heights(cx),
+            calls: self.call_cards(cx),
+            hide_all: self.stack.visible().len() > 1 || self.stack.queued_count() > 0,
+        })
     }
 
     fn work_area(&self, cx: &App) -> WorkArea {
@@ -1127,7 +1179,15 @@ impl NotificationCenter {
         self.calls.read(cx).call.is_some()
     }
 
+    /// Ring and meeting cards that get a window of their own.
     fn call_toasts(&self, cx: &App) -> Vec<(CallToast, f32)> {
+        if self.settings.in_app_only {
+            return Vec::new();
+        }
+        self.call_cards(cx)
+    }
+
+    fn call_cards(&self, cx: &App) -> Vec<(CallToast, f32)> {
         if self.settings.all_off {
             return Vec::new();
         }
@@ -1293,22 +1353,13 @@ impl NotificationCenter {
         }
         let area = self.work_area(cx);
         let mut heights: Vec<f32> = self
-            .stack
-            .visible()
-            .iter()
-            .map(|toast| {
-                let lines = match &toast.agent {
-                    Some(agent) => wrapped_lines(&agent.body, layout::AGENT_BODY_WIDTH, cx),
-                    None => {
-                        let text = describe(toast, shows_preview(&self.settings));
-                        preview_lines(&self.drawn_preview(toast, &text, cx).text, cx)
-                    }
-                };
-                layout::toast_height(toast, lines)
-            })
+            .toast_heights(cx)
+            .into_iter()
+            .map(|(_, height)| height)
             .collect();
         heights.extend(call_toasts.iter().map(|(_, height)| *height));
-        let with_hide_all = visible.len() > 1 || self.stack.queued_count() > 0;
+        let with_hide_all =
+            !self.settings.in_app_only && (visible.len() > 1 || self.stack.queued_count() > 0);
         let slots = layout::stack_slots(area, self.settings.corner, &heights, with_hide_all);
         for (id, slot) in visible.iter().zip(slots.toasts.iter()) {
             self.place_toast(*id, *slot, area, cx);
@@ -1692,8 +1743,13 @@ impl NotificationCenter {
         for id in self.stack.expired(now) {
             self.stack.fade_out(id, now, slow);
         }
-        for id in self.stack.gone(now) {
-            self.stack.remove(id);
+        let gone = self.stack.gone(now);
+        for id in &gone {
+            self.stack.remove(*id);
+        }
+        // The in-app overlay draws from the stack, and nothing else may wake it once it empties.
+        if !gone.is_empty() {
+            cx.notify();
         }
         self.stack.promote(now, fade_in);
         self.sync_hover_hold(now);
@@ -1991,7 +2047,7 @@ impl NotificationCenter {
             .stack
             .visible()
             .iter()
-            .filter(|toast| !toast.dismissed)
+            .filter(|toast| !toast.dismissed && !self.settings.in_app_only)
             .cloned()
             .collect();
         let (ring_payloads, meeting_payloads) = {
@@ -1999,7 +2055,7 @@ impl NotificationCenter {
             let rings: Vec<_> = state
                 .rings
                 .ringing()
-                .filter(|_| !self.settings.all_off)
+                .filter(|_| !self.settings.all_off && !self.settings.in_app_only)
                 .filter(|entry| !self.card_is_the_alert(CallToast::Ring(entry.ring.ring_id)))
                 .map(|entry| {
                     (
@@ -2020,7 +2076,7 @@ impl NotificationCenter {
                 .meeting_toasts
                 .entries()
                 .iter()
-                .filter(|_| !self.settings.all_off)
+                .filter(|_| !self.settings.all_off && !self.settings.in_app_only)
                 .filter(|toast| !self.card_is_the_alert(CallToast::Meeting(toast.id)))
                 .map(|toast| {
                     let body = crate::call::meeting_subtitle(toast, now, offset);

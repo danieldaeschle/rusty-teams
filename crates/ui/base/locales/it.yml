@@ -325,6 +325,8 @@ settings:
     show_preview: Mostra anteprima messaggio
     channel_mentions: "@menzioni del canale"
     everyone_mentions: "@menzioni di tutti nella chat"
+    in_app_only: "Mostra le notifiche solo in Rusty Teams"
+    in_app_only_detail: "Le schede compaiono nell'angolo della finestra principale, senza finestre proprie e senza notifiche del desktop. Visibili solo finché la finestra è sullo schermo"
     personal_mentions: "@menzioni personali"
     show_preview_detail: "Disattivato: solo \"Nuovo messaggio\""
     team_mentions: "@menzioni del team"
@@ -592,6 +594,9 @@ install:
   update_checking: Ricerca di aggiornamenti in corso...
   auto_updates: Aggiornamenti
   auto_updates_detail: Cerca nuove versioni. Una copia installata si aggiorna da sola; le altre copie aprono la pagina della versione
+  nightly_updates: "Ricevi le build nightly"
+  nightly_updates_detail: "Proponi anche le build nightly e le versioni preliminari"
+  nightly_updates_stay_detail: "Rimane su questa versione fino all'uscita di una versione stabile più recente"
   update_available_title: Aggiornamento disponibile
   update_available_body: "Rusty Teams %{version} è disponibile. Hai la versione %{current}."
   update_now: Aggiorna

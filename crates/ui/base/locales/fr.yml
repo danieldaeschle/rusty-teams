@@ -303,6 +303,8 @@ settings:
     schedule_error: "Impossible d’enregistrer la pause hebdomadaire."
     turn_off_all: Désactiver toutes les notifications
     turn_off_all_detail: "Aucune bannière, notification du bureau, son, sonnerie, rappel de réunion ni clignotement de la barre des tâches. Les pastilles de messages non lus restent"
+    in_app_only: Afficher les notifications uniquement dans Rusty Teams
+    in_app_only_detail: "Les cartes apparaissent dans le coin de la fenêtre principale, sans fenêtre propre ni notification du bureau. Visibles seulement tant que la fenêtre est à l’écran"
     flash_taskbar: Faire clignoter la barre des tâches à la réception de notifications
     flash_taskbar_detail: "Pour les nouveaux messages, jusqu'à ce que vous ouvriez la fenêtre"
     play_sounds: Lire des sons avec les notifications
@@ -592,6 +594,9 @@ install:
   update_checking: Recherche de mises à jour…
   auto_updates: Mises à jour
   auto_updates_detail: Recherche les nouvelles versions. Une copie installée se met à jour elle-même ; les autres copies ouvrent la page des versions
+  nightly_updates: "Recevoir les versions nightly"
+  nightly_updates_detail: "Proposer aussi les versions nightly et préversions"
+  nightly_updates_stay_detail: "Reste sur cette version jusqu'à la sortie d'une version stable plus récente"
   update_available_title: Mise à jour disponible
   update_available_body: "Rusty Teams %{version} est disponible. Votre version : %{current}."
   update_now: Mettre à jour

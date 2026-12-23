@@ -325,6 +325,8 @@ settings:
     show_preview: Показувати попередній перегляд повідомлення
     channel_mentions: "@Згадки каналу"
     everyone_mentions: "@Згадки всіх у чаті"
+    in_app_only: "Показувати сповіщення лише в Rusty Teams"
+    in_app_only_detail: "Картки з'являються в кутку головного вікна, без окремих вікон і без сповіщень робочого столу. Їх видно, лише поки вікно на екрані"
     personal_mentions: "Особисті @згадки"
     show_preview_detail: "Вимкнено: лише «Нове повідомлення»"
     team_mentions: "@Згадки команди"
@@ -592,6 +594,9 @@ install:
   update_checking: Перевірка оновлень...
   auto_updates: Оновлення
   auto_updates_detail: Шукати нові випуски. Встановлена копія оновлюється сама; інші копії відкривають сторінку випуску
+  nightly_updates: "Отримувати збірки nightly"
+  nightly_updates_detail: "Також пропонувати збірки nightly та попередні випуски"
+  nightly_updates_stay_detail: "Залишатиметься на цій версії, доки не вийде новіший стабільний випуск"
   update_available_title: Доступне оновлення
   update_available_body: "Доступна версія Rusty Teams %{version}. У вас %{current}."
   update_now: Оновити

@@ -24,12 +24,13 @@ pub struct MeetingToastView {
     center: Entity<NotificationCenter>,
     app: Entity<AppState>,
     toast_id: u64,
+    embedded: bool,
     _subscriptions: [Subscription; 2],
 }
 
 impl MeetingToastView {
     pub fn new(center: Entity<NotificationCenter>, toast_id: u64, cx: &mut Context<Self>) -> Self {
-        let app = center.read(cx).app().clone();
+        let app = center.read(cx).home().clone();
         let subscriptions = [
             cx.observe(&app, |_, _, cx| cx.notify()),
             cx.observe(&center, |_, _, cx| cx.notify()),
@@ -38,8 +39,14 @@ impl MeetingToastView {
             center,
             app,
             toast_id,
+            embedded: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub fn embedded(mut self) -> Self {
+        self.embedded = true;
+        self
     }
 }
 
@@ -48,7 +55,9 @@ impl Render for MeetingToastView {
         let Some(toast) = self.app.read(cx).meeting_toasts.get(self.toast_id).cloned() else {
             return div().size_full().bg(theme::popup()).into_any_element();
         };
-        window.set_window_title(&toast.subject);
+        if !self.embedded {
+            window.set_window_title(&toast.subject);
+        }
         let subtitle = meeting_subtitle(&toast, Utc::now(), Local::now().offset().fix());
         let toast_id = self.toast_id;
         let join_center = self.center.clone();
