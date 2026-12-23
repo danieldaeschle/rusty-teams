@@ -1118,7 +1118,7 @@ impl NotificationCenter {
     }
 
     /// The visible toasts and their heights, top to bottom.
-    fn toast_heights(&self, cx: &App) -> Vec<(u64, f32)> {
+    fn toast_heights(&self, cx: &mut App) -> Vec<(u64, f32)> {
         self.stack
             .visible()
             .iter()
@@ -1136,7 +1136,7 @@ impl NotificationCenter {
     }
 
     /// What the main window draws when notifications stay inside the app.
-    pub(super) fn in_app_cards(&self, cx: &App) -> Option<InAppCards> {
+    pub(super) fn in_app_cards(&self, cx: &mut App) -> Option<InAppCards> {
         if !self.settings.in_app_only || self.settings.all_off {
             return None;
         }

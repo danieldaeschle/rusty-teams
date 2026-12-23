@@ -58,7 +58,8 @@ fn card(height: f32, content: impl IntoElement) -> Div {
 
 impl Render for InAppNotifications {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(cards) = self.center.read(cx).in_app_cards(cx) else {
+        let cards = self.center.update(cx, |center, cx| center.in_app_cards(cx));
+        let Some(cards) = cards else {
             self.forget_all();
             return div().into_any_element();
         };
