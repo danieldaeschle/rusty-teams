@@ -324,8 +324,19 @@ impl Composer {
             .take()
             .map(|popup| (popup.candidates, popup.add_someone))
             .unwrap_or_default();
-        // Enter before the lookup answers must not pick someone the new text rules out.
-        candidates.retain(|candidate| candidate.matches(&query));
+        // Enter before the lookup answers must not pick someone the new text rules out,
+        // nor keep channel, team, or tag rows once the query is back to bare `@`.
+        let bare_at = query.trim().trim_start_matches('@').trim().is_empty();
+        candidates.retain(|candidate| {
+            candidate.matches(&query)
+                && !(bare_at
+                    && matches!(
+                        candidate,
+                        MentionCandidate::Channel { .. }
+                            | MentionCandidate::Team { .. }
+                            | MentionCandidate::Tag { .. }
+                    ))
+        });
         self.popup = Some(MentionPopup {
             range,
             query: query.clone(),

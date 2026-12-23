@@ -496,6 +496,7 @@ sign_out:
   title: "Sign out?"
   body: "%{app} restarts and removes this account from this device: the sign-in, cached chats, drafts and app settings. Your chats stay in Teams."
   in_call: "You are still in a call. Signing out hangs up."
+  other_account: "Signing in as %{typed} signs %{signed_in} out of this device first."
   demo: "Signing out is not available in demo mode."
   custom_session: "Signing out is not available when the app runs with --database or --endpoint."
   incomplete: "Signing out did not finish. Restart the app to try again."

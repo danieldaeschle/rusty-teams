@@ -496,6 +496,7 @@ sign_out:
   title: "要注销吗？"
   body: "%{app} 将重启并从此设备移除该帐户及其登录信息、缓存的聊天、草稿和应用设置。你的聊天仍保留在 Teams 中。"
   in_call: "你仍在通话中。注销会挂断通话。"
+  other_account: "以 %{typed} 登录时，会先在此设备上注销 %{signed_in}。"
   demo: "演示模式下无法注销。"
   custom_session: "使用 --database 或 --endpoint 启动应用时无法注销。"
   incomplete: "注销未完成。请重启应用以重试。"

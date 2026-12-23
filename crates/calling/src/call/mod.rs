@@ -73,7 +73,7 @@ use crate::health::{
 };
 use crate::hold::{
     HoldState, INACTIVE, MediaLine, accepted_modalities, direction_of, is_hold, keep_media_running,
-    offer_modalities, offer_sends_video, rewrite_directions, stop_sending_on,
+    offer_modalities, offer_sends_video, reject_line, rewrite_directions, stop_sending_on,
 };
 use crate::meeting_options::{self, OptionWrite};
 use crate::mic_processing::MicSettings;
@@ -297,8 +297,11 @@ impl CallSpec {
         matches!(self, CallSpec::Meeting(_))
     }
 
+    /// A call that rings someone. `People` without callees is a group chat's own room: it
+    /// opens the room without inviting anyone, so there is no ringback and no unanswered
+    /// timeout, like a meeting.
     fn is_people(&self) -> bool {
-        matches!(self, CallSpec::People { .. })
+        matches!(self, CallSpec::People { callees, .. } if !callees.is_empty())
     }
 
     fn callee_count(&self) -> usize {
@@ -2169,6 +2172,21 @@ mod tests {
             meeting_data: None,
         });
         assert!(meeting.is_meeting() && !meeting.is_people());
+    }
+
+    #[test]
+    fn a_group_room_without_callees_rings_nobody() {
+        let room = CallSpec::People {
+            callees: Vec::new(),
+            thread_id: "19:t@thread.v2".into(),
+        };
+        assert!(!room.is_people());
+        assert_eq!(room.callee_count(), 0);
+        let InviteTarget::People { callees, thread_id } = room.target() else {
+            panic!("a room keeps the chat thread");
+        };
+        assert!(callees.is_empty());
+        assert_eq!(thread_id, "19:t@thread.v2");
     }
 
     #[tokio::test]
