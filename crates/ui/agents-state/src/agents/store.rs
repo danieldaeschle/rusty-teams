@@ -472,8 +472,9 @@ pub struct PanelHandoffCommit {
     /// Prior handoff marker on the same generation before this commit replaced it, so rollback can
     /// restore that fence instead of erasing an earlier completed handoff.
     pub previous_handoff_session_id: Option<String>,
-    /// Another view replaced `expected` with a different active session (same generation): nothing
-    /// was written, and the caller must not launch `expected`. `saved` is the stored record.
+    /// Another view replaced `expected` with a different active session, ran New chat or moved the
+    /// key to another destination: nothing was written, and the caller must not launch `expected`.
+    /// `saved` is the stored record, or what the write would have made of it.
     pub superseded: bool,
 }
 
@@ -534,18 +535,39 @@ pub fn commit_panel_handoff(
             superseded: true,
         });
     }
-    let previous_handoff_session_id = match (&existing, &fence) {
-        (Some(session), _) => Some((session.generation, &session.handoff_session_id)),
-        // The transcript was evicted: only the fence still names the earlier handoff.
-        (None, Some(fence)) => Some((fence.generation, &fence.handoff_session_id)),
+    // What is stored of the key. Once the transcript was evicted only the fence knows it.
+    let stored = match (&existing, &fence) {
+        (Some(session), _) => Some(session.clone()),
+        (None, Some(fence)) => Some(fence_record(
+            &write.conversation_id,
+            &write.agent_id,
+            fence.clone(),
+        )),
         (None, None) => None,
-    }
-    .filter(|(generation, _)| *generation == write.generation)
-    .and_then(|(_, handed_off)| handed_off.clone())
-    .filter(|handed_off| handed_off != expected_session_id);
+    };
+    let stored_number = stored.as_ref().map_or(0, |stored| stored.handoff_number);
+    // A marker of another recipient is not one a rollback may put back.
+    let previous_handoff_session_id = stored
+        .filter(|stored| {
+            stored.generation == write.generation && stored.destination == write.destination
+        })
+        .and_then(|stored| stored.handoff_session_id)
+        .filter(|handed_off| handed_off != expected_session_id);
     let committed = merge_panel_write(existing, fence, write);
-    let fenced = committed.handoff_session_id.as_deref() == Some(expected_session_id);
-    let detached_session = had_expected_session && fenced && committed.session_id.is_none();
+    let fenced = committed.handoff_session_id.as_deref() == Some(expected_session_id)
+        && committed.handoff_number > stored_number;
+    if !fenced {
+        // New chat ran since, or the key has left the write's destination: the handoff is not
+        // in the store, so no terminal may open.
+        return Ok(PanelHandoffCommit {
+            saved: committed,
+            detached_session: false,
+            fenced: false,
+            previous_handoff_session_id: None,
+            superseded: true,
+        });
+    }
+    let detached_session = had_expected_session && committed.session_id.is_none();
     sessions.push(committed.clone());
     save_panel_sessions_with_fence(store, &sessions, &committed)?;
     Ok(PanelHandoffCommit {
@@ -2263,6 +2285,17 @@ mod tests {
         assert_eq!(taken.destination.as_deref(), Some("cli#1"));
         assert_eq!(prompts(&taken), ["Q1"]);
 
+        // A handoff of the edited agent that fails to launch does not give it the old session.
+        let hand_off = |store: &Store, destination: &str, version: u64| {
+            let mut handoff = detach("sid-2");
+            handoff.destination = Some(destination.to_owned());
+            handoff.destination_version = version;
+            commit_panel_handoff(store, handoff, "sid-2").unwrap()
+        };
+        let edited = hand_off(&handed_off(), "cli#2", 2);
+        assert!(edited.fenced);
+        assert_eq!(edited.previous_handoff_session_id, None);
+
         // Edited since: a save of the new agent does not get the session of the old one, and a
         // late save for the old one does not come back.
         let store = handed_off();
@@ -2273,6 +2306,15 @@ mod tests {
         let late = upsert_panel_session(&store, keep()).unwrap();
         assert_eq!(late.destination.as_deref(), Some("cli#2"));
         assert!(late.turns.is_empty());
+        // Nor may a view still at the old one open a terminal.
+        for evicted in [false, true] {
+            if evicted {
+                evict_all(&store);
+            }
+            let refused = hand_off(&store, "cli#1", 1);
+            assert!(refused.superseded && !refused.fenced);
+            assert_eq!(refused.saved.destination.as_deref(), Some("cli#2"));
+        }
     }
 
     #[test]

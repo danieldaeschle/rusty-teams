@@ -1707,8 +1707,8 @@ impl ConversationView {
             };
 
             if commit.superseded {
-                // Another pane replaced the session after this click: the store kept its session
-                // and wrote no fence. Nothing launches; the pane follows the store.
+                // Another pane replaced the session or its agent after this click: the store kept
+                // what it had and wrote no fence. Nothing launches; the pane follows the store.
                 let saved = commit.saved;
                 let _ = this.update(cx, |this, cx| {
                     if this.agents_chat.handoff_pending == Some(epoch) {
@@ -1720,6 +1720,7 @@ impl ConversationView {
                     if this.agents_chat.loaded_key.as_ref()
                         == Some(&(saved.conversation_id.clone(), saved.agent_id.clone()))
                         && this.agents_chat.store_generation == saved.generation
+                        && this.agents_chat.loaded_destination == saved.destination
                     {
                         this.reconcile_with_commit(saved);
                     }
