@@ -108,6 +108,7 @@ impl Starts {
 
 pub struct CallLauncher {
     engine: watch::Sender<Option<CallEngine>>,
+    rejected_engine: Mutex<Option<CallEngine>>,
     starts: Arc<Starts>,
     default_camera: Mutex<DeviceChoice>,
     default_mic: Mutex<MicSettings>,
@@ -122,7 +123,7 @@ impl CallLauncher {
     /// Returns a handle that completes once both any predecessor teardown and this launcher's
     /// engine cleanup have finished.
     pub fn shutdown(&self) -> Option<tokio::task::JoinHandle<()>> {
-        let (previous, attempt_done) = {
+        let (previous, rejected, attempt_done) = {
             let mut attempt = self.starts.attempt.lock().expect("attempt lock");
             self.starts.cancelled.store(true, Ordering::SeqCst);
             if let Some(attempt) = attempt.take() {
@@ -136,7 +137,12 @@ impl CallLauncher {
                 .take();
             let previous = self.engine.borrow().clone();
             self.engine.send_replace(None);
-            (previous, attempt_done)
+            let rejected = self
+                .rejected_engine
+                .lock()
+                .expect("rejected engine lock")
+                .take();
+            (previous, rejected, attempt_done)
         };
         self.starts.wake.notify_waiters();
         let task = self.task.lock().expect("launcher task lock").take();
@@ -158,6 +164,9 @@ impl CallLauncher {
             if let Some(engine) = previous {
                 engine.stop().await;
             }
+            if let Some(engine) = rejected {
+                engine.stop().await;
+            }
             chatsvc::realtime::wait_pending_cleanup().await;
         }))
     }
@@ -165,6 +174,7 @@ impl CallLauncher {
     fn publish_started_engine(&self, engine: &CallEngine) -> bool {
         let _guard = self.starts.attempt.lock().expect("attempt lock");
         if self.starts.cancelled.load(Ordering::SeqCst) {
+            *self.rejected_engine.lock().expect("rejected engine lock") = Some(engine.clone());
             return false;
         }
         // Apply saved device preferences before publishing so calls started right at
@@ -185,6 +195,7 @@ impl CallLauncher {
     ) -> Arc<CallLauncher> {
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
+            rejected_engine: Mutex::new(None),
             starts: Arc::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
@@ -261,6 +272,7 @@ impl CallLauncher {
         }
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
+            rejected_engine: Mutex::new(None),
             starts: Arc::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
@@ -290,7 +302,6 @@ impl CallLauncher {
                         )
                         .await?;
                         if !running_for_attempt.publish_started_engine(&engine) {
-                            engine.stop().await;
                             return Err(calling::Error::Signaling("launcher cancelled".into()));
                         }
                         Ok((engine, events))
