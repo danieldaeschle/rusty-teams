@@ -29,7 +29,7 @@ pub const MAX_WAKEUP_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
 const FREE_WRITING_KEY: &str = "mcp.free_writing";
 const REVISIONS_KEY: &str = "mcp.revisions";
 const OUTCOMES_KEY: &str = "mcp.unseen_outcomes";
-pub(crate) const NOT_AN_APP_SESSION: &str = "schedule_wakeup only works in a session rusty-teams started (Answer, Build this or a send to a session); in your own session use your client's scheduling";
+pub(crate) const NOT_AN_APP_SESSION: &str = "schedule_wakeup only works in a run rusty-teams started and can resume (Answer, Build this or a send to a session), and passing the session_id of one does not help; anywhere else use your client's own scheduling";
 const WAKEUP_NOT_TAKEN: &str =
     "rusty-teams did not take the wake-up, it may be closing; nothing is scheduled";
 /// How [`AgentHub::writer_identity`] starts the writer of a caller whose token proves an app session.
@@ -458,6 +458,9 @@ struct HubState {
     meeting_writers: HashMap<String, String>,
     app_sessions: HashMap<String, Option<String>>,
     session_tokens: HashMap<String, String>,
+    /// The id a session goes on under, by the one it had ([`AgentHub::rename_session`]): a call
+    /// that was being handled meanwhile still writes as the old one.
+    renamed_sessions: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
     outcomes: Outcomes,
     /// By run of the app: the drafts whose requested changes its prompt carries
@@ -483,7 +486,6 @@ pub struct AgentHub {
 /// A call that may write, counted by [`AgentHub::begin_write`] until this is dropped.
 pub struct WriteInFlight {
     hub: Arc<AgentHub>,
-    session_id: String,
     credential: String,
     number: u64,
 }
@@ -492,12 +494,11 @@ impl Drop for WriteInFlight {
     fn drop(&mut self) {
         {
             let mut state = self.hub.lock();
-            if let Some(calls) = state.writes.get_mut(&self.session_id) {
+            // By number: the session may have another id by now.
+            state.writes.retain(|_, calls| {
                 calls.remove(&self.number);
-                if calls.is_empty() {
-                    state.writes.remove(&self.session_id);
-                }
-            }
+                !calls.is_empty()
+            });
         }
         self.hub.write_done.notify_waiters();
     }
@@ -552,7 +553,6 @@ impl AgentHub {
             .insert(number);
         Some(WriteInFlight {
             hub: self.clone(),
-            session_id: session_id.to_owned(),
             credential: credential.to_owned(),
             number,
         })
@@ -633,18 +633,93 @@ impl AgentHub {
             return token;
         }
         let token = crate::settings::random_token();
+        // A run under an id that a session once left is that session again, not its successor.
+        state.renamed_sessions.remove(session_id);
         state
             .session_tokens
             .insert(token.clone(), session_id.to_owned());
         token
     }
 
-    /// A CLI that names its session itself keeps its credential under the new id.
-    pub fn rename_session_tokens(&self, from: &str, to: &str) {
-        for session in self.lock().session_tokens.values_mut() {
+    /// A CLI can name its session itself, also one it resumed. The session keeps its credential
+    /// under the new id, and what it wrote: left under the old id, its own draft would refuse its
+    /// next one as another agent's.
+    pub fn rename_session(&self, from: &str, to: &str) {
+        let mut guard = self.lock();
+        let state = &mut *guard;
+        let ids = state.session_tokens.values_mut();
+        for session in ids.chain(state.renamed_sessions.values_mut()) {
             if session == from {
                 *session = to.to_owned();
             }
+        }
+        state
+            .renamed_sessions
+            .insert(from.to_owned(), to.to_owned());
+        state.renamed_sessions.remove(to);
+        // Until the app next lists its sessions.
+        if let Some(agent) = state.app_sessions.get(from).cloned() {
+            state.app_sessions.insert(to.to_owned(), agent);
+        }
+        if let Some(calls) = state.writes.remove(from) {
+            state.writes.entry(to.to_owned()).or_default().extend(calls);
+        }
+        let old_writer = format!("{SESSION_WRITER}{from}");
+        let new_writer = format!("{SESSION_WRITER}{to}");
+        let mut waiting = false;
+        for proposal in state.pending.values_mut() {
+            waiting |= rename_owner(&mut proposal.writer, &mut proposal.session_id, from, to);
+        }
+        for reaction in state.pending_reactions.values_mut() {
+            waiting |= rename_owner(&mut reaction.writer, &mut reaction.session_id, from, to);
+        }
+        for meeting in &mut state.pending_meetings {
+            waiting |= rename_owner(&mut None, &mut meeting.session_id, from, to);
+        }
+        let resolved = state
+            .events
+            .iter_mut()
+            .filter_map(|event| match &mut event.kind {
+                EventKind::MeetingResolved { writer, .. } => writer.as_mut(),
+                _ => None,
+            });
+        for writer in state.meeting_writers.values_mut().chain(resolved) {
+            if *writer == old_writer {
+                writer.clone_from(&new_writer);
+            }
+        }
+        if waiting {
+            self.store_rename(from, to);
+        }
+        let mut revised = false;
+        for revision in state.revisions.values_mut() {
+            revised |= rename_owner(&mut revision.writer, &mut revision.session_id, from, to);
+        }
+        if revised {
+            self.save_revisions(state);
+        }
+        let mut granted = false;
+        for grant in state.free_writing.values_mut() {
+            if grant.holder.as_ref() == Some(&old_writer) {
+                grant.holder = Some(new_writer.clone());
+                granted = true;
+            }
+        }
+        if granted {
+            self.save_free_writing(state);
+        }
+        if state.outcomes.rename_writer(&old_writer, &new_writer) {
+            self.save_outcomes(state);
+        }
+    }
+
+    fn store_rename(&self, from: &str, to: &str) {
+        let writers = [from, to].map(|id| format!("{SESSION_WRITER}{id}"));
+        if let Err(error) = self
+            .store
+            .rename_agent_session((from, &writers[0]), (to, &writers[1]))
+        {
+            eprintln!("mcp: could not store the new session of waiting drafts: {error}");
         }
     }
 
@@ -686,13 +761,11 @@ impl AgentHub {
 
     /// Who a window granted on this draft belongs to; a draft restored after a restart keeps only its app session.
     pub fn grant_holder(&self, proposal: &Proposal) -> Option<String> {
-        proposal.writer.clone().or_else(|| {
-            let session_id = proposal.session_id.as_deref()?;
-            self.lock()
-                .app_sessions
-                .contains_key(session_id)
-                .then(|| format!("session:{session_id}"))
-        })
+        let state = self.lock();
+        let (mut writer, mut session_id) = (proposal.writer.clone(), proposal.session_id.clone());
+        // The caller's copy can be from before its session was renamed.
+        follow_rename(&state, &mut writer, &mut session_id);
+        scoped_writer(&state, writer.as_deref(), session_id.as_deref())
     }
 
     pub fn app_session_agent(&self, session_id: &str) -> Option<String> {
@@ -709,8 +782,16 @@ impl AgentHub {
         prompt: &str,
         reason: &str,
     ) -> Result<Wakeup, String> {
-        if !self.lock().app_sessions.contains_key(&write.session_id) {
-            return Err(NOT_AN_APP_SESSION.to_owned());
+        {
+            let state = self.lock();
+            // As its session is called now: it may have got another id since the call began.
+            let session = state
+                .writes
+                .iter()
+                .find_map(|(id, calls)| calls.contains(&write.number).then_some(id));
+            if !session.is_some_and(|id| state.app_sessions.contains_key(id)) {
+                return Err(NOT_AN_APP_SESSION.to_owned());
+            }
         }
         let delay = delay.clamp(MIN_WAKEUP_DELAY, MAX_WAKEUP_DELAY);
         let wakeup = Wakeup {
@@ -1008,7 +1089,8 @@ impl AgentHub {
         Ok(())
     }
 
-    pub fn add_proposal(&self, new: NewProposal) -> Result<Proposal, String> {
+    pub fn add_proposal(&self, mut new: NewProposal) -> Result<Proposal, String> {
+        follow_rename(&self.lock(), &mut new.writer, &mut new.session_id);
         let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         let proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
@@ -1073,8 +1155,10 @@ impl AgentHub {
     }
 
     /// Makes a stored draft the one that waits for the user, in the store and here under one lock.
-    fn publish_draft(&self, proposal: Proposal) -> Result<Proposal, String> {
+    fn publish_draft(&self, mut proposal: Proposal) -> Result<Proposal, String> {
         let mut state = self.lock();
+        // Its session may have got another id while the draft was being stored.
+        let renamed = follow_rename(&state, &mut proposal.writer, &mut proposal.session_id);
         // Another writer may have written here while the draft was being stored.
         if session_refused_draft(&state, &proposal) {
             self.store_outcome(&proposal.id, Outcome::Superseded);
@@ -1086,6 +1170,9 @@ impl AgentHub {
         {
             self.store_outcome(&proposal.id, Outcome::Superseded);
             return Err(error.to_string());
+        }
+        if let Some((from, to)) = renamed {
+            self.store_rename(&from, &to);
         }
         // What waits is replaced; an earlier writer other than this one hears `superseded`.
         let new_writer = scoped_writer(
@@ -1459,7 +1546,7 @@ impl AgentHub {
         new: NewReactionProposal,
     ) -> Result<ReactionProposal, String> {
         let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
-        let reaction = ReactionProposal {
+        let mut reaction = ReactionProposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
             message_id: new.message_id,
@@ -1471,6 +1558,7 @@ impl AgentHub {
             direct,
         };
         let mut state = self.lock();
+        follow_rename(&state, &mut reaction.writer, &mut reaction.session_id);
         let key = reaction_key(&reaction);
         let previous = state.pending_reactions.get(&key);
         if previous.is_some_and(|previous| state.executing_reactions.contains(&previous.id)) {
@@ -1807,10 +1895,11 @@ impl AgentHub {
         &self,
         draft: MeetingDraft,
         agent: Option<String>,
-        session_id: Option<String>,
-        writer: Option<String>,
+        mut session_id: Option<String>,
+        mut writer: Option<String>,
     ) -> Result<MeetingProposal, String> {
         let mut state = self.lock();
+        follow_rename(&state, &mut writer, &mut session_id);
         if state.pending_meetings.len() >= MAX_PENDING_MEETINGS {
             return Err(format!(
                 "{MAX_PENDING_MEETINGS} meetings already wait for the user's review; wait for meeting_resolved"
@@ -2065,6 +2154,44 @@ fn scoped_writer(
             .filter(|session_id| state.app_sessions.contains_key(*session_id))
             .map(|session_id| format!("{SESSION_WRITER}{session_id}"))
     })
+}
+
+/// Gives what a call writes as a session under its old id to the id the session has now
+/// ([`rename_owner`]). Returns both ids when it had to.
+fn follow_rename(
+    state: &HubState,
+    writer: &mut Option<String>,
+    session_id: &mut Option<String>,
+) -> Option<(String, String)> {
+    let from = match writer.as_deref() {
+        Some(writer) => writer.strip_prefix(SESSION_WRITER)?,
+        None => session_id.as_deref()?,
+    }
+    .to_owned();
+    let to = state.renamed_sessions.get(&from)?.clone();
+    rename_owner(writer, session_id, &from, &to).then_some((from, to))
+}
+
+/// Hands what the app session `from` wrote to `to`, the same session under its new id. What
+/// another session or a connection wrote stays theirs. Tells whether it was from `from`.
+fn rename_owner(
+    writer: &mut Option<String>,
+    session_id: &mut Option<String>,
+    from: &str,
+    to: &str,
+) -> bool {
+    let owner = match writer.as_deref() {
+        Some(writer) => writer.strip_prefix(SESSION_WRITER),
+        None => session_id.as_deref(),
+    };
+    if owner != Some(from) {
+        return false;
+    }
+    if writer.is_some() {
+        *writer = Some(format!("{SESSION_WRITER}{to}"));
+    }
+    *session_id = Some(to.to_owned());
+    true
 }
 
 /// A writer whose token proves an app session may not replace what another writer left waiting.
@@ -3727,7 +3854,7 @@ mod tests {
         let (hub, _receiver, _store) = hub_with(open_policy());
         let launched = hub.session_token("launched");
         let joined = hub.session_token("named-by-cli");
-        hub.rename_session_tokens("launched", "named-by-cli");
+        hub.rename_session("launched", "named-by-cli");
         assert!([&launched, &joined].contains(&&hub.session_token("named-by-cli")));
         for token in [&launched, &joined] {
             assert_eq!(
@@ -3738,6 +3865,64 @@ mod tests {
         hub.revoke_session_token("named-by-cli");
         assert_eq!(hub.authenticate_session(&launched), None);
         assert_eq!(hub.authenticate_session(&joined), None);
+    }
+
+    #[test]
+    fn a_renamed_session_keeps_its_drafts_and_gets_no_other() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let draft = write_as(&hub, "c1", "session:launched");
+        let asked = write_as(&hub, "c2", "session:launched");
+        hub.request_revision(&asked.id, "shorter").unwrap();
+        write_as(&hub, "c3", "session:other");
+        write_as(&hub, "c4", "connection:a");
+        // A call that is still being handled when the run ends under its new id.
+        let call = hub
+            .begin_write("launched", &hub.session_token("launched"))
+            .unwrap();
+        let late = |conversation_id: &str, id: &str| Proposal {
+            id: id.to_owned(),
+            conversation_id: conversation_id.to_owned(),
+            writer: Some("session:launched".to_owned()),
+            ..draft.clone()
+        };
+        let (own, new) = (late("c1", "late-1"), late("c5", "late-5"));
+        hub.store_draft(&own).unwrap();
+        hub.store_draft(&new).unwrap();
+        hub.rename_session("launched", "named-by-cli");
+        let renamed = "session:named-by-cli";
+        assert!(hub.writes_pending("named-by-cli", u64::MAX));
+        drop(call);
+        assert!(!hub.writes_pending("named-by-cli", u64::MAX));
+        for stored in [own, new] {
+            let published = hub.publish_draft(stored).unwrap();
+            assert_eq!(published.writer.as_deref(), Some(renamed));
+        }
+        // `draft` is a copy from before the rename, as the app keeps one.
+        assert_eq!(hub.grant_holder(&draft).as_deref(), Some(renamed));
+
+        let (sender, _receiver) = unbounded_channel();
+        let restarted = AgentHub::new(store, open_policy(), sender);
+        restarted.restore_pending().unwrap();
+        let outcomes = restarted.take_outcomes(&[renamed.to_owned()]);
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].proposal_id, asked.id);
+        for hub in [&hub, &restarted] {
+            for conversation_id in ["c3", "c4"] {
+                assert_eq!(
+                    try_write_as(hub, conversation_id, renamed),
+                    Err(OTHER_WRITERS_DRAFT.to_owned())
+                );
+            }
+            for conversation_id in ["c1", "c2", "c5"] {
+                try_write_as(hub, conversation_id, renamed).unwrap();
+            }
+        }
+        // A new run under the id the session left is another session.
+        hub.session_token("launched");
+        assert_eq!(
+            try_write_as(&hub, "c1", "session:launched"),
+            Err(OTHER_WRITERS_DRAFT.to_owned())
+        );
     }
 
     #[tokio::test]

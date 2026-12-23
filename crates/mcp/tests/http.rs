@@ -1064,6 +1064,7 @@ async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
     for session in ["second", "first"] {
         let (error, body) = call(&global, "schedule_wakeup", args(session, "check")).await;
         assert!(error, "{body}");
+        assert!(body.contains("your client's own scheduling"), "{body}");
     }
     let (error, body) = call(&first, "schedule_wakeup", args("first", &"x".repeat(2001))).await;
     assert!(error, "{body}");

@@ -537,6 +537,8 @@ pub struct AgentRuns {
     /// starts another run in it whose agent loaded it (`is_in_terminal`), not one that only
     /// waits or only started. Saved, since the terminal outlives the app.
     in_terminal: HashMap<String, u64>,
+    /// The store still has a session in a terminal that no longer is (`save_left_terminal`).
+    in_terminal_unsaved: bool,
     /// Sessions whose wakeup came due while they were in a terminal. It is kept, its timer is
     /// spent, and it runs once a run the app starts in the session has the session again.
     held_wakeups: HashSet<String>,
@@ -627,6 +629,7 @@ impl AgentRuns {
             progress_unsaved: false,
             wakeups,
             in_terminal,
+            in_terminal_unsaved: false,
             held_wakeups: HashSet::new(),
             held_revisions: HashMap::new(),
             run_tokens: HashMap::new(),
@@ -1109,6 +1112,9 @@ impl AgentRuns {
     fn persist(&mut self, cx: &App) {
         let store = &self.app.read(cx).store;
         run_store::save_runs(store, &self.runs, &self.wakeup_carriers());
+        if self.in_terminal_unsaved {
+            self.save_left_terminal(cx);
+        }
         mcp_bridge::set_app_sessions(self.app_sessions(), cx);
         self.progress_saved_at = Some(Instant::now());
         self.progress_unsaved = false;
@@ -1923,7 +1929,7 @@ impl AgentRuns {
             RunEvent::SessionId(session_id) if session_id != run.session_id => {
                 let previous = std::mem::replace(&mut run.session_id, session_id.clone());
                 self.move_lane(&previous, &session_id, cx);
-                mcp_bridge::rename_session_tokens(&previous, &session_id, cx);
+                mcp_bridge::rename_session(&previous, &session_id, cx);
                 self.save_wakeups(cx);
                 self.persist(cx);
             }
@@ -1940,6 +1946,12 @@ impl AgentRuns {
                     target.session_id = to.to_owned();
                 }
             }
+        }
+        if let Some(held) = self.held_revisions.remove(from) {
+            self.held_revisions
+                .entry(to.to_owned())
+                .or_default()
+                .extend(held);
         }
         self.rename_wakeups(from, to, cx);
     }
@@ -2053,7 +2065,7 @@ impl AgentRuns {
     }
 
     fn ensure_ticking(&mut self, cx: &mut Context<Self>) {
-        if self.ticking || self.running_count() == 0 {
+        if self.ticking || (self.running_count() == 0 && !self.in_terminal_unsaved) {
             return;
         }
         self.ticking = true;
@@ -2062,10 +2074,10 @@ impl AgentRuns {
                 cx.background_executor().timer(TICK).await;
                 let keep_going = this
                     .update(cx, |runs, cx| {
-                        runs.ticking = runs.running_count() > 0;
-                        if runs.progress_unsaved {
+                        if runs.progress_unsaved || runs.in_terminal_unsaved {
                             runs.persist_progress(cx);
                         }
+                        runs.ticking = runs.running_count() > 0 || runs.in_terminal_unsaved;
                         if runs.ticking {
                             cx.notify();
                         }
@@ -3321,6 +3333,54 @@ pub(super) mod tests {
                 assert_eq!(saved.get(&session_id), Some(&1));
             })
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_handoff_whose_terminal_did_not_start_is_taken_back_once_the_store_saves_again(
+        cx: &mut TestAppContext,
+    ) {
+        // A store that saves the handoff, but not that it was taken back.
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        drop(Store::open(&path).unwrap());
+        let sql = |sql: &str| {
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            connection.execute_batch(sql).unwrap();
+        };
+        sql("CREATE TRIGGER refuse_take_back BEFORE INSERT ON meta
+             WHEN NEW.key = 'agents.in_terminal' AND NEW.value = '{}'
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;");
+        let store = Arc::new(Store::open(&path).unwrap());
+        let mut settings = fake_settings("true");
+        settings.agents[0].open_session_command =
+            "rusty-teams-no-such-terminal {session_id}".to_owned();
+        run_store::save_settings(&store, &settings);
+        let finished = AgentRun {
+            agent_id: "fake".to_owned(),
+            ..finished_run(1)
+        };
+        let session_id = finished.session_id.clone();
+        let runs = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+            cx.set_global(crate::app_state::AppHandle(app.clone()));
+            let runs = cx.new(|cx| AgentRuns::new(app, cx));
+            runs.update(cx, |runs, cx| {
+                runs.runs.push(finished.clone());
+                runs.open_finished(&finished, cx);
+                assert!(!runs.is_in_terminal(&session_id));
+            });
+            runs
+        });
+        // A restart now would cancel what waits in the session.
+        let saved = super::wakeups::load_in_terminal(&store);
+        assert_eq!(saved.get(&session_id), Some(&1));
+        sql("DROP TRIGGER refuse_take_back;");
+        // No run is in progress, and nothing else is saved.
+        cx.update(|cx| runs.update(cx, |runs, _| runs.progress_saved_at = None));
+        cx.executor().advance_clock(super::TICK);
+        cx.run_until_parked();
+        assert!(super::wakeups::load_in_terminal(&store).is_empty());
+        cx.update(|cx| assert!(!runs.read(cx).ticking));
     }
 
     #[gpui_kit::test]
@@ -5523,6 +5583,10 @@ pub(super) mod tests {
                         .collect();
                     assert_eq!(queued, ["p2", "p3"]);
                     assert!(!runs.held_revisions.contains_key("not-an-app-session"));
+                    // A session its CLI names itself keeps them.
+                    let named = agents::RunEvent::SessionId("named".to_owned());
+                    runs.apply_update(first, agents::RunUpdate::Event(named), cx);
+                    assert_eq!(runs.held_revisions["named"].len(), 2);
                 })
             });
             wait_until_finished(cx, &runs, first);

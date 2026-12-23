@@ -257,14 +257,26 @@ impl AgentRuns {
         &mut self,
         session_id: &str,
         before: Option<u64>,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) {
         self.put_back_in_terminal(session_id, before);
-        // Not saved, the next start finds the session in a terminal: it waits for the user to
-        // send it a message, and nothing runs beside a terminal.
-        if let Err(error) = self.save_in_terminal(cx) {
+        self.save_left_terminal(cx);
+        // No run need be in progress to have the save tried again.
+        self.ensure_ticking(cx);
+    }
+
+    /// Saves that a session is no longer in a terminal. Until that is saved, a start of the app
+    /// finds the session in a terminal: nothing runs beside one, but the messages waiting in the
+    /// session are cancelled and its wakeup is held. A save that failed is tried again with the
+    /// runs (`persist`).
+    pub(super) fn save_left_terminal(&mut self, cx: &App) {
+        let saved = self.save_in_terminal(cx);
+        if let Err(error) = &saved
+            && !self.in_terminal_unsaved
+        {
             log::warn!("agents: could not save that a session is no longer in a terminal: {error}");
         }
+        self.in_terminal_unsaved = saved.is_err();
     }
 
     fn put_back_in_terminal(&mut self, session_id: &str, before: Option<u64>) {
@@ -333,13 +345,7 @@ impl AgentRuns {
             .is_some_and(|&last| run_id > last)
         {
             self.in_terminal.remove(&session_id);
-            // Not saved, the next start finds the session in a terminal again: it waits for
-            // another message, and nothing runs beside a terminal.
-            if let Err(error) = self.save_in_terminal(cx) {
-                log::warn!(
-                    "agents: could not save that a session is no longer in a terminal: {error}"
-                );
-            }
+            self.save_left_terminal(cx);
         }
         self.release_held_wakeup(&session_id, cx);
     }

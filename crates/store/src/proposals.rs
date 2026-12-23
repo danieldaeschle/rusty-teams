@@ -98,6 +98,33 @@ impl Store {
         Ok(proposals)
     }
 
+    /// An app session goes on under another id: what it wrote and still waits is stored as that
+    /// one's. Each side is the session's id and the writer it is stored as.
+    pub fn rename_agent_session(
+        &self,
+        (from, from_writer): (&str, &str),
+        (to, to_writer): (&str, &str),
+    ) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        for table in ["agent_proposals", "agent_reaction_proposals"] {
+            // A row from before writers were stored has only its session.
+            transaction.execute(
+                &format!(
+                    "UPDATE {table} SET session_id = ?2,
+                     writer = CASE WHEN writer IS NULL THEN NULL ELSE ?4 END
+                     WHERE state = ?5 AND (writer = ?3 OR (writer IS NULL AND session_id = ?1))"
+                ),
+                params![from, to, from_writer, to_writer, PENDING_STATE],
+            )?;
+        }
+        transaction.execute(
+            "UPDATE agent_meeting_proposals SET session_id = ?2 WHERE session_id = ?1",
+            params![from, to],
+        )?;
+        Ok(transaction.commit()?)
+    }
+
     /// Closes the drafts that are stored in `state` and have no end yet, such as those the app
     /// ended with before it published them.
     pub fn close_agent_proposals_in(
