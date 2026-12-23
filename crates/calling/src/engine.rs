@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -216,6 +216,7 @@ pub(crate) struct Inner {
     runtime: tokio::runtime::Handle,
     events: mpsc::UnboundedSender<EngineEvent>,
     recovery: broadcast::Sender<&'static str>,
+    stopped: AtomicBool,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -491,6 +492,7 @@ impl CallEngine {
             runtime: tokio::runtime::Handle::current(),
             events,
             recovery: broadcast::Sender::new(64),
+            stopped: AtomicBool::new(false),
             stop: Mutex::new(Some(stop)),
             tasks: Mutex::default(),
         });
@@ -607,6 +609,7 @@ impl CallEngine {
 
     /// Stop the realtime transport. Call and ring tasks release their own routes.
     pub async fn stop(&self) {
+        self.inner.stopped.store(true, Ordering::SeqCst);
         let stop = self.inner.stop.lock().expect("stop lock").take();
         if let Some(stop) = stop {
             let _ = stop.send(());
@@ -616,6 +619,42 @@ impl CallEngine {
         for task in tasks {
             let _ = task.await;
         }
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.inner.stopped.load(Ordering::SeqCst)
+    }
+
+    pub fn has_active_call(&self) -> bool {
+        !self.inner.routes.lock().expect("routes lock").is_empty()
+            || !self.inner.rings.lock().expect("rings lock").is_empty()
+    }
+
+    /// Confirms the calling Trouter socket still delivers after system wake.
+    /// Forces a real round-trip frame so a paused monotonic clock cannot hide a half-open socket.
+    /// Active calls are untouched when the socket proves `Alive`; if it reconnects, the existing
+    /// callback-change watcher refreshes callback links and roster.
+    pub async fn probe_after_wake(&self, wait: Duration) -> Confirmed {
+        self.probe_after_wake_with(|| self.inner.liveness.confirm_after_wake(wait))
+            .await
+    }
+
+    async fn probe_after_wake_with<F>(&self, confirm: impl FnOnce() -> F) -> Confirmed
+    where
+        F: std::future::Future<Output = Confirmed>,
+    {
+        let active_call = self.has_active_call();
+        let mut endpoints = self.inner.endpoint.announced.subscribe();
+        let outcome = confirm().await;
+        if outcome == Confirmed::Reconnected {
+            let _ = timeout(ENDPOINT_SWITCH_WAIT, endpoints.changed()).await;
+            self.inner.record_recovery(if active_call {
+                "wake probe reconnected during call"
+            } else {
+                "wake probe reconnected while idle"
+            });
+        }
+        outcome
     }
 }
 
@@ -1018,6 +1057,7 @@ mod tests {
             runtime: tokio::runtime::Handle::current(),
             events,
             recovery: broadcast::Sender::new(1),
+            stopped: AtomicBool::new(false),
             stop: Mutex::new(None),
             tasks: Mutex::default(),
         });
@@ -1070,6 +1110,59 @@ mod tests {
             callbacks.try_recv(),
             Err(mpsc::error::TryRecvError::Disconnected)
         ));
+    }
+
+    #[tokio::test]
+    async fn wake_probe_checks_idle_engine_and_leaves_active_call_untouched_when_alive() {
+        let (engine, _events) = test_engine_with_events().await;
+        let mut recovery = engine.subscribe_recovery();
+        assert!(!engine.has_active_call());
+        // With the default unchecked liveness handle, probe_after_wake returns Unsupported cleanly.
+        assert_eq!(
+            engine.probe_after_wake(Duration::from_millis(50)).await,
+            Confirmed::Unsupported
+        );
+
+        // Idle reconnect waits for endpoint update and records recovery.
+        let engine_for_announce = engine.clone();
+        let probe = tokio::spawn(async move {
+            engine_for_announce
+                .probe_after_wake_with(|| async {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    Confirmed::Reconnected
+                })
+                .await
+        });
+        let mut new_endpoint = engine.inner.endpoint();
+        new_endpoint.trouter_uri = "https://example.test/new/unifiedPresenceService".into();
+        engine.inner.announce_endpoint(new_endpoint);
+        assert_eq!(probe.await.unwrap(), Confirmed::Reconnected);
+        assert_eq!(
+            recovery.try_recv().unwrap(),
+            "wake probe reconnected while idle"
+        );
+
+        // Register an active call route: Alive probe leaves routes and engine untouched.
+        let links = engine.inner.callback_links();
+        let mut callbacks = engine.inner.register_route(&links);
+        assert!(engine.has_active_call());
+        assert_eq!(
+            engine
+                .probe_after_wake_with(|| async { Confirmed::Alive })
+                .await,
+            Confirmed::Alive
+        );
+        assert!(engine.has_active_call());
+        assert!(!engine.is_stopped());
+        assert!(recovery.try_recv().is_err());
+        assert!(matches!(
+            callbacks.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        engine.inner.unregister_route(links.call_id());
+        assert!(!engine.has_active_call());
+        engine.stop().await;
+        assert!(engine.is_stopped());
     }
 
     #[tokio::test]

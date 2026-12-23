@@ -583,12 +583,14 @@ impl NativeTrouter {
                     close_socket(&mut connection).await;
                     return Ended::Lost { was_ready: false, reason: "connect_timed_out" };
                 }
-                _ = self.liveness.asked() => {
+                force = self.liveness.asked() => {
                     // This uses up the request. Not ready yet: the coming trouter.connected proves
                     // the socket. Otherwise the activity state is sent again, because Trouter
                     // acknowledges it (see the activity ack handling); any frame back proves it.
+                    // Wake probes pass `force = true` so a pre-sleep `last_frame` timestamp (e.g.
+                    // on a paused monotonic clock) cannot hide a half-open socket.
                     if connection.ready {
-                        if connection.last_frame.elapsed() < FRESH_FRAME {
+                        if !force && connection.last_frame.elapsed() < FRESH_FRAME {
                             self.liveness.prove(false);
                         } else if connection.proof_due.is_none() {
                             if let Err(reason) = self.transmit_activity(&mut connection, true).await {
@@ -1209,6 +1211,81 @@ mod tests {
             ));
             assert!(started.elapsed() >= PROOF_WAIT);
             drop(server);
+        }
+
+        #[tokio::test]
+        async fn wake_probe_does_not_trust_a_pre_sleep_fresh_frame() {
+            let Rig {
+                mut trouter,
+                connection,
+                mut server,
+                liveness,
+                _events,
+                _callbacks,
+                _replies,
+                _activity,
+            } = rig(Duration::ZERO).await;
+            let (_stop_sender, mut stop) = oneshot::channel();
+            let started = Instant::now();
+            let drive = tokio::spawn(async move { trouter.drive(connection, &mut stop).await });
+            let confirm =
+                tokio::spawn(
+                    async move { liveness.confirm_after_wake(Duration::from_secs(6)).await },
+                );
+            let probe = timeout(Duration::from_secs(2), server.next())
+                .await
+                .expect("wake probe must transmit even when last_frame is fresh")
+                .unwrap()
+                .unwrap()
+                .into_text()
+                .unwrap();
+            assert!(probe.contains("user.activity"), "{probe}");
+            // Server stays silent: must drop after PROOF_WAIT instead of returning Alive.
+            let ended = drive.await.unwrap();
+            assert!(matches!(
+                ended,
+                Ended::Lost {
+                    was_ready: true,
+                    reason: NO_PROOF,
+                }
+            ));
+            assert!(started.elapsed() >= PROOF_WAIT);
+            assert_eq!(confirm.await.unwrap(), Confirmed::Unconfirmed);
+        }
+
+        #[tokio::test]
+        async fn wake_probe_keeps_a_healthy_socket_with_a_recent_frame() {
+            let Rig {
+                mut trouter,
+                connection,
+                mut server,
+                liveness,
+                _events,
+                _callbacks,
+                _replies,
+                _activity,
+            } = rig(Duration::ZERO).await;
+            let (_stop_sender, mut stop) = oneshot::channel();
+            let drive = tokio::spawn(async move { trouter.drive(connection, &mut stop).await });
+            let confirm =
+                tokio::spawn(
+                    async move { liveness.confirm_after_wake(Duration::from_secs(5)).await },
+                );
+            let probe = timeout(Duration::from_secs(2), server.next())
+                .await
+                .expect("wake probe must send a real round-trip frame")
+                .unwrap()
+                .unwrap()
+                .into_text()
+                .unwrap();
+            let id = probe[2..].split('+').next().unwrap().to_owned();
+            server
+                .send(Message::Text(format!("6:::{id}+[]").into()))
+                .await
+                .unwrap();
+            assert_eq!(confirm.await.unwrap(), Confirmed::Alive);
+            assert!(!drive.is_finished());
+            drive.abort();
         }
 
         struct StuckBrowser {

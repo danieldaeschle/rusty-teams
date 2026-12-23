@@ -6,6 +6,7 @@
 //! ping that gets no answer makes it reconnect, and the new connection proves itself.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::sync::{Notify, watch};
@@ -33,6 +34,9 @@ struct Proof {
 #[derive(Debug)]
 struct Shared {
     probe: Notify,
+    /// When set, the next probe must send a real round-trip frame instead of trusting `last_frame`
+    /// (needed after wake on OSes where monotonic time pauses during suspend).
+    force_probe: AtomicBool,
     proof: watch::Sender<Proof>,
 }
 
@@ -47,6 +51,7 @@ impl Liveness {
         Liveness {
             shared: Some(Arc::new(Shared {
                 probe: Notify::new(),
+                force_probe: AtomicBool::new(false),
                 proof: watch::channel(Proof::default()).0,
             })),
         }
@@ -54,11 +59,24 @@ impl Liveness {
 
     /// Asks the socket to prove it delivers, and waits up to `wait` for the answer.
     pub async fn confirm(&self, wait: Duration) -> Confirmed {
+        self.confirm_with(wait, false).await
+    }
+
+    /// Like [`confirm`](Self::confirm), but always sends a probe round-trip instead of accepting
+    /// a recently received frame timestamp (which may predate sleep on paused monotonic clocks).
+    pub async fn confirm_after_wake(&self, wait: Duration) -> Confirmed {
+        self.confirm_with(wait, true).await
+    }
+
+    async fn confirm_with(&self, wait: Duration, force: bool) -> Confirmed {
         let Some(shared) = &self.shared else {
             return Confirmed::Unsupported;
         };
         let mut proof = shared.proof.subscribe();
         let before = *proof.borrow_and_update();
+        if force {
+            shared.force_probe.store(true, Ordering::Release);
+        }
         shared.probe.notify_one();
         let proven =
             tokio::time::timeout(wait, proof.wait_for(|proof| proof.count > before.count)).await;
@@ -69,10 +87,14 @@ impl Liveness {
         }
     }
 
-    /// Resolves when a caller asked for proof; never for an unchecked client.
-    pub(super) async fn asked(&self) {
+    /// Resolves when a caller asked for proof; returns whether a real round-trip probe is forced.
+    /// Never resolves for an unchecked client.
+    pub(super) async fn asked(&self) -> bool {
         match &self.shared {
-            Some(shared) => shared.probe.notified().await,
+            Some(shared) => {
+                shared.probe.notified().await;
+                shared.force_probe.swap(false, Ordering::AcqRel)
+            }
             None => std::future::pending().await,
         }
     }
@@ -153,5 +175,36 @@ mod tests {
             Liveness::default().confirm(Duration::from_secs(5)).await,
             Confirmed::Unsupported
         );
+        assert_eq!(
+            Liveness::default()
+                .confirm_after_wake(Duration::from_secs(5))
+                .await,
+            Confirmed::Unsupported
+        );
+    }
+
+    #[tokio::test]
+    async fn confirm_after_wake_sets_force_and_preserves_it_until_consumed() {
+        let liveness = Liveness::checked();
+        let socket = liveness.clone();
+        let task = tokio::spawn(async move { socket.asked().await });
+        tokio::task::yield_now().await;
+        assert_eq!(
+            liveness.confirm_after_wake(Duration::from_millis(20)).await,
+            Confirmed::Unconfirmed
+        );
+        assert!(task.await.unwrap(), "wake probe must request force=true");
+        // A plain confirm afterward must not inherit the consumed force flag.
+        let socket = liveness.clone();
+        let plain = tokio::spawn(async move {
+            let force = socket.asked().await;
+            socket.prove(false);
+            force
+        });
+        assert_eq!(
+            liveness.confirm(Duration::from_secs(2)).await,
+            Confirmed::Alive
+        );
+        assert!(!plain.await.unwrap());
     }
 }

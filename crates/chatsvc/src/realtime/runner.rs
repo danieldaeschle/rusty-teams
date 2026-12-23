@@ -310,6 +310,7 @@ impl Runner {
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         tick.tick().await;
         self.ensure_and_report().await;
+        let retry_signal = self.config.retry.clone();
         loop {
             tokio::select! {
                 event = attached.events.recv() => {
@@ -322,6 +323,12 @@ impl Runner {
                     }
                 }
                 _ = tick.tick() => self.ensure_and_report().await,
+                _ = async {
+                    match &retry_signal {
+                        Some(signal) => signal.notified().await,
+                        None => std::future::pending().await,
+                    }
+                } => self.ensure_and_report().await,
                 _ = self.resend.notified() => {
                     let expression = self.script.resend_activity_expression();
                     let _ = attached.control.evaluate(&expression).await;
