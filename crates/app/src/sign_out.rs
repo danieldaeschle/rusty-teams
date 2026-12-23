@@ -6,8 +6,8 @@
 //! profile and the account's files before it opens anything, then shows the sign-in as on a
 //! first start. During a call the app hangs up first, like quitting does.
 //!
-//! The cold-start prompt asks for a sign-out too when another work email than the signed-in
-//! account's was typed (ADR 0031). That one removes the work account alone and then signs in with
+//! The cold-start prompt asks for a sign-out too when an email starts in the work window and
+//! another account is signed in there (ADR 0031). That one removes the work account alone and then signs in with
 //! the typed email.
 
 use std::path::{Path, PathBuf};
@@ -92,7 +92,7 @@ pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
     confirm_with(state, None, window, cx);
 }
 
-/// Asks before the work email typed at the cold-start prompt replaces the account that is signed
+/// Asks before the email typed at the cold-start prompt replaces the account that is signed
 /// in on this device. The personal context stays signed in either way.
 pub fn confirm_account_change(
     state: &Entity<AppState>,
@@ -402,7 +402,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
 }
 
 /// Runs after [`finish_pending`] found nothing left to do: removes the work account that another
-/// work email replaces, then saves that email for this start to sign in with.
+/// email replaces, then saves that email for this start to sign in with.
 pub fn finish_account_change(account: &Account) -> Option<&'static str> {
     let request = WorkSignOut::path(account)?;
     let context_path = AccountContext::path(account)?;

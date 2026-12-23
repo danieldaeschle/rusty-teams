@@ -17,6 +17,7 @@ Options were: turn OS single sign-on off for everyone, pass the typed email as `
 - A sign-in that OS single sign-on started and Microsoft holds up on the updated terms of use of a personal account (`account.live.com/tou/`) counts as the same refusal (#781). It never reaches a token, so IC3 never gets to refuse it. With OS single sign-on off the page is left alone: the user chose that account.
 - Only a second refusal, with the marker already set, follows the account into the personal path as before. That is the user picking the personal account in the picker.
 - Removing the work account for another work email (ADR 0031) writes the marker too, with the profile already dropped.
+- Since 2026-12-23 a personal start with a typed email (ADR 0031) has OS single sign-on off: the email can be another one than the Windows account.
 - Reaching `Online` in the work window clears the marker. Sign out removes it with the rest of the account. "Switch account" keeps it and has the work profile dropped once more: the marker is only there when no work sign-in went through.
 - One relaunch per process: the sync and realtime loops can both refuse before the process quits.
 - Linux and macOS keep their behaviour: the browser sign-in already follows the account, so the marker is only read on Windows.
