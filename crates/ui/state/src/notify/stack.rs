@@ -591,6 +591,8 @@ mod tests {
             sender_name: "Mara".into(),
             preview: Preview::Text("Hello".into()),
             mentions_me: mention,
+            everyone_only: false,
+            mentions_everyone: false,
             muted: false,
             signals: Default::default(),
             chat: Default::default(),
