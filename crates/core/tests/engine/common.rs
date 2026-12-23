@@ -166,6 +166,8 @@ pub(crate) struct Fake {
     pub(crate) invoke_answer: Mutex<Option<chatsvc::InvokeResponse>>,
     pub(crate) muted_states: Mutex<Vec<(String, bool)>>,
     pub(crate) hidden_states: Mutex<Vec<(String, bool)>>,
+    /// Chats hidden at a time (chatsvc `hiddenTime`), without the hidden flag.
+    pub(crate) timed_hides: Mutex<Vec<(String, i64)>>,
     pub(crate) next_hide_error: Mutex<Option<Error>>,
     pub(crate) next_clear_history_error: Mutex<Option<Error>>,
     pub(crate) read_states: Mutex<Vec<(String, chatsvc::ReadHorizon)>>,
@@ -867,6 +869,16 @@ impl Remote for Handle {
                     notification_settings: None,
                     history_cleared_ms: None,
                     hidden_at_ms: None,
+                }),
+        );
+        let timed = self.timed_hides.lock().unwrap().clone();
+        states.extend(
+            timed
+                .into_iter()
+                .map(|(id, hidden_at_ms)| chatsvc::ConversationState {
+                    id,
+                    hidden_at_ms: Some(hidden_at_ms),
+                    ..chatsvc::ConversationState::default()
                 }),
         );
         let read = self.read_states.lock().unwrap().clone();

@@ -488,6 +488,7 @@ async fn sync_once(
     .await;
 
     let mut chats = merge_chats(csa_chats, chatsvc_chats);
+    listed_departures_move_the_chat(&mut chats);
     let hidden_until = collect_hidden_until(updates.as_ref(), &conversations);
     let mut hidden_ids = Vec::new();
     chats.retain(|chat| {
@@ -1187,6 +1188,15 @@ fn collect_name_hints_from_conversations(
         {
             names.entry(from).or_insert_with(|| name.to_owned());
         }
+    }
+}
+
+/// A listed departure or rename keeps a work account's chat at its stored time, because the work
+/// sync then reads the chat for a message sent before the event (`SyncEngine::fill_unknown_lines`).
+/// Teams Free has no such read, so here the listed time still moves the chat.
+fn listed_departures_move_the_chat(chats: &mut [store::ChatRecord]) {
+    for chat in chats {
+        chat.keeps_stored_time = false;
     }
 }
 
@@ -1982,6 +1992,30 @@ mod tests {
             Some("ada@example.test"),
             Some("user-ada"),
         ));
+    }
+
+    #[test]
+    fn a_listed_departure_still_moves_a_teams_free_chat() {
+        let store = Store::open_in_memory().unwrap();
+        let at = |hour: u32| format!("2026-12-01T{hour:02}:00:00Z").parse().ok();
+        store
+            .upsert_chats(&[ChatRecord {
+                id: "19:g".to_owned(),
+                last_message_at: at(10),
+                ..ChatRecord::default()
+            }])
+            .unwrap();
+        let mut chats = vec![ChatRecord {
+            id: "19:g".to_owned(),
+            last_message_at: at(11),
+            keeps_stored_time: true,
+            ..ChatRecord::default()
+        }];
+        listed_departures_move_the_chat(&mut chats);
+        store.upsert_chats(&chats).unwrap();
+        let chat = store.chat("19:g").unwrap().unwrap();
+        assert_eq!(chat.last_message_at, at(11));
+        assert_eq!(store.newest_listed_at("19:g").unwrap(), at(11));
     }
 
     #[test]
