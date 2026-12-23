@@ -1951,6 +1951,7 @@ composer:
   voice_empty: "La registrazione vocale è vuota"
   voice_upload_failed: "Caricamento del messaggio vocale non riuscito (registrazione salvata in %{path}): %{detail}"
   voice_send_failed: "Invio del messaggio vocale non riuscito (registrazione salvata in %{path}): %{detail}"
+  voice_save_failed: "Messaggio vocale inviato, ma salvataggio locale non riuscito (registrazione salvata in %{path}): %{detail}"
   voice_temp_failed: "Impossibile preparare la cartella temporanea privata per la registrazione: %{detail}"
   voice_stopped_early: "Il registratore vocale si è interrotto in anticipo (%{detail})"
   voice_start_failed: "Impossibile avviare il registratore vocale (ffmpeg): %{detail}"

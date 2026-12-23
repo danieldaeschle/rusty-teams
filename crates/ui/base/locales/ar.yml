@@ -1742,6 +1742,7 @@ composer:
   voice_empty: "التسجيل الصوتي فارغ"
   voice_upload_failed: "فشل رفع الملاحظة الصوتية (التسجيل محفوظ في %{path}): %{detail}"
   voice_send_failed: "فشل إرسال الملاحظة الصوتية (التسجيل محفوظ في %{path}): %{detail}"
+  voice_save_failed: "تم إرسال الملاحظة الصوتية، لكن فشل حفظها محليًا (التسجيل محفوظ في %{path}): %{detail}"
   voice_temp_failed: "تعذر إعداد مجلد مؤقت خاص للتسجيل: %{detail}"
   voice_stopped_early: "توقف مسجل الصوت مبكرًا (%{detail})"
   voice_start_failed: "تعذر بدء مسجل الصوت (ffmpeg): %{detail}"

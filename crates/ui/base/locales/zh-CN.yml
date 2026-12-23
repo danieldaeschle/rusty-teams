@@ -1951,6 +1951,7 @@ composer:
   voice_empty: "语音录音为空"
   voice_upload_failed: "语音上传失败（录音保留在 %{path}）：%{detail}"
   voice_send_failed: "语音发送失败（录音保留在 %{path}）：%{detail}"
+  voice_save_failed: "语音消息已发送，但本地保存失败（录音保留在 %{path}）：%{detail}"
   voice_temp_failed: "无法为录音准备私有临时目录：%{detail}"
   voice_stopped_early: "语音录制器提前停止（%{detail}）"
   voice_start_failed: "无法启动语音录制器（ffmpeg）：%{detail}"

@@ -213,6 +213,7 @@ impl Composer {
             let err_empty = crate::i18n::tr("composer.voice_empty");
             let err_upload = crate::i18n::tr("composer.voice_upload_failed");
             let err_send = crate::i18n::tr("composer.voice_send_failed");
+            let err_save = crate::i18n::tr("composer.voice_save_failed");
             cx.notify();
             let Some(session) = session else {
                 if let Some(mut child) = child {
@@ -349,7 +350,7 @@ impl Composer {
                         importance: store::MessageImportance::Normal,
                     };
                     store.upsert_messages(&[record]).map_err(|error| {
-                        err_send
+                        err_save
                             .replace("%{path}", &path.display().to_string())
                             .replace("%{detail}", &error.to_string())
                     })?;
