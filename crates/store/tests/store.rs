@@ -25,6 +25,35 @@ fn a_system_event_keeps_the_previous_unread_state() {
 }
 
 #[test]
+fn a_system_event_keeps_an_unread_state_only_until_the_chat_was_read() {
+    let store = Store::open_in_memory().unwrap();
+    let seeded = |id: &str, unread: bool| {
+        let mut chat = chat(id, "Planning", Some(at(5)));
+        chat.unread = unread;
+        chat.last_read_at = Some(at(3));
+        store.upsert_chats(&[chat]).unwrap();
+    };
+    let call = |id: &str, read_at: u32, unread: bool| {
+        let mut call = chat(id, "Planning", Some(at(12)));
+        call.last_event_system = true;
+        call.last_read_at = Some(at(read_at));
+        call.unread = unread;
+        store.upsert_chats(&[call]).unwrap();
+        store.chat(id).unwrap().unwrap().unread
+    };
+
+    // Read past the message that made the chat unread, on another device: it is read.
+    seeded("read", true);
+    assert!(!call("read", 13, false));
+    // Read before that message: it stays unread.
+    seeded("unread", true);
+    assert!(call("unread", 4, false));
+    // A call never makes a chat unread.
+    seeded("quiet", false);
+    assert!(!call("quiet", 4, true));
+}
+
+#[test]
 fn a_chat_picture_is_kept_until_a_source_that_knows_says_otherwise() {
     let store = Store::open_in_memory().unwrap();
     let picture =
@@ -268,6 +297,70 @@ fn an_upsert_without_links_keeps_the_stored_links() {
         .unwrap();
     let found = store.messages_by_id("c1", &["m1".to_owned()]).unwrap();
     assert_eq!(found["m1"].links_json, replaced.links_json);
+}
+
+#[test]
+fn a_message_read_again_with_its_sync_state_writes_nothing_unless_it_changed() {
+    let store = Store::open_in_memory().unwrap();
+    let write = |messages: &[MessageRecord]| {
+        store
+            .upsert_messages_with_sync_state("c1", messages, false, |_, _, _| ())
+            .unwrap()
+            .1
+    };
+    let first = write(&[message("c1", "m1", 1)]);
+    assert_eq!(first.added.len(), 1);
+    assert!(
+        store
+            .set_message_links("c1", "m1", r#"[{"url":"https://a.example"}]"#)
+            .unwrap()
+    );
+
+    // The read has no link previews, which the store keeps: nothing changed, though the stored
+    // row no longer equals the read.
+    let stored = store.messages_by_id("c1", &["m1".to_owned()]).unwrap();
+    assert_ne!(stored["m1"], message("c1", "m1", 1));
+    let again = write(&[message("c1", "m1", 1)]);
+    assert!(again.added.is_empty() && again.updated.is_empty());
+
+    let edited = MessageRecord {
+        body_html: "<p>edited</p>".to_owned(),
+        ..message("c1", "m1", 1)
+    };
+    let changed = write(&[edited]);
+    assert!(changed.added.is_empty());
+    assert_eq!(changed.updated.len(), 1);
+}
+
+#[test]
+fn a_chat_write_says_whether_the_store_holds_the_chat_differently() {
+    let store = Store::open_in_memory().unwrap();
+    let chat = ChatRecord {
+        id: "c1".to_owned(),
+        title: "Plan".to_owned(),
+        ..ChatRecord::default()
+    };
+    assert!(
+        store
+            .upsert_chats_changed(std::slice::from_ref(&chat))
+            .unwrap()
+    );
+    assert!(
+        !store
+            .upsert_chats_changed(std::slice::from_ref(&chat))
+            .unwrap()
+    );
+    // A picture from a listing that does not know it is not taken: nothing changed.
+    let unknown_picture = ChatRecord {
+        picture_url: Some("https://example.invalid/p.png".to_owned()),
+        ..chat.clone()
+    };
+    assert!(!store.upsert_chats_changed(&[unknown_picture]).unwrap());
+    let renamed = ChatRecord {
+        title: "Planning".to_owned(),
+        ..chat
+    };
+    assert!(store.upsert_chats_changed(&[renamed]).unwrap());
 }
 
 #[test]
@@ -1487,6 +1580,50 @@ fn fts5_is_available_and_matches_prefixes_with_highlights() {
     let scoped = store.search_messages("budget", Some("c1"), 10).unwrap();
     assert_eq!(ids_of(&scoped), ["m1"]);
     assert_eq!(store.search_messages("budget", None, 1).unwrap().len(), 1);
+}
+
+#[test]
+fn a_better_match_comes_first_and_a_newer_one_wins_between_equals() {
+    let store = search_store();
+    let now = chrono::Utc::now();
+    let sent = |id: &str, days_ago: i64, body: &str| MessageRecord {
+        created_at: now - chrono::Duration::days(days_ago),
+        ..html_message("c1", id, 1, "Ada Example", body)
+    };
+    let long = "a long note about lunch, parking, badges and the plants that names the budget once";
+    store
+        .upsert_messages(&[
+            sent("long", 40, long),
+            sent("short-old", 60, "budget draft"),
+            sent("short-new", 0, "budget final"),
+            sent("other", 1, "lunch"),
+        ])
+        .unwrap();
+    assert_eq!(
+        ids_of(&store.best_messages("budget", 10).unwrap()),
+        ["short-new", "short-old", "long"]
+    );
+    assert_eq!(
+        ids_of(&store.best_messages("budget", 1).unwrap()),
+        ["short-new"]
+    );
+    assert!(store.best_messages("b", 10).unwrap().is_empty());
+}
+
+#[test]
+fn a_language_named_by_one_letter_finds_only_its_messages() {
+    let store = search_store();
+    let bodies = ["C# guide", "learn C++", "plan C", "coffee", "guide"];
+    let messages = bodies.map(|body| html_message("c1", body, 1, "Carl Example", body));
+    store.upsert_messages(&messages).unwrap();
+    let found = |query| {
+        let hits = store.best_messages(query, 10).unwrap();
+        ids_of(&hits).join(", ")
+    };
+    assert_eq!(found("c#"), "C# guide");
+    assert_eq!(found("(C++)"), "learn C++");
+    assert_eq!(found("c# gui"), "C# guide");
+    assert_eq!(found("c++ gui"), "");
 }
 
 fn ids_of(hits: &[store::SearchHit]) -> Vec<&str> {

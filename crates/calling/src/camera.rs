@@ -8,8 +8,8 @@ use libwebrtc::native::yuv_helper::{abgr_to_i420, nv12_to_i420, yuy2_to_i420};
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _};
 use nokhwa::pixel_format::RgbAFormat;
 use nokhwa::utils::{
-    ApiBackend, CameraFormat, CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType,
-    Resolution,
+    ApiBackend, CameraFormat, CameraIndex, ControlValueSetter, FrameFormat, KnownCameraControl,
+    PERSON_MASK_CONTROL, RequestedFormat, RequestedFormatType, Resolution,
 };
 use nokhwa::{Camera, query};
 use zune_core::bytestream::ZCursor;
@@ -20,8 +20,9 @@ use zune_jpeg::JpegDecoder;
 use crate::blur::BlurSettings;
 use crate::capture::{Capture, StopSlot};
 use crate::devices::{DeviceChoice, DeviceEntry};
-use crate::effects::EffectsThread;
+use crate::effects::{CameraMask, EffectsThread};
 use crate::error::{Error, Result};
+use crate::mask::Mask;
 use crate::video_quality::VideoQuality;
 
 const RETRY_PAUSE: Duration = Duration::from_millis(20);
@@ -898,11 +899,13 @@ impl CameraBinding {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum CameraStart {
     Off,
     Saved,
     Preview(CameraBinding),
+    /// The join preview's camera, already open.
+    Running(crate::running_camera::RunningCamera),
 }
 
 /// An ordinary selection follows the system default if missing. A preview
@@ -1761,6 +1764,55 @@ fn direct_i420(
     }
 }
 
+/// Asks the camera for the person mask Windows computes, only while something needs it.
+struct SystemMask {
+    offered: bool,
+    on: bool,
+}
+
+impl SystemMask {
+    fn new() -> Self {
+        SystemMask {
+            offered: cfg!(windows),
+            on: false,
+        }
+    }
+
+    fn follow(
+        &mut self,
+        wanted: bool,
+        set: impl FnOnce(bool) -> std::result::Result<(), nokhwa::NokhwaError>,
+    ) {
+        if !self.offered || wanted == self.on {
+            return;
+        }
+        match set(wanted) {
+            Ok(()) => self.on = wanted,
+            Err(_) => {
+                self.offered = false;
+                self.on = false;
+            }
+        }
+    }
+
+    /// A frame that `fit_widescreen` crops no longer matches its mask. A frame from before the
+    /// camera was asked counts as `Missing`, so our own model is not loaded for nothing.
+    fn of_frame(
+        &self,
+        mask: Option<nokhwa::buffer::PersonMask>,
+        (width, height): (u32, u32),
+    ) -> CameraMask {
+        if !self.offered || width * ASPECT_HEIGHT != height * ASPECT_WIDTH {
+            return CameraMask::None;
+        }
+        mask.filter(|mask| mask.cells.len() == mask.width * mask.height)
+            .map_or(CameraMask::Missing, |mask| {
+                let values = mask.cells.iter().map(|&cell| f32::from(cell) / 255.);
+                CameraMask::Ready(Mask::new(mask.width, mask.height, values.collect()).into_tight())
+            })
+    }
+}
+
 enum OpenCamera {
     Nokhwa(Camera),
     #[cfg(windows)]
@@ -2024,6 +2076,8 @@ fn start_camera_with_dshow(
         }
         on_opened(opened);
         let delivered_stats = stats.clone();
+        let mask_settings = blur.clone();
+        let mut system_mask = SystemMask::new();
         let effects = match EffectsThread::spawn(blur, move |buffer| {
             delivered_stats.note_delivered();
             let _ = thread_deliver.with(|deliver| deliver(buffer));
@@ -2051,11 +2105,17 @@ fn start_camera_with_dshow(
             // `Some(reason)` ends the capture with a failure.
             let stalled = in_autorelease_pool(|| {
                 let asked = Instant::now();
-                let (wait, buffer, decode) = match &mut camera {
+                let (wait, buffer, decode, camera_mask) = match &mut camera {
                     OpenCamera::Nokhwa(nokhwa_camera) => {
+                        system_mask.follow(mask_settings.wants_mask(), |on| {
+                            nokhwa_camera.set_camera_control(
+                                KnownCameraControl::Other(PERSON_MASK_CONTROL),
+                                ControlValueSetter::Boolean(on),
+                            )
+                        });
                         let read = nokhwa_camera.frame();
                         progress.reads.fetch_add(1, Ordering::Relaxed);
-                        let frame = match read {
+                        let mut frame = match read {
                             Ok(frame) => frame,
                             Err(error) => {
                                 stats.note_failed_read();
@@ -2108,7 +2168,9 @@ fn start_camera_with_dshow(
                                 i420_from_rgba(&decoded.into_raw(), width, height)
                             }
                         };
-                        (wait, buffer, started.elapsed())
+                        let camera_mask =
+                            system_mask.of_frame(frame.take_person_mask(), (width, height));
+                        (wait, buffer, started.elapsed(), camera_mask)
                     }
                     #[cfg(windows)]
                     OpenCamera::DirectShow(dshow_camera) => {
@@ -2178,7 +2240,7 @@ fn start_camera_with_dshow(
                         waited = Duration::ZERO;
                         had_frame = true;
                         progress.had_frame.store(true, Ordering::Relaxed);
-                        (wait, buffer, started.elapsed())
+                        (wait, buffer, started.elapsed(), CameraMask::None)
                     }
                 };
                 let started = Instant::now();
@@ -2189,7 +2251,7 @@ fn start_camera_with_dshow(
                     fit: started.elapsed(),
                 };
                 stats.note_frame(times, flat_luma(&buffer));
-                effects.submit(buffer);
+                effects.submit_with_mask(buffer, camera_mask);
                 None
             });
             if let Some(reason) = stalled {
@@ -2248,6 +2310,57 @@ pub fn camera_entries(cameras: &[CameraDevice]) -> Vec<DeviceEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_mask_is_asked_for_once_and_given_up_on_cameras_without_one() {
+        let failed = || nokhwa::NokhwaError::GeneralError("none".into());
+        let mut mask = SystemMask {
+            offered: true,
+            on: false,
+        };
+        mask.follow(false, |_| panic!("nothing to change"));
+        assert!(matches!(
+            mask.of_frame(None, (1280, 720)),
+            CameraMask::Missing
+        ));
+        mask.follow(true, |on| {
+            assert!(on);
+            Ok(())
+        });
+        mask.follow(true, |_| panic!("already on"));
+        mask.follow(false, |on| {
+            assert!(!on);
+            Ok(())
+        });
+        mask.follow(true, |_| Err(failed()));
+        mask.follow(true, |_| panic!("this camera has none"));
+        assert!(matches!(mask.of_frame(None, (1280, 720)), CameraMask::None));
+    }
+
+    #[test]
+    fn a_system_mask_belongs_to_an_uncropped_frame() {
+        let mask = SystemMask {
+            offered: true,
+            on: true,
+        };
+        let cells = |count| nokhwa::buffer::PersonMask {
+            width: 2,
+            height: 1,
+            cells: vec![255; count],
+        };
+        let CameraMask::Ready(ready) = mask.of_frame(Some(cells(2)), (1280, 720)) else {
+            panic!("the mask fits");
+        };
+        assert_eq!((ready.values, ready.tight), (vec![1., 1.], true));
+        assert!(matches!(
+            mask.of_frame(Some(cells(2)), (640, 480)),
+            CameraMask::None
+        ));
+        assert!(matches!(
+            mask.of_frame(Some(cells(1)), (1280, 720)),
+            CameraMask::Missing
+        ));
+    }
 
     #[test]
     fn a_camera_plugged_in_or_out_is_noticed_once() {

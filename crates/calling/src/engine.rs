@@ -72,6 +72,7 @@ pub fn calling_realtime_config(ringable: bool, instance: InstanceNames) -> Realt
         instance,
         forward_callbacks: true,
         ringable,
+        outlast_refused_login: true,
         ..RealtimeConfig::default()
     }
 }
@@ -644,6 +645,14 @@ impl CallEngine {
         });
     }
 
+    /// Gets a meeting join ready while the user still looks at the preview. It does not hold up
+    /// other calls, and nobody in the meeting sees it before the click.
+    pub fn prepare_meeting(&self, target: MeetingTarget) -> crate::PreparedCall {
+        let (prepared, control) = crate::PreparedCall::new();
+        self.start_call_on(CallSpec::Meeting(target), true, false, control);
+        prepared
+    }
+
     pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {
         let commands = self
             .inner
@@ -1053,6 +1062,11 @@ mod tests {
         assert!(calling_realtime_config(true, calling_instance_names()).ringable);
         assert!(!calling_realtime_config(false, calling_instance_names()).ringable);
         assert!(calling_realtime_config(true, calling_instance_names()).forward_callbacks);
+    }
+
+    #[test]
+    fn the_call_socket_outlasts_a_refused_login() {
+        assert!(calling_realtime_config(true, calling_instance_names()).outlast_refused_login);
     }
 
     struct DummyTransport;

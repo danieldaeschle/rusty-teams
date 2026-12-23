@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -60,6 +60,8 @@ pub struct HostState {
     pub ready: bool,
     pub failure: Option<String>,
     pub urls: HashMap<App, String>,
+    /// Apps whose current URL is a sign-in page according to `SignInGate` provenance.
+    pub(crate) sign_in_pending: HashSet<App>,
     /// Counts finished view loads and wakes, so a waiter tells an outcome from a url change.
     pub settled: u64,
 }
@@ -233,7 +235,8 @@ impl Transport for WebViewTransport {
         Box::pin(async move {
             let state = self.state.borrow();
             Ok(Diagnosis {
-                login_pending: state.urls.values().any(|url| is_login_url(url)),
+                login_pending: state.urls.values().any(|url| is_login_url(url))
+                    || apps.iter().any(|app| state.sign_in_pending.contains(app)),
                 app_tab_open: state.ready && apps.iter().any(|app| state.urls.contains_key(app)),
             })
         })
@@ -528,6 +531,38 @@ mod tests {
         let diagnosis = ui.transport.diagnose(&App::ALL).await.unwrap();
         assert!(diagnosis.login_pending);
         assert!(diagnosis.app_tab_open);
+    }
+
+    #[tokio::test]
+    async fn diagnose_sees_a_federated_idp_only_with_provenance() {
+        let ui = fake_ui();
+        ui.state
+            .send_replace(ready(&[(App::Teams, "https://idp.example.org/adfs/ls/")]));
+        let without_provenance = ui.transport.diagnose(&App::ALL).await.unwrap();
+        assert!(!without_provenance.login_pending);
+        assert!(without_provenance.app_tab_open);
+
+        let mut with_pending = ready(&[(App::Teams, "https://idp.example.org/adfs/ls/")]);
+        with_pending.sign_in_pending.insert(App::Teams);
+        ui.state.send_replace(with_pending);
+        let with_provenance = ui.transport.diagnose(&App::ALL).await.unwrap();
+        assert!(with_provenance.login_pending);
+        assert!(with_provenance.app_tab_open);
+
+        let personal = ui.transport.diagnose(&App::PERSONAL).await.unwrap();
+        assert!(!personal.login_pending);
+    }
+
+    #[tokio::test]
+    async fn diagnose_keeps_work_login_pending_for_personal_handoff() {
+        let ui = fake_ui();
+        ui.state.send_replace(ready(&[(
+            App::Teams,
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+        )]));
+        let personal = ui.transport.diagnose(&App::PERSONAL).await.unwrap();
+        assert!(personal.login_pending);
+        assert!(!personal.app_tab_open);
     }
 
     #[tokio::test]

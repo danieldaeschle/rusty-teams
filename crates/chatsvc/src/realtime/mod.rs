@@ -46,6 +46,9 @@ pub struct RealtimeConfig {
     pub native: bool,
     /// Wakes the native reconnect backoff early, e.g. from the banner's Retry action.
     pub retry: Option<Arc<Notify>>,
+    /// Keeps the native client trying while Microsoft refuses the login, for a caller that does
+    /// not start a new client itself. Otherwise the refusal ends the event stream.
+    pub outlast_refused_login: bool,
 }
 
 /// Page globals of one Trouter client; a second client in the same tab needs its own names.
@@ -82,6 +85,7 @@ impl Default for RealtimeConfig {
             initially_active: false,
             native: std::env::var_os("TEAMS_PAGE_TROUTER").is_none(),
             retry: None,
+            outlast_refused_login: false,
         }
     }
 }

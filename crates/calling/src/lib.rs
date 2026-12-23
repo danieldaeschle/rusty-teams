@@ -37,6 +37,8 @@ pub mod host_load;
 pub mod join;
 pub mod latest;
 pub mod level;
+#[cfg(target_os = "macos")]
+mod loopback_macos;
 #[cfg(windows)]
 mod loopback_windows;
 pub mod luma_effects;
@@ -70,6 +72,7 @@ pub mod relay;
 pub mod renegotiation;
 pub mod ring;
 pub mod roster;
+pub mod running_camera;
 pub mod screen;
 pub mod sdp;
 pub mod segmentation;
@@ -101,7 +104,7 @@ pub(crate) mod win_timer;
 pub use audio_io::AudioMode;
 pub use background::{BackgroundCache, BackgroundChoice, BackgroundPicture, DefaultBackground};
 pub use breakout::BreakoutMove;
-pub use call::{AcceptMode, CallOptions, CallReport, CallSpec, run_test_call};
+pub use call::{AcceptMode, CallOptions, CallReport, CallSpec, Click, PreparedCall, run_test_call};
 pub use camera::{CameraCaptureStats, CameraDevice, camera_entries};
 pub use captions::{CaptionEntry, CaptionState, SPOKEN_LANGUAGES};
 pub use control::{

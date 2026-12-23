@@ -990,6 +990,24 @@ pub fn translated_spans(
     linked_message_spans_with(&translated, &|_| None, forward_header)
 }
 
+/// A reply carries its own copy of the quoted sender's name, which can be wrong for a bot. Each quote with a name shows `sender_name(message_id)` when known instead.
+pub fn rename_quoted_senders<'a>(
+    spans: &mut [Span],
+    sender_name: impl Fn(&str) -> Option<&'a str>,
+) {
+    for span in spans {
+        if let Span::Quote {
+            message_id: Some(message_id),
+            children,
+        } = span
+            && let Some(Span::Bold(shown)) = children.first_mut()
+            && let Some(name) = sender_name(message_id)
+        {
+            *shown = vec![Span::Text(name.to_owned())];
+        }
+    }
+}
+
 fn link_user_mentions(spans: &mut [Span], infos: &[MentionInfo]) {
     for span in spans {
         match span {

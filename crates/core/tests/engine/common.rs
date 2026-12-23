@@ -151,6 +151,9 @@ pub(crate) struct Fake {
     pub(crate) missing_mention_scopes: bool,
     pub(crate) horizons: Mutex<Vec<chatsvc::MemberHorizon>>,
     pub(crate) horizon_calls: Mutex<usize>,
+    pub(crate) horizons_fail: Mutex<bool>,
+    pub(crate) pause_horizons_at:
+        Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
     pub(crate) thread_activities: Mutex<Vec<chatsvc::ThreadActivity>>,
     pub(crate) apps: Mutex<Vec<chatsvc::ChatApp>>,
     pub(crate) app_calls: Mutex<usize>,
@@ -1212,7 +1215,16 @@ impl Remote for Handle {
         _conversation_id: &str,
     ) -> Result<Vec<chatsvc::MemberHorizon>> {
         *self.horizon_calls.lock().unwrap() += 1;
-        Ok(self.horizons.lock().unwrap().clone())
+        if *self.horizons_fail.lock().unwrap() {
+            return Err(Error::Unsupported("forced failure"));
+        }
+        let answer = self.horizons.lock().unwrap().clone();
+        let gate = self.pause_horizons_at.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
+        Ok(answer)
     }
 
     async fn forward_messages(
@@ -1562,10 +1574,14 @@ impl Remote for Handle {
         if !configured.is_empty() {
             return Ok(configured);
         }
-        Ok(vec![
-            serde_json::from_value(json!({"id": "user-ada", "displayName": "Ada Example"}))
-                .unwrap(),
-        ])
+        let needle = query.trim().trim_start_matches('@').to_lowercase();
+        if !needle.is_empty() && "ada example".contains(&needle) {
+            return Ok(vec![
+                serde_json::from_value(json!({"id": "user-ada", "displayName": "Ada Example"}))
+                    .unwrap(),
+            ]);
+        }
+        Ok(Vec::new())
     }
 }
 pub(crate) fn engine_with(fake: &Arc<Fake>, config: SyncConfig) -> SyncEngine<Handle> {

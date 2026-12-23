@@ -432,7 +432,7 @@ impl HelpView {
             ))
             .child(control_row(
                 tr("settings.help.platform"),
-                format!("{} / {} / {}", info.os, info.arch, info.session),
+                info.platform(),
                 div(),
             ))
             .child(control_row(

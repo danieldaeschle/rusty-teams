@@ -592,14 +592,14 @@ impl Signaling {
         &self,
         subscribed: &Conversation,
         invitation: &Invitation<'_>,
+        prepared: bool,
     ) -> Result<Conversation> {
+        let mut body = epconv_body(invitation);
+        if prepared {
+            body["endpointState"]["endpointProperties"][PREHEAT] = json!(1);
+        }
         let response = self
-            .send_traced(
-                "POST join",
-                Method::Post,
-                &subscribed.controller,
-                epconv_body(invitation),
-            )
+            .send_traced("POST join", Method::Post, &subscribed.controller, body)
             .await?;
         Ok(joined_conversation(subscribed, &response.body))
     }
@@ -616,16 +616,34 @@ impl Signaling {
         from: &Participant,
         muted: bool,
     ) -> Result<()> {
-        let body = json!({
+        let body = self.endpoint_state_body(from, muted);
+        let url = conversation.link("updateEndpointState")?;
+        self.post_json("POST updateEndpointState", url, body).await
+    }
+
+    /// Makes a prepared join a real one: from here on the others see the user.
+    pub async fn enter_prepared(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        muted: bool,
+    ) -> Result<()> {
+        let mut body = self.endpoint_state_body(from, muted);
+        body["endpointState"]["endpointProperties"][PREHEAT] = json!(0);
+        let url = conversation.link("updateEndpointState")?;
+        self.post_json("POST updateEndpointState, join", url, body)
+            .await
+    }
+
+    fn endpoint_state_body(&self, from: &Participant, muted: bool) -> Value {
+        json!({
             "from": from.wire(),
             "endpointState": {
                 "endpointStateSequenceNumber": self.next_endpoint_sequence(),
                 "endpointProperties": {"additionalEndpointProperties": {"infoShownInReportMode": "FullInformation"}},
                 "state": {"isMuted": muted},
             },
-        });
-        let url = conversation.link("updateEndpointState")?;
-        self.post_json("POST updateEndpointState", url, body).await
+        })
     }
 
     fn next_state_sequence(&self) -> u32 {
@@ -1255,6 +1273,9 @@ fn conversation_properties() -> Value {
         "enableGroupCallMeetupGeneration": false,
     })
 }
+
+/// 1 while the user is still in the join preview, 0 with the click.
+const PREHEAT: &str = "preheatProperties";
 
 pub(crate) fn endpoint_state() -> Value {
     json!({
