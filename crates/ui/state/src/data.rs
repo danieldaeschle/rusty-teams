@@ -912,7 +912,7 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
 
 /// The glyph to show for a section's Teams emoji metadata id, when one resolves.
 pub fn section_icon(emoji: Option<&str>) -> Option<&'static str> {
-    let resolved = app_base::emoticons::resolve(Some(emoji?), "")?;
+    let resolved = app_ui_kit::emoticons::resolve(Some(emoji?), "")?;
     Some(resolved.emoticon.unicode)
 }
 

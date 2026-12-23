@@ -2651,6 +2651,10 @@ rsvp:
 scheduled_toolbar:
   edit: "تحرير"
 section_dialog:
+  icon_add_tooltip: "إضافة رمز للقسم"
+  icon_change: "تغيير الرمز"
+  icon_menu_header: "رمز القسم"
+  icon_remove: "إزالة الرمز"
   name_placeholder: "اسم القسم"
   rename: "إعادة تسمية"
 share_bar:

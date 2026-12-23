@@ -49,6 +49,7 @@ use crate::sidebar_model::{
     team_channel_rows, team_hoisted, team_name_style, visible_channel_ids, visible_chat_ids,
     wants_older_chats,
 };
+use crate::emoticons;
 use crate::theme;
 use app_ui_kit::render::elements::{emoji_label, emoji_text};
 use gpui_kit::component::input::InputState;
@@ -1149,7 +1150,7 @@ impl SidebarView {
                         .flex_none()
                         .text_size(px(14.))
                         .font_family(theme::EMOJI_FONT_FAMILY)
-                        .child(app_base::emoticons::emoji_presentation(glyph)),
+                        .child(emoticons::emoji_presentation(glyph)),
                 )
             })
             .child(

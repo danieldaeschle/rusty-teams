@@ -2265,6 +2265,7 @@ fn folder_record(folder: &Folder) -> FolderRecord {
         expanded: folder.expanded,
         sort_type: folder.sort_type.clone(),
         conversation_ids: folder.conversation_ids.clone(),
+        emoji: folder.emoji.clone(),
     }
 }
 

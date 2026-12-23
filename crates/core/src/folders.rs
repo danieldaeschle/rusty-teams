@@ -957,10 +957,8 @@ impl<R: Remote> SyncEngine<R> {
                 // cannot store its older answer over the reconciliation.
                 drop(write);
                 // A write can fail after Teams applied part of the change (for example a renamed
-                // section whose icon was rejected). Advance the fence before the recovery read so
-                // an older refresh cannot overwrite the recovered state, then reconcile the store
-                // with what Teams actually has before telling the UI the write failed.
-                self.note_folder_write();
+                // section whose icon was rejected). Reconcile the store with what Teams actually
+                // has before telling the UI the write failed.
                 let _ = self.refresh_folders().await;
                 return Err(error);
             }

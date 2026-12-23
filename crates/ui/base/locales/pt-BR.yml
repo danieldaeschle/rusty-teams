@@ -2651,6 +2651,10 @@ rsvp:
 scheduled_toolbar:
   edit: "Editar"
 section_dialog:
+  icon_add_tooltip: "Adicionar ícone à seção"
+  icon_change: "Alterar ícone"
+  icon_menu_header: "Ícone da seção"
+  icon_remove: "Remover ícone"
   name_placeholder: "Nome da seção"
   rename: "Renomear"
 share_bar:
