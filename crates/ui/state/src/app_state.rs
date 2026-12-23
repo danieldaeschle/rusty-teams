@@ -386,6 +386,8 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    /// A meeting link opened from another app before calls were ready, and since when.
+    pub link_waiting_for_calls: Option<(String, std::time::Instant)>,
     /// Teardown task for a withdrawn/replaced personal launcher so the next launch waits for it.
     personal_call_stop: Option<tokio::task::JoinHandle<()>>,
     #[cfg(test)]
@@ -703,6 +705,7 @@ impl AppState {
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            link_waiting_for_calls: None,
             personal_call_stop: None,
             #[cfg(test)]
             next_demo_call: None,
@@ -2859,6 +2862,7 @@ impl AppState {
                 if let Some(selection) = self.selection.clone() {
                     self.refresh_live_meeting(selection.conversation_id(), cx);
                 }
+                self.open_link_waiting_for_calls(cx);
             }
             BackendEvent::CallPresence(handle) => {
                 self.set_call_presence(handle);
@@ -3349,6 +3353,7 @@ impl AppState {
             remember_personal_cache_owner(&self.account, previous);
         }
         crate::account_context::clear_and_skip_profile_detection(&self.account);
+        self.link_waiting_for_calls = None;
         self.relaunch_process(cx, "switch account", false, true);
     }
 

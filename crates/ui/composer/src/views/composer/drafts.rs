@@ -135,6 +135,9 @@ impl Composer {
                 if composer.draft_writes.issued == sequence {
                     composer.saved_images = fingerprint.filter(|_| saved);
                 }
+                if saved && composer.draft_writes.issued == sequence {
+                    composer.draft_save = None;
+                }
                 if DraftWrites::latest(&check, sequence) {
                     composer
                         .app
@@ -213,6 +216,9 @@ impl Composer {
         };
         let saved = self.write_draft_now(write, cx);
         self.saved_images = fingerprint.filter(|_| saved);
+        if saved {
+            self.draft_save = None;
+        }
         saved
     }
 
@@ -265,6 +271,36 @@ impl Composer {
             if has_storable_draft || had_pending_save {
                 self.save_draft_now(cx);
             }
+        }
+    }
+
+    /// Returns whether a debounced draft save is still pending or failed to land.
+    pub fn has_unsaved_draft(&self) -> bool {
+        self.draft_save.is_some()
+    }
+
+    /// Reloads the stored draft for the current conversation if an external writer changed it.
+    pub fn reload_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A stored draft has no files: loading it would take the attached ones away.
+        if self.draft_save.is_some() || self.tray.has_chips() {
+            return;
+        }
+        let Some(key) = self.draft_key() else {
+            return;
+        };
+        let stored = self.app.read(cx).store.draft(&key).ok().flatten();
+        let current = self
+            .storable_draft(cx)
+            .and_then(|outgoing| encode(&outgoing));
+        let matches = match (stored, current) {
+            (Some(record), Some(local)) => {
+                record.payload == local.payload && record.images == local.images
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if !matches {
+            self.load_stored_draft(window, cx);
         }
     }
 

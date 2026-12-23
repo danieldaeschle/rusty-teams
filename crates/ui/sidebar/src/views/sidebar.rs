@@ -17,7 +17,7 @@ use store::{
 use teams_core::{ChatSection, FolderSort, team_avatar_key};
 
 use super::activity_panel::ActivityPanel;
-use super::avatar::{spec_avatar, team_avatar, with_presence};
+use super::avatar::{collect_missing_faces, spec_avatar, team_avatar, with_presence};
 use super::channel_menu::channel_menu;
 use super::chat_menu::{ChatMenuTarget, MenuContext, chat_menu};
 use super::create_channel_dialog::open_create_channel_dialog;
@@ -2633,31 +2633,6 @@ fn channel_activity(channel: &ChannelRecord) -> String {
             )
         })
         .unwrap_or_default()
-}
-
-fn collect_missing_faces(spec: &AvatarSpec, directory: &Directory, faces: &mut Vec<String>) {
-    match spec {
-        AvatarSpec::Single(face) | AvatarSpec::Bot(face) => {
-            if let Some(user_id) = face.user_id.as_deref()
-                && directory.needs_avatar(user_id)
-            {
-                faces.push(user_id.to_owned());
-            }
-        }
-        AvatarSpec::Pair(first, second) => {
-            if let Some(user_id) = first.user_id.as_deref()
-                && directory.needs_avatar(user_id)
-            {
-                faces.push(user_id.to_owned());
-            }
-            if let Some(user_id) = second.user_id.as_deref()
-                && directory.needs_avatar(user_id)
-            {
-                faces.push(user_id.to_owned());
-            }
-        }
-        AvatarSpec::Meeting | AvatarSpec::Muted => {}
-    }
 }
 
 fn with_spacer(list: Div, skipped_height: &mut f32) -> Div {

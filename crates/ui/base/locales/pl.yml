@@ -2677,6 +2677,7 @@ profile_card:
 quick_view:
   unknown_author: "Nieznany"
   unsave: "Usuń z zapisanych"
+  saved_detail_empty: "Gdy wybierzesz zapisaną wiadomość z czatu, pojawi się ona tutaj."
 reactions:
   choose_emoji: "Wybierz emoji"
   customize_description: "Kliknij reakcję poniżej, a potem wybierz emoji, które ją zastąpi."

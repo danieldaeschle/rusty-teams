@@ -2677,6 +2677,7 @@ profile_card:
 quick_view:
   unknown_author: "Inconnu"
   unsave: "Ne plus enregistrer"
+  saved_detail_empty: "Lorsque vous sélectionnez un message de conversation enregistré, il s'affiche ici."
 reactions:
   choose_emoji: "Choisir un emoji"
   customize_description: "Cliquez sur une réaction ci-dessous, puis choisissez l'emoji qui la remplacera."

@@ -163,8 +163,10 @@ impl ConversationView {
     /// The part of `open` that needs the conversation's rows on screen.
     fn finish_open(&mut self, cx: &mut Context<Self>) {
         self.start_fetch(cx);
-        // A meeting panel must not consume navigation meant for the main window.
-        if self.pinned_thread.is_none() {
+        if let Some((selection, message_id, root_id)) = self.saved_jump.take() {
+            self.jump_to_target(&selection, &message_id, root_id.as_deref(), cx);
+        } else if !self.pinned && self.pinned_thread.is_none() {
+            // A pinned or meeting panel must not consume navigation meant for the main window.
             self.apply_pending_jump(cx);
         }
     }
@@ -386,6 +388,36 @@ impl ConversationView {
         });
         cx.notify();
     }
+    /// Opens `selection` in a pinned conversation view and jumps to the saved message.
+    pub(crate) fn show_saved_message(
+        &mut self,
+        selection: Selection,
+        message_id: &str,
+        root_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = (!root_id.is_empty()).then_some(root_id);
+        let switching = self
+            .current
+            .as_ref()
+            .is_none_or(|current| current.selection != selection);
+        if switching || self.is_opening() {
+            self.saved_jump = Some((
+                selection.clone(),
+                message_id.to_owned(),
+                root.map(str::to_owned),
+            ));
+            if switching {
+                self.open(selection, window, cx);
+            }
+            return;
+        }
+        self.pane = ChannelPane::Posts;
+        self.channel_details_open = false;
+        self.jump_to_target(&selection, message_id, root, cx);
+    }
+
     pub(super) fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
         // A jump needs the rows; `finish_open` applies it once they land.
         if self.is_opening() {
@@ -401,14 +433,35 @@ impl ConversationView {
         }) else {
             return;
         };
-        let conversation_id = jump.selection.conversation_id();
-        if let (Selection::Channel(_), Some(root_id)) = (&jump.selection, jump.root_message_id)
+        self.jump_to_target(
+            &jump.selection,
+            &jump.message_id,
+            jump.root_message_id.as_deref(),
+            cx,
+        );
+    }
+
+    fn jump_to_target(
+        &mut self,
+        selection: &Selection,
+        message_id: &str,
+        root_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let conversation_id = selection.conversation_id();
+        if let (Selection::Channel(_), Some(root_id)) = (selection, root_id)
             && !root_id.is_empty()
-            && root_id != jump.message_id
+            && root_id != message_id
         {
-            self.jump_to_post(conversation_id, &root_id, Some(jump.message_id), true, cx);
+            self.jump_to_post(
+                conversation_id,
+                root_id,
+                Some(message_id.to_owned()),
+                true,
+                cx,
+            );
         } else {
-            self.jump_to_message(conversation_id, &jump.message_id, cx);
+            self.jump_to_message(conversation_id, message_id, cx);
         }
     }
     pub(super) fn jump_to_message(

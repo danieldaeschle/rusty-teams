@@ -2677,6 +2677,7 @@ profile_card:
 quick_view:
   unknown_author: Sconosciuto
   unsave: Rimuovi dai salvati
+  saved_detail_empty: "Quando selezioni un messaggio di chat salvato, verrà visualizzato qui."
 reactions:
   choose_emoji: "Scegli un'emoji"
   customize_description: "Fai clic su una reazione qui sotto, quindi scegli un'emoji con cui sostituirla."

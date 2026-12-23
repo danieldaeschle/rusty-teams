@@ -2677,6 +2677,7 @@ profile_card:
 quick_view:
   unknown_author: "Unbekannt"
   unsave: "Speichern aufheben"
+  saved_detail_empty: "Wenn Sie eine gespeicherte Chatnachricht auswählen, wird sie hier angezeigt."
 reactions:
   choose_emoji: "Emoji auswählen"
   customize_description: "Klicken Sie unten auf eine Reaktion und wählen Sie dann ein Emoji als Ersatz."

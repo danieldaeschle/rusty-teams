@@ -2677,6 +2677,7 @@ profile_card:
 quick_view:
   unknown_author: "未知"
   unsave: "取消儲存"
+  saved_detail_empty: "選取已儲存的聊天訊息後，它會顯示在這裡。"
 reactions:
   choose_emoji: "選擇表情符號"
   customize_description: "點選下方任一個心情回應，然後選擇要替換的表情符號。"

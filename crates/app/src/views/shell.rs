@@ -936,6 +936,7 @@ impl AppShell {
         calendar_open: bool,
         calls_open: bool,
         conversation_covered: bool,
+        quick_view_covered: bool,
         cx: &mut Context<Self>,
     ) {
         self.state.update(cx, |state, _| {
@@ -943,6 +944,9 @@ impl AppShell {
         });
         self.conversation.update(cx, |conversation, cx| {
             conversation.set_covered(conversation_covered, cx)
+        });
+        self.quick_pane.update(cx, |pane, cx| {
+            pane.set_covered(quick_view_covered, cx);
         });
         if self.calendar_shown != calendar_open {
             self.calendar_shown = calendar_open;
@@ -1823,6 +1827,7 @@ impl Render for AppShell {
             calendar_open,
             calls_open,
             calendar_open || calls_open || quick_view_open || manage_team_open,
+            calendar_open || calls_open || manage_team_open || !quick_view_open,
             cx,
         );
         let show_apps = rail_folded.then(|| self.show_apps_button(cx));

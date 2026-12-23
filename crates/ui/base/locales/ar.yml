@@ -2677,6 +2677,7 @@ profile_card:
 quick_view:
   unknown_author: "غير معروف"
   unsave: "إلغاء الحفظ"
+  saved_detail_empty: "عند تحديد رسالة دردشة محفوظة، ستظهر هنا."
 reactions:
   choose_emoji: "اختر إيموجي"
   customize_description: "انقر على رد فعل أدناه، ثم اختر إيموجي لاستبداله به."
