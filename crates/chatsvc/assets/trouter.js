@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = 9;
+  const VERSION = 10;
   const GLOBAL_NAME = '__chatsvcTrouter';
   const BINDING_NAME = '__chatsvcRealtime';
   const EPID_KEY = '__chatsvcEpid';
@@ -12,6 +12,7 @@
   const CALLING_REGISTRATION = {appId: 'SkypeSpacesWeb', templateKey: 'SkypeSpacesWeb_2.6'};
   const PING_MS = 30000;
   const SILENCE_LIMIT_MS = 100000;
+  const PROOF_WAIT_MS = 4000;
   const REREGISTER_MS = 40 * 60 * 1000;
   const CONNECT_TIMEOUT_MS = 20000;
   const MAX_BACKOFF_MS = 30000;
@@ -54,7 +55,7 @@
 
   const state = {
     token: null, host: null, registrar: REGISTRAR, epid: loadEpid(), socket: null, ready: false,
-    closed: false, activity: 'inactive', sentActivity: null, activityAckId: 0, activityTimer: null, activityResendTimer: null, pendingReplies: new Map(), ackCounter: 0, lastFrameAt: 0, registeredAt: 0, retry: 0, reconnectTimer: null, queue: [],
+    closed: false, activity: 'inactive', sentActivity: null, activityAckId: 0, activityTimer: null, activityResendTimer: null, proofTimer: null, connectTimer: null, pendingReplies: new Map(), ackCounter: 0, lastFrameAt: 0, registeredAt: 0, retry: 0, reconnectTimer: null, queue: [],
   };
 
   const flush = () => {
@@ -215,6 +216,10 @@
 
   const onFrame = async (socket, message) => {
     state.lastFrameAt = Date.now();
+    if (state.proofTimer) {
+      clearTimeout(state.proofTimer);
+      state.proofTimer = null;
+    }
     const packet = parseFrame(String(message.data));
     if (!packet) return;
     if (packet.type === '1') {
@@ -266,17 +271,61 @@
     }
   };
 
+  const dropDeadSocket = (socket) => {
+    if (state.socket !== socket) return;
+    clearTimeout(state.connectTimer);
+    state.connectTimer = null;
+    clearTimeout(state.proofTimer);
+    state.proofTimer = null;
+    state.socket = null;
+    state.ready = false;
+    clearTimeout(state.activityTimer);
+    clearTimeout(state.activityResendTimer);
+    if (!state.closed) status('disconnected', 'no_answer_to_probe');
+    try { socket.close(); } catch (error) {}
+    if (!state.closed) {
+      clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = null;
+      state.retry = 0;
+      connect();
+    }
+  };
+
+  const confirmAlive = () => {
+    if (state.closed) return;
+    if (!state.socket) {
+      clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = null;
+      state.retry = 0;
+      connect();
+      return;
+    }
+    if (!state.ready) return;
+    if (state.proofTimer) return;
+    const socket = state.socket;
+    if (socket.readyState !== 1) {
+      dropDeadSocket(socket);
+      return;
+    }
+    transmitActivity(true);
+    state.proofTimer = setTimeout(() => dropDeadSocket(socket), PROOF_WAIT_MS);
+  };
+
   const connect = () => {
     if (state.closed || state.socket || !state.token || !state.host) return;
     const socket = state.socket = new WebSocket(socketUrl());
     state.ready = false;
     state.lastFrameAt = Date.now();
-    const timer = setTimeout(() => { if (!state.ready) socket.close(); }, CONNECT_TIMEOUT_MS);
+    clearTimeout(state.connectTimer);
+    const timer = state.connectTimer = setTimeout(() => { if (!state.ready && state.socket === socket) socket.close(); }, CONNECT_TIMEOUT_MS);
     socket.onmessage = (message) => { onFrame(socket, message); };
     socket.onerror = () => {};
     socket.onclose = () => {
       clearTimeout(timer);
       if (state.socket !== socket) return;
+      state.connectTimer = null;
+      clearTimeout(state.proofTimer);
+      state.proofTimer = null;
       const wasReady = state.ready;
       state.socket = null;
       state.ready = false;
@@ -309,6 +358,8 @@
     state.closed = true;
     clearInterval(maintain);
     clearTimeout(state.reconnectTimer);
+    clearTimeout(state.connectTimer);
+    clearTimeout(state.proofTimer);
     clearTimeout(state.activityTimer);
     clearTimeout(state.activityResendTimer);
     for (const pending of state.pendingReplies.values()) clearTimeout(pending.timer);
@@ -342,6 +393,7 @@
     shutdown,
     setActivity,
     resendActivity: () => transmitActivity(false),
+    confirmAlive,
     reply: (id, status, body) => answer(id, status, body),
     stop: async () => {
       const ownsGlobal = window[GLOBAL_NAME] === api;

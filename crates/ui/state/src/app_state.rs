@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use chatsvc::{PresenceUpdate, Realtime, RealtimeConfig, RealtimeEvent, StatusKind, TypingEvent};
+use chatsvc::{
+    Confirmed, PresenceUpdate, Realtime, RealtimeConfig, RealtimeEvent, StatusKind, TypingEvent,
+};
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use store::account::Account;
@@ -1800,10 +1802,16 @@ impl AppState {
         }
         let generation = self.personal_realtime_generation;
         cx.spawn(async move |this, cx| {
+            let retry = Arc::new(tokio::sync::Notify::new());
+            let start_retry = retry.clone();
             // The Trouter client is built with Tokio timers and sockets, so it has to start on
             // the network runtime. The GPUI executor only waits for the result.
             let started = app_base::runtime::spawn(async move {
-                Realtime::start_with(&session, RealtimeConfig::personal()).await
+                let config = RealtimeConfig {
+                    retry: Some(start_retry),
+                    ..RealtimeConfig::personal()
+                };
+                Realtime::start_with(&session, config).await
             });
             let mut realtime = match started.await {
                 Ok(Ok(realtime)) => {
@@ -1836,7 +1844,54 @@ impl AppState {
                     return;
                 }
             };
-            while let Some(event) = realtime.recv().await {
+            let (forward_tx, mut forward_rx) =
+                tokio::sync::mpsc::unbounded_channel::<PersonalLoopEvent>();
+            let mut wake_rx = crate::wake::subscribe();
+            let bridge = app_base::runtime::spawn(async move {
+                let liveness = realtime.liveness();
+                let mut probe_task: Option<crate::wake::AbortOnDrop> = None;
+                let mut wake_open = true;
+                loop {
+                    tokio::select! {
+                        event = realtime.recv() => {
+                            let Some(event) = event else { break };
+                            if forward_tx.send(PersonalLoopEvent::Realtime(event)).is_err() {
+                                break;
+                            }
+                        }
+                        wake = crate::wake::next(&mut wake_rx), if wake_open => {
+                            let Some(wake_event) = wake else {
+                                wake_open = false;
+                                continue;
+                            };
+                            if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
+                                crate::diagnostics::record("wake: personal realtime probe skipped (already in flight)");
+                                continue;
+                            }
+                            let liveness = liveness.clone();
+                            let retry = retry.clone();
+                            let forward_tx = forward_tx.clone();
+                            probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
+                                let started = Instant::now();
+                                let outcome =
+                                    liveness.confirm_after_wake(crate::wake::CONFIRM_WAIT).await;
+                                crate::diagnostics::record(format!(
+                                    "wake: personal realtime probe {outcome:?} in {}ms (source={})",
+                                    started.elapsed().as_millis(),
+                                    wake_event.source
+                                ));
+                                if handle_personal_wake(&outcome, &retry) {
+                                    let _ = forward_tx.send(PersonalLoopEvent::Wake);
+                                }
+                            })));
+                        }
+                        _ = forward_tx.closed() => break,
+                    }
+                }
+                drop(probe_task);
+                realtime.stop().await;
+            });
+            while let Some(item) = forward_rx.recv().await {
                 let live = this
                     .update(cx, |state, _| {
                         state.personal_realtime_generation == generation
@@ -1846,27 +1901,50 @@ impl AppState {
                 if !live {
                     break;
                 }
-                match event {
-                    RealtimeEvent::Presence(updates) => {
+                match item {
+                    PersonalLoopEvent::Realtime(RealtimeEvent::Presence(updates)) => {
                         let _ = this.update(cx, |state, cx| {
                             state.apply_personal_presence(updates, generation, cx);
                         });
                     }
-                    RealtimeEvent::Status(status) if status.kind != StatusKind::Connected => {
+                    PersonalLoopEvent::Realtime(RealtimeEvent::Status(status))
+                        if status.kind != StatusKind::Connected =>
+                    {
                         crate::diagnostics::record(format!(
                             "personal realtime: {:?} {}",
                             status.kind, status.detail
                         ));
                     }
-                    _ => {}
+                    PersonalLoopEvent::Wake => {
+                        let _ = this.update(cx, |state, cx| {
+                            state.handle_personal_realtime_wake(generation, cx);
+                        });
+                    }
+                    PersonalLoopEvent::Realtime(_) => {}
                 }
             }
-            let _ = app_base::runtime::spawn(async move {
-                realtime.stop().await;
-            })
-            .await;
+            drop(forward_rx);
+            let _ = bridge.await;
+            let _ = this.update(cx, |state, _| {
+                state.finish_personal_realtime(generation);
+            });
         })
         .detach();
+    }
+
+    fn handle_personal_realtime_wake(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.personal_realtime_generation != generation || self.personal_session.is_none() {
+            return;
+        }
+        // Force a fresh read: monotonic time may pause during sleep, making cached presence
+        // timestamps look newer than they are.
+        self.refresh_requested_presence_inner(true, cx);
+    }
+
+    fn finish_personal_realtime(&mut self, generation: u64) {
+        if self.personal_realtime_generation == generation {
+            self.personal_realtime_started = false;
+        }
     }
 
     pub fn presence_pushed(&self) -> bool {
@@ -1881,9 +1959,28 @@ impl AppState {
     }
 
     pub fn request_presence(&mut self, user_ids: Vec<String>, cx: &mut Context<Self>) {
+        self.request_presence_inner(user_ids, false, cx);
+    }
+
+    fn request_presence_inner(
+        &mut self,
+        user_ids: Vec<String>,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
         let now = Instant::now();
         let pushed = self.live == LiveState::Live;
-        let wanted = self.directory.stale_presence(user_ids, now, pushed);
+        let wanted = if force {
+            let mut seen = HashSet::new();
+            user_ids
+                .into_iter()
+                .filter(|user_id| {
+                    !self.directory.presence_pending(user_id) && seen.insert(user_id.clone())
+                })
+                .collect()
+        } else {
+            self.directory.stale_presence(user_ids, now, pushed)
+        };
         if wanted.is_empty() {
             return;
         }
@@ -1986,6 +2083,10 @@ impl AppState {
     /// Refreshes presence for contacts already shown in the app (including while minimized
     /// or closed to tray, when GPUI stops rendering frames that would trigger `request_presence`).
     pub fn refresh_requested_presence(&mut self, cx: &mut Context<Self>) {
+        self.refresh_requested_presence_inner(false, cx);
+    }
+
+    fn refresh_requested_presence_inner(&mut self, force: bool, cx: &mut Context<Self>) {
         if self.engine.is_none()
             && !self
                 .personal_session
@@ -2006,9 +2107,14 @@ impl AppState {
                 ids.push(person.user_id.clone());
             }
         }
-        let stale =
+        let stale: Vec<String> = if force {
+            ids.into_iter()
+                .filter(|user_id| !self.directory.presence_pending(user_id))
+                .collect()
+        } else {
             self.directory
-                .stale_presence(ids, Instant::now(), self.live == LiveState::Live);
+                .stale_presence(ids, Instant::now(), self.live == LiveState::Live)
+        };
         if stale.is_empty() {
             return;
         }
@@ -2038,7 +2144,7 @@ impl AppState {
                             return;
                         }
                         for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
-                            state.request_presence(batch.to_vec(), cx);
+                            state.request_presence_inner(batch.to_vec(), force, cx);
                         }
                     });
                 })
@@ -2046,12 +2152,12 @@ impl AppState {
                 return;
             }
             for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
-                self.request_presence(batch.to_vec(), cx);
+                self.request_presence_inner(batch.to_vec(), force, cx);
             }
             return;
         }
         for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS) {
-            self.request_presence(batch.to_vec(), cx);
+            self.request_presence_inner(batch.to_vec(), force, cx);
         }
     }
 
@@ -4292,6 +4398,78 @@ mod tests {
             cx.update(|cx| app.read(cx).typing.names("c1")),
             vec!["Ada Lovelace".to_owned()]
         );
+    }
+
+    #[tokio::test]
+    async fn personal_realtime_wake_handles_unsupported_without_panic() {
+        use super::{Confirmed, handle_personal_wake};
+        let retry = Arc::new(tokio::sync::Notify::new());
+        assert!(handle_personal_wake(&Confirmed::Unsupported, &retry));
+        tokio::time::timeout(std::time::Duration::from_millis(50), retry.notified())
+            .await
+            .expect("retry notified on Unsupported wake");
+
+        assert!(handle_personal_wake(&Confirmed::Alive, &retry));
+        assert!(!handle_personal_wake(&Confirmed::Reconnected, &retry));
+    }
+
+    #[gpui_kit::test]
+    fn personal_realtime_wake_and_exit_ignore_stale_generations(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let session = super::test_engine(store.clone()).remote().session().clone();
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            state.personal_session = Some(session);
+            state.personal_realtime_started = true;
+            state.personal_realtime_generation = 2;
+            let alice = vec!["alice".to_owned()];
+            // Record a brand-new timestamp (simulating paused monotonic clock on wake).
+            state
+                .directory
+                .mark_presence_requested(&alice, Instant::now());
+            state
+                .directory
+                .set_presence("alice", crate::data::PresenceKind::Available);
+            state.directory.settle_presence(&alice);
+
+            // Stale generation wake/exit must not disturb active generation or trigger refresh.
+            state.handle_personal_realtime_wake(1, cx);
+            state.finish_personal_realtime(1);
+            assert!(state.personal_realtime_started);
+            assert!(!state.directory.presence_pending("alice"));
+
+            // Current generation wake forces refresh even when timestamp is fresh.
+            state.handle_personal_realtime_wake(2, cx);
+            assert!(state.directory.presence_pending("alice"));
+            // Revoke before the spawned task runs so it settles on the test thread without
+            // spawning onto `teams-net` (GPUI's test scheduler forbids cross-thread wakeups).
+            state.personal_session.as_ref().unwrap().revoke();
+
+            // Current generation exit clears started flag so recovery can restart.
+            state.finish_personal_realtime(2);
+            assert!(!state.personal_realtime_started);
+        });
+        cx.run_until_parked();
+    }
+}
+
+enum PersonalLoopEvent {
+    Realtime(RealtimeEvent),
+    Wake,
+}
+
+/// Returns whether personal presence should be refreshed after probing the personal Trouter client.
+/// Personal accounts use the in-page client, whose `liveness` always reports `Unsupported`;
+/// notifying `retry` runs `ensure_and_report()` and `confirmAlive()` (4 s probe + zero-backoff reconnect).
+fn handle_personal_wake(outcome: &Confirmed, retry: &tokio::sync::Notify) -> bool {
+    match outcome {
+        Confirmed::Unsupported => {
+            retry.notify_one();
+            true
+        }
+        Confirmed::Alive => true,
+        Confirmed::Reconnected | Confirmed::Unconfirmed => false,
     }
 }
 

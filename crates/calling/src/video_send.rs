@@ -658,6 +658,10 @@ impl LocalVideo {
         self.blur.take_unavailable()
     }
 
+    pub fn drain_compositor_events(&self) -> Vec<String> {
+        self.blur.drain_compositor_events()
+    }
+
     pub fn blur_average_ms(&self) -> Option<f32> {
         (self.camera_on() && self.blur.active()).then(|| self.blur.average_ms())
     }
@@ -1192,6 +1196,12 @@ impl LocalVideo {
         let mut line = self.camera_stats.summary()?;
         if let Some(steps) = self.blur.take_steps_summary() {
             line.push_str(&steps);
+        } else if self.blur.enabled() {
+            line.push_str(if self.blur.composed_on_gpu() {
+                " effects compose=gpu"
+            } else {
+                " effects compose=cpu"
+            });
         }
         Some(line)
     }
@@ -2596,5 +2606,104 @@ mod tests {
 
         video.stop_camera();
         peer.close();
+    }
+
+    #[tokio::test]
+    async fn camera_capture_summary_reports_gpu_and_cpu_compose_backend_and_timing() {
+        use std::time::Duration;
+
+        let factory = PeerConnectionFactory::default();
+        let (updates, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video.camera_stats.set_format("1280x720 MJPG 30fps");
+
+        // Without background effects, no compose backend is emitted.
+        let plain = video
+            .camera_capture_summary()
+            .expect("camera summary present");
+        assert!(
+            !plain.contains("compose="),
+            "unexpected compose backend when effects off: {plain}"
+        );
+
+        // Background enabled, GPU composed with step timing.
+        video.set_background(true, None);
+        video.blur.set_composed_on_gpu(true);
+        video
+            .blur
+            .note_gpu_steps(Duration::from_millis(1), Duration::from_millis(4));
+        video.blur.set_inference(Duration::from_millis(3));
+        let gpu_line = video.camera_capture_summary().expect("gpu summary present");
+        assert!(
+            gpu_line.contains("compose=gpu"),
+            "expected compose=gpu: {gpu_line}"
+        );
+        assert!(
+            gpu_line.contains("gpu=4.0ms"),
+            "expected gpu timing: {gpu_line}"
+        );
+
+        // Background enabled, CPU fallback with step timing.
+        video.blur.set_composed_on_gpu(false);
+        video.blur.note_steps(
+            Duration::from_millis(1),
+            Duration::from_millis(2),
+            Duration::from_millis(6),
+        );
+        let cpu_line = video.camera_capture_summary().expect("cpu summary present");
+        assert!(
+            cpu_line.contains("compose=cpu"),
+            "expected compose=cpu: {cpu_line}"
+        );
+        assert!(
+            cpu_line.contains("matte=2.0ms") && cpu_line.contains("background=6.0ms"),
+            "expected CPU step timings: {cpu_line}"
+        );
+
+        // Background enabled with no new frames in this second still reports compose backend.
+        let idle_cpu = video
+            .camera_capture_summary()
+            .expect("idle summary present");
+        assert!(
+            idle_cpu.contains("compose=cpu"),
+            "expected compose=cpu when background active: {idle_cpu}"
+        );
+    }
+
+    #[tokio::test]
+    async fn compositor_events_drain_from_local_video_into_timeline() {
+        let factory = PeerConnectionFactory::default();
+        let (updates, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video
+            .blur
+            .push_compositor_event("active on Intel Arc (opened)");
+        video
+            .blur
+            .push_compositor_event("cooldown 15s (3 consecutive timeouts)");
+
+        let timeline = crate::timeline::Timeline::new(false);
+        crate::call::media_ticks::record_compositor_events(&video, &timeline);
+
+        let entries = timeline.entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].label, "camera compositor");
+        assert_eq!(entries[0].detail, "active on Intel Arc (opened)");
+        assert_eq!(entries[1].label, "camera compositor");
+        assert_eq!(entries[1].detail, "cooldown 15s (3 consecutive timeouts)");
+
+        // Subsequent drain records nothing new.
+        crate::call::media_ticks::record_compositor_events(&video, &timeline);
+        assert_eq!(timeline.entries().len(), 2);
     }
 }

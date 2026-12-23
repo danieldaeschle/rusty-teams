@@ -1228,7 +1228,7 @@ agents:
     note: Agent'lar iletiyi, göndereni ve en fazla 20 önceki iletiyi alır. Siz olmadan Teams'e hiçbir şey gönderilmez.
     on_this_computer: BU BİLGİSAYARDA
     scan_again: Yeniden tara
-    no_cli_found: Eklenmeyi bekleyen Claude, Copilot, Codex, Cursor veya Antigravity CLI yok.
+    no_cli_found: Eklenmeyi bekleyen Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness veya Hermes Agent CLI yok.
     agents_header: AGENT'LAR
     actions_header: EYLEMLER - MENÜDE BU SIRAYLA
     write_with: Şununla yaz
