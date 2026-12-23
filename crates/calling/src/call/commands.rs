@@ -6,13 +6,35 @@ use super::setup::{DriveState, DriveStep};
 use super::*;
 
 pub(super) fn tell_mixer_share(s: &mut DriveState, timeline: &Timeline) {
-    tell_share_update(
+    let replace_existing = s.share_takeover.should_replace(
+        &s.roster,
+        &s.own_mri,
+        &s.participant.endpoint_id,
+        &s.participant.participant_id,
+        s.content_share.as_ref(),
+    );
+    let request_id = tell_share_update(
         &s.remote,
         &s.media_links,
         &s.local_video,
+        replace_existing,
         &mut s.media_description_request,
         timeline,
     );
+    if s.local_video.share_live() {
+        if let Some(request_id) = request_id {
+            s.share_takeover.note_share_request(request_id);
+        }
+    } else {
+        s.share_takeover.on_local_share_stopped();
+    }
+}
+
+pub(super) fn tell_bound_mixer_share(s: &mut DriveState, timeline: &Timeline) {
+    if !s.local_video.share_live() {
+        return;
+    }
+    tell_mixer_share(s, timeline);
 }
 
 fn stop_mixer_camera(s: &mut DriveState, control: &CallControl, timeline: &Timeline) {
@@ -32,15 +54,39 @@ fn stop_mixer_camera(s: &mut DriveState, control: &CallControl, timeline: &Timel
     );
 }
 
-fn stop_mixer_share(
+pub(super) fn stop_mixer_share(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
 ) {
+    s.share_takeover.on_local_share_stopped();
+    s.share_carry = ShareCarry::Idle;
     s.local_video.stop_share();
-    if s.local_hold {
+    sync_stopped_share_audio(s, options, live, control, timeline);
+    clear_share(control);
+    tell_mixer_share(s, timeline);
+}
+
+fn sync_stopped_share_audio(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) {
+    let wanted = (!s.audio_disabled)
+        .then(|| {
+            software_wanted(
+                s.mic_settings,
+                s.share_sound_wanted,
+                &s.local_video,
+                live.audio.as_ref(),
+            )
+        })
+        .flatten();
+    if s.local_hold || s.audio_disabled || (s.mic.pending() && wanted.is_none()) {
         park_share_audio(
             &mut s.software_audio,
             &s.current.peer,
@@ -48,29 +94,36 @@ fn stop_mixer_share(
             control,
             timeline,
         );
-    } else {
-        sync_software_audio(
-            &s.factory,
-            options,
-            &s.input,
+        return;
+    }
+    if s.mic.pending() && s.software_audio.is_none() {
+        return;
+    }
+    let muted = s.muted || s.local_hold || s.hold_asked() || control.silence_waits(s.muted);
+    if muted {
+        // Silence the device track before `sync_software_audio` can restore it,
+        // so a racing queued mute or pending hold cannot briefly reopen audio.
+        silence_for_hold(
+            true,
             s.muted,
-            s.remote_audio.clone(),
-            &s.current.peer,
-            &s.track,
-            software_wanted(
-                s.mic_settings,
-                s.share_sound_wanted,
-                &s.local_video,
-                live.audio.as_ref(),
-            ),
-            false,
-            &mut s.software_audio,
-            control,
-            timeline,
+            live.audio.as_ref(),
+            s.software_audio.as_ref(),
         );
     }
-    clear_share(control);
-    tell_mixer_share(s, timeline);
+    sync_software_audio(
+        &s.factory,
+        options,
+        &s.input,
+        muted,
+        s.remote_audio.clone(),
+        &s.current.peer,
+        &s.track,
+        wanted,
+        false,
+        &mut s.software_audio,
+        control,
+        timeline,
+    );
 }
 
 pub(super) fn set_meeting_media_hold(
@@ -900,8 +953,20 @@ pub(super) async fn on_command(
                     control.send(CallUpdate::Notice(NOT_CONNECTED_FOR_VIDEO.into()));
                 }
             } else {
+                let was_sharing = s.local_video.share_live();
                 match s.local_video.start_share(&source) {
                     Ok(()) => {
+                        if !was_sharing {
+                            s.share_takeover.on_local_share_started(
+                                s.roster.other_screen_sharers(
+                                    &s.own_mri,
+                                    &s.participant.endpoint_id,
+                                    &s.participant.participant_id,
+                                ),
+                                s.content_share.as_ref(),
+                                &s.own_mri,
+                            );
+                        }
                         announce_share(control, &source);
                         tell_mixer_share(s, timeline);
                         sync_software_audio(

@@ -2,7 +2,7 @@
 //! state notifications are scripted; no account, camera or microphone is used.
 use super::*;
 use chatsvc::{Liveness, TrouterEndpoint};
-use serde_json::json;
+use serde_json::{Value, json};
 use session::{App, BoxFuture, Diagnosis, OpenedTab, SessionConfig, TabChannel, Transport};
 
 const LEG: &str = "https://teams.microsoft.com/original";
@@ -754,4 +754,513 @@ async fn a_cancelled_preview_leaves_without_ever_entering() {
     let requests = prepared_join(false).await;
     assert!(!requests.iter().any(|r| r.contains(ENDPOINT_STATE)));
     assert_eq!(requests.iter().filter(|r| r.contains(LEAVE)).count(), 1);
+}
+
+const UPDATE_MD: &str = "https://teams.microsoft.com/update-md";
+
+fn update_md_bodies(requests: &[String]) -> Vec<Value> {
+    requests
+        .iter()
+        .filter_map(|script| {
+            let url_pos = script.find(UPDATE_MD)?;
+            let tail = &script[url_pos..];
+            let body_key = tail.find(r#""body":"#)?;
+            let body_value = &tail[body_key + r#""body":"#.len()..];
+            let mut stream = serde_json::Deserializer::from_str(body_value).into_iter::<String>();
+            let raw_body = stream.next()?.ok()?;
+            serde_json::from_str::<Value>(&raw_body).ok()
+        })
+        .collect()
+}
+
+fn share_source() -> ShareSource {
+    ShareSource {
+        id: 1,
+        kind: ShareKind::Screen,
+        title: "Synthetic screen".into(),
+    }
+}
+
+fn roster_push(
+    call_id: &str,
+    request_id: i64,
+    sequence: u64,
+    participants: Value,
+) -> TrouterCallback {
+    TrouterCallback {
+        request_id,
+        content_encoding: None,
+        path: format!("callAgent/{call_id}/roster/conversation/rosterUpdate/"),
+        body: json!({
+            "type": "Delta",
+            "sequenceNumber": sequence,
+            "participants": participants,
+        })
+        .to_string(),
+    }
+}
+
+fn share_member(
+    version: u64,
+    endpoint_id: &str,
+    participant_id: &str,
+    direction: &str,
+    source_id: u32,
+    md_request_id: Option<u32>,
+) -> Value {
+    let mut stream = json!({
+        "type": "applicationsharing-video",
+        "direction": direction,
+        "sourceId": source_id,
+    });
+    if let Some(id) = md_request_id {
+        stream["mdRequestId"] = json!(id);
+    }
+    json!({
+        "version": version,
+        "state": "active",
+        "details": {"displayName": "Participant"},
+        "endpoints": {
+            (endpoint_id): {
+                "participantId": participant_id,
+                "call": {"mediaStreams": [stream]},
+            }
+        }
+    })
+}
+
+fn conference_answer_sdp(offered: &OfferedMedia) -> String {
+    let mut sdp = String::new();
+    let mut in_share = false;
+    for line in offered.signaled.sdp.lines() {
+        if line.starts_with("a=msid:")
+            || line.starts_with("a=ssrc")
+            || line.starts_with("a=x-ssrc-range:")
+        {
+            continue;
+        }
+        if line.starts_with("m=") {
+            in_share = false;
+        }
+        if line == "a=label:applicationsharing-video" {
+            in_share = true;
+        }
+        let rewritten = line
+            .replace("setup:actpass", "setup:active")
+            .replace("a=recvonly", "a=sendonly");
+        sdp.push_str(&rewritten);
+        sdp.push_str("\r\n");
+        if in_share && line == "a=label:applicationsharing-video" {
+            sdp.push_str("a=x-source-streamid:207\r\n");
+        }
+    }
+    sdp
+}
+
+async fn run_meeting_share_scenario(
+    listen_only: bool,
+    mut step: impl FnMut(
+        &mut setup::DriveState,
+        &mpsc::UnboundedSender<TrouterCallback>,
+        &mpsc::UnboundedSender<CallCommand>,
+        &mut Vec<CallUpdate>,
+        &Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> bool
+    + Send,
+) -> (Vec<CallUpdate>, Vec<Value>) {
+    let tab = Arc::new(MeetingTab::default());
+    let session = Session::with_transport(
+        tab.clone(),
+        SessionConfig {
+            native_http: false,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let (engine, _events, _stop) = CallEngine::with_endpoint(
+        session.clone(),
+        session,
+        EngineConfig::default(),
+        crate::signaling::SelfIdentity {
+            object_id: "local".into(),
+            display_name: "Demo".into(),
+        },
+        endpoint("before"),
+        Liveness::default(),
+        crate::signaling::EPCONV_URL,
+    );
+    let options = CallOptions {
+        audio: AudioMode::Silence,
+        video: VideoMode::Pattern,
+        relay_host: "127.0.0.1".into(),
+        reconnect_window: Duration::from_secs(120),
+        data_channel: false,
+        trace: false,
+        ..Default::default()
+    };
+    let plan = Plan::Outgoing(CallSpec::Meeting(MeetingTarget {
+        thread_id: "demo".into(),
+        message_id: None,
+        tenant_id: "tenant".into(),
+        organizer_id: "organizer".into(),
+        meeting_data: None,
+    }));
+    let (mut handle, mut control) = crate::control::call_channel();
+    let mut live = Live::default();
+    let mut state = CallState::Connecting;
+    let mut report = CallReport::default();
+    let timeline = Timeline::new(false);
+    let mut initialized = false;
+    let mut finished = false;
+    let mut updates = Vec::new();
+    let mut cb_tx: Option<mpsc::UnboundedSender<TrouterCallback>> = None;
+    let requests = tab.requests.clone();
+    let commands = handle.commands.clone();
+    let before_tick = |s: &mut setup::DriveState, _: &CallState| {
+        while let Ok(update) = handle.updates.try_recv() {
+            updates.push(update);
+        }
+        if finished {
+            return;
+        }
+        if !initialized {
+            initialized = true;
+            s.audio_disabled = listen_only;
+            let answer = conference_answer_sdp(s.offered.as_ref().expect("meeting offer"));
+            let (tx, rx) = mpsc::unbounded_channel();
+            s.callbacks = rx;
+            tx.send(TrouterCallback {
+                request_id: 0,
+                content_encoding: None,
+                path: format!("callAgent/{}/mixer/call/acceptance/", s.links.call_id()),
+                body: json!({
+                    "callAcceptance": {
+                        "mediaContent": {"blob": answer, "fromMixer": true},
+                        "links": {
+                            "callLeg": LEG,
+                            "updateMediaDescriptions": UPDATE_MD
+                        }
+                    }
+                })
+                .to_string(),
+            })
+            .unwrap();
+            queue_connections(&mut s.current, &[PeerConnectionState::Connected]);
+            cb_tx = Some(tx);
+            return;
+        }
+        if !s.remote_set || !s.local_video.share_sending() {
+            return;
+        }
+        if step(
+            s,
+            cb_tx.as_ref().expect("callback sender"),
+            &commands,
+            &mut updates,
+            &requests,
+        ) {
+            finished = true;
+            let _ = commands.send(CallCommand::Hangup);
+        }
+    };
+    let result = timeout(
+        Duration::from_secs(60),
+        drive(
+            &engine.inner,
+            &options,
+            &timeline,
+            &Arc::default(),
+            plan,
+            &mut live,
+            &mut control,
+            &mut state,
+            &mut report,
+            before_tick,
+        ),
+    )
+    .await;
+    while let Ok(update) = handle.updates.try_recv() {
+        updates.push(update);
+    }
+    for peer in &live.peers {
+        peer.close();
+    }
+    if let Some(broker) = live.broker {
+        broker.abort();
+    }
+    assert!(matches!(result, Ok(Ok(()))) && finished, "{result:?}");
+    let bodies = update_md_bodies(&tab.requests.lock().unwrap());
+    (updates, bodies)
+}
+
+#[tokio::test]
+async fn drive_meeting_share_takeover_sends_sendonly_with_replacement_context() {
+    let mut phase = 0u8;
+    let (updates, bodies) =
+        run_meeting_share_scenario(false, |s, cb_tx, commands, updates, requests| {
+            match phase {
+                0 => {
+                    cb_tx
+                        .send(roster_push(
+                            s.links.call_id(),
+                            1,
+                            2,
+                            json!({
+                                (s.own_mri.clone()): share_member(2, &s.participant.endpoint_id, &s.participant.participant_id, "recvonly", 101, Some(1)),
+                                "8:orgid:ana": share_member(2, "ep-ana", "leg-ana", "sendonly", 301, Some(1)),
+                            }),
+                        ))
+                        .unwrap();
+                    phase = 1;
+                }
+                1 if s.roster.screen_share(&s.own_mri) == Some(("8:orgid:ana".into(), 301)) => {
+                    commands.send(CallCommand::StartShare(share_source())).unwrap();
+                    phase = 2;
+                }
+                2 if s.local_video.share_live() => {
+                    // Race window: unrelated delta arrives while Ana is still in the roster
+                    // and our own stream still carries old mdRequestId 1.
+                    cb_tx
+                        .send(roster_push(
+                            s.links.call_id(),
+                            2,
+                            3,
+                            json!({
+                                "8:orgid:other": {
+                                    "version": 3,
+                                    "state": "active",
+                                    "details": {"displayName": "Other"},
+                                    "endpoints": {"ep-o": {"call": {}, "endpointState": {"state": {"isMuted": true}}}}
+                                }
+                            }),
+                        ))
+                        .unwrap();
+                    phase = 3;
+                }
+                3 if s.roster.members().iter().any(|m| m.mri == "8:orgid:other") => {
+                    assert!(
+                        s.local_video.share_live(),
+                        "outgoing presenter must not steal our takeover before the mixer switches"
+                    );
+                    // Mixer finishes takeover: Ana becomes recvonly and our request 2 echoes sendonly.
+                    cb_tx
+                        .send(roster_push(
+                            s.links.call_id(),
+                            3,
+                            4,
+                            json!({
+                                (s.own_mri.clone()): share_member(4, &s.participant.endpoint_id, &s.participant.participant_id, "sendonly", 101, Some(2)),
+                                "8:orgid:ana": share_member(4, "ep-ana", "leg-ana", "recvonly", 301, Some(1)),
+                            }),
+                        ))
+                        .unwrap();
+                    phase = 4;
+                }
+                4 if s.roster.screen_share(&s.own_mri).is_none()
+                    && !update_md_bodies(&requests.lock().unwrap()).is_empty()
+                    && updates.iter().any(|u| matches!(u, CallUpdate::ScreenShare(None))) =>
+                {
+                    assert!(s.local_video.share_live());
+                    return true;
+                }
+                _ => {}
+            }
+            false
+        })
+        .await;
+
+    assert!(
+        updates
+            .iter()
+            .any(|u| matches!(u, CallUpdate::LocalShare(Some(_))))
+    );
+    let start_body = &bodies[0]["UpdateMediaDescriptions"]["mediaDescriptions"];
+    assert_eq!(start_body["requestId"], 2);
+    assert_eq!(
+        start_body["descriptions"][0],
+        json!({
+            "mid": SHARE_MID,
+            "direction": "sendonly",
+            "label": "applicationsharing-video",
+            "replacementContext": {"scope": "all"}
+        })
+    );
+}
+
+#[tokio::test]
+async fn drive_meeting_remote_takeover_stops_local_share_and_routes_new_presenter() {
+    let mut phase = 0u8;
+    let (updates, bodies) =
+        run_meeting_share_scenario(false, |s, cb_tx, commands, _, requests| {
+            match phase {
+                0 => {
+                    commands.send(CallCommand::StartShare(share_source())).unwrap();
+                    phase = 1;
+                }
+                1 if s.local_video.share_live()
+                    && !update_md_bodies(&requests.lock().unwrap()).is_empty() =>
+                {
+                    // Bo takes over presentation in the roster while our stream downgrades.
+                    cb_tx
+                        .send(roster_push(
+                            s.links.call_id(),
+                            1,
+                            2,
+                            json!({
+                                (s.own_mri.clone()): share_member(2, &s.participant.endpoint_id, &s.participant.participant_id, "recvonly", 101, Some(2)),
+                                "8:orgid:bo": share_member(2, "ep-bo", "leg-bo", "sendonly", 405, Some(1)),
+                            }),
+                        ))
+                        .unwrap();
+                    phase = 2;
+                }
+                2 if !s.local_video.share_live()
+                    && update_md_bodies(&requests.lock().unwrap()).len() >= 2 =>
+                {
+                    // Start sharing again (request 4) and verify own-stream-only downgrade
+                    // (without a new remote presenter) also stops local sharing cleanly.
+                    commands.send(CallCommand::StartShare(share_source())).unwrap();
+                    phase = 3;
+                }
+                3 if s.local_video.share_live()
+                    && update_md_bodies(&requests.lock().unwrap()).len() >= 3 =>
+                {
+                    cb_tx
+                        .send(roster_push(
+                            s.links.call_id(),
+                            2,
+                            3,
+                            json!({
+                                "8:orgid:bo": share_member(3, "ep-bo", "leg-bo", "recvonly", 405, Some(1)),
+                                (s.own_mri.clone()): share_member(3, &s.participant.endpoint_id, &s.participant.participant_id, "recvonly", 101, Some(4)),
+                            }),
+                        ))
+                        .unwrap();
+                    phase = 4;
+                }
+                4 if !s.local_video.share_live()
+                    && update_md_bodies(&requests.lock().unwrap()).len() >= 4 =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+            false
+        })
+        .await;
+
+    // Fresh share (no remote presenter) omits replacementContext and uses sendonly.
+    assert_eq!(
+        bodies[0]["UpdateMediaDescriptions"]["mediaDescriptions"]["descriptions"][0],
+        json!({
+            "mid": SHARE_MID,
+            "direction": "sendonly",
+            "label": "applicationsharing-video"
+        })
+    );
+    // Remote takeover stops local share with recvonly.
+    assert_eq!(
+        bodies[1]["UpdateMediaDescriptions"]["mediaDescriptions"]["descriptions"][0],
+        json!({
+            "mid": SHARE_MID,
+            "direction": "recvonly"
+        })
+    );
+    // Second share while Bo was presenting carried replacementContext; own downgrade stopped it.
+    assert_eq!(
+        bodies[2]["UpdateMediaDescriptions"]["mediaDescriptions"]["descriptions"][0],
+        json!({
+            "mid": SHARE_MID,
+            "direction": "sendonly",
+            "label": "applicationsharing-video",
+            "replacementContext": {"scope": "all"}
+        })
+    );
+    assert_eq!(
+        bodies[3]["UpdateMediaDescriptions"]["mediaDescriptions"]["descriptions"][0],
+        json!({
+            "mid": SHARE_MID,
+            "direction": "recvonly"
+        })
+    );
+
+    let first_local_clear = updates
+        .iter()
+        .position(|u| matches!(u, CallUpdate::LocalShare(None)))
+        .expect("LocalShare(None) after remote takeover");
+    let bo_stage = updates
+        .iter()
+        .position(|u| matches!(u, CallUpdate::ScreenShare(Some(mri)) if mri == "8:orgid:bo"))
+        .expect("ScreenShare(Some(bo)) after remote takeover");
+    assert!(
+        first_local_clear < bo_stage,
+        "local share must clear before routing the new presenter"
+    );
+}
+
+#[tokio::test]
+async fn drive_meeting_remote_content_share_stops_local_share_and_preserves_listen_only() {
+    let mut phase = 0u8;
+    let (updates, bodies) =
+        run_meeting_share_scenario(true, |s, cb_tx, commands, _, requests| {
+            match phase {
+                0 => {
+                    commands.send(CallCommand::StartShare(share_source())).unwrap();
+                    phase = 1;
+                }
+                1 if s.local_video.share_live()
+                    && !update_md_bodies(&requests.lock().unwrap()).is_empty() =>
+                {
+                    cb_tx
+                        .send(TrouterCallback {
+                            request_id: 1,
+                            content_encoding: None,
+                            path: format!(
+                                "callAgent/{}/cs/conversation/contentSharingUpdate/",
+                                s.links.call_id()
+                            ),
+                            body: json!({
+                                "contentSharingUpdate": {
+                                    "sessionId": "wb-1",
+                                    "identifier": "whiteboard",
+                                    "presenter": {"id": "8:orgid:ana", "displayName": "Ana"},
+                                    "subject": "Whiteboard",
+                                    "sessionState": {"url": "https://app.whiteboard.microsoft.com/me/whiteboards/1"}
+                                }
+                            })
+                            .to_string(),
+                        })
+                        .unwrap();
+                    phase = 2;
+                }
+                2 if !s.local_video.share_live()
+                    && update_md_bodies(&requests.lock().unwrap()).len() >= 2 =>
+                {
+                    assert!(s.software_audio.is_none());
+                    return true;
+                }
+                _ => {}
+            }
+            false
+        })
+        .await;
+
+    assert!(
+        updates
+            .iter()
+            .any(|u| matches!(u, CallUpdate::LocalShare(None)))
+    );
+    assert!(
+        updates
+            .iter()
+            .any(|u| matches!(u, CallUpdate::Whiteboard(Some(_))))
+    );
+    assert_eq!(
+        bodies[1]["UpdateMediaDescriptions"]["mediaDescriptions"]["descriptions"][0],
+        json!({
+            "mid": SHARE_MID,
+            "direction": "recvonly"
+        })
+    );
 }

@@ -168,6 +168,7 @@ pub(super) fn stop_carried_share(
 ) {
     s.share_carry = ShareCarry::Idle;
     if s.local_video.share_live() && !s.local_video.share_sending() {
+        s.share_takeover.on_local_share_stopped();
         s.local_video.stop_share();
         report_stopped_share(
             s,

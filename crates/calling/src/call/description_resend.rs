@@ -17,22 +17,104 @@ pub(super) struct Refusal {
     pub(super) retargets_before: u32,
 }
 
+/// Outcome of a queued `updateMediaDescriptions` POST.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum DescriptionOutcome {
+    Accepted { request_id: u32 },
+    EscalationInProgress(Refusal),
+    Failed { request_id: u32 },
+}
+
+struct QueuedDescription {
+    signaling: Arc<Signaling>,
+    url: String,
+    description: MediaDescription,
+    request_id: u32,
+    resends: u8,
+    retargets_before: u32,
+    outcomes: mpsc::UnboundedSender<DescriptionOutcome>,
+    timeline: Timeline,
+}
+
+/// Sends `updateMediaDescriptions` one at a time so rapid start/stop updates
+/// cannot overtake each other on the wire (matching TsCalling's operation chain).
+struct DescriptionWorker {
+    queue: mpsc::UnboundedSender<QueuedDescription>,
+    task: JoinHandle<()>,
+}
+
+impl DescriptionWorker {
+    fn start() -> Self {
+        let (queue, mut jobs) = mpsc::unbounded_channel::<QueuedDescription>();
+        let task = tokio::spawn(async move {
+            while let Some(job) = jobs.recv().await {
+                let mid = job.description.mid.clone();
+                let sent = format!(
+                    "{mid} {} request {}",
+                    job.description.direction, job.request_id
+                );
+                match job
+                    .signaling
+                    .update_media_descriptions(&job.url, &[job.description], job.request_id)
+                    .await
+                {
+                    Ok(DescriptionsAnswer::Accepted) => {
+                        let _ = job.outcomes.send(DescriptionOutcome::Accepted {
+                            request_id: job.request_id,
+                        });
+                    }
+                    Ok(DescriptionsAnswer::EscalationInProgress) => {
+                        job.timeline.record(
+                            "updateMediaDescriptions failed",
+                            format!("{sent}: 491 escalation in progress"),
+                        );
+                        let _ =
+                            job.outcomes
+                                .send(DescriptionOutcome::EscalationInProgress(Refusal {
+                                    mid,
+                                    request_id: job.request_id,
+                                    resends: job.resends,
+                                    retargets_before: job.retargets_before,
+                                }));
+                    }
+                    Err(error) => {
+                        job.timeline
+                            .record("updateMediaDescriptions failed", format!("{sent}: {error}"));
+                        let _ = job.outcomes.send(DescriptionOutcome::Failed {
+                            request_id: job.request_id,
+                        });
+                    }
+                }
+            }
+        });
+        DescriptionWorker { queue, task }
+    }
+}
+
+impl Drop for DescriptionWorker {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 /// Numbers the `updateMediaDescriptions` requests and remembers the newest one per line.
 pub(super) struct DescriptionRequests {
     last_id: u32,
     newest_by_mid: BTreeMap<String, u32>,
     retargets: u32,
-    refusals: mpsc::UnboundedSender<Refusal>,
+    outcomes: mpsc::UnboundedSender<DescriptionOutcome>,
+    worker: Option<DescriptionWorker>,
 }
 
 impl DescriptionRequests {
-    pub(super) fn new(last_id: u32) -> (Self, mpsc::UnboundedReceiver<Refusal>) {
-        let (refusals, received) = mpsc::unbounded_channel();
+    pub(super) fn new(last_id: u32) -> (Self, mpsc::UnboundedReceiver<DescriptionOutcome>) {
+        let (outcomes, received) = mpsc::unbounded_channel();
         let requests = DescriptionRequests {
             last_id,
             newest_by_mid: BTreeMap::new(),
             retargets: 0,
-            refusals,
+            outcomes,
+            worker: None,
         };
         (requests, received)
     }
@@ -52,12 +134,34 @@ impl DescriptionRequests {
         self.retargets += 1;
     }
 
-    pub(super) fn retargets(&self) -> u32 {
+    #[cfg(test)]
+    fn retargets(&self) -> u32 {
         self.retargets
     }
 
-    pub(super) fn refusals(&self) -> mpsc::UnboundedSender<Refusal> {
-        self.refusals.clone()
+    pub(super) fn enqueue(
+        &mut self,
+        signaling: Arc<Signaling>,
+        url: String,
+        description: MediaDescription,
+        resends: u8,
+        timeline: Timeline,
+    ) -> u32 {
+        let request_id = self.next_for(&description.mid);
+        let retargets_before = self.retargets;
+        let outcomes = self.outcomes.clone();
+        let worker = self.worker.get_or_insert_with(DescriptionWorker::start);
+        let _ = worker.queue.send(QueuedDescription {
+            signaling,
+            url,
+            description,
+            request_id,
+            resends,
+            retargets_before,
+            outcomes,
+            timeline,
+        });
+        request_id
     }
 
     fn is_newest(&self, mid: &str, request_id: u32) -> bool {
@@ -146,7 +250,26 @@ impl DescriptionResend {
     }
 }
 
-pub(super) fn on_refusal(s: &mut DriveState, refusal: Refusal, timeline: &Timeline) {
+pub(super) fn on_description_outcome(
+    s: &mut DriveState,
+    outcome: DescriptionOutcome,
+    timeline: &Timeline,
+) {
+    match outcome {
+        DescriptionOutcome::Accepted { request_id } => {
+            s.share_takeover.commit_share_request(request_id);
+        }
+        DescriptionOutcome::EscalationInProgress(refusal) => {
+            s.share_takeover.rollback_share_request(refusal.request_id);
+            on_refusal(s, refusal, timeline);
+        }
+        DescriptionOutcome::Failed { request_id } => {
+            s.share_takeover.rollback_share_request(request_id);
+        }
+    }
+}
+
+fn on_refusal(s: &mut DriveState, refusal: Refusal, timeline: &Timeline) {
     let mid = refusal.mid.clone();
     let request_id = refusal.request_id;
     match s
@@ -172,16 +295,34 @@ pub(super) fn resend_refused_descriptions(s: &mut DriveState, timeline: &Timelin
         ResendStep::Nothing => {}
         ResendStep::WaitAgain => s.description_resend.wait_again(Instant::now()),
         ResendStep::Send => {
+            let camera_mid = s
+                .local_video
+                .camera_mid()
+                .unwrap_or_else(|| CAMERA_MID.to_owned());
+            let replace_existing = s.share_takeover.should_replace(
+                &s.roster,
+                &s.own_mri,
+                &s.participant.endpoint_id,
+                &s.participant.participant_id,
+                s.content_share.as_ref(),
+            );
             for refusal in s.description_resend.take_due(&s.media_description_request) {
-                match current_description(&s.local_video, &refusal.mid) {
-                    Some(description) => send_media_descriptions(
-                        &s.remote,
-                        &s.media_links,
-                        description,
-                        refusal.resends + 1,
-                        &mut s.media_description_request,
-                        timeline,
-                    ),
+                match current_description(&s.local_video, &refusal.mid, replace_existing) {
+                    Some(description) => {
+                        let sending_share =
+                            description.mid != camera_mid && s.local_video.share_live();
+                        let request_id = send_media_descriptions(
+                            &s.remote,
+                            &s.media_links,
+                            description,
+                            refusal.resends + 1,
+                            &mut s.media_description_request,
+                            timeline,
+                        );
+                        if sending_share && let Some(request_id) = request_id {
+                            s.share_takeover.note_share_request(request_id);
+                        }
+                    }
                     None => timeline.record(
                         "updateMediaDescriptions skipped",
                         format!("mid {} is no longer ours to announce", refusal.mid),
@@ -192,12 +333,16 @@ pub(super) fn resend_refused_descriptions(s: &mut DriveState, timeline: &Timelin
     }
 }
 
-fn current_description(video: &LocalVideo, mid: &str) -> Option<MediaDescription> {
+fn current_description(
+    video: &LocalVideo,
+    mid: &str,
+    replace_existing: bool,
+) -> Option<MediaDescription> {
     let camera_mid = video.camera_mid().unwrap_or_else(|| CAMERA_MID.to_owned());
     if mid == camera_mid {
         return Some(MediaDescription::camera_line(camera_mid, video.camera_on()));
     }
-    mixer_share_update(video).filter(|description| description.mid == mid)
+    mixer_share_update(video, replace_existing).filter(|description| description.mid == mid)
 }
 
 #[cfg(test)]
@@ -345,11 +490,12 @@ mod tests {
             control.updates(),
         );
         assert_eq!(
-            current_description(&video, CAMERA_MID),
+            current_description(&video, CAMERA_MID, false),
             Some(MediaDescription::camera_line(CAMERA_MID, false))
         );
-        assert_eq!(current_description(&video, SHARE_MID), None);
-        assert_eq!(current_description(&video, "7"), None);
+        assert_eq!(current_description(&video, SHARE_MID, false), None);
+        assert_eq!(current_description(&video, SHARE_MID, true), None);
+        assert_eq!(current_description(&video, "7", false), None);
     }
 
     #[test]

@@ -2355,7 +2355,7 @@ mod re_offer_tests {
         assert!(notice.starts_with(SHARING_START_NOTICE));
         assert!(!call.local_video.sharing());
         assert_eq!(
-            mixer_share_description(&call.local_video),
+            mixer_share_description(&call.local_video, false),
             MediaDescription::share(false)
         );
         assert!(
@@ -2400,21 +2400,33 @@ mod re_offer_tests {
         );
         assert!(call.local_video.share_live());
         assert_eq!(
-            mixer_share_description(&call.local_video),
+            mixer_share_description(&call.local_video, false),
             MediaDescription::share_line(&mid, true)
         );
         assert_eq!(
-            mixer_share_update(&call.local_video),
+            mixer_share_description(&call.local_video, true),
+            MediaDescription::share_line(&mid, true).with_replacement()
+        );
+        assert_eq!(
+            mixer_share_update(&call.local_video, false),
             Some(MediaDescription::share_line(&mid, true))
+        );
+        assert_eq!(
+            mixer_share_update(&call.local_video, true),
+            Some(MediaDescription::share_line(&mid, true).with_replacement())
         );
         call.assert_sharing("mixer answer");
         call.local_video.stop_share();
         assert_eq!(
-            mixer_share_description(&call.local_video),
+            mixer_share_description(&call.local_video, false),
             MediaDescription::share_line(&mid, false)
         );
         assert_eq!(
-            mixer_share_update(&call.local_video),
+            mixer_share_description(&call.local_video, true),
+            MediaDescription::share_line(&mid, false)
+        );
+        assert_eq!(
+            mixer_share_update(&call.local_video, false),
             Some(MediaDescription::share_line(mid, false))
         );
         call.peer.close();
@@ -2465,7 +2477,8 @@ mod re_offer_tests {
             .unwrap();
         assert!(local_video.share_live());
         assert!(!local_video.share_sending());
-        assert_eq!(mixer_share_update(&local_video), None);
+        assert_eq!(mixer_share_update(&local_video, false), None);
+        assert_eq!(mixer_share_update(&local_video, true), None);
         peer.close();
     }
 

@@ -20,6 +20,7 @@ mod recovery_drive;
 mod screen_loopback;
 mod setup;
 mod share_carry;
+mod share_takeover;
 mod signaling_loop;
 mod stats;
 mod teardown;
@@ -31,13 +32,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use self::description_resend::{
-    DescriptionRequests, DescriptionResend, Refusal, on_refusal, resend_refused_descriptions,
+    DescriptionOutcome, DescriptionRequests, DescriptionResend, on_description_outcome,
+    resend_refused_descriptions,
 };
 pub(crate) use self::prepared::JoinNow;
 pub use self::prepared::{Click, PreparedCall};
 use self::share_carry::{
     ShareCarry, carry_share_to_own_line, share_carry_failed, stop_carried_share,
 };
+use self::share_takeover::{ShareStolenReason, ShareTakeover};
 use self::{audio_switch::*, bots::*, escalation::*, peer_sdp::*, stats::*, teardown::*};
 
 use chatsvc::TrouterCallback;
@@ -669,6 +672,18 @@ async fn drive(
         {
             break;
         }
+        if session.share_takeover.needs_hold_recheck()
+            && session.layout == Layout::Conference
+            && !(session.local_hold || session.hold_asked())
+        {
+            signaling_loop::reconcile_share_takeover(
+                &mut session,
+                options,
+                live,
+                control,
+                timeline,
+            );
+        }
         let next_peer_deadline = session.next.as_ref().and_then(|pending| pending.deadline);
         let glare_at = session.glare_resend.as_ref().map(|resend| resend.at);
         let share_stop_retry_at = session
@@ -747,7 +762,7 @@ async fn drive(
                 DriveWake::Callback(Incoming::Snapshot(snapshot))
             }
             Some(result) = session.echo_add_rx.recv(), if echo_add_pending => DriveWake::EchoAdd(result),
-            Some(refusal) = session.description_refusals.recv() => DriveWake::DescriptionRefused(refusal),
+            Some(outcome) = session.description_outcomes.recv() => DriveWake::DescriptionOutcome(outcome),
             Some(event) = session.current.events.recv() => DriveWake::Peer(event),
             Some(event) = next_peer_event(&mut session.next) => DriveWake::NextPeer(event),
             command = control.recv() => DriveWake::Command(command),
@@ -1094,8 +1109,8 @@ async fn drive(
                 carry_share_to_own_line(&mut session, options, live, control, timeline).await;
                 setup::DriveStep::Stay
             }
-            DriveWake::DescriptionRefused(refusal) => {
-                on_refusal(&mut session, refusal, timeline);
+            DriveWake::DescriptionOutcome(outcome) => {
+                on_description_outcome(&mut session, outcome, timeline);
                 setup::DriveStep::Stay
             }
             DriveWake::DescriptionResend => {
@@ -1143,7 +1158,7 @@ enum DriveWake {
     OutgoingTimeout,
     KeepAlive,
     ShareCarry,
-    DescriptionRefused(Refusal),
+    DescriptionOutcome(DescriptionOutcome),
     DescriptionResend,
 }
 
