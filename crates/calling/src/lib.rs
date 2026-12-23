@@ -37,6 +37,8 @@ pub mod host_load;
 pub mod join;
 pub mod latest;
 pub mod level;
+#[cfg(target_os = "macos")]
+mod loopback_macos;
 #[cfg(windows)]
 mod loopback_windows;
 pub mod luma_effects;
