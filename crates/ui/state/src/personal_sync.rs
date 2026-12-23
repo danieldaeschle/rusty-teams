@@ -48,9 +48,8 @@ pub(crate) const PERSONAL_CACHE_ACCOUNT_LIVE: &str = "personal.account.live";
 pub(crate) const PERSONAL_CACHE_USER: &str = "personal.user";
 /// Teams user id the current personal session reported.
 pub(crate) const PERSONAL_CACHE_USER_LIVE: &str = "personal.user.live";
-/// The account the next start names to Microsoft, and the Teams user it was seen with.
+/// A [`KeptLoginHint`] as JSON.
 const PERSONAL_LOGIN_HINT: &str = "personal.login_hint";
-const PERSONAL_LOGIN_HINT_USER: &str = "personal.login_hint.user";
 const META_DISPLAY_NAME: &str = "me_display_name";
 // "me_tenant_id" could hold another member tenant than the home one, before the home tenant
 // was told apart from them.
@@ -1720,13 +1719,12 @@ pub fn login_hint(store: &Store, context: &AccountContext) -> Option<String> {
     if let Some(account) = handoff.filter(|account| account.contains('@')) {
         return Some(account.to_owned());
     }
-    if let Some(account) = meta_text(store, PERSONAL_LOGIN_HINT) {
-        return account.contains('@').then_some(account);
+    if let Some(kept) = kept_login_hint(store) {
+        return kept.account.filter(|account| account.contains('@'));
     }
     let signed_in_before = [
         PERSONAL_CACHE_ACCOUNT_LIVE,
         PERSONAL_CACHE_USER_LIVE,
-        PERSONAL_LOGIN_HINT_USER,
         META_USER_ID,
     ]
     .iter()
@@ -1736,20 +1734,48 @@ pub fn login_hint(store: &Store, context: &AccountContext) -> Option<String> {
         .flatten()
 }
 
+/// The account the next start names to Microsoft and the Teams user it was seen with, in one
+/// entry so that a failed write cannot give the name to another user.
+#[derive(Default, Serialize, Deserialize)]
+struct KeptLoginHint {
+    account: Option<String>,
+    user: Option<String>,
+}
+
+/// A cache from before the name had its own entry counts while its last account and user are the
+/// ones that own it.
+fn kept_login_hint(store: &Store) -> Option<KeptLoginHint> {
+    if let Some(kept) = meta_text(store, PERSONAL_LOGIN_HINT) {
+        return Some(serde_json::from_str(&kept).unwrap_or_default());
+    }
+    let account = meta_text(store, PERSONAL_CACHE_ACCOUNT_LIVE)?;
+    let user = meta_text(store, PERSONAL_CACHE_USER_LIVE)?;
+    let owner = meta_text(store, PERSONAL_CACHE_ACCOUNT)?;
+    let owned = session::personal_accounts_match(&owner, &account)
+        && meta_text(store, PERSONAL_CACHE_USER)? == user;
+    owned.then_some(KeptLoginHint {
+        account: Some(account),
+        user: Some(user),
+    })
+}
+
 /// Keeps the name for the next start. A page that names nobody keeps the earlier name only for
 /// the same Teams user, and a page where nobody is signed in changes nothing.
 fn remember_login_hint(store: &Store, live_account: Option<&str>, live_user: Option<&str>) {
-    let account = match (live_account, live_user) {
-        (Some(account), _) => account,
-        (None, Some(user))
-            if meta_text(store, PERSONAL_LOGIN_HINT_USER).as_deref() != Some(user) =>
-        {
-            ""
-        }
-        (None, _) => return,
+    let kept = kept_login_hint(store).unwrap_or_default();
+    let user = match (live_account, live_user) {
+        (None, None) => return,
+        (None, Some(user)) if kept.user.as_deref() == Some(user) => return,
+        (_, Some(user)) => Some(user.to_owned()),
+        (Some(account), None) => kept.user.filter(|_| {
+            kept.account
+                .is_some_and(|kept| session::personal_accounts_match(&kept, account))
+        }),
     };
-    let _ = store.set_meta(PERSONAL_LOGIN_HINT, account);
-    let _ = store.set_meta(PERSONAL_LOGIN_HINT_USER, live_user.unwrap_or_default());
+    let account = live_account.map(str::to_owned);
+    if let Ok(entry) = serde_json::to_string(&KeptLoginHint { account, user }) {
+        let _ = store.set_meta(PERSONAL_LOGIN_HINT, &entry);
+    }
 }
 
 /// Binds the cache to the session that owns it. A cache that already names another user keeps
@@ -2255,6 +2281,7 @@ mod tests {
             personal_account: None,
         };
         remember_login_hint(&store, Some("ada@example.test"), Some("user-ada"));
+        remember_login_hint(&store, Some("ada@example.test"), None);
         remember_login_hint(&store, None, Some("user-ada"));
         remember_login_hint(&store, None, None);
         assert_eq!(
@@ -2266,6 +2293,34 @@ mod tests {
         assert_eq!(login_hint(&store, &context), None);
         remember_login_hint(&store, None, None);
         assert_eq!(login_hint(&store, &context), None);
+
+        // A new account whose user is unknown does not take over the user of the one before.
+        remember_login_hint(&store, Some("ada@example.test"), Some("user-ada"));
+        remember_login_hint(&store, Some("joan@example.test"), None);
+        remember_login_hint(&store, None, Some("user-ada"));
+        assert_eq!(login_hint(&store, &context), None);
+    }
+
+    #[test]
+    fn an_older_cache_names_its_account_while_the_same_user_is_signed_in() {
+        let store = Store::open_in_memory().unwrap();
+        let context = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: "grace@example.test".to_owned(),
+            personal_account: None,
+        };
+        let hint = || login_hint(&store, &context);
+        store.set_meta(META_USER_ID, "user-ada").unwrap();
+        bind_personal_cache_identity(&store, Some("ada@example.test"), Some("user-ada"));
+        assert_eq!(hint().as_deref(), Some("ada@example.test"));
+        remember_login_hint(&store, None, Some("user-ada"));
+        assert_eq!(hint().as_deref(), Some("ada@example.test"));
+
+        bind_personal_cache_identity(&store, None, Some("user-grace"));
+        assert_eq!(hint(), None);
+        bind_personal_cache_identity(&store, None, Some("user-ada"));
+        remember_login_hint(&store, None, Some("user-grace"));
+        assert_eq!(hint(), None);
     }
 
     #[test]
