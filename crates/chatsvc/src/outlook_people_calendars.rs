@@ -53,6 +53,17 @@ pub async fn restore_replaced_ids(saved: BTreeMap<String, String>) {
     }
 }
 
+/// Moves the ticks an earlier run left on replaced ids; `remember` gets none once that is done.
+pub async fn move_ticks_to_new_ids(
+    session: &Session,
+    remember: impl Fn(&BTreeMap<String, String>) + Send,
+) -> Result<()> {
+    let replaced = WRITING.lock().await;
+    write_selected(session, &replaced, &[]).await?;
+    remember(&BTreeMap::new());
+    Ok(())
+}
+
 /// The ticked list with the newest id of every entry. The account keeps an old id when moving a
 /// tick to the new one failed.
 fn with_current_ids(replaced: &BTreeMap<String, String>, selected: &[String]) -> Vec<String> {
@@ -750,6 +761,19 @@ pub async fn select_people_calendars(session: &Session, changes: &[(String, bool
     write_selected(session, &replaced, &changes).await
 }
 
+/// Group check box: ticks or unticks who is in the group in the account, whatever the app shows.
+pub async fn select_people_group(session: &Session, guid: &str, on: bool) -> Result<()> {
+    let replaced = WRITING.lock().await;
+    let list = listed(&call(session, LIST, &list_payload()).await?)?;
+    write_selected(session, &replaced, &group_choice(&list, guid, on)).await
+}
+
+fn group_choice(list: &PeopleList, guid: &str, on: bool) -> Vec<(String, bool)> {
+    list.members(guid)
+        .map(|person| (person.id.clone(), on))
+        .collect()
+}
+
 /// "Show this only": ticks this person and unticks everyone else on the list, also someone
 /// ticked in Teams web meanwhile. The user's own calendars keep their ticks.
 pub async fn select_only_person(session: &Session, id: &str) -> Result<()> {
@@ -972,6 +996,23 @@ mod tests {
             ("own".to_owned(), true),
         ];
         assert_eq!(with_changes(before, &changes), ["own", "jonas"]);
+    }
+
+    #[test]
+    fn a_group_tick_is_for_who_is_in_the_group_in_the_account() {
+        let body = json!({"CalendarGroups": [
+            {"GroupType": 2, "GroupId": "people", "Calendars": [entry("mara", "7F", 0), entry("jonas", "BF", 0)]},
+            {"GroupType": 3, "GroupId": "team", "GroupName": "Team", "Calendars": [entry("priya", "7F", 0)]},
+        ]});
+        let list = parse_people(&body).unwrap();
+        assert_eq!(
+            group_choice(&list, "team", true),
+            [("priya".to_owned(), true)]
+        );
+        assert_eq!(
+            group_choice(&list, "people", false),
+            [("mara".to_owned(), false), ("jonas".to_owned(), false)]
+        );
     }
 
     #[test]

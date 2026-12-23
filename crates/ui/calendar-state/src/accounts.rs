@@ -15,7 +15,6 @@ use chatsvc::{
 };
 
 use crate::CalendarState;
-use crate::call::calendar_prefs::save_calendar_prefs;
 use crate::runtime;
 
 fn own_calendars_shown(accounts: &CalendarAccounts) -> bool {
@@ -76,7 +75,7 @@ impl CalendarState {
         self.people_calendars.hidden_by_only = None;
         if self.calendar_prefs.own_hidden != hidden {
             self.calendar_prefs.own_hidden = hidden;
-            save_calendar_prefs(&self.store, &self.calendar_prefs);
+            self.save_prefs();
         }
     }
 

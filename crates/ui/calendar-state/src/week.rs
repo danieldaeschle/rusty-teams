@@ -9,7 +9,6 @@ use gpui_kit::Context;
 use crate::CalendarState;
 use crate::call::agenda::demo_events;
 use crate::call::calendar::{demo_anchor, same_source_event};
-use crate::call::calendar_prefs::save_calendar_prefs;
 use crate::call::week_grid::{
     CalendarSpan, WeekLayout, dates_range, local_midnight, visible_dates, week_start,
 };
@@ -456,7 +455,7 @@ impl CalendarState {
         self.calendar_mini_month = None;
         if self.calendar_prefs.last_span != span {
             self.calendar_prefs.last_span = span;
-            save_calendar_prefs(&self.store, &self.calendar_prefs);
+            self.save_prefs();
         }
         if crate::call::calendar_now::shows_hour_grid(span) {
             self.request_calendar_scroll_to_now(cx);
