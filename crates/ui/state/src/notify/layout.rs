@@ -9,7 +9,7 @@ pub const EDGE_MARGIN: f32 = 12.;
 pub const STACK_GAP: f32 = 8.;
 pub const ACTION_BUTTON: f32 = 28.;
 pub const REACTION_PICKER_HEIGHT: f32 = 152.;
-const BASE_HEIGHT: f32 = 62.;
+const BASE_HEIGHT: f32 = 70.;
 const PREVIEW_LINE: f32 = 18.;
 pub const PREVIEW_SIZE: f32 = 13.;
 pub const PREVIEW_MAX_LINES: usize = 2;
@@ -48,7 +48,7 @@ pub fn show_message_reactions(model: &ToastModel, stacked: bool) -> bool {
         && (!stacked || model.hovered || model.reaction_picker_open)
 }
 
-pub fn toast_height(model: &ToastModel, preview_lines: usize, show_reactions: bool) -> f32 {
+pub fn toast_height(model: &ToastModel, preview_lines: usize) -> f32 {
     if model.agent.is_some() {
         return AGENT_CHROME_HEIGHT
             + preview_lines.clamp(1, PREVIEW_MAX_LINES) as f32 * PREVIEW_LINE;
@@ -58,17 +58,12 @@ pub fn toast_height(model: &ToastModel, preview_lines: usize, show_reactions: bo
         ReplyState::Sent | ReplyState::Failed => CONFIRM_HEIGHT,
         _ if show_reply_controls(model) => {
             let row_height = ACTION_ROW_SPACING + ACTION_BUTTON;
-            let action_height = if show_reactions {
-                2. * row_height
-            } else {
-                row_height
-            };
             let picker_height = if model.reaction_picker_open {
                 REACTION_PICKER_HEIGHT
             } else {
                 0.
             };
-            base + action_height + picker_height
+            base + row_height + picker_height
         }
         _ => base,
     }
@@ -231,11 +226,10 @@ mod tests {
             org: None,
             source: None,
         };
-        assert_eq!(toast_height(&model("Hi"), 1, false), 112.);
-        assert_eq!(toast_height(&model("Hi"), 2, false), 130.);
-        assert_eq!(toast_height(&model("Hi"), 5, false), 130.);
-        assert_eq!(toast_height(&model("Hi"), 0, false), 112.);
-        assert_eq!(toast_height(&model("Hi"), 2, true), 162.);
+        assert_eq!(toast_height(&model("Hi"), 1), 120.);
+        assert_eq!(toast_height(&model("Hi"), 2), 138.);
+        assert_eq!(toast_height(&model("Hi"), 5), 138.);
+        assert_eq!(toast_height(&model("Hi"), 0), 120.);
         let mut expanded = model("Hi");
         assert!(show_reply_controls(&expanded));
         assert!(!expanded.holds_open());
@@ -244,14 +238,11 @@ mod tests {
         assert!(show_message_reactions(&expanded, true));
         expanded.hovered = false;
         expanded.reply = ReplyState::Open;
-        assert_eq!(toast_height(&expanded, 2, false), 130.);
+        assert_eq!(toast_height(&expanded, 2), 138.);
         assert!(expanded.holds_open());
         expanded.reply = ReplyState::Closed;
         expanded.reaction_picker_open = true;
-        assert_eq!(
-            toast_height(&expanded, 2, true),
-            162. + REACTION_PICKER_HEIGHT
-        );
+        assert_eq!(toast_height(&expanded, 2), 138. + REACTION_PICKER_HEIGHT);
         assert!(expanded.holds_open());
         assert!(!expanded.takes_new_messages());
         let mut agent = model("Hi");
@@ -263,8 +254,8 @@ mod tests {
             title: String::new(),
             body: "Hi".into(),
         });
-        assert_eq!(toast_height(&agent, 1, false), 134.);
-        assert_eq!(toast_height(&agent, 2, true), 152.);
-        assert_eq!(toast_height(&agent, 6, false), 152.);
+        assert_eq!(toast_height(&agent, 1), 134.);
+        assert_eq!(toast_height(&agent, 2), 152.);
+        assert_eq!(toast_height(&agent, 6), 152.);
     }
 }

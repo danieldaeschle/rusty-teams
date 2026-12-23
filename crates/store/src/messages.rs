@@ -140,6 +140,28 @@ impl Store {
         Ok(())
     }
 
+    pub fn update_confirmed_importance(
+        &self,
+        previous: &MessageRecord,
+        importance: MessageImportance,
+    ) -> Result<bool> {
+        let updated = self.lock()?.execute(
+            "UPDATE messages SET importance = ?3
+             WHERE conversation_id = ?1 AND message_id = ?2 AND NOT deleted
+             AND edited_at IS ?4 AND body_html = ?5
+             AND coalesce(importance, 'normal') = ?6 AND coalesce(importance, 'normal') <> ?3",
+            params![
+                previous.conversation_id,
+                previous.message_id,
+                importance.graph_value(),
+                previous.edited_at.map(|time| time.timestamp_millis()),
+                previous.body_html,
+                previous.importance.graph_value(),
+            ],
+        )?;
+        Ok(updated > 0)
+    }
+
     pub fn set_message_links(
         &self,
         conversation_id: &str,

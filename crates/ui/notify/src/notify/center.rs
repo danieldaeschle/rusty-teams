@@ -1208,7 +1208,6 @@ impl NotificationCenter {
             self.close_call_window(key, cx);
         }
         let area = self.work_area(cx);
-        let stacked = visible.len() + call_toasts.len() > 1;
         let mut heights: Vec<f32> = self
             .stack
             .visible()
@@ -1221,9 +1220,7 @@ impl NotificationCenter {
                         preview_lines(&self.drawn_preview(toast, &text, cx).text, cx)
                     }
                 };
-                let show_reactions = layout::show_message_reactions(toast, stacked)
-                    && self.reaction_source(toast, cx).is_some();
-                layout::toast_height(toast, lines, show_reactions)
+                layout::toast_height(toast, lines)
             })
             .collect();
         heights.extend(call_toasts.iter().map(|(_, height)| *height));
@@ -3235,6 +3232,10 @@ mod tests {
         assert!(
             visual.debug_bounds("toast/reactions").is_some(),
             "hover reveals the emoji row"
+        );
+        assert_eq!(
+            visual.debug_bounds("toast/reactions").unwrap().center().y,
+            visual.debug_bounds("toast/close").unwrap().center().y,
         );
 
         visual.update(|_, cx| {

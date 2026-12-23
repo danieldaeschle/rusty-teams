@@ -232,7 +232,7 @@ pub struct AppState {
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
     /// File cache for inline images downloaded on the personal path (no Graph SyncEngine).
-    local_image_cache: Option<Arc<store::ImageFileCache>>,
+    personal_image_cache: Option<Arc<store::ImageFileCache>>,
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
     /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
@@ -561,7 +561,7 @@ impl AppState {
             custom_emoji_deferred: false,
             presence_refresh_task: None,
             personal_session: None,
-            local_image_cache: None,
+            personal_image_cache: None,
             personal_realtime_started: false,
             personal_realtime_generation: 0,
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
@@ -1340,7 +1340,7 @@ impl AppState {
     ) {
         let Some(engine) = self.engine.clone() else {
             if self.mode.demo {
-                self.request_demo_images(images, cx);
+                self.request_demo_emoticons(images, cx);
             } else if let Some(session) = self.personal_session.clone() {
                 self.request_personal_images(session, images, cx);
             }
@@ -1403,39 +1403,23 @@ impl AppState {
         }
     }
 
-    /// Demo edits embed local images. Public emoticons can be fetched without a Teams account.
-    fn request_demo_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
-        let wanted =
-            self.directory
-                .images_to_request(images.into_iter().map(|image| image.url).filter(|url| {
-                    url.starts_with("data:image/")
-                        || url.starts_with(chatsvc::teams_cdn::EMOTICON_BASE_URL)
-                }));
-        if self.local_image_cache.is_none()
-            && wanted.iter().any(|url| url.starts_with("data:image/"))
-        {
-            self.local_image_cache = store::account::process().dirs().and_then(|dirs| {
-                let folder = dirs.cache_dir().join("demo-edited-images");
-                store::ImageFileCache::open(&folder, crate::backend::IMAGE_CACHE_MAX_BYTES)
-                    .ok()
-                    .map(Arc::new)
-            });
+    /// The demo has no account to fetch images with; Teams emoticon images are public, so the demo
+    /// downloads those itself, as the jumbo emoji do, and shows emoji in text as Teams does.
+    fn request_demo_emoticons(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
+        let wanted = self.directory.images_to_request(
+            images
+                .into_iter()
+                .map(|image| image.url)
+                .filter(|url| url.starts_with(chatsvc::teams_cdn::EMOTICON_BASE_URL)),
+        );
+        if !self.mode.demo_downloads {
+            for url in &wanted {
+                self.directory.mark_image_failed(url);
+            }
+            return;
         }
         for url in wanted {
-            let embedded = url.starts_with("data:image/");
-            if !embedded && !self.mode.demo_downloads {
-                self.directory.mark_image_failed(&url);
-                continue;
-            }
-            let key = url.clone();
-            let cache = self.local_image_cache.clone();
-            let download = app_base::runtime::spawn(async move {
-                if embedded {
-                    cache_demo_embedded_image(cache.as_deref()?, &key)
-                } else {
-                    data::download_demo_emoticon(key).await
-                }
-            });
+            let download = app_base::runtime::spawn(data::download_demo_emoticon(url.clone()));
             cx.spawn(async move |this, cx| {
                 let path = download.await.ok().flatten();
                 this.update(cx, |state, cx| {
@@ -1461,15 +1445,15 @@ impl AppState {
         images: Vec<ImageRef>,
         cx: &mut Context<Self>,
     ) {
-        if self.local_image_cache.is_none() {
-            self.local_image_cache =
+        if self.personal_image_cache.is_none() {
+            self.personal_image_cache =
                 crate::backend::image_directory(&self.account).and_then(|directory| {
                     store::ImageFileCache::open(&directory, crate::backend::IMAGE_CACHE_MAX_BYTES)
                         .ok()
                         .map(Arc::new)
                 });
         }
-        let Some(cache) = self.local_image_cache.clone() else {
+        let Some(cache) = self.personal_image_cache.clone() else {
             let failed: Vec<String> = images.iter().map(|image| image.url.clone()).collect();
             for url in &failed {
                 self.directory.mark_image_failed(url);
@@ -3310,19 +3294,6 @@ async fn download_personal_image(
     cache
         .put(key, &bytes, extension)
         .map_err(|error| error.to_string())
-}
-
-fn cache_demo_embedded_image(
-    cache: &store::ImageFileCache,
-    url: &str,
-) -> Option<std::path::PathBuf> {
-    if let Some(path) = cache.path(url) {
-        return Some(path);
-    }
-    let bytes = teams_core::data_url_image(url)?;
-    let mime = url.strip_prefix("data:")?.split_once(';')?.0;
-    let extension = personal_image_extension(mime, &bytes);
-    cache.put(url, &bytes, extension).ok()
 }
 
 fn personal_image_extension(content_type: &str, bytes: &[u8]) -> &'static str {

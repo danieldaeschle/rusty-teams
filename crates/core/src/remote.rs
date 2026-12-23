@@ -1043,21 +1043,9 @@ impl Remote for Graph {
                     converted = crate::teams_quote::chatsvc_mention_html(html, mentions);
                     &converted
                 };
-                let mut uploaded = Vec::new();
-                for image in &extras.images {
-                    uploaded.push(
-                        self.upload_ams_image(
-                            &conversation.conversation_id(),
-                            &image.bytes,
-                            &crate::chat_send::image_file_name(image),
-                        )
-                        .await?,
-                    );
-                }
-                let html = crate::chat_send::with_ams_images(html, &uploaded);
                 let (mut content, qtd_msgs) = crate::teams_quote::chatsvc_kept_html(
                     &extras.kept,
-                    &html,
+                    html,
                     crate::teams_quote::ORGID_PREFIX,
                 );
                 content.push_str(&extras.files_html());

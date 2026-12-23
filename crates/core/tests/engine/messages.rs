@@ -782,7 +782,7 @@ async fn channel_posts_and_replies_can_be_reacted_edited_and_deleted() {
     assert!(engine.set_reaction("unknown", "m1", "like").await.is_err());
 }
 #[tokio::test]
-async fn editing_a_chat_message_keeps_existing_files_and_adds_new_ones() {
+async fn editing_a_chat_message_preserves_current_server_files_after_a_failed_refresh() {
     let fake = Arc::new(Fake::default());
     let mut before = message(1, 1, "original");
     before.importance = Some("high".to_owned());
@@ -795,31 +795,14 @@ async fn editing_a_chat_message_keeps_existing_files_and_adds_new_ones() {
     let engine = chat_engine(&fake, small_pages()).await;
     engine.fetch_newer(CHAT).await.unwrap();
     *fake.chat_message_error_after_edit.lock().unwrap() = Some(1);
-    let added = graph::FileReference {
-        attachment_id: "new".into(),
-        content_url: "https://example.test/new.pdf".into(),
-        name: "new.pdf".into(),
-    };
-
     engine
-        .edit_post_with_extras(
-            CHAT,
-            "m0001",
-            "<p>edited</p>",
-            &[],
-            None,
-            MessageExtras {
-                files: vec![added.clone()],
-                ..Default::default()
-            },
-        )
+        .edit_post_confirmed(CHAT, "m0001", "<p>edited</p>", &[], None)
         .await
         .unwrap();
 
     let first = fake.extras_sent.lock().unwrap()[0].clone();
-    assert_eq!(first.files.len(), 2);
+    assert_eq!(first.files.len(), 1);
     assert_eq!(first.files[0].attachment_id, "old");
-    assert_eq!(first.files[1], added);
     assert_eq!(first.importance, Some("high"));
     assert!(
         fake.calls()
@@ -840,7 +823,10 @@ async fn editing_a_chat_message_keeps_existing_files_and_adds_new_ones() {
     fake.set_chat_messages(vec![saved]);
     *fake.chat_message_error_after_edit.lock().unwrap() = None;
     engine.edit_message(CHAT, "m0001", "retry").await.unwrap();
-    assert_eq!(fake.extras_sent.lock().unwrap()[1].files, first.files);
+    let requests = fake.extras_sent.lock().unwrap();
+    assert_eq!(requests[1].files.len(), 2);
+    assert_eq!(requests[1].files[0], first.files[0]);
+    assert_eq!(requests[1].files[1].attachment_id, "new");
 }
 
 #[tokio::test]
@@ -852,19 +838,13 @@ async fn editing_chat_delivery_options_saves_important_and_restores_standard() {
     let engine = chat_engine(&fake, small_pages()).await;
     engine.fetch_newer(CHAT).await.unwrap();
 
-    for importance in [MessageImportance::High, MessageImportance::Normal] {
+    for (attempt, importance) in [MessageImportance::High, MessageImportance::Normal]
+        .into_iter()
+        .enumerate()
+    {
+        *fake.chat_message_error_after_edit.lock().unwrap() = Some(attempt + 1);
         engine
-            .edit_post_with_extras(
-                CHAT,
-                "m0001",
-                "original",
-                &[],
-                None,
-                MessageExtras {
-                    importance: Some(importance.graph_value()),
-                    ..Default::default()
-                },
-            )
+            .edit_post_with_importance(CHAT, "m0001", "original", &[], None, Some(importance))
             .await
             .unwrap();
         assert_eq!(
@@ -892,6 +872,11 @@ async fn editing_chat_delivery_options_syncs_an_explicit_standard_reset() {
 
     important.importance = None;
     fake.set_chat_messages(vec![important.clone()]);
+    engine.edit_message(CHAT, "m0001", "edited").await.unwrap();
+    assert_eq!(
+        fake.extras_sent.lock().unwrap().last().unwrap().importance,
+        Some("high")
+    );
     engine.fetch_newer(CHAT).await.unwrap();
     let found = engine
         .store()
@@ -901,8 +886,16 @@ async fn editing_chat_delivery_options_syncs_an_explicit_standard_reset() {
 
     important.importance = Some("".into());
     fake.set_chat_messages(vec![important]);
-    let delta = engine.fetch_newer(CHAT).await.unwrap();
-    assert_eq!(delta.updated[0].importance, MessageImportance::Normal);
+    engine.edit_message(CHAT, "m0001", "edited").await.unwrap();
+    assert_eq!(
+        fake.extras_sent.lock().unwrap().last().unwrap().importance,
+        None
+    );
+    let found = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".into()])
+        .unwrap();
+    assert_eq!(found["m0001"].importance, MessageImportance::Normal);
 }
 
 #[tokio::test]

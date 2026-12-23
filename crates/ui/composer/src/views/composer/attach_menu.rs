@@ -323,7 +323,7 @@ impl Composer {
 
     fn attach_cloud_file(&mut self, file: CloudFile, window: &mut Window, cx: &mut Context<Self>) {
         self.close_attach_menu(window, cx);
-        if !self.can_attach_during_edit(cx) || self.files_refused(cx) {
+        if !self.can_add_attachments() || self.files_refused(cx) {
             return;
         }
         let state = self.app.read(cx);

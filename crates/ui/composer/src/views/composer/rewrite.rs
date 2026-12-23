@@ -30,6 +30,7 @@ const PANEL_PADDING: f32 = 16.;
 const CARD_RADIUS: f32 = 8.;
 const CHIP_HEIGHT: f32 = 32.;
 const CHIP_ICON: f32 = 16.;
+pub const REWRITE_CLOSE_TAG: &str = "composer/copilot/close";
 const ADJUST_MENU_WIDTH: f32 = 200.;
 const BUTTON_MIN_COMPOSER_WIDTH: f32 = 320.;
 const DEMO_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
@@ -311,8 +312,13 @@ impl Composer {
         let busy = self.rewrite_busy();
         let row = h_flex()
             .w_full()
+            .min_w_0()
+            .px(px(6.))
+            .py(px(2.))
             .gap(px(4.))
             .items_center()
+            .rounded(px(8.))
+            .bg(theme::surface())
             .child(
                 div()
                     .flex_1()
@@ -342,6 +348,7 @@ impl Composer {
             )
             .child(
                 Self::icon_button("composer-copilot-close", "close", tr("common.close"), false)
+                    .debug_selector(|| REWRITE_CLOSE_TAG.into())
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.close_rewrite();
                         this.focus(window, cx);
@@ -352,12 +359,11 @@ impl Composer {
             v_flex()
                 .id(REWRITE_PANEL_TAG)
                 .debug_selector(|| REWRITE_PANEL_TAG.into())
-                .w_full()
-                .px(px(8.))
-                .pb(px(8.))
+                .min_w_0()
+                .flex_1()
                 .gap(px(4.))
-                .child(row)
                 .children(self.render_rewrite_result(cx))
+                .child(row)
                 .into_any_element(),
         )
     }
@@ -375,7 +381,6 @@ impl Composer {
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .bg(theme::surface_raised())
             .popup_trigger_tooltip_text(false, label)
             .child(symbol(icon, CHIP_ICON, theme::text_soft()))
             .when(busy, |chip| chip.opacity(0.5))
@@ -387,14 +392,10 @@ impl Composer {
 
     fn choice_chip(&self, choice: Choice, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let (id, icon, action) = match choice {
-            Choice::Rewrite => (
-                "composer-copilot-rewrite",
-                BUTTON_ICON,
-                ComposeAction::Rewrite,
-            ),
+            Choice::Rewrite => ("composer-copilot-rewrite", "edit", ComposeAction::Rewrite),
             Choice::Proofread => (
                 "composer-copilot-proofread",
-                "spellcheck",
+                "description",
                 ComposeAction::Proofread,
             ),
         };
@@ -410,18 +411,15 @@ impl Composer {
     }
 
     fn adjust_chip(&self, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        Self::icon_button(
-            "composer-copilot-adjust",
-            "more_horiz",
-            tr(ADJUST_LABEL),
-            busy,
+        Self::icon_button("composer-copilot-adjust", "tune", tr(ADJUST_LABEL), busy).when(
+            !busy,
+            |chip| {
+                chip.on_click(cx.listener(|this, _, _, cx| {
+                    this.rewrite.adjust_menu = !this.rewrite.adjust_menu;
+                    cx.notify();
+                }))
+            },
         )
-        .when(!busy, |chip| {
-            chip.on_click(cx.listener(|this, _, _, cx| {
-                this.rewrite.adjust_menu = !this.rewrite.adjust_menu;
-                cx.notify();
-            }))
-        })
     }
 
     fn render_adjust_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

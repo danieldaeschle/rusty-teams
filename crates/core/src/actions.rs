@@ -1076,17 +1076,11 @@ impl<R: Remote> SyncEngine<R> {
         subject: Option<&str>,
     ) -> Result<()> {
         let clear_subject = self
-            .write_edited_post(
-                conversation_id,
-                message_id,
-                html,
-                mentions,
-                subject,
-                MessageExtras::default(),
-            )
+            .write_edited_post(conversation_id, message_id, html, mentions, subject, None)
             .await?;
         self.refresh_edited_post(conversation_id, message_id, clear_subject, None)
             .await
+            .map(|_| ())
     }
 
     /// Reports whether Teams saved the edit. A later sync can repair a failed cache refresh.
@@ -1098,34 +1092,48 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         subject: Option<&str>,
     ) -> Result<()> {
-        self.edit_post_with_extras(
-            conversation_id,
-            message_id,
-            html,
-            mentions,
-            subject,
-            MessageExtras::default(),
-        )
-        .await
+        self.edit_post_with_importance(conversation_id, message_id, html, mentions, subject, None)
+            .await
     }
 
-    /// Saves the edit with added attachments or a delivery option change. Existing attachments stay.
-    pub async fn edit_post_with_extras(
+    /// Saves the edit and any explicit delivery option change, preserving existing attachments.
+    pub async fn edit_post_with_importance(
         &self,
         conversation_id: &str,
         message_id: &str,
         html: &str,
         mentions: &[MentionInput],
         subject: Option<&str>,
-        extras: MessageExtras,
+        importance: Option<store::MessageImportance>,
     ) -> Result<()> {
-        let importance = extras.importance.map(store::MessageImportance::from_graph);
+        let previous = importance.and_then(|_| {
+            self.store
+                .messages_by_id(conversation_id, &[message_id.to_owned()])
+                .ok()?
+                .remove(message_id)
+        });
         let clear_subject = self
-            .write_edited_post(conversation_id, message_id, html, mentions, subject, extras)
+            .write_edited_post(
+                conversation_id,
+                message_id,
+                html,
+                mentions,
+                subject,
+                importance,
+            )
             .await?;
-        let _ = self
+        let refreshed = self
             .refresh_edited_post(conversation_id, message_id, clear_subject, importance)
             .await;
+        if !matches!(refreshed, Ok(Some(_)))
+            && let (Some(previous), Some(importance)) = (previous, importance)
+            && self
+                .store
+                .update_confirmed_importance(&previous, importance)
+                .unwrap_or(false)
+        {
+            self.announce(conversation_id, true);
+        }
         Ok(())
     }
 
@@ -1136,7 +1144,7 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[MentionInput],
         subject: Option<&str>,
-        mut extras: MessageExtras,
+        importance: Option<store::MessageImportance>,
     ) -> Result<bool> {
         let conversation = self.resolve(conversation_id).await?;
         let (mut html, mentions) = match conversation {
@@ -1162,18 +1170,22 @@ impl<R: Remote> SyncEngine<R> {
             html = format!("{}{html}", preserved.quote_html);
         }
         html.push_str(&preserved.images_html);
-        let new_files = std::mem::replace(&mut extras.files, preserved.files);
-        for file in new_files {
-            if !extras
-                .files
-                .iter()
-                .any(|old| old.attachment_id == file.attachment_id)
-            {
-                extras.files.push(file);
-            }
-        }
-        extras.kept = preserved.kept;
-        extras.importance = extras.importance.or(record.importance.stored());
+        let importance = if let Some(importance) = importance {
+            Some(importance.graph_value())
+        } else if record.importance == store::MessageImportance::Unspecified {
+            self.store
+                .messages_by_id(conversation_id, &[message_id.to_owned()])?
+                .get(message_id)
+                .and_then(|cached| cached.importance.stored())
+        } else {
+            record.importance.stored()
+        };
+        let extras = MessageExtras {
+            files: preserved.files,
+            kept: preserved.kept,
+            importance,
+            ..Default::default()
+        };
         let subject = edited_subject(subject, record.subject);
         self.remote
             .edit_message(&target, &html, &mentions, &extras, subject.as_deref())
@@ -1187,14 +1199,13 @@ impl<R: Remote> SyncEngine<R> {
         message_id: &str,
         clear_subject: bool,
         confirmed_importance: Option<store::MessageImportance>,
-    ) -> Result<()> {
+    ) -> Result<Option<MessageRecord>> {
         if clear_subject {
             self.store
                 .clear_message_subject(conversation_id, message_id)?;
         }
         self.refresh_message_with_importance(conversation_id, message_id, confirmed_importance)
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn soft_delete_message(&self, conversation_id: &str, message_id: &str) -> Result<()> {

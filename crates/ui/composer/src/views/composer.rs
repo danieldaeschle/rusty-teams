@@ -38,7 +38,7 @@ pub use post::{
     POST_CARD_FOOTER_TAG, POST_CARD_HEADER_TAG, POST_CARD_SEND_TAG, POST_CARD_SUBJECT_TAG,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use rewrite::{REWRITE_BUTTON_TAG, REWRITE_PANEL_TAG};
+pub use rewrite::{REWRITE_BUTTON_TAG, REWRITE_CLOSE_TAG, REWRITE_PANEL_TAG};
 mod rule;
 mod schedule;
 mod slash;
@@ -1484,7 +1484,7 @@ impl Composer {
     ) {
         match event {
             FunPickerEvent::Emoji(glyph) => self.insert_emoji(glyph, window, cx),
-            FunPickerEvent::Image(image) if self.can_attach_during_edit(cx) => {
+            FunPickerEvent::Image(image) if self.can_add_attachments() => {
                 self.insert_remote_image(image.clone(), window, cx);
             }
             FunPickerEvent::Image(_) => {}

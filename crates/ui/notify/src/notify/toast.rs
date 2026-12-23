@@ -315,6 +315,7 @@ impl ToastView {
             let center = self.center.clone();
             return div()
                 .id("toast-close")
+                .debug_selector(|| "toast/close".into())
                 .size(px(CLOSE_SIZE))
                 .flex_none()
                 .flex()
@@ -348,7 +349,14 @@ impl ToastView {
             .into_any_element()
     }
 
-    fn body(&self, model: &ToastModel, text: &ToastText, hovered: bool, cx: &mut App) -> Div {
+    fn body(
+        &self,
+        model: &ToastModel,
+        text: &ToastText,
+        hovered: bool,
+        reactions: Option<Div>,
+        cx: &mut App,
+    ) -> Div {
         let subtitle_icon = match &model.kind {
             ChatKind::Group { .. } => Some("group"),
             ChatKind::Channel { .. } => Some("tag"),
@@ -380,7 +388,7 @@ impl ToastView {
             .child(
                 h_flex()
                     .w_full()
-                    .h(px(20.))
+                    .h(px(ACTION_BUTTON))
                     .gap(px(8.))
                     .items_center()
                     .justify_between()
@@ -395,6 +403,7 @@ impl ToastView {
                             .text_color(theme::text())
                             .child(text.title.clone()),
                     )
+                    .children(reactions)
                     .child(div().flex_none().child(self.side_slot(model, hovered))),
             )
             .child(
@@ -414,7 +423,7 @@ impl ToastView {
         let mention = model.mentions_me;
         h_flex()
             .debug_selector(|| "toast/reactions".into())
-            .w_full()
+            .flex_none()
             .gap(px(4.))
             .items_center()
             .justify_end()
@@ -756,16 +765,9 @@ impl Render for ToastView {
                         let quick = self.center.read(cx).quick_reactions(&source, cx);
                         self.reaction_row(&model, quick, cx)
                     });
-                // A bottom-aligned stack grows upwards. Keep the message under the pointer.
-                let (before, after) = if stacked && bottom {
-                    (reactions, None)
-                } else {
-                    (None, reactions)
-                };
                 v_flex()
                     .w_full()
                     .gap(px(4.))
-                    .children(before)
                     .child(
                         h_flex()
                             .w_full()
@@ -776,13 +778,13 @@ impl Render for ToastView {
                                 &model,
                                 &text,
                                 hovered || model.reply == ReplyState::Open,
+                                reactions,
                                 cx,
                             )),
                     )
                     .when(show_reply_controls(&model), |content| {
                         content.child(self.reply_row(&model, window, cx))
                     })
-                    .children(after)
             }
         };
         let picker = self.reaction_picker.clone().map(|picker| {

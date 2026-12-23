@@ -3928,19 +3928,11 @@ two https://c.d"
         cx.update_window(handle, |_, window, cx| {
             composer.update(cx, |composer, cx| {
                 composer.add_paths(vec![edit_path], window, cx);
-                assert!(!composer.can_send(cx));
+                assert!(composer.can_send(cx));
+                assert!(composer.tray.items().is_empty());
             });
         })
         .unwrap();
-        cx.run_until_parked();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(3));
-        cx.run_until_parked();
-        cx.update(|cx| {
-            let edit = composer.read(cx).outgoing(cx).unwrap();
-            assert_eq!(edit.files.len(), 1);
-            assert_eq!(edit.files[0].name, "agenda.pdf");
-        });
         cx.update_window(handle, |_, window, cx| {
             composer.update(cx, |composer, cx| composer.cancel_edit(window, cx));
         })
@@ -4032,6 +4024,7 @@ two https://c.d"
                         excerpt: "old body".into(),
                         scheduled: None,
                         post: false,
+                        ..Default::default()
                     }),
                     images: Vec::new(),
                     files: Vec::new(),

@@ -175,13 +175,8 @@ impl Composer {
             handle.cancel();
         }
     }
-    pub(super) fn can_attach_during_edit(&self, cx: &App) -> bool {
-        self.editing.as_ref().is_none_or(|edit| {
-            let state = self.app.read(cx);
-            edit.scheduled.is_none()
-                && !state.mode.read_only
-                && (state.mode.demo || state.engine.is_some())
-        })
+    pub(super) fn can_add_attachments(&self) -> bool {
+        self.editing.is_none()
     }
 
     pub(super) fn clear_edit_attachments(&mut self, sent: bool, cx: &App) {
@@ -214,7 +209,7 @@ impl Composer {
     }
 
     pub fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_attach_during_edit(cx) {
+        if !self.can_add_attachments() {
             return;
         }
         let scope = self.attachment_scope;
@@ -237,7 +232,7 @@ impl Composer {
         .detach();
     }
     pub fn add_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_attach_during_edit(cx) || paths.is_empty() {
+        if !self.can_add_attachments() || paths.is_empty() {
             return;
         }
         let ids = self.add_pending(&names_of(&paths), cx);
@@ -269,6 +264,9 @@ impl Composer {
         }
     }
     pub(super) fn add_pending(&mut self, names: &[String], cx: &App) -> Vec<u64> {
+        if !self.can_add_attachments() {
+            return Vec::new();
+        }
         self.make_room(names.len(), cx);
         let ids = self.tray.add_pending(names);
         let anchor = self.selection(cx).end;

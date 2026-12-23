@@ -1,4 +1,3 @@
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chatsvc::ConversationRef;
 use chatsvc::ams::AmsImage;
 use chrono::{DateTime, Utc};
@@ -122,18 +121,6 @@ pub fn with_ams_images(html: &str, uploaded: &[AmsImage]) -> String {
             Some((start, end)) => body.replace_range(start..end, &tag),
             None => body.push_str(&format!("<p>{tag}</p>")),
         }
-    }
-    body
-}
-
-/// Demo edits keep their image bytes in the local message without uploading them.
-pub fn with_embedded_images(html: &str, images: &[HostedImage]) -> String {
-    let mut body = html.to_owned();
-    for (index, image) in images.iter().enumerate() {
-        let placeholder = format!("\"{HOSTED_PREFIX}{}{HOSTED_SUFFIX}\"", index + 1);
-        let data = STANDARD.encode(&*image.bytes);
-        let source = format!("\"data:{};base64,{data}\"", image.content_type);
-        body = body.replacen(&placeholder, &source, 1);
     }
     body
 }

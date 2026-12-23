@@ -1604,7 +1604,7 @@ pub(crate) mod frames {
     fn copilot_prompt_opens_inside_the_composer_and_enter_requests_a_rewrite(
         cx: &mut TestAppContext,
     ) {
-        use crate::views::composer::{REWRITE_BUTTON_TAG, REWRITE_PANEL_TAG};
+        use crate::views::composer::{REWRITE_BUTTON_TAG, REWRITE_CLOSE_TAG, REWRITE_PANEL_TAG};
 
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -1621,13 +1621,15 @@ pub(crate) mod frames {
         let draft = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
         assert!(contains(card, panel));
         assert!(draft.bottom() <= panel.top());
+        assert!(visual.debug_bounds(REWRITE_BUTTON_TAG).is_none());
+        assert!(visual.debug_bounds(COMPOSER_PLUS_TAG).is_none());
 
         visual.simulate_keystrokes("f o r m a l enter");
         collect(&mut visual, Some("composer/copilot/replace"));
         assert!(visual.debug_bounds("composer/copilot/replace").is_some());
 
-        let button = visual.debug_bounds(REWRITE_BUTTON_TAG).unwrap();
-        visual.simulate_click(button.center(), Default::default());
+        let close = visual.debug_bounds(REWRITE_CLOSE_TAG).unwrap();
+        visual.simulate_click(close.center(), Default::default());
         collect(&mut visual, None);
         assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_none());
     }

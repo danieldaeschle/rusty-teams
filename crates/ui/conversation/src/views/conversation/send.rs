@@ -10,24 +10,8 @@ use crate::outbox::{
 use crate::pending_rows::pending_row;
 use crate::rows::{Delivery, Row, message_draft_with_mentions, reply_excerpt};
 use crate::runtime;
-use app_composer::views::attachment_tray::discard_uploaded;
 use chrono::{DateTime, Utc};
 use store::{MessageRecord, OutboxState, OutboxTarget};
-
-enum EditFailure {
-    Rejected,
-    Unknown,
-}
-
-fn edit_failure(error: teams_core::Error) -> EditFailure {
-    match error {
-        teams_core::Error::Graph(graph::Error::Session(session::Error::Api {
-            status: 400 | 401 | 403 | 404 | 413 | 415 | 422,
-            ..
-        })) => EditFailure::Rejected,
-        _ => EditFailure::Unknown,
-    }
-}
 
 enum NewChatResult {
     Sent {
@@ -891,7 +875,7 @@ impl ConversationView {
     }
     pub(super) fn send_edit(
         &mut self,
-        mut outgoing: Outgoing,
+        outgoing: Outgoing,
         proposal_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -922,56 +906,20 @@ impl ConversationView {
             return;
         }
         let original = self.own_record(&edit.message_id, cx);
-        let mut preserved = original
+        let preserved = original
             .as_ref()
             .map(teams_core::edit_preserved)
             .unwrap_or_default();
         let text_html = outgoing.html();
-        let mut extras = outgoing.extras();
         let importance = (proposal_id.is_none() && (mode.demo || engine.is_some()))
             .then_some(edit.importance_change)
             .flatten();
-        extras.importance = importance.map(store::MessageImportance::graph_value);
         let mut optimistic = None;
         if (mode.demo
             || (proposal_id.is_none() && !outgoing.has_attachments() && importance.is_none()))
             && let Some(mut record) = original.clone()
         {
-            preserved.files.extend(extras.files.iter().cloned());
-            let rendered = if mode.demo && !extras.images.is_empty() {
-                teams_core::with_embedded_images(&text_html, &extras.images)
-            } else {
-                text_html.clone()
-            };
-            record.body_html = preserved.wrap_body_html(&rendered);
-            if !extras.files.is_empty() {
-                let mut attachments = teams_core::attachments(&record);
-                for file in &extras.files {
-                    if attachments
-                        .iter()
-                        .any(|current| current.id.as_deref() == Some(&file.attachment_id))
-                    {
-                        continue;
-                    }
-                    attachments.push(teams_core::AttachmentInfo {
-                        id: Some(file.attachment_id.clone()),
-                        content_type: Some("reference".into()),
-                        url: Some(file.content_url.clone()),
-                        name: Some(file.name.clone()),
-                        text: None,
-                        size: outgoing
-                            .files
-                            .iter()
-                            .find(|outgoing| outgoing.reference == *file)
-                            .map(|outgoing| outgoing.size),
-                        quote: None,
-                        content: None,
-                        unavailable: false,
-                        teams_app_id: None,
-                    });
-                }
-                record.attachments_json = serde_json::to_string(&attachments).unwrap_or_default();
-            }
+            record.body_html = preserved.wrap_body_html(&text_html);
             record.edited_at = Some(Utc::now());
             record.subject = edited_subject(record.subject, subject.as_deref());
             if let Some(importance) = importance {
@@ -1008,33 +956,19 @@ impl ConversationView {
         self.rebuild(false, cx);
         let mentions = outgoing.mentions.clone();
         let edited_conversation = conversation_id.clone();
-        let agent_edit = proposal_id.is_some();
-        let cleanup_engine = engine.clone();
         let receiver = runtime::spawn(async move {
             if let Some(engine) = engine {
-                if agent_edit {
-                    return engine
-                        .edit_post_confirmed(
-                            &conversation_id,
-                            &edit.message_id,
-                            &text_html,
-                            &mentions,
-                            subject.as_deref(),
-                        )
-                        .await
-                        .map_err(edit_failure);
-                }
                 engine
-                    .edit_post_with_extras(
+                    .edit_post_with_importance(
                         &conversation_id,
                         &edit.message_id,
                         &text_html,
                         &mentions,
                         subject.as_deref(),
-                        extras,
+                        importance,
                     )
                     .await
-                    .map_err(edit_failure)
+                    .map_err(|error| short_error(&error))
             } else {
                 let session = personal_session.expect("personal session");
                 let messages = chatsvc::personal::messages(&session);
@@ -1047,21 +981,12 @@ impl ConversationView {
                     qtd_msgs.as_deref(),
                 )
                 .await
-                .map_err(|_| EditFailure::Unknown)
+                .map_err(|error| error.to_string())
             }
         });
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            let outcome = receiver.await;
-            let failed = !matches!(outcome, Ok(Ok(())));
-            let rejected = matches!(outcome, Ok(Err(EditFailure::Rejected)));
-            if failed && !rejected {
-                // The server may have accepted the edit. A restored draft can still use
-                // the file references, but removing a chip must not delete a shared file.
-                for file in &mut outgoing.files {
-                    file.uploaded = None;
-                }
-            }
+            let failed = !matches!(receiver.await, Ok(Ok(())));
             if failed
                 && let (Some(original), Some(optimistic)) = (original, optimistic)
                 && let Ok(mut cached) =
@@ -1095,7 +1020,6 @@ impl ConversationView {
                     );
                 });
             }
-            let mut restored = false;
             let _ = cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |this, cx| {
                     this.saving_edits.remove(&message_id);
@@ -1113,7 +1037,6 @@ impl ConversationView {
                             this.composer.update(cx, |composer, cx| {
                                 composer.begin_edit(outgoing.clone(), window, cx)
                             });
-                            restored = true;
                         } else {
                             this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
                         }
@@ -1122,14 +1045,6 @@ impl ConversationView {
                 })
                 .ok();
             });
-            if rejected && !restored {
-                let uploads = outgoing
-                    .files
-                    .into_iter()
-                    .filter_map(|file| file.uploaded)
-                    .collect();
-                discard_uploaded(cleanup_engine, uploads);
-            }
         })
         .detach();
     }

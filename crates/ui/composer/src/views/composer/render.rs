@@ -346,7 +346,7 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
         let can_send = self.can_send(cx);
-        let can_attach = self.can_attach_during_edit(cx);
+        let can_attach = self.can_add_attachments();
         let editing = self.editing.is_some();
         let send = div()
             .id("composer-send")
@@ -410,7 +410,10 @@ impl Render for Composer {
         let attach = (can_attach && !self.files_refused(cx)).then(|| self.render_attach_button(cx));
         let markdown_mode = self.app.read(cx).markdown_mode;
         let post_layout = self.post_layout();
-        let format_open = (self.format_bar_open() || post_layout) && !markdown_mode;
+        let rewrite_panel = self.render_rewrite_panel(cx);
+        let rewrite_open = rewrite_panel.is_some();
+        let format_open =
+            (self.format_bar_open() || post_layout) && !markdown_mode && !rewrite_open;
         let format_toggle = (!markdown_mode && !post_layout).then(|| {
             div()
                 .id("composer-format")
@@ -443,18 +446,21 @@ impl Render for Composer {
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_format_bar(window, cx)))
         });
         let format_bar = format_open.then(|| self.render_format_bar(window, cx));
-        let table_remove = (!format_open && self.in_table(window, cx))
-            .then(|| self.compact_table_remove_button(cx));
+        let table_remove = (!rewrite_open && !format_open && self.in_table(window, cx))
+            .then(|| self.compact_table_remove_button(cx).into_any_element());
         let actions = h_flex()
             .debug_selector(|| COMPOSER_ACTIONS_TAG.into())
             .flex_none()
             .gap(px(COMPOSER_BUTTON_INSET))
-            .children(format_toggle)
-            .children(table_remove)
-            .child(fun)
-            .children(attach)
-            .children(self.render_rewrite_button(cx))
-            .children(self.render_plus_button(cx));
+            .when(!rewrite_open, |actions| {
+                actions
+                    .children(format_toggle)
+                    .children(table_remove)
+                    .child(fun)
+                    .children(attach)
+                    .children(self.render_rewrite_button(cx))
+                    .children(self.render_plus_button(cx))
+            });
         // Teams gives a code block the full width and keeps the actions right, beside Send.
         let below_code = self
             .draft
@@ -473,9 +479,19 @@ impl Render for Composer {
             .fits_single_row_with_reserved_width(self.extra_input_width.get())
             == Some(false);
         let right_footer = below_code || (!narrow && multiline);
-        let stacked = !post_layout && (right_footer || narrow);
+        let stacked = !post_layout && !rewrite_open && (right_footer || narrow);
         let extra_input_width = self.extra_input_width.clone();
         let mut send = Some(send);
+        let rewrite_footer = rewrite_panel.map(|panel| {
+            h_flex()
+                .w_full()
+                .gap(px(6.))
+                .items_end()
+                .px(px(COMPOSER_BUTTON_INSET))
+                .pb(px(COMPOSER_BUTTON_INSET))
+                .child(panel)
+                .children((!post_layout).then(|| send.take()).flatten())
+        });
         let (row_actions, stacked_actions, post_footer) = if post_layout {
             (
                 None,
@@ -484,6 +500,8 @@ impl Render for Composer {
             )
         } else if stacked {
             (None, Some((actions, send.take())), None)
+        } else if rewrite_open {
+            (None, None, None)
         } else {
             (Some(actions.ml(px(COMPOSER_BUTTON_INSET))), None, None)
         };
@@ -1024,7 +1042,7 @@ impl Render for Composer {
                     .children(self.render_popup(window, cx))
                     .children(self.render_slash_popup(cx))
                     .children(self.render_emoji_popup(window, cx))
-                    .children(self.render_toolbar(focused, cx))
+                    .children(self.render_toolbar(focused && !rewrite_open, cx))
                     .children(self.render_code_language_menu(cx))
                     .children(self.render_schedule(cx))
                     .children(self.render_delivery_menu(cx))
@@ -1110,7 +1128,7 @@ impl Render for Composer {
                                         row.child(send_divider()).child(send)
                                     }),
                             )
-                            .children(self.render_rewrite_panel(cx))
+                            .children(rewrite_footer)
                             .children(stacked_actions.map(|(actions, send)| {
                                 h_flex()
                                     .debug_selector(|| COMPOSER_STACKED_ACTIONS_TAG.into())
