@@ -6,8 +6,8 @@ use calling::camera::CameraStart;
 use calling::meeting::LiveMeeting;
 use calling::{
     AcceptMode, CallCommand, CallHandle, CallSpec, CallState, CallUpdate, Callee, CameraEffects,
-    DeviceChoice, EndReason, EngineEvent, MicSettings, MuteCommand, Reaction, RingSignal,
-    ShareKind, ShareSource, VideoKey,
+    DeviceChoice, EndReason, EngineEvent, MeetingTarget, MicSettings, MuteCommand, Reaction,
+    RingSignal, ShareKind, ShareSource, VideoKey,
 };
 use gpui_kit::*;
 
@@ -325,8 +325,12 @@ fn now_unix() -> i64 {
 
 impl AppState {
     pub fn start_test_call(&mut self, cx: &mut Context<Self>) {
-        if self.call.is_some() {
-            self.show_call(true, cx);
+        if let Some(call) = &self.call {
+            if call.model.kind == CallKind::Test {
+                self.return_to_call(cx);
+            } else {
+                self.refuse_second_call(cx);
+            }
             return;
         }
         let Some(handle) = self.place_call(CallSpec::Echo, DemoCall::Test, CameraStart::Off, cx)
@@ -350,8 +354,12 @@ impl AppState {
         with_video: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.call.is_some() {
-            self.show_call(true, cx);
+        if let Some(call) = &self.call {
+            if call.chat_thread() == Some(conversation_id) {
+                self.return_to_call(cx);
+            } else {
+                self.refuse_second_call(cx);
+            }
             return;
         }
         let chat = self
@@ -448,8 +456,11 @@ impl AppState {
     }
 
     pub fn join_meeting_call(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        if self.return_to_meeting_of(conversation_id, cx) {
+            return;
+        }
         if self.call.is_some() && !self.can_join_another_meeting() {
-            self.show_call(true, cx);
+            self.refuse_second_call(cx);
             return;
         }
         let Some(meeting) = self.running_meeting(conversation_id).cloned() else {
@@ -1326,6 +1337,30 @@ impl AppState {
         }
         cx.emit(AppEvent::Call);
         cx.notify();
+    }
+
+    /// Shows the running call and brings its window to the front, also when it is open already.
+    pub fn return_to_call(&mut self, cx: &mut Context<Self>) {
+        self.show_call(true, cx);
+        self.raise_call_window = self.call.is_some();
+    }
+
+    /// The running call can't make room for another one: says so and brings it to the front.
+    pub(super) fn refuse_second_call(&mut self, cx: &mut Context<Self>) {
+        self.raise_notice(
+            app_base::ui_locale::tr("calls.notice.already_in_call"),
+            None,
+            cx,
+        );
+        self.return_to_call(cx);
+    }
+
+    pub(super) fn keep_call_instead_of(&mut self, target: &MeetingTarget, cx: &mut Context<Self>) {
+        if self.is_in_meeting(target) {
+            self.return_to_call(cx);
+        } else {
+            self.refuse_second_call(cx);
+        }
     }
 
     pub fn toggle_call_chat(&mut self, cx: &mut Context<Self>) {

@@ -399,6 +399,7 @@ install:
 calls:
   notice:
     not_connected: Nog niet verbonden met Teams
+    already_in_call: "Je bent al in een gesprek"
     call_elsewhere: "Je bent al in een gesprek in een andere organisatie"
     read_only: Gesprekken staan uit in de alleen-lezenmodus
     not_callable: Dit chatgesprek kan niet worden gebeld

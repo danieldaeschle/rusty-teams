@@ -585,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: Henüz Teams'e bağlanılmadı
+    already_in_call: "Zaten bir aramadasınız"
     call_elsewhere: Başka bir kuruluşta zaten bir aramadasınız
     read_only: Salt okunur modda aramalar kapalı
     not_callable: Bu sohbet aranamaz
