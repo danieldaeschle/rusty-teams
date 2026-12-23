@@ -789,7 +789,17 @@ calls:
     room_unavailable: "Niedostępna"
     rooms_series_hint: "Dostępność dotyczy pierwszego spotkania. Sala może odrzucić serię bez daty zakończenia."
     rooms_not_booked: "Utworzono spotkanie, ale nie zapisano go w żadnym kalendarzu Outlook, więc sale mogą nie być zarezerwowane. %{url}"
-    teams_link_added: Dodano link do spotkania w Teams
+    optional_people: "Uczestnicy opcjonalni"
+    add_optional: "Dodaj uczestnika opcjonalnego"
+    reminder: "Przypomnienie"
+    reminder_default: "Domyślne kalendarza"
+    reminder_off: "Nie przypominaj mi"
+    reminder_at_start: "W momencie wydarzenia"
+    week_before: "%{count} tydzień przed"
+    category: "Kategoria"
+    category_none: "Brak kategorii"
+    private: "Prywatne"
+    err_calendars: "Nie udało się zapisać spotkania w: %{calendars}."
     show_as: Pokaż jako
     show_as_free: Wolny
     show_as_working_elsewhere: Pracuję w innym miejscu

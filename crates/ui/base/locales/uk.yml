@@ -789,7 +789,17 @@ calls:
     room_unavailable: "Недоступна"
     rooms_series_hint: "Доступність указано для першої наради. Кімната може відхилити серію без дати завершення."
     rooms_not_booked: "Нараду створено, але її не збережено в жодному календарі Outlook, тому кімнати можуть бути не заброньовані. %{url}"
-    teams_link_added: Посилання на нараду Teams додано
+    optional_people: "Необов'язкові учасники"
+    add_optional: "Додати необов'язкового учасника"
+    reminder: "Нагадування"
+    reminder_default: "Типово для календаря"
+    reminder_off: "Не нагадувати"
+    reminder_at_start: "Під час події"
+    week_before: "За %{count} тиж."
+    category: "Категорія"
+    category_none: "Без категорії"
+    private: "Приватно"
+    err_calendars: "Не вдалося зберегти нараду в %{calendars}."
     show_as: Показувати як
     show_as_free: Вільно
     show_as_working_elsewhere: Працюю в іншому місці

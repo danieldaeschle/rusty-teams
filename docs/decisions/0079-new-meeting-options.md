@@ -1,0 +1,23 @@
+---
+status: proposed
+date: 2026-12-23
+superseded-by:
+---
+
+# ADR 0079: What the new meeting form sends when an option is left alone
+
+## Context
+
+The event form of the Teams web client has a reminder menu with "15 minutes before" checked, and a menu for optional attendees. Graph has no endpoint for the default reminder of a mailbox, and we do not know whether Teams shows that default or a fixed value.
+
+## Decision
+
+- The reminder starts as "Calendar default" and is then not sent, so Outlook and Google use the user's own default. A CalDAV calendar has none, its event gets no alarm. The menu itself has only the choices of Teams.
+- "Add optional attendee", the wording of the Teams scheduler, opens a second people field below the first. Somebody in both fields is invited once, as required.
+- An all-day event covers one day and is sent as midnights in the mailbox time zone, never converted from the computer's zone.
+- Google and CalDAV get what they know: all day, optional people, private and the reminder. They have no Outlook categories, so the form offers categories only when an Outlook calendar gets the event.
+
+## Consequences
+
+- "Calendar default" differs from Teams. A source for the Teams default replaces it.
+- An all-day event over several days needs an end date in the form, which does not exist yet.

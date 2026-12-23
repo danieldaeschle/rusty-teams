@@ -20,6 +20,17 @@ pub fn create_targets(accounts: &CalendarAccounts) -> Vec<CalendarRef> {
     accounts.resolved_write_targets()
 }
 
+/// What to tell the user when no calendar saved the event. A join link that was made works.
+pub fn nothing_saved_notice(join_url: Option<&str>, failed: &[String]) -> String {
+    match join_url {
+        Some(join_url) => partial_create_notice(join_url, failed),
+        None => app_base::ui_locale::tr_with(
+            "calls.meeting.err_calendars",
+            &[("calendars", failed.join(", ").as_str())],
+        ),
+    }
+}
+
 /// Format a partial-failure notice when the join link exists but a target failed.
 pub fn partial_create_notice(join_url: &str, failed: &[String]) -> String {
     app_base::ui_locale::tr_with(
@@ -91,7 +102,12 @@ pub async fn create_across_targets(
             });
     }
     let event = launcher.resolve_new_event(draft).await?;
-    let join_url = launcher.create_meet_now(&event.subject).await?;
+    let join_url = match event.options.teams_meeting {
+        true => Some(launcher.create_meet_now(&event.subject).await?),
+        false => None,
+    };
+    // What the notices call the event by: its link, or its title without one.
+    let reference = join_url.clone().unwrap_or_else(|| event.subject.clone());
     let targets = create_targets(&accounts);
     let outlook_invites = targets
         .iter()
@@ -109,7 +125,7 @@ pub async fn create_across_targets(
             &mut accounts,
             &target,
             &event,
-            &join_url,
+            join_url.as_deref(),
             outlook_invites,
         )
         .await
@@ -129,23 +145,23 @@ pub async fn create_across_targets(
     if !failed.is_empty() {
         crate::diagnostics::record("meeting creation: one or more calendar targets failed");
         if first_id.is_empty() {
-            return Err(partial_create_notice(&join_url, &failed));
+            return Err(nothing_saved_notice(join_url.as_deref(), &failed));
         }
     }
-    let invitations = event.attendees.len() + event.rooms.len();
-    let warning = create_warning(&join_url, invitations, invited, caldav_save_only)
-        .or_else(|| rooms_warning(&join_url, event.rooms.len(), outlook_written));
+    let invitations = event.attendees.len() + event.optional_attendees.len() + event.rooms.len();
+    let warning = create_warning(&reference, invitations, invited, caldav_save_only)
+        .or_else(|| rooms_warning(&reference, event.rooms.len(), outlook_written));
     if warning.is_some() {
         crate::diagnostics::record("meeting created without sending invitations");
     }
     Ok(CreatedAcrossTargets {
         event: CreatedEvent {
             id: if first_id.is_empty() {
-                join_url.clone()
+                reference
             } else {
                 first_id
             },
-            join_url: Some(join_url),
+            join_url,
         },
         warning,
     })
@@ -164,18 +180,20 @@ async fn write_target(
     accounts: &mut CalendarAccounts,
     target: &CalendarRef,
     event: &NewEvent,
-    join_url: &str,
+    join_url: Option<&str>,
     outlook_invites: bool,
 ) -> Result<WrittenTarget, String> {
     match target.provider {
-        CalendarProvider::Outlook => launcher
-            .create_meeting_with_join(event.clone(), join_url)
-            .await
-            .map(|created| WrittenTarget {
-                id: created.id,
-                invited: true,
-                caldav_save_only: false,
-            }),
+        CalendarProvider::Outlook => {
+            launcher
+                .create_resolved_meeting(event, join_url)
+                .await
+                .map(|created| WrittenTarget {
+                    id: created.id,
+                    invited: true,
+                    caldav_save_only: false,
+                })
+        }
         CalendarProvider::Google => {
             let calendar_id = if target.calendar_id.is_empty() {
                 "primary"
@@ -188,7 +206,7 @@ async fn write_target(
                 // would be declined by them.
                 draft.attendees.clone_from(&event.attendees);
             }
-            draft.join_url = Some(join_url.to_owned());
+            draft.join_url = join_url.map(str::to_owned);
             crate::google_calendar_sync::insert_google_event(
                 teams_account,
                 store,
@@ -213,18 +231,29 @@ async fn write_target(
                 .map(|attendee| attendee.address.clone())
                 .collect();
             // The CalDAV writer has no ORGANIZER property. Its PUT only stores the event.
-            let caldav_save_only = !outlook_invites && !attendees.is_empty();
+            let caldav_save_only =
+                !outlook_invites && !(attendees.is_empty() && event.optional_attendees.is_empty());
             let mut draft = crate::caldav_sync::draft_from_meeting(
                 &event.subject,
                 event.start,
                 event.end,
-                Some(join_url),
+                join_url,
                 &attendees,
                 !outlook_invites,
                 event.repeat,
             );
             draft.location = event.location_line();
             draft.transparent = event.show_as == ShowAs::Free;
+            draft.all_day = event.options.all_day;
+            draft.private = event.options.private;
+            draft.reminder = event.options.reminder;
+            if !outlook_invites {
+                draft.optional_attendees = event
+                    .optional_attendees
+                    .iter()
+                    .map(|attendee| attendee.address.clone())
+                    .collect();
+            }
             crate::caldav_sync::insert_caldav_event(
                 accounts,
                 &target.account_id,
@@ -305,6 +334,16 @@ mod tests {
         );
         assert!(notice.contains("teams.microsoft.com"));
         assert!(notice.contains("Google:primary"));
+    }
+
+    #[test]
+    fn a_failed_event_without_a_teams_link_promises_no_link() {
+        let failed = ["Google:primary".to_owned()];
+        let notice = nothing_saved_notice(None, &failed);
+        assert!(notice.contains("Google:primary"));
+        assert!(!notice.contains("link"));
+        let url = "https://teams.microsoft.com/l/meetup-join/x";
+        assert!(nothing_saved_notice(Some(url), &failed).contains(url));
     }
 
     #[test]

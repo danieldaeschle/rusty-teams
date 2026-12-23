@@ -1,4 +1,4 @@
-use chatsvc::{Attendee, CalendarEvent, Repeat, Reply, ResponseType, ShowAs};
+use chatsvc::{Attendee, CalendarEvent, EventOptions, Repeat, Reply, ResponseType, ShowAs};
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc};
 use gpui_kit::Context;
 use graph::MeetingRoom;
@@ -33,9 +33,11 @@ pub struct MeetingDraft {
     pub details: String,
     pub show_as: ShowAs,
     pub people: Vec<Invitee>,
+    pub optional_people: Vec<Invitee>,
     pub rooms: Vec<MeetingRoom>,
     /// Typed place that is not a room of the organization.
     pub location: Option<String>,
+    pub options: EventOptions,
 }
 
 pub fn default_window(now: DateTime<Utc>, zone: &impl TimeZone) -> (NaiveDateTime, NaiveDateTime) {
@@ -66,9 +68,11 @@ pub struct FormValues {
     pub details: String,
     pub show_as: ShowAs,
     pub people: Vec<Invitee>,
+    pub optional_people: Vec<Invitee>,
     pub rooms: Vec<MeetingRoom>,
     /// Typed place that is not a room of the organization.
     pub location: Option<String>,
+    pub options: EventOptions,
 }
 
 /// The moment a date and wall-clock time of the form stand for.
@@ -80,6 +84,77 @@ pub fn form_window(
 ) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let window = (utc_of(zone, date, start)?, utc_of(zone, date, end)?);
     (window.1 > window.0).then_some(window)
+}
+
+/// The whole day, as the moments its midnights stand for in `zone`.
+pub fn day_window(date: NaiveDate, zone: &impl TimeZone) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let midnight = NaiveTime::MIN;
+    Some((
+        utc_of(zone, date, midnight)?,
+        utc_of(zone, date.succ_opt()?, midnight)?,
+    ))
+}
+
+fn same_person(one: &Invitee, other: &Invitee) -> bool {
+    one.user_id == other.user_id
+        || one
+            .mail
+            .as_ref()
+            .zip(other.mail.as_ref())
+            .is_some_and(|(one, other)| one.eq_ignore_ascii_case(other))
+}
+
+struct EventTimes {
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    local_start: NaiveDateTime,
+    local_end: NaiveDateTime,
+}
+
+/// A day has no zone: it is the same date in the mailbox and on the computer.
+fn all_day_times(date: NaiveDate) -> EventTimes {
+    let local_start = date.and_time(NaiveTime::MIN);
+    let local_end = local_start + Duration::days(1);
+    EventTimes {
+        start: local_start.and_utc(),
+        end: local_end.and_utc(),
+        local_start,
+        local_end,
+    }
+}
+
+fn timed(
+    values: &FormValues,
+    date: NaiveDate,
+    zone: &impl TimeZone,
+    time_zone_name: Option<&str>,
+) -> Result<EventTimes, String> {
+    let start = utc_of(zone, date, values.start)
+        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_start"))?;
+    let end = utc_of(zone, date, values.end)
+        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_end"))?;
+    if end <= start {
+        return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
+    }
+    // The event goes out as wall-clock time in the mailbox zone. When the computer is in
+    // another zone, the typed time has to be moved into that zone first, or the meeting
+    // lands hours off (#882).
+    let in_mailbox_zone = |moment: DateTime<Utc>| {
+        let name = time_zone_name?;
+        teams_core::local_time(name, moment)
+            .map(|local| local.naive_local())
+            // IANA names and Windows zones the table above does not list.
+            .or_else(|| {
+                chatsvc::ical::resolve_tzid(name)
+                    .map(|zone| moment.with_timezone(&zone).naive_local())
+            })
+    };
+    Ok(EventTimes {
+        start,
+        end,
+        local_start: in_mailbox_zone(start).unwrap_or(date.and_time(values.start)),
+        local_end: in_mailbox_zone(end).unwrap_or(date.and_time(values.end)),
+    })
 }
 
 pub fn draft_from_form(
@@ -94,45 +169,32 @@ pub fn draft_from_form(
     let date = values
         .date
         .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_date"))?;
-    let start = utc_of(zone, date, values.start)
-        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_start"))?;
-    let end = utc_of(zone, date, values.end)
-        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_end"))?;
-    if end <= start {
-        return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
-    }
-    // The event goes out as wall-clock time in the mailbox zone. When the computer is in
-    // another zone, the typed time has to be moved into that zone first, or the meeting
-    // lands hours off (#882).
-    let in_mailbox_zone = |moment: DateTime<Utc>| {
-        let name = time_zone_name.as_deref()?;
-        teams_core::local_time(name, moment)
-            .map(|local| local.naive_local())
-            // IANA names and Windows zones the table above does not list.
-            .or_else(|| {
-                chatsvc::ical::resolve_tzid(name)
-                    .map(|zone| moment.with_timezone(&zone).naive_local())
-            })
+    let times = if values.options.all_day {
+        all_day_times(date)
+    } else {
+        timed(&values, date, zone, time_zone_name.as_deref())?
     };
-    let local_start = in_mailbox_zone(start).unwrap_or(date.and_time(values.start));
-    let local_end = in_mailbox_zone(end).unwrap_or(date.and_time(values.end));
+    let mut optional_people = values.optional_people;
+    optional_people.retain(|person| !values.people.iter().any(|other| same_person(person, other)));
     Ok(MeetingDraft {
         subject: subject.to_owned(),
-        start,
-        end,
-        local_start,
-        local_end,
-        day_shift: (local_start.date() - date).num_days(),
+        start: times.start,
+        end: times.end,
+        local_start: times.local_start,
+        local_end: times.local_end,
+        day_shift: (times.local_start.date() - date).num_days(),
         time_zone_name,
         repeat: values.repeat,
         details: values.details.trim().to_owned(),
         show_as: values.show_as,
         people: values.people,
+        optional_people,
         rooms: values.rooms,
         location: values
             .location
             .map(|place| place.trim().to_owned())
             .filter(|place| !place.is_empty()),
+        options: values.options,
     })
 }
 
@@ -147,6 +209,17 @@ pub fn attendee_for(invitee: &Invitee, looked_up: Option<String>) -> Result<Atte
         name: invitee.name.clone(),
         address,
     })
+}
+
+/// The optional people who are not required too. Only the looked-up addresses tell that a
+/// person picked by name and one typed as an address are the same.
+pub fn without_required(mut optional: Vec<Attendee>, required: &[Attendee]) -> Vec<Attendee> {
+    optional.retain(|person| {
+        !required
+            .iter()
+            .any(|other| other.address.eq_ignore_ascii_case(&person.address))
+    });
+    optional
 }
 
 pub fn response_for(reply: Reply) -> ResponseType {
@@ -177,10 +250,13 @@ fn demo_event(draft: &MeetingDraft, serial: u64) -> CalendarEvent {
         subject: draft.subject.clone(),
         start: draft.start,
         end: draft.end,
-        all_day: false,
+        all_day: draft.options.all_day,
         cancelled: false,
-        online: true,
-        join_url: Some(demo_join_url("demo-new")),
+        online: draft.options.teams_meeting,
+        join_url: draft
+            .options
+            .teams_meeting
+            .then(|| demo_join_url("demo-new")),
         thread_id: None,
         organizer_name: Some(app_base::ui_locale::tr("common.you")),
         organizer_address: None,
@@ -194,6 +270,7 @@ fn demo_event(draft: &MeetingDraft, serial: u64) -> CalendarEvent {
             .reduce(|line, place| format!("{line}; {place}")),
         dial_in: None,
         response: ResponseType::Organizer,
+        categories: draft.options.categories.clone(),
         ..Default::default()
     }
 }
@@ -373,8 +450,10 @@ mod tests {
                 details: "  Agenda  ".into(),
                 show_as: ShowAs::OutOfOffice,
                 people: Vec::new(),
+                optional_people: Vec::new(),
                 rooms: Vec::new(),
                 location: None,
+                options: EventOptions::default(),
             },
             &plus_two(),
             Some("W. Europe Standard Time".into()),
@@ -413,12 +492,14 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                optional_people: Vec::new(),
                 rooms: vec![MeetingRoom {
                     name: "Room 1".into(),
                     address: "room1@example.invalid".into(),
                     ..Default::default()
                 }],
                 location: Some(location.into()),
+                options: EventOptions::default(),
             };
             draft_from_form(values, &plus_two(), None).unwrap()
         };
@@ -430,6 +511,50 @@ mod tests {
             Some("Room 1; Lobby")
         );
         assert_eq!(build("  ").location, None);
+    }
+
+    #[test]
+    fn an_all_day_event_keeps_its_date_whatever_the_zones_and_the_times() {
+        let person = |name: &str| invitee(name, Some(&format!("{name}@example.invalid")));
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Offsite".into(),
+                date: day(),
+                start: time(11, 0),
+                end: time(9, 0),
+                repeat: Repeat::Weekdays,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: vec![person("mara")],
+                optional_people: vec![person("mara"), person("jonas")],
+                rooms: Vec::new(),
+                location: None,
+                options: EventOptions {
+                    all_day: true,
+                    teams_meeting: false,
+                    ..Default::default()
+                },
+            },
+            &FixedOffset::west_opt(7 * 3600).unwrap(),
+            Some("W. Europe Standard Time".into()),
+        )
+        .unwrap();
+        assert_eq!(draft.start.to_string(), "2026-10-14 00:00:00 UTC");
+        assert_eq!(draft.end.to_string(), "2026-10-15 00:00:00 UTC");
+        assert_eq!(draft.local_start.to_string(), "2026-10-14 00:00:00");
+        assert_eq!(draft.local_end.to_string(), "2026-10-15 00:00:00");
+        assert_eq!(draft.day_shift, 0);
+        // Somebody who is required already is not invited a second time.
+        assert_eq!(draft.optional_people, [person("jonas")]);
+        let shown = demo_event(&draft, 1);
+        assert!(shown.all_day && !shown.online && shown.join_url.is_none());
+    }
+
+    #[test]
+    fn the_day_window_is_the_day_of_the_zone() {
+        let (start, end) = day_window(day().unwrap(), &plus_two()).unwrap();
+        assert_eq!(start.to_string(), "2026-10-13 22:00:00 UTC");
+        assert_eq!(end.to_string(), "2026-10-14 22:00:00 UTC");
     }
 
     #[test]
@@ -453,8 +578,10 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                optional_people: Vec::new(),
                 rooms: Vec::new(),
                 location: None,
+                options: EventOptions::default(),
             },
             &pacific,
             Some("W. Europe Standard Time".into()),
@@ -482,8 +609,10 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                optional_people: Vec::new(),
                 rooms: Vec::new(),
                 location: None,
+                options: EventOptions::default(),
             },
             &pacific,
             Some("W. Europe Standard Time".into()),
@@ -498,11 +627,13 @@ mod tests {
             time_zone_name: draft.time_zone_name,
             day_shift: draft.day_shift,
             attendees: Vec::new(),
+            optional_attendees: Vec::new(),
             repeat: draft.repeat,
             details: draft.details,
             show_as: draft.show_as,
             rooms: Vec::new(),
             location: None,
+            options: EventOptions::default(),
         });
         // Wednesday 20:00 in Pacific time is Thursday 05:00 in Berlin.
         assert_eq!(body["start"]["dateTime"], "2026-10-15T05:00:00");
@@ -527,8 +658,10 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                optional_people: Vec::new(),
                 rooms: Vec::new(),
                 location: None,
+                options: EventOptions::default(),
             },
             &pacific,
             Some("W. Europe Standard Time".into()),
@@ -544,11 +677,13 @@ mod tests {
             time_zone_name: draft.time_zone_name,
             day_shift: draft.day_shift,
             attendees: Vec::new(),
+            optional_attendees: Vec::new(),
             repeat: draft.repeat,
             details: draft.details,
             show_as: draft.show_as,
             rooms: Vec::new(),
             location: None,
+            options: EventOptions::default(),
         });
         // Friday 20:00 in Pacific time is Saturday 05:00 in Berlin: Monday to Friday there
         // are Tuesday to Saturday in Berlin.
@@ -572,8 +707,10 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                optional_people: Vec::new(),
                 rooms: Vec::new(),
                 location: None,
+                options: EventOptions::default(),
             },
             &pacific,
             Some("Europe/Berlin".into()),
@@ -595,8 +732,10 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                optional_people: Vec::new(),
                 rooms: Vec::new(),
                 location: None,
+                options: EventOptions::default(),
             },
             &plus_two(),
             Some("Somewhere Standard Time".into()),
@@ -617,8 +756,10 @@ mod tests {
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
+                optional_people: Vec::new(),
                 rooms: Vec::new(),
                 location: None,
+                options: EventOptions::default(),
             };
             draft_from_form(values, &plus_two(), None)
         };
@@ -646,6 +787,20 @@ mod tests {
         let attendee = attendee_for(&unknown, Some("jonas@example.invalid".into())).unwrap();
         assert_eq!(attendee.address, "jonas@example.invalid");
         assert_eq!(attendee.name, "Jonas");
+    }
+
+    #[test]
+    fn an_optional_person_with_a_required_address_is_dropped() {
+        let person = |address: &str| Attendee {
+            name: address.into(),
+            address: address.into(),
+        };
+        let optional = vec![
+            person("Mara@example.invalid"),
+            person("jonas@example.invalid"),
+        ];
+        let left = without_required(optional, &[person("mara@example.invalid")]);
+        assert_eq!(left, [person("jonas@example.invalid")]);
     }
 
     #[test]

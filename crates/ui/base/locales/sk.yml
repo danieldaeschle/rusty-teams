@@ -789,7 +789,17 @@ calls:
     room_unavailable: "Nedostupná"
     rooms_series_hint: "Dostupnosť platí pre prvú schôdzu. Miestnosť môže odmietnuť sériu bez dátumu ukončenia."
     rooms_not_booked: "Schôdza bola vytvorená, ale neuložila sa do žiadneho kalendára Outlook, takže miestnosti nemusia byť rezervované. %{url}"
-    teams_link_added: Odkaz na schôdzku Teams bol pridaný
+    optional_people: "Voliteľní účastníci"
+    add_optional: "Pridať voliteľného účastníka"
+    reminder: "Pripomenutie"
+    reminder_default: "Predvolené v kalendári"
+    reminder_off: "Nepripomínať"
+    reminder_at_start: "V čase udalosti"
+    week_before: "%{count} týždeň vopred"
+    category: "Kategória"
+    category_none: "Bez kategórie"
+    private: "Súkromné"
+    err_calendars: "Schôdzku sa nepodarilo uložiť do %{calendars}."
     show_as: Zobraziť ako
     show_as_free: Voľný
     show_as_working_elsewhere: Pracuje inde

@@ -789,7 +789,17 @@ calls:
     room_unavailable: "Uygun değil"
     rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
     rooms_not_booked: "Toplantı oluşturuldu, ancak hiçbir Outlook takvimine kaydedilmedi; bu yüzden odalar ayrılmamış olabilir. %{url}"
-    teams_link_added: Teams toplantı bağlantısı eklendi
+    optional_people: "İsteğe bağlı katılımcılar"
+    add_optional: "İsteğe bağlı katılımcı ekle"
+    reminder: "Anımsatıcı"
+    reminder_default: "Takvim varsayılanı"
+    reminder_off: "Bana anımsatma"
+    reminder_at_start: "Etkinlik zamanında"
+    week_before: "%{count} hafta önce"
+    category: "Kategori"
+    category_none: "Kategori yok"
+    private: "Özel"
+    err_calendars: "Toplantı şuraya kaydedilemedi: %{calendars}."
     show_as: Şöyle göster
     show_as_free: Boş
     show_as_working_elsewhere: Başka yerde çalışıyor

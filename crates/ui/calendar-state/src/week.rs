@@ -1252,6 +1252,19 @@ fn demo_categories(subject: &str) -> Vec<String> {
     vec![name.to_owned()]
 }
 
+/// The demo's categories as the mailbox would list them.
+pub(crate) fn demo_outlook_categories() -> Vec<graph::OutlookCategory> {
+    let mut categories: Vec<_> = demo_category_presets()
+        .into_iter()
+        .map(|(name, preset)| graph::OutlookCategory {
+            name,
+            preset: Some(preset),
+        })
+        .collect();
+    categories.sort_by(|one, other| one.name.cmp(&other.name));
+    categories
+}
+
 /// The demo's categories with their Outlook color presets.
 pub fn demo_category_presets() -> std::collections::HashMap<String, u8> {
     [

@@ -355,6 +355,8 @@ pub struct AppState {
     pub own_email: String,
     pub own_time_zone: Option<String>,
     pub own_time_zone_requested: bool,
+    /// The mailbox's Outlook categories in their order. The calendar state reads them.
+    pub outlook_categories: Vec<graph::OutlookCategory>,
     pub status_menu_open: bool,
     pub status_message_request: bool,
     pub profiles: ProfileCache,
@@ -656,6 +658,7 @@ impl AppState {
             own_email: String::new(),
             own_time_zone: None,
             own_time_zone_requested: false,
+            outlook_categories: Vec::new(),
             status_menu_open: false,
             status_message_request: false,
             profiles: ProfileCache::new(),

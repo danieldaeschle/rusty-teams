@@ -789,7 +789,17 @@ calls:
     room_unavailable: "Nicht verfügbar"
     rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
     rooms_not_booked: "Besprechung erstellt, aber in keinem Outlook-Kalender gespeichert. Die Räume sind daher möglicherweise nicht gebucht. %{url}"
-    teams_link_added: Teams-Besprechungslink wird hinzugefügt
+    optional_people: "Optionale Teilnehmer"
+    add_optional: "Optionalen Teilnehmer hinzufügen"
+    reminder: "Erinnerung"
+    reminder_default: "Kalenderstandard"
+    reminder_off: "Nicht erinnern"
+    reminder_at_start: "Zum Zeitpunkt des Ereignisses"
+    week_before: "%{count} Woche vorher"
+    category: "Kategorie"
+    category_none: "Keine Kategorie"
+    private: "Privat"
+    err_calendars: "Die Besprechung konnte nicht in %{calendars} gespeichert werden."
     show_as: Anzeigen als
     show_as_free: Frei
     show_as_working_elsewhere: An anderem Ort tätig

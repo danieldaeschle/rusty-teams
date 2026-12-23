@@ -66,7 +66,7 @@ pub use report::load_enabled as load_report_enabled;
 pub use ring::{MissedCall, RingEntry, Rings};
 pub use rooms::{RoomList, RoomStatus, RoomStatuses, suggested_rooms};
 pub use schedule::{
-    FormValues, Invitee, can_forward, default_window, draft_from_form, form_window,
+    FormValues, Invitee, can_forward, day_window, default_window, draft_from_form, form_window,
 };
 pub use share_actions::{PanStep, ZoomStep};
 pub use share_view::{SHARE_MOTION_META_KEY, SHARE_STANDOUT_META_KEY, ShareStage, load_flag};
