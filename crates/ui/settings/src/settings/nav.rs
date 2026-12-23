@@ -73,6 +73,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.translate_into"),
             tr("settings.general.behavior_title"),
             tr("settings.general.never_translate"),
+            tr("settings.general.out_of_office"),
             tr("install.auto_updates"),
             tr("install.nightly_updates"),
         ],
@@ -491,6 +492,7 @@ mod tests {
                 "settings.general.translate_into",
                 "settings.general.behavior_title",
                 "settings.general.never_translate",
+                "settings.general.out_of_office",
                 "install.auto_updates",
                 "install.nightly_updates",
             ],
@@ -563,8 +565,13 @@ mod tests {
             "\n",
             include_str!("google_client_form.rs"),
         );
+        let general_source = concat!(
+            include_str!("general.rs"),
+            "\n",
+            include_str!("sign_in_browser_form.rs"),
+        );
         let pages = [
-            (SettingsSection::General, include_str!("general.rs")),
+            (SettingsSection::General, general_source),
             (
                 SettingsSection::Notifications,
                 include_str!("notifications.rs"),

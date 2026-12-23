@@ -521,7 +521,7 @@ fn firefox_bundle(executable: &Path) -> Option<&Path> {
     let bundle = contents.parent()?;
     matches!(
         bundle.file_name()?.to_str()?,
-        "Firefox.app" | "Zen.app" | "LibreWolf.app" | "Floorp.app"
+        "Firefox.app" | "Zen.app" | "Zen Browser.app" | "LibreWolf.app" | "Floorp.app"
     )
     .then_some(bundle)
 }
@@ -909,6 +909,11 @@ mod tests {
         assert_eq!(
             firefox_bundle(zen),
             Some(Path::new("/Users/joe/Applications/Zen.app"))
+        );
+        let zen_browser = Path::new("/Applications/Zen Browser.app/Contents/MacOS/zen");
+        assert_eq!(
+            firefox_bundle(zen_browser),
+            Some(Path::new("/Applications/Zen Browser.app"))
         );
         assert_eq!(
             firefox_bundle(Path::new(

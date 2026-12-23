@@ -412,7 +412,12 @@ pub fn email_invite_pick(
     {
         return None;
     }
-    Some(Pick {
+    email_pick(email)
+}
+
+/// Somebody to invite by address alone, `None` when it is not one.
+pub fn email_pick(email: &str) -> Option<Pick> {
+    is_invite_address(email).then(|| Pick {
         user_id: format!("{EMAIL_INVITE_PREFIX}{email}"),
         name: email.to_owned(),
         mail: Some(email.to_owned()),

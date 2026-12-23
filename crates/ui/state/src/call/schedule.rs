@@ -50,7 +50,7 @@ pub fn default_window(now: DateTime<Utc>, zone: &impl TimeZone) -> (NaiveDateTim
     (start, start + Duration::minutes(DEFAULT_LENGTH_MINUTES))
 }
 
-fn utc_of(zone: &impl TimeZone, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
+pub fn utc_of(zone: &impl TimeZone, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
     zone.from_local_datetime(&date.and_time(time))
         .earliest()
         .map(|moment| moment.with_timezone(&Utc))
