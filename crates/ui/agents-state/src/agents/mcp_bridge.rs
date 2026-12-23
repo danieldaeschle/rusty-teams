@@ -65,7 +65,7 @@ pub fn end_run(
     credentials: Vec<String>,
     session_ids: Vec<String>,
     cx: &App,
-) -> impl Future<Output = ()> + use<> {
+) -> (bool, impl Future<Output = ()> + use<>) {
     crate::agent_api::end_run(credentials, session_ids, cx)
 }
 

@@ -523,6 +523,16 @@ impl AgentHub {
         state.session_tokens.contains_key(credential) || self.tokens.find(credential).is_some()
     }
 
+    /// Whether a call that came with `credential` may still see and take anything: a run's
+    /// token until it is taken back, the global token (`None`) always.
+    pub fn call_live(&self, credential: Option<&str>) -> bool {
+        credential.is_none_or(|credential| self.credential_live(&self.lock(), credential))
+    }
+
+    fn live(&self, state: &HubState, credential: Option<&str>) -> bool {
+        credential.is_none_or(|credential| self.credential_live(state, credential))
+    }
+
     /// Takes back `credentials`, session tokens or run tokens, and returns the mark that
     /// [`AgentHub::writes_settled`] waits to. Both in one step under the lock
     /// [`AgentHub::begin_write`] checks a credential under: a call it counted before is below
@@ -530,14 +540,19 @@ impl AgentHub {
     /// already. So a run's agent that sent a write and ended before the server took the
     /// request up cannot write after the run: the request is refused when it gets there.
     pub fn take_back(&self, credentials: &[String]) -> u64 {
-        let mut state = self.lock();
-        state
-            .session_tokens
-            .retain(|token, _| !credentials.contains(token));
-        for credential in credentials {
-            self.tokens.revoke(credential);
-        }
-        state.next_write
+        let mark = {
+            let mut state = self.lock();
+            state
+                .session_tokens
+                .retain(|token, _| !credentials.contains(token));
+            for credential in credentials {
+                self.tokens.revoke(credential);
+            }
+            state.next_write
+        };
+        // A wait for events of one of them ends now, not at its next turn.
+        self.wake.notify_waiters();
+        mark
     }
 
     /// Waits until every call that may write from the app session `session_id`, and that was
@@ -549,17 +564,21 @@ impl AgentHub {
         loop {
             // Made before the check, so a call that ends in between still wakes it.
             let done = self.write_done.notified();
-            let busy = self
-                .lock()
-                .writes
-                .get(session_id)
-                .and_then(|calls| calls.first())
-                .is_some_and(|first| *first < mark);
-            if !busy {
+            if !self.writes_pending(session_id, mark) {
                 return;
             }
             done.await;
         }
+    }
+
+    /// Whether a call that may write from the app session `session_id`, and that was counted
+    /// below `mark`, is still being handled: [`AgentHub::writes_settled`] waits for it.
+    pub fn writes_pending(&self, session_id: &str, mark: u64) -> bool {
+        self.lock()
+            .writes
+            .get(session_id)
+            .and_then(|calls| calls.first())
+            .is_some_and(|first| *first < mark)
     }
 
     /// The credential a run the app starts presents instead of the global token; it proves its session.
@@ -594,10 +613,12 @@ impl AgentHub {
         self.lock()
             .session_tokens
             .retain(|_, session| session != session_id);
+        self.wake.notify_waiters();
     }
 
     pub fn clear_session_tokens(&self) {
         self.lock().session_tokens.clear();
+        self.wake.notify_waiters();
     }
 
     pub(crate) fn authenticate_session(&self, presented: &str) -> Option<String> {
@@ -1192,7 +1213,25 @@ impl AgentHub {
         writers: &[String],
         readable: impl Fn(&AgentPolicy, &str) -> bool,
     ) -> Vec<UnseenOutcome> {
+        self.take_readable_outcomes_if_live(None, writers, readable)
+            .unwrap_or_default()
+    }
+
+    /// As `take_readable_outcomes`, for a call that came with `credential` (see
+    /// [`AgentHub::call_live`]). `None` once that was taken back, with nothing taken, marked
+    /// delivered or noted as listening: the call is from a run that has ended, and what it would
+    /// take belongs to the next run of the session. Checked under the lock
+    /// [`AgentHub::take_back`] takes it back under, so none slips in between.
+    pub fn take_readable_outcomes_if_live(
+        &self,
+        credential: Option<&str>,
+        writers: &[String],
+        readable: impl Fn(&AgentPolicy, &str) -> bool,
+    ) -> Option<Vec<UnseenOutcome>> {
         let mut state = self.lock();
+        if !self.live(&state, credential) {
+            return None;
+        }
         let now = Instant::now();
         let mut woke: Vec<String> = state
             .revisions
@@ -1240,7 +1279,7 @@ impl AgentHub {
         for conversation_id in woke {
             let _ = self.ui.send(UiEvent::AgentListening { conversation_id });
         }
-        visible
+        Some(visible)
     }
 
     /// Drops unseen outcomes without marking a waiting revision delivered. Used when a
@@ -1252,9 +1291,19 @@ impl AgentHub {
         }
     }
 
-    /// Outcomes the agent already read as events need not reach it again.
-    pub fn forget_outcomes(&self, proposal_ids: &[&str], writers: &[String]) {
+    /// Outcomes the agent already read as events need not reach it again. False, with nothing
+    /// forgotten or marked delivered, once `credential` was taken back, as for
+    /// [`AgentHub::take_readable_outcomes_if_live`].
+    pub fn forget_outcomes_if_live(
+        &self,
+        credential: Option<&str>,
+        proposal_ids: &[&str],
+        writers: &[String],
+    ) -> bool {
         let mut state = self.lock();
+        if !self.live(&state, credential) {
+            return false;
+        }
         if state.outcomes.forget_seen(proposal_ids, writers) {
             self.save_outcomes(&state);
         }
@@ -1278,6 +1327,7 @@ impl AgentHub {
         for conversation_id in delivered {
             let _ = self.ui.send(UiEvent::AgentListening { conversation_id });
         }
+        true
     }
 
     /// The app hands the agent of `session_id` a prompt of its run `run`, with the requested
@@ -1639,16 +1689,20 @@ impl AgentHub {
     }
 
     pub async fn wait_events(&self, since: Option<u64>, timeout: Duration) -> (Vec<Event>, u64) {
-        self.wait_events_scoped(since, timeout, None).await
+        self.wait_events_scoped(since, timeout, None, None).await
     }
 
+    /// The events `writers` may see, for a call that came with `credential` (see
+    /// [`AgentHub::call_live`]): it ends early, with none, once that is taken back.
     pub async fn wait_events_for(
         &self,
+        credential: Option<&str>,
         since: Option<u64>,
         timeout: Duration,
         writers: &[String],
     ) -> (Vec<Event>, u64) {
-        self.wait_events_scoped(since, timeout, Some(writers)).await
+        self.wait_events_scoped(since, timeout, Some(writers), credential)
+            .await
     }
 
     async fn wait_events_scoped(
@@ -1656,6 +1710,7 @@ impl AgentHub {
         since: Option<u64>,
         timeout: Duration,
         writers: Option<&[String]>,
+        credential: Option<&str>,
     ) -> (Vec<Event>, u64) {
         let deadline = tokio::time::Instant::now() + timeout;
         let last_seq = self.lock().last_seq;
@@ -1668,6 +1723,10 @@ impl AgentHub {
             let notified = self.wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
+            // Checked after `enable`, so a token taken back in between still wakes the wait.
+            if !self.call_live(credential) {
+                return (Vec::new(), cursor);
+            }
             let (events, next) = self.events_after(cursor, writers);
             if !events.is_empty() {
                 return (events, next);
@@ -3119,6 +3178,82 @@ mod tests {
         assert_ne!(next, command);
         assert!(hub.begin_write("s1", &next).is_some());
         assert!(hub.begin_write("s1", &command).is_none());
+    }
+
+    #[test]
+    fn a_call_whose_token_was_taken_back_takes_and_marks_nothing() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let mine = vec!["session:s1".to_owned()];
+        let command = hub.session_token("s1");
+        let acp = hub.tokens().for_run("acp", "s1");
+        let proposal = write_as(&hub, "c1", "session:s1");
+        hub.request_revision(&proposal.id, "shorter").unwrap();
+
+        // The run's agent ends while a call of it is still under way. What the call goes on to
+        // take or mark seen is refused: the requested change stays for the next run.
+        hub.take_back(&[command.clone(), acp.clone()]);
+        for dead in [&command, &acp] {
+            assert!(!hub.call_live(Some(dead)));
+            assert!(
+                hub.take_readable_outcomes_if_live(Some(dead), &mine, |_, _| true)
+                    .is_none()
+            );
+            assert!(!hub.forget_outcomes_if_live(Some(dead), &[proposal.id.as_str()], &mine));
+        }
+        let revision = hub.revision("c1").unwrap();
+        assert!(!revision.delivered);
+        assert!(
+            hub.revision_deadline(&revision).is_none(),
+            "nothing noted the session as listening"
+        );
+
+        // The first call of the next run, with a token of its own, gets it.
+        let next = hub.session_token("s1");
+        assert!(hub.call_live(Some(&next)));
+        let taken = hub
+            .take_readable_outcomes_if_live(Some(&next), &mine, |_, _| true)
+            .unwrap();
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].proposal_id, proposal.id);
+        assert_eq!(taken[0].outcome, "revision_requested");
+        assert!(hub.revision("c1").unwrap().delivered);
+
+        // The global token is never taken back.
+        assert!(hub.call_live(None));
+        assert!(hub.forget_outcomes_if_live(None, &[], &mine));
+    }
+
+    #[tokio::test]
+    async fn a_wait_for_events_ends_once_its_token_is_taken_back() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let mine = vec!["session:s1".to_owned()];
+        let long = Duration::from_secs(50);
+        let token = hub.session_token("s1");
+        let waiter = {
+            let (hub, token, mine) = (hub.clone(), token.clone(), mine.clone());
+            tokio::spawn(async move { hub.wait_events_for(Some(&token), None, long, &mine).await })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        // Taking the token back wakes the wait: it ends with no events, long before its timeout.
+        hub.take_back(std::slice::from_ref(&token));
+        let (events, _) = tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(events.is_empty());
+
+        // A later wait with that token sees none of the events there are, and does not wait.
+        hub.user_typing("c1");
+        let (events, _) = tokio::time::timeout(
+            Duration::from_secs(5),
+            hub.wait_events_for(Some(&token), Some(0), long, &mine),
+        )
+        .await
+        .unwrap();
+        assert!(events.is_empty());
+        let (events, _) = hub.wait_events_for(None, Some(0), long, &mine).await;
+        assert_eq!(events.len(), 1);
     }
 
     #[tokio::test]

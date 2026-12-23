@@ -1295,6 +1295,95 @@ async fn a_change_the_prompt_carries_does_not_come_again_with_its_agents_first_c
     assert_eq!(outcome["outcome"], "revision_requested");
 }
 
+/// When the server last noted a call of `writer`, as the time until which requested changes to
+/// its drafts count as heard shows it. A call notes it as it takes what became of its writes.
+fn last_noted(hub: &AgentHub, writer: &str) -> Option<std::time::Instant> {
+    hub.revision_deadline(&mcp::Revision {
+        proposal_id: String::new(),
+        conversation_id: ALLOWED_CHAT.to_owned(),
+        original_text: String::new(),
+        mentions: Vec::new(),
+        feedback: String::new(),
+        agent: None,
+        session_id: None,
+        writer: Some(writer.to_owned()),
+        reply_to_message_id: None,
+        subject: None,
+        asked_at: Utc::now(),
+        delivered: false,
+    })
+}
+
+#[tokio::test]
+async fn a_wait_of_a_run_that_has_ended_leaves_the_requested_change_to_the_next_run() {
+    let harness = Harness::start(true).await;
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([(
+            "mine".to_owned(),
+            Some("claude".to_owned()),
+        )]));
+    let long = std::time::Duration::from_secs(10);
+    // A command run writes a draft and waits for what the user makes of it, as it is told to.
+    let command = harness.hub.session_token("mine");
+    let client = harness.client_with_token(&command).await;
+    let write = json!({"conversation_id": ALLOWED_CHAT, "text": "First"});
+    let (is_error, body) = call(&client, "write_message", write).await;
+    assert!(!is_error, "{body}");
+    let proposal_id = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
+    let noted = last_noted(&harness.hub, "session:mine");
+    let wait = CallToolRequestParams::new("wait_for_event")
+        .with_arguments(json!({"timeout_seconds": 50}).as_object().cloned().unwrap());
+    let waiting = tokio::spawn(async move { client.call_tool(wait).await });
+    // The server is in the wait once it noted the call.
+    tokio::time::timeout(long, async {
+        while last_noted(&harness.hub, "session:mine") == noted {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // The run's agent ends while the server still waits, and then the user asks for changes.
+    harness.hub.take_back(std::slice::from_ref(&command));
+    harness
+        .hub
+        .request_revision(&proposal_id, "shorter")
+        .unwrap();
+
+    // The wait ends, long before its timeout, without them: it is refused and marks nothing
+    // delivered.
+    let ended = tokio::time::timeout(long, waiting).await.unwrap().unwrap();
+    if let Ok(result) = ended {
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        let text = result
+            .content
+            .first()
+            .and_then(|content| content.as_text())
+            .map(|text| text.text.clone())
+            .unwrap_or_default();
+        assert!(text.contains("no longer valid"), "{text}");
+    }
+    assert!(!harness.hub.revision(ALLOWED_CHAT).unwrap().delivered);
+
+    // The next run of the session gets a token of its own, and its first call brings them.
+    let next = harness.hub.session_token("mine");
+    assert_ne!(next, command);
+    let next_client = harness.client_with_token(&next).await;
+    let result = call_raw(&next_client, "list_chats", json!({})).await;
+    let outcomes = result
+        .content
+        .get(1)
+        .and_then(|content| content.as_text())
+        .map(|text| json_of(&text.text))
+        .unwrap();
+    let outcome = &outcomes["your_outcomes"][0];
+    assert_eq!(outcome["proposal_id"], proposal_id.as_str());
+    assert_eq!(outcome["outcome"], "revision_requested");
+    assert_eq!(outcome["feedback"], "shorter");
+    assert!(harness.hub.revision(ALLOWED_CHAT).unwrap().delivered);
+}
+
 #[tokio::test]
 async fn a_write_holds_its_session_until_the_server_has_made_it_also_without_its_caller() {
     let (entered, mut writing) = tokio::sync::mpsc::unbounded_channel();
@@ -1401,6 +1490,108 @@ async fn a_write_sent_by_a_run_that_has_ended_does_not_replace_the_next_runs_dra
             .unwrap();
         assert!(late.is_err());
     }
+    let pending = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(pending.text, "Next");
+    assert_eq!(pending.writer.as_deref(), Some("session:mine"));
+}
+
+/// Reads from `stream` until what came so far holds `done`, or the stream ends.
+async fn read_until(stream: &mut TcpStream, done: impl Fn(&str) -> bool) -> String {
+    let mut received = String::new();
+    let mut buffer = [0; 4096];
+    while !done(&received) {
+        let read = stream.read(&mut buffer).await.unwrap();
+        if read == 0 {
+            break;
+        }
+        received.push_str(&String::from_utf8_lossy(&buffer[..read]));
+    }
+    received
+}
+
+#[tokio::test]
+async fn a_write_let_in_before_its_run_ended_does_not_replace_the_next_runs_draft() {
+    let harness = Harness::start(true).await;
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([(
+            "mine".to_owned(),
+            Some("claude".to_owned()),
+        )]));
+    let long = std::time::Duration::from_secs(10);
+    // A command run's agent opens its MCP session with the session's token.
+    let command = harness.hub.session_token("mine");
+    let http = reqwest::Client::new();
+    let post = |body: Value, session: Option<&str>| {
+        let request = http
+            .post(harness.url())
+            .header("Authorization", format!("Bearer {command}"))
+            .header("Accept", "application/json, text/event-stream")
+            .header("Content-Type", "application/json")
+            .body(body.to_string());
+        let request = match session {
+            Some(session) => request.header("Mcp-Session-Id", session),
+            None => request,
+        };
+        request.send()
+    };
+    let initialize = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "late-agent", "version": "1.0"},
+    }});
+    let opened = post(initialize, None).await.unwrap();
+    let session = opened.headers()["mcp-session-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(opened.text().await.unwrap().contains("\"result\""));
+    let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    let ready = post(ready, Some(&session)).await.unwrap();
+    assert_eq!(ready.status(), reqwest::StatusCode::ACCEPTED);
+
+    // The agent sends a write and ends. The server lets the request in, as its token is still
+    // valid, and the handler waits for the body: `100 Continue` comes only once the token check
+    // has passed and the server reads the body.
+    let late = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "write_message",
+        "arguments": {"conversation_id": ALLOWED_CHAT, "text": "Late"},
+    }})
+    .to_string();
+    let mut stream = TcpStream::connect(harness.server.addr).await.unwrap();
+    let head = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {command}\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nMcp-Session-Id: {session}\r\nContent-Length: {}\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
+        harness.server.addr,
+        late.len()
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let let_in = tokio::time::timeout(
+        long,
+        read_until(&mut stream, |text| text.contains("\r\n\r\n")),
+    )
+    .await
+    .unwrap();
+    assert!(let_in.starts_with("HTTP/1.1 100"), "{let_in}");
+
+    // The run ends before its call was counted, so nothing holds the session. The next run gets
+    // a token of its own and writes its draft.
+    let mark = harness.hub.take_back(std::slice::from_ref(&command));
+    tokio::time::timeout(long, harness.hub.writes_settled("mine", mark))
+        .await
+        .unwrap();
+    let next = harness.hub.session_token("mine");
+    let next_client = harness.client_with_token(&next).await;
+    let write = json!({"conversation_id": ALLOWED_CHAT, "text": "Next"});
+    let (is_error, body) = call(&next_client, "write_message", write).await;
+    assert!(!is_error, "{body}");
+
+    // Only now the handler of the late call starts. It is refused, so the draft stays the next
+    // run's: the session's writer would replace it without asking.
+    stream.write_all(late.as_bytes()).await.unwrap();
+    let answer = tokio::time::timeout(long, read_until(&mut stream, |_| false))
+        .await
+        .unwrap();
+    assert!(answer.contains("no longer valid"), "{answer}");
     let pending = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
     assert_eq!(pending.text, "Next");
     assert_eq!(pending.writer.as_deref(), Some("session:mine"));

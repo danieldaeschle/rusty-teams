@@ -15,7 +15,8 @@ use crate::tokens::{Grant, Issued};
 pub(crate) enum Caller {
     Global,
     /// The app session `credential` proves: a session token on `/mcp`, a run token on
-    /// `/mcp-run`. A call that may write checks it again, see [`AgentHub::begin_write`].
+    /// `/mcp-run`. Every call checks it again, see [`AgentHub::call_live`] and
+    /// [`AgentHub::begin_write`].
     Session {
         id: String,
         credential: String,
@@ -27,6 +28,14 @@ impl Caller {
         match self {
             Self::Global => None,
             Self::Session { id, .. } => Some(id),
+        }
+    }
+
+    /// The token that proves the session; `None` for the global token.
+    pub(crate) fn credential(&self) -> Option<&str> {
+        match self {
+            Self::Global => None,
+            Self::Session { credential, .. } => Some(credential),
         }
     }
 }

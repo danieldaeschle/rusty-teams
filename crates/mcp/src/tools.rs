@@ -1143,6 +1143,7 @@ impl TeamsTools {
         Parameters(params): Parameters<WaitForEventParams>,
         meta: RequestMetaObject,
         client: Peer<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<String, String> {
         let timeout = Duration::from_secs(
             params
@@ -1155,19 +1156,35 @@ impl TeamsTools {
         let mut cursor = params.since.or_else(|| Some(self.hub.last_seq()));
         let mut elapsed_intervals = 0.0;
         let writers = self.writers();
+        // A run's wait ends once the app takes its token back, as when the run's agent ended. It
+        // takes and marks nothing from then on: that is for the next run of the session.
+        let caller = authenticated_caller(&context);
+        let credential = caller.credential();
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let unseen = self.take_readable_outcomes(&writers);
+            let Some(unseen) = self.take_readable_outcomes(credential, &writers) else {
+                return Err(TAKEN_BACK.to_owned());
+            };
             let interval = match unseen.is_empty() {
                 true => remaining.min(PROGRESS_INTERVAL),
                 false => Duration::ZERO,
             };
-            let (events, next) = self.hub.wait_events_for(cursor, interval, &writers).await;
-            if !events.is_empty() || !unseen.is_empty() || remaining <= PROGRESS_INTERVAL {
-                return Ok(render(json!({
-                    "events": self.merge_outcomes(events, unseen, &writers),
-                    "next": next,
-                })));
+            let (events, next) = self
+                .hub
+                .wait_events_for(credential, cursor, interval, &writers)
+                .await;
+            if !events.is_empty()
+                || !unseen.is_empty()
+                || remaining <= PROGRESS_INTERVAL
+                || !self.hub.call_live(credential)
+            {
+                let events = match self.merge_outcomes(credential, events, &unseen, &writers) {
+                    Some(events) => events,
+                    None if unseen.is_empty() => return Err(TAKEN_BACK.to_owned()),
+                    // Taken back after it took these: they come, but no event counts as seen.
+                    None => unseen.iter().map(crate::UnseenOutcome::to_event).collect(),
+                };
+                return Ok(render(json!({ "events": events, "next": next })));
             }
             cursor = Some(next);
             elapsed_intervals += 1.0;
@@ -1501,27 +1518,36 @@ impl TeamsTools {
     }
 
     /// Unseen outcomes first, without the ones the events already carry; resolved events count as seen.
+    /// `None` once `credential` was taken back: then none does.
     fn merge_outcomes(
         &self,
+        credential: Option<&str>,
         events: Vec<crate::hub::Event>,
-        unseen: Vec<crate::UnseenOutcome>,
+        unseen: &[crate::UnseenOutcome],
         writers: &[String],
-    ) -> Vec<serde_json::Value> {
+    ) -> Option<Vec<serde_json::Value>> {
         let resolved: Vec<&str> = events
             .iter()
             .filter_map(|event| event.kind.proposal_id())
             .collect();
-        self.hub.forget_outcomes(&resolved, writers);
-        unseen
-            .iter()
-            .filter(|outcome| !resolved.contains(&outcome.proposal_id.as_str()))
-            .map(crate::UnseenOutcome::to_event)
-            .chain(
-                events
-                    .iter()
-                    .filter_map(|event| serde_json::to_value(event).ok()),
-            )
-            .collect()
+        if !self
+            .hub
+            .forget_outcomes_if_live(credential, &resolved, writers)
+        {
+            return None;
+        }
+        Some(
+            unseen
+                .iter()
+                .filter(|outcome| !resolved.contains(&outcome.proposal_id.as_str()))
+                .map(crate::UnseenOutcome::to_event)
+                .chain(
+                    events
+                        .iter()
+                        .filter_map(|event| serde_json::to_value(event).ok()),
+                )
+                .collect(),
+        )
     }
 
     /// Appends what became of this agent's earlier writes to any tool result but wait_for_event's.
@@ -1532,6 +1558,12 @@ impl TeamsTools {
     ) -> Result<CallToolResponse, ErrorData> {
         let tool = request.name.clone();
         let caller = authenticated_caller(&context);
+        // Any call is refused when its token was taken back after the server let its request in:
+        // its run has ended, and what the call would see or take belongs to the session's next run.
+        let token = caller.credential().map(str::to_owned);
+        if !self.hub.call_live(token.as_deref()) {
+            return Err(ErrorData::invalid_request(TAKEN_BACK, None));
+        }
         // The session a token proves counts from the first call on, so a run that connects again
         // through /mcp sees what it proposed before even when wait_for_event comes first.
         if let Caller::Session { id, credential } = &caller {
@@ -1564,7 +1596,10 @@ impl TeamsTools {
         let CallToolResponse::Complete(result) = &mut response else {
             return Ok(response);
         };
-        let unseen = self.take_readable_outcomes(&self.writers());
+        // Nothing is taken when the token was taken back while the tool ran.
+        let unseen = self
+            .take_readable_outcomes(token.as_deref(), &self.writers())
+            .unwrap_or_default();
         if !unseen.is_empty() {
             let outcomes: Vec<_> = unseen.iter().map(crate::UnseenOutcome::to_event).collect();
             result.content.push(ContentBlock::text(render(
@@ -1586,13 +1621,18 @@ impl TeamsTools {
             .map(timestamp)
     }
 
-    /// Results only for conversations the user still allows by their actual kind.
-    fn take_readable_outcomes(&self, writers: &[String]) -> Vec<crate::UnseenOutcome> {
+    /// Results only for conversations the user still allows by their actual kind. `None` once
+    /// `credential` was taken back, see [`AgentHub::take_readable_outcomes_if_live`].
+    fn take_readable_outcomes(
+        &self,
+        credential: Option<&str>,
+        writers: &[String],
+    ) -> Option<Vec<crate::UnseenOutcome>> {
         let Ok(store) = self.store() else {
-            return Vec::new();
+            return Some(Vec::new());
         };
         self.hub
-            .take_readable_outcomes(writers, |policy, conversation_id| {
+            .take_readable_outcomes_if_live(credential, writers, |policy, conversation_id| {
                 conversation_kind(&store, conversation_id)
                     .ok()
                     .flatten()

@@ -82,6 +82,31 @@ pub(super) fn load_in_terminal(store: &store::Store) -> HashMap<String, u64> {
         .unwrap_or_default()
 }
 
+/// Cancels, as the handoff does (`open_and_cancel_now`), each send saved as waiting in a session
+/// that went to a terminal after it was sent: the app ended after it saved the handoff and
+/// before it saved the send cancelled, or could not save that. It would start beside the
+/// terminal. A send from after the handoff has a later id, and may take the session back. A
+/// wakeup the send woke for is not spent: no run carries it now, so it is armed and held
+/// (`fire`).
+pub(super) fn cancel_handed_off(runs: &mut [AgentRun], in_terminal: &HashMap<String, u64>) {
+    for run in runs.iter_mut() {
+        let handed_off = in_terminal
+            .get(&run.session_id)
+            .is_some_and(|&last| run.id <= last);
+        if !handed_off || !run.is_running() || !run.is_queued() {
+            continue;
+        }
+        run.pending_prompt = None;
+        let stopped = RunOutcome {
+            status: RunStatus::Stopped,
+            exit_code: None,
+            stop_unconfirmed: false,
+        };
+        run.end_with(Some(stopped), Utc::now(), None, false, false);
+        run.current_step = opened_notice();
+    }
+}
+
 impl AgentRuns {
     pub fn schedule_wakeup(&mut self, wakeup: mcp::Wakeup, cx: &mut Context<Self>) {
         // A wakeup is applied after the request. A run that ended may have asked for it before

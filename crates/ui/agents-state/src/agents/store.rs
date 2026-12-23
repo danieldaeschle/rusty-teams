@@ -387,6 +387,9 @@ fn fence_record(conversation_id: &str, agent_id: &str, fence: PanelFence) -> Sav
 /// Turns merge by id: the stored order is kept, a turn the view changed replaces its stored copy,
 /// and a turn the view started is appended. Retention runs after the merge, so a turn the limit
 /// trimmed is not brought back by a view that still shows it.
+///
+/// For a deleted agent ([`agent_deleted`]) nothing is stored, and the view gets the record its
+/// write would have made, so it shows what it showed.
 pub fn upsert_panel_session(
     store: &Store,
     write: PanelSessionWrite,
@@ -410,6 +413,9 @@ pub fn upsert_panel_session(
         ),
     };
     let committed = merge_panel_write(existing, fence, write);
+    if agent_deleted(store, &committed.agent_id) {
+        return Ok(committed);
+    }
     sessions.push(committed.clone());
     save_panel_sessions_with_fence(store, &sessions, &committed)?;
     Ok(committed)
@@ -435,6 +441,9 @@ pub struct PanelHandoffCommit {
 
 /// Durably commits a terminal handoff detach+fence and reports what state this commit changed so
 /// a pre-launch cancellation or launch failure can roll back only its own mutation.
+///
+/// For a deleted agent ([`agent_deleted`]) nothing is stored and the result is an error, so the
+/// caller does not start the terminal, as for any commit that failed.
 pub fn commit_panel_handoff(
     store: &Store,
     write: PanelSessionWrite,
@@ -443,6 +452,9 @@ pub fn commit_panel_handoff(
     let _guard = PANEL_SESSIONS_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if agent_deleted(store, &write.agent_id) {
+        return Err("the agent was deleted".to_owned());
+    }
     let mut sessions = try_load_panel_sessions(store)?;
     let existing = sessions
         .iter()
@@ -881,6 +893,9 @@ fn merge_panel_write(
 ///
 /// Also returns the reset's place in the order resets were stored in this run of the app: the
 /// results can reach the views in another order, and only the latest stored one counts.
+///
+/// For a deleted agent ([`agent_deleted`]) nothing is stored, and the result is the one a stored
+/// reset gives, so the view clears its pane as asked.
 pub fn reset_panel_session(
     store: &Store,
     conversation_id: &str,
@@ -931,6 +946,10 @@ pub fn reset_panel_session(
         turns: Vec::new(),
         updated_at: Utc::now(),
     };
+    if agent_deleted(store, agent_id) {
+        let sequence = RESET_SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1;
+        return Ok((cleared, sequence));
+    }
     sessions.push(cleared.clone());
     // The cleared record and its fence are stored together or not at all: a fence without the
     // reset would reject the rolled-back generation, a reset without its fence would forget it
@@ -962,12 +981,7 @@ pub fn reset_panel_session(
 /// processes ([`save_panel_processes`]) stays; a session not confirmed stopped is left out at the
 /// next load, as no transcript names it any more.
 pub fn forget_deleted_panel_agents(store: &Store, settings: &AgentSettings) -> Result<(), String> {
-    let deleted: HashSet<&str> = settings
-        .retired_agent_ids
-        .iter()
-        .map(String::as_str)
-        .filter(|id| !settings.agents.iter().any(|agent| agent.id == *id))
-        .collect();
+    let deleted = deleted_agent_ids(settings);
     if deleted.is_empty() {
         return Ok(());
     }
@@ -992,6 +1006,27 @@ pub fn forget_deleted_panel_agents(store: &Store, settings: &AgentSettings) -> R
             (PANEL_GENERATIONS_KEY, &generations_json),
         ])
         .map_err(|error| error.to_string())
+}
+
+/// The ids `settings` lists as deleted: retired, and no agent has them again.
+fn deleted_agent_ids(settings: &AgentSettings) -> HashSet<&str> {
+    settings
+        .retired_agent_ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !settings.agents.iter().any(|agent| agent.id == *id))
+        .collect()
+}
+
+/// True when the stored settings list `agent_id` as deleted. The panel writers ask under
+/// [`PANEL_SESSIONS_LOCK`] and then store nothing, so a pane that saves after
+/// [`forget_deleted_panel_agents`], when a turn or a handoff ends late, cannot store the agent's
+/// transcript or fence again. The settings are stored before the forget starts: a write that read
+/// them before is dropped by the forget, and one after stores nothing. A rollback and Continue
+/// here only change a record or fence that is still stored, so after the forget they find none.
+/// The settings are an app setting: another org's store reads the home org's.
+fn agent_deleted(store: &Store, agent_id: &str) -> bool {
+    deleted_agent_ids(&load_settings(store)).contains(agent_id)
 }
 
 /// The `(agent id, session id)` of the panel sessions whose process could not be confirmed stopped,
@@ -2304,6 +2339,101 @@ mod tests {
         forget_deleted_panel_agents(&store, &settings).unwrap();
         forget_deleted_panel_agents(&store, &AgentSettings::default()).unwrap();
         assert_eq!(try_load_panel_generations(&store).unwrap(), fences);
+    }
+
+    #[test]
+    fn a_save_that_ends_after_its_agent_was_deleted_stores_nothing() {
+        let store = Store::open_in_memory().unwrap();
+        let of = |agent_id: &str, mut write: PanelSessionWrite| {
+            write.agent_id = agent_id.to_owned();
+            write
+        };
+        let first = turn("t1", "Q1", "A1");
+        let second = turn("t2", "Q2", "A2");
+        for agent_id in ["claude", "gone"] {
+            let started = write(
+                0,
+                SessionIdWrite::Set(format!("{agent_id}-sid")),
+                &[],
+                &[first.clone()],
+            );
+            upsert_panel_session(&store, of(agent_id, started)).unwrap();
+        }
+        // As Settings deletes "gone": the settings are stored, then the forget runs.
+        let profile = |id: &str| agents::AgentProfile {
+            id: id.to_owned(),
+            ..agents::AgentProfile::default()
+        };
+        let mut settings = AgentSettings {
+            agents: vec![profile("claude")],
+            retired_agent_ids: vec!["gone".to_owned()],
+            ..AgentSettings::default()
+        };
+        save_settings(&store, &settings);
+        forget_deleted_panel_agents(&store, &settings).unwrap();
+        let stored = (
+            try_load_panel_sessions(&store).unwrap(),
+            try_load_panel_generations(&store).unwrap(),
+        );
+
+        // A pane that still showed "gone" saves the turn it finished, hands its session to a
+        // terminal and starts a New chat, each after the forget.
+        let late = write(
+            0,
+            SessionIdWrite::Observed("gone-sid".to_owned()),
+            &[first.clone()],
+            &[second.clone()],
+        );
+        // The pane gets what it saved, and the terminal does not start.
+        let saved = upsert_panel_session(&store, of("gone", late)).unwrap();
+        assert_eq!(prompts(&saved), ["Q1", "Q2"]);
+        let handoff = commit_panel_handoff(&store, of("gone", detach("gone-sid")), "gone-sid");
+        assert!(handoff.is_err());
+        let (cleared, _) = reset_panel_session(&store, "chat-1", "gone", 1, None, 0).unwrap();
+        assert_eq!(cleared.generation, 1);
+        // None of it was stored.
+        assert_eq!(find_panel_session(&store, "chat-1", "gone"), None);
+        assert_eq!(
+            (
+                try_load_panel_sessions(&store).unwrap(),
+                try_load_panel_generations(&store).unwrap(),
+            ),
+            stored
+        );
+
+        // The agent that exists saves, hands off and starts a New chat as before.
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Observed("claude-sid".to_owned()),
+                &[first],
+                &[second.clone()],
+            ),
+        )
+        .unwrap();
+        let found = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(prompts(&found), ["Q1", "Q2"]);
+        let commit = commit_panel_handoff(&store, detach("claude-sid"), "claude-sid").unwrap();
+        assert!(commit.fenced && !commit.superseded);
+        let found = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(found.handoff_session_id.as_deref(), Some("claude-sid"));
+        reset_panel_session(&store, "chat-2", "claude", 1, None, 0).unwrap();
+        let found = find_panel_session(&store, "chat-2", "claude").unwrap();
+        assert_eq!(found.generation, 1);
+
+        // An agent that has the id again stores its records.
+        settings.agents.push(profile("gone"));
+        save_settings(&store, &settings);
+        let started = write(
+            0,
+            SessionIdWrite::Set("gone-sid".to_owned()),
+            &[],
+            &[second],
+        );
+        upsert_panel_session(&store, of("gone", started)).unwrap();
+        let found = find_panel_session(&store, "chat-1", "gone").unwrap();
+        assert_eq!(prompts(&found), ["Q2"]);
     }
 
     #[test]

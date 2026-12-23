@@ -407,6 +407,13 @@ while True:
             current_model = "claude-sonnet-4.6"
             result["configOptions"] = [model_option(current_model)]
         emit({"jsonrpc": "2.0", "id": req_id, "result": result})
+        if "late-replay" in session_id:
+            # Against ACP, replays the conversation only after answering: it reaches the client
+            # after the prompt was written, before the agent reads it.
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "earlier question"}}}})
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "earlier answer"}}}})
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "tool_call", "toolCallId": "t0", "title": "earlier tool"}}})
+            memory.append("earlier question")
     elif method == "session/new":
         new_sessions += 1
         if "--refuse-first-new" in sys.argv and new_sessions == 1:
@@ -494,6 +501,15 @@ while True:
             # Reports its commands on its own, as adapters do after a session opens, then dies
             # before it takes up the question.
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "available_commands_update", "availableCommands": []}}})
+            sys.exit(1)
+        if "DIE_AFTER_WORK" in text:
+            # Starts on the question, with ECHO after echoing it in two parts, then dies before
+            # it answers.
+            if "ECHO" in text:
+                half = len(text) // 2
+                for part in (text[:half], text[half:]):
+                    emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": part}}}})
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "working"}}}})
             sys.exit(1)
         if "DIE_AFTER_FILE_READ" in text or "DIE_AFTER_TERMINAL" in text:
             # Works on the question only through the client's files or terminals, which the client
@@ -1548,6 +1564,64 @@ async fn an_acp_prompt_counts_as_taken_once_the_agent_asks_for_the_clients_files
         }
         assert_eq!(sent, usize::from(taken), "{prompt}");
     }
+}
+
+#[tokio::test]
+async fn history_an_acp_agent_replays_after_loading_the_session_does_not_take_up_the_prompt() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
+    let profile = AgentProfile {
+        id: "agy-action".to_owned(),
+        name: "Antigravity Action".to_owned(),
+        command: format!("\"{}\" acp", shim.display()),
+        output: OutputFormat::Acp,
+        ..AgentProfile::default()
+    };
+    let mut action = AgentAction::answer_this("agy-action");
+    action.working_dir = dir.path().to_string_lossy().into_owned();
+    // A continuation loads the session first. An agent that replays its conversation only after
+    // answering `session/load` sends that history after the prompt was written: it is not work on
+    // the prompt, also when the agent then dies before it read it, and the app keeps what the run
+    // carries. Its answer still counts. An agent that replays before answering, as ACP has it, or
+    // echoes the prompt, is counted at its first work.
+    for (session, prompt, completed, taken) in [
+        ("acp-late-replay-1", "DIE_AFTER_COMMANDS", false, false),
+        ("acp-late-replay-2", "DIE_AFTER_WORK", false, false),
+        ("acp-late-replay-3", "QUIET_ANSWER", true, true),
+        ("acp-loaded-4", "DIE_AFTER_WORK", false, true),
+        ("acp-with-history-5", "DIE_AFTER_WORK", false, true),
+        ("acp-loaded-6", "ECHO_THEN_DIE_AFTER_WORK", false, true),
+    ] {
+        let plan = resume_invocation(
+            &profile,
+            &action,
+            prompt,
+            "sid-late",
+            Some(session),
+            None,
+            None,
+        )
+        .unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (_stop, stop_rx) = oneshot::channel();
+        let out = run(plan, OutputFormat::Acp, tx, stop_rx).await;
+        assert_eq!(
+            matches!(out.status, RunStatus::Completed { .. }),
+            completed,
+            "{session}: {:?}",
+            out.status
+        );
+        let mut sent = 0;
+        while let Ok(update) = rx.try_recv() {
+            sent += usize::from(update == RunUpdate::PromptSent);
+        }
+        assert_eq!(sent, usize::from(taken), "{session}");
+    }
+    let loaded = std::fs::read_to_string(dir.path().join("load.log")).unwrap();
+    assert_eq!(loaded.lines().count(), 6, "{loaded}");
 }
 
 #[tokio::test]

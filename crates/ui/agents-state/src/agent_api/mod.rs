@@ -309,7 +309,9 @@ pub fn revoke_token(token: &str, cx: &App) {
     }
 }
 
-/// Called when an agent is deleted: every token its processes still hold stops working at once.
+/// Called when an agent is deleted: every token issued to it, its read-only token and those of
+/// its ACP runs, stops working at once. The session token of a command or an API run names no
+/// agent: `AgentRuns::update_settings` takes back those of the agent's runs in progress.
 pub fn revoke_agent_tokens(agent_id: &str, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx).hub.tokens().revoke_agent(agent_id);
@@ -338,24 +340,31 @@ pub fn revoke_session_token(session_id: &str, cx: &App) {
 
 /// Takes back `credentials`, the tokens a run's agent was given, at once, and resolves once the
 /// Teams MCP server has handled the calls that may write from these app sessions and that it
-/// counted before; a call that comes later is refused. See [`AgentHub::take_back`].
+/// counted before; a call that comes later is refused. See [`AgentHub::take_back`]. The bool
+/// tells whether such a call was still being handled then.
 pub fn end_run(
     credentials: Vec<String>,
     session_ids: Vec<String>,
     cx: &App,
-) -> impl Future<Output = ()> + use<> {
+) -> (bool, impl Future<Output = ()> + use<>) {
     let hub = handle(cx).map(|api| api.read(cx).hub.clone());
     // Now, not when the wait is first polled: a call the server takes up in between must be
     // refused or counted.
     let mark = hub.as_ref().map(|hub| hub.take_back(&credentials));
-    async move {
+    let pending = hub.as_ref().zip(mark).is_some_and(|(hub, mark)| {
+        session_ids
+            .iter()
+            .any(|session_id| hub.writes_pending(session_id, mark))
+    });
+    let settled = async move {
         let (Some(hub), Some(mark)) = (hub, mark) else {
             return;
         };
         for session_id in session_ids {
             hub.writes_settled(&session_id, mark).await;
         }
-    }
+    };
+    (pending, settled)
 }
 
 /// A call that may write from `session_id`, as the server counts it while it handles one, made
@@ -806,6 +815,14 @@ fn forward_revision(hub: &AgentHub, revision: &mcp::Revision, cx: &mut Context<A
     };
     let writer = hub.revision_writer(revision);
     if writer.as_deref() != Some(format!("session:{session_id}").as_str()) {
+        return;
+    }
+    // Delivered since it was sent: its agent has it. So is the feedback the server sends again
+    // at a start of the app that a run had answered before (`AgentRuns::end_waiting_runs`).
+    if hub
+        .revision(&revision.conversation_id)
+        .is_some_and(|now| now.proposal_id == revision.proposal_id && now.delivered)
+    {
         return;
     }
     let prompt = format!(

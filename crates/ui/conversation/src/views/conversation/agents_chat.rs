@@ -5845,12 +5845,13 @@ mod tests {
             retired_agent_ids: vec!["gone".to_owned()],
             ..agents::AgentSettings::default()
         };
-        save_settings(&home, &settings);
+        // Stored before the deletion: once it is stored, nothing of "gone" is stored again.
         for store in [&home, &guest] {
             for agent_id in ["mine", "gone"] {
                 reset_panel_session(store, "chat", agent_id, 1, None, 0).unwrap();
             }
         }
+        save_settings(&home, &settings);
         cx.update(|cx| {
             let app = cx.new(|_| AppState::new(home.clone(), Mode::default()));
             let runs = cx.new(|cx| crate::agents::AgentRuns::new(app, cx));
