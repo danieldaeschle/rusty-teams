@@ -3372,6 +3372,34 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn redoing_a_last_row_delete_gives_the_keyboard_to_the_row_left(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        insert_table(&mut typist, 2, 1);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let (id, _) = composer.focused_cell(window, cx).expect("focused cell");
+                composer.focus_cell(&id, teams_core::Cell::new(1, 0), window, cx);
+            });
+        });
+        typist.type_text("x");
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.edit_table(teams_core::TableEdit::DeleteRow, window, cx);
+            });
+        });
+        // The undo gives the keyboard back to the restored row; the redo takes that row away.
+        typist.press("secondary-z");
+        typist.press(REDO);
+        typist.type_text("y");
+        let html = typist.outgoing().html();
+        assert!(
+            html.contains("<tbody><tr><td>y</td></tr></tbody>"),
+            "typing goes on in the row left: {html}"
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_format_switched_in_a_cell_does_not_follow_a_row_insert(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         insert_table(&mut typist, 1, 2);
