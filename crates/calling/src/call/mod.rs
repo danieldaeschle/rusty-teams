@@ -486,6 +486,8 @@ impl CallEngine {
             |_, _| {},
         )
         .await;
+        // Leaving can take seconds, and a call that failed early never used this camera.
+        control.running_camera = None;
         let failure = match outcome {
             Ok(()) => None,
             Err(Error::Cancelled) => {

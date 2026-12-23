@@ -432,11 +432,18 @@ pub(super) async fn prepare(
         local_video.set_video_quality(quality);
     }
     let start_camera = options.start_camera;
+    let running_camera = control.running_camera.take().filter(|_| start_camera);
+    let shown_background =
+        running_camera.and_then(|camera| local_video.take_over_camera(camera, &options.camera));
     if inner.config.wait_for_background && (start_camera || accept_mode == AcceptMode::Video) {
         let background = control
             .take_background()?
             .unwrap_or(BackgroundChoice::Pending);
-        apply_background(background, &local_video, control, timeline);
+        // Loading the same picture again would cover the camera for a moment.
+        if !matches!(&background, BackgroundChoice::Image(path) if shown_background.as_ref() == Some(path))
+        {
+            apply_background(background, &local_video, control, timeline);
+        }
     }
     let camera_choice = match control.preview_camera.take() {
         Some(binding) => {
@@ -446,7 +453,9 @@ pub(super) async fn prepare(
         }
         _ => options.camera.clone(),
     };
-    if start_camera {
+    if local_video.camera_previewing() {
+        control.send(CallUpdate::Camera(true));
+    } else if start_camera {
         match local_video.preview_camera(&camera_choice) {
             Ok(()) => control.send(CallUpdate::Camera(true)),
             Err(error) => timeline.record("camera preview failed", error.to_string()),
