@@ -925,16 +925,23 @@ calls:
     show_more_people: Mostra più persone
     show_speaker_only: Mostra solo chi sta parlando
   health:
+    bitrate: "Bitrate inviato"
     cpu_banner: Il computer è sovraccarico. Disattivare gli effetti video può aiutare.
     encryption: Crittografia
+    frame_rate: "Frequenza fotogrammi inviata"
+    limited_bandwidth: "Larghezza di banda"
+    limited_by: "Limitato da"
     measuring: Misurazione in corso...
     network: Rete
     network_banner: La rete è instabile. Disattivare il video in arrivo può aiutare.
     quality: Qualità
+    resolution: "Risoluzione inviata"
+    screen_sharing: "Condivisione schermo"
     secured: Protetto dalla crittografia di Teams
     title: Stato della chiamata
     turn_off_effects: Disattiva effetti
     turn_off_incoming: Disattiva video in arrivo
+    video: "Video"
   hold:
     local_detail: "%{name} non può sentirti e non puoi sentire la sua voce."
     remote_detail: "%{name} ha messo la chiamata in attesa."
