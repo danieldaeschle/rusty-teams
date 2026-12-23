@@ -38,6 +38,12 @@ const CUSTOM_GROUP: i64 = 3;
 static WRITING: tokio::sync::Mutex<BTreeMap<String, String>> =
     tokio::sync::Mutex::const_new(BTreeMap::new());
 
+/// An id that comes back into use has no newer one: `current_id` would go round for ever.
+fn replace_id(replaced: &mut BTreeMap<String, String>, old: &str, new: String) {
+    replaced.remove(&new);
+    replaced.insert(old.to_owned(), new);
+}
+
 fn current_id<'a>(replaced: &'a BTreeMap<String, String>, mut id: &'a str) -> &'a str {
     while let Some(new) = replaced.get(id) {
         id = new;
@@ -915,7 +921,7 @@ pub async fn color_person_calendar(
     let answer = call(session, action, &payload).await?;
     // The entry can come back under a new id, which the ticked list has to name.
     if let Some(new) = new_entry_id(&answer).filter(|new| new != id) {
-        replaced.insert(id.to_owned(), new);
+        replace_id(&mut replaced, id, new);
         remember(&replaced);
         write_selected_or_retry(session, &replaced, &[]).await?;
         remember(&BTreeMap::new());
@@ -996,6 +1002,16 @@ mod tests {
             ("own".to_owned(), true),
         ];
         assert_eq!(with_changes(before, &changes), ["own", "jonas"]);
+    }
+
+    #[test]
+    fn an_id_that_comes_back_is_the_newest_again() {
+        let mut replaced = BTreeMap::new();
+        replace_id(&mut replaced, "a", "b".to_owned());
+        assert_eq!(current_id(&replaced, "a"), "b");
+        replace_id(&mut replaced, "b", "a".to_owned());
+        assert_eq!(current_id(&replaced, "a"), "a");
+        assert_eq!(current_id(&replaced, "b"), "a");
     }
 
     #[test]

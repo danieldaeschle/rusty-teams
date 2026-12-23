@@ -284,6 +284,10 @@ mod tests {
             assert!(state.calendar_prefs.own_hidden);
             let kept = load_calendar_prefs(&state.store);
             assert!(kept.merge_people && !kept.own_hidden);
+            // Saved: from now on it counts for the next start too.
+            assert!(!state.people_calendars.only_ended(1, false));
+            state.save_prefs();
+            assert!(load_calendar_prefs(&state.store).own_hidden);
             // The X hides them for good.
             state.show_own_calendars(cx);
             state.hide_own_calendars(cx);

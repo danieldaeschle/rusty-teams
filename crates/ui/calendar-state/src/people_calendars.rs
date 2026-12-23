@@ -116,7 +116,7 @@ impl PeopleCalendars {
     }
 
     /// True when the own calendars must show again: the newest choice failed.
-    fn only_ended(&mut self, request: u64, failed: bool) -> bool {
+    pub(crate) fn only_ended(&mut self, request: u64, failed: bool) -> bool {
         if !failed {
             // Saved, so a later choice that fails leaves them hidden. An older choice says
             // nothing about a hiding that came after it.
