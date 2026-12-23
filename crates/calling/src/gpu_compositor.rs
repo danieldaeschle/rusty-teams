@@ -377,11 +377,11 @@ impl GpuCompositorController {
             ControllerState::Active {
                 gpu,
                 in_flight_since,
-            } => self.compose_active(gpu, in_flight_since, buffer, mask, picture),
+            } => self.compose_with_gpu(gpu, in_flight_since, false, buffer, mask, picture),
             ControllerState::ProbePending {
                 gpu,
                 in_flight_since,
-            } => self.compose_probe(gpu, in_flight_since, buffer, mask, picture),
+            } => self.compose_with_gpu(gpu, in_flight_since, true, buffer, mask, picture),
             other => {
                 self.state = other;
                 false
@@ -389,10 +389,11 @@ impl GpuCompositorController {
         }
     }
 
-    fn compose_active(
+    fn compose_with_gpu(
         &mut self,
         mut gpu: Box<dyn GpuCompositor>,
         mut in_flight_since: Option<Instant>,
+        probing: bool,
         buffer: &mut I420Buffer,
         mask: &Mask,
         picture: Option<&PicturePlanes>,
@@ -403,31 +404,32 @@ impl GpuCompositorController {
                     in_flight_since = None;
                 }
                 Ok(GpuPollStatus::Pending) => {
-                    let now = self.clock.now();
-                    if now.saturating_duration_since(submitted_at) > IN_FLIGHT_MAX_WAIT {
-                        self.consecutive_timeouts = 0;
-                        self.enter_cooldown(
-                            Some(gpu),
-                            Some(submitted_at),
-                            now,
-                            format!(
-                                "GPU submission still in flight past {}s",
-                                IN_FLIGHT_MAX_WAIT.as_secs()
-                            ),
-                        );
+                    if probing {
+                        self.handle_failed_probe(gpu, Some(submitted_at));
                     } else {
-                        self.state = ControllerState::Active {
-                            gpu,
-                            in_flight_since: Some(submitted_at),
-                        };
+                        let now = self.clock.now();
+                        if now.saturating_duration_since(submitted_at) > IN_FLIGHT_MAX_WAIT {
+                            self.consecutive_timeouts = 0;
+                            self.enter_cooldown(
+                                Some(gpu),
+                                Some(submitted_at),
+                                now,
+                                format!(
+                                    "GPU submission still in flight past {}s",
+                                    IN_FLIGHT_MAX_WAIT.as_secs()
+                                ),
+                            );
+                        } else {
+                            self.state = ControllerState::Active {
+                                gpu,
+                                in_flight_since: Some(submitted_at),
+                            };
+                        }
                     }
                     return false;
                 }
                 Err(GpuComposeError::Disabled) => {
-                    self.events.push(CompositorEvent::Disabled {
-                        reason: "GPU effects are off".to_owned(),
-                    });
-                    self.state = ControllerState::Disabled;
+                    self.handle_disabled();
                     return false;
                 }
                 Err(error) => {
@@ -439,6 +441,11 @@ impl GpuCompositorController {
         let submitted_at = self.clock.now();
         match gpu.compose(buffer, mask, picture) {
             Ok(()) => {
+                if probing {
+                    self.events.push(CompositorEvent::Recovered {
+                        adapter_name: gpu.adapter_name().to_owned(),
+                    });
+                }
                 self.consecutive_timeouts = 0;
                 self.failed_probes = 0;
                 self.cooldown_tier = 0;
@@ -449,40 +456,48 @@ impl GpuCompositorController {
                 true
             }
             Err(GpuComposeError::Layout | GpuComposeError::Busy) => {
-                self.state = ControllerState::Active {
-                    gpu,
-                    in_flight_since,
+                self.state = if probing {
+                    ControllerState::ProbePending {
+                        gpu,
+                        in_flight_since,
+                    }
+                } else {
+                    ControllerState::Active {
+                        gpu,
+                        in_flight_since,
+                    }
                 };
                 false
             }
             Err(GpuComposeError::Timeout) => {
-                self.consecutive_timeouts += 1;
-                if self.consecutive_timeouts == 1 {
-                    self.events.push(CompositorEvent::TimeoutFallback);
-                }
-                if self.consecutive_timeouts >= MAX_CONSECUTIVE_GPU_TIMEOUTS {
-                    let count = self.consecutive_timeouts;
-                    self.consecutive_timeouts = 0;
-                    let now = self.clock.now();
-                    self.enter_cooldown(
-                        Some(gpu),
-                        Some(submitted_at),
-                        now,
-                        format!("{count} consecutive timeouts"),
-                    );
+                if probing {
+                    self.handle_failed_probe(gpu, Some(submitted_at));
                 } else {
-                    self.state = ControllerState::Active {
-                        gpu,
-                        in_flight_since: Some(submitted_at),
-                    };
+                    self.consecutive_timeouts += 1;
+                    if self.consecutive_timeouts == 1 {
+                        self.events.push(CompositorEvent::TimeoutFallback);
+                    }
+                    if self.consecutive_timeouts >= MAX_CONSECUTIVE_GPU_TIMEOUTS {
+                        let count = self.consecutive_timeouts;
+                        self.consecutive_timeouts = 0;
+                        let now = self.clock.now();
+                        self.enter_cooldown(
+                            Some(gpu),
+                            Some(submitted_at),
+                            now,
+                            format!("{count} consecutive timeouts"),
+                        );
+                    } else {
+                        self.state = ControllerState::Active {
+                            gpu,
+                            in_flight_since: Some(submitted_at),
+                        };
+                    }
                 }
                 false
             }
             Err(GpuComposeError::Disabled) => {
-                self.events.push(CompositorEvent::Disabled {
-                    reason: "GPU effects are off".to_owned(),
-                });
-                self.state = ControllerState::Disabled;
+                self.handle_disabled();
                 false
             }
             Err(error) => {
@@ -492,74 +507,11 @@ impl GpuCompositorController {
         }
     }
 
-    fn compose_probe(
-        &mut self,
-        mut gpu: Box<dyn GpuCompositor>,
-        mut in_flight_since: Option<Instant>,
-        buffer: &mut I420Buffer,
-        mask: &Mask,
-        picture: Option<&PicturePlanes>,
-    ) -> bool {
-        if let Some(submitted_at) = in_flight_since {
-            match gpu.poll_in_flight() {
-                Ok(GpuPollStatus::Ready) => {
-                    in_flight_since = None;
-                }
-                Ok(GpuPollStatus::Pending) => {
-                    self.handle_failed_probe(gpu, Some(submitted_at));
-                    return false;
-                }
-                Err(GpuComposeError::Disabled) => {
-                    self.events.push(CompositorEvent::Disabled {
-                        reason: "GPU effects are off".to_owned(),
-                    });
-                    self.state = ControllerState::Disabled;
-                    return false;
-                }
-                Err(error) => {
-                    self.handle_device_fault(gpu, &error);
-                    return false;
-                }
-            }
-        }
-        let submitted_at = self.clock.now();
-        match gpu.compose(buffer, mask, picture) {
-            Ok(()) => {
-                self.events.push(CompositorEvent::Recovered {
-                    adapter_name: gpu.adapter_name().to_owned(),
-                });
-                self.consecutive_timeouts = 0;
-                self.failed_probes = 0;
-                self.cooldown_tier = 0;
-                self.state = ControllerState::Active {
-                    gpu,
-                    in_flight_since: None,
-                };
-                true
-            }
-            Err(GpuComposeError::Layout | GpuComposeError::Busy) => {
-                self.state = ControllerState::ProbePending {
-                    gpu,
-                    in_flight_since,
-                };
-                false
-            }
-            Err(GpuComposeError::Timeout) => {
-                self.handle_failed_probe(gpu, Some(submitted_at));
-                false
-            }
-            Err(GpuComposeError::Disabled) => {
-                self.events.push(CompositorEvent::Disabled {
-                    reason: "GPU effects are off".to_owned(),
-                });
-                self.state = ControllerState::Disabled;
-                false
-            }
-            Err(error) => {
-                self.handle_device_fault(gpu, &error);
-                false
-            }
-        }
+    fn handle_disabled(&mut self) {
+        self.events.push(CompositorEvent::Disabled {
+            reason: "GPU effects are off".to_owned(),
+        });
+        self.state = ControllerState::Disabled;
     }
 
     fn handle_failed_probe(

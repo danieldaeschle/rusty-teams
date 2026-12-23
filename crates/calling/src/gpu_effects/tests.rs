@@ -434,6 +434,69 @@ fn shared_slot_reports_fresh_open_then_reuse_and_fresh_after_failure() {
 }
 
 #[test]
+fn shared_slot_retries_no_adapter_but_caches_disabled_permanently() {
+    let mut transient_slot: Option<Result<Arc<AtomicBool>, GpuError>> = None;
+    let mut transient_opens = 0usize;
+
+    let first = open_or_reuse_shared(
+        &mut transient_slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            transient_opens += 1;
+            Err(GpuError::NoAdapter("transient adapter failure".into()))
+        },
+    );
+    assert!(matches!(first, Err(GpuError::NoAdapter(_))));
+    assert!(
+        transient_slot.is_none(),
+        "NoAdapter must not be cached permanently in the shared slot"
+    );
+    assert_eq!(transient_opens, 1);
+
+    let (recovered, reused) = open_or_reuse_shared(
+        &mut transient_slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            transient_opens += 1;
+            Ok(AtomicBool::new(true))
+        },
+    )
+    .expect("subsequent open after NoAdapter retries and succeeds");
+    assert!(!reused);
+    assert!(recovered.load(Ordering::Relaxed));
+    assert_eq!(transient_opens, 2);
+
+    let mut disabled_slot: Option<Result<Arc<AtomicBool>, GpuError>> = None;
+    let mut disabled_opens = 0usize;
+
+    let first_disabled = open_or_reuse_shared(
+        &mut disabled_slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            disabled_opens += 1;
+            Err(GpuError::Disabled)
+        },
+    );
+    assert!(matches!(first_disabled, Err(GpuError::Disabled)));
+    assert!(matches!(disabled_slot, Some(Err(GpuError::Disabled))));
+    assert_eq!(disabled_opens, 1);
+
+    let second_disabled = open_or_reuse_shared(
+        &mut disabled_slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            disabled_opens += 1;
+            Ok(AtomicBool::new(true))
+        },
+    );
+    assert!(matches!(second_disabled, Err(GpuError::Disabled)));
+    assert_eq!(
+        disabled_opens, 1,
+        "Disabled must stay cached without invoking the opener again"
+    );
+}
+
+#[test]
 fn linux_factory_reports_reused_on_subsequent_open() {
     let Some(first) = gpu() else {
         return;

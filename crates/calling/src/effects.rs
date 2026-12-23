@@ -118,7 +118,7 @@ pub struct EffectsStage {
     previous_frame: Option<Instant>,
     processed: u64,
     average_ms: f64,
-    background_active: bool,
+    last_background_activation: u64,
     gpu: GpuCompositorController,
 }
 
@@ -157,6 +157,7 @@ impl EffectsStage {
     }
 
     fn with_gpu_controller(settings: Arc<BlurSettings>, gpu: GpuCompositorController) -> Self {
+        let last_background_activation = settings.background_activation();
         EffectsStage {
             blur: BlurStage::new(settings.clone()),
             settings,
@@ -172,7 +173,7 @@ impl EffectsStage {
             previous_frame: None,
             processed: 0,
             average_ms: 0.,
-            background_active: false,
+            last_background_activation,
             gpu,
         }
     }
@@ -184,11 +185,13 @@ impl EffectsStage {
     pub fn apply(&mut self, mut buffer: I420Buffer, camera_mask: CameraMask) -> I420Buffer {
         let effects = self.settings.effects();
         let background = self.settings.background();
-        let background_active = background == BackgroundMode::Enabled;
-        if background_active && !self.background_active {
+        let background_activation = self.settings.background_activation();
+        if background == BackgroundMode::Enabled
+            && background_activation != self.last_background_activation
+        {
             self.gpu.cancel_cooldown();
         }
-        self.background_active = background_active;
+        self.last_background_activation = background_activation;
         let blur = background != BackgroundMode::Off;
         let standout = self.settings.standout();
         let pending = background == BackgroundMode::Pending;
@@ -1588,6 +1591,52 @@ mod tests {
         // User turns background off, then back on -> cancels cooldown immediately at +1s.
         settings.set_enabled(false);
         stage.apply(camera_frame(), CameraMask::None);
+        settings.set_enabled(true);
+        let recovered = stage.apply(camera_frame(), CameraMask::Ready(mask));
+        assert!(settings.composed_on_gpu());
+        assert!(recovered.data().0.iter().all(|&y| y == 200));
+
+        let state = factory.state.lock().unwrap();
+        assert_eq!(state.open_calls, 1);
+        assert_eq!(state.compose_calls, 4);
+        assert_eq!(state.mark_failed_calls, 0);
+    }
+
+    #[test]
+    fn toggling_background_off_and_on_between_frames_cancels_cooldown_immediately() {
+        use crate::gpu_compositor::GpuComposeError;
+
+        let settings = Arc::new(BlurSettings::default());
+        settings.set_enabled(true);
+        let factory = Arc::new(FakeGpuFactory::default());
+        {
+            let mut state = factory.state.lock().unwrap();
+            for _ in 0..3 {
+                state
+                    .compose_results
+                    .push_back(Err(GpuComposeError::Timeout));
+            }
+            state.compose_results.push_back(Ok(200));
+        }
+        let clock = Arc::new(FakeClock::new());
+        let mut stage =
+            EffectsStage::with_gpu_compositor(settings.clone(), factory.clone(), clock.clone());
+        let mask = Mask::filled(16, 9, 1.).into_tight();
+
+        // Enter 15s Cooldown via 3 consecutive timeouts.
+        for _ in 0..3 {
+            stage.apply(camera_frame(), CameraMask::Ready(mask.clone()));
+            assert!(!settings.composed_on_gpu());
+        }
+
+        // At +1s: still in cooldown.
+        clock.advance(Duration::from_secs(1));
+        stage.apply(camera_frame(), CameraMask::Ready(mask.clone()));
+        assert!(!settings.composed_on_gpu());
+        assert_eq!(factory.state.lock().unwrap().compose_calls, 3);
+
+        // User toggles background off and back on between two frames (no intermediate frame).
+        settings.set_enabled(false);
         settings.set_enabled(true);
         let recovered = stage.apply(camera_frame(), CameraMask::Ready(mask));
         assert!(settings.composed_on_gpu());

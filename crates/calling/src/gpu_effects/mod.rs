@@ -37,21 +37,7 @@ const COMMON: &str = include_str!("common.wgsl");
 // cells.wgsl sums 4x4 luma and 2x2 chroma cells.
 const _: () = assert!(BACKGROUND_SCALE == 4);
 
-#[derive(Clone, Debug, thiserror::Error)]
-pub enum GpuError {
-    #[error("GPU effects are off")]
-    Disabled,
-    #[error("no usable GPU: {0}")]
-    NoAdapter(String),
-    #[error("GPU device: {0}")]
-    Device(String),
-    #[error("GPU wait timed out")]
-    Timeout,
-    #[error("frame layout the GPU path does not handle")]
-    Layout,
-    #[error("GPU compositor is busy on another camera worker")]
-    Busy,
-}
+pub type GpuError = GpuComposeError;
 
 /// Whether the shaders can read `buffer`: they take rows in whole 4-byte words.
 pub fn handles(buffer: &I420Buffer) -> bool {
@@ -186,19 +172,6 @@ fn shared() -> Result<(Arc<Shared>, bool), GpuError> {
     open_or_reuse_shared(&mut slot, |shared| shared.check().is_ok(), Shared::open)
 }
 
-impl From<GpuError> for GpuComposeError {
-    fn from(error: GpuError) -> Self {
-        match error {
-            GpuError::Disabled => GpuComposeError::Disabled,
-            GpuError::NoAdapter(message) => GpuComposeError::NoAdapter(message),
-            GpuError::Device(message) => GpuComposeError::Device(message),
-            GpuError::Timeout => GpuComposeError::Timeout,
-            GpuError::Layout => GpuComposeError::Layout,
-            GpuError::Busy => GpuComposeError::Busy,
-        }
-    }
-}
-
 fn try_lock_compose(lock: &Mutex<()>) -> Result<MutexGuard<'_, ()>, GpuError> {
     match lock.try_lock() {
         Ok(guard) => Ok(guard),
@@ -229,8 +202,7 @@ impl GpuCompositorFactory for LinuxGpuCompositorFactory {
     }
 
     fn open(&self) -> Result<Box<dyn GpuCompositor>, GpuComposeError> {
-        let gpu = GpuEffects::new().map_err(GpuComposeError::from)?;
-        Ok(Box::new(gpu))
+        Ok(Box::new(GpuEffects::new()?))
     }
 }
 
@@ -1075,11 +1047,11 @@ impl GpuCompositor for GpuEffects {
         mask: &Mask,
         picture: Option<&PicturePlanes>,
     ) -> Result<(), GpuComposeError> {
-        GpuEffects::compose(self, buffer, mask, picture).map_err(GpuComposeError::from)
+        GpuEffects::compose(self, buffer, mask, picture)
     }
 
     fn poll_in_flight(&mut self) -> Result<GpuPollStatus, GpuComposeError> {
-        self.check().map_err(GpuComposeError::from)?;
+        self.check()?;
         let Some(submission) = self.in_flight.clone() else {
             return Ok(GpuPollStatus::Ready);
         };
@@ -1088,12 +1060,12 @@ impl GpuCompositor for GpuEffects {
             timeout: Some(Duration::ZERO),
         }) {
             Ok(_) => {
-                self.check().map_err(GpuComposeError::from)?;
+                self.check()?;
                 self.in_flight = None;
                 Ok(GpuPollStatus::Ready)
             }
             Err(wgpu::PollError::Timeout) => {
-                self.check().map_err(GpuComposeError::from)?;
+                self.check()?;
                 Ok(GpuPollStatus::Pending)
             }
             Err(other) => {
