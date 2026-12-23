@@ -78,6 +78,9 @@ AdmProxy::~AdmProxy() {
       synthetic_adm_->Terminate();
       synthetic_adm_ = nullptr;
     }
+#if defined(WEBRTC_WIN)
+    converted_playout_.Stop();
+#endif
     if (platform_adm_) {
       platform_adm_->Terminate();
       platform_adm_ = nullptr;
@@ -162,16 +165,12 @@ bool AdmProxy::InitPlatformAdm() {
   // Re-apply any device selection made before the ADM existed
   if (selected_playout_device_.has_value()) {
     if (auto* index = std::get_if<uint16_t>(&*selected_playout_device_)) {
-#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
       if (platform_adm_->SetPlayoutDevice(*index) == 0) {
         playout_device_index_ = *index;
       }
-#else
-      platform_adm_->SetPlayoutDevice(*index);
-#endif
-    } else {
-      platform_adm_->SetPlayoutDevice(
-          std::get<WindowsDeviceType>(*selected_playout_device_));
+    } else if (platform_adm_->SetPlayoutDevice(
+                   std::get<WindowsDeviceType>(*selected_playout_device_)) == 0) {
+      playout_device_index_ = std::nullopt;
     }
   }
   if (selected_recording_device_.has_value()) {
@@ -314,25 +313,90 @@ void AdmProxy::SwitchPlayoutMode() {
       synthetic_adm_->StopPlayout();
     }
     if (platform_adm_) {
-#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
-      ArmOutputFormatWatch();
-#endif
-      platform_adm_->InitPlayout();
-      platform_adm_->StartPlayout();
+      InitPlatformPlayout();
+      StartPlatformPlayout();
     }
   } else {
 #if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
     DisarmOutputFormatWatch();
 #endif
     // Switch to synthetic mode - stop platform ADM, start synthetic ADM
-    if (platform_adm_) {
-      platform_adm_->StopPlayout();
-    }
+    StopPlatformPlayout();
     if (synthetic_adm_) {
       synthetic_adm_->StartPlayout();
     }
   }
 }
+
+int32_t AdmProxy::InitPlatformPlayout() {
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+  ArmOutputFormatWatch();
+#endif
+#if defined(WEBRTC_WIN)
+  if (converted_playout_.initialized()) {
+    return 0;
+  }
+#endif
+  const int32_t result = platform_adm_->InitPlayout();
+#if defined(WEBRTC_WIN)
+  // Never two streams at once.
+  if (result != 0 && !platform_adm_->Playing() &&
+      converted_playout_.Init(PlayoutEndpointId())) {
+    RTC_LOG(LS_WARNING) << "AdmProxy: the platform ADM cannot open the output device, "
+                           "Windows converts the call audio instead";
+    return 0;
+  }
+#endif
+  return result;
+}
+
+int32_t AdmProxy::StartPlatformPlayout() {
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+  ArmOutputFormatWatch();
+#endif
+#if defined(WEBRTC_WIN)
+  if (converted_playout_.initialized()) {
+    return converted_playout_.Start() ? 0 : -1;
+  }
+#endif
+  return platform_adm_->StartPlayout();
+}
+
+void AdmProxy::StopPlatformPlayout() {
+#if defined(WEBRTC_WIN)
+  converted_playout_.Stop();
+#endif
+  if (platform_adm_) {
+    platform_adm_->StopPlayout();
+  }
+}
+
+template <typename Device>
+int32_t AdmProxy::SelectPlatformPlayoutDevice(Device device) {
+#if defined(WEBRTC_WIN)
+  // The platform ADM refuses a new device while its playout is open. WebRtcVoiceEngine::Init asks
+  // for the default device at every call start, and that must not replace the selected one.
+  if (converted_playout_.initialized()) {
+    return -1;
+  }
+#endif
+  return platform_adm_ ? platform_adm_->SetPlayoutDevice(device) : 0;
+}
+
+#if defined(WEBRTC_WIN)
+std::optional<std::string> AdmProxy::PlayoutEndpointId() {
+  if (!playout_device_index_.has_value()) {
+    return std::nullopt;
+  }
+  char name[webrtc::kAdmMaxDeviceNameSize] = {};
+  char guid[webrtc::kAdmMaxGuidSize] = {};
+  // An empty ID opens nothing: another device than the selected one would surprise the user.
+  if (platform_adm_->PlayoutDeviceName(*playout_device_index_, name, guid) != 0) {
+    return std::string();
+  }
+  return std::string(guid);
+}
+#endif
 
 #if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
 void AdmProxy::ArmOutputFormatWatch() {
@@ -464,6 +528,9 @@ int32_t AdmProxy::RegisterAudioCallback(webrtc::AudioTransport* transport) {
     if (synthetic_adm_) {
       synthetic_adm_->RegisterAudioCallback(transport);
     }
+#if defined(WEBRTC_WIN)
+    converted_playout_.SetTransport(transport);
+#endif
     if (platform_adm_) {
       platform_adm_->RegisterAudioCallback(transport);
     }
@@ -493,6 +560,9 @@ int32_t AdmProxy::Terminate() {
       synthetic_adm_->StopPlayout();
       result = synthetic_adm_->Terminate();
     }
+#if defined(WEBRTC_WIN)
+    converted_playout_.Stop();
+#endif
     if (platform_adm_) {
       int32_t platform_result = platform_adm_->Terminate();
       if (result == 0) result = platform_result;
@@ -557,12 +627,10 @@ int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
   return RunOnWorker([this, index] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     selected_playout_device_ = DeviceSelection(index);
-    const int32_t result = platform_adm_ ? platform_adm_->SetPlayoutDevice(index) : 0;
-#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
-    if (result == 0) {
+    const int32_t result = SelectPlatformPlayoutDevice(index);
+    if (platform_adm_ && result == 0) {
       playout_device_index_ = index;
     }
-#endif
     return result;
   });
 }
@@ -572,10 +640,11 @@ int32_t AdmProxy::SetPlayoutDevice(WindowsDeviceType requested) {
   return RunOnWorker([this, device] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     selected_playout_device_ = DeviceSelection(device);
-    if (platform_adm_) {
-      return platform_adm_->SetPlayoutDevice(device);
+    const int32_t result = SelectPlatformPlayoutDevice(device);
+    if (platform_adm_ && result == 0) {
+      playout_device_index_ = std::nullopt;
     }
-    return 0;
+    return result;
   });
 }
 
@@ -617,10 +686,7 @@ int32_t AdmProxy::InitPlayout() {
   return RunOnWorker([this] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     if (IsPlatformPlayoutActive()) {
-#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
-      ArmOutputFormatWatch();
-#endif
-      return platform_adm_->InitPlayout();
+      return InitPlatformPlayout();
     }
     // Synthetic mode
     if (synthetic_adm_) {
@@ -634,6 +700,11 @@ bool AdmProxy::PlayoutIsInitialized() const {
   return RunOnWorker([this] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     if (IsPlatformPlayoutActive()) {
+#if defined(WEBRTC_WIN)
+      if (converted_playout_.initialized()) {
+        return true;
+      }
+#endif
       return platform_adm_->PlayoutIsInitialized();
     }
     // Synthetic mode
@@ -682,10 +753,7 @@ int32_t AdmProxy::StartPlayout() {
     playing_ = true;
 
     if (IsPlatformPlayoutActive()) {
-#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
-      ArmOutputFormatWatch();
-#endif
-      return platform_adm_->StartPlayout();
+      return StartPlatformPlayout();
     }
     // Synthetic mode
     if (synthetic_adm_) {
@@ -704,9 +772,7 @@ int32_t AdmProxy::StopPlayout() {
     if (synthetic_adm_) {
       synthetic_adm_->StopPlayout();
     }
-    if (platform_adm_) {
-      platform_adm_->StopPlayout();
-    }
+    StopPlatformPlayout();
 #if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
     DisarmOutputFormatWatch();
 #endif
@@ -718,6 +784,11 @@ bool AdmProxy::Playing() const {
   return RunOnWorker([this] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     if (IsPlatformPlayoutActive()) {
+#if defined(WEBRTC_WIN)
+      if (converted_playout_.initialized()) {
+        return converted_playout_.playing();
+      }
+#endif
       return platform_adm_->Playing();
     }
     return synthetic_adm_ && synthetic_adm_->Playing();
@@ -977,6 +1048,12 @@ int32_t AdmProxy::PlayoutDelay(uint16_t* delayMS) const {
   return RunOnWorker([this, delayMS] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     if (IsPlatformPlayoutActive()) {
+#if defined(WEBRTC_WIN)
+      if (converted_playout_.initialized()) {
+        *delayMS = converted_playout_.delay_ms();
+        return 0;
+      }
+#endif
       return platform_adm_->PlayoutDelay(delayMS);
     }
     if (synthetic_adm_) {

@@ -165,8 +165,10 @@ fn main() {
             println!("cargo:rustc-link-lib=dylib=mfplat");
             println!("cargo:rustc-link-lib=dylib=mfuuid");
             println!("cargo:rustc-link-lib=dylib=mf");
+            println!("cargo:rustc-link-lib=dylib=avrt");
 
             builder
+                .file("src/win_converted_playout.cpp")
                 .file("src/mf/mf_encoder_factory.cpp")
                 .file("src/mf/mf_h264_encoder_impl.cpp")
                 .define("USE_MF_VIDEO_CODEC", "1")
