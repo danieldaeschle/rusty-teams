@@ -32,8 +32,13 @@ pub fn read_only_endpoint_for(
 }
 
 /// A token of its own for one run; see [`crate::agent_api::run_mcp_endpoint`].
-pub fn run_endpoint(agent_id: &str, session_id: &str, cx: &App) -> Option<agents::McpEndpoint> {
-    crate::agent_api::run_mcp_endpoint(agent_id, session_id, cx).map(|endpoint| {
+pub fn run_endpoint(
+    agent_id: &str,
+    session_id: &str,
+    store: &Arc<Store>,
+    cx: &App,
+) -> Option<agents::McpEndpoint> {
+    crate::agent_api::run_mcp_endpoint(agent_id, session_id, store, cx).map(|endpoint| {
         agents::McpEndpoint {
             url: endpoint.url,
             token: endpoint.token,

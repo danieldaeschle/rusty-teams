@@ -67,12 +67,8 @@ impl PendingWakeup {
 }
 
 fn load_meta<T: serde::de::DeserializeOwned + Default>(store: &store::Store, key: &str) -> T {
-    store
-        .meta(key)
-        .ok()
-        .flatten()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
+    let read = run_store::read_meta(store, key);
+    read.ok().flatten().unwrap_or_default()
 }
 
 /// The saved wakeups. `runs` are the saved runs: they tell which held ones are out of date.
@@ -95,8 +91,13 @@ pub(super) fn load(store: &store::Store, runs: &[AgentRun]) -> Vec<PendingWakeup
 fn load_held(store: &store::Store, runs: &[AgentRun]) -> (Vec<PendingWakeup>, bool) {
     let mut held: Vec<PendingWakeup> = load_meta(store, HELD_WAKEUPS_KEY);
     let saved = held.len();
-    if let Some(known) = run_store::SavedRuns::load(store) {
-        held.retain(|wakeup| !settled_by_earlier_version(runs, &wakeup.session_id, &known));
+    match run_store::SavedRuns::load(store) {
+        Ok(Some(known)) => {
+            held.retain(|wakeup| !settled_by_earlier_version(runs, &wakeup.session_id, &known));
+        }
+        Ok(None) => {}
+        // Nothing tells what an earlier version did.
+        Err(_) => held.clear(),
     }
     let outdated = held.len() != saved;
     (held, outdated)
@@ -115,7 +116,8 @@ pub(super) fn drop_outdated(store: &store::Store, runs: &[AgentRun]) -> bool {
 /// dismissed a run of it there, which cancels its wakeup. That version knew nothing of the one
 /// held for it: the session may also have asked for another one since, which is spent. The runs
 /// after those `known` are its own. It numbers them without gaps, so a missing one has left its
-/// history: nobody knows its session.
+/// history: nobody knows its session. Nor does anybody know what became of a `known` run of the
+/// session that has left it. A known one that waited can have started there, or been stopped.
 fn settled_by_earlier_version(
     runs: &[AgentRun],
     session_id: &str,
@@ -132,10 +134,18 @@ fn settled_by_earlier_version(
     since()
         .filter(of_session)
         .any(|run| run.launched || matches!(run.state, RunState::Stopped))
-        || runs
-            .iter()
-            .filter(of_session)
-            .any(|run| run.dismissed && !known.dismissed.contains(&run.id))
+        || known.runs.iter().any(|before| {
+            let now = runs.iter().find(|run| run.id == before.id);
+            match now {
+                Some(now) if before.is_of(session_id) || of_session(&now) => {
+                    now.dismissed && !before.dismissed
+                        || now.launched && !before.launched
+                        || matches!(now.state, RunState::Stopped) && !before.stopped
+                }
+                Some(_) => false,
+                None => before.is_of(session_id),
+            }
+        })
 }
 
 /// The values of `WAKEUPS_KEY` and `HELD_WAKEUPS_KEY`. Both are always saved together: a wakeup is
@@ -167,20 +177,39 @@ pub(super) fn save(
         .map_err(|error| error.to_string())
 }
 
-/// The sessions opened in a terminal. Saved: the terminal outlives a restart of the app, and
-/// feedback kept for one of them is offered to it again then.
-pub(super) fn load_in_terminal(store: &store::Store) -> HashMap<String, u64> {
-    load_meta(store, IN_TERMINAL_KEY)
-}
-
-/// The sessions of [`load_in_terminal`] whose terminal is not known to have started, each with
-/// its last run at the handoff before that one, if it was in a terminal already.
-pub(super) fn load_opening(store: &store::Store) -> HashMap<String, Option<u64>> {
-    load_meta(store, OPENING_KEY)
-}
-
-/// `AgentRuns::in_terminal` and `AgentRuns::opening`.
+/// `AgentRuns::in_terminal` and `AgentRuns::opening`: the sessions opened in a terminal, and those
+/// of them whose terminal is not known to have started, each with its last run at the handoff
+/// before that one, if it was in a terminal already.
 type InTerminal = (HashMap<String, u64>, HashMap<String, Option<u64>>);
+
+/// Saved: the terminal outlives a restart of the app, and feedback kept for a session in one is
+/// offered to it again then.
+///
+/// When what is saved cannot be read, every session of the `runs` may be in a terminal, and none
+/// is known to be: nothing starts in one by itself until the user takes it back. The second value
+/// is true then: that is not saved yet.
+pub(super) fn load_terminals(store: &store::Store, runs: &[AgentRun]) -> (InTerminal, bool) {
+    let in_terminal = run_store::read_meta(store, IN_TERMINAL_KEY);
+    let opening = run_store::read_meta(store, OPENING_KEY);
+    match (in_terminal, opening) {
+        (Ok(in_terminal), Ok(opening)) => {
+            let in_terminal = in_terminal.unwrap_or_default();
+            ((in_terminal, opening.unwrap_or_default()), false)
+        }
+        (in_terminal, opening) => {
+            let errors = [in_terminal.err(), opening.err()];
+            let errors = errors.into_iter().flatten().collect::<Vec<_>>().join("; ");
+            log::warn!("agents: could not read which sessions are in a terminal: {errors}");
+            let mut last_runs = HashMap::new();
+            for run in runs {
+                let last = last_runs.entry(run.session_id.clone()).or_insert(run.id);
+                *last = run.id.max(*last);
+            }
+            let opening = last_runs.keys().map(|id| (id.clone(), None)).collect();
+            ((last_runs, opening), true)
+        }
+    }
+}
 
 /// The last run of the session at its last handoff whose terminal is known to have started.
 fn known_handoff(

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::action::AgentAction;
-use crate::profile::{AgentBackend, AgentProfile};
+use crate::profile::{AgentBackend, AgentProfile, OutputFormat};
 use crate::template::{is_known_placeholder, placeholders_in};
 
 pub const SETTINGS_KEY: &str = "agents.settings";
@@ -109,6 +109,21 @@ fn check_placeholders(item_id: &str, texts: &[&str], problems: &mut Vec<Settings
     }
 }
 
+/// Set in the saved profile of an agent that speaks ACP ([`AgentSettings::to_json`]).
+const SAVED_ACP: &str = "acp";
+
+fn saved_agents(
+    settings: &mut serde_json::Value,
+) -> impl Iterator<Item = &mut serde_json::Map<String, serde_json::Value>> {
+    let agents = settings
+        .get_mut("agents")
+        .and_then(|agents| agents.as_array_mut());
+    agents
+        .into_iter()
+        .flatten()
+        .filter_map(|agent| agent.as_object_mut())
+}
+
 impl AgentSettings {
     /// Chat profile chosen under «Write with», or `None` for Microsoft Copilot.
     pub fn write_with_profile(&self) -> Option<&AgentProfile> {
@@ -146,12 +161,27 @@ impl AgentSettings {
             .is_some_and(|agent| !agent.open_session_command.trim().is_empty())
     }
 
+    /// An agent that speaks ACP is saved as one with `Text` output and [`SAVED_ACP`]: a version of
+    /// the app from before ACP cannot read a settings file that names an output it does not know,
+    /// and would save its defaults over everything in it.
     pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
+        let mut json = serde_json::to_value(self).unwrap_or_else(|_| serde_json::json!({}));
+        for agent in saved_agents(&mut json) {
+            if agent.get("output") == Some(&serde_json::json!(OutputFormat::Acp)) {
+                agent.insert("output".to_owned(), serde_json::json!(OutputFormat::Text));
+                agent.insert(SAVED_ACP.to_owned(), serde_json::json!(true));
+            }
+        }
+        json.to_string()
     }
 
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        let raw: serde_json::Value = serde_json::from_str(json)?;
+        let mut raw: serde_json::Value = serde_json::from_str(json)?;
+        for agent in saved_agents(&mut raw) {
+            if agent.remove(SAVED_ACP) == Some(serde_json::json!(true)) {
+                agent.insert("output".to_owned(), serde_json::json!(OutputFormat::Acp));
+            }
+        }
         // Installs that already picked an API chat profile for «Write with» get the Agents
         // panel with that profile. A missing field marks settings saved before the switch existed.
         let had_switch = raw.get("show_agents_instead_of_copilot").is_some();
@@ -650,5 +680,26 @@ mod tests {
         assert_eq!(loaded.agents[1].output, crate::OutputFormat::Text);
         // Unknown future output formats deserialize as Text instead of failing the whole settings file.
         assert_eq!(loaded.agents[2].output, crate::OutputFormat::Text);
+    }
+
+    #[test]
+    fn an_acp_agent_is_saved_so_that_an_earlier_version_reads_the_settings() {
+        let mut settings = AgentSettings::default();
+        settings.agents[0].output = OutputFormat::Acp;
+        let others: Vec<_> = settings.agents[1..].iter().map(|it| it.output).collect();
+        let json = settings.to_json();
+        // Before ACP there were these outputs, and any other one failed the whole file.
+        let saved: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for agent in saved["agents"].as_array().unwrap() {
+            let output = agent["output"].as_str().unwrap();
+            assert!(["ClaudeStreamJson", "CopilotJsonl", "Text"].contains(&output));
+        }
+        let loaded = AgentSettings::from_json(&json).unwrap();
+        assert_eq!(loaded.agents[0].output, OutputFormat::Acp);
+        let loaded_others: Vec<_> = loaded.agents[1..].iter().map(|it| it.output).collect();
+        assert_eq!(loaded_others, others);
+        // Settings saved with the output's own name are still read.
+        let named = AgentSettings::from_json(r#"{"agents":[{"id":"a","output":"Acp"}]}"#).unwrap();
+        assert_eq!(named.agents[0].output, OutputFormat::Acp);
     }
 }

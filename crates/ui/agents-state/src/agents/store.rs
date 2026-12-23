@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -1235,19 +1235,21 @@ pub fn load_runs(store: &Store) -> Vec<AgentRun> {
 /// of those places.
 /// False when the store refused.
 pub fn save_runs(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) -> bool {
-    let Ok(saved) = serde_json::to_string(&SavedRuns::of(runs)) else {
+    let kept = kept_runs(runs, kept_apart);
+    let json = serde_json::to_string(&kept);
+    let saved = serde_json::to_string(&SavedRuns::of(kept));
+    let (Ok(json), Ok(saved)) = (json, saved) else {
         return false;
     };
-    kept_runs(runs, kept_apart).is_some_and(|json| {
-        store
-            .set_metas(&[(RUNS_KEY, &json), (SAVED_RUNS_KEY, &saved)])
-            .is_ok()
-    })
+    store
+        .set_metas(&[(RUNS_KEY, &json), (SAVED_RUNS_KEY, &saved)])
+        .is_ok()
 }
 
 /// As [`save_runs`], but the runs an earlier version of the app started can still be told apart.
 pub fn save_runs_only(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) -> bool {
-    kept_runs(runs, kept_apart).is_some_and(|json| store.set_meta(RUNS_KEY, &json).is_ok())
+    serde_json::to_string(&kept_runs(runs, kept_apart))
+        .is_ok_and(|json| store.set_meta(RUNS_KEY, &json).is_ok())
 }
 
 /// The runs as this version of the app saved them last: what differs since was an earlier
@@ -1256,31 +1258,68 @@ pub fn save_runs_only(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64
 pub struct SavedRuns {
     /// The highest id. The runs after it are the earlier version's.
     pub last: u64,
-    pub dismissed: BTreeSet<u64>,
+    pub runs: Vec<SavedRun>,
 }
 
-impl SavedRuns {
-    pub fn of(runs: &[AgentRun]) -> Self {
-        let dismissed = runs.iter().filter(|run| run.dismissed);
-        SavedRuns {
-            last: runs.iter().map(|run| run.id).max().unwrap_or(0),
-            dismissed: dismissed.map(|run| run.id).collect(),
+/// What tells whether an earlier version of the app went on with the run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedRun {
+    pub id: u64,
+    pub session_id: String,
+    /// The id its session had when its agent started.
+    pub launch_session_id: Option<String>,
+    pub launched: bool,
+    pub stopped: bool,
+    pub dismissed: bool,
+}
+
+impl SavedRun {
+    fn of(run: &AgentRun) -> Self {
+        SavedRun {
+            id: run.id,
+            session_id: run.session_id.clone(),
+            launch_session_id: run.launch_session_id.clone(),
+            launched: run.launched,
+            stopped: matches!(run.state, super::RunState::Stopped),
+            dismissed: run.dismissed,
         }
     }
 
-    /// `None` when this version saved no runs yet.
-    pub fn load(store: &Store) -> Option<Self> {
-        let json = store.meta(SAVED_RUNS_KEY).ok().flatten()?;
-        serde_json::from_str(&json).ok()
+    pub fn is_of(&self, session_id: &str) -> bool {
+        self.session_id == session_id || self.launch_session_id.as_deref() == Some(session_id)
     }
 }
 
-fn kept_runs(runs: &[AgentRun], kept_apart: &HashSet<u64>) -> Option<String> {
+impl SavedRuns {
+    pub fn of<'a>(runs: impl IntoIterator<Item = &'a AgentRun>) -> Self {
+        let runs: Vec<SavedRun> = runs.into_iter().map(SavedRun::of).collect();
+        SavedRuns {
+            last: runs.iter().map(|run| run.id).max().unwrap_or(0),
+            runs,
+        }
+    }
+
+    /// `Ok(None)` when this version saved no runs yet.
+    pub fn load(store: &Store) -> Result<Option<Self>, String> {
+        read_meta(store, SAVED_RUNS_KEY)
+    }
+}
+
+/// `Ok(None)` when nothing is saved under `key`, an error when what is cannot be read.
+pub fn read_meta<T: serde::de::DeserializeOwned>(
+    store: &Store,
+    key: &str,
+) -> Result<Option<T>, String> {
+    let json = store.meta(key).map_err(|error| error.to_string())?;
+    json.map(|json| serde_json::from_str(&json).map_err(|error| error.to_string()))
+        .transpose()
+}
+
+fn kept_runs<'a>(runs: &'a [AgentRun], kept_apart: &HashSet<u64>) -> Vec<&'a AgentRun> {
     let counted = |run: &AgentRun| run.is_settled() && !kept_apart.contains(&run.id);
     let finished = runs.iter().filter(|&run| counted(run)).count();
     let mut skipped = finished.saturating_sub(RUNS_HISTORY_LIMIT);
-    let kept: Vec<&AgentRun> = runs
-        .iter()
+    runs.iter()
         .filter(|&run| {
             if skipped > 0 && counted(run) {
                 skipped -= 1;
@@ -1288,8 +1327,7 @@ fn kept_runs(runs: &[AgentRun], kept_apart: &HashSet<u64>) -> Option<String> {
             }
             true
         })
-        .collect();
-    serde_json::to_string(&kept).ok()
+        .collect()
 }
 
 #[cfg(test)]

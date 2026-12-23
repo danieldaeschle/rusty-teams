@@ -291,9 +291,18 @@ pub fn read_only_mcp_endpoint_for(
 
 /// An endpoint with a new token for one run of `agent_id`. Whatever session id the agent sends,
 /// the server treats its calls as those of the app session `session_id`. Give the token back with
-/// [`revoke_token`] when the run ends.
-pub fn run_mcp_endpoint(agent_id: &str, session_id: &str, cx: &App) -> Option<McpEndpoint> {
+/// [`revoke_token`] when the run ends. `None` when the MCP server is not backed by `store`, as in
+/// [`read_only_mcp_endpoint_for`].
+pub fn run_mcp_endpoint(
+    agent_id: &str,
+    session_id: &str,
+    store: &Arc<Store>,
+    cx: &App,
+) -> Option<McpEndpoint> {
     let api = handle(cx)?.read(cx);
+    if !Arc::ptr_eq(&api.store, store) {
+        return None;
+    }
     match api.status {
         ServerStatus::Running(port) => Some(McpEndpoint {
             url: agent_endpoint_url(port, mcp::RUN_PATH),
@@ -1337,6 +1346,8 @@ mod tests {
             }
             assert!(super::read_only_mcp_endpoint_for("claude", &home_store, cx).is_some());
             assert!(super::read_only_mcp_endpoint_for("claude", &guest_store, cx).is_none());
+            assert!(super::run_mcp_endpoint("claude", "s1", &home_store, cx).is_some());
+            assert!(super::run_mcp_endpoint("claude", "s1", &guest_store, cx).is_none());
         });
     }
 
@@ -1355,7 +1366,7 @@ mod tests {
             };
             let (claude, codex) = (read_only("claude", cx), read_only("codex", cx));
             assert_ne!(claude, codex);
-            let run = super::run_mcp_endpoint("claude", "s1", cx).unwrap();
+            let run = super::run_mcp_endpoint("claude", "s1", &store, cx).unwrap();
             assert!(run.url.ends_with("/mcp-run"));
             assert_ne!(run.token, claude);
 

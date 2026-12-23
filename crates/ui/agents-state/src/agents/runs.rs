@@ -635,8 +635,7 @@ impl AgentRuns {
             }
             mcp_bridge::rename_session(from, to, true, cx);
         }
-        let in_terminal = wakeups::load_in_terminal(&store);
-        let opening = wakeups::load_opening(&store);
+        let ((in_terminal, opening), in_terminal_unsaved) = wakeups::load_terminals(&store, &runs);
         let interrupted = runs.iter().any(AgentRun::is_running);
         // Before the lanes: a send the handoff to a terminal did not get to cancel must not
         // start beside the terminal. Saved below with the interrupted runs.
@@ -679,7 +678,7 @@ impl AgentRuns {
         // Also what an earlier version saved: from here on its runs are known.
         let unknown = !runs.is_empty()
             && !held_outdated
-            && run_store::SavedRuns::load(&store) != Some(run_store::SavedRuns::of(&runs));
+            && run_store::SavedRuns::load(&store) != Ok(Some(run_store::SavedRuns::of(&runs)));
         if interrupted || unknown {
             // No run carries a wakeup yet (`arm_wakeups`).
             save_runs(&store, &runs, &HashSet::new());
@@ -714,7 +713,7 @@ impl AgentRuns {
             opening,
             rename_unsaved: false,
             rename_unstored: false,
-            in_terminal_unsaved: false,
+            in_terminal_unsaved,
             held_wakeups: HashSet::new(),
             held_outdated,
             held_revisions: HashMap::new(),
@@ -723,7 +722,7 @@ impl AgentRuns {
             woke_for: HashMap::new(),
         };
         agent_runs.end_waiting_runs(cx);
-        if !renamed.is_empty() {
+        if !renamed.is_empty() || in_terminal_unsaved {
             agent_runs.persist(cx);
         }
         mcp_bridge::set_app_sessions(agent_runs.app_sessions(), cx);
@@ -1927,10 +1926,13 @@ impl AgentRuns {
         // An ACP adapter gets the Teams tools over the protocol, with a token of this run alone:
         // it must not see the user's own, and cannot act as another session.
         if let Some(acp) = plan.acp.as_mut() {
+            let store = &self.app.read(cx).store;
             acp.mcp = self
                 .get(run_id)
                 .filter(|_| launched_as.teams_mcp)
-                .and_then(|run| mcp_bridge::run_endpoint(&run.agent_id, &run.session_id, cx));
+                .and_then(|run| {
+                    mcp_bridge::run_endpoint(&run.agent_id, &run.session_id, store, cx)
+                });
             launched_as.teams_mcp = acp.mcp.is_some();
             if let Some(endpoint) = &acp.mcp {
                 self.run_tokens.insert(run_id, endpoint.token.clone());
@@ -3209,7 +3211,7 @@ pub(super) mod tests {
                 .unwrap()
         };
         let saved = || -> Vec<(String, String)> {
-            super::wakeups::load(&store, &[])
+            super::wakeups::load(&store, &run_store::load_runs(&store))
                 .into_iter()
                 .map(|wakeup| (wakeup.session_id, wakeup.prompt))
                 .collect()
@@ -3402,7 +3404,7 @@ pub(super) mod tests {
         });
         cx.update(|cx| {
             let store = app.read(cx).store.clone();
-            assert!(super::wakeups::load_in_terminal(&store).is_empty());
+            assert!(super::wakeups::load_terminals(&store, &[]).0.0.is_empty());
         });
     }
 
@@ -3567,7 +3569,7 @@ pub(super) mod tests {
                 runs.settings.agents[0].open_session_command = no_terminal.clone();
                 runs.open_finished(&finished, cx);
                 assert!(!runs.is_in_terminal(&session_id));
-                assert!(super::wakeups::load_in_terminal(&store).is_empty());
+                assert!(super::wakeups::load_terminals(&store, &[]).0.0.is_empty());
                 runs.settings.agents[0].open_session_command = terminal;
                 runs.open_finished(&finished, cx);
                 assert!(runs.is_in_terminal(&session_id));
@@ -3575,9 +3577,9 @@ pub(super) mod tests {
                 runs.settings.agents[0].open_session_command = no_terminal;
                 runs.open_finished(&finished, cx);
                 assert!(runs.is_in_terminal(&session_id));
-                let saved = super::wakeups::load_in_terminal(&store);
+                let saved = super::wakeups::load_terminals(&store, &[]).0.0;
                 assert_eq!(saved.get(&session_id), Some(&1));
-                assert!(super::wakeups::load_opening(&store).is_empty());
+                assert!(super::wakeups::load_terminals(&store, &[]).0.1.is_empty());
             })
         });
     }
@@ -3735,7 +3737,10 @@ pub(super) mod tests {
             assert!(runs.read(cx).wakeup_of(&session_id).is_some());
             runs
         });
-        assert_eq!(super::wakeups::load(&store, &[])[0].session_id, session_id);
+        assert_eq!(
+            super::wakeups::load(&store, &run_store::load_runs(&store))[0].session_id,
+            session_id
+        );
         assert!(
             run_store::load_runs(&store)
                 .iter()
@@ -3816,7 +3821,9 @@ pub(super) mod tests {
             let revision = saved["19:chat"]["session_id"].as_str().unwrap().to_owned();
             [
                 revision,
-                super::wakeups::load(&store, &[])[0].session_id.clone(),
+                super::wakeups::load(&store, &run_store::load_runs(&store))[0]
+                    .session_id
+                    .clone(),
             ]
         };
         cx.update(|cx| {
@@ -3945,16 +3952,16 @@ pub(super) mod tests {
             runs
         });
         // A restart now would hold back what waits in the session.
-        let saved = super::wakeups::load_in_terminal(&store);
+        let saved = super::wakeups::load_terminals(&store, &[]).0.0;
         assert_eq!(saved.get(&session_id), Some(&1));
-        let opening = super::wakeups::load_opening(&store);
+        let opening = super::wakeups::load_terminals(&store, &[]).0.1;
         assert_eq!(opening.get(&session_id), Some(&None));
         sql("DROP TRIGGER refuse_take_back;");
         // No run is in progress, and nothing else is saved.
         cx.update(|cx| runs.update(cx, |runs, _| runs.progress_saved_at = None));
         cx.executor().advance_clock(super::TICK);
         cx.run_until_parked();
-        assert!(super::wakeups::load_in_terminal(&store).is_empty());
+        assert!(super::wakeups::load_terminals(&store, &[]).0.0.is_empty());
         cx.update(|cx| assert!(!runs.read(cx).ticking));
     }
 
@@ -4092,7 +4099,10 @@ pub(super) mod tests {
                 &serde_json::to_string(&[newer.clone()]).unwrap(),
             )
             .unwrap();
-        assert_eq!(super::wakeups::load(&store, &[]), [newer]);
+        assert_eq!(
+            super::wakeups::load(&store, &run_store::load_runs(&store)),
+            [newer]
+        );
 
         // It was spent there. The held one is out of date then, and does not come back. That
         // version saves the runs without what it does not know.
@@ -4143,7 +4153,33 @@ pub(super) mod tests {
             ..not_started.clone()
         };
         assert!(saved_there(&with(vec![stopped])).is_empty());
-        // Or it may have: run 3 has left the history.
+        // Or it may have: run 3, or one of the session's from before, has left the history.
+        assert!(saved_there(&with(vec![not_started.clone()])).is_empty());
+        assert!(saved_there(&runs[1..]).is_empty());
+        assert_eq!(saved_there(&runs[..1]), ["session-1"]);
+        // A message that waited in the session then was started there, or stopped.
+        let known = store.meta("agents.saved_runs").unwrap().unwrap();
+        let waited = AgentRun {
+            launched: false,
+            state: RunState::Running,
+            ..session_run(3)
+        };
+        assert!(run_store::save_runs(
+            &store,
+            &with(vec![waited.clone()]),
+            &Default::default()
+        ));
+        assert_eq!(saved_there(&with(vec![waited.clone()])), ["session-1"]);
+        assert!(saved_there(&with(vec![session_run(3)])).is_empty());
+        let stopped = AgentRun {
+            state: RunState::Stopped,
+            ..waited
+        };
+        assert!(saved_there(&with(vec![stopped])).is_empty());
+        // What this version saved cannot be read: nobody knows.
+        store.set_meta("agents.saved_runs", "?").unwrap();
+        assert!(saved_there(&runs).is_empty());
+        store.set_meta("agents.saved_runs", &known).unwrap();
         assert!(saved_there(&with(vec![not_started])).is_empty());
 
         // The next start deletes it, and knows that version's runs from then on: a wakeup held
@@ -4153,10 +4189,42 @@ pub(super) mod tests {
             assert!(held().is_empty());
             assert!(reloaded.read(cx).wakeup_of("session-1").is_none());
             let saved = run_store::load_runs(&store);
-            let known = run_store::SavedRuns::load(&store);
+            let known = run_store::SavedRuns::load(&store).unwrap();
             assert_eq!(known, Some(run_store::SavedRuns::of(&saved)));
             assert_eq!(known.unwrap().last, 4);
         });
+    }
+
+    #[gpui_kit::test]
+    fn nothing_starts_by_itself_when_the_saved_terminals_cannot_be_read(cx: &mut TestAppContext) {
+        for key in ["agents.in_terminal", "agents.opening_in_terminal"] {
+            let (app, runs) = setup(cx, "true");
+            let store = cx.update(|cx| app.read(cx).store.clone());
+            cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    runs.runs.push(AgentRun {
+                        agent_id: "fake".to_owned(),
+                        ..finished_run(1)
+                    });
+                    runs.wakeups = vec![wakeup_of("session-1")];
+                    runs.mark_in_terminal("session-1", cx);
+                    runs.persist(cx);
+                })
+            });
+            store.set_meta(key, "?").unwrap();
+            // The second start reads what the first one saved.
+            for _ in 0..2 {
+                let reloaded = cx.update(|cx| cx.new(|cx| AgentRuns::new(app.clone(), cx)));
+                cx.run_until_parked();
+                cx.update(|cx| {
+                    let runs = reloaded.read(cx);
+                    assert_eq!(runs.runs.len(), 1, "the wakeup is due and does not run");
+                    assert!(runs.wakeup_of("session-1").is_some());
+                    assert!(runs.is_in_terminal("session-1"));
+                });
+                assert_ne!(store.meta(key).unwrap().as_deref(), Some("?"));
+            }
+        }
     }
 
     #[gpui_kit::test]
@@ -4327,7 +4395,10 @@ pub(super) mod tests {
         wait_until_finished(cx, &runs, delivered);
         cx.update(|cx| {
             let store = app.read(cx).store.clone();
-            assert_eq!(super::wakeups::load(&store, &[]), [wakeup.clone()]);
+            assert_eq!(
+                super::wakeups::load(&store, &run_store::load_runs(&store)),
+                [wakeup.clone()]
+            );
         });
         // The app ran the session since: Retry wakes the agent again.
         let retried = cx.update(|cx| {
@@ -4515,7 +4586,10 @@ pub(super) mod tests {
         });
         cx.update(|cx| {
             let store = app.read(cx).store.clone();
-            assert_eq!(super::wakeups::load(&store, &[]), [wakeup.clone()]);
+            assert_eq!(
+                super::wakeups::load(&store, &run_store::load_runs(&store)),
+                [wakeup.clone()]
+            );
         });
         // A run the app starts in the session takes it back, and the wakeup runs.
         cx.update(|cx| {
@@ -4727,7 +4801,12 @@ pub(super) mod tests {
             })
         };
         let saved_wakeups = |cx: &mut TestAppContext| {
-            cx.update(|cx| super::wakeups::load(&app.read(cx).store, &[]))
+            cx.update(|cx| {
+                super::wakeups::load(
+                    &app.read(cx).store,
+                    &run_store::load_runs(&app.read(cx).store),
+                )
+            })
         };
         // A continuation of the session over ACP, with the Teams tools.
         let continuation = |id: u64| AgentRun {
@@ -5375,7 +5454,10 @@ pub(super) mod tests {
             wait_until_agent_ended(cx, &runs, first);
             let answered = cx.update(|cx| crate::agent_api::schedule_wakeup(write, cx));
             wait_until_finished(cx, &runs, first);
-            assert_eq!(super::super::wakeups::load(&store, &[]).len(), 1);
+            assert_eq!(
+                super::super::wakeups::load(&store, &run_store::load_runs(&store)).len(),
+                1
+            );
             let steps = cx.update(|cx| runs.read(cx).get(first).unwrap().steps.clone());
             let says_when = |(_, step): &(_, String)| step.starts_with("Wakes up at ");
             assert!(steps.iter().any(says_when), "{steps:?}");
@@ -6252,7 +6334,13 @@ pub(super) mod tests {
             wait_until_finished(cx, &runs, first);
             let session_id = cx.update(|cx| runs.read(cx).get(first).unwrap().session_id.clone());
             let saved = |cx: &mut TestAppContext| {
-                cx.update(|cx| super::super::wakeups::load(&app.read(cx).store, &[]).len())
+                cx.update(|cx| {
+                    super::super::wakeups::load(
+                        &app.read(cx).store,
+                        &run_store::load_runs(&app.read(cx).store),
+                    )
+                    .len()
+                })
             };
             // Only the protocol of the profile changed: the session is no longer one it continues.
             let output = cx.update(|cx| {
