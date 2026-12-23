@@ -7,7 +7,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use state::notice::errors::{describe_invocation, localize_agent_message};
+use app_agents_state::agents::errors::{describe_invocation, localize_agent_message};
 
 use super::ConversationView;
 use crate::agents::message_context;
@@ -340,7 +340,7 @@ impl ConversationView {
             let (receiver, abort) = runtime::spawn_abortable(async move {
                 match tokio::time::timeout(
                     ANSWER_TIMEOUT,
-                    state::agents::ask_chat(profile, user_prompt, endpoint),
+                    app_agents_state::agents::ask_chat(profile, user_prompt, endpoint),
                 )
                 .await
                 {
