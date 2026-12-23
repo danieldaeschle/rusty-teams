@@ -633,6 +633,7 @@ impl Composer {
             let done = DoneFile {
                 reference,
                 uploaded: None,
+                share_on_send: None,
             };
             this.update(cx, |this, cx| {
                 this.finish_upload_in_demo(id, UploadResult::Done(done), cx)

@@ -33,6 +33,9 @@ pub struct OutgoingFile {
     pub kind: FileKind,
     pub reference: FileReference,
     pub uploaded: Option<UploadedFile>,
+    /// An existing cloud file to share on send, not an upload the app may delete.
+    #[serde(default)]
+    pub share_on_send: Option<UploadedFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

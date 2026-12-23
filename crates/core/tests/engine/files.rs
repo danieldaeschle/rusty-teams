@@ -68,6 +68,34 @@ fn uploaded() -> UploadedFile {
         home_drive: false,
     }
 }
+
+#[tokio::test]
+async fn cloud_file_resolution_does_not_share_until_send() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let file = uploaded();
+    *fake.cloud_file.lock().unwrap() = Some(file.clone());
+    let picked = graph::CloudFile {
+        name: file.name.clone(),
+        web_url: file.web_url.clone(),
+        size: 10,
+        drive_id: None,
+        item_id: None,
+        last_opened: None,
+    };
+
+    let resolved = engine.resolve_cloud_file(&picked).await.unwrap();
+    assert!(!fake.calls().iter().any(|call| call.starts_with("share ")));
+    let reference = resolved.reference().unwrap();
+    assert_eq!(
+        engine
+            .share_cloud_attachment(CHAT, &resolved, &reference)
+            .await
+            .unwrap(),
+        reference
+    );
+    assert!(fake.calls().contains(&"share item-1 user-ada".to_owned()));
+}
 #[tokio::test]
 async fn a_file_in_the_home_drive_is_shared_by_email() {
     let fake = Arc::new(Fake::default());
@@ -82,6 +110,28 @@ async fn a_file_in_the_home_drive_is_shared_by_email() {
         fake.calls()
             .contains(&"share item-1 ada@example.com".to_owned())
     );
+}
+
+#[tokio::test]
+async fn cloud_file_sharing_returns_the_home_drive_link_and_reports_denial() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let file = UploadedFile {
+        home_drive: true,
+        ..uploaded()
+    };
+    let reference = file.reference().unwrap();
+    let shared = engine
+        .share_cloud_attachment(CHAT, &file, &reference)
+        .await
+        .unwrap();
+    assert_eq!(shared.content_url, "https://files.example/share");
+
+    *fake.omit_member_email.lock().unwrap() = true;
+    assert!(matches!(
+        engine.share_cloud_attachment(CHAT, &file, &reference).await,
+        Err(Error::Graph(graph::Error::SharingDenied(_)))
+    ));
 }
 #[tokio::test]
 async fn a_home_drive_file_is_not_sent_as_shared_when_nobody_has_an_email() {
@@ -208,7 +258,7 @@ async fn reattaching_a_discarded_upload_cancels_the_delete() {
         item_id: None,
         last_opened: None,
     };
-    engine.attach_cloud_file(CHANNEL, &picked).await.unwrap();
+    engine.resolve_cloud_file(&picked).await.unwrap();
     engine.retry_discarded_attachments().await.unwrap();
     assert_eq!(fake.calls(), ["delete_file item-1"]);
 }

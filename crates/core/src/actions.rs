@@ -1181,11 +1181,6 @@ impl<R: Remote> SyncEngine<R> {
         let importance = if let Some(importance) = importance {
             record.importance = importance;
             Some(importance.graph_value())
-        } else if record.importance == store::MessageImportance::Unspecified {
-            self.store
-                .messages_by_id(conversation_id, &[message_id.to_owned()])?
-                .get(message_id)
-                .and_then(|cached| cached.importance.stored())
         } else {
             record.importance.stored()
         };

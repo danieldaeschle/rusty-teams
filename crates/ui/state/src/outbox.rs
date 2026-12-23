@@ -65,6 +65,22 @@ pub enum Delivered {
     WithoutBanner,
 }
 
+pub async fn extras_for_send(
+    engine: &Engine,
+    conversation_id: &str,
+    outgoing: &Outgoing,
+) -> teams_core::Result<teams_core::MessageExtras> {
+    let mut extras = outgoing.extras();
+    for (file, reference) in outgoing.files.iter().zip(&mut extras.files) {
+        if let Some(uploaded) = &file.share_on_send {
+            *reference = engine
+                .share_cloud_attachment(conversation_id, uploaded, reference)
+                .await?;
+        }
+    }
+    Ok(extras)
+}
+
 pub async fn deliver(
     engine: &Arc<Engine>,
     conversation_id: &str,
@@ -72,7 +88,7 @@ pub async fn deliver(
     thread_root_id: Option<&str>,
     outgoing: &Outgoing,
 ) -> teams_core::Result<Delivered> {
-    let extras = outgoing.extras();
+    let extras = extras_for_send(engine, conversation_id, outgoing).await?;
     let html = outgoing.html();
     let mentions = &outgoing.mentions;
     let record = match (target, &outgoing.reply) {
@@ -926,6 +942,7 @@ mod tests {
                 name: "plan.pdf".to_owned(),
             },
             uploaded: None,
+            share_on_send: None,
         });
         assert!(ensure_personal_sendable(OutboxTarget::Flat, &outgoing).is_err());
     }

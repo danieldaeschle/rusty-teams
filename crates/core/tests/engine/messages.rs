@@ -965,7 +965,7 @@ async fn editing_mentions_survive_a_failed_refresh() {
 }
 
 #[tokio::test]
-async fn editing_chat_delivery_options_syncs_an_explicit_standard_reset() {
+async fn editing_chat_delivery_options_does_not_send_stale_importance() {
     use store::MessageImportance;
 
     let fake = Arc::new(Fake::default());
@@ -975,12 +975,18 @@ async fn editing_chat_delivery_options_syncs_an_explicit_standard_reset() {
     let engine = chat_engine(&fake, small_pages()).await;
     engine.fetch_newer(CHAT).await.unwrap();
 
+    engine.edit_message(CHAT, "m0001", "edited").await.unwrap();
+    assert_eq!(
+        fake.extras_sent.lock().unwrap().last().unwrap().importance,
+        Some("high")
+    );
+
     important.importance = None;
     fake.set_chat_messages(vec![important.clone()]);
     engine.edit_message(CHAT, "m0001", "edited").await.unwrap();
     assert_eq!(
         fake.extras_sent.lock().unwrap().last().unwrap().importance,
-        Some("high")
+        None
     );
     engine.fetch_newer(CHAT).await.unwrap();
     let found = engine

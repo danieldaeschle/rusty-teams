@@ -348,10 +348,7 @@ impl Composer {
         let pending = self.tray.add_pending(std::slice::from_ref(&file.name));
         cx.notify();
         let Some(&id) = pending.first() else { return };
-        let receiver =
-            runtime::spawn(
-                async move { engine.attach_cloud_file(&conversation_id, &task_file).await },
-            );
+        let receiver = runtime::spawn(async move { engine.resolve_cloud_file(&task_file).await });
         cx.spawn(async move |this, cx| {
             let attached = receiver.await;
             this.update(cx, |this, cx| {
@@ -364,9 +361,19 @@ impl Composer {
                     return;
                 }
                 match attached {
-                    Ok(Ok(reference)) if !refused => {
-                        tray.finish_cloud_file(id, file.size, reference);
-                        this.schedule_draft_save(cx);
+                    Ok(Ok(uploaded)) if !refused => {
+                        if let Some(reference) = uploaded.reference() {
+                            tray.finish_cloud_file(id, file.size, reference, uploaded);
+                            this.schedule_draft_save(cx);
+                        } else {
+                            tray.fail_reading(
+                                id,
+                                tr_with(
+                                    "composer.attach.attach_failed",
+                                    &[("name", file.name.as_str())],
+                                ),
+                            );
+                        }
                     }
                     Ok(Ok(_)) => tray.fail_reading(id, tr(FILES_EXTERNAL)),
                     _ => tray.fail_reading(

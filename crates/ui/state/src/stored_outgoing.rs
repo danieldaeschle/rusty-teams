@@ -224,6 +224,7 @@ mod tests {
                     name: "plan.pdf".to_owned(),
                 },
                 uploaded: None,
+                share_on_send: None,
             }],
             link_preview: Some(LinkPreview {
                 url: "https://a.example".to_owned(),
@@ -263,6 +264,32 @@ mod tests {
         assert_eq!(restored.files, original.files);
         assert_eq!(restored.link_preview, original.link_preview);
         assert_eq!(restored.edit, None);
+    }
+
+    #[test]
+    fn cloud_file_sharing_survives_outbox_retries() {
+        let mut original = outgoing();
+        original.files[0].share_on_send = Some(teams_core::UploadedFile {
+            drive_id: "drive".into(),
+            item_id: "item".into(),
+            name: "plan.pdf".into(),
+            web_url: "https://example.test/plan.pdf".into(),
+            web_dav_url: None,
+            etag: "\"{attachment-1},1\"".into(),
+            home_drive: false,
+        });
+        let stored = encode(&original).unwrap();
+        let restored = decode(&stored.payload, &stored.images).unwrap();
+        assert_eq!(restored.files, original.files);
+        assert!(restored.files[0].uploaded.is_none());
+
+        let mut old: serde_json::Value = serde_json::from_str(&stored.payload).unwrap();
+        old["files"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("share_on_send");
+        let restored = decode(&old.to_string(), &stored.images).unwrap();
+        assert!(restored.files[0].share_on_send.is_none());
     }
 
     #[test]

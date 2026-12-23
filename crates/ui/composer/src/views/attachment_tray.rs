@@ -138,6 +138,7 @@ pub enum UploadState {
 pub struct DoneFile {
     pub reference: FileReference,
     pub uploaded: Option<UploadedFile>,
+    pub share_on_send: Option<UploadedFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,11 +171,13 @@ pub(crate) fn result_of_share(
             UploadResult::Done(DoneFile {
                 reference,
                 uploaded: Some(uploaded),
+                share_on_send: None,
             })
         }
         ShareEnd::Denied => UploadResult::NotShared(DoneFile {
             reference,
             uploaded: Some(uploaded),
+            share_on_send: None,
         }),
         ShareEnd::Failed => UploadResult::ShareFailed(uploaded),
     }
@@ -371,26 +374,33 @@ impl AttachmentTray {
             self.notice = Some(limit_notice(1));
             return None;
         }
-        Some(self.push(name, size, Self::cloud_file(reference)))
+        Some(self.push(name, size, Self::cloud_file(reference, None)))
     }
 
-    pub fn finish_cloud_file(&mut self, id: u64, size: u64, reference: FileReference) {
+    pub fn finish_cloud_file(
+        &mut self,
+        id: u64,
+        size: u64,
+        reference: FileReference,
+        uploaded: UploadedFile,
+    ) {
         if let Some(item) = self
             .items
             .iter_mut()
             .find(|item| item.id == id && matches!(item.kind, ItemKind::Reading))
         {
             item.size = size;
-            item.kind = Self::cloud_file(reference);
+            item.kind = Self::cloud_file(reference, Some(uploaded));
         }
     }
 
-    fn cloud_file(reference: FileReference) -> ItemKind {
+    fn cloud_file(reference: FileReference, share_on_send: Option<UploadedFile>) -> ItemKind {
         ItemKind::File {
             bytes: Arc::new(Vec::new()),
             upload: UploadState::Done(DoneFile {
                 reference,
                 uploaded: None,
+                share_on_send,
             }),
             sent_as_file: false,
         }
@@ -640,6 +650,7 @@ impl AttachmentTray {
                     upload: UploadState::Done(DoneFile {
                         reference: file.reference.clone(),
                         uploaded: file.uploaded.clone(),
+                        share_on_send: file.share_on_send.clone(),
                     }),
                     sent_as_file: false,
                 },
@@ -685,6 +696,7 @@ impl AttachmentTray {
                     kind: FileKind::from_name(&item.name),
                     reference: done.reference.clone(),
                     uploaded: done.uploaded.clone(),
+                    share_on_send: done.share_on_send.clone(),
                 }),
                 _ => None,
             })
@@ -1295,6 +1307,7 @@ mod tests {
         UploadResult::Done(DoneFile {
             reference: reference(name),
             uploaded: None,
+            share_on_send: None,
         })
     }
 
@@ -1468,6 +1481,27 @@ mod tests {
     }
 
     #[test]
+    fn removed_cloud_file_is_not_in_the_outgoing_message() {
+        let mut tray = AttachmentTray::default();
+        let id = tray.add_pending(&["plan.pdf".into()])[0];
+        let uploaded = sample_upload();
+        tray.finish_cloud_file(id, 12, reference("plan.pdf"), uploaded.clone());
+        let files = tray.outgoing_files();
+        assert_eq!(files[0].share_on_send, Some(uploaded));
+        let mut restored = AttachmentTray::default();
+        restored.restore(&[], &files);
+        assert_eq!(restored.outgoing_files(), files);
+        assert!(restored.clear().is_empty());
+        assert_eq!(tray.remove(id), None);
+        assert!(tray.outgoing_files().is_empty());
+
+        let late = tray.add_pending(&["plan.pdf".into()])[0];
+        assert_eq!(tray.remove(late), None);
+        tray.finish_cloud_file(late, 12, reference("plan.pdf"), sample_upload());
+        assert!(tray.outgoing_files().is_empty());
+    }
+
+    #[test]
     fn a_failed_share_retries_only_the_share_and_keeps_the_upload() {
         let (mut tray, id) = tray_with_file();
         let uploaded = sample_upload();
@@ -1514,6 +1548,7 @@ mod tests {
         let done = UploadResult::Done(DoneFile {
             reference: reference("plan.pdf"),
             uploaded: Some(sample_upload()),
+            share_on_send: None,
         });
         assert_eq!(tray.finish_upload(id, done), Some(sample_upload()));
         assert_eq!(
@@ -1539,6 +1574,7 @@ mod tests {
             UploadResult::Done(DoneFile {
                 reference: reference("plan.pdf"),
                 uploaded: Some(sample_upload()),
+                share_on_send: None,
             }),
         );
         assert_eq!(tray.clear(), vec![sample_upload()]);
