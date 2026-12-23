@@ -875,6 +875,31 @@ impl CallModel {
         ahead.min(remote_cells)
     }
 
+    fn rename_tile_mri(&mut self, old: &str, new: &str) {
+        if self.pinned.as_deref() == Some(old) {
+            self.pinned = Some(new.to_owned());
+        }
+        if self.fitted.remove(old) {
+            self.fitted.insert(new.to_owned());
+        }
+        if self.screen_sharer.as_deref() == Some(old) {
+            self.screen_sharer = Some(new.to_owned());
+        }
+        if self.stage_speaker.as_deref() == Some(old) {
+            self.stage_speaker = Some(new.to_owned());
+        }
+        for mri in &mut self.speaking_mris {
+            if mri == old {
+                *mri = new.to_owned();
+            }
+        }
+        for mri in &mut self.recent_speakers {
+            if mri == old {
+                *mri = new.to_owned();
+            }
+        }
+    }
+
     fn apply_roster(&mut self, entries: &[RosterEntry]) {
         let own_entry = entries
             .iter()
@@ -888,9 +913,10 @@ impl CallModel {
             self.organizer = entry.organizer;
             self.own_role = entry.role;
         }
+        let own_mri = self.own_mri.clone();
         for entry in entries
             .iter()
-            .filter(|entry| Some(&entry.mri) != self.own_mri.as_ref())
+            .filter(|entry| Some(&entry.mri) != own_mri.as_ref())
         {
             let state = if entry.in_lobby {
                 TileState::InLobby
@@ -904,6 +930,8 @@ impl CallModel {
             match matched_index {
                 Some(index) => {
                     let tile = &mut self.tiles[index];
+                    let old_mri = (tile.mri != entry.mri)
+                        .then(|| std::mem::replace(&mut tile.mri, entry.mri.clone()));
                     tile.state = state;
                     tile.muted = entry.muted;
                     tile.on_hold = entry.on_hold;
@@ -914,6 +942,9 @@ impl CallModel {
                     tile.limits = entry.limits.clone();
                     if tile.name.is_empty() {
                         tile.name = entry.display_name.clone();
+                    }
+                    if let Some(old_mri) = old_mri {
+                        self.rename_tile_mri(&old_mri, &entry.mri);
                     }
                 }
                 None if entry.mri.starts_with(BOT_PREFIX) => {}
@@ -936,7 +967,6 @@ impl CallModel {
         if self.kind == CallKind::Direct && self.present_others() > 1 {
             self.kind = CallKind::Group;
         }
-        let own_mri = self.own_mri.clone();
         let listed = |mri: &str| {
             let mri_user = user_id_from_mri(mri);
             entries.iter().any(|entry| {
