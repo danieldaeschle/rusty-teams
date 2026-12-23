@@ -180,6 +180,11 @@ impl Entry {
         self.actors.last()
     }
 
+    /// The message the entry is about: the reply in a channel thread, not its root.
+    pub fn source_message_id(&self) -> &str {
+        self.reply_id.as_deref().unwrap_or(&self.message_id)
+    }
+
     pub fn is_personal_mention(&self) -> bool {
         self.kind == Kind::Mention && matches!(self.subtype.as_str(), "person" | "tag")
     }
