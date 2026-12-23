@@ -33,7 +33,9 @@ common:
   copied: Скопійовано
   open_link: Відкрити посилання
   copy_link: Копіювати посилання
+  open_in: "Відкрити в"
   open_in_app: "Відкрити в класичній програмі"
+  open_in_browser: "Відкрити у браузері"
   preview: "Попередній перегляд"
   search: "Пошук"
   unknown: "Невідомо"
@@ -139,6 +141,7 @@ settings:
     diagnostics: "ДІАГНОСТИКА"
     install: "ВСТАНОВЛЕННЯ"
     meetings_and_calls: "НАРАДИ Й ВИКЛИКИ"
+    out_of_office: "ПОЗА ОФІСОМ"
     people: "ЛЮДИ"
     ringtones: "МЕЛОДІЇ ДЗВІНКА"
     server: "СЕРВЕР"
@@ -253,6 +256,17 @@ settings:
     sign_in_browser_detail: "Teams працює в окремому профілі цього браузера, прихованому після входу. «Автоматично» бере ваш типовий браузер, якщо він на основі Chromium або Firefox. Зміна перезапускає застосунок."
     sign_in_browser_port_note: "Цей браузер залишає відкритим локальний порт налагодження, який інші програми на цьому комп’ютері можуть використовувати для керування сеансом Teams. Браузер на основі Chromium цього не робить."
     sign_in_browser_automatic: Автоматично
+    sign_in_browser_other: Інший браузер…
+    sign_in_browser_path: Шлях до браузера
+    sign_in_browser_path_detail: "Шлях до виконуваного файлу браузера на основі Firefox або Chromium чи до пакета .app macOS. Використовуйте для браузера на іншому диску або поза переглянутими папками."
+    sign_in_browser_path_placeholder: Шлях до виконуваного файлу браузера або пакета .app
+    sign_in_browser_path_use: Використовувати цей браузер
+    sign_in_browser_path_empty: Введіть шлях до браузера.
+    sign_in_browser_path_not_found: За цим шляхом браузер не знайдено.
+    sign_in_browser_path_not_executable: Файл за цим шляхом неможливо запустити.
+    sign_in_browser_path_unsupported: Це не підтримуваний браузер на основі Chromium або Firefox.
+    sign_in_browser_path_save_failed: Не вдалося зберегти вибір браузера.
+    sign_in_browser_restart_failed: Не вдалося перезапустити застосунок для використання нового браузера.
     external_browser: Відкривати посилання та вхід у Google за допомогою
     external_browser_detail: Не змінює браузер для сеансу Teams.
     external_browser_system: Типовий системний
@@ -266,6 +280,11 @@ settings:
     behavior_auto: Автоматично перекладати всі повідомлення
     behavior_never: Ніколи не перекладати
     never_translate: Ніколи не перекладати повідомлення цими мовами
+    out_of_office: "Поза офісом"
+    out_of_office_detail: "Налаштувати автоматичні відповіді та повідомлення про відсутність"
+    out_of_office_on: "Автоматичні відповіді ввімкнено"
+    out_of_office_scheduled: "Заплановано: %{start} – %{end}"
+    schedule: "Запланувати"
     spellcheck: "Перевірка орфографії"
     spellcheck_detail: "Підкреслювати слова з помилками в полі введення"
     spellcheck_languages: "Мови"
@@ -1378,6 +1397,7 @@ status:
   clear_after: Очистити опис стану через
   show_when_messaged: Показувати, коли мені пишуть
   clear_message: Очистити повідомлення
+  schedule_out_of_office: "Запланувати відсутність"
 downloads:
   title: "Завантаження"
   empty: "Файли з чатів і каналів, які ви завантажуєте, з’являються тут."
@@ -1527,6 +1547,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Показати в списку лише непрочитані чати"
     find_in_chat: "Знайти в чаті"
     full_screen: "На весь екран"
+    go_back: "Перейти назад"
+    go_forward: "Перейти вперед"
     go_to_a_specific_chat_or_channel: "Перейти до певного чату або каналу"
     go_to_compose_box: "Перейти до поля введення"
     go_to_next_unread_conversation: "Перейти до наступної непрочитаної розмови"
@@ -1790,12 +1812,15 @@ proposal:
   minutes_ago: "%{count} хв тому"
   hours_ago: "%{count} год тому"
   days_ago: "%{count} дн. тому"
+  return_to_posts: "Поверніться до дописів каналу, щоб змінити цю чернетку."
+  composer_busy: "Завершіть або очистьте поточну чернетку, перш ніж змінювати цю."
   proposes_post: "%{agent} пропонує допис"
   proposes_reply: "%{agent} пропонує відповідь"
   outdated: "Відповідь %{agent} застаріла — ви відповіли о %{time}"
   could_not_send: "Не вдалося надіслати — %{reason}"
   read_only: "режим лише читання"
   not_connected: "ще не підключено"
+  needs_review: "тепер потрібна ваша перевірка"
   mentions: "Згадки: %{names}"
   edit: Змінити
   discard: Відхилити
@@ -2480,6 +2505,7 @@ channel_dialog:
   private: "Приватний: доступ мають окремі учасники команди"
   standard: "Стандартний: доступ мають усі в команді"
 chat_menu:
+  move_failed: "Не вдалося змінити розділ."
   all_new_messages: "Усі нові повідомлення"
   desktop_match: "Як для всіх чатів"
   desktop_off: "Не отримувати сповіщення на робочому столі"
@@ -2497,7 +2523,6 @@ chat_menu:
   manage_notifications: "Керувати сповіщеннями"
   mark_read: "Позначити як прочитане"
   mark_unread: "Позначити як непрочитане"
-  move_failed: "Не вдалося змінити розділ."
   move_to_section: "Перемістити до розділу"
   mute: "Вимкнути звук"
   notification_mode: "Режим сповіщень чату"
@@ -2702,7 +2727,9 @@ team_page:
   owners: "Власники"
   search_placeholder: "Пошук учасників"
 title_bar:
+  back: "Назад"
   demo: "Демо"
+  forward: "Вперед"
   read_only: "Лише читання"
 transfer:
   consult_first: "Спершу проконсультуватися"
@@ -2876,3 +2903,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "неочікувана відповідь: %{error}"
     launch: "не вдалося запустити: %{error}"
+out_of_office:
+  title: "Поза офісом"
+  turn_on: "Увімкнути автоматичні відповіді"
+  intro: "Налаштуйте повідомлення, щоб інші знали, що ви у відпустці або не можете відповісти. Ваш статус поза офісом також синхронізуватиметься з календарем Outlook."
+  message_label: "Повідомлення про відсутність"
+  message_info: "Ваше повідомлення відображатиметься, коли люди зв’язуватимуться з вами в Teams або відкриватимуть ваш профіль. Воно також надсилатиметься як автоматична відповідь в Outlook."
+  message_placeholder: "Введіть тут повідомлення про відсутність"
+  outside_org: "Надсилати відповіді за межі моєї організації"
+  contacts_only: "Лише моїм контактам"
+  all_outside: "Усі зовнішні відправники"
+  external_placeholder: "Введіть повідомлення про відсутність для людей поза вашою організацією"
+  time_period: "Надсилати відповіді лише протягом певного періоду"
+  start: "Початок"
+  end: "Кінець"
+  err_empty_message: "Введіть повідомлення автоматичної відповіді"
+  err_order: "Час завершення варто встановити пізніше за час початку"
+  err_date: "Виберіть дату початку й завершення"
+  err_time: "Введіть дійсний час початку й завершення"
+  loading: "Завантаження налаштувань відсутності..."
+  load_failed: "Не вдалося завантажити налаштування відсутності"
+  saving: "Збереження..."
+  save_failed: "Не вдалося зберегти налаштування відсутності"
+  conflict: "Налаштування відсутності змінено в Outlook. Завантажено найновіші налаштування."

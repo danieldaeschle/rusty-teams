@@ -120,6 +120,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
                 })
                 .collect(),
             images: Vec::new(),
+            files: Vec::new(),
             free_writing_ask: None,
             agent: None,
             writer: None,

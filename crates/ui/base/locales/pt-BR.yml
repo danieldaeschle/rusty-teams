@@ -31,7 +31,9 @@ common:
   quit: Encerrar
   copy: "Copiar"
   copied: Copiado
+  open_in: "Abrir em"
   open_in_app: "Abrir no aplicativo da área de trabalho"
+  open_in_browser: "Abrir no navegador"
   open_link: "Abrir link"
   copy_link: "Copiar link"
   preview: "Ouvir"
@@ -139,6 +141,7 @@ settings:
     diagnostics: "DIAGNÓSTICO"
     install: "INSTALAR"
     meetings_and_calls: "REUNIÕES E CHAMADAS"
+    out_of_office: "AUSÊNCIA TEMPORÁRIA"
     people: "PESSOAS"
     ringtones: "TOQUES"
     server: "SERVIDOR"
@@ -253,6 +256,17 @@ settings:
     sign_in_browser_detail: "O Teams é executado em um perfil próprio deste navegador, oculto após o login. Automático usa seu navegador padrão se for baseado em Chromium ou Firefox. Alterar isso reinicia o app."
     sign_in_browser_port_note: "Este navegador mantém aberta uma porta de depuração local, que outros programas neste computador podem usar para controlar sua sessão do Teams. Um navegador baseado em Chromium evita isso."
     sign_in_browser_automatic: Automático
+    sign_in_browser_other: Outro navegador…
+    sign_in_browser_path: Caminho do navegador
+    sign_in_browser_path_detail: "Caminho para um executável de navegador baseado em Firefox ou Chromium, ou um pacote .app do macOS. Use isto para um navegador em outro disco ou fora das pastas verificadas."
+    sign_in_browser_path_placeholder: Caminho para o executável do navegador ou pacote .app
+    sign_in_browser_path_use: Usar este navegador
+    sign_in_browser_path_empty: Digite um caminho de navegador.
+    sign_in_browser_path_not_found: Nenhum navegador encontrado neste caminho.
+    sign_in_browser_path_not_executable: O arquivo neste caminho não pode ser executado.
+    sign_in_browser_path_unsupported: Este não é um navegador compatível baseado em Chromium ou Firefox.
+    sign_in_browser_path_save_failed: Não foi possível salvar a escolha do navegador.
+    sign_in_browser_restart_failed: Não foi possível reiniciar o app para usar o novo navegador.
     external_browser: Abrir links e login do Google com
     external_browser_detail: Não altera o navegador da sessão do Teams.
     external_browser_system: Padrão do sistema
@@ -266,6 +280,11 @@ settings:
     behavior_auto: Traduzir todas as mensagens automaticamente
     behavior_never: Nunca traduzir
     never_translate: Nunca traduzir mensagens nestes idiomas
+    out_of_office: Ausência temporária
+    out_of_office_detail: Configure suas respostas automáticas e a mensagem de ausência temporária
+    out_of_office_on: As respostas automáticas estão ativadas
+    out_of_office_scheduled: "Agendado: %{start} – %{end}"
+    schedule: Agendar
     spellcheck: "Verificação ortográfica"
     spellcheck_detail: "Sublinhar palavras com erros ortográficos na caixa de composição"
     spellcheck_languages: "Idiomas"
@@ -1378,6 +1397,7 @@ status:
   clear_after: "Limpar mensagem de status após"
   show_when_messaged: "Mostrar quando as pessoas me enviarem uma mensagem"
   clear_message: "Limpar mensagem"
+  schedule_out_of_office: Agendar ausência temporária
 downloads:
   title: "Downloads"
   empty: "Os arquivos de chats e canais que você baixar aparecem aqui."
@@ -1527,6 +1547,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtrar lista de chats somente por chats não lidos"
     find_in_chat: "Localizar no chat"
     full_screen: "Tela inteira"
+    go_back: "Voltar"
+    go_forward: "Avançar"
     go_to_a_specific_chat_or_channel: "Ir para um chat ou canal específico"
     go_to_compose_box: "Ir para a caixa de composição"
     go_to_next_unread_conversation: "Ir para a próxima conversa não lida"
@@ -1790,12 +1812,15 @@ proposal:
   minutes_ago: "há %{count} min"
   hours_ago: "há %{count} h"
   days_ago: "há %{count} d"
+  return_to_posts: "Volte às postagens do canal para editar este rascunho."
+  composer_busy: "Conclua ou limpe o rascunho atual antes de editar este."
   proposes_post: "%{agent} propõe uma postagem"
   proposes_reply: "%{agent} propõe uma resposta"
   outdated: "A resposta de %{agent} está desatualizada - você respondeu às %{time}"
   could_not_send: "Não foi possível enviar - %{reason}"
   read_only: "modo somente leitura"
   not_connected: "ainda não conectado"
+  needs_review: "agora precisa da sua revisão"
   mentions: "Menções: %{names}"
   edit: "Editar"
   discard: "Descartar"
@@ -2702,7 +2727,9 @@ team_page:
   owners: "Proprietários"
   search_placeholder: "Pesquisar membros"
 title_bar:
+  back: "Voltar"
   demo: "Demonstração"
+  forward: "Avançar"
   read_only: "Somente leitura"
 transfer:
   consult_first: "Consultar primeiro"
@@ -2876,3 +2903,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "resposta inesperada: %{error}"
     launch: "falha ao iniciar: %{error}"
+out_of_office:
+  title: Ausência temporária
+  turn_on: Ativar respostas automáticas
+  intro: "Configure uma mensagem para avisar que você está de férias ou indisponível para responder. Seu status de ausência temporária também será sincronizado com seu calendário do Outlook."
+  message_label: "Mensagem de ausência temporária"
+  message_info: "Sua mensagem aparecerá quando as pessoas entrarem em contato com você no Teams ou abrirem seu perfil. Ela também será enviada como resposta automática no Outlook."
+  message_placeholder: Digite aqui sua mensagem de ausência temporária
+  outside_org: Enviar respostas para fora da minha organização
+  contacts_only: "Somente para meus contatos"
+  all_outside: "Todos os remetentes externos"
+  external_placeholder: Digite sua mensagem de ausência temporária para pessoas fora da sua organização
+  time_period: Enviar respostas somente durante um período
+  start: Início
+  end: Término
+  err_empty_message: Insira uma mensagem de resposta automática
+  err_order: "O horário de término deve ser posterior ao horário de início"
+  err_date: Escolha uma data de início e de término
+  err_time: Insira um horário de início e de término válido
+  loading: "Carregando configurações de ausência temporária..."
+  load_failed: "Não foi possível carregar as configurações de ausência temporária"
+  saving: "Salvando..."
+  save_failed: "Não foi possível salvar as configurações de ausência temporária"
+  conflict: "As configurações de ausência temporária foram alteradas no Outlook. As configurações mais recentes foram recarregadas."

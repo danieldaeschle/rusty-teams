@@ -898,3 +898,7 @@ shared_tab:
   copy_links: "Copiar vínculos (%{count})"
 attachments:
   files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.
+proposal:
+  return_to_posts: Vuelve a las publicaciones del canal para editar este borrador.
+  composer_busy: Termina o borra el borrador actual antes de editar este.
+  needs_review: "ahora necesita tu revisión"

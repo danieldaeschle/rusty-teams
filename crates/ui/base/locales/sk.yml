@@ -33,7 +33,9 @@ common:
   copied: Skopírované
   open_link: Otvoriť odkaz
   copy_link: Kopírovať odkaz
+  open_in: "Otvoriť v"
   open_in_app: "Otvoriť v počítačovej aplikácii"
+  open_in_browser: "Otvoriť v prehliadači"
   preview: "Náhľad"
   search: "Hľadať"
   unknown: "Neznáme"
@@ -139,6 +141,7 @@ settings:
     diagnostics: "DIAGNOSTIKA"
     install: "INŠTALÁCIA"
     meetings_and_calls: "SCHÔDZKY A HOVORY"
+    out_of_office: "MIMO KANCELÁRIE"
     people: "ĽUDIA"
     ringtones: "VYZVÁŇACIE TÓNY"
     server: "SERVER"
@@ -253,6 +256,17 @@ settings:
     sign_in_browser_detail: "Teams používa vlastný profil tohto prehliadača, ktorý sa po prihlásení skryje. Automatická možnosť použije predvolený prehliadač, ak je založený na Chromium alebo Firefox. Zmena tejto možnosti reštartuje aplikáciu."
     sign_in_browser_port_note: "Tento prehliadač ponecháva otvorený lokálny ladiaci port, ktorý môžu iné programy v tomto počítači použiť na ovládanie vašej relácie Teams. Prehliadač založený na Chromium tomuto riziku predchádza."
     sign_in_browser_automatic: Automaticky
+    sign_in_browser_other: "Iný prehliadač…"
+    sign_in_browser_path: "Cesta k prehliadaču"
+    sign_in_browser_path_detail: "Cesta k spustiteľnému súboru prehliadača Firefox alebo Chromium alebo k balíku macOS .app. Použite to pre prehliadač na inom disku alebo mimo prehľadávaných priečinkov."
+    sign_in_browser_path_placeholder: "Cesta k spustiteľnému súboru prehliadača alebo balíku .app"
+    sign_in_browser_path_use: "Použiť tento prehliadač"
+    sign_in_browser_path_empty: "Zadajte cestu k prehliadaču."
+    sign_in_browser_path_not_found: "Na tejto ceste sa nenašiel žiadny prehliadač."
+    sign_in_browser_path_not_executable: "Súbor na tejto ceste sa nedá spustiť."
+    sign_in_browser_path_unsupported: "Toto nie je podporovaný prehliadač založený na Chromium alebo Firefox."
+    sign_in_browser_path_save_failed: "Výber prehliadača sa nepodarilo uložiť."
+    sign_in_browser_restart_failed: "Aplikáciu sa nepodarilo reštartovať, aby použila nový prehliadač."
     external_browser: Otvárať odkazy a prihlasovanie cez Google pomocou
     external_browser_detail: Nemení prehliadač relácie Teams.
     external_browser_system: Predvolené nastavenie systému
@@ -266,6 +280,11 @@ settings:
     behavior_auto: Automaticky prekladať všetky správy
     behavior_never: Nikdy neprekladať
     never_translate: Nikdy neprekladať správy v týchto jazykoch
+    out_of_office: "Mimo kancelárie"
+    out_of_office_detail: "Nastavte automatické odpovede a správu o neprítomnosti"
+    out_of_office_on: "Automatické odpovede sú zapnuté"
+    out_of_office_scheduled: "Naplánované: %{start} – %{end}"
+    schedule: "Naplánovať"
     spellcheck: Kontrola pravopisu
     spellcheck_detail: Podčiarkovať nesprávne napísané slová v poli správy
     spellcheck_languages: Jazyky
@@ -1378,6 +1397,7 @@ status:
   clear_after: Vymazať stavovú správu po
   show_when_messaged: Zobraziť, keď mi niekto napíše
   clear_message: Vymazať správu
+  schedule_out_of_office: "Naplánovať neprítomnosť"
 downloads:
   title: "Stiahnuté"
   empty: "Súbory z chatov a kanálov, ktoré stiahnete, sa zobrazia tu."
@@ -1527,6 +1547,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtrovať zoznam iba na neprečítané chaty"
     find_in_chat: "Hľadať v chate"
     full_screen: "Celá obrazovka"
+    go_back: "Prejsť späť"
+    go_forward: "Prejsť dopredu"
     go_to_a_specific_chat_or_channel: "Prejsť na konkrétny chat alebo kanál"
     go_to_compose_box: "Prejsť do poľa na písanie správy"
     go_to_next_unread_conversation: "Prejsť na nasledujúcu neprečítanú konverzáciu"
@@ -1790,12 +1812,15 @@ proposal:
   minutes_ago: "pred %{count} min"
   hours_ago: "pred %{count} h"
   days_ago: "pred %{count} d"
+  return_to_posts: Ak chcete upraviť tento koncept, vráťte sa k príspevkom v kanáli.
+  composer_busy: Pred úpravou tohto konceptu dokončite alebo vymažte aktuálny koncept.
   proposes_post: "Agent %{agent} navrhuje príspevok"
   proposes_reply: "Agent %{agent} navrhuje odpoveď"
   outdated: "Odpoveď agenta %{agent} je neaktuálna – odpovedali ste o %{time}"
   could_not_send: "Nepodarilo sa odoslať – %{reason}"
   read_only: "režim iba na čítanie"
   not_connected: "zatiaľ nepripojené"
+  needs_review: "teraz potrebuje vašu kontrolu"
   mentions: "Zmienenia: %{names}"
   edit: Upraviť
   discard: Zahodiť
@@ -2702,7 +2727,9 @@ team_page:
   owners: "Vlastníci"
   search_placeholder: "Hľadať členov"
 title_bar:
+  back: "Späť"
   demo: "Ukážka"
+  forward: "Dopredu"
   read_only: "Iba na čítanie"
 transfer:
   consult_first: "Najprv sa poradiť"
@@ -2876,3 +2903,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "neočakávaná odpoveď: %{error}"
     launch: "spustenie zlyhalo: %{error}"
+out_of_office:
+  title: "Mimo kancelárie"
+  turn_on: "Zapnúť automatické odpovede"
+  intro: "Nastavte správu, aby ostatní vedeli, že ste na dovolenke alebo nemôžete odpovedať. Váš stav mimo kancelárie sa bude synchronizovať aj s kalendárom Outlook."
+  message_label: "Správa o neprítomnosti"
+  message_info: "Vaša správa sa zobrazí, keď vás niekto kontaktuje v Teams alebo otvorí váš profil. Odošle sa aj ako automatická odpoveď v Outlooku."
+  message_placeholder: "Sem napíšte správu o neprítomnosti"
+  outside_org: "Odosielať odpovede mimo mojej organizácie"
+  contacts_only: "Len mojim kontaktom"
+  all_outside: "Všetci externí odosielatelia"
+  external_placeholder: "Napíšte správu o neprítomnosti pre ľudí mimo vašej organizácie"
+  time_period: "Odosielať odpovede len počas určitého obdobia"
+  start: "Začiatok"
+  end: "Koniec"
+  err_empty_message: "Zadajte správu automatickej odpovede"
+  err_order: "Čas ukončenia by mal byť neskorší ako čas začiatku"
+  err_date: "Vyberte dátum začiatku a konca"
+  err_time: "Zadajte platný čas začiatku a konca"
+  loading: "Načítavajú sa nastavenia neprítomnosti..."
+  load_failed: "Nastavenia neprítomnosti sa nepodarilo načítať"
+  saving: "Ukladá sa..."
+  save_failed: "Nastavenia neprítomnosti sa nepodarilo uložiť"
+  conflict: "Nastavenia neprítomnosti sa zmenili v Outlooku. Načítali sa najnovšie nastavenia."
