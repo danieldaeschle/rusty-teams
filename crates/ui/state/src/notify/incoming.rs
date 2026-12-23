@@ -84,14 +84,21 @@ impl IncomingTracker {
                 .or_insert(now);
             return Vec::new();
         }
-        if let Some(since) = self.unlisted.remove(conversation_id) {
+        let waited_since = self.unlisted.remove(conversation_id).map(|since| {
             let seen = self
                 .watermarks
                 .entry(conversation_id.to_owned())
                 .or_insert(self.started);
             *seen = (*seen).max(since - UNLISTED_GRACE).max(now - UNLISTED_KEPT);
-        }
-        let Ok(records) = store.messages(conversation_id, None, RECENT_WINDOW) else {
+            (*seen).max(self.started)
+        });
+        // A chat that waited can hold more new messages than one look reads, so it reads all of
+        // them: at most the last 30 minutes, and its first message is not cut off.
+        let records = match waited_since {
+            Some(seen) => store.messages_between(conversation_id, seen, DateTime::<Utc>::MAX_UTC),
+            None => store.messages(conversation_id, None, RECENT_WINDOW),
+        };
+        let Ok(records) = records else {
             return Vec::new();
         };
         let records = records
@@ -669,6 +676,43 @@ mod tests {
                 .collect_unlisted(&store, &listed, Some("me"), &late)
                 .is_empty()
         );
+        assert!(
+            tracker
+                .collect(&store, &listed, Some("me"), &late, "new")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_new_chat_listed_after_many_messages_announces_its_first() {
+        let start = Utc::now() - Duration::minutes(1);
+        let store = Store::open_in_memory().unwrap();
+        let records: Vec<_> = (0..=RECENT_WINDOW as i64)
+            .map(|index| {
+                let at = start + Duration::seconds(5 + index);
+                record("new", "u1", at, &index.to_string())
+            })
+            .collect();
+        store.upsert_messages(&records).unwrap();
+        let late = LateArrivals::default();
+        let mut listed = sidebar();
+        listed.chats.push(ChatRecord {
+            id: "new".into(),
+            kind: "group".into(),
+            title: "Project".into(),
+            ..Default::default()
+        });
+        let mut tracker = IncomingTracker::new(start);
+        assert!(
+            tracker
+                .collect(&store, &sidebar(), Some("me"), &late, "new")
+                .is_empty()
+        );
+
+        // More messages than one look reads came before the chat list had the chat.
+        let found = tracker.collect_unlisted(&store, &listed, Some("me"), &late);
+        assert_eq!(found.len(), RECENT_WINDOW + 1);
+        assert_eq!(found[0].preview, Preview::Text("0".into()));
         assert!(
             tracker
                 .collect(&store, &listed, Some("me"), &late, "new")
