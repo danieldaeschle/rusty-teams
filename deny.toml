@@ -11,9 +11,6 @@ all-features = false
 # Remove its entry once the bump is merged:
 # https://github.com/danieldaeschle/rusty-teams/issues/1172
 ignore = [
-    { id = "RUSTSEC-2026-0457", reason = "rmcp OAuth client check: we do not enable the OAuth client (#1172)" },
-    { id = "RUSTSEC-2026-0461", reason = "rmcp unbounded tool-name cache: the server listens on 127.0.0.1 behind a token, Host and Origin check (#1172)" },
-    { id = "RUSTSEC-2026-0462", reason = "rmcp client reads responses without a size limit: needs rmcp 3.9+ (#1172)" },
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained and no fix exists (#1172)" },
     { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained and no fix exists (#1172)" },
 ]
