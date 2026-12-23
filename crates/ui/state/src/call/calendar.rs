@@ -226,10 +226,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if let Some(url) = join_url {
-            self.join_meeting_link(url, cx);
-            if let Some(pending) = self.prejoin.as_mut() {
-                pending.join.title = subject.to_owned();
-            }
+            self.join_event_meeting(url, subject, cx);
         }
     }
 
