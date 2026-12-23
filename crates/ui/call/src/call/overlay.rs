@@ -1051,8 +1051,52 @@ impl CallWindows {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppState, PreviewOwner, top_left};
+    use super::{AppState, CallWindows, PreviewOwner, top_left};
+    use crate::views::call_mini_window::{MINI_HIDE_TAG, MiniWindowView};
     use gpui_kit::{App, AppContext as _, Bounds, Pixels, TestAppContext, point, px, size};
+
+    #[gpui_kit::test]
+    fn the_x_hides_the_mini_window_until_you_return_to_the_call(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let app = cx.new(|_| {
+            AppState::new(
+                std::sync::Arc::new(store::Store::open_in_memory().unwrap()),
+                crate::app_state::Mode {
+                    demo: true,
+                    ..Default::default()
+                },
+            )
+        });
+        app.update(cx, |state, cx| state.start_test_call(cx));
+        let call = app.read_with(cx, |state, _| state.call.as_ref().unwrap().id);
+        let mut windows = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let created = cx.new(|cx| CallWindows::new(app.clone(), window, cx));
+            windows = Some(created.clone());
+            MiniWindowView::new(created, cx)
+        });
+        let windows = windows.unwrap();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let hide = cx.debug_bounds(MINI_HIDE_TAG).expect("the X").center();
+        cx.simulate_mouse_move(hide, None, Default::default());
+        cx.simulate_click(hide, Default::default());
+        windows.read_with(cx, |windows, _| {
+            assert_eq!(windows.mini_hidden_call, Some(call));
+        });
+        app.read_with(cx, |state, _| {
+            assert!(state.call.is_some(), "still in the call")
+        });
+        windows.update(cx, |windows, cx| windows.return_to_call(cx));
+        windows.read_with(cx, |windows, _| assert_eq!(windows.mini_hidden_call, None));
+        let other = app.entity_id();
+        windows.update(cx, |windows, cx| windows.hide_mini(other, call + 1, cx));
+        windows.read_with(cx, |windows, _| {
+            assert_eq!(
+                windows.mini_hidden_call, None,
+                "a click meant for an earlier call"
+            );
+        });
+    }
 
     #[gpui_kit::test]
     fn preview_lifetime_follows_the_guest_even_with_matching_home_join_id(cx: &mut TestAppContext) {

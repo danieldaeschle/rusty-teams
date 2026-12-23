@@ -19,6 +19,7 @@ pub(super) const CONTROLS_HEIGHT: f32 = 44.;
 pub(super) const CONTROL_SIZE: f32 = 30.;
 pub(super) const WINDOW_RADIUS: f32 = 10.;
 const HIDE_BUTTON_SIZE: f32 = 24.;
+pub const MINI_HIDE_TAG: &str = "call-mini-window-hide";
 const SELF_VIEW_WIDTH: f32 = 80.;
 const SELF_VIEW_HEIGHT: f32 = 45.;
 const SPEAKER_AVATAR: f32 = 56.;
@@ -288,34 +289,40 @@ impl Render for MiniWindowView {
                     .children(self_view(state, model, now)),
             )
             .child(
-                round_control(
-                    "call-mini-window-hide",
-                    IconName::Close,
-                    hsla(0., 0., 0., CHIP_BACKGROUND),
-                    theme::white(),
-                )
-                .absolute()
-                .top(px(8.))
-                .right(px(8.))
-                .size(px(HIDE_BUTTON_SIZE))
-                .opacity(0.)
-                .group_hover("call-mini-window", |button| button.opacity(1.))
-                .hover(|button| button.opacity(1.))
-                .occlude()
-                .on_hover(cx.listener(|this, hovered, _, cx| {
-                    if this.hide_hovered != *hovered {
-                        this.hide_hovered = *hovered;
-                        cx.notify();
-                    }
-                }))
-                .tooltip(|window, cx| Tooltip::new(tr("calls.mini.hide")).build(window, cx))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    windows_for_hide.update(cx, |windows, cx| {
-                        windows.hide_mini(expected_app, call_id, cx)
-                    });
-                }),
+                // The control has a hover style of its own, and an element takes only one.
+                div()
+                    .id("call-mini-window-hide-area")
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .opacity(0.)
+                    .group_hover("call-mini-window", |area| area.opacity(1.))
+                    .hover(|area| area.opacity(1.))
+                    .occlude()
+                    .on_hover(cx.listener(|this, hovered, _, cx| {
+                        if this.hide_hovered != *hovered {
+                            this.hide_hovered = *hovered;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        round_control(
+                            "call-mini-window-hide",
+                            IconName::Close,
+                            hsla(0., 0., 0., CHIP_BACKGROUND),
+                            theme::white(),
+                        )
+                        .size(px(HIDE_BUTTON_SIZE))
+                        .debug_selector(|| MINI_HIDE_TAG.into())
+                        .tooltip(|window, cx| Tooltip::new(tr("calls.mini.hide")).build(window, cx))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            windows_for_hide.update(cx, |windows, cx| {
+                                windows.hide_mini(expected_app, call_id, cx)
+                            });
+                        }),
+                    ),
             )
             .child(
                 controls_row(
