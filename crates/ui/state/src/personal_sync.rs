@@ -3077,6 +3077,7 @@ mod tests {
                     expanded: true,
                     conversation_ids: vec!["19:fav-a@thread.v2".into(), "48:notes".into()],
                     sort_type: Some("MostRecent".into()),
+                    emoji: None,
                 },
                 Folder {
                     id: "custom".into(),
@@ -3085,6 +3086,7 @@ mod tests {
                     expanded: false,
                     conversation_ids: vec!["19:proj-a@thread.v2".into()],
                     sort_type: None,
+                    emoji: None,
                 },
                 Folder {
                     id: "recent".into(),
@@ -3093,6 +3095,7 @@ mod tests {
                     expanded: true,
                     conversation_ids: Vec::new(),
                     sort_type: None,
+                    emoji: None,
                 },
             ],
         };
