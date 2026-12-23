@@ -235,6 +235,7 @@ pub struct CallHandle {
 
 pub struct CallControl {
     pub(crate) preview_camera: Option<crate::camera::CameraBinding>,
+    pub(crate) running_camera: Option<crate::running_camera::RunningCamera>,
     commands: UnboundedReceiver<CallCommand>,
     command_sender: UnboundedSender<CallCommand>,
     updates: UnboundedSender<CallUpdate>,
@@ -257,6 +258,7 @@ pub fn call_channel() -> (CallHandle, CallControl) {
         },
         CallControl {
             preview_camera: None,
+            running_camera: None,
             commands: command_receiver,
             command_sender,
             updates: update_sender,
@@ -272,6 +274,12 @@ impl CallControl {
     /// default camera for other calls sharing the engine.
     pub fn bind_preview_camera(&mut self, camera: crate::camera::CameraBinding) {
         self.preview_camera = Some(camera);
+    }
+
+    /// The call owns the camera from here on: a call that ends before it uses the camera
+    /// switches it off.
+    pub fn hand_over_camera(&mut self, camera: crate::running_camera::RunningCamera) {
+        self.running_camera = Some(camera);
     }
 
     pub fn send(&self, update: CallUpdate) {
@@ -490,6 +498,18 @@ mod tests {
             Some(CallCommand::SetCamera(true))
         );
         assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[test]
+    fn a_call_that_never_starts_switches_the_handed_over_camera_off() {
+        let (closed, signal) = std::sync::mpsc::channel();
+        let (_device, camera) =
+            crate::running_camera::FakeCamera::open(move || closed.send(()).unwrap(), |_| {});
+        let (_handle, mut control) = call_channel();
+        control.hand_over_camera(camera);
+        assert!(signal.try_recv().is_err());
+        drop(control);
+        assert_eq!(signal.try_recv(), Ok(()));
     }
 
     #[test]

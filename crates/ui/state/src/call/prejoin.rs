@@ -1,4 +1,5 @@
 use calling::camera::{CameraBinding, CameraStart};
+use calling::running_camera::RunningCamera;
 use calling::{CallCommand, CallSpec, MeetingTarget, MuteCommand};
 use gpui_kit::Context;
 
@@ -210,7 +211,14 @@ impl AppState {
         }
     }
 
-    pub fn confirm_prejoin(&mut self, id: u64, options: JoinOptions, cx: &mut Context<Self>) {
+    /// `running` is the preview's open camera; it goes off unless the call takes it.
+    pub fn confirm_prejoin(
+        &mut self,
+        id: u64,
+        options: JoinOptions,
+        running: Option<RunningCamera>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pending) = self.prejoin.take_if(|pending| pending.id == id) else {
             return;
         };
@@ -223,7 +231,7 @@ impl AppState {
                 self.show_call(true, cx);
             }
         } else {
-            self.connect_pending(pending, &options, cx);
+            self.connect_pending(pending, &options, running, cx);
         }
     }
 
@@ -249,11 +257,15 @@ impl AppState {
         &mut self,
         pending: PendingJoin,
         options: &JoinOptions,
+        running: Option<RunningCamera>,
         cx: &mut Context<Self>,
     ) {
         // Apply the devices shown in this preview only after Hold is acknowledged.
         // The live meeting may have changed the defaults in the meantime.
-        let camera = pending.camera_start(options.camera_on);
+        let camera = match (pending.camera_start(options.camera_on), running) {
+            (CameraStart::Saved, Some(running)) => CameraStart::Running(running),
+            (camera, _) => camera,
+        };
         self.save_call_camera(pending.devices.camera);
         self.save_call_input(pending.devices.input);
         self.save_call_output(pending.devices.output);
@@ -329,7 +341,7 @@ mod tests {
             state.demo_live_meetings();
             state.join_meeting_call("demo-chat-meeting-standup", cx);
             let id = state.prejoin.as_ref().unwrap().id;
-            state.confirm_prejoin(id, JoinOptions::default(), cx);
+            state.confirm_prejoin(id, JoinOptions::default(), None, cx);
             state.apply_call_update(
                 1,
                 calling::CallUpdate::State(calling::CallState::Connected {
@@ -401,6 +413,7 @@ mod tests {
                     camera_on: true,
                     ..Default::default()
                 },
+                None,
                 cx,
             );
             assert_eq!(first.try_recv_command(), Some(CallCommand::HoldForSwitch));

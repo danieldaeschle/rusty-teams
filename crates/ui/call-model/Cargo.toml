@@ -9,6 +9,7 @@ publish.workspace = true
 doctest = false
 
 [dev-dependencies]
+calling = { workspace = true, features = ["test-support"] }
 chrono-tz = "0.10"
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

@@ -434,6 +434,10 @@ impl PrejoinView {
         if self.needs_camera_binding() && binding.is_none() {
             return;
         }
+        // A second meeting waits for the first one's hold and opens its camera then.
+        let running = (!self.separate_window && self.options.camera_on)
+            .then(|| self.preview.hand_over())
+            .flatten();
         self.preview.stop(cx);
         let options = self.options.clone();
         self.app.update(cx, |state, cx| {
@@ -444,7 +448,7 @@ impl PrejoinView {
                 self.input.clone(),
                 self.output.clone(),
             );
-            state.confirm_prejoin(self.pending_id, options, cx)
+            state.confirm_prejoin(self.pending_id, options, running, cx)
         });
     }
 
