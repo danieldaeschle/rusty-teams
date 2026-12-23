@@ -1408,6 +1408,9 @@ sidebar:
   rename_section: Abschnitt umbenennen
   move_up: Nach oben
   move_down: Nach unten
+  sort: Sortieren
+  sort_custom: Benutzerdefiniert
+  sort_most_recent: Neueste
   delete_section: Abschnitt löschen
   delete_section_title: "Abschnitt «%{name}» löschen?"
   delete_section_detail: Chats darin werden zurück zu Chats verschoben.

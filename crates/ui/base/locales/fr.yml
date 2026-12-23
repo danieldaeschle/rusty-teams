@@ -1408,6 +1408,9 @@ sidebar:
   rename_section: Renommer la section
   move_up: Déplacer vers le haut
   move_down: Déplacer vers le bas
+  sort: Trier
+  sort_custom: Personnalisé
+  sort_most_recent: Les plus récents
   delete_section: Supprimer la section
   delete_section_title: "Supprimer la section « %{name} » ?"
   delete_section_detail: "Les conversations qu'elle contient reviennent dans Conversations."

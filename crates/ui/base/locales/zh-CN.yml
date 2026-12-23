@@ -1408,6 +1408,9 @@ sidebar:
   rename_section: 重命名分区
   move_up: 上移
   move_down: 下移
+  sort: "排序"
+  sort_custom: "自定义"
+  sort_most_recent: "最近"
   delete_section: 删除分区
   delete_section_title: "要删除分区“%{name}”吗？"
   delete_section_detail: 其中的聊天会移回“聊天”。

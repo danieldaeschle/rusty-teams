@@ -1408,6 +1408,9 @@ sidebar:
   rename_section: Bölümü yeniden adlandır
   move_up: Yukarı taşı
   move_down: Aşağı taşı
+  sort: "Sırala"
+  sort_custom: "Özel"
+  sort_most_recent: "En yeni"
   delete_section: Bölümü sil
   delete_section_title: "\"%{name}\" bölümü silinsin mi?"
   delete_section_detail: İçindeki sohbetler Sohbetler'e geri taşınır.

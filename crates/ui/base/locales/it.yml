@@ -1408,6 +1408,9 @@ sidebar:
   rename_section: Rinomina sezione
   move_up: Sposta su
   move_down: Sposta giù
+  sort: "Ordina"
+  sort_custom: "Personalizzato"
+  sort_most_recent: "Più recenti"
   delete_section: Elimina sezione
   delete_section_title: "Eliminare la sezione \"%{name}\"?"
   delete_section_detail: Le chat contenute tornano in Chat.

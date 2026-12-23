@@ -1408,6 +1408,9 @@ sidebar:
   rename_section: Premenovať sekciu
   move_up: Posunúť nahor
   move_down: Posunúť nadol
+  sort: "Zoradiť"
+  sort_custom: "Vlastné"
+  sort_most_recent: "Najnovšie"
   delete_section: Odstrániť sekciu
   delete_section_title: "Odstrániť sekciu \"%{name}\"?"
   delete_section_detail: Chaty v nej sa presunú späť do sekcie Chaty.

@@ -1408,6 +1408,9 @@ sidebar:
   rename_section: Перейменувати розділ
   move_up: Перемістити вгору
   move_down: Перемістити вниз
+  sort: "Сортувати"
+  sort_custom: "Власний порядок"
+  sort_most_recent: "Найновіші"
   delete_section: Видалити розділ
   delete_section_title: "Видалити розділ «%{name}»?"
   delete_section_detail: Чати з нього повернуться до розділу «Чати».

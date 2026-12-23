@@ -1408,6 +1408,9 @@ sidebar:
   rename_section: Zmień nazwę sekcji
   move_up: Przenieś w górę
   move_down: Przenieś w dół
+  sort: "Sortuj"
+  sort_custom: "Niestandardowe"
+  sort_most_recent: "Najnowsze"
   delete_section: Usuń sekcję
   delete_section_title: "Usunąć sekcję „%{name}”?"
   delete_section_detail: Czaty z tej sekcji wrócą do Czatów.

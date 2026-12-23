@@ -1408,6 +1408,9 @@ sidebar:
   rename_section: إعادة تسمية القسم
   move_up: تحريك لأعلى
   move_down: تحريك لأسفل
+  sort: "فرز"
+  sort_custom: "مخصص"
+  sort_most_recent: "الأحدث"
   delete_section: حذف القسم
   delete_section_title: "حذف القسم \"%{name}\"؟"
   delete_section_detail: تنتقل المحادثات فيه مرة أخرى إلى المحادثات.
