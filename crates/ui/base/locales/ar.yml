@@ -253,7 +253,7 @@ settings:
     external_browser_detail: لا يغيّر متصفح جلسة Teams.
     external_browser_system: الافتراضي للنظام
     up_arrow: "سلوك مفتاح السهم لأعلى في مربع الكتابة"
-    up_arrow_detail: اختر ما يحدث عند الضغط على السهم لأعلى في بداية مربع التلحين.
+    up_arrow_detail: اختر ما يحدث عند الضغط على السهم لأعلى في بداية مربع الكتابة.
     translation_not_loaded: لم يتم تحميل إعدادات الترجمة بعد
     translation_title: الترجمة
     translate_into: ترجم الرسائل إلى هذه اللغة
@@ -1177,7 +1177,7 @@ agents:
     working_dir: "مجلد العمل"
     message_to_session: رسالة إلى الجلسة
     extra_instructions: تعليمات إضافية (اختياري)
-    show_prompt: إظهار الأمر
+    show_prompt: إظهار الطلب
     send: إرسال
     allow_and_start: السماح والبدء
     start: بدء
@@ -1218,7 +1218,7 @@ agents:
     choose_model: "اختر نموذجًا"
     command: "أمر"
     command_empty: "الأمر فارغ"
-    command_hint: "يتم إرسال الأمر إلى stdin ما لم يحتوي الأمر على {prompt}."
+    command_hint: "يُرسَل الطلب إلى stdin ما لم يحتوِ الأمر على {prompt}."
     answer_without_tool_limit: "مع \"أجب على هذا\" يمكن لهذا الوكيل استخدام كل أدواتك وخوادم MCP دون أن يسأل. قد تحاول رسالة من شخص آخر دفعه إلى ذلك."
     distro_name: "اسم التوزيع"
     extra_args: "حجج إضافية"
@@ -1242,7 +1242,7 @@ agents:
     output_copilot: "Copilot JSON - خطوات حية"
     output_hint: "النص العادي يعرض الوقت والسطر الأخير فقط."
     output_text: "نص عادي - الوقت والسطر الأخير"
-    prompt: "أمر"
+    prompt: "الطلب"
     resume: "استئناف المهام المقطوعة"
     resume_detail: "متابعة تشغيل الوكلاء بعد إعادة تشغيل التطبيق"
     runs_in: "يعمل في"
