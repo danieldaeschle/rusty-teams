@@ -395,6 +395,7 @@ install:
 calls:
   notice:
     not_connected: Aún no hay conexión con Teams
+    already_in_call: "Ya estás en una llamada"
     call_elsewhere: "Ya estás en una llamada en otra organización"
     read_only: Las llamadas están desactivadas en el modo de solo lectura
     not_callable: No se puede llamar a este chat

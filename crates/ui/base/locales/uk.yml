@@ -581,6 +581,7 @@ install:
 calls:
   notice:
     not_connected: Ще немає з’єднання з Teams
+    already_in_call: "Ви вже у виклику"
     call_elsewhere: "Ви вже у виклику в іншій організації"
     read_only: У режимі лише читання виклики вимкнено
     not_callable: До цього чату не можна зателефонувати

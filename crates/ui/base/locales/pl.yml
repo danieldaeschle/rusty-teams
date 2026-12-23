@@ -581,6 +581,7 @@ install:
 calls:
   notice:
     not_connected: Jeszcze nie połączono z Teams
+    already_in_call: "Jesteś już w rozmowie"
     call_elsewhere: "Jesteś już w rozmowie w innej organizacji"
     read_only: Połączenia są wyłączone w trybie tylko do odczytu
     not_callable: Z tym czatem nie można się połączyć

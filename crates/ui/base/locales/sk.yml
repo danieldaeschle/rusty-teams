@@ -581,6 +581,7 @@ install:
 calls:
   notice:
     not_connected: Zatiaľ nie ste pripojení k Teams
+    already_in_call: "Už ste v hovore"
     call_elsewhere: "Už ste v hovore v inej organizácii"
     read_only: Hovory sú v režime iba na čítanie vypnuté
     not_callable: Z tohto chatu nemožno uskutočniť hovor

@@ -5594,6 +5594,62 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn the_join_button_becomes_back_to_meeting_after_joining(cx: &mut TestAppContext) {
+        use crate::views::call_controls::{HEADER_BACK_TO_MEETING_TAG, HEADER_JOIN_TAG};
+        const JOINED: &str = "demo-chat-meeting-standup";
+        const OTHER: &str = "demo-chat-meeting-retro";
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (call_handle, _control) = calling::call_channel();
+        for width in [1280., 760.] {
+            visual.simulate_resize(size(px(width), px(800.)));
+            for (joined, chat, shown, hidden) in [
+                (false, JOINED, HEADER_JOIN_TAG, HEADER_BACK_TO_MEETING_TAG),
+                (true, OTHER, HEADER_JOIN_TAG, HEADER_BACK_TO_MEETING_TAG),
+                (true, JOINED, HEADER_BACK_TO_MEETING_TAG, HEADER_JOIN_TAG),
+            ] {
+                visual.update(|_, cx| {
+                    state.update(cx, |state, cx| {
+                        state.call = joined.then(|| {
+                            crate::call::ActiveCall::new(
+                                1,
+                                crate::call::CallModel::meeting("Standup", false),
+                                call_handle.commands.clone(),
+                                Some(JOINED.into()),
+                                call_handle.video.clone(),
+                            )
+                        });
+                        state.select(Selection::Chat(chat.to_owned()), cx);
+                        cx.notify();
+                    })
+                });
+                collect(&mut visual, Some(shown));
+                assert!(visual.debug_bounds(shown).is_some(), "{chat} at {width}");
+                assert!(visual.debug_bounds(hidden).is_none(), "{chat} at {width}");
+            }
+            // The same chat stays open while the call ends and starts again.
+            let mut away = None;
+            for shown in [HEADER_JOIN_TAG, HEADER_BACK_TO_MEETING_TAG] {
+                visual.update(|_, cx| {
+                    state.update(cx, |state, cx| {
+                        std::mem::swap(&mut state.call, &mut away);
+                        cx.emit(crate::app_state::AppEvent::Call);
+                    })
+                });
+                collect(&mut visual, Some(shown));
+                assert!(visual.debug_bounds(shown).is_some(), "at {width}");
+            }
+            let button = visual.debug_bounds(HEADER_BACK_TO_MEETING_TAG).unwrap();
+            assert!(button.right() <= px(width));
+            visual.simulate_click(button.center(), Default::default());
+            visual.update(|_, cx| {
+                let raised = state.read(cx).raise_call_window;
+                assert!(raised, "at {width}");
+            });
+        }
+    }
+
+    #[gpui_kit::test]
     fn channels_show_no_pin_banner_like_teams(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);

@@ -581,6 +581,7 @@ install:
 calls:
   notice:
     not_connected: 尚未連線至 Teams
+    already_in_call: "您已在通話中"
     call_elsewhere: "您已在另一個組織的通話中"
     read_only: 唯讀模式下無法使用通話功能
     not_callable: 此聊天無法撥打通話
