@@ -519,6 +519,7 @@ dependencies = [
  "graph",
  "image",
  "log",
+ "mcp",
  "serde",
  "serde_json",
  "session",

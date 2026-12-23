@@ -33,7 +33,9 @@ common:
   copied: Skopiowano
   open_link: Otwórz link
   copy_link: Kopiuj link
+  open_in: "Otwórz w"
   open_in_app: "Otwórz w aplikacji klasycznej"
+  open_in_browser: "Otwórz w przeglądarce"
   preview: "Podgląd"
   search: "Szukaj"
   unknown: "Nieznane"
@@ -1538,6 +1540,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtruj listę czatów: tylko nieprzeczytane"
     find_in_chat: "Znajdź w czacie"
     full_screen: "Pełny ekran"
+    go_back: "Przejdź wstecz"
+    go_forward: "Przejdź dalej"
     go_to_a_specific_chat_or_channel: "Przejdź do wybranego czatu lub kanału"
     go_to_compose_box: "Przejdź do pola tworzenia wiadomości"
     go_to_next_unread_conversation: "Przejdź do następnej nieprzeczytanej rozmowy"
@@ -1801,12 +1805,15 @@ proposal:
   minutes_ago: "%{count} min temu"
   hours_ago: "%{count} godz. temu"
   days_ago: "%{count} d temu"
+  return_to_posts: "Wróć do wpisów kanału, aby edytować tę wersję roboczą."
+  composer_busy: "Dokończ lub wyczyść bieżącą wersję roboczą, zanim zaczniesz edytować tę."
   proposes_post: "%{agent} proponuje wpis"
   proposes_reply: "%{agent} proponuje odpowiedź"
   outdated: "Odpowiedź od %{agent} jest nieaktualna - odpowiedź wysłano o %{time}"
   could_not_send: "Nie udało się wysłać - %{reason}"
   read_only: "tryb tylko do odczytu"
   not_connected: "jeszcze brak połączenia"
+  needs_review: "teraz wymaga Twojego sprawdzenia"
   mentions: "Wzmianki: %{names}"
   edit: Edytuj
   discard: Odrzuć
@@ -2713,7 +2720,9 @@ team_page:
   owners: "Właściciele"
   search_placeholder: "Szukaj członków"
 title_bar:
+  back: "Wstecz"
   demo: "Demo"
+  forward: "Dalej"
   read_only: "Tylko do odczytu"
 transfer:
   consult_first: "Najpierw skonsultuj"

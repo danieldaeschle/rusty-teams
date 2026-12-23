@@ -10,6 +10,7 @@ use super::widgets::icon;
 use crate::app_state::Mode;
 use crate::appearance::AppIcon;
 use crate::i18n::tr;
+use crate::nav_history::Direction;
 use crate::theme;
 use crate::updater::UpdateStatus;
 
@@ -22,6 +23,12 @@ const SEARCH_GAP: f32 = 8.;
 const SHORTCUT_MIN_WIDTH: f32 = 200.;
 const SHORTCUT_HINT: &str = "Ctrl K";
 const APP_ICON_SIZE: f32 = 18.;
+const NAV_BUTTON_SIZE: f32 = 28.;
+const NAV_ICON_SIZE: f32 = 16.;
+const NAV_BUTTONS_GAP: f32 = 2.;
+const NAV_BUTTONS_WIDTH: f32 = 2. * NAV_BUTTON_SIZE + NAV_BUTTONS_GAP;
+/// Room between the Forward arrow and the search field, as in Teams.
+const NAV_SEARCH_GAP: f32 = 8.;
 /// Frame of one macOS traffic light button (14 x 14 since macOS 26).
 const TRAFFIC_LIGHT_SIZE: f32 = 14.;
 const TRAFFIC_LIGHT_LEFT: f32 = 9.;
@@ -138,8 +145,9 @@ struct SearchSpan {
     width: f32,
 }
 
+/// The search field, centered on the window, with the Back and Forward arrows on its left.
 fn search_span(window_width: f32, leading_end: f32, trailing_start: f32) -> Option<SearchSpan> {
-    let start = leading_end + SEARCH_GAP;
+    let start = nav_left(leading_end) + NAV_BUTTONS_WIDTH + NAV_SEARCH_GAP;
     let end = trailing_start - SEARCH_GAP;
     let room = end - start;
     if room < SEARCH_MIN_VISIBLE_WIDTH {
@@ -150,6 +158,42 @@ fn search_span(window_width: f32, leading_end: f32, trailing_start: f32) -> Opti
     let width = centered_width.max(SEARCH_MIN_WIDTH).min(room);
     let left = (center - width / 2.).clamp(start, end - width);
     Some(SearchSpan { left, width })
+}
+
+/// The search field and where the arrows start. The search wins the room: when both do not fit,
+/// the arrows hide and the search takes their place, as before the arrows existed.
+fn title_layout(
+    window_width: f32,
+    leading_end: f32,
+    trailing_start: f32,
+) -> (Option<SearchSpan>, Option<f32>) {
+    if let Some(span) = search_span(window_width, leading_end, trailing_start) {
+        return (
+            Some(span),
+            nav_span_left(Some(span), leading_end, trailing_start),
+        );
+    }
+    let without_arrows = leading_end - NAV_BUTTONS_WIDTH - NAV_SEARCH_GAP;
+    match search_span(window_width, without_arrows, trailing_start) {
+        Some(span) => (Some(span), None),
+        None => (None, nav_span_left(None, leading_end, trailing_start)),
+    }
+}
+
+fn nav_left(leading_end: f32) -> f32 {
+    leading_end + SEARCH_GAP
+}
+
+/// Where the arrows start: just left of the search field, or right after the leading items
+/// when the window has no room for the field. None when they would reach the trailing controls.
+fn nav_span_left(span: Option<SearchSpan>, leading_end: f32, trailing_start: f32) -> Option<f32> {
+    match span {
+        Some(span) => Some(span.left - NAV_SEARCH_GAP - NAV_BUTTONS_WIDTH),
+        None => {
+            let left = nav_left(leading_end);
+            (left + NAV_BUTTONS_WIDTH <= trailing_start - SEARCH_GAP).then_some(left)
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -164,20 +208,95 @@ struct TitleBarRow {
     app_icon: AppIcon,
     account: Option<SharedString>,
     mode_label: Option<String>,
+    navigation: TitleNav,
     controls: Vec<AnyElement>,
     on_search: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
     on_close: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+}
+
+/// What a click on Back or Forward does.
+pub type NavStep = Rc<dyn Fn(Direction, &mut Window, &mut App)>;
+
+/// The Back and Forward arrows: which of them has a place to go, and what a click does.
+pub struct TitleNav {
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub on_step: NavStep,
+}
+
+fn nav_button(direction: Direction, enabled: bool, on_step: NavStep) -> AnyElement {
+    let (id, selector, glyph, tooltip) = match direction {
+        Direction::Back => (
+            "title-back",
+            "shell/title-bar/back",
+            IconName::ChevronLeft,
+            tr("title_bar.back"),
+        ),
+        Direction::Forward => (
+            "title-forward",
+            "shell/title-bar/forward",
+            IconName::ChevronRight,
+            tr("title_bar.forward"),
+        ),
+    };
+    let color = if enabled {
+        theme::text()
+    } else {
+        theme::text_muted().opacity(0.5)
+    };
+    div()
+        .id(id)
+        .debug_selector(move || selector.into())
+        .size(px(NAV_BUTTON_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .child(icon(glyph, NAV_ICON_SIZE, color))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+        })
+        .when(enabled, |button| {
+            button
+                .cursor_pointer()
+                .hover(|button| button.bg(theme::row_hover()))
+                .on_click(move |_, window, cx| on_step(direction, window, cx))
+        })
+        .into_any_element()
+}
+
+fn nav_buttons(navigation: TitleNav, left: f32) -> AnyElement {
+    h_flex()
+        .debug_selector(|| "shell/title-bar/navigation".into())
+        .occlude()
+        .absolute()
+        .top(px((TITLE_BAR_HEIGHT - NAV_BUTTON_SIZE) / 2.))
+        .left(px(left))
+        .gap(px(NAV_BUTTONS_GAP))
+        .child(nav_button(
+            Direction::Back,
+            navigation.can_go_back,
+            navigation.on_step.clone(),
+        ))
+        .child(nav_button(
+            Direction::Forward,
+            navigation.can_go_forward,
+            navigation.on_step,
+        ))
+        .into_any_element()
 }
 
 /// `on_close` runs for the close button the app draws itself on Linux with client-side
 /// decorations. Every other close (the window manager's button, and on Windows the drawn button,
 /// which is a native caption control) goes through `on_window_should_close`.
 /// `menu` leads the row, left of the app icon: the button that opens the folded rail.
+#[allow(clippy::too_many_arguments)]
 pub fn render_title_bar(
     menu: Option<AnyElement>,
     app_icon: AppIcon,
     account: Option<SharedString>,
     mode_label: Option<String>,
+    navigation: TitleNav,
     controls: impl IntoIterator<Item = AnyElement>,
     on_search: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -187,6 +306,7 @@ pub fn render_title_bar(
         app_icon,
         account,
         mode_label,
+        navigation,
         controls: controls.into_iter().collect(),
         on_search: Box::new(on_search),
         on_close: Rc::new(on_close),
@@ -251,13 +371,16 @@ impl RenderOnce for TitleBarRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let reserved = window.use_keyed_state("title-bar-reserved", cx, |_, _| None::<Reserved>);
         let window_width = f32::from(window.viewport_size().width);
-        let span = (*reserved.read(cx)).and_then(|reserved| {
-            search_span(
-                window_width,
-                reserved.leading_end,
-                window_width - reserved.trailing_from_right,
-            )
-        });
+        let measured = *reserved.read(cx);
+        let (span, nav_left) = measured
+            .map(|reserved| {
+                title_layout(
+                    window_width,
+                    reserved.leading_end,
+                    window_width - reserved.trailing_from_right,
+                )
+            })
+            .unwrap_or((None, None));
         // The menu button only shows in a narrow window, where the search needs the name's room.
         let show_name = self.menu.is_none();
         let leading = h_flex()
@@ -327,12 +450,14 @@ impl RenderOnce for TitleBarRow {
             .bg(theme::background())
             .child(row);
         let on_search = self.on_search;
+        let navigation = self.navigation;
         div()
             .debug_selector(|| "shell/title-bar".into())
             .relative()
             .flex_none()
             .w_full()
             .child(bar)
+            .children(nav_left.map(|left| nav_buttons(navigation, left)))
             .children(span.map(|span| search_box(span, on_search)))
     }
 }
@@ -350,8 +475,8 @@ mod tests {
     };
 
     use super::{
-        AppIcon, SEARCH_MIN_WIDTH, SEARCH_WIDTH, UpdateStatus, render_title_bar, search_span,
-        update_button,
+        AppIcon, NAV_BUTTONS_WIDTH, NAV_SEARCH_GAP, SEARCH_GAP, SEARCH_MIN_WIDTH, SEARCH_WIDTH,
+        UpdateStatus, nav_span_left, render_title_bar, search_span, title_layout, update_button,
     };
 
     struct CaptionHarness {
@@ -383,6 +508,11 @@ mod tests {
                     AppIcon::ALL[0],
                     Some("work".into()),
                     Some(tr("title_bar.demo")),
+                    super::TitleNav {
+                        can_go_back: true,
+                        can_go_forward: false,
+                        on_step: Rc::new(|_, _, _| {}),
+                    },
                     [
                         update_button(&UpdateStatus::Ready, move |_, _, _| {
                             restarts.set(restarts.get() + 1)
@@ -417,6 +547,8 @@ mod tests {
             ("shell/title-bar/update", false),
             ("shell/title-bar/own-status", false),
             ("shell/title-bar/search", false),
+            ("shell/title-bar/back", false),
+            ("shell/title-bar/forward", false),
             ("shell/title-bar/leading", true),
             ("shell/title-bar/account-pill", true),
         ] {
@@ -443,27 +575,63 @@ mod tests {
         assert_eq!(restarts.get(), 1);
     }
 
+    /// The leading end that leaves the search the same room as `leading` did before the arrows.
+    fn before_arrows(leading: f32) -> f32 {
+        leading - NAV_BUTTONS_WIDTH - NAV_SEARCH_GAP
+    }
+
     #[test]
     fn search_stays_centered_while_it_fits() {
-        let span = search_span(1280., 200., 1080.).expect("visible");
+        let span = search_span(1280., before_arrows(200.), 1080.).expect("visible");
         assert_eq!(span.width, SEARCH_WIDTH);
         assert_eq!(span.left + span.width / 2., 640.);
     }
 
     #[test]
     fn search_shrinks_centered_before_it_shifts() {
-        let span = search_span(800., 200., 580.).expect("visible");
+        let span = search_span(800., before_arrows(200.), 580.).expect("visible");
         assert_eq!(span.left + span.width / 2., 400.);
         assert_eq!(span.width, 344.);
-        let shifted = search_span(800., 200., 500.).expect("visible");
+        let shifted = search_span(800., before_arrows(200.), 500.).expect("visible");
         assert_eq!(shifted.width, SEARCH_MIN_WIDTH);
         assert_eq!(shifted.left + shifted.width, 492.);
     }
 
     #[test]
     fn search_takes_the_room_left_and_hides_without_any() {
-        let span = search_span(640., 200., 400.).expect("visible");
+        let span = search_span(640., before_arrows(200.), 400.).expect("visible");
         assert_eq!((span.left, span.width), (208., 184.));
-        assert_eq!(search_span(640., 300., 340.), None);
+        assert_eq!(search_span(640., before_arrows(300.), 340.), None);
+    }
+
+    #[test]
+    fn the_arrows_sit_left_of_the_search_like_teams() {
+        let span = search_span(1280., 200., 1080.).expect("visible");
+        let left = nav_span_left(Some(span), 200., 1080.).expect("arrows shown");
+        assert_eq!(left + NAV_BUTTONS_WIDTH + NAV_SEARCH_GAP, span.left);
+        assert!(left >= 200. + SEARCH_GAP);
+        // A narrow window shrinks the search toward the arrows; they never cover the leading items.
+        let narrow = search_span(640., 200., 400.).expect("visible");
+        assert_eq!(
+            nav_span_left(Some(narrow), 200., 400.),
+            Some(200. + SEARCH_GAP)
+        );
+        // Without the search the arrows follow the leading items while they fit, and hide
+        // rather than cover the trailing controls.
+        assert_eq!(nav_span_left(None, 300., 400.), Some(300. + SEARCH_GAP));
+        assert_eq!(nav_span_left(None, 300., 360.), None);
+    }
+
+    #[test]
+    fn a_tight_title_bar_hides_the_arrows_before_the_search() {
+        // Room for the search alone, not for the arrows next to it.
+        let (span, arrows) = title_layout(640., 300., 380.);
+        let span = span.expect("search kept");
+        assert_eq!(arrows, None);
+        // The search starts right after the leading items, where the arrows would have gone.
+        assert_eq!(span.left, 300. + SEARCH_GAP);
+        // With room for both, both show.
+        let (span, arrows) = title_layout(1280., 200., 1080.);
+        assert!(span.is_some() && arrows.is_some());
     }
 }

@@ -33,7 +33,9 @@ common:
   copied: تم النسخ
   open_link: فتح الرابط
   copy_link: نسخ الرابط
+  open_in: "فتح في"
   open_in_app: "فتح في تطبيق سطح المكتب"
+  open_in_browser: "فتح في المستعرض"
   preview: "معاينة"
   search: "بحث"
   unknown: "غير معروف"
@@ -1538,6 +1540,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "تصفية قائمة المحادثات بالمحادثات غير المقروءة فقط"
     find_in_chat: "البحث في الدردشة"
     full_screen: "ملء الشاشة"
+    go_back: "الرجوع"
+    go_forward: "التقدم"
     go_to_a_specific_chat_or_channel: "الانتقال إلى دردشة أو قناة محددة"
     go_to_compose_box: "الانتقال إلى مربع التحرير"
     go_to_next_unread_conversation: "الانتقال إلى المحادثة غير المقروءة التالية"
@@ -1801,12 +1805,15 @@ proposal:
   minutes_ago: "منذ %{count} دقيقة"
   hours_ago: "منذ %{count} ساعة"
   days_ago: "منذ %{count} يوم"
+  return_to_posts: "ارجع إلى منشورات القناة لتعديل هذه المسودة."
+  composer_busy: "أكمل المسودة الحالية أو امسحها قبل تعديل هذه."
   proposes_post: "يقترح %{agent} منشورًا"
   proposes_reply: "يقترح %{agent} ردًا"
   outdated: "رد %{agent} قديم - أجبت في %{time}"
   could_not_send: "تعذّر الإرسال - %{reason}"
   read_only: "وضع القراءة فقط"
   not_connected: "غير متصل بعد"
+  needs_review: "يحتاج الآن إلى مراجعتك"
   mentions: "الإشارات: %{names}"
   edit: تعديل
   discard: تجاهل
@@ -2713,7 +2720,9 @@ team_page:
   owners: "المالكون"
   search_placeholder: "ابحث عن الأعضاء"
 title_bar:
+  back: "رجوع"
   demo: "عرض توضيحي"
+  forward: "تقدم"
   read_only: "للقراءة فقط"
 transfer:
   consult_first: "استشر أولاً"

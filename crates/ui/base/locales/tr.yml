@@ -33,7 +33,9 @@ common:
   copied: Kopyalandı
   open_link: Bağlantıyı aç
   copy_link: Bağlantıyı kopyala
+  open_in: "Şurada aç"
   open_in_app: "Masaüstü uygulamasında aç"
+  open_in_browser: "Tarayıcıda aç"
   preview: Önizleme
   search: "Ara..."
   unknown: Bilinmiyor
@@ -1538,6 +1540,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: Sohbet listesini yalnızca okunmamış sohbetlere göre filtrele
     find_in_chat: Sohbette bul
     full_screen: Tam ekran
+    go_back: "Geri git"
+    go_forward: "İleri git"
     go_to_a_specific_chat_or_channel: Belirli bir sohbete veya kanala git
     go_to_compose_box: Yazma kutusuna git
     go_to_next_unread_conversation: Sonraki okunmamış konuşmaya git
@@ -1801,12 +1805,15 @@ proposal:
   minutes_ago: "%{count} dk önce"
   hours_ago: "%{count} sa önce"
   days_ago: "%{count} gün önce"
+  return_to_posts: "Bu taslağı düzenlemek için kanal gönderilerine dönün."
+  composer_busy: "Bu taslağı düzenlemeden önce geçerli taslağı tamamlayın veya temizleyin."
   proposes_post: "%{agent} bir gönderi öneriyor"
   proposes_reply: "%{agent} bir yanıt öneriyor"
   outdated: "%{agent} yanıtı eskidi - %{time} saatinde siz yanıtladınız"
   could_not_send: Gönderilemedi - %{reason}
   read_only: "salt okunur mod"
   not_connected: "henüz bağlı değil"
+  needs_review: "artık incelemeniz gerekiyor"
   mentions: "Bahsetmeler: %{names}"
   edit: Düzenle
   discard: At
@@ -2713,7 +2720,9 @@ team_page:
   owners: Sahipler
   search_placeholder: Üye ara
 title_bar:
+  back: "Geri"
   demo: Demo
+  forward: "İleri"
   read_only: Salt okunur
 transfer:
   consult_first: Önce danış

@@ -33,7 +33,9 @@ common:
   copied: Kopiert
   open_link: Link öffnen
   copy_link: Link kopieren
+  open_in: "Öffnen in"
   open_in_app: "In Desktop-App öffnen"
+  open_in_browser: "Im Browser öffnen"
   preview: "Vorschau"
   search: "Suchen"
   unknown: "Unbekannt"
@@ -1538,6 +1540,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Chatliste nur nach ungelesenen Chats filtern"
     find_in_chat: "Im Chat suchen"
     full_screen: "Vollbild"
+    go_back: "Zurück"
+    go_forward: "Vorwärts"
     go_to_a_specific_chat_or_channel: "Zu einem bestimmten Chat oder Kanal wechseln"
     go_to_compose_box: "Zum Eingabefeld wechseln"
     go_to_next_unread_conversation: "Zum nächsten ungelesenen Chat wechseln"
@@ -1801,12 +1805,15 @@ proposal:
   minutes_ago: "vor %{count} Min."
   hours_ago: "vor %{count} Std."
   days_ago: "vor %{count} Tg."
+  return_to_posts: "Kehren Sie zu den Kanalbeiträgen zurück, um diesen Entwurf zu bearbeiten."
+  composer_busy: "Schliessen Sie den aktuellen Entwurf ab oder leeren Sie ihn, bevor Sie diesen bearbeiten."
   proposes_post: "%{agent} schlägt einen Beitrag vor"
   proposes_reply: "%{agent} schlägt eine Antwort vor"
   outdated: "Die Antwort von %{agent} ist veraltet - Sie haben um %{time} geantwortet"
   could_not_send: "Senden fehlgeschlagen - %{reason}"
   read_only: "schreibgeschützter Modus"
   not_connected: "noch nicht verbunden"
+  needs_review: "jetzt ist Ihre Prüfung nötig"
   mentions: "Erwähnungen: %{names}"
   edit: Bearbeiten
   discard: Verwerfen
@@ -2713,7 +2720,9 @@ team_page:
   owners: "Besitzer"
   search_placeholder: "Mitglieder suchen"
 title_bar:
+  back: "Zurück"
   demo: "Demo"
+  forward: "Vorwärts"
   read_only: "Schreibgeschützt"
 transfer:
   consult_first: "Zuerst Rücksprache halten"
