@@ -75,18 +75,21 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn set_agenda_response(
+    /// Sets each event's answer on its agenda copies; with `only_from`, only on the copies that
+    /// still show that answer.
+    pub fn set_agenda_responses(
         &mut self,
-        selected: &CalendarEvent,
-        response: ResponseType,
+        changes: &[(CalendarEvent, ResponseType)],
+        only_from: Option<ResponseType>,
         cx: &mut Context<Self>,
     ) {
-        for event in self
-            .calendar_events
-            .iter_mut()
-            .filter(|event| same_source_event(event, selected))
-        {
-            event.response = response;
+        for (selected, response) in changes {
+            for event in self.calendar_events.iter_mut().filter(|event| {
+                same_source_event(event, selected)
+                    && only_from.is_none_or(|from| event.response == from)
+            }) {
+                event.response = *response;
+            }
         }
         self.meeting_toasts.recheck();
         self.calls_list.invalidate();
@@ -131,17 +134,17 @@ impl AppState {
         self.agenda_changed(cx);
     }
 
+    /// Applies details Outlook returned for `event_key`: only Outlook copies take them, as
+    /// another provider's event can carry the same raw id.
     pub fn apply_agenda_details(
         &mut self,
         event_key: &str,
         details: &serde_json::Value,
         cx: &mut Context<Self>,
     ) {
-        for event in self
-            .calendar_events
-            .iter_mut()
-            .filter(|event| event.object_id == event_key)
-        {
+        for event in self.calendar_events.iter_mut().filter(|event| {
+            event.object_id == event_key && event.source == chatsvc::CalendarSource::Outlook
+        }) {
             chatsvc::apply_event_details(event, details);
         }
         self.meeting_toasts.recheck();
@@ -167,6 +170,7 @@ impl AppState {
         // Agenda / reminders poll — must not replace the grid's events.
         // That window is only ~today+7d; overwriting wiped earlier days in the
         // visible week/month and made entries "vanish" after delete or poll.
+        self.calendar_loads += 1;
         if self.calendar_events == events {
             return;
         }

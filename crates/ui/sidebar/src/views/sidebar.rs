@@ -25,7 +25,10 @@ use super::last_views::LastViews;
 use super::profile_card::previews_profile;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::section_dialog::{SectionNameTarget, open_section_name_dialog};
-use super::widgets::{count_badge, icon, menu_icon, page_header, symbol, unread_marker};
+use super::shortcuts::{COLLAPSE_ALL_LABEL, MARK_ALL_READ_LABEL, keys_for_label};
+use super::widgets::{
+    count_badge, icon, menu_hint_row, menu_icon, page_header, symbol, unread_marker,
+};
 use crate::agents::AgentsPanel;
 use crate::app_state::{AppEvent, AppState, QuickView, Selection};
 use crate::channel_filter::ChannelFilter;
@@ -37,6 +40,7 @@ use crate::format;
 use crate::i18n::{tr, tr_args};
 use crate::local_previews::LocalPreview;
 use crate::notice::truncated;
+use crate::settings_section::SettingsSection;
 use crate::sidebar_model::{
     AvatarSpec, ChannelOrderInput, ChatItem, MentionBadge, NameStyle, NameWeight, Preview, Section,
     SectionInput, SectionKind, Step, build_sections, channel_badge, channel_hoisted,
@@ -94,6 +98,7 @@ pub const SEE_ALL_CHANNELS_TAG: &str = "sidebar/see-all-channels";
 const PRIVATE_MEMBERSHIP: &str = "private";
 const REVEAL_ROW_HEIGHT: f32 = 32.;
 const NEW_CHAT_BUTTON_SIZE: f32 = 32.;
+const NEW_ITEMS_BUTTON_WIDTH: f32 = 20.;
 const NOTIFICATION_ICON_SIZE: f32 = 13.;
 const MENTION_ICON_SIZE: f32 = 15.;
 const IMPORTANCE_MARKER_SIZE: f32 = 16.;
@@ -252,6 +257,78 @@ fn new_section_item(state: &Entity<AppState>, read_only: bool) -> PopupMenuItem 
         .disabled(read_only)
         .on_click(move |_, window, cx| {
             open_section_name_dialog(state.clone(), SectionNameTarget::New, window, cx);
+        })
+}
+
+fn new_chat_item(state: &Entity<AppState>) -> PopupMenuItem {
+    let state = state.clone();
+    PopupMenuItem::new(tr("sidebar.new_message"))
+        .icon(menu_icon(IconName::MessageSquare))
+        .on_click(move |_, _, cx| state.update(cx, |state, cx| state.start_new_chat(cx)))
+}
+
+/// Teams are listed in their own tab, or below the chats in the combined view.
+fn lists_channels(tab: SidebarTab, state: &AppState) -> bool {
+    match tab {
+        SidebarTab::Channels => true,
+        SidebarTab::Chats => state.combined_chat_view(),
+        _ => false,
+    }
+}
+
+fn list_menu_button(id: &'static str) -> Button {
+    Button::new(id)
+        .icon(IconName::Ellipsis)
+        .ghost()
+        .size(px(NEW_CHAT_BUTTON_SIZE))
+        .rounded(px(8.))
+        .accessibility_label(tr("sidebar.more_options"))
+        .tooltip(tr("sidebar.more_options"))
+}
+
+/// A menu item that shows the shortcut doing the same.
+fn shortcut_item(label: String, shortcut: &'static str) -> PopupMenuItem {
+    let row_label = label.clone();
+    PopupMenuItem::element(move |_, _| {
+        menu_hint_row(
+            row_label.clone(),
+            keys_for_label(shortcut).unwrap_or_default(),
+        )
+    })
+    .aria_label(label)
+}
+
+fn mark_all_read_item(sidebar: &WeakEntity<SidebarView>, read_only: bool) -> PopupMenuItem {
+    let sidebar = sidebar.clone();
+    shortcut_item(tr("sidebar.mark_all_read"), MARK_ALL_READ_LABEL)
+        .icon(menu_icon(IconName::Glasses))
+        .disabled(read_only)
+        .on_click(move |_, _, cx| {
+            sidebar
+                .update(cx, |sidebar, cx| sidebar.mark_list_read(cx))
+                .ok();
+        })
+}
+
+fn collapse_all_item(sidebar: &WeakEntity<SidebarView>) -> PopupMenuItem {
+    let sidebar = sidebar.clone();
+    shortcut_item(tr("sidebar.collapse_all"), COLLAPSE_ALL_LABEL)
+        .icon(menu_icon(IconName::ChevronsDownUp))
+        .on_click(move |_, _, cx| {
+            sidebar
+                .update(cx, |sidebar, cx| sidebar.collapse_list(cx))
+                .ok();
+        })
+}
+
+fn customize_view_item(state: &Entity<AppState>) -> PopupMenuItem {
+    let state = state.clone();
+    PopupMenuItem::new(tr("settings.chats.customize_view"))
+        .icon(menu_icon(IconName::Settings))
+        .on_click(move |_, _, cx| {
+            state.update(cx, |state, cx| {
+                state.open_settings(SettingsSection::Chats, cx)
+            });
         })
 }
 
@@ -852,132 +929,77 @@ impl SidebarView {
             }))
     }
 
-    fn chat_list_menu_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// "New section" sits here, next to New chat, as in Teams' New items menu.
+    fn new_items_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.clone();
-        let section_ids = self.section_ids.borrow().clone();
         let read_only = self.state.read(cx).mode.read_only;
-        let supports_channels = self.state.read(cx).mode.capabilities().teams_and_channels;
-        let view = cx.entity().downgrade();
-        Button::new("chat-list-more")
-            .icon(IconName::Ellipsis)
+        Button::new("chat-list-new-items")
+            .icon(IconName::ChevronDown)
             .ghost()
-            .size(px(NEW_CHAT_BUTTON_SIZE))
+            .w(px(NEW_ITEMS_BUTTON_WIDTH))
+            .h(px(NEW_CHAT_BUTTON_SIZE))
             .rounded(px(8.))
-            .tooltip(tr("sidebar.more_options"))
-            .dropdown_menu(move |menu, _, cx| {
-                let (read_state, collapse_state) = (state.clone(), state.clone());
-                let preview_state = state.clone();
-                let settings_state = state.clone();
-                let previews = state
-                    .read(cx)
-                    .directory
-                    .section_settings
-                    .enabled(ChatSection::MessagePreviews);
-                let section_ids = section_ids.clone();
-                let view = view.clone();
-                menu.item(
-                    PopupMenuItem::new(tr("sidebar.mark_all_read"))
-                        .icon(menu_icon(IconName::CheckCheck))
-                        .disabled(read_only)
-                        .on_click(move |_, _, cx| {
-                            read_state.update(cx, |state, cx| {
-                                let mark_channels = state.combined_chat_view();
-                                state.mark_all_chats_read(cx);
-                                if mark_channels {
-                                    state.mark_all_channels_read(cx);
-                                }
-                            });
-                        }),
-                )
-                .item(
-                    PopupMenuItem::new(tr("sidebar.collapse_all"))
-                        .icon(menu_icon(IconName::ChevronsDownUp))
-                        .on_click(move |_, _, cx| {
-                            let ids = section_ids.clone();
-                            let team_ids = collapse_state.update(cx, |state, cx| {
-                                state.collapse_sections(&ids, cx);
-                                state.combined_chat_view().then(|| {
-                                    state
-                                        .sidebar
-                                        .teams
-                                        .iter()
-                                        .map(|entry| entry.team.id.clone())
-                                        .collect()
-                                })
-                            });
-                            if let Some(team_ids) = team_ids {
-                                view.update(cx, |this, cx| this.collapse_all_teams(team_ids, cx))
-                                    .ok();
-                            }
-                        }),
-                )
-                .item(
-                    PopupMenuItem::new(tr("sidebar.show_message_previews"))
-                        .checked(previews)
-                        .disabled(read_only)
-                        .on_click(move |_, _, cx| {
-                            preview_state.update(cx, |state, cx| {
-                                state.set_chat_section(ChatSection::MessagePreviews, !previews, cx)
-                            });
-                        }),
-                )
-                .when(supports_channels, |menu| {
-                    menu.item(
-                        PopupMenuItem::new(tr("settings.chats.customize_view"))
-                            .icon(menu_icon(IconName::Settings))
-                            .on_click(move |_, _, cx| {
-                                settings_state.update(cx, |state, cx| {
-                                    state.open_settings(
-                                        crate::settings_section::SettingsSection::Chats,
-                                        cx,
-                                    )
-                                });
-                            }),
-                    )
-                })
-                .separator()
-                .item(new_section_item(&state, read_only))
+            .accessibility_label(tr("sidebar.new_items"))
+            .tooltip(tr("sidebar.new_items"))
+            .dropdown_menu(move |menu, _, _| {
+                menu.item(new_chat_item(&state))
+                    .item(new_section_item(&state, read_only))
             })
     }
 
-    fn channel_list_menu_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn chat_list_menu_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.clone();
         let read_only = self.state.read(cx).mode.read_only;
-        let view = cx.entity().downgrade();
-        let team_ids: Vec<String> = self
-            .state
-            .read(cx)
-            .sidebar
-            .teams
-            .iter()
-            .map(|entry| entry.team.id.clone())
-            .collect();
-        Button::new("channel-list-more")
-            .icon(IconName::Ellipsis)
-            .ghost()
-            .size(px(NEW_CHAT_BUTTON_SIZE))
-            .rounded(px(8.))
-            .tooltip(tr("sidebar.more_options"))
-            .dropdown_menu(move |menu, _, _| {
-                let (state, view, team_ids) = (state.clone(), view.clone(), team_ids.clone());
-                menu.item(
-                    PopupMenuItem::new(tr("sidebar.mark_all_read"))
-                        .icon(menu_icon(IconName::CheckCheck))
-                        .disabled(read_only)
-                        .on_click(move |_, _, cx| {
-                            state.update(cx, |state, cx| state.mark_all_channels_read(cx));
-                        }),
-                )
-                .item(
-                    PopupMenuItem::new(tr("sidebar.collapse_all"))
-                        .icon(menu_icon(IconName::ChevronsDownUp))
-                        .on_click(move |_, _, cx| {
-                            let team_ids = team_ids.clone();
-                            view.update(cx, |this, cx| this.collapse_all_teams(team_ids, cx))
-                                .ok();
-                        }),
-                )
-            })
+        let sidebar = cx.entity().downgrade();
+        list_menu_button("chat-list-more").dropdown_menu(move |menu, _, _| {
+            menu.item(mark_all_read_item(&sidebar, read_only))
+                .item(collapse_all_item(&sidebar))
+                .separator()
+                .item(customize_view_item(&state))
+        })
+    }
+
+    fn channel_list_menu_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let read_only = self.state.read(cx).mode.read_only;
+        let sidebar = cx.entity().downgrade();
+        list_menu_button("channel-list-more").dropdown_menu(move |menu, _, _| {
+            menu.item(mark_all_read_item(&sidebar, read_only))
+                .item(collapse_all_item(&sidebar))
+        })
+    }
+
+    pub fn shows_list(&self) -> bool {
+        matches!(self.tab, SidebarTab::Chats | SidebarTab::Channels)
+    }
+
+    /// Marks everything in the open list as read.
+    pub fn mark_list_read(&mut self, cx: &mut Context<Self>) {
+        let tab = self.tab;
+        self.state.update(cx, |state, cx| {
+            if state.mode.read_only {
+                return;
+            }
+            if tab == SidebarTab::Chats {
+                state.mark_all_chats_read(cx);
+            }
+            if lists_channels(tab, state) {
+                state.mark_all_channels_read(cx);
+            } else {
+                state.mark_folder_channels_read(cx);
+            }
+        });
+    }
+
+    /// Collapses every section and team of the open list.
+    pub fn collapse_list(&mut self, cx: &mut Context<Self>) {
+        if self.tab == SidebarTab::Chats {
+            let section_ids = self.section_ids.borrow().clone();
+            self.state
+                .update(cx, |state, cx| state.collapse_sections(&section_ids, cx));
+        }
+        if lists_channels(self.tab, self.state.read(cx)) {
+            self.collapse_all_teams(cx);
+        }
     }
 
     fn draft_row(&self) -> impl IntoElement {
@@ -2232,8 +2254,10 @@ impl SidebarView {
             })
     }
 
-    fn collapse_all_teams(&mut self, team_ids: Vec<String>, cx: &mut Context<Self>) {
-        self.collapsed_teams.extend(team_ids);
+    fn collapse_all_teams(&mut self, cx: &mut Context<Self>) {
+        let teams = &self.state.read(cx).sidebar.teams;
+        self.collapsed_teams
+            .extend(teams.iter().map(|entry| entry.team.id.clone()));
         save_collapsed_teams(&self.state.read(cx).store, &self.collapsed_teams);
         cx.notify();
     }
@@ -2679,7 +2703,12 @@ impl Render for SidebarView {
                         page_header(&self.tab.title())
                             .child(self.chat_list_menu_button(cx))
                             .child(self.filter_toggle_button(cx))
-                            .child(self.new_chat_button(cx)),
+                            .child(
+                                h_flex()
+                                    .flex_none()
+                                    .child(self.new_chat_button(cx))
+                                    .child(self.new_items_button(cx)),
+                            ),
                     )
                     .child(self.filter_bar(cx)),
             ),

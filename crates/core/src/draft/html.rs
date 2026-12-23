@@ -298,64 +298,84 @@ fn formats(draft: &Draft) -> bool {
     !draft.marks.is_empty() || draft.lines.iter().any(|kind| *kind != LineKind::Text)
 }
 
-fn markdown_lines<'a>(text: &str, emoji: &mut impl Iterator<Item = &'a str>) -> Vec<DraftLine> {
-    // Parsing removes delimiters, but keeps object markers in reading order.
-    let mut restore_emoji = |content: &str, marks: &mut Vec<Mark>| {
-        for ((start, marker), key) in content.match_indices(CUSTOM_EMOJI_MARK).zip(&mut *emoji) {
-            marks.push(Mark {
-                range: start..start + marker.len(),
-                kind: MarkKind::CustomEmoji(key.to_owned()),
-            });
-        }
-    };
-    let sources: Vec<&str> = text
-        .split('\n')
-        .map(|raw| raw.strip_suffix('\r').unwrap_or(raw))
-        .collect();
-    let mut lines = Vec::new();
-    let mut code: Option<Option<String>> = None;
+/// A line of a Markdown text, before its inline formats are parsed.
+pub(super) enum MarkdownBlock {
+    /// The content starts at byte `start` of line `source`.
+    Line {
+        kind: LineKind,
+        number: Option<u32>,
+        source: usize,
+        start: usize,
+    },
+    Code {
+        language: Option<String>,
+        source: usize,
+    },
+    Table {
+        rows: Vec<Vec<(String, Vec<Mark>)>>,
+        sources: Range<usize>,
+    },
+}
+
+/// What may become a block. Refused lines stay text.
+pub(super) struct BlockRules<'a> {
+    /// A fence nobody closed is text.
+    pub closed_only: bool,
+    /// The lines between two fences.
+    pub code: &'a dyn Fn(Range<usize>) -> bool,
+    pub table: &'a dyn Fn(Range<usize>) -> bool,
+    /// The heading, list or quote marker at the start of a line.
+    pub marker: &'a dyn Fn(usize, Range<usize>) -> bool,
+}
+
+pub(super) fn markdown_blocks(sources: &[&str], rules: &BlockRules) -> Vec<MarkdownBlock> {
+    let closes = |line: &&str| line.trim() == FENCE;
+    let last_close = sources.iter().rposition(|line| closes(line));
+    let mut blocks = Vec::with_capacity(sources.len());
     let mut position = 0;
+    // The end of a table that was refused: its other lines do not start one either.
+    let mut refused_table = 0;
     while position < sources.len() {
         let raw = sources[position];
+        let source = position;
         position += 1;
         let trimmed = raw.trim_start();
-        if let Some(language) = &code {
-            if trimmed.starts_with(FENCE) && trimmed.trim_end() == FENCE {
-                code = None;
-            } else {
-                let mut marks = Vec::new();
-                restore_emoji(raw, &mut marks);
-                lines.push(DraftLine {
-                    kind: LineKind::Code(language.clone()),
-                    number: None,
-                    content: raw.to_owned(),
-                    marks,
-                });
-            }
-            continue;
-        }
         if trimmed.starts_with(FENCE)
             && !trimmed[FENCE.len()..].contains('`')
+            && (!rules.closed_only || last_close.is_some_and(|close| close > source))
             && let Some(language) = fence_language(trimmed)
         {
-            code = Some(language);
-            continue;
+            let end = sources[position..]
+                .iter()
+                .position(closes)
+                .map_or(sources.len(), |length| position + length);
+            if (rules.code)(position..end) {
+                blocks.extend((position..end).map(|source| MarkdownBlock::Code {
+                    language: language.clone(),
+                    source,
+                }));
+                position = end + 1;
+                continue;
+            }
         }
-        if let Some((rows, consumed)) = markdown_table(&sources[position - 1..]) {
+        if source >= refused_table
+            && let Some((rows, consumed)) = markdown_table(&sources[source..])
+        {
+            // Every row grows to the widest one, so a small text can ask for a huge table.
+            if !Table::fills_within_budget(&rows) || !(rules.table)(source..source + consumed) {
+                refused_table = source + consumed;
+                position = source;
+                continue;
+            }
             let rows = rows
                 .into_iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|cell| {
-                            let (content, mut marks) = parse_inline(cell);
-                            restore_emoji(&content, &mut marks);
-                            (content, marks)
-                        })
-                        .collect()
-                })
+                .map(|row| row.iter().map(|cell| parse_inline(cell)).collect())
                 .collect();
-            lines.push(table_line(Table::from_rich_rows(rows).with_header_rows(1)));
-            position += consumed - 1;
+            position = source + consumed;
+            blocks.push(MarkdownBlock::Table {
+                rows,
+                sources: source..position,
+            });
             continue;
         }
         let indent: usize = raw[..raw.len() - trimmed.len()]
@@ -380,16 +400,61 @@ fn markdown_lines<'a>(text: &str, emoji: &mut impl Iterator<Item = &'a str>) -> 
         } else {
             (LineKind::Text, None, raw)
         };
-        let (content, mut marks) = parse_inline(content);
-        restore_emoji(&content, &mut marks);
-        lines.push(DraftLine {
+        let marker = raw.len() - content.len();
+        let (kind, number, content) = if marker > 0 && !(rules.marker)(source, 0..marker) {
+            (LineKind::Text, None, raw)
+        } else {
+            (kind, number, content)
+        };
+        blocks.push(MarkdownBlock::Line {
             kind,
             number,
-            content,
-            marks,
+            source,
+            start: raw.len() - content.len(),
         });
     }
-    lines
+    blocks
+}
+
+fn markdown_lines(text: &str) -> Vec<DraftLine> {
+    let sources: Vec<&str> = text
+        .split('\n')
+        .map(|raw| raw.strip_suffix('\r').unwrap_or(raw))
+        .collect();
+    let rules = BlockRules {
+        closed_only: false,
+        code: &|_| true,
+        table: &|_| true,
+        marker: &|_, _| true,
+    };
+    markdown_blocks(&sources, &rules)
+        .into_iter()
+        .map(|block| match block {
+            MarkdownBlock::Line {
+                kind,
+                number,
+                source,
+                start,
+            } => {
+                let (content, marks) = parse_inline(&sources[source][start..]);
+                DraftLine {
+                    kind,
+                    number,
+                    content,
+                    marks,
+                }
+            }
+            MarkdownBlock::Code { language, source } => DraftLine {
+                kind: LineKind::Code(language),
+                number: None,
+                content: sources[source].to_owned(),
+                marks: Vec::new(),
+            },
+            MarkdownBlock::Table { rows, .. } => {
+                table_line(Table::from_rich_rows(rows).with_header_rows(1))
+            }
+        })
+        .collect()
 }
 
 pub(super) fn table_line(table: Table) -> DraftLine {
@@ -411,13 +476,70 @@ pub(super) fn heading_prefix(line: &str) -> Option<(u8, &str)> {
 }
 
 pub(super) fn parse_inline(source: &str) -> (String, Vec<Mark>) {
-    let mut text = String::with_capacity(source.len());
-    let mut marks = Vec::new();
-    parse_into(source, &mut text, &mut marks, true);
+    let (text, marks, _) = parse_mapped(source, &Typed::all(source));
     (text, marks)
 }
 
-pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>, autolink: bool) {
+/// A part of the parsed text and the part of the source it was copied from.
+pub(super) struct TextRun {
+    pub at: usize,
+    pub source: Range<usize>,
+}
+
+/// The part of a text the user wrote; in an edit, the rest was sent before.
+#[derive(Debug, Clone)]
+pub(super) struct Typed(pub Option<Range<usize>>);
+
+impl Typed {
+    fn all(source: &str) -> Typed {
+        Typed(Some(0..source.len()))
+    }
+
+    /// Whether the user wrote some of `part`, or deleted something inside it or at its edge.
+    pub(super) fn touches(&self, part: &Range<usize>) -> bool {
+        self.0.as_ref().is_some_and(|typed| {
+            if typed.is_empty() {
+                part.start <= typed.start && typed.start <= part.end
+            } else {
+                typed.start < part.end && part.start < typed.end
+            }
+        })
+    }
+}
+
+/// `parse_inline`, with where each part of the text came from. Markers the user did not touch
+/// stay text.
+pub(super) fn parse_mapped(source: &str, typed: &Typed) -> (String, Vec<Mark>, Vec<TextRun>) {
+    let mut text = String::with_capacity(source.len());
+    let mut marks = Vec::new();
+    let mut runs = Vec::new();
+    parse_into(source, 0, &mut text, &mut marks, &mut runs, typed, true);
+    (text, marks, runs)
+}
+
+/// Appends `part`, which starts at `from` in the source.
+fn push_run(text: &mut String, runs: &mut Vec<TextRun>, part: &str, from: usize) {
+    let source = from..from + part.len();
+    match runs.last_mut() {
+        Some(last) if last.source.end == from => last.source.end = source.end,
+        _ => runs.push(TextRun {
+            at: text.len(),
+            source,
+        }),
+    }
+    text.push_str(part);
+}
+
+/// `base` is where `source` starts in the text the runs refer to.
+fn parse_into(
+    source: &str,
+    base: usize,
+    text: &mut String,
+    marks: &mut Vec<Mark>,
+    runs: &mut Vec<TextRun>,
+    typed: &Typed,
+    autolink: bool,
+) {
     let mut scans = Scans::default();
     let mut at = 0;
     let mut previous: Option<char> = None;
@@ -429,7 +551,7 @@ pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>,
             && let Some(url) = link_url(&rest[..length])
         {
             let start = text.len();
-            text.push_str(&rest[..length]);
+            push_run(text, runs, &rest[..length], base + at);
             marks.push(Mark {
                 range: start..text.len(),
                 kind: MarkKind::Link(url),
@@ -440,22 +562,40 @@ pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>,
         }
         if let Some((inner, consumed, kind)) = inline_at(source, at, previous, &mut scans) {
             let start = text.len();
-            match kind {
-                MarkKind::Code => text.push_str(inner),
-                MarkKind::Link(_) => parse_into(inner, text, marks, false),
-                _ => parse_into(inner, text, marks, autolink),
+            // `[label](url)` opens with one character, the others with half their markers.
+            let opener = match kind {
+                MarkKind::Link(_) => 1,
+                _ => (consumed - inner.len()) / 2,
+            };
+            let from = base + at + opener;
+            let end = base + at + consumed;
+            let formats =
+                typed.touches(&(base + at..from)) || typed.touches(&(from + inner.len()..end));
+            if !formats {
+                push_run(text, runs, &rest[..opener], base + at);
             }
-            marks.push(Mark {
-                range: start..text.len(),
-                kind,
-            });
+            match kind {
+                MarkKind::Code => push_run(text, runs, inner, from),
+                MarkKind::Link(_) => parse_into(inner, from, text, marks, runs, typed, false),
+                _ => parse_into(inner, from, text, marks, runs, typed, autolink),
+            }
+            if formats {
+                marks.push(Mark {
+                    range: start..text.len(),
+                    kind,
+                });
+            } else {
+                let closer = opener + inner.len();
+                push_run(text, runs, &rest[closer..consumed], base + at + closer);
+            }
             previous = rest[..consumed].chars().next_back();
             at += consumed;
             continue;
         }
-        text.push(character);
+        let end = at + character.len_utf8();
+        push_run(text, runs, &source[at..end], base + at);
         previous = Some(character);
-        at += character.len_utf8();
+        at = end;
     }
 }
 
@@ -1031,40 +1171,19 @@ fn fetchable_image(src: &str) -> bool {
 
 impl Draft {
     pub fn from_markdown(text: &str) -> Draft {
-        Draft::from_lines(&markdown_lines(text, &mut std::iter::empty()))
-    }
-
-    pub fn into_markdown(self) -> Draft {
-        let mut emoji: Vec<_> = self.custom_emojis().collect();
-        if emoji.is_empty() {
-            return Self::from_markdown(self.text());
-        }
-        // Marks are normalized by kind (including the key), not by position.
-        emoji.sort_by_key(|(range, _)| range.start);
-        if !emoji.iter().map(|(range, _)| range.start).eq(self
-            .text
-            .match_indices(CUSTOM_EMOJI_MARK)
-            .map(|(start, _)| start))
-        {
-            return self;
-        }
-        let mut keys = emoji.into_iter().map(|(_, key)| key);
-        let lines = markdown_lines(self.text(), &mut keys);
-        if keys.next().is_some() {
-            return self;
-        }
-        Draft::from_lines(&lines)
+        Draft::from_lines(&markdown_lines(text))
     }
 
     /// The HTML a browser or Office puts on the clipboard, when it has more than colors: an
     /// editor's colored code (VS Code) is better served by the plain text.
     pub fn from_pasted_html(html: &str) -> Option<PastedHtml> {
+        let spans = pasted_html_to_spans(html)?;
         let mut builder = SpanLines {
             images: Some(Vec::new()),
             pasted: true,
             ..SpanLines::default()
         };
-        builder.walk(&pasted_html_to_spans(html), &LineKind::Text, &[]);
+        builder.walk(&spans, &LineKind::Text, &[]);
         let images = builder.images.take().unwrap_or_default();
         let draft = Draft::from_lines(&builder.finish());
         let formatted = !images.is_empty()

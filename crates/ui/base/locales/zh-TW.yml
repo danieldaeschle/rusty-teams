@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "保留回音消除，停用其他效果"
     report: "每次通話結束後儲存測試報告"
     report_detail: "已去識別化，僅儲存在這台電腦上"
+    no_second_ringer: "無"
+    second_ringer: "次要響鈴裝置"
+    second_ringer_detail: "有來電時也在此裝置上響鈴"
+    second_ringer_missing: "%{device}（未連線）"
     soft_focus_high: "高"
     soft_focus_low: "低"
     soft_focus_medium: "中"
@@ -274,6 +278,8 @@ settings:
     scheduled_now: "依排程暫停中"
     end_manual: "結束手動暫停"
     schedule_error: "無法儲存每週暫停排程。"
+    turn_off_all: 關閉所有通知
+    turn_off_all_detail: "不顯示彈出通知、桌面通知，不播放音效、不響鈴，也沒有會議提醒或工作列閃爍。未讀標記會保留"
     flash_taskbar: 收到通知時閃爍工作列
     flash_taskbar_detail: "收到新訊息時持續提醒，直到開啟視窗"
     play_sounds: 收到通知時播放音效
@@ -345,6 +351,10 @@ settings:
     channel_posts_detail: "頻道「貼文」動態中的貼文排序方式"
     density: 訊息密度
     read_receipts: 已讀回條
+    status_icons: "訊息狀態圖示"
+    status_icons_detail: "您自己的訊息如何顯示已傳送和已讀"
+    status_icons_teams: "Teams (圓圈勾號和眼睛)"
+    status_icons_ticks: "勾號"
     message_actions: 按右鍵時顯示訊息動作
     muted_section: 在獨立區段顯示已靜音的項目
     enter_to: "撰寫訊息時，按下 Enter 鍵"
@@ -492,6 +502,7 @@ sign_out:
   title: "確定要登出嗎？"
   body: "%{app} 將重新啟動並從這台裝置移除此帳戶，包括登入狀態、快取的聊天、草稿與應用程式設定。您的聊天內容仍會保留在 Teams 中。"
   in_call: "您仍在通話中，登出將會掛斷通話。"
+  other_account: "以 %{typed} 登入時，會先將 %{signed_in} 從這台裝置登出。"
   demo: "示範模式下無法登出。"
   custom_session: "使用 --database 或 --endpoint 參數啟動時無法登出。"
   incomplete: "登出未完成。請重新啟動應用程式後再試一次。"
@@ -570,9 +581,11 @@ install:
   open_release: 開啟發佈頁面
   up_to_date: Rusty Teams 已是最新版本
   update_failed: "檢查更新失敗：%{detail}"
+  download_failed: "下載更新失敗：%{detail}"
 calls:
   notice:
     not_connected: 尚未連線至 Teams
+    already_in_call: "您已在通話中"
     call_elsewhere: "您已在另一個組織的通話中"
     read_only: 唯讀模式下無法使用通話功能
     not_callable: 此聊天無法撥打通話
@@ -769,6 +782,18 @@ calls:
     repeat: 重複
     details: 詳細資料
     details_placeholder: 新增詳細資料
+    location: "位置"
+    location_placeholder: "新增會議室或位置"
+    rooms: "會議室"
+    rooms_suggested: "建議"
+    rooms_browse: "瀏覽所有會議室"
+    rooms_loading: "正在載入會議室…"
+    rooms_failed: "無法載入會議室。您仍可輸入位置。"
+    rooms_none: "找不到會議室。您仍可輸入位置。"
+    room_available: "可用"
+    room_unavailable: "無法使用"
+    rooms_series_hint: "可用性僅針對第一次會議。會議室可能會拒絕沒有結束日期的系列會議。"
+    rooms_not_booked: "會議已建立,但未儲存到任何 Outlook 行事曆,因此會議室可能未預訂。%{url}"
     teams_link_added: 已加入 Teams 會議連結
     show_as: 顯示為
     show_as_free: 空閒
@@ -806,12 +831,11 @@ calls:
     layout_speaker: "演講者"
     layout_content: "專注於內容"
     in_this_call: "在通話中"
+    in_this_meeting: "在此會議中"
     group_organizers: "主辦人"
     group_presenters: "簡報者"
     group_attendees: "出席者"
     role_organizer: "主辦人"
-    role_presenter: "簡報者"
-    role_attendee: "出席者"
     level_good: "良好"
     level_poor: "欠佳"
     level_bad: "不良"
@@ -1108,6 +1132,32 @@ calendar:
     add_calendar: 新增行事曆
     my_calendars: 我的行事曆
     outlook_groups: 群組
+    people_calendars: "人員行事曆"
+    show_this_only: "只顯示此行事曆"
+    hide_calendar: "隱藏此行事曆"
+    people_not_saved: "變更未儲存到您的帳戶。"
+    person_not_loaded: "無法載入此行事曆。"
+    color: "色彩"
+    color_automatic: "自動"
+    color_custom: "自訂"
+    color_hue: "色調"
+    color_saturation: "飽和度"
+    color_brightness: "亮度"
+    move_up: "上移"
+    move_down: "下移"
+    move_to: "移至"
+    rename_group: "重新命名"
+    delete_group: "刪除"
+    delete_group_text: "將刪除群組 %{name}。"
+    new_group: "新增行事曆群組"
+    group_name: "群組名稱"
+    arrange_by_name: "依名稱排列"
+    add_from_directory: "從目錄新增"
+    add_from_directory_hint: "選取組織中的人員以查看其行事曆。"
+    add_other_calendar: "其他行事曆"
+    merge: "合併"
+    merge_tip: "在單一檢視中顯示所有選取的行事曆"
+    split_tip: "並排顯示行事曆"
     outlook_no_access: 無存取權限
     show_all: 全部顯示
     show_fewer: 顯示較少
@@ -1460,6 +1510,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "只顯示聊天以篩選聊天清單"
     filter_chat_list_by_meeting_chats_only: "只顯示會議聊天以篩選聊天清單"
     filter_chat_list_by_muted_chats_only: "只顯示已靜音聊天以篩選聊天清單"
+    mark_all_as_read: 全部標示為已讀
+    collapse_all_sections: 摺疊所有區段
     filter_chat_list_by_unread_chats_only: "只顯示未讀聊天以篩選聊天清單"
     find_in_chat: "在聊天中尋找"
     full_screen: "全螢幕"
@@ -1855,6 +1907,7 @@ composer:
     add_someone: "將某人新增至聊天"
     channel: "頻道"
     everyone: "通知聊天中的所有人"
+    not_in_chat: "不在此聊天中"
     suggestions: "建議"
     tag: "標籤"
     team: "團隊"
@@ -2617,6 +2670,7 @@ switcher:
   message_in_conversation: "於 %{conversation}"
   group_channels: "頻道"
   group_chat_subtitle: "群組聊天，共 %{count} 位參與者"
+  group_chat_with_member: "包含 %{name} 的群組聊天，共 %{count} 位參與者"
   group_chats: "聊天"
   group_messages: "訊息"
   group_people: "人員"

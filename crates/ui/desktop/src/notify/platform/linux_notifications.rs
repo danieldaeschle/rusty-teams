@@ -5,7 +5,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use zbus::Connection;
 use zbus::zvariant::{OwnedValue, Value};
 
@@ -62,6 +62,7 @@ enum Command {
         visible: Vec<BusNotification>,
         close: Vec<String>,
         withdraw: Vec<String>,
+        clear_history: bool,
     },
     Shutdown,
 }
@@ -120,6 +121,34 @@ impl History {
 
     fn logical_key(&self, dbus_id: u32) -> Option<&String> {
         self.logical_keys.get(&dbus_id)
+    }
+
+    /// Oldest first.
+    fn entries(&self) -> Vec<(String, u32)> {
+        self.order
+            .iter()
+            .filter_map(|key| Some((key.clone(), *self.by_replace.get(key)?)))
+            .collect()
+    }
+
+    /// Sends an entry to the back, so one the desktop keeps failing on does not starve the rest.
+    fn defer(&mut self, replace_key: &str) {
+        if self.by_replace.contains_key(replace_key) {
+            self.order.retain(|kept| kept != replace_key);
+            self.order.push_back(replace_key.to_owned());
+        }
+    }
+
+    /// Keeps the id for a retry but stops the entry from acting for its conversation: one the
+    /// desktop would not close was withdrawn or muted on purpose, so a click on it does nothing.
+    fn unroute(&mut self, replace_key: &str) {
+        if let Some(dbus_id) = self.by_replace.get(replace_key) {
+            self.logical_keys.remove(dbus_id);
+        }
+    }
+
+    fn unroute_all(&mut self) {
+        self.logical_keys.clear();
     }
 
     fn take(&mut self, replace_key: &str) -> Option<u32> {
@@ -235,14 +264,22 @@ impl DesktopNotifications {
     }
 
     /// Publishes `visible`, closes the notifications with the logical keys in `close`, and
-    /// withdraws from the desktop's history the notifications with the replace keys in `withdraw`.
-    pub fn sync(&self, visible: Vec<BusNotification>, close: Vec<String>, withdraw: Vec<String>) {
+    /// withdraws from the desktop's history the notifications with the replace keys in `withdraw`,
+    /// or all of them when `clear_history` is set.
+    pub fn sync(
+        &self,
+        visible: Vec<BusNotification>,
+        close: Vec<String>,
+        withdraw: Vec<String>,
+        clear_history: bool,
+    ) {
         if self
             .commands
             .send(Command::Sync {
                 visible,
                 close,
                 withdraw,
+                clear_history,
             })
             .is_err()
         {
@@ -382,26 +419,22 @@ async fn worker(
                 }
             } => {
                 if let Some(Ok(message)) = message {
-                    if let Ok((dbus_id, reason)) = message.body().deserialize::<(u32, u32)>() {
-                        history.forget(dbus_id, reason);
-                    }
-                    if let Some(event) = parse_closed(&message, &by_dbus) {
-                        let _ = events.send(event);
-                        waker.wake();
-                    }
+                    handle_closed(&message, &by_dbus, &mut history, &events, &waker);
                 }
             }
             _ = tokio::time::sleep(Duration::from_millis(40)) => {
                 let mut latest = None;
                 let mut close = Vec::new();
                 let mut withdraw = Vec::new();
+                let mut clear_history = false;
                 loop {
                     match commands.try_recv() {
                         Ok(Command::Shutdown) | Err(TryRecvError::Disconnected) => return,
                         Err(TryRecvError::Empty) => break,
-                        Ok(Command::Sync { visible, close: closing, withdraw: withdrawing }) => {
+                        Ok(Command::Sync { visible, close: closing, withdraw: withdrawing, clear_history: clear }) => {
                             close.extend(closing);
                             withdraw.extend(withdrawing);
+                            clear_history |= clear;
                             latest = Some(visible);
                         }
                     }
@@ -414,9 +447,15 @@ async fn worker(
                             by_dbus: &mut by_dbus,
                             history: &mut history,
                         },
+                        Signals {
+                            closed: &mut closed_stream,
+                            events: &events,
+                            waker: &waker,
+                        },
                         visible,
                         close,
                         withdraw,
+                        clear_history,
                         supports_inline_reply,
                         supports_body_markup,
                     )
@@ -433,12 +472,48 @@ struct Tables<'a> {
     history: &'a mut History,
 }
 
+/// What `apply_sync` must keep reading while it closes notifications.
+struct Signals<'a> {
+    closed: &'a mut Option<zbus::MessageStream>,
+    events: &'a Sender<NotificationEvent>,
+    waker: &'a Waker,
+}
+
+fn handle_closed(
+    message: &zbus::Message,
+    by_dbus: &HashMap<u32, String>,
+    history: &mut History,
+    events: &Sender<NotificationEvent>,
+    waker: &Waker,
+) {
+    if let Ok((dbus_id, reason)) = message.body().deserialize::<(u32, u32)>() {
+        history.forget(dbus_id, reason);
+    }
+    if let Some(event) = parse_closed(message, by_dbus) {
+        let _ = events.send(event);
+        waker.wake();
+    }
+}
+
+/// Every close makes the desktop send `NotificationClosed`. The stream stops reading the
+/// socket once 32 of them are queued, which would leave the next close without its reply.
+fn drain_closed(signals: &mut Signals<'_>, by_dbus: &HashMap<u32, String>, history: &mut History) {
+    let Some(stream) = signals.closed.as_mut() else {
+        return;
+    };
+    while let Some(Some(Ok(message))) = stream.next().now_or_never() {
+        handle_closed(&message, by_dbus, history, signals.events, signals.waker);
+    }
+}
+
 async fn apply_sync(
     connection: &Connection,
     tables: Tables<'_>,
+    mut signals: Signals<'_>,
     visible: Vec<BusNotification>,
     close: Vec<String>,
     withdraw: Vec<String>,
+    clear_history: bool,
     supports_inline_reply: bool,
     supports_body_markup: bool,
 ) {
@@ -453,6 +528,7 @@ async fn apply_sync(
             .find(|(_, published)| published.logical_key == logical)
             .map(|(key, published)| (key.clone(), published.dbus_id))
         {
+            drain_closed(&mut signals, by_dbus, history);
             let _ = close_notification(connection, dbus_id).await;
             by_dbus.remove(&dbus_id);
             by_replace.remove(&replace_key);
@@ -475,9 +551,40 @@ async fn apply_sync(
             false
         }
     });
+    if clear_history {
+        // An id the desktop failed to close stays, so turning the switch on again retries it.
+        // A desktop that fails twice in a row is not answering: stop so it cannot hold the worker.
+        history.unroute_all();
+        let mut failed_in_a_row = 0;
+        let deadline = Instant::now() + CLEAR_BUDGET;
+        for (replace_key, dbus_id) in history.entries() {
+            drain_closed(&mut signals, by_dbus, history);
+            if history.get(&replace_key) != Some(dbus_id) {
+                continue;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            if close_notification(connection, dbus_id).await.is_ok() {
+                history.take(&replace_key);
+                failed_in_a_row = 0;
+            } else {
+                history.defer(&replace_key);
+                failed_in_a_row += 1;
+                if failed_in_a_row == CLEAR_GIVE_UP {
+                    break;
+                }
+            }
+        }
+    }
     for replace_key in withdraw {
-        if let Some(dbus_id) = history.take(&replace_key) {
-            let _ = close_notification(connection, dbus_id).await;
+        drain_closed(&mut signals, by_dbus, history);
+        if let Some(dbus_id) = history.get(&replace_key) {
+            if close_notification(connection, dbus_id).await.is_ok() {
+                history.take(&replace_key);
+            } else {
+                history.unroute(&replace_key);
+            }
         }
     }
     for note in visible {
@@ -537,16 +644,27 @@ async fn get_capabilities(connection: &Connection) -> Result<Vec<String>, String
         .map_err(|error| error.to_string())
 }
 
+/// A desktop that never answers must not stall the worker, so a close gives up after this.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Clearing the history stops after this many failed closes in a row.
+const CLEAR_GIVE_UP: u32 = 2;
+
+/// Clearing the history stops once this long has passed, however the closes went. What is left
+/// stays retained, so turning the switch on again picks it up.
+const CLEAR_BUDGET: Duration = Duration::from_secs(10);
+
 async fn close_notification(connection: &Connection, id: u32) -> Result<(), String> {
-    connection
-        .call_method(
-            Some(SERVICE),
-            PATH,
-            Some(INTERFACE),
-            "CloseNotification",
-            &id,
-        )
+    let call = connection.call_method(
+        Some(SERVICE),
+        PATH,
+        Some(INTERFACE),
+        "CloseNotification",
+        &id,
+    );
+    tokio::time::timeout(CLOSE_TIMEOUT, call)
         .await
+        .map_err(|_| "CloseNotification timed out".to_string())?
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
@@ -754,6 +872,40 @@ pub fn notifications_inhibited() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_history_lists_every_retained_entry_until_each_is_taken() {
+        let mut history = History::default();
+        history.keep("conversation:a".into(), 1, "message:a".into());
+        history.keep("conversation:b".into(), 2, "message:b".into());
+        let mut entries = history.entries();
+        entries.sort();
+        assert_eq!(
+            entries,
+            [
+                ("conversation:a".to_string(), 1),
+                ("conversation:b".to_string(), 2)
+            ]
+        );
+        history.defer("conversation:a");
+        assert_eq!(history.entries()[0].0, "conversation:b");
+        history.take("conversation:a");
+        assert_eq!(history.entries(), [("conversation:b".to_string(), 2)]);
+    }
+
+    #[test]
+    fn an_unrouted_entry_is_kept_for_a_retry_but_no_longer_acts() {
+        let mut history = History::default();
+        history.keep("conversation:a".into(), 1, "message:a".into());
+        history.keep("conversation:b".into(), 2, "message:b".into());
+        history.unroute("conversation:a");
+        assert_eq!(history.get("conversation:a"), Some(1));
+        assert!(history.logical_key(1).is_none());
+        assert!(history.logical_key(2).is_some());
+        history.unroute_all();
+        assert!(history.logical_key(2).is_none());
+        assert_eq!(history.get("conversation:b"), Some(2));
+    }
 
     #[test]
     fn a_late_avatar_does_not_reannounce_a_message_but_new_content_does() {

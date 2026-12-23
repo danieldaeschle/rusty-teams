@@ -78,6 +78,21 @@ impl CalendarState {
         cx.notify();
     }
 
+    fn calendar_change_ended(&mut self, event_id: &str) {
+        self.calendar_changes_in_flight.remove(event_id);
+        *self
+            .calendar_changes_ended
+            .entry(event_id.to_owned())
+            .or_default() += 1;
+    }
+
+    pub(crate) fn calendar_changes_ended(&self, event_id: &str) -> u64 {
+        self.calendar_changes_ended
+            .get(event_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
     /// Shows the change at once and takes it back when Outlook refuses it.
     pub fn change_calendar_event(
         &mut self,
@@ -106,7 +121,7 @@ impl CalendarState {
             (event.show_as, event.reminder, event.categories.clone());
         self.edit_calendar_event(&event_id, |event| change.apply(event), cx);
         let Some(launcher) = launcher else {
-            self.calendar_changes_in_flight.remove(&event_id);
+            self.calendar_change_ended(&event_id);
             return;
         };
         let ical_uid = lookup_uid(event);
@@ -121,7 +136,7 @@ impl CalendarState {
         cx.spawn(async move |this, cx| {
             let outcome = saved.await.unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |state, cx| {
-                state.calendar_changes_in_flight.remove(&event_id);
+                state.calendar_change_ended(&event_id);
                 let Err(error) = outcome else {
                     // Details read while the change was on its way may have put the old value back.
                     state.edit_calendar_event(&event_id, |event| change.apply(event), cx);

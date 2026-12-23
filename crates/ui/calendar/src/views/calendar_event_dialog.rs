@@ -119,7 +119,12 @@ impl EventPeek {
         let expanded = calendar.read(cx).calendar_prefs.open_expanded;
         let watched = state.clone();
         // The grid holds the details, `AppState` the agenda and the people.
-        let calendar_observation = cx.observe(&calendar, |this, _, cx| {
+        let calendar_observation = cx.observe(&calendar, |this, calendar, cx| {
+            // The card has its own copy of what the person changed or no longer shares.
+            if calendar.read(cx).people_calendars.outdated(&this.event) {
+                this.close(cx);
+                return;
+            }
             this.pull_event(cx);
             this.request_avatars(cx);
             cx.notify();
@@ -451,13 +456,10 @@ impl EventPeek {
     }
 
     fn respond_series_master(&mut self, reply: Reply, cx: &mut Context<Self>) {
-        let Some(master) = self.event.series_master_id.clone() else {
-            self.respond(reply, cx);
-            return;
-        };
+        let occurrence = self.event.clone();
         let comment = self.reply_comment(cx);
         self.calendar.update(cx, |state, cx| {
-            state.respond_to_event(&master, reply, &comment, cx)
+            state.respond_to_series(&occurrence, reply, &comment, cx)
         });
         self.close(cx);
     }
@@ -1393,9 +1395,11 @@ fn event_detail_score(event: &CalendarEvent) -> u8 {
 fn peek_when_label(event: &CalendarEvent) -> String {
     let start = Zone::Local.at(event.start);
     let end = Zone::Local.at(event.end);
-    if is_effective_all_day(event, *start.offset()) {
+    // Each end in its own offset, as the grid: a block across a daylight saving switch
+    // is all day there too.
+    if is_effective_all_day(event, chrono::Local) {
         let day_label = app_base::format::weekday_date_year_label;
-        let (start, end) = all_day_dates(event, *start.offset());
+        let (start, end) = all_day_dates(event, chrono::Local);
         if end > start + chrono::Duration::days(1) {
             return format!(
                 "{} · {} - {}",
@@ -1736,11 +1740,21 @@ impl Render for EventPeek {
 
 pub fn open_calendar_event(
     state: Entity<CalendarState>,
-    event: CalendarEvent,
+    mut event: CalendarEvent,
     _: &mut Window,
     cx: &mut App,
 ) {
-    state.update(cx, |state, cx| state.request_calendar_event_peek(event, cx));
+    state.update(cx, |state, cx| {
+        // Side by side a colleague's entry carries no name; its card has to say whose it is.
+        if event.calendar_name.is_none() {
+            let people = &state.people_calendars.list.people;
+            event.calendar_name = people
+                .iter()
+                .find(|person| event.calendar_id.as_deref() == Some(&person.id))
+                .map(|person| person.name.clone());
+        }
+        state.request_calendar_event_peek(event, cx)
+    });
 }
 
 #[cfg(test)]

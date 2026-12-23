@@ -72,6 +72,10 @@ settings:
     music_mode_detail: "Ponechá potlačenie ozveny, ostatné vypne"
     report: "Po každom hovore uložiť testovaciu správu"
     report_detail: "Anonymizované údaje, zostávajú v tomto počítači"
+    no_second_ringer: "Žiadne"
+    second_ringer: "Sekundárne zvonenie"
+    second_ringer_detail: "Pri prichádzajúcom hovore zvoní aj tu"
+    second_ringer_missing: "%{device} (nepripojené)"
     soft_focus_high: "Vysoká"
     soft_focus_low: "Nízka"
     soft_focus_medium: "Stredná"
@@ -274,6 +278,8 @@ settings:
     scheduled_now: "Pozastavené podľa plánu"
     end_manual: "Ukončiť manuálnu pauzu"
     schedule_error: "Týždennú pauzu sa nepodarilo uložiť."
+    turn_off_all: Vypnúť všetky upozornenia
+    turn_off_all_detail: "Žiadne vyskakovacie upozornenia, upozornenia na ploche, zvuky, zvonenie, pripomienky schôdzí ani blikanie panela úloh. Značky neprečítaných zostávajú"
     flash_taskbar: Pri prijatí upozornenia zabliká ikona na paneli úloh
     flash_taskbar_detail: "Pri nových správach, kým neotvoríte okno"
     play_sounds: Prehrávať zvuky pri upozorneniach
@@ -345,6 +351,10 @@ settings:
     channel_posts_detail: "Poradie príspevkov v kanáli"
     density: Hustota správ
     read_receipts: Potvrdenia o prečítaní
+    status_icons: "Ikony stavu správ"
+    status_icons_detail: "Ako vaše vlastné správy ukazujú, že boli odoslané a videné"
+    status_icons_teams: "Teams (krúžok a oko)"
+    status_icons_ticks: "Začiarknutia"
     message_actions: Zobraziť akcie správy po kliknutí pravým tlačidlom
     muted_section: Zobrazovať stíšené položky v samostatnej sekcii
     enter_to: "Pri písaní správy stlačením klávesu Enter"
@@ -492,6 +502,7 @@ sign_out:
   title: "Odhlásiť sa?"
   body: "Aplikácia %{app} sa reštartuje a odstráni tento účet zo zariadenia vrátane prihlásenia, uložených chatov, konceptov a nastavení aplikácie. Vaše chaty zostanú v Teams."
   in_call: "Stále ste v hovore. Odhlásením sa hovor ukončí."
+  other_account: "Ak sa prihlásite ako %{typed}, %{signed_in} sa najprv odhlási z tohto zariadenia."
   demo: "V demo režime sa nemožno odhlásiť."
   custom_session: "Odhlásenie nie je dostupné, keď aplikácia beží s parametrom --database alebo --endpoint."
   incomplete: "Odhlásenie sa nedokončilo. Reštartujte aplikáciu a skúste to znova."
@@ -570,9 +581,11 @@ install:
   open_release: Otvoriť vydanie
   up_to_date: Rusty Teams je aktuálny
   update_failed: "Kontrola aktualizácií zlyhala: %{detail}"
+  download_failed: "Sťahovanie aktualizácie zlyhalo: %{detail}"
 calls:
   notice:
     not_connected: Zatiaľ nie ste pripojení k Teams
+    already_in_call: "Už ste v hovore"
     call_elsewhere: "Už ste v hovore v inej organizácii"
     read_only: Hovory sú v režime iba na čítanie vypnuté
     not_callable: Z tohto chatu nemožno uskutočniť hovor
@@ -769,6 +782,18 @@ calls:
     repeat: Opakovanie
     details: Podrobnosti
     details_placeholder: Pridať podrobnosti
+    location: "Miesto"
+    location_placeholder: "Pridať miestnosť alebo miesto"
+    rooms: "Miestnosti"
+    rooms_suggested: "Návrhy"
+    rooms_browse: "Prehľadávať všetky miestnosti"
+    rooms_loading: "Načítavajú sa miestnosti…"
+    rooms_failed: "Miestnosti sa nepodarilo načítať. Miesto môžete stále zadať."
+    rooms_none: "Nenašli sa žiadne miestnosti. Miesto môžete stále zadať."
+    room_available: "Dostupná"
+    room_unavailable: "Nedostupná"
+    rooms_series_hint: "Dostupnosť platí pre prvú schôdzu. Miestnosť môže odmietnuť sériu bez dátumu ukončenia."
+    rooms_not_booked: "Schôdza bola vytvorená, ale neuložila sa do žiadneho kalendára Outlook, takže miestnosti nemusia byť rezervované. %{url}"
     teams_link_added: Odkaz na schôdzku Teams bol pridaný
     show_as: Zobraziť ako
     show_as_free: Voľný
@@ -806,12 +831,11 @@ calls:
     layout_speaker: "Rečník"
     layout_content: "Zamerať sa na obsah"
     in_this_call: "V tomto hovore"
+    in_this_meeting: "Na tejto schôdzi"
     group_organizers: "Organizátori"
     group_presenters: "Prezentujúci"
     group_attendees: "Účastníci"
     role_organizer: "Organizátor"
-    role_presenter: "Prezentujúci"
-    role_attendee: "Účastník"
     level_good: "Dobrá"
     level_poor: "Slabá"
     level_bad: "Zlá"
@@ -1108,6 +1132,32 @@ calendar:
     add_calendar: Pridať kalendár
     my_calendars: Moje kalendáre
     outlook_groups: Skupiny
+    people_calendars: "Kalendáre ľudí"
+    show_this_only: "Zobraziť iba tento"
+    hide_calendar: "Skryť tento kalendár"
+    people_not_saved: "Zmena sa neuložila do vášho konta."
+    person_not_loaded: "Tento kalendár sa nepodarilo načítať."
+    color: "Farba"
+    color_automatic: "Automaticky"
+    color_custom: "Vlastná"
+    color_hue: "Odtieň"
+    color_saturation: "Sýtosť"
+    color_brightness: "Jas"
+    move_up: "Posunúť nahor"
+    move_down: "Posunúť nadol"
+    move_to: "Presunúť do"
+    rename_group: "Premenovať"
+    delete_group: "Odstrániť"
+    delete_group_text: "Skupina %{name} sa odstráni."
+    new_group: "Nová skupina kalendárov"
+    group_name: "Názov skupiny"
+    arrange_by_name: "Usporiadať podľa názvu"
+    add_from_directory: "Pridať z adresára"
+    add_from_directory_hint: "Vyberte ľudí zo svojej organizácie a zobrazte ich kalendáre."
+    add_other_calendar: "Iné kalendáre"
+    merge: "Zlúčiť"
+    merge_tip: "Zobraziť všetky vybrané kalendáre v jednom zobrazení"
+    split_tip: "Zobraziť kalendáre vedľa seba"
     outlook_no_access: Bez prístupu
     show_all: Zobraziť všetko
     show_fewer: Zobraziť menej
@@ -1460,6 +1510,8 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filtrovať zoznam iba na chaty"
     filter_chat_list_by_meeting_chats_only: "Filtrovať zoznam iba na chaty schôdzí"
     filter_chat_list_by_muted_chats_only: "Filtrovať zoznam iba na stlmené chaty"
+    mark_all_as_read: Označiť všetko ako prečítané
+    collapse_all_sections: Zbaliť všetky sekcie
     filter_chat_list_by_unread_chats_only: "Filtrovať zoznam iba na neprečítané chaty"
     find_in_chat: "Hľadať v chate"
     full_screen: "Celá obrazovka"
@@ -1855,6 +1907,7 @@ composer:
     add_someone: "Pridať niekoho do chatu"
     channel: "Kanál"
     everyone: "Upozorniť všetkých v chate"
+    not_in_chat: "Nie je v tomto chate"
     suggestions: "Návrhy"
     tag: "Značka"
     team: "Tím"
@@ -2617,6 +2670,7 @@ switcher:
   message_in_conversation: "v konverzácii %{conversation}"
   group_channels: "Kanály"
   group_chat_subtitle: "Skupinový chat, %{count} účastníkov"
+  group_chat_with_member: "Skupinový chat, v ktorom je %{name}, %{count} účastníkov"
   group_chats: "Chaty"
   group_messages: "Správy"
   group_people: "Ľudia"

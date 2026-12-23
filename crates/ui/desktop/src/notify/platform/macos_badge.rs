@@ -1,8 +1,12 @@
 use std::cell::Cell;
 
-use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::{NSApplication, NSDockTile};
-use objc2_foundation::NSString;
+use objc2::{AnyThread, MainThreadMarker, rc::Retained};
+use objc2_app_kit::{NSApplication, NSDockTile, NSImage};
+use objc2_foundation::{NSBundle, NSData, NSString};
+
+/// The artwork of the bundle icon, with the margin macOS icons have.
+const DOCK_ICON_PNG: &[u8] =
+    include_bytes!("../../../../../app/assets/icon/teams-rust-macos-1024.png");
 
 pub struct LauncherBadge {
     tile: Retained<NSDockTile>,
@@ -34,6 +38,22 @@ impl Drop for LauncherBadge {
     fn drop(&mut self) {
         self.tile.setBadgeLabel(None);
     }
+}
+
+/// Run outside an `.app` (`cargo run`), the Dock shows a generic executable icon:
+/// show the app icon instead. A bundled app keeps the icon from its bundle.
+pub fn set_unbundled_dock_icon() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if NSBundle::mainBundle().bundleIdentifier().is_some() {
+        return;
+    }
+    let data = NSData::with_bytes(DOCK_ICON_PNG);
+    let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+        return;
+    };
+    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
 }
 
 fn label(count: usize) -> Option<Retained<NSString>> {

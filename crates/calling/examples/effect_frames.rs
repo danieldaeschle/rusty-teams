@@ -8,7 +8,7 @@
 //!
 //! Replay mode (measures `#1334` Step 1 metrics through `MaskSource` + propagate + refine + CPU/GPU composite):
 //!   effect_frames --replay <clip_or_dir> [<out_dir>]
-//!     [--model mediapipe|modnet-small|modnet-large|all]
+//!     [--model mediapipe|pp-humanseg|all]
 //!     [--device auto|cpu|gpu]
 //!     [--picture <png or jpg>]
 //!     [--latency-ms <ms>]
@@ -38,7 +38,7 @@ use calling::mask::Mask;
 use calling::matte::{Planes, refine, tighten_edges};
 use calling::motion::{LumaGrid, propagate};
 use calling::segmentation::FixedSegmenter;
-use calling::segmentation::model::{MEDIAPIPE, MODNET_LARGE, MODNET_SMALL, ModelSpec};
+use calling::segmentation::model::{MEDIAPIPE, ModelSpec, PP_HUMANSEG};
 use calling::segmentation::runtime::{Device, gpu_available};
 use calling::video_quality::VideoQuality;
 use libwebrtc::native::yuv_helper::i420_to_abgr;
@@ -406,11 +406,9 @@ fn picture(path: Option<&Path>) -> Arc<BackgroundPicture> {
 
 fn selected_models(flag: &str) -> Vec<ModelSpec> {
     match flag {
-        "baseline" => vec![MEDIAPIPE, MODNET_SMALL],
+        "baseline" | "all" => vec![MEDIAPIPE, PP_HUMANSEG],
+        "pp-humanseg" => vec![PP_HUMANSEG],
         "mediapipe" | "mediapipe-256x144" => vec![MEDIAPIPE],
-        "modnet-small" | "modnet-320x192" => vec![MODNET_SMALL],
-        "modnet-large" | "modnet-512x288" => vec![MODNET_LARGE],
-        "all" => vec![MEDIAPIPE, MODNET_SMALL, MODNET_LARGE],
         other => panic!("unknown --model {other}"),
     }
 }
@@ -573,7 +571,11 @@ fn replay_clip(
         saw_valid_mask = true;
 
         let prop_t0 = Instant::now();
-        let mut shown = propagate(masks.mask(), masks.reference(), &LumaGrid::of(frame));
+        let mut shown = if masks.is_current() {
+            masks.mask().clone()
+        } else {
+            propagate(masks.mask(), masks.reference(), &LumaGrid::of(frame))
+        };
         tighten_edges(&mut shown);
         let propagate_ms = prop_t0.elapsed().as_secs_f64() * 1000.0;
 
@@ -792,7 +794,7 @@ fn run_legacy(
     } else {
         Device::Cpu { threads: 4 }
     };
-    let mut model = FixedSegmenter::new(MODNET_LARGE, device)
+    let mut model = FixedSegmenter::new(PP_HUMANSEG, device)
         .or_else(|_| FixedSegmenter::new(MEDIAPIPE, Device::Cpu { threads: 4 }))
         .expect("model");
     let settings = Arc::new(BlurSettings::default());
