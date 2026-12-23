@@ -11,6 +11,8 @@ pub mod switcher;
 mod switcher_people;
 mod switcher_rows;
 pub mod switcher_server;
+mod switcher_start;
+mod switcher_start_rows;
 
 pub(crate) use app_ui_kit::widgets;
-pub(crate) use app_widgets::views::{app_hooks, avatar, proposal_parts};
+pub(crate) use app_widgets::views::{app_hooks, avatar, proposal_parts, shortcuts};

@@ -1780,8 +1780,10 @@ mod tests {
     #[test]
     fn existing_chat_is_found_only_for_one_on_one() {
         let chats = chats();
-        let found = existing_one_on_one(&chats, Some(&me()), "ann").map(|chat| chat.id.as_str());
-        assert_eq!(found, Some("old"));
+        for user_id in ["ann", "ANN"] {
+            let found = existing_one_on_one(&chats, Some(&me()), user_id);
+            assert_eq!(found.map(|chat| chat.id.as_str()), Some("old"), "{user_id}");
+        }
         assert!(existing_one_on_one(&chats, Some(&me()), "cid").is_none());
     }
 

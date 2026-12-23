@@ -2745,6 +2745,7 @@ switcher:
   group_chats: "Chaty"
   group_messages: "Správy"
   group_people: "Ľudia"
+  group_suggestions: "Návrhy"
   hint_close: "Esc na zatvorenie"
   hint_open: "Enter na otvorenie"
   hint_select: "Šípky na výber"

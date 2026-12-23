@@ -2745,6 +2745,7 @@ switcher:
   group_chats: "聊天"
   group_messages: "訊息"
   group_people: "人員"
+  group_suggestions: "建議"
   hint_close: "Esc 關閉"
   hint_open: "Enter 開啟"
   hint_select: "方向鍵選取"

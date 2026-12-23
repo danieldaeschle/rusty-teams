@@ -2745,6 +2745,7 @@ switcher:
   group_chats: "Чати"
   group_messages: "Повідомлення"
   group_people: "Люди"
+  group_suggestions: "Пропозиції"
   hint_close: "Esc — закрити"
   hint_open: "Enter — відкрити"
   hint_select: "Стрілки — вибрати"

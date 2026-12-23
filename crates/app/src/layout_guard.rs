@@ -181,6 +181,7 @@ pub(crate) mod frames {
     use crate::settings::{item_selector, label, label_selector, metrics};
     use crate::settings_section::SettingsSection;
     use crate::user_activity::UserInput;
+    use crate::views::actions::OpenSwitcher;
     use crate::views::activity_panel::ACTIVITY_PROPOSALS_TAG;
     use crate::views::call_mic_meter::MIC_LEVEL_TAG;
     use crate::views::call_transcript::TranscriptPanel;
@@ -2464,6 +2465,40 @@ pub(crate) mod frames {
             visual.debug_bounds(SHOW_APPS_TAG).is_none(),
             "no menu button when wide"
         );
+    }
+
+    #[gpui_kit::test]
+    fn search_finds_in_the_open_chat_only_while_it_shows(cx: &mut TestAppContext) {
+        const FIND_ROW: &str = "switcher/find";
+        const SEARCH_CARD: &str = "switcher/card";
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some("shell/islands/main"));
+
+        visual.dispatch_action(OpenSwitcher);
+        collect(&mut visual, Some(FIND_ROW));
+        let row = visual.debug_bounds(FIND_ROW).expect("find row rendered");
+        visual.simulate_click(row.center(), Default::default());
+        collect(&mut visual, Some(FIND_PANEL_TAG));
+        assert!(visual.debug_bounds(SEARCH_CARD).is_none(), "search closed");
+
+        visual.dispatch_action(OpenSwitcher);
+        collect(&mut visual, Some(SEARCH_CARD));
+        visual.dispatch_action(FindInChat);
+        collect(&mut visual, Some(FIND_PANEL_TAG));
+        assert!(
+            visual.debug_bounds(SEARCH_CARD).is_none(),
+            "the find shortcut closes search too"
+        );
+
+        visual.dispatch_action(OpenCalendar);
+        collect(&mut visual, Some(CALENDAR));
+        visual.dispatch_action(OpenSwitcher);
+        collect(&mut visual, Some(SEARCH_CARD));
+        assert!(visual.debug_bounds(FIND_ROW).is_none(), "no chat to search");
+        visual.dispatch_action(FindInChat);
+        collect(&mut visual, Some(SEARCH_CARD));
     }
 
     #[gpui_kit::test]

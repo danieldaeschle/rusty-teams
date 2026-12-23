@@ -1192,9 +1192,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.switcher.take().is_some() {
-            self.restore_focus(window, cx);
-            cx.notify();
+        if self.close_switcher(window, cx) {
             return;
         }
         self.close_lightbox(window, cx);
@@ -1220,16 +1218,40 @@ impl AppShell {
                         this.state
                             .update(cx, |state, cx| state.open_chat_with(&user_id, cx));
                     }
-                    SwitcherEvent::Close => {}
+                    SwitcherEvent::FindInConversation | SwitcherEvent::Close => {}
                 }
-                this.switcher = None;
-                this.restore_focus(window, cx);
-                cx.notify();
+                this.close_switcher(window, cx);
+                if matches!(event, SwitcherEvent::FindInConversation) {
+                    this.open_find(window, cx);
+                }
             },
         )
         .detach();
         self.switcher = Some(switcher);
         cx.notify();
+    }
+
+    /// False when it was not open.
+    fn close_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let was_open = self.switcher.take().is_some();
+        if was_open {
+            self.restore_focus(window, cx);
+            cx.notify();
+        }
+        was_open
+    }
+
+    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        // A quick view closes below and uncovers the chat.
+        if state.quick_view.is_some() || state.conversation_on_screen().is_some() {
+            self.close_switcher(window, cx);
+        }
+        self.close_lightbox(window, cx);
+        self.state
+            .update(cx, |state, cx| state.close_quick_view(cx));
+        self.conversation
+            .update(cx, |conversation, cx| conversation.open_find(window, cx));
     }
 
     fn open_message(
@@ -1996,11 +2018,7 @@ impl Render for AppShell {
                     .update(cx, |sidebar, cx| sidebar.show_chats(cx));
             }))
             .on_action(cx.listener(|this, _: &FindInChat, window, cx| {
-                this.close_lightbox(window, cx);
-                this.state
-                    .update(cx, |state, cx| state.close_quick_view(cx));
-                this.conversation
-                    .update(cx, |conversation, cx| conversation.open_find(window, cx));
+                this.open_find(window, cx);
             }))
             .on_action(cx.listener(|this, _: &PopOutSelectedChat, _, cx| {
                 let selected = this.state.read(cx).selection.clone();

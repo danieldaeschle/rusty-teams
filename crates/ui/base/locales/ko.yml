@@ -2745,6 +2745,7 @@ switcher:
   group_chats: "채팅"
   group_messages: "메시지"
   group_people: "사용자"
+  group_suggestions: "제안"
   hint_close: "Esc 키로 닫기"
   hint_open: "Enter 키로 열기"
   hint_select: "화살표 키로 선택"

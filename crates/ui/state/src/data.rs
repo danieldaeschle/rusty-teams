@@ -805,16 +805,31 @@ pub fn others(chat: &ChatRecord, me: Option<&Person>) -> Vec<(Option<String>, St
 }
 
 pub fn one_on_one_bot(chat: &ChatRecord, me: Option<&Person>) -> Option<(Option<String>, String)> {
+    let partner = one_on_one_partner(chat, me)?;
+    let user_id = partner.user_id.as_deref().filter(|id| is_bot_id(id))?;
+    Some((Some(user_id.to_owned()), partner.display_name.clone()))
+}
+
+/// The person of a 1:1 chat, None for a bot.
+pub fn one_on_one_person(chat: &ChatRecord, me: Option<&Person>) -> Option<Person> {
+    let partner = one_on_one_partner(chat, me)?;
+    let user_id = partner.user_id.as_deref().filter(|id| !is_bot_id(id))?;
+    Some(Person {
+        user_id: user_id.to_owned(),
+        display_name: partner.display_name.clone(),
+    })
+}
+
+fn one_on_one_partner<'a>(
+    chat: &'a ChatRecord,
+    me: Option<&'a Person>,
+) -> Option<&'a store::MemberRecord> {
     if !is_one_on_one(chat) {
         return None;
     }
-    let mut iter = other_members(chat, me);
-    let first = iter.next()?;
-    if iter.next().is_some() {
-        return None;
-    }
-    let user_id = first.user_id.as_deref().filter(|id| is_bot_id(id))?;
-    Some((Some(user_id.to_owned()), first.display_name.clone()))
+    let mut members = other_members(chat, me);
+    let partner = members.next()?;
+    members.next().is_none().then_some(partner)
 }
 
 pub fn existing_one_on_one<'chats>(
@@ -824,7 +839,9 @@ pub fn existing_one_on_one<'chats>(
 ) -> Option<&'chats ChatRecord> {
     chats.iter().find(|chat| {
         is_one_on_one(chat)
-            && other_members(chat, me).any(|member| member.user_id.as_deref() == Some(user_id))
+            && other_members(chat, me)
+                .filter_map(|member| member.user_id.as_deref())
+                .any(|member| member.eq_ignore_ascii_case(user_id))
     })
 }
 

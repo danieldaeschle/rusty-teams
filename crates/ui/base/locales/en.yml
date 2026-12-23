@@ -2745,6 +2745,7 @@ switcher:
   group_chats: "Chats"
   group_messages: "Messages"
   group_people: "People"
+  group_suggestions: "Suggestions"
   hint_close: "Esc to close"
   hint_open: "Enter to open"
   hint_select: "Arrows to select"

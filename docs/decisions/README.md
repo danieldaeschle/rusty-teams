@@ -87,6 +87,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0077](0077-prepare-the-meeting-join-in-the-preview.md) | Prepare the meeting join in the preview, connect media with the click |
 | [0078](0078-windows-converts-call-audio-for-other-output-formats.md) | Windows converts the call audio for output formats WebRTC does not open |
 | [0079](0079-gpu-compositor-recovery.md) | GPU camera compositor recovery, overlap serialization and observability |
+| [0080](0080-search-opens-with-people-and-recent-searches.md) | Search opens with people and recent searches from this device |
 | [0081](0081-new-meeting-options.md) | What the new meeting form sends when an option is left alone |
 | [0082](0082-nightly-update-channel.md) | Nightly update channel follows the running build and never downgrades |
 | [0083](0083-mcp-calendar-details-permission.md) | MCP calendar details have their own permission |

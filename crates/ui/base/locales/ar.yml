@@ -2745,6 +2745,7 @@ switcher:
   group_chats: "محادثات"
   group_messages: "رسائل"
   group_people: "أشخاص"
+  group_suggestions: "اقتراحات"
   hint_close: "Esc للإغلاق"
   hint_open: "Enter للفتح"
   hint_select: "الأسهم للاختيار"

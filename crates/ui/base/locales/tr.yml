@@ -2745,6 +2745,7 @@ switcher:
   group_chats: Sohbetler
   group_messages: İletiler
   group_people: Kişiler
+  group_suggestions: Öneriler
   hint_close: Kapatmak için Esc
   hint_open: Açmak için Enter
   hint_select: Seçmek için ok tuşları

@@ -208,7 +208,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, OutsideTextFields, "Remove all filters in the chat list", "ctrl-alt-z", None, ClearChatFilters),
     shortcut!(Navigation, Global, MARK_ALL_READ_LABEL, "shift-escape", None, MarkAllRead),
     shortcut!(Navigation, OutsideMacTextFields, COLLAPSE_ALL_LABEL, "alt-q", None, CollapseAllSections),
-    shortcut!(Composer, GlobalOverTextFields, "Find in chat", "ctrl-f", Some("cmd-f"), FindInChat),
+    shortcut!(Composer, GlobalOverTextFields, FIND_IN_CHAT_LABEL, "ctrl-f", Some("cmd-f"), FindInChat),
     shortcut!(Composer, Global, "Reply to the message under the pointer", "alt-r", None, ReplyToHovered),
     shortcut!(Composer, Global, "Reply to the last message", "alt-shift-r", None, ReplyToLastMessage),
     shortcut!(Composer, Composer, "Edit last message", "ctrl-up", Some("cmd-up"), EditLastMessage),
@@ -336,6 +336,7 @@ pub fn label_text(label: &str) -> String {
 }
 
 pub const MARK_ALL_READ_LABEL: &str = "Mark all as read";
+pub const FIND_IN_CHAT_LABEL: &str = "Find in chat";
 pub const COLLAPSE_ALL_LABEL: &str = "Collapse all sections";
 pub const PUSH_TO_TALK_LABEL: &str = "Hold to talk while muted";
 
@@ -424,7 +425,22 @@ pub fn shortcuts_in(group: Group) -> impl Iterator<Item = &'static Shortcut> {
 
 #[cfg(test)]
 mod tests {
-    use super::{OUTSIDE_TEXT_FIELD_CONTEXT, TEXT_FIELD_CONTEXT, contexts_for};
+    use super::{
+        COLLAPSE_ALL_LABEL, FIND_IN_CHAT_LABEL, MARK_ALL_READ_LABEL, OUTSIDE_TEXT_FIELD_CONTEXT,
+        PUSH_TO_TALK_LABEL, TEXT_FIELD_CONTEXT, contexts_for, keys_for_label,
+    };
+
+    #[test]
+    fn labels_shown_elsewhere_have_keys() {
+        for label in [
+            MARK_ALL_READ_LABEL,
+            FIND_IN_CHAT_LABEL,
+            COLLAPSE_ALL_LABEL,
+            PUSH_TO_TALK_LABEL,
+        ] {
+            assert!(keys_for_label(label).is_some(), "{label}");
+        }
+    }
 
     #[test]
     fn mac_text_field_keys_bind_only_outside_text_fields_on_macos() {

@@ -21,20 +21,24 @@ use teams_core::{HIGHLIGHT_END, HIGHLIGHT_START};
 use super::avatar::{person_avatar, spec_avatar, team_avatar};
 use super::profile_card::previews_profile;
 use super::switcher_people::PeopleIndex;
-use super::switcher_rows::{Group, Row, kept_in_place, row_position};
+use super::switcher_rows::{Group, Pick, Row, kept_in_place, row_position};
 use super::switcher_server::{
     PersonResult, best_match_ids, confirmed_local, in_server_order, merge_messages,
     server_message_results, server_person_results,
 };
+use super::switcher_start::{StartList, first_highlight, my_user_id};
+use super::switcher_start_rows::{find_row, recent_search_row, top_people_row};
 use super::widgets::icon;
 use crate::app_state::{AppState, MessageJump, Selection, chat_title};
 use crate::data::{Directory, is_one_on_one};
 use crate::format;
+use crate::recent_searches;
 use crate::runtime;
 use crate::sidebar_model::{AvatarSpec, avatar_for};
 use crate::theme::{self, ElevatedSurface as _};
+use crate::top_people::{self, TopPerson};
 
-const MAX_RESULTS: usize = 9;
+pub(super) const MAX_RESULTS: usize = 9;
 const MAX_RESULTS_WITH_MESSAGES: usize = 5;
 const MAX_MESSAGE_SUGGESTIONS: usize = 5;
 const MIN_MESSAGE_QUERY_CHARS: usize = 2;
@@ -44,12 +48,18 @@ const SERVER_DEBOUNCE: Duration = Duration::from_millis(200);
 const MESSAGE_QUERY_DEBOUNCE: Duration = Duration::from_millis(450);
 const CARD_WIDTH: f32 = 520.;
 const CARD_TOP: f32 = 6.;
+const CARD_MAX_HEIGHT: f32 = 640.;
+const CARD_TAG: &str = "switcher/card";
 
 #[derive(Clone)]
 pub enum SwitcherEvent {
     Pick(Selection),
     PickMessage(MessageJump),
-    PickPerson { user_id: String },
+    PickPerson {
+        user_id: String,
+    },
+    /// Opens the find panel of the conversation in the main window.
+    FindInConversation,
     Close,
 }
 
@@ -136,6 +146,7 @@ pub struct Switcher {
     candidates: Vec<(String, Candidate)>,
     conversations: HashMap<String, (String, Selection)>,
     people_index: PeopleIndex,
+    start: StartList,
     /// The typed text without case and accents.
     query: String,
     /// All of them, as Teams' answer can remove some of the first ones.
@@ -156,6 +167,8 @@ pub struct Switcher {
     navigated: bool,
     /// The pointer moved over the rows, so they must keep their place until it leaves.
     pointed: bool,
+    /// In a low window the chat for Enter can be below the people and searches.
+    reveals_highlight: bool,
     _subscription: Subscription,
 }
 
@@ -253,12 +266,14 @@ impl Switcher {
             })
             .collect();
         let people_index = PeopleIndex::from_state(app.read(cx));
+        let start = StartList::from_state(app.read(cx), &candidates);
         let mut switcher = Switcher {
             app,
             input,
             candidates,
             conversations,
             people_index,
+            start,
             query: String::new(),
             local_results: Vec::new(),
             local_limit: MAX_RESULTS,
@@ -274,10 +289,57 @@ impl Switcher {
             highlighted: 0,
             navigated: false,
             pointed: false,
+            reveals_highlight: false,
             _subscription: subscription,
         };
         switcher.refresh(initial_query, cx);
+        switcher.request_people_photos(cx);
+        switcher.request_top_people(cx);
         switcher
+    }
+
+    /// Teams ranks the people. The order is kept for the next time, also when search closes first.
+    fn request_top_people(&mut self, cx: &mut Context<Self>) {
+        let state = self.app.read(cx);
+        let Some(engine) = state.engine.clone() else {
+            return;
+        };
+        let (store, my_user_id) = (state.store.clone(), my_user_id(state));
+        let session = self.search_session.clone();
+        cx.spawn(async move |this, cx| {
+            let receiver =
+                runtime::spawn(async move { engine.server_suggestions(&session, "").await });
+            let Ok(Ok(suggestions)) = receiver.await else {
+                return;
+            };
+            let ranked = top_people::ranked_by_teams(&suggestions.people, my_user_id.as_deref());
+            if ranked.is_empty() {
+                return;
+            }
+            top_people::save(&store, &ranked);
+            this.update(cx, |switcher, cx| switcher.add_top_people(ranked, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn add_top_people(&mut self, ranked: Vec<TopPerson>, cx: &mut Context<Self>) {
+        self.start.add_people(ranked);
+        self.request_people_photos(cx);
+        if self.shows_start() {
+            self.arrange(cx);
+        }
+    }
+
+    fn request_people_photos(&self, cx: &mut Context<Self>) {
+        let user_ids = self.start.person_ids();
+        self.app
+            .update(cx, |state, cx| state.request_avatars(user_ids, cx));
+    }
+
+    /// Nothing is typed.
+    fn shows_start(&self) -> bool {
+        self.query.is_empty()
     }
 
     fn refresh(&mut self, query: &str, cx: &mut Context<Self>) {
@@ -296,11 +358,12 @@ impl Switcher {
         self.local_messages.clear();
         self.queried_messages.clear();
         self.message_search = None;
+        self.rows.clear();
         self.highlighted = 0;
         self.navigated = false;
         self.pointed = false;
-        self.arrange(cx);
         self.rows_scroll.set_offset(Default::default());
+        self.arrange(cx);
         self.generation += 1;
         if wants_messages {
             self.schedule_local_search(query.to_owned(), cx);
@@ -456,14 +519,7 @@ impl Switcher {
         if generation != self.generation {
             return;
         }
-        let my_user_id = self
-            .app
-            .read(cx)
-            .directory
-            .me
-            .as_ref()
-            .map(|me| me.user_id.clone())
-            .or_else(|| self.app.read(cx).store.meta("me_user_id").ok().flatten());
+        let my_user_id = my_user_id(self.app.read(cx));
         self.found_people = people
             .into_iter()
             .filter(|person| Some(person.user_id.as_str()) != my_user_id.as_deref())
@@ -532,14 +588,32 @@ impl Switcher {
 
     /// Best order until the person points at or steps through the rows, then new ones go below.
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let ordered = self.ordered_rows();
-        self.rows = if self.navigated || self.pointed {
+        let highlighted = self.rows.get(self.highlighted).cloned();
+        let ordered = if self.shows_start() {
+            self.start.rows()
+        } else {
+            self.ordered_rows()
+        };
+        let keeps_place = self.navigated || self.pointed;
+        self.rows = if keeps_place {
             kept_in_place(&self.rows, &ordered)
         } else {
             ordered
         };
-        self.highlighted = clamp_highlight(self.highlighted, 0, self.rows.len());
+        self.highlighted = if self.shows_start() {
+            self.position_in_start(highlighted)
+        } else {
+            clamp_highlight(self.highlighted, 0, self.rows.len())
+        };
+        self.reveals_highlight = self.shows_start() && !keeps_place;
         cx.notify();
+    }
+
+    /// The highlight follows its row when a new one comes above it.
+    fn position_in_start(&self, highlighted: Option<Row>) -> usize {
+        highlighted
+            .and_then(|row| self.rows.iter().position(|other| other.is_same(&row)))
+            .unwrap_or_else(|| first_highlight(&self.rows))
     }
 
     fn ordered_rows(&self) -> Vec<Row> {
@@ -630,7 +704,7 @@ impl Switcher {
         &mut self,
         input: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -639,29 +713,78 @@ impl Switcher {
                 self.refresh(&query, cx);
                 cx.notify();
             }
-            InputEvent::PressEnter { .. } => self.pick(cx),
+            InputEvent::PressEnter { .. } => self.pick_highlighted(window, cx),
             _ => {}
         }
     }
 
-    fn pick(&mut self, cx: &mut Context<Self>) {
-        if let Some(row) = self.rows.get(self.highlighted) {
-            cx.emit(row.pick_event());
+    fn pick_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pick) = self.rows.get(self.highlighted).and_then(Row::pick) {
+            self.pick(pick, window, cx);
         } else if self.message_search.is_none() {
             cx.emit(SwitcherEvent::Close);
         }
+    }
+
+    pub(super) fn pick(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        match pick {
+            Pick::Open(event) => {
+                // The text for a person or chat is often only the start of a name.
+                if matches!(event, SwitcherEvent::PickMessage(_)) {
+                    self.remember_search(&self.input.read(cx).value(), cx);
+                }
+                cx.emit(event);
+            }
+            Pick::Search(text) => {
+                self.remember_search(&text, cx);
+                self.search_for(&text, window, cx);
+            }
+        }
+    }
+
+    fn remember_search(&self, text: &str, cx: &Context<Self>) {
+        recent_searches::remember(&self.app.read(cx).store, text);
+    }
+
+    fn search_for(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            input.set_value(text.to_owned(), window, cx);
+            input.focus(window, cx);
+        });
+        self.refresh(text, cx);
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "down" => self.highlighted = clamp_highlight(self.highlighted, 1, self.rows.len()),
             "up" => self.highlighted = clamp_highlight(self.highlighted, -1, self.rows.len()),
+            "left" if self.is_on_top_people() => self.step_person(-1, cx),
+            "right" if self.is_on_top_people() => self.step_person(1, cx),
             "escape" => return cx.emit(SwitcherEvent::Close),
             _ => return,
         }
         self.navigated = !self.rows.is_empty();
         self.scroll_to_highlight();
         cx.notify();
+    }
+
+    fn is_on_top_people(&self) -> bool {
+        matches!(self.rows.get(self.highlighted), Some(Row::TopPeople { .. }))
+    }
+
+    fn step_person(&mut self, delta: isize, cx: &mut Context<Self>) {
+        self.start.step_person(delta);
+        self.arrange(cx);
+    }
+
+    /// The scroll handle knows the height of a new list only after its first frame.
+    fn reveal_highlight(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.reveals_highlight) {
+            cx.on_next_frame(window, |switcher, _, cx| {
+                switcher.scroll_to_highlight();
+                cx.notify();
+            });
+        }
     }
 
     fn scroll_to_highlight(&self) {
@@ -700,16 +823,25 @@ fn row_frame(row: &Row, index: usize, highlighted: bool, height: f32) -> Statefu
         .hover(|row| row.bg(theme::popup_hover()))
 }
 
+fn conversation_icon(candidate: &Candidate) -> IconName {
+    match (&candidate.selection, &candidate.avatar) {
+        (Selection::Chat(_), CandidateAvatar::Chat(AvatarSpec::Meeting)) => IconName::Calendar,
+        (Selection::Chat(_), _) => IconName::MessageCircle,
+        (Selection::Channel(_), _) => IconName::Hash,
+    }
+}
+
+/// The second click of a double click meets other rows than the first one.
+fn is_first_click(event: &ClickEvent) -> bool {
+    event.click_count() <= 1
+}
+
 fn conversation_row(
     frame: Stateful<Div>,
     candidate: &Candidate,
     directory: &Directory,
 ) -> Stateful<Div> {
     let avatar = candidate_avatar(directory, &candidate.avatar, 28., theme::popup());
-    let kind_icon = match candidate.selection {
-        Selection::Chat(_) => IconName::MessageCircle,
-        Selection::Channel(_) => IconName::Hash,
-    };
     frame
         .child(avatar)
         .child(
@@ -731,7 +863,7 @@ fn conversation_row(
                         .child(candidate.subtitle.clone()),
                 ),
         )
-        .child(icon(kind_icon, 14., theme::text_muted()))
+        .child(icon(conversation_icon(candidate), 14., theme::text_muted()))
 }
 
 fn person_row(
@@ -854,32 +986,46 @@ impl Switcher {
         let highlighted = index == self.highlighted;
         let frame = |height| row_frame(row, index, highlighted, height);
         let element = match row {
-            Row::Conversation(candidate) => conversation_row(frame(44.), candidate, directory),
+            Row::TopPeople { people, chosen } => {
+                let chosen = highlighted.then_some(*chosen);
+                return top_people_row(people, chosen, directory, cx);
+            }
+            Row::FindIn(selection) => find_row(frame(36.), selection),
+            Row::RecentSearch(text) => recent_search_row(frame(36.), index, text),
+            Row::Suggestion(candidate) | Row::Conversation(candidate) => {
+                conversation_row(frame(44.), candidate, directory)
+            }
             Row::Person(person) => person_row(frame(44.), person, &self.app, directory),
             Row::Message(message) => message_row(frame(52.), message, directory),
         };
-        let event = row.pick_event();
+        let pick = row.pick();
         element
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
+            .on_click(cx.listener(move |switcher, event, window, cx| {
+                if let Some(pick) = pick.clone().filter(|_| is_first_click(event)) {
+                    switcher.pick(pick, window, cx);
+                }
+            }))
             .into_any_element()
     }
 }
 
 impl Render for Switcher {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.reveal_highlight(window, cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut last_group = None;
         for (index, row) in self.rows.iter().enumerate() {
             let group = row.group();
             if last_group != Some(group) {
                 last_group = Some(group);
-                rows.push(group_header(group.title()));
+                rows.extend(group.title().map(group_header));
             }
             rows.push(self.row_element(index, row, cx));
         }
         if self.message_search.is_some() {
             rows.push(group_header(tr("new_chat.searching")));
         }
+        let window_height = window.viewport_size().height;
         let footer = h_flex()
             .h(px(32.))
             .px(px(12.))
@@ -900,12 +1046,17 @@ impl Render for Switcher {
             .justify_center()
             .items_start()
             .pt(px(CARD_TOP))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SwitcherEvent::Close)))
+            .on_click(cx.listener(|_, event, _, cx| {
+                if is_first_click(event) {
+                    cx.emit(SwitcherEvent::Close);
+                }
+            }))
             .child(
                 v_flex()
                     .id("switcher-card")
+                    .debug_selector(|| CARD_TAG.into())
                     .w(px(CARD_WIDTH))
-                    .max_h(px(640.))
+                    .max_h(px(CARD_MAX_HEIGHT).min(window_height - px(2. * CARD_TOP)))
                     .rounded(px(10.))
                     .flyout_surface()
                     .overflow_hidden()
@@ -948,6 +1099,9 @@ impl Render for Switcher {
             )
     }
 }
+
+#[cfg(test)]
+mod start_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1058,6 +1212,8 @@ mod tests {
     fn a_full_ranked_page_keeps_the_keyboard_selected_channel_reply(
         cx: &mut gpui_kit::TestAppContext,
     ) {
+        use gpui_kit::AppContext as _;
+
         let switcher = search_switcher(cx);
         let mut events = cx.events(&switcher);
         switcher.update(cx, |switcher, cx| {
@@ -1088,8 +1244,12 @@ mod tests {
             switcher.apply_message_query(generation, &page, cx);
             switcher.apply_local(generation, Vec::new(), cx);
             assert_eq!(messages(switcher).len(), page.len() + 1);
-            switcher.pick(cx);
         });
+        let window = cx.windows()[0];
+        cx.update_window(window, |_, window, cx| {
+            switcher.update(cx, |switcher, cx| switcher.pick_highlighted(window, cx))
+        })
+        .unwrap();
         let SwitcherEvent::PickMessage(jump) = events.try_recv().unwrap() else {
             panic!("expected a jump to the selected reply");
         };
@@ -1121,6 +1281,7 @@ mod tests {
             Row::Conversation(candidate) => candidate.selection.conversation_id(),
             Row::Person(person) => person.name.as_str(),
             Row::Message(message) => message.key().1,
+            _ => panic!("a row of the start list among the results"),
         })
         .collect()
     }
@@ -1291,5 +1452,20 @@ mod tests {
         ];
         let positions = [0, 1, 2, 3].map(|index| row_position(&rows, index));
         assert_eq!(positions, [1, 2, 4, 6]);
+    }
+
+    #[test]
+    fn the_find_row_has_no_header_to_count() {
+        let rows = [
+            Row::FindIn(Selection::Chat("open".into())),
+            Row::TopPeople {
+                people: Vec::new(),
+                chosen: 0,
+            },
+            Row::RecentSearch("budget".into()),
+            Row::Suggestion(candidate(Selection::Chat("a".into()))),
+        ];
+        let positions = [0, 1, 2, 3].map(|index| row_position(&rows, index));
+        assert_eq!(positions, [0, 2, 4, 5]);
     }
 }

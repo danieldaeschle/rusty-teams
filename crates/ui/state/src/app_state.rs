@@ -2553,6 +2553,12 @@ impl AppState {
         cx.notify();
     }
 
+    /// The conversation the main window shows, unless a page or a new chat is in front of it.
+    pub fn conversation_on_screen(&self) -> Option<Selection> {
+        let is_visible = !self.conversation_covered && !self.new_chat;
+        self.selection.clone().filter(|_| is_visible)
+    }
+
     pub fn close_quick_view(&mut self, cx: &mut Context<Self>) {
         if self.quick_view.take().is_some() {
             cx.emit(AppEvent::Sidebar);

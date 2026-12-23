@@ -2,20 +2,20 @@
 
 Feature parity with the Microsoft Teams desktop client.
 
-**Parity: 87 %** (103 done, 23 partial, 6 missing of 132). Partial counts half.
+**Parity: 86 %** (106 done, 27 partial, 6 missing of 139). Partial counts half.
 
 ## By area
 
 | Area | Parity | Done | Partial | Missing |
 |---|---|---|---|---|
-| [Sign-in and app](#sign-in-and-app) | 94 % | 7 | 1 | 0 |
+| [Sign-in and app](#sign-in-and-app) | 81 % | 8 | 5 | 0 |
 | [Chat list](#chat-list) | 100 % | 10 | 0 | 0 |
 | [Reading](#reading) | 98 % | 19 | 1 | 0 |
 | [Writing](#writing) | 100 % | 15 | 0 | 0 |
 | [Message actions](#message-actions) | 100 % | 5 | 0 | 0 |
 | [Channels](#channels) | 100 % | 7 | 0 | 0 |
 | [Notifications](#notifications) | 100 % | 9 | 0 | 0 |
-| [Search and navigation](#search-and-navigation) | 100 % | 7 | 0 | 0 |
+| [Search and navigation](#search-and-navigation) | 94 % | 7 | 1 | 0 |
 | [Presence and people](#presence-and-people) | 100 % | 4 | 0 | 0 |
 | [Look and settings](#look-and-settings) | 100 % | 5 | 0 | 0 |
 | [Calls and meetings](#calls-and-meetings) | 63 % | 17 | 20 | 6 |
@@ -145,6 +145,7 @@ Feature parity with the Microsoft Teams desktop client.
 | Feature | State | Note |
 |---|---|---|
 | Ctrl+K switcher over chats, channels, people | Done |  |
+| Search opens with "Find in chat", people and suggestions like Teams | Partial | Before anything is typed: up to 8 people in the order of Teams, the last 3 searches made on this device, then the latest chats and channels. The filter chips and the searches made in Teams are missing (#1293) |
 | Full-text search over cached messages | Done |  |
 | Jump to a message from search | Done |  |
 | Server search over the full history like Teams | Done | Ctrl+K palette and the title bar search dropdown merge Substrate hits (typeahead, people, messages) with the local index; Find in chat and channel query the server |
