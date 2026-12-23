@@ -6,6 +6,7 @@ use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _};
 
 use crate::blur::{BackgroundMode, BlurSettings, BlurStage, MaskSource};
 use crate::framing::{CropPlanner, Subject, crop_and_scale, find_subject, is_full_frame};
+use crate::gpu_compositor::GpuCompositorController;
 use crate::latest::Latest;
 use crate::luma_effects::{
     apply_table, gamma_table, mean_luma, smooth_gamma, soften_luma, target_gamma,
@@ -21,8 +22,6 @@ const AVERAGE_WEIGHT: f64 = 0.1;
 const FIRST_FRAME_GAP: Duration = Duration::from_millis(33);
 const GAMMA_NEUTRAL: f32 = 1.;
 const GAMMA_VISIBLE: f32 = 0.01;
-#[cfg(target_os = "linux")]
-const MAX_CONSECUTIVE_GPU_TIMEOUTS: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CameraEffects {
@@ -119,10 +118,7 @@ pub struct EffectsStage {
     previous_frame: Option<Instant>,
     processed: u64,
     average_ms: f64,
-    #[cfg(target_os = "linux")]
-    gpu: GpuState,
-    #[cfg(target_os = "linux")]
-    gpu_timeouts: u32,
+    gpu: GpuCompositorController,
 }
 
 fn blend_mattes(outgoing: &Matte, incoming: &Matte, weight: f32) -> Matte {
@@ -142,56 +138,24 @@ fn blend_mattes(outgoing: &Matte, incoming: &Matte, weight: f32) -> Matte {
     }
 }
 
-#[cfg(target_os = "linux")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GpuStep {
-    Composed,
-    CpuFallback,
-    Disable,
-}
-
-#[cfg(target_os = "linux")]
-fn handle_gpu_compose_result(
-    consecutive_timeouts: &mut u32,
-    result: Result<(), &crate::gpu_effects::GpuError>,
-) -> GpuStep {
-    use crate::gpu_effects::GpuError;
-    match result {
-        Ok(()) => {
-            *consecutive_timeouts = 0;
-            GpuStep::Composed
-        }
-        Err(GpuError::Layout) => GpuStep::CpuFallback,
-        Err(GpuError::Timeout) => {
-            *consecutive_timeouts += 1;
-            if *consecutive_timeouts >= MAX_CONSECUTIVE_GPU_TIMEOUTS {
-                GpuStep::Disable
-            } else {
-                GpuStep::CpuFallback
-            }
-        }
-        Err(_) => GpuStep::Disable,
-    }
-}
-
-/// The GPU compositor, opened off the camera thread on the first background that needs it;
-/// the CPU composes until it is ready.
-#[cfg(target_os = "linux")]
-#[derive(Default)]
-enum GpuState {
-    #[default]
-    Untried,
-    Opening(
-        std::thread::JoinHandle<
-            Result<crate::gpu_effects::GpuEffects, crate::gpu_effects::GpuError>,
-        >,
-    ),
-    Ready(Box<crate::gpu_effects::GpuEffects>),
-    Off,
-}
-
 impl EffectsStage {
     pub fn new(settings: Arc<BlurSettings>) -> Self {
+        Self::with_gpu_controller(settings, GpuCompositorController::default_for_platform())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_gpu_compositor(
+        settings: Arc<BlurSettings>,
+        factory: Arc<dyn crate::gpu_compositor::GpuCompositorFactory>,
+        clock: Arc<dyn crate::gpu_compositor::CompositorClock>,
+    ) -> Self {
+        Self::with_gpu_controller(
+            settings,
+            GpuCompositorController::with_factory(factory, clock),
+        )
+    }
+
+    fn with_gpu_controller(settings: Arc<BlurSettings>, gpu: GpuCompositorController) -> Self {
         EffectsStage {
             blur: BlurStage::new(settings.clone()),
             settings,
@@ -207,10 +171,7 @@ impl EffectsStage {
             previous_frame: None,
             processed: 0,
             average_ms: 0.,
-            #[cfg(target_os = "linux")]
-            gpu: GpuState::default(),
-            #[cfg(target_os = "linux")]
-            gpu_timeouts: 0,
+            gpu,
         }
     }
 
@@ -429,7 +390,6 @@ impl EffectsStage {
         // Only shrink this frame's display copy, never the mask used for motion
         // tracking or smoothing across frames.
         tighten_edges(&mut self.shown);
-        #[cfg(target_os = "linux")]
         if self.compose_on_gpu(&mut buffer) {
             return buffer;
         }
@@ -444,82 +404,10 @@ impl EffectsStage {
     }
 
     /// `false` leaves `buffer` untouched for the CPU path.
-    #[cfg(target_os = "linux")]
     fn compose_on_gpu(&mut self, buffer: &mut I420Buffer) -> bool {
-        use crate::gpu_effects::{GpuEffects, GpuError, handles};
-        if !handles(buffer) {
-            self.settings.set_composed_on_gpu(false);
-            return false;
-        }
-        if matches!(self.gpu, GpuState::Untried) {
-            self.gpu = match std::thread::Builder::new()
-                .name("camera effects gpu".to_owned())
-                .spawn(GpuEffects::new)
-            {
-                Ok(opening) => GpuState::Opening(opening),
-                Err(error) => {
-                    eprintln!("camera effects: composing on the CPU, {error}");
-                    GpuState::Off
-                }
-            };
-        }
-        if matches!(&self.gpu, GpuState::Opening(opening) if opening.is_finished()) {
-            let GpuState::Opening(opening) = std::mem::replace(&mut self.gpu, GpuState::Off) else {
-                unreachable!("checked above");
-            };
-            self.gpu = match opening.join() {
-                Ok(Ok(gpu)) => {
-                    eprintln!("camera effects: composing on {}", gpu.adapter_name());
-                    GpuState::Ready(Box::new(gpu))
-                }
-                Ok(Err(error)) => {
-                    eprintln!("camera effects: composing on the CPU, {error}");
-                    GpuState::Off
-                }
-                Err(_) => {
-                    eprintln!("camera effects: composing on the CPU, opening the GPU panicked");
-                    GpuState::Off
-                }
-            };
-        }
-        let GpuState::Ready(gpu) = &mut self.gpu else {
-            self.settings.set_composed_on_gpu(false);
-            return false;
-        };
         let (width, height) = (buffer.width() as usize, buffer.height() as usize);
         let picture = self.blur.picture_planes(width, height);
-        let result = gpu.compose(buffer, &self.shown, picture);
-        let composed = match handle_gpu_compose_result(
-            &mut self.gpu_timeouts,
-            result.as_ref().map(|()| ()),
-        ) {
-            GpuStep::Composed => true,
-            GpuStep::CpuFallback => {
-                if matches!(result, Err(GpuError::Timeout)) && self.gpu_timeouts == 1 {
-                    eprintln!(
-                        "camera effects: GPU compositor timed out on a frame, using CPU temporarily"
-                    );
-                }
-                false
-            }
-            GpuStep::Disable => {
-                match result {
-                    Err(GpuError::Timeout) => {
-                        eprintln!(
-                            "camera effects: GPU compositor off after {} consecutive timeouts, back on the CPU",
-                            self.gpu_timeouts
-                        );
-                        gpu.mark_failed();
-                    }
-                    Err(error) => {
-                        eprintln!("camera effects: GPU compositor off, back on the CPU: {error}");
-                    }
-                    Ok(()) => {}
-                }
-                self.gpu = GpuState::Off;
-                false
-            }
-        };
+        let composed = self.gpu.compose(buffer, &self.shown, picture);
         self.settings.set_composed_on_gpu(composed);
         composed
     }
@@ -688,10 +576,7 @@ mod tests {
         let model = TestSegmenter::default();
         *model.0.lock().unwrap() = Some(Mask::filled(16, 9, 1.).into_matte());
         let mut stage = EffectsStage::new(settings.clone());
-        #[cfg(target_os = "linux")]
-        {
-            stage.gpu = GpuState::Off;
-        }
+        stage.gpu.disable();
         stage.masks = Some(MaskSource::with_inference(model.clone()));
         let visible = frame_until(&mut stage, |stage| !stage.shown.is_empty());
         assert_eq!(visible.data().0[0], 77);
@@ -721,10 +606,7 @@ mod tests {
         let model = TestSegmenter::default();
         *model.0.lock().unwrap() = Some(Mask::filled(16, 9, 1.).into_matte());
         let mut stage = EffectsStage::new(settings.clone());
-        #[cfg(target_os = "linux")]
-        {
-            stage.gpu = GpuState::Off;
-        }
+        stage.gpu.disable();
         stage.masks = Some(MaskSource::with_inference(model));
         let shrunk = frame_until(&mut stage, |stage| !stage.shown.is_empty());
         assert!(shrunk.width() < 64 && shrunk.height() < 36);
@@ -771,10 +653,7 @@ mod tests {
         let picture = crate::background::BackgroundPicture::from_rgb(vec![255; 12], 2, 2).unwrap();
         settings.set_picture(Some(Arc::new(picture)));
         let mut stage = EffectsStage::new(settings.clone());
-        #[cfg(target_os = "linux")]
-        {
-            stage.gpu = GpuState::Off;
-        }
+        stage.gpu.disable();
         let left_half = || Mask::from_fn(16, 9, |x, _| if x < 0.5 { 1. } else { 0. }).into_tight();
 
         let covered = stage.apply(camera_frame(), CameraMask::Missing);
@@ -800,10 +679,7 @@ mod tests {
         let model = TestSegmenter::default();
         *model.0.lock().unwrap() = Some(Mask::filled(16, 9, 1.));
         let mut stage = EffectsStage::new(settings);
-        #[cfg(target_os = "linux")]
-        {
-            stage.gpu = GpuState::Off;
-        }
+        stage.gpu.disable();
         stage.masks = Some(MaskSource::with_inference(model));
         for _ in 0..MISSING_LIMIT {
             assert_black(stage.apply(camera_frame(), CameraMask::Missing));
@@ -1033,52 +909,266 @@ mod tests {
         assert!(total < 33.);
     }
 
-    #[cfg(target_os = "linux")]
+    #[derive(Clone)]
+    struct FakeClock {
+        base: Instant,
+        offset: Arc<std::sync::Mutex<Duration>>,
+    }
+
+    impl FakeClock {
+        fn new() -> Self {
+            Self {
+                base: Instant::now(),
+                offset: Arc::new(std::sync::Mutex::new(Duration::ZERO)),
+            }
+        }
+    }
+
+    impl crate::gpu_compositor::CompositorClock for FakeClock {
+        fn now(&self) -> Instant {
+            self.base + *self.offset.lock().unwrap()
+        }
+    }
+
+    struct FakeCompositorState {
+        open_calls: usize,
+        compose_calls: usize,
+        mark_failed_calls: usize,
+        open_results:
+            std::collections::VecDeque<Result<(), crate::gpu_compositor::GpuComposeError>>,
+        compose_results:
+            std::collections::VecDeque<Result<u8, crate::gpu_compositor::GpuComposeError>>,
+    }
+
+    impl Default for FakeCompositorState {
+        fn default() -> Self {
+            Self {
+                open_calls: 0,
+                compose_calls: 0,
+                mark_failed_calls: 0,
+                open_results: std::collections::VecDeque::new(),
+                compose_results: std::collections::VecDeque::new(),
+            }
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct FakeGpuFactory {
+        state: Arc<std::sync::Mutex<FakeCompositorState>>,
+    }
+
+    struct FakeGpuCompositor {
+        info: crate::gpu_compositor::GpuOpenInfo,
+        state: Arc<std::sync::Mutex<FakeCompositorState>>,
+    }
+
+    impl crate::gpu_compositor::GpuCompositor for FakeGpuCompositor {
+        fn open_info(&self) -> &crate::gpu_compositor::GpuOpenInfo {
+            &self.info
+        }
+
+        fn compose(
+            &mut self,
+            buffer: &mut I420Buffer,
+            _mask: &Mask,
+            _picture: Option<&crate::composite::PicturePlanes>,
+        ) -> Result<(), crate::gpu_compositor::GpuComposeError> {
+            let mut state = self.state.lock().unwrap();
+            state.compose_calls += 1;
+            let next = state.compose_results.pop_front().unwrap_or(Ok(200));
+            drop(state);
+            match next {
+                Ok(marker) => {
+                    buffer.data_mut().0.fill(marker);
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            }
+        }
+
+        fn poll_in_flight(
+            &mut self,
+        ) -> Result<crate::gpu_compositor::GpuPollStatus, crate::gpu_compositor::GpuComposeError>
+        {
+            Ok(crate::gpu_compositor::GpuPollStatus::Ready)
+        }
+
+        fn mark_failed(&self) {
+            self.state.lock().unwrap().mark_failed_calls += 1;
+        }
+    }
+
+    impl crate::gpu_compositor::GpuCompositorFactory for FakeGpuFactory {
+        fn open(
+            &self,
+        ) -> Result<
+            Box<dyn crate::gpu_compositor::GpuCompositor>,
+            crate::gpu_compositor::GpuComposeError,
+        > {
+            let mut state = self.state.lock().unwrap();
+            state.open_calls += 1;
+            let next = state.open_results.pop_front().unwrap_or(Ok(()));
+            drop(state);
+            next?;
+            Ok(Box::new(FakeGpuCompositor {
+                info: crate::gpu_compositor::GpuOpenInfo {
+                    adapter_name: "Fake GPU".into(),
+                    reused: false,
+                },
+                state: self.state.clone(),
+            }))
+        }
+    }
+
     #[test]
-    fn gpu_compositor_tolerates_transient_timeouts_and_disables_after_limit() {
-        use crate::gpu_effects::GpuError;
+    fn steady_state_gpu_composition_uses_injected_compositor_and_marks_gpu() {
+        let settings = Arc::new(BlurSettings::default());
+        settings.set_enabled(true);
+        let factory = Arc::new(FakeGpuFactory::default());
+        let clock = Arc::new(FakeClock::new());
+        let mut stage = EffectsStage::with_gpu_compositor(settings.clone(), factory.clone(), clock);
+        let mask = Mask::filled(16, 9, 1.).into_tight();
 
-        let mut timeouts = 0;
-        for expected in 1..MAX_CONSECUTIVE_GPU_TIMEOUTS {
-            assert_eq!(
-                handle_gpu_compose_result(&mut timeouts, Err(&GpuError::Timeout)),
-                GpuStep::CpuFallback
-            );
-            assert_eq!(timeouts, expected);
+        let first = stage.apply(camera_frame(), CameraMask::Ready(mask.clone()));
+        assert!(settings.composed_on_gpu());
+        assert!(first.data().0.iter().all(|&y| y == 200));
+
+        let second = stage.apply(camera_frame(), CameraMask::Ready(mask));
+        assert!(settings.composed_on_gpu());
+        assert!(second.data().0.iter().all(|&y| y == 200));
+
+        let state = factory.state.lock().unwrap();
+        assert_eq!(state.open_calls, 1);
+        assert_eq!(state.compose_calls, 2);
+        assert_eq!(state.mark_failed_calls, 0);
+    }
+
+    #[test]
+    fn layout_error_falls_back_to_cpu_without_counting_toward_timeouts() {
+        use crate::gpu_compositor::GpuComposeError;
+
+        let settings = Arc::new(BlurSettings::default());
+        let picture = crate::background::BackgroundPicture::from_rgb(vec![255; 12], 2, 2).unwrap();
+        settings.set_background(true, Some(Arc::new(picture)));
+        let factory = Arc::new(FakeGpuFactory::default());
+        {
+            let mut state = factory.state.lock().unwrap();
+            // 4 timeouts + 1 Layout error must NOT hit the 5-timeout disable limit.
+            for _ in 0..4 {
+                state
+                    .compose_results
+                    .push_back(Err(GpuComposeError::Timeout));
+            }
+            state
+                .compose_results
+                .push_back(Err(GpuComposeError::Layout));
+            // Next frame succeeds on GPU and resets the consecutive timeout streak.
+            state.compose_results.push_back(Ok(200));
+            // 5 consecutive timeouts then retire the GPU compositor and mark the device failed.
+            for _ in 0..5 {
+                state
+                    .compose_results
+                    .push_back(Err(GpuComposeError::Timeout));
+            }
+            state.compose_results.push_back(Ok(200));
+        }
+        let clock = Arc::new(FakeClock::new());
+        let mut stage = EffectsStage::with_gpu_compositor(settings.clone(), factory.clone(), clock);
+        let left_half = || Mask::from_fn(16, 9, |x, _| if x < 0.5 { 1. } else { 0. }).into_tight();
+
+        for _ in 0..4 {
+            let fallback = stage.apply(camera_frame(), CameraMask::Ready(left_half()));
+            assert!(!settings.composed_on_gpu());
+            assert_eq!(fallback.data().0[0], 77);
+            assert!(fallback.data().0[63] > 220);
         }
 
-        // Layout fallback leaves the consecutive timeout count unchanged.
-        assert_eq!(
-            handle_gpu_compose_result(&mut timeouts, Err(&GpuError::Layout)),
-            GpuStep::CpuFallback
-        );
-        assert_eq!(timeouts, MAX_CONSECUTIVE_GPU_TIMEOUTS - 1);
+        let layout_fallback = stage.apply(camera_frame(), CameraMask::Ready(left_half()));
+        assert!(!settings.composed_on_gpu());
+        assert_eq!(layout_fallback.data().0[0], 77);
+        assert!(layout_fallback.data().0[63] > 220);
 
-        // A successful frame resets the consecutive timeout count.
-        assert_eq!(
-            handle_gpu_compose_result(&mut timeouts, Ok(())),
-            GpuStep::Composed
-        );
-        assert_eq!(timeouts, 0);
+        let recovered = stage.apply(camera_frame(), CameraMask::Ready(left_half()));
+        assert!(settings.composed_on_gpu());
+        assert!(recovered.data().0.iter().all(|&y| y == 200));
 
-        // Reaching the consecutive limit disables the GPU path.
-        for _ in 1..MAX_CONSECUTIVE_GPU_TIMEOUTS {
-            assert_eq!(
-                handle_gpu_compose_result(&mut timeouts, Err(&GpuError::Timeout)),
-                GpuStep::CpuFallback
-            );
+        for _ in 0..5 {
+            let fallback = stage.apply(camera_frame(), CameraMask::Ready(left_half()));
+            assert!(!settings.composed_on_gpu());
+            assert_eq!(fallback.data().0[0], 77);
         }
-        assert_eq!(
-            handle_gpu_compose_result(&mut timeouts, Err(&GpuError::Timeout)),
-            GpuStep::Disable
-        );
 
-        // Non-timeout device errors disable immediately.
-        let mut fresh = 0;
-        assert_eq!(
-            handle_gpu_compose_result(&mut fresh, Err(&GpuError::Device("lost".into()))),
-            GpuStep::Disable
-        );
+        // After disabling, subsequent frames stay on CPU without calling the GPU again.
+        let after_disable = stage.apply(camera_frame(), CameraMask::Ready(left_half()));
+        assert!(!settings.composed_on_gpu());
+        assert_eq!(after_disable.data().0[0], 77);
+
+        let state = factory.state.lock().unwrap();
+        assert_eq!(state.open_calls, 1);
+        assert_eq!(state.compose_calls, 11);
+        assert_eq!(state.mark_failed_calls, 1);
+    }
+
+    #[test]
+    fn disabled_gpu_compositor_stays_permanently_on_cpu() {
+        use crate::gpu_compositor::GpuComposeError;
+
+        let settings = Arc::new(BlurSettings::default());
+        let picture = crate::background::BackgroundPicture::from_rgb(vec![255; 12], 2, 2).unwrap();
+        settings.set_background(true, Some(Arc::new(picture)));
+        let factory = Arc::new(FakeGpuFactory::default());
+        factory
+            .state
+            .lock()
+            .unwrap()
+            .open_results
+            .push_back(Err(GpuComposeError::Disabled));
+        let clock = Arc::new(FakeClock::new());
+        let mut stage = EffectsStage::with_gpu_compositor(settings.clone(), factory.clone(), clock);
+        let left_half = || Mask::from_fn(16, 9, |x, _| if x < 0.5 { 1. } else { 0. }).into_tight();
+
+        for _ in 0..3 {
+            let frame = stage.apply(camera_frame(), CameraMask::Ready(left_half()));
+            assert!(!settings.composed_on_gpu());
+            assert_eq!(frame.data().0[0], 77);
+            assert!(frame.data().0[63] > 220);
+        }
+
+        let state = factory.state.lock().unwrap();
+        assert_eq!(state.open_calls, 1);
+        assert_eq!(state.compose_calls, 0);
+        assert_eq!(state.mark_failed_calls, 0);
+    }
+
+    #[test]
+    fn device_error_disables_gpu_compositor_immediately() {
+        use crate::gpu_compositor::GpuComposeError;
+
+        let settings = Arc::new(BlurSettings::default());
+        settings.set_enabled(true);
+        let factory = Arc::new(FakeGpuFactory::default());
+        factory
+            .state
+            .lock()
+            .unwrap()
+            .compose_results
+            .push_back(Err(GpuComposeError::Device("lost".into())));
+        let clock = Arc::new(FakeClock::new());
+        let mut stage = EffectsStage::with_gpu_compositor(settings.clone(), factory.clone(), clock);
+        let mask = Mask::filled(16, 9, 1.).into_tight();
+
+        let first = stage.apply(camera_frame(), CameraMask::Ready(mask.clone()));
+        assert!(!settings.composed_on_gpu());
+        assert_eq!(first.data().0[0], 77);
+
+        let second = stage.apply(camera_frame(), CameraMask::Ready(mask));
+        assert!(!settings.composed_on_gpu());
+        assert_eq!(second.data().0[0], 77);
+
+        let state = factory.state.lock().unwrap();
+        assert_eq!(state.open_calls, 1);
+        assert_eq!(state.compose_calls, 1);
+        assert_eq!(state.mark_failed_calls, 0);
     }
 
     #[test]
@@ -1122,10 +1212,7 @@ mod tests {
         let model = TestSegmenter::default();
         *model.0.lock().unwrap() = Some(mask);
         let mut stage = EffectsStage::new(settings);
-        #[cfg(target_os = "linux")]
-        {
-            stage.gpu = GpuState::Off;
-        }
+        stage.gpu.disable();
         stage.masks = Some(MaskSource::with_inference(model));
         let reference = frame(0);
         let moved = frame(6);

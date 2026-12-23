@@ -17,6 +17,9 @@ use crate::composite::{
     BACKGROUND_SCALE, ESTIMATE_REGULARISER, MIN_FOREGROUND_ALPHA, PicturePlanes, WRAP_PASSES,
     WRAP_RADIUS, WRAP_STRENGTH, reach,
 };
+use crate::gpu_compositor::{
+    GpuComposeError, GpuCompositor, GpuCompositorFactory, GpuOpenInfo, GpuPollStatus,
+};
 use crate::mask::Mask;
 use crate::matte::{
     CERTAINTY_RAMP, CHROMA_WEIGHT, Planes, RefineSettings, coefficients, guide_factor, small_guide,
@@ -170,13 +173,41 @@ fn shared() -> Result<Arc<Shared>, GpuError> {
     opened
 }
 
+impl From<GpuError> for GpuComposeError {
+    fn from(error: GpuError) -> Self {
+        match error {
+            GpuError::Disabled => GpuComposeError::Disabled,
+            GpuError::NoAdapter(message) => GpuComposeError::NoAdapter(message),
+            GpuError::Device(message) => GpuComposeError::Device(message),
+            GpuError::Timeout => GpuComposeError::Timeout,
+            GpuError::Layout => GpuComposeError::Layout,
+        }
+    }
+}
+
 /// One camera's compositor: its own buffers on the shared device.
 pub struct GpuEffects {
     gpu: Arc<Shared>,
+    open_info: GpuOpenInfo,
     pool: Pool,
     picture: Option<PictureOnGpu>,
     /// Reusable staging buffer for uploading packed `f32` slices without per-frame allocations.
     upload_scratch: Vec<u8>,
+}
+
+/// Linux [`GpuCompositorFactory`] backed by [`GpuEffects`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct LinuxGpuCompositorFactory;
+
+impl GpuCompositorFactory for LinuxGpuCompositorFactory {
+    fn handles_layout(&self, buffer: &I420Buffer) -> bool {
+        handles(buffer)
+    }
+
+    fn open(&self) -> Result<Box<dyn GpuCompositor>, GpuComposeError> {
+        let gpu = GpuEffects::new().map_err(GpuComposeError::from)?;
+        Ok(Box::new(gpu))
+    }
 }
 
 /// Copies mapped GPU readback bytes into cached host memory.
@@ -461,8 +492,14 @@ impl Shared {
 
 impl GpuEffects {
     pub fn new() -> Result<GpuEffects, GpuError> {
+        let gpu = shared()?;
+        let open_info = GpuOpenInfo {
+            adapter_name: gpu.adapter_name.clone(),
+            reused: false,
+        };
         Ok(GpuEffects {
-            gpu: shared()?,
+            gpu,
+            open_info,
             pool: Pool::default(),
             picture: None,
             upload_scratch: Vec::new(),
@@ -470,7 +507,7 @@ impl GpuEffects {
     }
 
     pub fn adapter_name(&self) -> &str {
-        &self.gpu.adapter_name
+        &self.open_info.adapter_name
     }
 
     pub fn mark_failed(&self) {
@@ -977,6 +1014,30 @@ impl GpuEffects {
             self.pool.discard("output readback");
         }
         result
+    }
+}
+
+impl GpuCompositor for GpuEffects {
+    fn open_info(&self) -> &GpuOpenInfo {
+        &self.open_info
+    }
+
+    fn compose(
+        &mut self,
+        buffer: &mut I420Buffer,
+        mask: &Mask,
+        picture: Option<&PicturePlanes>,
+    ) -> Result<(), GpuComposeError> {
+        GpuEffects::compose(self, buffer, mask, picture).map_err(GpuComposeError::from)
+    }
+
+    fn poll_in_flight(&mut self) -> Result<GpuPollStatus, GpuComposeError> {
+        self.check().map_err(GpuComposeError::from)?;
+        Ok(GpuPollStatus::Ready)
+    }
+
+    fn mark_failed(&self) {
+        GpuEffects::mark_failed(self);
     }
 }
 
