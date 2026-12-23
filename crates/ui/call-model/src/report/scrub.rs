@@ -22,10 +22,21 @@ static JWT: LazyLock<Regex> = LazyLock::new(|| compiled(r"\beyJ[\w-]+\.[\w-]+\.[
 static COOKIE: LazyLock<Regex> =
     LazyLock::new(|| compiled(r"(?i)\b(set-cookie|cookie)\s*[:=][^\n]*"));
 static BEARER: LazyLock<Regex> = LazyLock::new(|| compiled(r"(?i)\b(bearer|basic)\s+[\w\-.~+/=]+"));
+const CREDENTIAL_KEYS: &str = "access_token|refresh_token|id_token|auth_token|authtoken|x-skypetoken|skypetoken|token|client_secret|secret|api_key|apikey|authorization|password|passwd|signature|sig";
+// Single-nested JSON/Debug escaping (4k+3 backslashes stay inside as escaped quotes; 4k+1 close).
+// Quoted branches fall back to (?Rm:$) so truncated values redact without swallowing the next line.
+const QUOTED_CREDENTIAL_VALUE: &str = r#"\\"(?:\\\\\\\\|\\\\\\"|\\\\|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\"|(?Rm:$))|"(?:\\[^\r\n]|[^"\\\r\n])*(?:"|(?Rm:$))|'(?:\\[^\r\n]|[^'\\\r\n])*(?:'|(?Rm:$))"#;
+// Quoted-key form stops unquoted values before `}`/`]` to preserve JSON structure;
+// plain unquoted `key=value` keeps `}`/`]` inside passwords and other secrets.
+static QUOTED_CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
+    compiled(&format!(
+        r#"(?i)(?:\\"|["'])({CREDENTIAL_KEYS})(?:\\"|["'])\s*[:=]\s*(?:{QUOTED_CREDENTIAL_VALUE}|[^\s&;,}}\]]+)"#
+    ))
+});
 static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
-    compiled(
-        r"(?i)\b(access_token|refresh_token|id_token|skypetoken|authtoken|token|authorization|password|passwd|secret|signature|sig)\b\s*[:=]\s*[^\s&;,]+",
-    )
+    compiled(&format!(
+        r#"(?i)\b({CREDENTIAL_KEYS})\b\s*[:=]\s*(?:(?:{QUOTED_CREDENTIAL_VALUE})[^\s&;,]*|[^\s&;,]+)"#
+    ))
 });
 static ICE_CREDENTIAL: LazyLock<Regex> =
     LazyLock::new(|| compiled(r"(?i)\b(ice-ufrag|ice-pwd|ufrag|pwd)\b[:=\s]+\S+"));
@@ -45,11 +56,30 @@ static EMAIL: LazyLock<Regex> =
 static UUID: LazyLock<Regex> = LazyLock::new(|| {
     compiled(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 });
-static IPV4: LazyLock<Regex> = LazyLock::new(|| compiled(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"));
+const HEXTET: &str = "[0-9a-f]{1,4}";
+const IPV4_PATTERN: &str = r"(?:\d{1,3}\.){3}\d{1,3}";
+const IPV6_ZONE: &str = r"(?:%[0-9a-zA-Z_\-]+(?:\.[0-9a-zA-Z_\-]+)*)?";
+static IPV4: LazyLock<Regex> = LazyLock::new(|| compiled(&format!(r"\b{IPV4_PATTERN}\b")));
 static IPV6: LazyLock<Regex> = LazyLock::new(|| {
-    compiled(
-        r"(?i)\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b|(?:\b[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}\b",
-    )
+    let hextet = HEXTET;
+    let ipv4 = IPV4_PATTERN;
+    let zone = IPV6_ZONE;
+    // IPv4-embedded forms precede pure-hextet forms because regex is leftmost-first.
+    let pattern = format!(
+        "(?i)(?:\
+            \\b(?:{hextet}:){{6}}{ipv4}\\b\
+            |\\b(?:{hextet}:){{5}}:{ipv4}\\b\
+            |\\b(?:{hextet}:){{4}}:(?:{hextet}:)?{ipv4}\\b\
+            |\\b(?:{hextet}:){{3}}:(?:{hextet}:){{0,2}}{ipv4}\\b\
+            |\\b(?:{hextet}:){{2}}:(?:{hextet}:){{0,3}}{ipv4}\\b\
+            |\\b{hextet}::(?:{hextet}:){{0,4}}{ipv4}\\b\
+            |::(?:{hextet}:){{0,5}}{ipv4}\\b\
+            |\\b(?:{hextet}:){{7}}{hextet}\\b\
+            |(?:\\b{hextet}:){{1,7}}:(?:(?:{hextet}(?::{hextet}){{0,6}})\\b)?\
+            |::(?:{hextet}:){{0,6}}{hextet}\\b\
+        ){zone}"
+    );
+    compiled(&pattern)
 });
 static PHONE: LazyLock<Regex> = LazyLock::new(|| compiled(r"\+\d[\d ()\-/]{6,}\d"));
 static OPAQUE: LazyLock<Regex> = LazyLock::new(|| compiled(r"[A-Za-z0-9+/_\-]{40,}={0,2}"));
@@ -174,6 +204,9 @@ impl Scrubber {
         text = JWT.replace_all(&text, REMOVED).into_owned();
         text = COOKIE.replace_all(&text, "$1: [removed]").into_owned();
         text = BEARER.replace_all(&text, "$1 [removed]").into_owned();
+        text = QUOTED_CREDENTIAL
+            .replace_all(&text, "$1 [removed]")
+            .into_owned();
         text = CREDENTIAL.replace_all(&text, "$1 [removed]").into_owned();
         text = ICE_CREDENTIAL
             .replace_all(&text, "$1 [removed]")
@@ -512,5 +545,215 @@ meeting id 12345678-aaaa-bbbb-cccc-1234567890ab at 12:30:45.";
             scrubber.scrub(&format!("{} Teams echo", calling::signaling::ECHO_BOT_MRI)),
             "echo-bot echo-bot"
         );
+    }
+
+    #[test]
+    fn ipv4_mapped_and_embedded_ipv6_addresses_collapse_to_one_placeholder() {
+        let mut scrubber = scrubber();
+        // Issue #1445 verbatim inputs.
+        assert_eq!(
+            scrubber.scrub("candidate ::ffff:203.0.113.9 50000"),
+            "candidate [ip] 50000"
+        );
+        assert_eq!(
+            scrubber.scrub("candidate 2001:db8::203.0.113.9 50000"),
+            "candidate [ip] 50000"
+        );
+        assert_eq!(
+            scrubber.scrub("candidate 0:0:0:0:0:ffff:192.168.1.50 50000"),
+            "candidate [ip] 50000"
+        );
+
+        // Additional uncompressed, compressed, uppercase, zone-ID, and bracketed forms.
+        for (input, expected) in [
+            ("0:0:0:0:0:0:192.168.1.50", "[ip]"),
+            ("2001:0db8:0000:0000:0000:ff00:192.0.2.1", "[ip]"),
+            ("::203.0.113.9", "[ip]"),
+            ("64:ff9b::203.0.113.9", "[ip]"),
+            ("::FFFF:203.0.113.9", "[ip]"),
+            ("2001:db8::1:2:3:203.0.113.9", "[ip]"),
+            ("fe80::1%eth0", "[ip]"),
+            ("::ffff:203.0.113.9%eth0", "[ip]"),
+            ("[::ffff:203.0.113.9]:50000", "[[ip]]:50000"),
+            ("fe80::1%eth0.10, ok", "[ip], ok"),
+            ("fe80::1%eth0.", "[ip]."),
+            ("1:2:3:4:5::203.0.113.9", "[ip]"),
+            ("1:2:3:4::5:203.0.113.9", "[ip]"),
+            ("fe80::203.0.113.9", "[ip]"),
+        ] {
+            assert_eq!(scrubber.scrub(input), expected, "input: {input}");
+        }
+
+        assert_eq!(
+            scrub_url("https://[::ffff:203.0.113.9]:3478/turn"),
+            "https://[ip]/turn"
+        );
+    }
+
+    #[test]
+    fn json_and_quoted_credentials_are_redacted_without_swallowing_siblings() {
+        let mut scrubber = scrubber();
+        // Issue #1445 verbatim input.
+        let verbatim = r#"HTTP 401 {"access_token":"short_secret_123","skypetoken":"abc987","client_secret":"xyz123"}"#;
+        let scrubbed = scrubber.scrub(verbatim);
+        for leaked in ["short_secret_123", "abc987", "xyz123"] {
+            assert!(!scrubbed.contains(leaked), "{leaked} leaked in: {scrubbed}");
+        }
+        assert_eq!(
+            scrubbed,
+            "HTTP 401 {access_token [removed],skypetoken [removed],client_secret [removed]}"
+        );
+
+        // Spaced JSON, escaped JSON, escaped quotes in values, single quotes, trailing brace,
+        // compound keys, and authorization with Bearer + non-Bearer values.
+        assert_eq!(
+            scrubber.scrub(r#"{"client_secret": "short val", "status": "denied"}"#),
+            r#"{client_secret [removed], "status": "denied"}"#
+        );
+        assert_eq!(
+            scrubber.scrub(r#"\"access_token\":\"abc123\",\"next\":\"keep\""#),
+            r#"access_token [removed],\"next\":\"keep\""#
+        );
+        assert_eq!(
+            scrubber.scrub(r#"{"client_secret":"a\"b123","next":"keep"}"#),
+            r#"{client_secret [removed],"next":"keep"}"#
+        );
+        assert_eq!(
+            scrubber.scrub(r#"{"client_secret":"a\\","next":"keep"}"#),
+            r#"{client_secret [removed],"next":"keep"}"#
+        );
+        assert_eq!(
+            scrubber.scrub("'client_secret':'xyz123','next':'keep'"),
+            "client_secret [removed],'next':'keep'"
+        );
+        assert_eq!(
+            scrubber.scrub(r#"{"client_secret":"xyz123"}"#),
+            "{client_secret [removed]}"
+        );
+        assert_eq!(
+            scrubber
+                .scrub(r#"{"api_key":"k123","auth_token":"t456","x-skypetoken":"s789","ok":1}"#),
+            r#"{api_key [removed],auth_token [removed],x-skypetoken [removed],"ok":1}"#
+        );
+        assert_eq!(scrubber.scrub(r#"{"apikey":"k999"}"#), "{apikey [removed]}");
+        assert_eq!(
+            scrubber.scrub(r#"{"authorization":"short_tok","ok":1}"#),
+            r#"{authorization [removed],"ok":1}"#
+        );
+        let bearer_json = scrubber.scrub(r#"{"authorization":"Bearer short_tok","ok":1}"#);
+        assert!(
+            !bearer_json.contains("short_tok"),
+            "leaked in: {bearer_json}"
+        );
+        assert_eq!(bearer_json, r#"{authorization [removed],"ok":1}"#);
+        let escaped_inner =
+            scrubber.scrub(r#"{\"client_secret\":\"a\\\"b123\",\"next\":\"keep\"}"#);
+        assert!(
+            !escaped_inner.contains("b123"),
+            "leaked in: {escaped_inner}"
+        );
+        assert_eq!(
+            escaped_inner,
+            r#"{client_secret [removed],\"next\":\"keep\"}"#
+        );
+
+        // Escaped JSON trailing brace, trailing escaped backslash, naive 2-backslash escape,
+        // truncated/unclosed quoted values (LF and CRLF), unquoted quotes, `=` form for new keys,
+        // quoted prose containing a credential key, and unquoted Bearer interaction.
+        assert_eq!(
+            scrubber.scrub(r#"{\"client_secret\":\"xyz123\"}"#),
+            "{client_secret [removed]}"
+        );
+        assert_eq!(
+            scrubber.scrub(r#"{\"client_secret\":\"a\\\\\",\"next\":\"keep\"}"#),
+            r#"{client_secret [removed],\"next\":\"keep\"}"#
+        );
+        assert_eq!(
+            scrubber.scrub(r#"\"client_secret\":\"a\\""#),
+            "client_secret [removed]"
+        );
+        assert_eq!(
+            scrubber.scrub(r#"{"access_token":"short_secret_trunc"#),
+            "{access_token [removed]"
+        );
+        assert_eq!(
+            scrubber.scrub("{'client_secret':'xyz_trunc with space"),
+            "{client_secret [removed]"
+        );
+        assert_eq!(
+            scrubber.scrub(r#"{\"access_token\":\"abc_trunc with space"#),
+            "{access_token [removed]"
+        );
+        assert_eq!(
+            scrubber.scrub("{\"client_secret\":\"line1\nnext=ok\"}"),
+            "{client_secret [removed]\nnext=ok\"}"
+        );
+        assert_eq!(
+            scrubber.scrub("{\"client_secret\":\"line1\r\nnext=ok\"}"),
+            "{client_secret [removed]\r\nnext=ok\"}"
+        );
+        assert_eq!(scrubber.scrub(r#"token=abc"def"#), "token [removed]");
+        assert_eq!(scrubber.scrub("token=abc'def"), "token [removed]");
+        // Unquoted credentials keep `}` and `]` inside the value; quoted JSON preserves delimiters.
+        assert_eq!(scrubber.scrub("password=abc}def"), "password [removed]");
+        assert_eq!(scrubber.scrub("password=]hunter2"), "password [removed]");
+        for input in [
+            r#"password="abc"def"#,
+            "password='abc'def",
+            r#"password="abc"}def"#,
+        ] {
+            assert_eq!(
+                scrubber.scrub(input),
+                "password [removed]",
+                "input: {input}"
+            );
+        }
+        assert_eq!(
+            scrubber.scrub(r#"{"password":"abc}def","next":"keep"}"#),
+            r#"{password [removed],"next":"keep"}"#
+        );
+        assert_eq!(
+            scrubber.scrub(r#"{"client_secret":123}"#),
+            "{client_secret [removed]}"
+        );
+        for (input, expected) in [
+            ("client_secret=xyz123", "client_secret [removed]"),
+            ("api_key=k123", "api_key [removed]"),
+            ("apikey=k999", "apikey [removed]"),
+            ("auth_token=t456", "auth_token [removed]"),
+            ("x-skypetoken=s789", "x-skypetoken [removed]"),
+        ] {
+            assert_eq!(scrubber.scrub(input), expected, "input: {input}");
+        }
+        let quoted_prose = scrubber.scrub(r#"msg="token=abc" ok="keep""#);
+        assert!(!quoted_prose.contains("abc"), "leaked in: {quoted_prose}");
+        assert!(
+            quoted_prose.contains(r#"ok="keep""#),
+            "swallowed sibling in: {quoted_prose}"
+        );
+        let unquoted_bearer = scrubber.scrub("Authorization: Bearer short_tok");
+        assert!(
+            !unquoted_bearer.contains("short_tok"),
+            "leaked in: {unquoted_bearer}"
+        );
+    }
+
+    #[test]
+    fn non_address_and_non_credential_tokens_stay_unchanged() {
+        let mut scrubber = scrubber();
+        for text in [
+            "12:30:45",
+            "calling::signaling",
+            "token_type=Bearer",
+            "token_failed=true",
+            "token_expires_in=3600",
+            "client_secret_expires_at=1700000000",
+            "signature_algorithm=RS256",
+            "api_key_id=primary",
+            "level=0.031",
+            r#"{"token_type":"Bearer","token_failed":true}"#,
+        ] {
+            assert_eq!(scrubber.scrub(text), text, "input: {text}");
+        }
     }
 }

@@ -1,7 +1,7 @@
 use app_base::format::clock_label;
 use app_base::format::{WeekdayWidth, weekday_name};
 use chatsvc::CalendarEvent;
-use chrono::{Datelike, FixedOffset, NaiveDate, Weekday};
+use chrono::{Datelike, Local, NaiveDate, Weekday};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -50,15 +50,15 @@ fn event_chip(
     id: SharedString,
     event: &CalendarEvent,
     color: Hsla,
-    offset: FixedOffset,
     send_response: bool,
 ) -> AnyElement {
     let open_state = state.clone();
     let open_event = event.clone();
     let menu_state = state.clone();
     let menu_event = event.clone();
-    let all_day = is_effective_all_day(event, offset);
-    let time = (!all_day).then(|| clock_label(&event.start.with_timezone(&offset)));
+    // The time is the wall clock of the meeting's own date, also across a daylight saving switch.
+    let all_day = is_effective_all_day(event, Local);
+    let time = (!all_day).then(|| clock_label(&event.start.with_timezone(&Local)));
     h_flex()
         .id(id)
         .h(px(CHIP_HEIGHT))
@@ -98,7 +98,6 @@ fn day_cell(
     colors: &[Hsla],
     shown_month: NaiveDate,
     today: NaiveDate,
-    offset: FixedOffset,
     send_response: bool,
     (bar_lanes, hidden_bars): (usize, usize),
 ) -> Stateful<Div> {
@@ -170,7 +169,7 @@ fn day_cell(
                 .filter_map(|index| Some((*index, events.get(*index)?, *colors.get(*index)?)))
                 .map(|(index, event, color)| {
                     let id = SharedString::from(format!("calendar-month-{date}-event-{index}"));
-                    event_chip(state, id, event, color, offset, send_response)
+                    event_chip(state, id, event, color, send_response)
                 }),
         )
         .when(hidden > 0, |cell| {
@@ -194,7 +193,6 @@ fn week_bar(
     bar: &AllDayBar,
     events: &[CalendarEvent],
     colors: &[Hsla],
-    offset: FixedOffset,
     send_response: bool,
 ) -> Option<AnyElement> {
     let event = events.get(bar.event_index)?;
@@ -216,7 +214,7 @@ fn week_bar(
             .left(relative(bar.first as f32 / columns))
             .w(relative((bar.last - bar.first + 1) as f32 / columns))
             .px(px(CELL_PADDING))
-            .child(event_chip(state, id, event, color, offset, send_response))
+            .child(event_chip(state, id, event, color, send_response))
             .into_any_element(),
     )
 }
@@ -237,7 +235,6 @@ pub fn month_grid(
     events: &[CalendarEvent],
     colors: &[Hsla],
     today: NaiveDate,
-    offset: FixedOffset,
     weekdays: [Weekday; 7],
     send_response: bool,
 ) -> Div {
@@ -262,7 +259,6 @@ pub fn month_grid(
                 colors,
                 shown_month,
                 today,
-                offset,
                 send_response,
                 (bar_lanes, hidden_bars),
             ));
@@ -270,7 +266,7 @@ pub fn month_grid(
         let shown_bars = bars
             .iter()
             .filter(|bar| bar.lane < bar_lanes)
-            .filter_map(|bar| week_bar(state, week, bar, events, colors, offset, send_response));
+            .filter_map(|bar| week_bar(state, week, bar, events, colors, send_response));
         rows = rows.child(horizontal_line()).child(
             div()
                 .relative()

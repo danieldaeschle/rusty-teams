@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use app_base::release_feed::{self, AvailableUpdate};
+use app_base::release_feed::{self, AvailableUpdate, UpdateFetchError};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::{WindowExt as _, v_flex};
@@ -36,7 +36,10 @@ enum Stage {
     },
     Ready(String),
     Notice(String),
-    Failed(String),
+    Failed {
+        error: String,
+        retry: Option<AvailableUpdate>,
+    },
 }
 
 struct LinuxUpdates {
@@ -213,7 +216,7 @@ pub fn check(manual: bool, cx: &mut App) {
             open_dialog(cx);
             return;
         }
-        Stage::Idle | Stage::Offer(_) | Stage::Notice(_) | Stage::Failed(_) => {}
+        Stage::Idle | Stage::Offer(_) | Stage::Notice(_) | Stage::Failed { .. } => {}
     }
     if manual {
         notice(tr("install.update_checking"), cx);
@@ -260,7 +263,11 @@ fn check_windows(manual: bool, cx: &mut App) {
             ),
             Ok(_) if manual => notice(tr("install.up_to_date"), cx),
             Ok(_) => {}
-            Err(error) if manual => {
+            Err(UpdateFetchError::Download(error)) if manual => notice(
+                tr_args("install.download_failed", &args("detail", error)),
+                cx,
+            ),
+            Err(UpdateFetchError::Check(error)) if manual => {
                 notice(tr_args("install.update_failed", &args("detail", error)), cx)
             }
             Err(error) => log::warn!("update check failed: {error}"),
@@ -337,8 +344,7 @@ fn download(update: AvailableUpdate, cx: &mut App) {
         },
         cx,
     );
-    let tag = update.tag.clone();
-    let task = release_feed::download_update(update, paths, progress, cx);
+    let task = release_feed::download_update(update.clone(), paths, progress, cx);
     cx.spawn(async move |cx| {
         let redraw = cx.spawn(async move |cx| {
             loop {
@@ -350,10 +356,16 @@ fn download(update: AvailableUpdate, cx: &mut App) {
         drop(redraw);
         cx.update(|cx| {
             match result {
-                Ok(()) => set_stage(Stage::Ready(tag), cx),
+                Ok(()) => set_stage(Stage::Ready(update.tag), cx),
                 Err(error) => {
                     log::warn!("update download failed: {error}");
-                    set_stage(Stage::Failed(error), cx);
+                    set_stage(
+                        Stage::Failed {
+                            error,
+                            retry: Some(update),
+                        },
+                        cx,
+                    );
                 }
             }
             open_dialog(cx);
@@ -371,7 +383,7 @@ fn restart(cx: &mut App) {
         .and_then(|handle| handle.0.read(cx).pending_link_to_keep().map(str::to_owned));
     match updater::install_and_relaunch(&paths, open_link.as_deref()) {
         Ok(()) => cx.quit(),
-        Err(error) => set_stage(Stage::Failed(error), cx),
+        Err(error) => set_stage(Stage::Failed { error, retry: None }, cx),
     }
 }
 
@@ -407,6 +419,15 @@ fn percent(progress: &AtomicU64, size: u64) -> u64 {
         .checked_div(size)
         .unwrap_or(0)
         .min(100)
+}
+
+fn failure_message(error: String, downloading: bool) -> String {
+    let key = if downloading {
+        "install.download_failed"
+    } else {
+        "install.failed"
+    };
+    tr_args(key, &args("detail", error))
 }
 
 fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
@@ -500,18 +521,26 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
                         .on_click(|_, _, cx| restart(cx)),
                 ),
         ),
-        Stage::Failed(error) => (
-            tr("install.update_available_title"),
-            tr_args("install.update_failed", &args("detail", error)),
-            DialogFooter::new().child(
+        Stage::Failed { error, retry } => {
+            let body = failure_message(error, retry.is_some());
+            let mut footer = DialogFooter::new().child(
                 Button::new("update-close")
                     .label(tr("common.close"))
                     .on_click(|_, window, cx| {
                         set_stage(Stage::Idle, cx);
                         close_dialog(window, cx);
                     }),
-            ),
-        ),
+            );
+            if let Some(update) = retry {
+                footer = footer.child(
+                    Button::new("update-retry")
+                        .primary()
+                        .label(tr("common.retry"))
+                        .on_click(move |_, _, cx| download(update.clone(), cx)),
+                );
+            }
+            (tr("install.update_available_title"), body, footer)
+        }
         Stage::Idle => (String::new(), String::new(), DialogFooter::new()),
     };
     // Only the buttons close it, so the stage and the open flag stay in step.
@@ -530,6 +559,24 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::percent;
+
+    #[test]
+    fn download_failure_identifies_the_download_and_keeps_the_cause() {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        assert_eq!(
+            super::failure_message("decode: reset".into(), true),
+            "Update download failed: decode: reset"
+        );
+        assert_eq!(
+            super::failure_message("permission denied".into(), false),
+            "Could not install: permission denied"
+        );
+        assert_eq!(
+            super::tr_args("install.update_failed", &super::args("detail", "timeout")),
+            "Update check failed: timeout"
+        );
+    }
 
     #[test]
     fn percent_is_clamped_and_safe_without_a_size() {

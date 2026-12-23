@@ -10,7 +10,7 @@
 #
 # Usage: packaging/linux/package.sh [--skip-build] [--formats "appimage deb rpm archlinux tar"]
 #
-# Needs: cargo and the Linux build setup from the README (clang 21+, mold); nfpm for deb/rpm/Arch
+# Needs: cargo, python3 and the Linux build setup from the README (clang 21+, mold); nfpm for deb/rpm/Arch
 # (https://nfpm.goreleaser.com); objdump (binutils). AppImage tooling is downloaded at verified
 # pins into $CARGO_TARGET_DIR. Build on an old distro (CI: Ubuntu 22.04, glibc 2.35) so the
 # binary runs on newer ones. Optional: desktop-file-validate, appstreamcli, zsyncmake (the zsync
@@ -51,6 +51,10 @@ BASENAME="rusty-teams-$VERSION-linux-$ARCH"
 echo "==> Rusty Teams $VERSION for Linux $ARCH ($FORMATS)"
 
 if [[ "$SKIP_BUILD" = 0 ]]; then
+  if [[ -z "${CALLING_ONNXRUNTIME_SO:-}" ]]; then
+    CALLING_ONNXRUNTIME_SO="$("$ROOT/scripts/fetch-onnxruntime.sh")"
+    export CALLING_ONNXRUNTIME_SO
+  fi
   (cd "$ROOT" && cargo build --release --locked -p app)
 fi
 BIN="$CARGO_TARGET_DIR/release"

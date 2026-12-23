@@ -100,11 +100,14 @@ impl AccountSession {
         // A refused consumer token on the work path left the Windows account signed in the work
         // profile. Start without OS single sign-on and drop that profile once, so Microsoft's
         // account picker shows instead of the same silent sign-in (issue #350). The personal path
-        // keeps both: there the personal account is the point.
+        // keeps both: there the personal account is the point, unless the email of one was typed,
+        // which can be another than the Windows account.
         #[cfg(windows)]
         let os_sso = arguments.demo
-            || context == TeamsContext::Personal
-            || !state::account_context::os_sso_refused(&account);
+            || match context {
+                TeamsContext::Personal => account_context.typed_email().is_none(),
+                TeamsContext::Work => !state::account_context::os_sso_refused(&account),
+            };
         #[cfg(windows)]
         if !arguments.demo
             && arguments.database.is_none()
@@ -137,7 +140,8 @@ impl AccountSession {
                 .map(|path| Orgs::load(&path))
                 .unwrap_or_default()
         };
-        let start_org = orgs.active_guest().cloned();
+        // The email prompt compares the typed email with the account of the home org's cache.
+        let start_org = orgs.active_guest().cloned().filter(|_| !needs_email_prompt);
         orgs.active = None;
         let store = if arguments.demo {
             let store = Store::open_in_memory().expect("in-memory store");

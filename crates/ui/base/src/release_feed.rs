@@ -5,10 +5,13 @@
 
 use std::cmp::Ordering;
 use std::fs;
+use std::io::{Seek as _, SeekFrom, Write as _};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::Duration;
 
 use futures_util::AsyncReadExt as _;
+use gpui_kit::http_client::{HttpRequestExt, RedirectPolicy, Request, StatusCode, anyhow};
 use gpui_kit::{App, Task};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -49,6 +52,7 @@ const ASSET_SUFFIX: &str = "-unsupported";
 const EXECUTABLE_MAGIC: &[u8] = b"\0unsupported";
 const PARTIAL_SUFFIX: &str = ".partial";
 const DOWNLOAD_CHUNK: usize = 64 * 1024;
+const DOWNLOAD_ATTEMPTS: usize = 3;
 const SHA256_PREFIX: &str = "sha256:";
 
 #[derive(Debug, Clone, Deserialize)]
@@ -238,39 +242,157 @@ fn signature_asset(release: &Release, asset: &ReleaseAsset, suffix: &str) -> Opt
         .map(|candidate| candidate.browser_download_url.clone())
 }
 
+async fn download_asset(
+    client: &HttpClient,
+    asset: &ReleaseAsset,
+    partial: &Path,
+    progress: &AtomicU64,
+) -> Result<fs::File, String> {
+    let mut file = fs::File::options()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(partial)
+        .map_err(|error| error.to_string())?;
+    file.try_lock().map_err(|error| error.to_string())?;
+    let mut offset = file
+        .seek(SeekFrom::End(0))
+        .map_err(|error| error.to_string())?;
+    // Different releases share the same staging path. Discard the old prefix
+    // before recording a new digest, even if the app exits between writes.
+    let identity = partial.with_extension("partial.digest");
+    let digest = asset
+        .digest
+        .as_deref()
+        .ok_or("release asset has no sha256 digest")?;
+    if fs::read_to_string(&identity).as_deref().ok() != Some(digest) {
+        file.set_len(0).map_err(|error| error.to_string())?;
+        offset = 0;
+        fs::write(identity, digest).map_err(|error| error.to_string())?;
+    }
+    // A signature request may have failed after the last byte arrived.
+    if offset == asset.size
+        && verify_download(asset, &release_signature::map_binary(&file)?).is_ok()
+    {
+        progress.store(offset, AtomicOrdering::Relaxed);
+        return Ok(file);
+    }
+    let mut chunk = vec![0; DOWNLOAD_CHUNK];
+    let mut failure = String::new();
+    for _ in 0..DOWNLOAD_ATTEMPTS {
+        if offset >= asset.size {
+            offset = 0;
+        }
+        progress.store(offset, AtomicOrdering::Relaxed);
+        let mut request = Request::get(asset.browser_download_url.as_str())
+            .follow_redirects(RedirectPolicy::FollowAll)
+            .header("Accept-Encoding", "identity");
+        if offset > 0 {
+            request = request.header("Range", format!("bytes={offset}-"));
+        }
+        let request = request.body(().into()).map_err(|error| error.to_string())?;
+        let mut response = match client.send(request).await {
+            Ok(response) => response,
+            Err(error) => {
+                failure = format!("{error:#}");
+                continue;
+            }
+        };
+        match response.status() {
+            StatusCode::OK => {
+                // A server may ignore Range and return the whole asset.
+                file.set_len(0).map_err(|error| error.to_string())?;
+                file.rewind().map_err(|error| error.to_string())?;
+                offset = 0;
+                progress.store(0, AtomicOrdering::Relaxed);
+            }
+            StatusCode::PARTIAL_CONTENT if offset > 0 => {
+                let expected = format!("bytes {offset}-{}/{}", asset.size - 1, asset.size);
+                if !response
+                    .headers()
+                    .get("content-range")
+                    .is_some_and(|range| range == expected.as_str())
+                {
+                    failure = format!("invalid Content-Range, expected {expected}");
+                    offset = 0;
+                    continue;
+                }
+            }
+            StatusCode::RANGE_NOT_SATISFIABLE if offset > 0 => {
+                offset = 0;
+                failure = "server rejected download range".to_owned();
+                continue;
+            }
+            status if status.is_server_error() => {
+                failure = format!("status {status}");
+                continue;
+            }
+            status => return Err(format!("status {status}")),
+        }
+        loop {
+            match response.body_mut().read(&mut chunk).await {
+                Ok(0) if offset == asset.size => return Ok(file),
+                Ok(0) => {
+                    failure = "unexpected EOF".to_owned();
+                    break;
+                }
+                Ok(read) => {
+                    if offset + read as u64 > asset.size {
+                        return Err(format!("download exceeds {} bytes", asset.size));
+                    }
+                    file.write_all(&chunk[..read])
+                        .map_err(|error| error.to_string())?;
+                    offset += read as u64;
+                    progress.store(offset, AtomicOrdering::Relaxed);
+                }
+                Err(error) => {
+                    failure = format!("{:#}", anyhow!(error));
+                    break;
+                }
+            }
+        }
+    }
+    Err(format!(
+        "{failure} ({offset}/{} bytes after {DOWNLOAD_ATTEMPTS} attempts)",
+        asset.size
+    ))
+}
+
 async fn download_verified(
     client: &HttpClient,
     update: &AvailableUpdate,
-    progress: Option<&AtomicU64>,
-) -> Result<(Vec<u8>, Option<String>), String> {
+    paths: &UpdatePaths,
+    progress: &AtomicU64,
+) -> Result<(), String> {
     if !release_signature::required() {
         return Err("this build has no release verification key; use the release page".to_owned());
     }
-    let bytes = get(client, &update.asset.browser_download_url, progress).await?;
+    let partial = partial_path(&paths.update_exe);
+    fs::create_dir_all(partial.parent().ok_or("no update directory")?)
+        .map_err(|error| error.to_string())?;
+    let file = download_asset(client, &update.asset, &partial, progress).await?;
+    let bytes = release_signature::map_binary(&file)?;
     verify_download(&update.asset, &bytes)?;
     let url = update
         .signature_url
         .as_deref()
         .ok_or_else(|| "release has no signature".to_owned())?;
-    let signature = String::from_utf8(get(client, url, None).await?)
+    let signature = String::from_utf8(get(client, url).await?)
         .map_err(|_| "release signature is not text".to_owned())?;
     release_signature::verify(&bytes, &signature)?;
     let url = update
         .tag_signature_url
         .as_deref()
         .ok_or_else(|| "release has no version signature".to_owned())?;
-    let tag_signature = String::from_utf8(get(client, url, None).await?)
+    let tag_signature = String::from_utf8(get(client, url).await?)
         .map_err(|_| "release version signature is not text".to_owned())?;
     release_signature::verify_tag(&update.tag, &bytes, &tag_signature)?;
-    Ok((bytes, Some(signature)))
+    drop(bytes);
+    stage(paths, &update.tag, Some(&signature))
 }
 
-fn stage(
-    paths: &UpdatePaths,
-    tag: &str,
-    bytes: &[u8],
-    signature: Option<&str>,
-) -> Result<(), String> {
+fn stage(paths: &UpdatePaths, tag: &str, signature: Option<&str>) -> Result<(), String> {
     let directory = paths
         .update_exe
         .parent()
@@ -278,7 +400,6 @@ fn stage(
     fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     let _ = fs::remove_file(&paths.version_file);
     let partial = partial_path(&paths.update_exe);
-    fs::write(&partial, bytes).map_err(|error| error.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -288,6 +409,7 @@ fn stage(
     let signature_file = release_signature::signature_path(&paths.update_exe);
     let _ = fs::remove_file(&signature_file);
     fs::rename(&partial, &paths.update_exe).map_err(|error| error.to_string())?;
+    let _ = fs::remove_file(partial.with_extension("partial.digest"));
     if let Some(signature) = signature {
         fs::write(&signature_file, signature).map_err(|error| error.to_string())?;
     }
@@ -303,37 +425,39 @@ pub struct AvailableUpdate {
     pub tag_signature_url: Option<String>,
 }
 
+/// A release check or asset download failed. The caller decides which message to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateFetchError {
+    Check(String),
+    Download(String),
+}
+
+impl std::fmt::Display for UpdateFetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Check(error) | Self::Download(error) => f.write_str(error),
+        }
+    }
+}
+
 type HttpClient = std::sync::Arc<dyn gpui_kit::http_client::HttpClient>;
 
-/// GETs `url`. `progress` counts the body bytes as they arrive.
-async fn get(
-    client: &HttpClient,
-    url: &str,
-    progress: Option<&AtomicU64>,
-) -> Result<Vec<u8>, String> {
+/// Only for the small release feed and detached signatures.
+async fn get(client: &HttpClient, url: &str) -> Result<Vec<u8>, String> {
     let mut response = client
         .get(url, ().into(), true)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!("{error:#}"))?;
     if !response.status().is_success() {
         return Err(format!("status {}", response.status()));
     }
     let mut body = Vec::new();
-    let mut chunk = vec![0; DOWNLOAD_CHUNK];
-    loop {
-        let read = response
-            .body_mut()
-            .read(&mut chunk)
-            .await
-            .map_err(|error| error.to_string())?;
-        if read == 0 {
-            return Ok(body);
-        }
-        body.extend_from_slice(&chunk[..read]);
-        if let Some(progress) = progress {
-            progress.store(body.len() as u64, AtomicOrdering::Relaxed);
-        }
-    }
+    response
+        .body_mut()
+        .read_to_end(&mut body)
+        .await
+        .map_err(|error| format!("{:#}", anyhow!(error)))?;
+    Ok(body)
 }
 
 /// Looks for a newer tag, without requiring an asset and without downloading.
@@ -343,9 +467,8 @@ pub fn find_release(
 ) -> Task<Result<Option<TaggedRelease>, String>> {
     let client = cx.http_client();
     cx.background_executor().spawn(async move {
-        let releases: Vec<Release> =
-            serde_json::from_slice(&get(&client, RELEASES_URL, None).await?)
-                .map_err(|error| error.to_string())?;
+        let releases: Vec<Release> = serde_json::from_slice(&get(&client, RELEASES_URL).await?)
+            .map_err(|error| error.to_string())?;
         Ok(
             newest_release(running_tag, &releases).map(|release| TaggedRelease {
                 tag: release.tag_name.clone(),
@@ -361,9 +484,8 @@ pub fn find_update(
 ) -> Task<Result<Option<AvailableUpdate>, String>> {
     let client = cx.http_client();
     cx.background_executor().spawn(async move {
-        let releases: Vec<Release> =
-            serde_json::from_slice(&get(&client, RELEASES_URL, None).await?)
-                .map_err(|error| error.to_string())?;
+        let releases: Vec<Release> = serde_json::from_slice(&get(&client, RELEASES_URL).await?)
+            .map_err(|error| error.to_string())?;
         Ok(
             newest_update(running_tag, &releases).map(|(release, asset)| AvailableUpdate {
                 tag: release.tag_name.clone(),
@@ -392,8 +514,7 @@ pub fn download_update(
             progress.store(update.asset.size, AtomicOrdering::Relaxed);
             return Ok(());
         }
-        let (bytes, signature) = download_verified(&client, &update, Some(&progress)).await?;
-        stage(&paths, &update.tag, &bytes, signature.as_deref())
+        download_verified(&client, &update, &paths, &progress).await
     })
 }
 
@@ -402,18 +523,19 @@ pub fn fetch_update(
     running_tag: &'static str,
     paths: UpdatePaths,
     cx: &App,
-) -> Task<Result<Option<String>, String>> {
+) -> Task<Result<Option<String>, UpdateFetchError>> {
     let find = find_update(running_tag, cx);
     let client = cx.http_client();
     cx.background_executor().spawn(async move {
-        let Some(update) = find.await? else {
+        let Some(update) = find.await.map_err(UpdateFetchError::Check)? else {
             return Ok(None);
         };
         if already_staged(&paths, &update.tag) {
             return Ok(None);
         }
-        let (bytes, signature) = download_verified(&client, &update, None).await?;
-        stage(&paths, &update.tag, &bytes, signature.as_deref())?;
+        download_verified(&client, &update, &paths, &AtomicU64::new(0))
+            .await
+            .map_err(UpdateFetchError::Download)?;
         Ok(Some(update.tag))
     })
 }
@@ -422,6 +544,128 @@ pub fn fetch_update(
 mod tests {
 
     use super::*;
+    use gpui_kit::http_client::{AsyncBody, FakeHttpClient, Response};
+
+    fn interrupted_body() -> AsyncBody {
+        use futures_util::TryStreamExt as _;
+        let error = anyhow!("connection reset").context("error decoding response body");
+        AsyncBody::from_reader(
+            futures_util::stream::iter([Ok(b"abc".to_vec()), Err(std::io::Error::other(error))])
+                .into_async_read(),
+        )
+    }
+
+    fn test_asset() -> ReleaseAsset {
+        let mut asset = release("v0.2.0", false).assets.remove(0);
+        asset.size = 6;
+        asset.digest = Some(format!("sha256:{:x}", Sha256::digest(b"abcdef")));
+        asset
+    }
+
+    #[tokio::test]
+    async fn stale_partials_and_invalid_ranges_restart_without_appending() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("teams.partial");
+        let asset = test_asset();
+        for stale in [true, false] {
+            fs::write(&path, b"xy").unwrap();
+            fs::write(
+                path.with_extension("partial.digest"),
+                if stale {
+                    "old"
+                } else {
+                    asset.digest.as_deref().unwrap()
+                },
+            )
+            .unwrap();
+            let client: HttpClient = FakeHttpClient::create(move |request| async move {
+                if request.headers().contains_key("range") {
+                    assert!(!stale);
+                    return Ok(Response::builder()
+                        .status(206)
+                        .header("Content-Range", "bytes 1-5/6")
+                        .body("bcdef".into())?);
+                }
+                Ok(Response::new("abcdef".into()))
+            });
+            download_asset(&client, &asset, &path, &AtomicU64::new(0))
+                .await
+                .unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"abcdef");
+        }
+    }
+
+    #[tokio::test]
+    async fn resumes_an_existing_partial_and_retries_short_eof() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("teams.partial");
+        fs::write(&path, b"ab").unwrap();
+        let asset = test_asset();
+        fs::write(
+            path.with_extension("partial.digest"),
+            asset.digest.as_ref().unwrap(),
+        )
+        .unwrap();
+        let client: HttpClient = FakeHttpClient::create(|request| async move {
+            let (range, body) = match request.headers()["range"].to_str().unwrap() {
+                "bytes=2-" => ("bytes 2-5/6", "c"),
+                "bytes=3-" => ("bytes 3-5/6", "def"),
+                other => panic!("unexpected range: {other}"),
+            };
+            Ok(Response::builder()
+                .status(206)
+                .header("Content-Range", range)
+                .body(body.into())?)
+        });
+        let progress = AtomicU64::new(0);
+        download_asset(&client, &asset, &path, &progress)
+            .await
+            .unwrap();
+        assert_eq!(progress.load(AtomicOrdering::Relaxed), 6);
+        assert_eq!(fs::read(path).unwrap(), b"abcdef");
+    }
+
+    #[tokio::test]
+    async fn retries_a_body_error_from_disk_and_replaces_an_ignored_range() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("teams.partial");
+        let partial = path.clone();
+        let client: HttpClient = FakeHttpClient::create(move |request| {
+            let body = if let Some(range) = request.headers().get("range") {
+                assert_eq!(range, "bytes=3-");
+                assert_eq!(fs::metadata(&partial).unwrap().len(), 3);
+                "uvwxyz".into()
+            } else {
+                interrupted_body()
+            };
+            async move { Ok(Response::new(body)) }
+        });
+        download_asset(&client, &test_asset(), &path, &AtomicU64::new(0))
+            .await
+            .unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"uvwxyz");
+    }
+
+    #[tokio::test]
+    async fn exhausted_retries_keep_the_partial_and_the_error_chain() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("teams.partial");
+        let client: HttpClient =
+            FakeHttpClient::create(|_| async { Ok(Response::new(interrupted_body())) });
+        let error = download_asset(&client, &test_asset(), &path, &AtomicU64::new(0))
+            .await
+            .unwrap_err();
+        assert!(
+            error.contains("error decoding response body: connection reset"),
+            "{error}"
+        );
+        assert!(error.contains("3/6 bytes after 3 attempts"));
+        assert_eq!(fs::read(path).unwrap(), b"abc");
+        assert_eq!(
+            get(&client, RELEASES_URL).await.unwrap_err(),
+            "error decoding response body: connection reset"
+        );
+    }
 
     /// Published asset name drops the leading `v` (`rusty-teams-0.5.0-windows-amd64.exe`).
     fn asset_name(tag: &str) -> String {
@@ -570,7 +814,9 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(pair.sign(EXECUTABLE_MAGIC).as_ref());
         let directory = tempfile::tempdir().unwrap();
         let paths = UpdatePaths::beside(&directory.path().join("teams"));
-        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, Some(&signature)).unwrap();
+        fs::create_dir_all(paths.update_exe.parent().unwrap()).unwrap();
+        fs::write(partial_path(&paths.update_exe), EXECUTABLE_MAGIC).unwrap();
+        stage(&paths, "v0.2.0", Some(&signature)).unwrap();
         let verify =
             |file: &std::path::Path| release_signature::verify_file_with_keys(file, &[key]);
         assert!(already_staged_with_verifier(&paths, "v0.2.0", verify));
@@ -589,7 +835,11 @@ mod tests {
             tag_signature_url: None,
         };
         let client = cx.update(|cx| cx.http_client());
-        let error = download_verified(&client, &update, None).await.unwrap_err();
+        let directory = tempfile::tempdir().unwrap();
+        let paths = UpdatePaths::beside(&directory.path().join("teams"));
+        let error = download_verified(&client, &update, &paths, &AtomicU64::new(0))
+            .await
+            .unwrap_err();
         assert!(error.contains("no release verification key"));
     }
 
@@ -598,7 +848,9 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let paths = UpdatePaths::beside(&directory.path().join("teams"));
         assert!(!already_staged(&paths, "v0.2.0"));
-        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, None).unwrap();
+        fs::create_dir_all(paths.update_exe.parent().unwrap()).unwrap();
+        fs::write(partial_path(&paths.update_exe), EXECUTABLE_MAGIC).unwrap();
+        stage(&paths, "v0.2.0", None).unwrap();
         assert_eq!(fs::read(&paths.update_exe).unwrap(), EXECUTABLE_MAGIC);
         #[cfg(unix)]
         {

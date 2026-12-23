@@ -49,7 +49,7 @@ pub mod outgoing;
 pub mod own_status;
 pub mod pending_rows;
 pub mod people;
-mod personal_sync;
+pub mod personal_sync;
 pub mod post_follow;
 pub mod presence_follow;
 pub mod presence_link;
@@ -85,6 +85,7 @@ pub mod urgent_ack;
 mod warm_chats;
 #[cfg(windows)]
 pub mod webview_sign_in;
+pub mod work_sign_out;
 
 use app_base::{
     avatar_image, diagnostics, downloads, format, regional, runtime, schedule_time, support,

@@ -12,7 +12,7 @@ use mcp::{
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
-    ProtocolVersion, ReadResourceRequestParams, ServerResult,
+    GetSkillRequestParams, ProtocolVersion, ReadResourceRequestParams, ResultType, SkillResources,
 };
 use rmcp::service::RunningService;
 use rmcp::transport::StreamableHttpClientTransport;
@@ -541,52 +541,33 @@ async fn serves_skills_over_the_skills_extension_and_resources() {
         Some(&serde_json::Map::new())
     );
 
-    let listed = client
-        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
-            "skills/list",
-            Some(json!({})),
-        )))
-        .await
-        .unwrap();
-    let ServerResult::CustomResult(listed) = listed else {
-        panic!("expected custom result");
-    };
-    assert!(listed.0.get("resultType").is_none());
-    assert!(listed.0.get("ttlMs").is_none());
-    assert!(listed.0.get("cacheScope").is_none());
-    let skills = listed.0["skills"].as_array().unwrap();
-    let names: Vec<&str> = skills
-        .iter()
-        .map(|skill| skill["frontmatter"]["name"].as_str().unwrap())
-        .collect();
+    let listed = client.list_skills(None).await.unwrap();
+    assert_eq!(listed.result_type, None);
+    assert_eq!(listed.ttl_ms, None);
+    assert_eq!(listed.cache_scope, None);
+    let names: Vec<&str> = listed.skills.iter().map(|skill| skill.name()).collect();
     assert_eq!(names, ["teams-catch-up", "teams-writing-with-review"]);
-    let first = &skills[0];
-    let uri = first["uri"].as_str().unwrap();
+    let first = &listed.skills[0];
+    let uri = first.uri.as_str();
     assert_eq!(uri, "skill://teams-catch-up/SKILL.md");
-    assert_eq!(first["resources"][0]["uri"], uri);
-    let digest = first["resources"][0]["digest"].as_str().unwrap();
-    let size = first["resources"][0]["size"].as_u64().unwrap();
+    let SkillResources::Files(files) = &first.resources else {
+        panic!("expected the skill's files");
+    };
+    assert_eq!(files[0].uri, uri);
+    let digest = files[0].digest.as_str();
+    let size = files[0].size;
 
     let got = client
-        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
-            "skills/get",
-            Some(json!({"uri": uri})),
-        )))
+        .get_skill(GetSkillRequestParams::new(uri))
         .await
         .unwrap();
-    let ServerResult::CustomResult(got) = got else {
-        panic!("expected custom result");
-    };
-    assert!(got.0.get("resultType").is_none());
-    assert!(got.0.get("ttlMs").is_none());
-    assert!(got.0.get("cacheScope").is_none());
-    assert_eq!(got.0["skill"]["uri"], uri);
+    assert_eq!(got.result_type, None);
+    assert_eq!(got.ttl_ms, None);
+    assert_eq!(got.cache_scope, None);
+    assert_eq!(got.skill.uri, uri);
 
     let unknown = client
-        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
-            "skills/get",
-            Some(json!({"uri": "skill://missing/SKILL.md"})),
-        )))
+        .get_skill(GetSkillRequestParams::new("skill://missing/SKILL.md"))
         .await
         .unwrap_err();
     let rmcp::ServiceError::McpError(error) = unknown else {
@@ -689,33 +670,20 @@ async fn skills_extension_is_declared_in_discover_with_cacheable_results() {
         Some(&serde_json::Map::new())
     );
 
-    let listed = client
-        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
-            "skills/list",
-            Some(json!({})),
-        )))
-        .await
-        .unwrap();
-    let ServerResult::CustomResult(listed) = listed else {
-        panic!("expected custom result");
-    };
-    assert_eq!(listed.0["resultType"], "complete");
-    assert_eq!(listed.0["ttlMs"], 300_000);
-    assert_eq!(listed.0["cacheScope"], "public");
+    let listed = client.list_skills(None).await.unwrap();
+    assert_eq!(listed.result_type, Some(ResultType::COMPLETE));
+    assert_eq!(listed.ttl_ms, Some(300_000));
+    assert_eq!(listed.cache_scope, Some(rmcp::model::CacheScope::Public));
 
     let got = client
-        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
-            "skills/get",
-            Some(json!({"uri": "skill://teams-catch-up/SKILL.md"})),
-        )))
+        .get_skill(GetSkillRequestParams::new(
+            "skill://teams-catch-up/SKILL.md",
+        ))
         .await
         .unwrap();
-    let ServerResult::CustomResult(got) = got else {
-        panic!("expected custom result");
-    };
-    assert_eq!(got.0["resultType"], "complete");
-    assert_eq!(got.0["ttlMs"], 300_000);
-    assert_eq!(got.0["cacheScope"], "public");
+    assert_eq!(got.result_type, Some(ResultType::COMPLETE));
+    assert_eq!(got.ttl_ms, Some(300_000));
+    assert_eq!(got.cache_scope, Some(rmcp::model::CacheScope::Public));
 
     let resources = client.list_resources(None).await.unwrap();
     assert_eq!(resources.ttl_ms, Some(300_000));
