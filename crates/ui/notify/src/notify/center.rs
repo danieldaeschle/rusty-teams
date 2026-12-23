@@ -32,7 +32,7 @@ use super::ring_view::RingView;
 use super::rules::{
     ChatKind, Decision, Environment, Incoming, Preview, Settings, SoundThrottle, decide,
     decide_proposal, in_call, meeting_start_sound, ringtone_for, should_flash, should_ringback,
-    shows_preview,
+    shows_preview, unread_mention,
 };
 use super::settings;
 use super::sound_cache::{self, SoundHandle};
@@ -780,6 +780,7 @@ impl NotificationCenter {
         incoming.chat.desktop = source
             .read(cx)
             .chat_desktop_notifications(&incoming.conversation_id);
+        let unread_mention = unread_mention(&self.settings.account, &incoming);
         let bubble_text = match incoming.preview.text() {
             Some(text) => text.replace('\n', " "),
             None => tr("notify.sent_picture"),
@@ -795,7 +796,7 @@ impl NotificationCenter {
             )
         });
         let environment = self.environment(&incoming.conversation_id, cx);
-        if !environment.chat_in_foreground && incoming.mentions_me {
+        if !environment.chat_in_foreground && unread_mention {
             self.unread_mentions
                 .insert(incoming.conversation_id.clone());
         }
@@ -2619,6 +2620,8 @@ impl NotificationCenter {
             sender_name: "Mara Lindqvist".to_owned(),
             preview: Preview::Text(tr("notify.test_message")),
             mentions_me: false,
+            everyone_only: false,
+            mentions_everyone: false,
             muted: false,
             signals: Default::default(),
             chat: Default::default(),
@@ -2949,6 +2952,8 @@ fn demo_incoming() -> Vec<Incoming> {
         sender_name: sender.to_owned(),
         preview: teams_core::preview_with_emoji(text).map_or(Preview::Image, Preview::EmojiText),
         mentions_me: mention,
+        everyone_only: false,
+        mentions_everyone: false,
         muted: false,
         signals: Default::default(),
         chat: Default::default(),
