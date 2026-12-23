@@ -4,7 +4,8 @@
 
 use std::ffi::{CStr, c_void};
 use std::ptr::NonNull;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError, mpsc};
 use std::time::Duration;
 
 use objc2::AnyThread;
@@ -30,7 +31,7 @@ use objc2_foundation::{
     NSArray, NSDictionary, NSNumber, NSOperatingSystemVersion, NSProcessInfo, NSString,
 };
 
-use crate::capture::Capture;
+use crate::capture::{Capture, StopSlot};
 use crate::error::{Error, Result};
 use crate::pcm::{Downmix, MonoResampler, SampleQueue};
 
@@ -39,6 +40,9 @@ pub(crate) const DEVICE_NAME: &str = "Rusty Teams computer sound";
 const START_WAIT: Duration = Duration::from_millis(500);
 const STOP_CHECK: Duration = Duration::from_millis(50);
 const FORMAT_CHECK_EVERY: u32 = 20;
+
+/// Held while Core Audio starts a tap, which can hang on the permission prompt.
+static STARTING: Mutex<()> = Mutex::new(());
 
 pub fn start_process_loopback(queue: SampleQueue) -> Result<Capture> {
     // The tap classes and functions are missing before 14.2, the app runs from 14.0.
@@ -52,7 +56,7 @@ pub fn start_process_loopback(queue: SampleQueue) -> Result<Capture> {
     }
     let (ready_sender, ready) = mpsc::channel::<Result<()>>();
     let capture = Capture::spawn_detached("sound-tap", move |stop| {
-        let mut tap = match Tap::start(queue.clone()) {
+        let mut tap = match Tap::start(&queue, &stop) {
             Ok(tap) => {
                 let _ = ready_sender.send(Ok(()));
                 Some(tap)
@@ -61,13 +65,15 @@ pub fn start_process_loopback(queue: SampleQueue) -> Result<Capture> {
                 Ok(()) => return,
                 // Nobody waits any more, so it is tried again below.
                 Err(late) => {
-                    log::warn!("computer sound: {:?}", late.0.err());
+                    if !stop.load(Ordering::SeqCst) {
+                        log::warn!("computer sound: {:?}", late.0.err());
+                    }
                     None
                 }
             },
         };
         let mut ticks = 0u32;
-        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+        while !stop.load(Ordering::SeqCst) {
             std::thread::sleep(STOP_CHECK);
             ticks = ticks.wrapping_add(1);
             // Another output device can change the rate of the tap, a restart of Core Audio ends it.
@@ -76,7 +82,7 @@ pub fn start_process_loopback(queue: SampleQueue) -> Result<Capture> {
             {
                 // The old one first: two taps would both fill the queue.
                 drop(tap.take());
-                tap = Tap::start(queue.clone()).ok();
+                tap = Tap::start(&queue, &stop).ok();
             }
         }
     })
@@ -91,6 +97,26 @@ pub fn start_process_loopback(queue: SampleQueue) -> Result<Capture> {
         }
     }
     Ok(capture)
+}
+
+/// Waits until no other tap starts. A stopped share gives up its place, so restarting a share while
+/// Core Audio hangs leaves no line of waiting threads.
+fn wait_for_turn<'a>(starting: &'a Mutex<()>, stop: &AtomicBool) -> Result<MutexGuard<'a, ()>> {
+    loop {
+        check_running(stop)?;
+        match starting.try_lock() {
+            Ok(turn) => return Ok(turn),
+            Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(STOP_CHECK),
+        }
+    }
+}
+
+fn check_running(stop: &AtomicBool) -> Result<()> {
+    if stop.load(Ordering::SeqCst) {
+        return Err(Error::Audio("the share stopped before its sound".into()));
+    }
+    Ok(())
 }
 
 fn check(what: &str, status: i32) -> Result<()> {
@@ -182,20 +208,25 @@ fn tap_format(tap: AudioObjectID) -> Result<TapFormat> {
 
 struct Sink {
     queue: SampleQueue,
+    stop: Arc<AtomicBool>,
     resampler: MonoResampler,
     converted: Vec<i16>,
 }
 
 impl Sink {
-    fn new(queue: SampleQueue, rate: f64) -> Self {
+    fn new(queue: SampleQueue, stop: Arc<AtomicBool>, rate: f64) -> Self {
         Sink {
             queue,
+            stop,
             resampler: MonoResampler::new(rate.round() as u32, Downmix::Average),
             converted: Vec::new(),
         }
     }
 
     fn take(&mut self, samples: &[f32], channels: usize) {
+        if self.stop.load(Ordering::SeqCst) {
+            return;
+        }
         self.converted.clear();
         self.resampler
             .convert(samples, channels, &mut self.converted);
@@ -203,7 +234,7 @@ impl Sink {
     }
 }
 
-/// Runs on Core Audio's thread. `client` is the `Sink` of the `Tap` that started it.
+/// Runs on Core Audio's thread. `client` is the slot of the `Tap` that started it.
 unsafe extern "C-unwind" fn on_sound(
     _device: AudioObjectID,
     _now: NonNull<AudioTimeStamp>,
@@ -214,7 +245,7 @@ unsafe extern "C-unwind" fn on_sound(
     client: *mut c_void,
 ) -> i32 {
     // SAFETY: the list is valid for this call, and a mono tap gives one buffer of 32-bit floats
-    // (checked in `tap_format`). `Tap::drop` frees the sink only after the proc is stopped.
+    // (checked in `tap_format`). The slot is never freed.
     unsafe {
         let list = input.as_ref();
         if list.mNumberBuffers == 0 || list.mBuffers[0].mData.is_null() {
@@ -225,7 +256,8 @@ unsafe extern "C-unwind" fn on_sound(
             buffer.mData.cast::<f32>(),
             buffer.mDataByteSize as usize / size_of::<f32>(),
         );
-        (*client.cast::<Sink>()).take(samples, buffer.mNumberChannels as usize);
+        (*client.cast::<StopSlot<Sink>>())
+            .with(|sink| sink.take(samples, buffer.mNumberChannels as usize));
     }
     0
 }
@@ -235,12 +267,14 @@ struct Tap {
     tap: AudioObjectID,
     device: AudioObjectID,
     proc_id: AudioDeviceIOProcID,
-    sink: *mut Sink,
+    /// Leaked: a stop from another thread does not wait for a callback that runs right then.
+    sink: Option<&'static StopSlot<Sink>>,
     format: TapFormat,
 }
 
 impl Tap {
-    fn start(queue: SampleQueue) -> Result<Tap> {
+    fn start(queue: &SampleQueue, stop: &Arc<AtomicBool>) -> Result<Tap> {
+        let _turn = wait_for_turn(&STARTING, stop)?;
         let own = NSNumber::new_u32(own_process()?);
         let excluded = NSArray::from_retained_slice(&[own]);
         // SAFETY: the array holds audio object ids, as the initializer wants.
@@ -262,7 +296,7 @@ impl Tap {
             tap,
             device: kAudioObjectUnknown,
             proc_id: None,
-            sink: std::ptr::null_mut(),
+            sink: None,
             format: TapFormat {
                 rate: 0.0,
                 channels: 0,
@@ -272,13 +306,19 @@ impl Tap {
         // SAFETY: a plain getter.
         let tap_uid = unsafe { description.UUID() }.UUIDString();
         running.device = create_device(&tap_uid)?;
-        running.sink = Box::into_raw(Box::new(Sink::new(queue, running.format.rate)));
-        // SAFETY: the sink outlives the proc, see `drop`.
+        check_running(stop)?;
+        let sink: &'static StopSlot<Sink> = Box::leak(Box::new(StopSlot::new(Sink::new(
+            queue.clone(),
+            stop.clone(),
+            running.format.rate,
+        ))));
+        running.sink = Some(sink);
+        // SAFETY: the slot is never freed.
         check("create sound callback", unsafe {
             AudioDeviceCreateIOProcID(
                 running.device,
                 Some(on_sound),
-                running.sink.cast(),
+                std::ptr::from_ref(sink).cast_mut().cast(),
                 NonNull::from(&mut running.proc_id),
             )
         })?;
@@ -296,18 +336,32 @@ impl Tap {
 
 impl Drop for Tap {
     fn drop(&mut self) {
-        // SAFETY: each part is undone once, the proc before the sink it writes to.
-        unsafe {
-            if self.proc_id.is_some() {
-                AudioDeviceStop(self.device, self.proc_id);
-                AudioDeviceDestroyIOProcID(self.device, self.proc_id);
-            }
-            if self.device != kAudioObjectUnknown {
-                AudioHardwareDestroyAggregateDevice(self.device);
-            }
-            AudioHardwareDestroyProcessTap(self.tap);
-            if !self.sink.is_null() {
-                drop(Box::from_raw(self.sink));
+        if let Some(sink) = self.sink {
+            sink.release();
+        }
+        // SAFETY: each part is undone once, the proc before its device.
+        let undone = unsafe {
+            [
+                self.proc_id
+                    .map(|_| ("stop sound tap", AudioDeviceStop(self.device, self.proc_id))),
+                self.proc_id.map(|_| {
+                    (
+                        "remove sound callback",
+                        AudioDeviceDestroyIOProcID(self.device, self.proc_id),
+                    )
+                }),
+                (self.device != kAudioObjectUnknown).then(|| {
+                    (
+                        "remove sound device",
+                        AudioHardwareDestroyAggregateDevice(self.device),
+                    )
+                }),
+                Some(("remove sound tap", AudioHardwareDestroyProcessTap(self.tap))),
+            ]
+        };
+        for (what, status) in undone.into_iter().flatten() {
+            if let Err(error) = check(what, status) {
+                log::warn!("computer sound: {error}");
             }
         }
     }
@@ -362,7 +416,7 @@ mod tests {
     #[test]
     fn tapped_sound_reaches_the_queue_as_48_khz_mono() {
         let queue = SampleQueue::default();
-        let mut sink = Sink::new(queue.clone(), 44_100.0);
+        let mut sink = Sink::new(queue.clone(), Arc::default(), 44_100.0);
         // 100 ms of stereo with the sound on one side.
         let stereo: Vec<f32> = (0..4_410).flat_map(|_| [0.5, 0.0]).collect();
         for block in stereo.chunks(1_024) {
@@ -382,5 +436,32 @@ mod tests {
             "{:?}",
             &last[..4]
         );
+    }
+
+    #[test]
+    fn a_stopped_share_takes_no_more_sound() {
+        let queue = SampleQueue::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut sink = Sink::new(queue.clone(), stop.clone(), 48_000.0);
+        stop.store(true, Ordering::SeqCst);
+        sink.take(&[0.5; 4_800], 1);
+        assert!(queue.next_frame().is_none());
+    }
+
+    #[test]
+    fn a_stopped_share_does_not_wait_for_a_start_that_hangs() {
+        let starting = Mutex::new(());
+        let stop = AtomicBool::new(false);
+        let hanging = wait_for_turn(&starting, &stop).unwrap();
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| wait_for_turn(&starting, &stop).is_err());
+            std::thread::sleep(STOP_CHECK * 2);
+            assert!(!waiting.is_finished(), "one start at a time");
+            stop.store(true, Ordering::SeqCst);
+            assert!(waiting.join().unwrap());
+        });
+        drop(hanging);
+        stop.store(false, Ordering::SeqCst);
+        assert!(wait_for_turn(&starting, &stop).is_ok());
     }
 }
