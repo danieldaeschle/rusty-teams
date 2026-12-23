@@ -296,8 +296,21 @@ pub(super) enum ResendStep {
 
 #[derive(Debug, Default)]
 pub(super) struct DescriptionResend {
-    waiting: BTreeMap<String, Refusal>,
-    until: Option<Instant>,
+    waiting: BTreeMap<String, WaitingLine>,
+}
+
+#[derive(Debug)]
+struct WaitingLine {
+    refusal: Refusal,
+    at: Instant,
+    /// The next `retargetCompletion` ends the wait early.
+    for_retarget: bool,
+}
+
+impl WaitingLine {
+    fn is_due(&self, requests: &DescriptionRequests, now: Instant) -> bool {
+        self.at <= now || self.for_retarget && requests.retargets > self.refusal.retargets_before
+    }
 }
 
 impl DescriptionResend {
@@ -309,12 +322,13 @@ impl DescriptionResend {
         requests: &DescriptionRequests,
         now: Instant,
     ) -> RefusalOutcome {
-        let wait = if requests.retargets > refusal.retargets_before {
-            AFTER_RETARGET
-        } else {
+        let for_retarget = requests.retargets <= refusal.retargets_before;
+        let wait = if for_retarget {
             RETARGET_WAIT
+        } else {
+            AFTER_RETARGET
         };
-        self.send_again(refusal, requests, now + wait)
+        self.send_again(refusal, requests, now + wait, for_retarget)
     }
 
     fn send_again(
@@ -322,24 +336,28 @@ impl DescriptionResend {
         refusal: Refusal,
         requests: &DescriptionRequests,
         at: Instant,
+        for_retarget: bool,
     ) -> RefusalOutcome {
         if !requests.is_newest(&refusal.mid, refusal.request_id) {
             return RefusalOutcome::Superseded;
         }
         if refusal.resends >= MAX_RESENDS {
             self.waiting.remove(&refusal.mid);
-            if self.waiting.is_empty() {
-                self.until = None;
-            }
             return RefusalOutcome::GaveUp;
         }
-        self.waiting.insert(refusal.mid.clone(), refusal);
-        self.until = Some(self.until.map_or(at, |until| until.min(at)));
+        self.waiting.insert(
+            refusal.mid.clone(),
+            WaitingLine {
+                refusal,
+                at,
+                for_retarget,
+            },
+        );
         RefusalOutcome::Waiting
     }
 
     pub(super) fn deadline(&self) -> Option<Instant> {
-        self.until
+        self.waiting.values().map(|line| line.at).min()
     }
 
     /// Waiting for another negotiation is not counted as a resend.
@@ -353,18 +371,31 @@ impl DescriptionResend {
         }
     }
 
-    pub(super) fn wait_again(&mut self, now: Instant) {
-        if !self.waiting.is_empty() {
-            self.until = Some(now + NEGOTIATION_WAIT);
+    pub(super) fn wait_again(&mut self, requests: &DescriptionRequests, now: Instant) {
+        for line in self.waiting.values_mut() {
+            if line.is_due(requests, now) {
+                line.at = now + NEGOTIATION_WAIT;
+            }
         }
     }
 
     /// Drops the lines that a newer request already announced.
-    pub(super) fn take_due(&mut self, requests: &DescriptionRequests) -> Vec<Refusal> {
-        self.until = None;
-        std::mem::take(&mut self.waiting)
-            .into_values()
-            .filter(|refusal| requests.is_newest(&refusal.mid, refusal.request_id))
+    pub(super) fn take_due(
+        &mut self,
+        requests: &DescriptionRequests,
+        now: Instant,
+    ) -> Vec<Refusal> {
+        self.waiting
+            .retain(|mid, line| requests.is_newest(mid, line.refusal.request_id));
+        let due: Vec<String> = self
+            .waiting
+            .iter()
+            .filter(|(_, line)| line.is_due(requests, now))
+            .map(|(mid, _)| mid.clone())
+            .collect();
+        due.iter()
+            .filter_map(|mid| self.waiting.remove(mid))
+            .map(|line| line.refusal)
             .collect()
     }
 }
@@ -398,6 +429,7 @@ pub(super) fn on_description_outcome(
                 timeline,
                 refusal,
                 wait,
+                false,
                 |s, refusal| {
                     let requests = &s.media_description_request;
                     s.description_resend
@@ -420,10 +452,12 @@ pub(super) fn on_description_outcome(
                 timeline,
                 refusal,
                 wait,
+                true,
                 |s, refusal| {
                     let requests = &s.media_description_request;
                     let at = Instant::now() + AFTER_LOST_ANSWER;
-                    s.description_resend.send_again(refusal, requests, at)
+                    s.description_resend
+                        .send_again(refusal, requests, at, false)
                 },
             );
         }
@@ -468,15 +502,23 @@ fn send_again_later(
     timeline: &Timeline,
     refusal: Refusal,
     wait: &str,
+    maybe_taken: bool,
     schedule: impl FnOnce(&mut DriveState, Refusal) -> RefusalOutcome,
 ) {
     let mid = refusal.mid.clone();
     let request_id = refusal.request_id;
     let only_request = s.share_takeover.depends_on(request_id);
-    if s.share_takeover.rollback_share_request(request_id) {
+    // The mixer may have taken an unanswered first request, so the roster can still speak for it.
+    // With an earlier request to fall back to, that one counts again at once.
+    let keep = maybe_taken && only_request;
+    if !keep && s.share_takeover.rollback_share_request(request_id) {
         signaling_loop::reconcile_share_takeover(s, options, live, control, timeline);
     }
-    match schedule(s, refusal) {
+    let outcome = schedule(s, refusal);
+    if keep && outcome != RefusalOutcome::Waiting {
+        s.share_takeover.drop_pending_share_request(request_id);
+    }
+    match outcome {
         RefusalOutcome::Waiting => timeline.record(
             "updateMediaDescriptions waits",
             format!("mid {mid} request {request_id}: sent again {wait}"),
@@ -545,7 +587,9 @@ pub(super) fn resend_refused_descriptions(s: &mut DriveState, timeline: &Timelin
     let negotiating = s.next.is_some() || s.same_peer.is_some() || s.glare_resend.is_some();
     match s.description_resend.step(negotiating) {
         ResendStep::Nothing => {}
-        ResendStep::WaitAgain => s.description_resend.wait_again(Instant::now()),
+        ResendStep::WaitAgain => s
+            .description_resend
+            .wait_again(&s.media_description_request, Instant::now()),
         ResendStep::Send => {
             let camera_mid = s
                 .local_video
@@ -558,7 +602,16 @@ pub(super) fn resend_refused_descriptions(s: &mut DriveState, timeline: &Timelin
                 &s.participant.participant_id,
                 s.content_share.as_ref(),
             );
-            for refusal in s.description_resend.take_due(&s.media_description_request) {
+            let due = s
+                .description_resend
+                .take_due(&s.media_description_request, Instant::now());
+            for refusal in due {
+                if s.share_takeover.is_confirmed(refusal.request_id) {
+                    // The roster answered in place of the lost answer.
+                    s.media_description_request.settled(refusal.request_id);
+                    s.share_takeover.commit_share_request(refusal.request_id);
+                    continue;
+                }
                 match current_description(&s.local_video, &refusal.mid, replace_existing) {
                     Some(description) => {
                         let sending_share =
@@ -574,6 +627,8 @@ pub(super) fn resend_refused_descriptions(s: &mut DriveState, timeline: &Timelin
                         if sending_share && let Some(request_id) = request_id {
                             s.share_takeover.note_share_request(request_id);
                         }
+                        s.share_takeover
+                            .drop_pending_share_request(refusal.request_id);
                     }
                     None => timeline.record(
                         "updateMediaDescriptions skipped",
@@ -622,9 +677,10 @@ mod tests {
             RefusalOutcome::Waiting
         );
         assert_eq!(resend.deadline(), Some(now + RETARGET_WAIT));
+        assert_eq!(resend.take_due(&requests, now), vec![]);
         requests.retarget_completed();
         assert_eq!(resend.step(false), ResendStep::Send);
-        assert_eq!(resend.take_due(&requests), vec![refused]);
+        assert_eq!(resend.take_due(&requests, now), vec![refused]);
         assert_eq!(resend.deadline(), None);
         assert_eq!(resend.step(false), ResendStep::Nothing);
     }
@@ -653,7 +709,7 @@ mod tests {
         let mut resend = DescriptionResend::default();
         resend.refused(refusal("2", refused, 0, 0), &requests, now);
         requests.next_for("2");
-        assert_eq!(resend.take_due(&requests), vec![]);
+        assert_eq!(resend.take_due(&requests, now + RETARGET_WAIT), vec![]);
 
         let refused_late = requests.next_for("2");
         requests.next_for("2");
@@ -674,7 +730,7 @@ mod tests {
         resend.refused(refusal("2", camera, 0, 0), &requests, now);
         resend.refused(refusal("11", share, 0, 0), &requests, now);
         assert_eq!(
-            resend.take_due(&requests),
+            resend.take_due(&requests, now + RETARGET_WAIT),
             vec![refusal("11", share, 0, 0), refusal("2", camera, 0, 0)]
         );
     }
@@ -693,6 +749,24 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_camera_answer_does_not_use_up_the_waits_of_the_share() {
+        let now = Instant::now();
+        let (mut requests, _received) = DescriptionRequests::new(1);
+        let camera = requests.next_for("2");
+        let share = requests.next_for("11");
+        let mut resend = DescriptionResend::default();
+        resend.refused(refusal("11", share, 0, 0), &requests, now);
+        let soon = now + AFTER_LOST_ANSWER;
+        resend.send_again(refusal("2", camera, 0, 0), &requests, soon, false);
+        assert_eq!(resend.deadline(), Some(soon));
+        assert_eq!(
+            resend.take_due(&requests, soon),
+            vec![refusal("2", camera, 0, 0)]
+        );
+        assert_eq!(resend.deadline(), Some(now + RETARGET_WAIT));
+    }
+
+    #[test]
     fn repeated_refusals_give_up() {
         let now = Instant::now();
         let (mut requests, _received) = DescriptionRequests::new(1);
@@ -703,7 +777,7 @@ mod tests {
                 resend.refused(refusal("2", request_id, resends, 0), &requests, now),
                 RefusalOutcome::Waiting
             );
-            assert_eq!(resend.take_due(&requests).len(), 1);
+            assert_eq!(resend.take_due(&requests, now + RETARGET_WAIT).len(), 1);
         }
         let request_id = requests.next_for("2");
         assert_eq!(
@@ -717,16 +791,16 @@ mod tests {
     #[test]
     fn waiting_for_another_negotiation_is_not_counted() {
         let now = Instant::now();
-        let later = now + Duration::from_secs(10);
+        let later = now + RETARGET_WAIT;
         let (mut requests, _received) = DescriptionRequests::new(1);
         let request_id = requests.next_for("2");
         let mut resend = DescriptionResend::default();
         resend.refused(refusal("2", request_id, 0, 0), &requests, now);
         assert_eq!(resend.step(true), ResendStep::WaitAgain);
-        resend.wait_again(later);
+        resend.wait_again(&requests, later);
         assert_eq!(resend.deadline(), Some(later + NEGOTIATION_WAIT));
         assert_eq!(
-            resend.take_due(&requests),
+            resend.take_due(&requests, later + NEGOTIATION_WAIT),
             vec![refusal("2", request_id, 0, 0)]
         );
     }

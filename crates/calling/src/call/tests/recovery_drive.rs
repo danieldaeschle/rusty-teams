@@ -2167,6 +2167,41 @@ async fn an_offer_that_mirrors_our_hold_keeps_the_direct_share() {
     .await;
 }
 
+/// Their offer mirrors our hold first, and then they start to present.
+#[tokio::test]
+async fn a_start_after_the_mirrored_hold_still_takes_over() {
+    let mut phase = 0u8;
+    run_direct_share_scenario(|s, offer, commands, updates, requests| {
+        match phase {
+            0 => {
+                commands
+                    .send(CallCommand::StartShare(share_source()))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.local_video.share_live() => {
+                s.local_hold = true;
+                offer("inactive");
+                phase = 2;
+            }
+            2 if answered(requests) == 1 => {
+                assert!(s.local_video.share_live());
+                offer("sendonly");
+                phase = 3;
+            }
+            3 if shows_bo(updates) => {
+                assert!(!s.local_video.share_live(), "Resume must not take it back");
+                assert!(updates.contains(&CallUpdate::LocalShare(None)));
+                s.local_hold = false;
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
 /// Starts a share in a direct call and lets an offer of the other side cross it.
 async fn crossing_direct_start(
     crossing: &'static str,

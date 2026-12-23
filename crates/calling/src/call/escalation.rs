@@ -1024,7 +1024,9 @@ pub(super) fn finish_share_answer(
     if !from_mixer && let Some(notice) = stop_removed_share(video) {
         return Some(notice);
     }
-    let notice = if *change == Change::Share(true) && !from_mixer && !video.share_sending() {
+    // Resume offers a kept share again, and the answer can refuse it as well.
+    let offered = *change == Change::Share(true) || *change == Change::Resume && video.share_live();
+    let notice = if offered && !from_mixer && !video.share_sending() {
         SHARE_REFUSED_NOTICE.into()
     } else if let Err(error) = video.apply_pending_share_parameters() {
         timeline.record("share parameters failed", error.to_string());

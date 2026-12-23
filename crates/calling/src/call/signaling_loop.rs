@@ -1015,7 +1015,9 @@ pub(super) async fn on_callback(
                             commands::offer_share_stop(s, timeline).await;
                         }
                         if answer.from_mixer {
+                            let old = s.media_links.get("updateMediaDescriptions").cloned();
                             s.media_links.extend(answer.links.clone());
+                            follow_description_link(s, old.as_ref(), false, timeline);
                             if share_stopped {
                                 commands::tell_mixer_share(s, timeline);
                             }
@@ -1374,13 +1376,14 @@ pub(super) async fn on_callback(
                                 .is_some_and(|retry| retry.change == Change::Share(true));
                             let end = if on_pending || s.layout != Layout::OneToOne {
                                 None
-                            } else if our_start_waits
+                            } else if (our_start_waits || s.local_hold)
                                 && remote_shares
                                 && s.remote_direct_share.is_none()
                                 && s.local_video.share_live()
                             {
-                                // Both started at once and Teams took theirs. Somebody who
-                                // presented before our start is one we meant to replace.
+                                // Both started at once and Teams took theirs, or they start while
+                                // our hold keeps the line from sending. Somebody who presented
+                                // before our start is one we meant to replace.
                                 stop_unanswered_share(&mut s.local_video);
                                 Some(ShareEnd::Takeover(ShareStolenReason::RemotePresenter))
                             } else if s.local_hold

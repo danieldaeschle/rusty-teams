@@ -667,6 +667,101 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
     .await
     .expect("Phase 1b: remote keeps decoding after follow-up recvonly re-offer");
 
+    // Phase 1c: during our hold the remote mirrors it with `inactive`. Resume offers the share
+    // again, and its frames must arrive again.
+    remote_share_transceiver
+        .set_direction(RtpTransceiverDirection::Inactive)
+        .unwrap();
+    let mirrored = remote_pc
+        .create_offer(OfferOptions::default())
+        .await
+        .unwrap();
+    let mirrored_sdp = mirrored.to_string();
+    assert_eq!(
+        direction_of(&mirrored_sdp, &share_mid).as_deref(),
+        Some("inactive")
+    );
+    remote_pc.set_local_description(mirrored).await.unwrap();
+    let mut ssrc = 2700;
+    let mirrored_teams = sdp::to_teams_offer(&mirrored_sdp, &plan, &mut || {
+        ssrc += 1;
+        ssrc
+    })
+    .unwrap()
+    .sdp;
+    let share_track_1c = local_video.share_track();
+    answer_offer_with(
+        &local_pc,
+        None,
+        &mirrored_teams,
+        Some(&plan),
+        AnswerVideo::Receive,
+        local_video.share_mid(),
+        Some(&share_track_1c),
+        false,
+        None,
+        false,
+        false,
+        true,
+    )
+    .await
+    .unwrap();
+    remote_pc
+        .set_remote_description(local_pc.current_local_description().unwrap())
+        .await
+        .unwrap();
+    assert!(!local_video.share_sending());
+    remote_share_transceiver
+        .set_direction(RtpTransceiverDirection::RecvOnly)
+        .unwrap();
+    let (browser_offer_1c, signaled_1c) = build_same_peer_offer(
+        &local_pc,
+        &plan,
+        Layout::OneToOne,
+        false,
+        false,
+        true,
+        &camera_mid,
+        None,
+        local_video.share_mid(),
+        None,
+    )
+    .await
+    .unwrap();
+    let remote_offer_1c = sdp::from_teams_offer(&signaled_1c.sdp).unwrap();
+    let remote_offer_1c_sdp = prefer_constrained_baseline_h264(&remote_offer_1c.browser_sdp);
+    remote_pc
+        .set_remote_description(
+            SessionDescription::parse(&remote_offer_1c_sdp, SdpType::Offer).unwrap(),
+        )
+        .await
+        .unwrap();
+    let remote_ans_1c = remote_pc
+        .create_answer(AnswerOptions::default())
+        .await
+        .unwrap();
+    let remote_ans_1c_sdp = remote_ans_1c.to_string();
+    remote_pc
+        .set_local_description(remote_ans_1c)
+        .await
+        .unwrap();
+    let teams_ans_1c = sdp::to_teams_answer(&remote_ans_1c_sdp, &remote_offer_1c, &mut || 2800)
+        .unwrap()
+        .sdp;
+    apply_answer(&local_pc, &teams_ans_1c, &signaled_1c, &browser_offer_1c)
+        .await
+        .unwrap();
+    assert!(local_video.share_sending());
+    let phase1c_before = remote_counters.received.load(Ordering::Relaxed);
+    timeout(Duration::from_secs(10), async {
+        let mut tick = interval(Duration::from_millis(50));
+        while remote_counters.received.load(Ordering::Relaxed) < phase1c_before + 3 {
+            tick.tick().await;
+        }
+    })
+    .await
+    .expect("Phase 1c: the share continues after our hold");
+
     // Phase 2: Remote takes over presentation on the SAME share_mid (`a=sendonly`).
     let remote_share_source = NativeVideoSource::new(
         VideoResolution {
