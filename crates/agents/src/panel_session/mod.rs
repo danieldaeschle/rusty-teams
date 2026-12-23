@@ -165,18 +165,28 @@ impl PanelProcess {
         if !in_panel_session() {
             return Self::default();
         }
-        let wsl = wsl_launch_of(invocation);
-        let identity = match &wsl {
-            Some(_) => None,
-            None => process_identity(child).await,
-        };
-        let process = Self {
+        let mut process = Self {
             process_id: child.id(),
-            identity,
-            wsl,
+            identity: None,
+            wsl: wsl_launch_of(invocation),
         };
+        // Before the identity, which can take seconds: an app that ends meanwhile must still have
+        // saved that the agent runs.
         let _ = ACTOR_PROCESSES
             .try_with(|running| running.send_modify(|all| all.push(process.clone())));
+        if process.wsl.is_none()
+            && let Some(identity) = process_identity(child).await
+        {
+            let unidentified = process.clone();
+            process.identity = Some(identity);
+            let _ = ACTOR_PROCESSES.try_with(|running| {
+                running.send_modify(|all| {
+                    if let Some(known) = all.iter_mut().find(|known| **known == unidentified) {
+                        known.clone_from(&process);
+                    }
+                });
+            });
+        }
         process
     }
 
@@ -1364,6 +1374,37 @@ pub(crate) async fn kill_child_process(child: &mut Child) -> bool {
 mod tests {
     use super::*;
     use crate::panel_session::lifecycle::stop_in_distro;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agent_is_recorded_before_the_system_told_when_it_started() {
+        let invocation = Invocation {
+            program: "sleep".to_owned(),
+            args: vec!["30".to_owned()],
+            cwd: None,
+            stdin: None,
+            env: Vec::new(),
+        };
+        let mut child = tokio::process::Command::new(&invocation.program)
+            .args(&invocation.args)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let (sender, mut running) = tokio::sync::watch::channel(Vec::new());
+        let started =
+            ACTOR_PROCESSES.scope(Arc::new(sender), PanelProcess::started(&child, &invocation));
+        let first = async {
+            running.changed().await.unwrap();
+            running.borrow_and_update().clone()
+        };
+        let (process, first) = tokio::join!(started, first);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].process_id, child.id());
+        assert_eq!(first[0].identity, None);
+        assert!(process.identity.is_some());
+        assert_eq!(*running.borrow(), [process]);
+        child.kill().await.unwrap();
+    }
 
     #[tokio::test]
     async fn a_turn_may_send_only_so_much() {
