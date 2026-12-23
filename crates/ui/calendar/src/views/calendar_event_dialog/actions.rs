@@ -8,7 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex};
+use gpui_kit::component::{Disableable as _, Icon, WindowExt as _, h_flex};
 use gpui_kit::*;
 
 use super::{EventPeek, reminder_label};
@@ -268,21 +268,21 @@ impl EventPeek {
             (
                 "calendar-peek-accept",
                 "calendar.peek.accept",
-                IconName::Check,
+                (IconName::Check, theme::green()),
                 Reply::Accept,
             ),
             (
                 "calendar-peek-decline",
                 "calendar.peek.decline",
-                IconName::X,
+                (IconName::X, theme::red()),
                 Reply::Decline,
             ),
         ]
         .into_iter()
-        .map(|(id, label, icon, reply)| {
+        .map(|(id, label, (icon, color), reply)| {
             Button::new(id)
                 .ghost()
-                .icon(icon)
+                .icon(Icon::new(icon).text_color(color))
                 .label(tr(label))
                 .on_click(cx.listener(move |this, _, _, cx| this.respond(reply, cx)))
                 .into_any_element()
