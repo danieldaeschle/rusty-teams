@@ -33,7 +33,9 @@ common:
   copied: Copied
   open_link: Open link
   copy_link: Copy link
+  open_in: "Open in"
   open_in_app: "Open in Desktop App"
+  open_in_browser: "Open in Browser"
   preview: "Preview"
   search: "Search"
   unknown: "Unknown"

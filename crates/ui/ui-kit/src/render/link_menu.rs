@@ -13,27 +13,61 @@ use crate::widgets::menu_icon;
 
 const WINDOW_MARGIN: f32 = 8.;
 
-fn fill_link_menu(popup: PopupMenu, url: String) -> PopupMenu {
-    let open_url = url.clone();
-    let mut popup = popup.item(
-        PopupMenuItem::new(tr("common.open_link"))
-            .icon(menu_icon(IconName::ExternalLink))
-            .on_click(move |_, _, cx| open_link(&open_url, cx)),
-    );
-    // Nothing handles the Office links on Linux, and a dead item is worse than none.
-    let office_url =
-        app_base::open_link::office_app_url(&url).filter(|_| !cfg!(target_os = "linux"));
-    if let Some(office_url) = office_url {
-        popup = popup.item(
-            PopupMenuItem::new(tr("common.open_in_app"))
-                .icon(menu_icon(IconName::AppWindow))
-                .on_click(move |_, _, cx| open_link(&office_url, cx)),
-        );
-    }
+fn fill_link_menu(
+    popup: PopupMenu,
+    url: String,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let popup = match document_app_url(&url) {
+        Some(app_url) => open_in_submenu(popup, url.clone(), app_url, window, cx),
+        None => {
+            let open_url = url.clone();
+            popup.item(
+                PopupMenuItem::new(tr("common.open_link"))
+                    .icon(menu_icon(IconName::ExternalLink))
+                    .on_click(move |_, _, cx| open_link(&open_url, cx)),
+            )
+        }
+    };
     popup.item(
         PopupMenuItem::new(tr("common.copy_link"))
             .icon(menu_icon(IconName::Link))
             .on_click(move |_, _, cx| copy_link(&url, cx)),
+    )
+}
+
+/// Teams has "Open in" for these links on Windows only.
+fn document_app_url(url: &str) -> Option<String> {
+    app_base::open_link::office_app_url(url).filter(|_| cfg!(any(windows, test)))
+}
+
+/// "Open in" on a document link, as in Teams. Its first choice, "Teams", is not there: this app
+/// has no viewer for Office documents.
+fn open_in_submenu(
+    popup: PopupMenu,
+    url: String,
+    app_url: String,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    popup.submenu_with_icon(
+        Some(menu_icon(IconName::ExternalLink)),
+        tr("common.open_in"),
+        window,
+        cx,
+        move |submenu, _, _| {
+            let (app_url, url) = (app_url.clone(), url.clone());
+            submenu
+                .item(
+                    PopupMenuItem::new(tr("common.open_in_app"))
+                        .on_click(move |_, _, cx| open_link(&app_url, cx)),
+                )
+                .item(
+                    PopupMenuItem::new(tr("common.open_in_browser"))
+                        .on_click(move |_, _, cx| open_link(&url, cx)),
+                )
+        },
     )
 }
 
@@ -45,7 +79,7 @@ pub fn with_link_menu(element: Stateful<Div>, url: String) -> AnyElement {
     }
     element
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        .context_menu(move |popup, _, _| fill_link_menu(popup, url.clone()))
+        .context_menu(move |popup, window, cx| fill_link_menu(popup, url.clone(), window, cx))
         .into_any_element()
 }
 
@@ -178,8 +212,8 @@ impl LinkContextMenu {
                 if !state.borrow().open {
                     return;
                 }
-                let view = PopupMenu::build(window, cx, |popup, _, _| {
-                    let popup = fill_link_menu(popup, url);
+                let view = PopupMenu::build(window, cx, |popup, window, cx| {
+                    let popup = fill_link_menu(popup, url, window, cx);
                     match &previous_focus {
                         Some(focus) => popup.action_context(focus.clone()),
                         None => popup,
@@ -437,29 +471,29 @@ mod tests {
         link_menu_opens_and_acts(cx, || selectable("example link", Some((0, URL))));
     }
 
-    #[cfg(not(target_os = "linux"))]
     #[gpui_kit::test]
-    fn a_sharepoint_document_link_can_open_in_its_office_app(cx: &mut TestAppContext) {
-        let (mut visual, _) = open(cx, || {
-            selectable(
-                "plan",
-                Some((0, "https://contoso.sharepoint.com/sites/team/plan.docx")),
-            )
-        });
-        right_click(&mut visual, FIRST_WORD);
-        assert_eq!(
-            menu_labels(&mut visual),
-            [
-                tr("common.open_link"),
-                tr("common.open_in_app"),
-                tr("common.copy_link")
-            ]
-        );
-        click_item(&mut visual, 1);
-        assert_eq!(
-            cx.opened_url().as_deref(),
-            Some("ms-word:ofe|u|https://contoso.sharepoint.com/sites/team/plan.docx")
-        );
+    fn a_document_link_opens_in_its_app_or_the_browser_from_a_submenu(cx: &mut TestAppContext) {
+        const DOCUMENT: &str = "https://contoso.sharepoint.com/sites/team/plan.docx";
+        for (steps_down, opened) in [
+            (0, format!("ms-word:ofe|u|{DOCUMENT}")),
+            (1, DOCUMENT.into()),
+        ] {
+            let (mut visual, _) = open(cx, || selectable("plan", Some((0, DOCUMENT))));
+            right_click(&mut visual, FIRST_WORD);
+            assert_eq!(
+                menu_labels(&mut visual),
+                [tr("common.open_in"), tr("common.copy_link")]
+            );
+            let keys = ["down", "right"]
+                .into_iter()
+                .chain(std::iter::repeat_n("down", steps_down))
+                .chain(["enter"]);
+            for key in keys {
+                visual.simulate_keystrokes(key);
+                visual.update(|window, cx| window.render_frame(cx));
+            }
+            assert_eq!(visual.opened_url(), Some(opened));
+        }
     }
 
     #[gpui_kit::test]
