@@ -58,6 +58,15 @@ impl App {
             .flatten()
     }
 
+    /// The start URL that names the account to sign in. Without a name Teams Free stops at a page
+    /// that offers the sign-in instead of going there.
+    pub fn start_url_for(self, login_hint: Option<&str>) -> String {
+        let start = self.start_url(false);
+        login_hint
+            .and_then(|hint| url::Url::parse_with_params(start, [("login_hint", hint)]).ok())
+            .map_or_else(|| start.to_owned(), String::from)
+    }
+
     /// The start URL on the same origin as `tab_url`, so waking a parked tab keeps its cache.
     pub fn start_url_like(self, tab_url: &str) -> &'static str {
         match (self, Self::tab_host(tab_url).as_deref()) {
@@ -357,6 +366,11 @@ mod tests {
     #[test]
     fn personal_app_uses_teams_live() {
         assert_eq!(App::Personal.start_url(false), "https://teams.live.com/");
+        assert_eq!(App::Personal.start_url_for(None), "https://teams.live.com/");
+        assert_eq!(
+            App::Personal.start_url_for(Some("ada+x@example.test")),
+            "https://teams.live.com/?login_hint=ada%2Bx%40example.test"
+        );
         assert_eq!(
             App::Personal.park_url(true),
             "https://teams.live.com/robots.txt"
