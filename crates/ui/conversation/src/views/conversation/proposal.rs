@@ -188,6 +188,11 @@ impl ConversationView {
             return;
         };
         let (images, files) = mcp::stored_attachments(stored);
+        // The composer drops files there on send, and loading dismisses the revision.
+        if !files.is_empty() && self.app.read(cx).chat_has_external_member(&conversation_id) {
+            self.show_notice(&tr("attachments.files_external"), cx);
+            return;
+        }
         let pictures = images
             .into_iter()
             .map(|image| (image.name, image.bytes.to_vec()))
@@ -355,6 +360,12 @@ impl ConversationView {
         let state = self.app.read(cx);
         if state.mode.read_only || !agent_api::owns_store(&state.store, cx) {
             return Err(tr("proposal.read_only"));
+        }
+        // Taking the draft deletes its saved files, and the composer drops them there on send.
+        if !entry.proposal.files.is_empty()
+            && state.chat_has_external_member(&entry.proposal.conversation_id)
+        {
+            return Err(tr("attachments.files_external"));
         }
         if !state.mode.demo
             && state
@@ -679,7 +690,7 @@ mod tests {
 
     use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
     use mcp::{AgentHub, NewProposal, ProposalFile};
-    use store::{ChannelRecord, Store, TeamRecord};
+    use store::{ChannelRecord, ChatRecord, MemberRecord, Store, TeamRecord};
     use teams_core::{AnnouncementBanner, BannerBackground, Draft};
 
     use super::ConversationView;
@@ -688,6 +699,7 @@ mod tests {
     use crate::outgoing::Outgoing;
 
     const CHANNEL: &str = "19:reviews@thread.tacv2";
+    const CHAT: &str = "19:meeting_outsider@thread.v2";
 
     #[gpui_kit::test]
     fn editing_files_waits_while_the_user_has_begun_a_post(cx: &mut TestAppContext) {
@@ -775,6 +787,66 @@ mod tests {
                 assert!(view.pending_proposal(cx).is_none(), "an empty post");
                 assert_eq!(view.subject.read(cx).value().as_ref(), "Release 43");
                 assert!(!composer.read(cx).is_empty(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn draft_files_stay_with_the_agent_in_a_chat_with_an_outsider(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let chat = ChatRecord {
+            id: CHAT.into(),
+            kind: "meeting".into(),
+            members: vec![MemberRecord {
+                user_id: Some("ann".into()),
+                display_name: "Ann".into(),
+            }],
+            ..Default::default()
+        };
+        store.upsert_chats(std::slice::from_ref(&chat)).unwrap();
+        let (sender, _ui) = tokio::sync::mpsc::unbounded_channel();
+        AgentHub::new(store.clone(), Default::default(), sender)
+            .add_proposal(NewProposal {
+                conversation_id: CHAT.into(),
+                files: vec![ProposalFile {
+                    name: "notes.md".into(),
+                    path: None,
+                    bytes: Arc::new(b"# Notes".to_vec()),
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        cx.update(|cx| agent_api::init(store.clone(), true, cx));
+        let (window, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store, mode);
+                state.sidebar.chats = vec![chat];
+                state.directory.external.insert("ann".into(), None);
+                state.selection = Some(Selection::Chat(CHAT.into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.edit_proposal(window, cx);
+                let (_, entry) = view.pending_proposal(cx).expect("the card keeps the files");
+                assert!(view.composer.read(cx).is_empty(cx));
+
+                agent_api::request_revision(CHAT, &entry.proposal.id, "shorter", cx);
+                view.write_revision_myself(window, cx);
+                assert!(agent_api::revision(CHAT, cx).is_some());
+                assert!(view.composer.read(cx).is_empty(cx));
             });
         })
         .unwrap();
