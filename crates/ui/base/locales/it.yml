@@ -2819,6 +2819,7 @@ agent_run:
   opened_in_terminal: "Sessione aperta nel terminale - invio annullato"
   feedback_in_terminal: "Questa sessione è aperta in un terminale, quindi l'app non ha inviato le modifiche richieste. Comunicale all'agente nel terminale, oppure scrivi tu il messaggio."
   feedback_outdated: "La bozza non attende più le modifiche richieste, quindi l'app non ha inviato nulla."
+  wakeup_outdated: "La riattivazione è stata annullata o sostituita nel frattempo, quindi l'app non ha inviato nulla."
   retry_in_terminal: "Questa sessione è aperta in un terminale, quindi l'app non ha ripetuto l'esecuzione. Continua nel terminale, oppure chiudilo e invia qui un messaggio alla sessione."
   waiting_not_sent: "Non inviato - questa sessione potrebbe essere aperta in un terminale. Assicurati che non lo sia, poi riprova."
   resuming: "Sessione terminata - ripresa in corso"

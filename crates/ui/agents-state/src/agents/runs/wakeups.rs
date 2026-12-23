@@ -37,8 +37,9 @@ pub(super) enum Resend {
     Started(u64),
     /// Not now, with the notice that says why. The run keeps what it carries.
     Refused(String),
-    /// The run was to send feedback no draft waits for any more: nothing is left to do.
-    Outdated,
+    /// The run was to send feedback no draft waits for any more, or a wakeup that was cancelled or
+    /// replaced: nothing is left to do, as the notice says.
+    Outdated(String),
     /// The run carried nothing: Retry asks the question again.
     Nothing,
 }
@@ -136,7 +137,7 @@ fn settled_by_earlier_version(
     };
     since()
         .filter(of_session)
-        .any(|run| run.launched || matches!(run.state, RunState::Stopped))
+        .any(|run| run.launched || run.dismissed || matches!(run.state, RunState::Stopped))
         || known.runs.iter().any(|before| {
             let now = runs.iter().find(|run| run.id == before.id);
             match now {
@@ -324,6 +325,9 @@ impl AgentRuns {
             self.stays_in_terminal(session_id)
         })
         .map_err(|error| format!("could not save the wake-up: {error}"))?;
+        if let Some(replaced) = self.wakeup_of(&session_id).cloned() {
+            self.forget_copies(&replaced);
+        }
         self.wakeups = wakeups;
         self.held_wakeups.remove(&session_id);
         if let Some(step) = self.wakeup_step(&session_id)
@@ -559,6 +563,15 @@ impl AgentRuns {
     pub(super) fn forget_carried(&mut self, run_id: u64) {
         self.resuming_revisions.remove(&run_id);
         self.woke_for.remove(&run_id);
+        self.cancelled_wakeups.remove(&run_id);
+    }
+
+    /// The wakeup is cancelled, or its session asked for another one. A run that keeps it for
+    /// Retry must not send it any more.
+    fn forget_copies(&mut self, wakeup: &PendingWakeup) {
+        let carriers = self.woke_for.extract_if(|_, carried| carried == wakeup);
+        self.cancelled_wakeups
+            .extend(carriers.map(|(run_id, _)| run_id));
     }
 
     /// The agent goes on with the session `from` as `to` (`move_lane`). Its wakeup goes with it,
@@ -591,10 +604,9 @@ impl AgentRuns {
 
     pub(super) fn cancel_wakeup(&mut self, session_id: &str, cx: &mut Context<Self>) {
         self.held_wakeups.remove(session_id);
-        let before = self.wakeups.len();
-        self.wakeups
-            .retain(|wakeup| wakeup.session_id != session_id);
-        if self.wakeups.len() != before {
+        if let Some(wakeup) = self.wakeup_of(session_id).cloned() {
+            self.wakeups.retain(|kept| kept.session_id != session_id);
+            self.forget_copies(&wakeup);
             self.save_wakeups(cx);
         }
     }
@@ -711,7 +723,10 @@ impl AgentRuns {
         if wakeup.is_none() && revisions.is_empty() {
             // Nothing waits any more for the changes the run was to send.
             if self.resuming_revisions.remove(&run_id).is_some() {
-                return Resend::Outdated;
+                return Resend::Outdated(tr("agent_run.feedback_outdated"));
+            }
+            if self.cancelled_wakeups.remove(&run_id) {
+                return Resend::Outdated(tr("agent_run.wakeup_outdated"));
             }
             return self.resend_waiting(run_id, cx);
         }

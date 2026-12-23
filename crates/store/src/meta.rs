@@ -31,8 +31,16 @@ impl Store {
     }
 
     /// Writes every pair in one transaction: either all of them are stored or none is. Keys of
-    /// app settings live in another cache and are written one by one.
+    /// app settings live in another cache: pairs of both kinds are written one by one.
     pub fn set_metas(&self, pairs: &[(&str, &str)]) -> Result<()> {
+        if let Some((first, _)) = pairs.first()
+            && let Some(home) = self.app_settings_store(first)
+            && pairs
+                .iter()
+                .all(|(key, _)| self.app_settings_store(key).is_some())
+        {
+            return home.set_metas(pairs);
+        }
         if pairs
             .iter()
             .any(|(key, _)| self.app_settings_store(key).is_some())

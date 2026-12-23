@@ -604,6 +604,8 @@ pub struct AgentRuns {
     /// The wakeup each continuation woke for. The saved wakeup goes only once the run's agent has
     /// the prompt (`accept`), and a run that failed keeps it for Retry.
     woke_for: HashMap<u64, PendingWakeup>,
+    /// The runs whose wakeup in `woke_for` was cancelled or replaced since: Retry says so.
+    cancelled_wakeups: HashSet<u64>,
 }
 
 impl EventEmitter<AgentRunsEvent> for AgentRuns {}
@@ -720,6 +722,7 @@ impl AgentRuns {
             run_tokens: HashMap::new(),
             resuming_revisions,
             woke_for: HashMap::new(),
+            cancelled_wakeups: HashSet::new(),
         };
         agent_runs.end_waiting_runs(cx);
         if !renamed.is_empty() || (in_terminal_unsaved && !agent_runs.runs.is_empty()) {
@@ -2212,8 +2215,11 @@ impl AgentRuns {
                 self.resuming_revisions.insert(run_id, revisions);
             }
         }
-        if !failed && let Some(wakeup) = self.woke_for.remove(&run_id) {
-            self.drop_wakeup(&wakeup, cx);
+        if !failed {
+            self.cancelled_wakeups.remove(&run_id);
+            if let Some(wakeup) = self.woke_for.remove(&run_id) {
+                self.drop_wakeup(&wakeup, cx);
+            }
         }
         self.prune_finished();
         self.persist(cx);
@@ -2452,8 +2458,9 @@ impl AgentRuns {
                 return Ok(started);
             }
             Resend::Refused(notice) => return Err(notice),
-            // Not the question either: the user asked for changes, and settled the draft since.
-            Resend::Outdated => {
+            // Not the question either: the user asked for changes, and settled the draft since, or
+            // cancelled the wakeup.
+            Resend::Outdated(notice) => {
                 if let Some(old) = self.run_mut(run_id) {
                     old.dismissed = true;
                     old.pending_prompt = None;
@@ -2461,7 +2468,7 @@ impl AgentRuns {
                 }
                 self.persist(cx);
                 cx.notify();
-                return Err(tr("agent_run.feedback_outdated"));
+                return Err(notice);
             }
             Resend::Nothing => {}
         }
@@ -2519,6 +2526,7 @@ impl AgentRuns {
         };
         run.dismissed = true;
         self.woke_for.remove(&run_id);
+        self.cancelled_wakeups.remove(&run_id);
         self.resuming_revisions.remove(&run_id);
         self.persist(cx);
         cx.notify();
@@ -4153,6 +4161,12 @@ pub(super) mod tests {
             ..not_started.clone()
         };
         assert!(saved_there(&with(vec![stopped])).is_empty());
+        let dismissed = AgentRun {
+            id: 3,
+            dismissed: true,
+            ..failed_continuation(3, "session-1")
+        };
+        assert!(saved_there(&with(vec![dismissed])).is_empty());
         // Or it may have: run 3, or one of the session's from before, has left the history.
         assert!(saved_there(&with(vec![not_started.clone()])).is_empty());
         assert!(saved_there(&runs[1..]).is_empty());
@@ -4453,6 +4467,49 @@ pub(super) mod tests {
                 assert_eq!(runs.runs.len(), count);
                 assert!(runs.get(3).unwrap().dismissed);
                 assert!(!runs.resuming_revisions.contains_key(&3));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn retry_does_not_send_a_wakeup_that_was_cancelled_or_replaced(cx: &mut TestAppContext) {
+        let (_app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                let session_id = "session-1";
+                let carry = |runs: &mut AgentRuns, id: u64| {
+                    runs.runs.push(failed_continuation(id, session_id));
+                    runs.next_id = id + 1;
+                    let wakeup = wakeup_of(session_id);
+                    runs.wakeups = vec![wakeup.clone()];
+                    runs.woke_for.insert(id, wakeup);
+                };
+                runs.runs.push(AgentRun {
+                    agent_id: "fake".to_owned(),
+                    ..finished_run(1)
+                });
+                let outdated = Err(tr("agent_run.wakeup_outdated"));
+                // Dismissing another card of the session cancels it.
+                carry(runs, 2);
+                runs.dismiss(1, cx);
+                assert_eq!(runs.retry(2, cx), outdated);
+                assert!(runs.get(2).unwrap().dismissed);
+                // The session asked for another one: that one stays.
+                carry(runs, 3);
+                let later = mcp::Wakeup {
+                    due_at: Utc::now() + chrono::Duration::hours(1),
+                    prompt: "later".to_owned(),
+                    reason: "later".to_owned(),
+                };
+                runs.schedule_wakeup(1, later, cx).unwrap();
+                assert_eq!(runs.retry(3, cx), outdated);
+                assert_eq!(runs.runs.len(), 3, "nothing started");
+                assert_eq!(runs.wakeup_of(session_id).unwrap().prompt, "later");
+                // One its agent had already is not cancelled with a later one.
+                carry(runs, 4);
+                runs.wakeups[0].prompt = "later".to_owned();
+                runs.cancel_wakeup(session_id, cx);
+                assert!(runs.woke_for.contains_key(&4));
             })
         });
     }

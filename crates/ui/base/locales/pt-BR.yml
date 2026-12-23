@@ -2802,6 +2802,7 @@ agent_run:
   still_working: "O agente ainda está trabalhando nesta sessão. Pare-o primeiro ou aguarde até que ele termine."
   feedback_in_terminal: "Esta sessão está aberta em um terminal, portanto o app não enviou as alterações solicitadas. Informe o agente por lá ou escreva a mensagem você mesmo."
   feedback_outdated: "O rascunho não aguarda mais as alterações solicitadas, portanto o app não enviou nada."
+  wakeup_outdated: "A ativação foi cancelada ou substituída nesse meio-tempo, portanto o app não enviou nada."
   retry_in_terminal: "Esta sessão está aberta em um terminal, portanto o app não repetiu a execução. Continue por lá ou feche o terminal e envie uma mensagem à sessão aqui."
   waiting_not_sent: "Não enviado - esta sessão pode estar aberta em um terminal. Verifique se ela não está e tente novamente."
   handoff_not_saved: "Não foi possível abrir a sessão: o app não conseguiu salvar a passagem para o terminal - %{error}"

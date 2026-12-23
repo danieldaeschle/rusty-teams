@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::store::Store;
 
 const KEYS: &[&str] = &[
+    "agents.acp_agents",
     "agents.settings",
     "agents.token",
     "app_icon",
@@ -85,6 +86,27 @@ mod tests {
         assert_eq!(
             guest.meta("me_user_id").unwrap().as_deref(),
             Some("guest-me")
+        );
+    }
+
+    #[test]
+    fn app_settings_that_belong_together_are_saved_in_the_home_cache_or_not_at_all() {
+        let home = Arc::new(Store::open_in_memory().unwrap());
+        let guest = Store::open_in_memory().unwrap();
+        guest.take_app_settings_from(home.clone());
+        let pairs = [("agents.settings", "new"), ("agents.acp_agents", "new")];
+        guest.set_metas(&pairs).unwrap();
+        for (key, value) in pairs {
+            assert_eq!(home.meta(key).unwrap().as_deref(), Some(value));
+        }
+        let sql = "CREATE TRIGGER refuse BEFORE UPDATE ON meta WHEN NEW.key = 'agents.acp_agents'
+                   BEGIN SELECT RAISE(ABORT, 'refused'); END;";
+        home.lock().unwrap().execute_batch(sql).unwrap();
+        let newer = [("agents.settings", "newer"), ("agents.acp_agents", "newer")];
+        assert!(guest.set_metas(&newer).is_err());
+        assert_eq!(
+            home.meta("agents.settings").unwrap().as_deref(),
+            Some("new")
         );
     }
 }
