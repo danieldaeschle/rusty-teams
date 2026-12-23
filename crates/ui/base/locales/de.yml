@@ -1213,8 +1213,11 @@ calendar:
     clear_categories: "Alle Kategorien löschen"
     tentative_and_propose: "Mit Vorbehalt und andere Zeit vorschlagen"
     decline_and_propose: "Ablehnen und andere Zeit vorschlagen"
+    delete_title: "\"%{title}\" löschen?"
+    duplicate: "Duplizieren"
     err_read_only: "Schreibgeschützter Modus: Besprechung nicht geändert"
     err_failed: "Besprechung konnte nicht geändert werden"
+    note: "Mit einer Notiz antworten"
     week_before: "1 Woche vorher"
   forward:
     title: Besprechung weiterleiten

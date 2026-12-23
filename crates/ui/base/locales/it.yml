@@ -1213,8 +1213,11 @@ calendar:
     clear_categories: "Cancella tutte le categorie"
     tentative_and_propose: "Provvisorio e proponi nuovo orario"
     decline_and_propose: "Rifiuta e proponi nuovo orario"
+    delete_title: "Eliminare \"%{title}\"?"
+    duplicate: "Duplica"
     err_read_only: "Modalità di sola lettura: riunione non modificata"
     err_failed: "Impossibile modificare la riunione"
+    note: "Rispondi con una nota"
     week_before: "1 settimana prima"
   forward:
     title: Inoltra riunione

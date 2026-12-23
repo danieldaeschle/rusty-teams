@@ -1213,8 +1213,11 @@ calendar:
     clear_categories: "모든 범주 지우기"
     tentative_and_propose: "미정 및 새 시간 제안"
     decline_and_propose: "거절 및 새 시간 제안"
+    delete_title: "\"%{title}\"을(를) 삭제할까요?"
+    duplicate: "복제"
     err_read_only: "읽기 전용 모드: 모임을 변경하지 않았습니다"
     err_failed: "모임을 변경할 수 없습니다"
+    note: "메모와 함께 응답"
     week_before: "1주 전"
   forward:
     title: "모임 전달"

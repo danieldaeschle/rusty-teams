@@ -1213,8 +1213,11 @@ calendar:
     clear_categories: "Effacer toutes les catégories"
     tentative_and_propose: "Provisoire et proposer un nouvel horaire"
     decline_and_propose: "Refuser et proposer un nouvel horaire"
+    delete_title: "Supprimer \"%{title}\" ?"
+    duplicate: "Dupliquer"
     err_read_only: "Mode lecture seule : réunion non modifiée"
     err_failed: "Impossible de modifier la réunion"
+    note: "Répondre avec une note"
     week_before: "1 semaine avant"
   forward:
     title: Transférer la réunion

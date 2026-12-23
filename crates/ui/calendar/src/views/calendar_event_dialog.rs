@@ -742,11 +742,15 @@ impl EventPeek {
         // The card has no "Email organizer" box, so its menu shows that setting.
         let send_response = (!self.expanded).then(|| self.calendar.read(cx).rsvp_send_response);
         let peek = cx.entity();
+        // Beside Accept and Decline, Teams has only an arrow for the other answers.
+        let button = Button::new("calendar-peek-rsvp");
+        let button = if self.expanded && self.has_quick_replies() {
+            button.ghost().icon(IconName::ChevronDown).tooltip(label)
+        } else {
+            button.outline().label(label).dropdown_caret(true)
+        };
         Some(
-            Button::new("calendar-peek-rsvp")
-                .outline()
-                .label(label)
-                .dropdown_caret(true)
+            button
                 .dropdown_menu(move |menu, _, _| {
                     let mut menu = menu;
                     if series {
@@ -922,11 +926,7 @@ impl EventPeek {
             .gap(px(8.))
             .items_center()
             .flex_wrap()
-            .children(self.quick_replies(cx))
-            .children(self.rsvp_menu(cx))
-            .children(self.own_copy_actions(cx))
-            // Read-only calendars have nothing to delete.
-            .children((!self.event.source.is_read_only()).then(|| self.more_button(cx)))
+            .children(self.toolbar_actions(cx))
             .child(div().flex_1())
             .children(self.google_action_buttons())
             .children(self.join_chat_buttons(cx))
@@ -1175,31 +1175,6 @@ impl EventPeek {
             controls.push(Input::new(&self.message).into_any_element());
         }
         controls
-    }
-
-    fn more_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let peek = cx.entity();
-        let delete_state = self.calendar.clone();
-        let delete_key = self.event.object_id.clone();
-        Button::new("calendar-peek-more")
-            .ghost()
-            .icon(IconName::Ellipsis)
-            .dropdown_menu(move |menu, _, _| {
-                let delete_state = delete_state.clone();
-                let delete_key = delete_key.clone();
-                let delete_peek = peek.clone();
-                menu.item(
-                    PopupMenuItem::new(tr("common.delete"))
-                        .icon(IconName::Trash)
-                        .on_click(move |_, _, cx| {
-                            delete_state.update(cx, |state, cx| {
-                                state.delete_calendar_event(&delete_key, cx)
-                            });
-                            delete_peek.update(cx, |peek, cx| peek.close(cx));
-                        }),
-                )
-            })
-            .into_any_element()
     }
 }
 

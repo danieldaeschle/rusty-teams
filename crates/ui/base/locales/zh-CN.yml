@@ -1213,8 +1213,11 @@ calendar:
     clear_categories: "清除所有类别"
     tentative_and_propose: "暂定并建议新时间"
     decline_and_propose: "拒绝并建议新时间"
+    delete_title: "删除\"%{title}\"?"
+    duplicate: "复制会议"
     err_read_only: "只读模式：未更改会议"
     err_failed: "无法更改会议"
+    note: "附带备注回复"
     week_before: "1 周前"
   forward:
     title: 转发会议

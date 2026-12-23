@@ -1213,8 +1213,11 @@ calendar:
     clear_categories: "Wyczyść wszystkie kategorie"
     tentative_and_propose: "Wstępnie zaakceptuj i zaproponuj nowy czas"
     decline_and_propose: "Odrzuć i zaproponuj nowy czas"
+    delete_title: "Usunąć \"%{title}\"?"
+    duplicate: "Duplikuj"
     err_read_only: "Tryb tylko do odczytu: spotkanie nie zostało zmienione"
     err_failed: "Nie można zmienić spotkania"
+    note: "Odpowiedz z notatką"
     week_before: "1 tydzień wcześniej"
   forward:
     title: Prześlij dalej spotkanie

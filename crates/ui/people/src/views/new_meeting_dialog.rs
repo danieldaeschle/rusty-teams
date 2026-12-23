@@ -369,6 +369,34 @@ pub fn open_new_meeting_at(
     open_meeting_form(state, Vec::new(), Some(when), window, cx);
 }
 
+/// What Duplicate takes over from a meeting into the form.
+pub struct MeetingCopy {
+    pub title: String,
+    pub people: Vec<Pick>,
+    pub start: NaiveDateTime,
+    pub end: NaiveDateTime,
+    pub show_as: ShowAs,
+    pub details: String,
+}
+
+/// New meeting filled in like `copy`. Nothing is saved before Send.
+pub fn open_meeting_copy(
+    state: Entity<AppState>,
+    copy: MeetingCopy,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let form = open_meeting_form(state, copy.people, Some((copy.start, copy.end)), window, cx);
+    form.update(cx, |form, cx| {
+        form.title
+            .update(cx, |title, cx| title.set_value(copy.title, window, cx));
+        form.details.update(cx, |details, cx| {
+            details.set_value(copy.details, window, cx)
+        });
+        form.set_show_as(copy.show_as, cx);
+    });
+}
+
 pub fn open_new_meeting_with(
     state: Entity<AppState>,
     people: Vec<Pick>,
@@ -384,7 +412,7 @@ fn open_meeting_form(
     when: Option<(NaiveDateTime, NaiveDateTime)>,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Entity<MeetingForm> {
     // A card still waiting from Activity must not pop up over the new meeting.
     state.update(cx, |state, cx| state.drop_calendar_event_peek_target(cx));
     let form = cx.new(|cx| MeetingForm::new(state, when, window, cx));
@@ -393,6 +421,7 @@ fn open_meeting_form(
         draft.update(cx, |draft, cx| draft.set_chips(people, cx));
     }
     let first_field = form.read(cx).title.clone();
+    let opened = form.clone();
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let submit_form = form.clone();
         let sending = form.read(cx).sending;
@@ -424,4 +453,5 @@ fn open_meeting_form(
     window.defer(cx, move |window, cx| {
         first_field.update(cx, |input, cx| input.focus(window, cx));
     });
+    opened
 }

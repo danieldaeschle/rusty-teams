@@ -1213,8 +1213,11 @@ calendar:
     clear_categories: "مسح كل الفئات"
     tentative_and_propose: "مبدئي مع اقتراح وقت جديد"
     decline_and_propose: "رفض مع اقتراح وقت جديد"
+    delete_title: "هل تريد حذف \"%{title}\"؟"
+    duplicate: "تكرار"
     err_read_only: "وضع القراءة فقط: لم يتغير الاجتماع"
     err_failed: "تعذر تغيير الاجتماع"
+    note: "الرد مع ملاحظة"
     week_before: "قبل أسبوع واحد"
   forward:
     title: إعادة توجيه الاجتماع
