@@ -23,7 +23,7 @@ use crate::views::proposal_parts::{
 };
 #[cfg(test)]
 use crate::views::proposal_parts::{picture_files, sample_entry, sample_png};
-use crate::views::scroll_edge::scroll_to_end;
+use crate::views::scroll_edge::{EdgeTags, ScrollWithEdges, scroll_with_edges};
 use crate::views::widgets::icon;
 
 const CARD_MARGIN_X: f32 = 20.;
@@ -44,8 +44,6 @@ const FRAME_HEIGHT: f32 = 2. * CARD_PADDING + BUTTON_HEIGHT + 2. * CARD_GAP;
 const ASKED_LINE_HEIGHT: f32 = 18.;
 /// Fits the asked permission in a narrow window; the end of a long reason scrolls.
 const ASKED_MAX_HEIGHT: f32 = 3. * ASKED_LINE_HEIGHT;
-/// Keeps the text clear of the scrollbar.
-const SCROLLBAR_ROOM: f32 = 14.;
 const QUOTE_BAR_WIDTH: f32 = 2.;
 const THUMBNAIL_HEIGHT: f32 = 48.;
 const THUMBNAIL_MAX_WIDTH: f32 = 120.;
@@ -55,11 +53,14 @@ pub const PROPOSAL_CARD: &str = "shell/islands/main/proposal-card";
 pub const PROPOSAL_VIEW: &str = "shell/islands/main/proposal-card/view";
 pub const PROPOSAL_CONTENT: &str = "shell/islands/main/proposal-card/content";
 pub const PROPOSAL_MORE: &str = "shell/islands/main/proposal-card/more";
+pub const PROPOSAL_BEFORE: &str = "shell/islands/main/proposal-card/before";
 /// The visible part of the write permission that the agent asks for, and all of it.
 pub const PROPOSAL_ASKED: &str = "shell/islands/main/proposal-card/asked";
 pub const PROPOSAL_ASKED_TEXT: &str = "shell/islands/main/proposal-card/asked-text";
 pub const PROPOSAL_MORE_ASKED: &str = "shell/islands/main/proposal-card/more-asked";
+pub const PROPOSAL_BEFORE_ASKED: &str = "shell/islands/main/proposal-card/before-asked";
 pub const PROPOSAL_MORE_BUTTONS: &str = "shell/islands/main/proposal-card/more-buttons";
+pub const PROPOSAL_BEFORE_BUTTONS: &str = "shell/islands/main/proposal-card/before-buttons";
 pub const PROPOSAL_THUMBNAILS: &str = "shell/islands/main/proposal-card/thumbnails";
 pub const PROPOSAL_BUTTON_AREA: &str = "shell/islands/main/proposal-card/button-area";
 pub const PROPOSAL_BUTTONS: &str = "shell/islands/main/proposal-card/buttons";
@@ -152,7 +153,6 @@ fn free_writing_offer(
         };
         div()
             .w_full()
-            .pr(px(SCROLLBAR_ROOM))
             .text_size(px(12.))
             .line_height(px(ASKED_LINE_HEIGHT))
             .text_color(theme::text_muted())
@@ -457,12 +457,19 @@ fn view_height(card: f32) -> f32 {
     )
 }
 
+/// Scrolls from one edge of the card to the other, so that its lines and its scrollbar meet them.
+/// The parent takes the padding of the card back with `mx(-CARD_PADDING)`.
+fn edge_to_edge(id: SharedString, tags: EdgeTags, content: Div) -> ScrollWithEdges {
+    scroll_with_edges(id, tags, div().w_full().px(px(CARD_PADDING)).child(content))
+}
+
 /// A part of the card as high as its content, which scrolls beyond `max_height`.
-fn scrolling_part(id: SharedString, more_tag: &'static str, max_height: f32, content: Div) -> Div {
+fn scrolling_part(id: SharedString, tags: EdgeTags, max_height: f32, content: Div) -> Div {
     v_flex()
         .flex_none()
+        .mx(px(-CARD_PADDING))
         .max_h(px(max_height))
-        .child(scroll_to_end(id, more_tag, content))
+        .child(edge_to_edge(id, tags, content))
 }
 
 /// Everything that is sent scrolls in one area. The asked permission and the buttons stay below
@@ -568,7 +575,6 @@ pub fn render(
     let least_height = px(FRAME_HEIGHT + view + asked_room + BUTTON_HEIGHT);
     let content = v_flex()
         .w_full()
-        .pr(px(SCROLLBAR_ROOM))
         .gap(px(CARD_GAP))
         .debug_selector(|| PROPOSAL_CONTENT.into())
         .children(quote)
@@ -635,17 +641,23 @@ pub fn render(
         }));
     // A draft that replaces another one starts at its first line.
     let scroll_id = |part: &str| SharedString::from(format!("{part}-{}", entry.proposal.id));
-    let buttons = match feedback {
+    let button_area = v_flex()
+        .min_h(px(BUTTON_HEIGHT))
+        .debug_selector(|| PROPOSAL_BUTTON_AREA.into());
+    let button_area = match feedback {
         // Not in a scroll area, which would cut off the focus ring of the field.
-        Some(field) => {
-            feedback_row(field, agent_label(entry.proposal.agent.as_deref())).into_any_element()
-        }
-        None => scroll_to_end(
+        Some(field) => button_area.child(feedback_row(
+            field,
+            agent_label(entry.proposal.agent.as_deref()),
+        )),
+        None => button_area.mx(px(-CARD_PADDING)).child(edge_to_edge(
             scroll_id("proposal-buttons"),
-            PROPOSAL_MORE_BUTTONS,
+            EdgeTags {
+                start: PROPOSAL_BEFORE_BUTTONS,
+                end: PROPOSAL_MORE_BUTTONS,
+            },
             buttons,
-        )
-        .into_any_element(),
+        )),
     };
     v_flex()
         .flex_none()
@@ -659,24 +671,30 @@ pub fn render(
         .debug_selector(|| PROPOSAL_CARD.into())
         .child(header.flex_none())
         .child(
-            scrolling_part(scroll_id("proposal-content"), PROPOSAL_MORE, view, content)
-                .debug_selector(|| PROPOSAL_VIEW.into()),
+            scrolling_part(
+                scroll_id("proposal-content"),
+                EdgeTags {
+                    start: PROPOSAL_BEFORE,
+                    end: PROPOSAL_MORE,
+                },
+                view,
+                content,
+            )
+            .debug_selector(|| PROPOSAL_VIEW.into()),
         )
         .children(asked.map(|asked| {
             scrolling_part(
                 scroll_id("proposal-asked"),
-                PROPOSAL_MORE_ASKED,
+                EdgeTags {
+                    start: PROPOSAL_BEFORE_ASKED,
+                    end: PROPOSAL_MORE_ASKED,
+                },
                 ASKED_MAX_HEIGHT,
                 asked,
             )
             .debug_selector(|| PROPOSAL_ASKED.into())
         }))
-        .child(
-            v_flex()
-                .min_h(px(BUTTON_HEIGHT))
-                .debug_selector(|| PROPOSAL_BUTTON_AREA.into())
-                .child(buttons),
-        )
+        .child(button_area)
 }
 
 #[cfg(test)]

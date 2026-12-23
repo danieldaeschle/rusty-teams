@@ -10,7 +10,7 @@ use super::hooks::jump_to_quoted;
 use super::selectable::{Pill, SelectableRichText};
 use super::syntax::{self, Token};
 use crate::emoji::fluent;
-use crate::scroll_edge::more_mark;
+use crate::scroll_edge::{EdgeTags, edge_lines};
 use crate::theme;
 use crate::widgets::symbol;
 use app_base::ui_locale::tr;
@@ -39,6 +39,7 @@ pub const CODE_LINES_TAG: &str = "message/code-block-lines";
 pub const TABLE_TAG: &str = "message/table";
 pub const TABLE_SCROLL_TAG: &str = "message/table-scroll";
 pub const TABLE_MORE_TAG: &str = "message/table-more";
+pub const TABLE_BEFORE_TAG: &str = "message/table-before";
 
 pub fn render_blocks(blocks: &[Block], id: &str, own: bool, cx: &App) -> AnyElement {
     render_blocks_with_images(blocks, id, own, None, cx, &|_, _| None)
@@ -879,7 +880,14 @@ impl RenderOnce for TableScroll {
                     .mode(ScrollbarMode::Always)
                     .viewport_from_layout();
                 area.child(div().absolute().inset_0().child(bar))
-                    .child(more_mark(&handle, Axis::Horizontal, TABLE_MORE_TAG))
+                    .child(edge_lines(
+                        &handle,
+                        Axis::Horizontal,
+                        EdgeTags {
+                            start: TABLE_BEFORE_TAG,
+                            end: TABLE_MORE_TAG,
+                        },
+                    ))
             })
     }
 }

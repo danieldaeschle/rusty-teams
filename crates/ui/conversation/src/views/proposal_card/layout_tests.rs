@@ -13,12 +13,14 @@ use gpui_kit::{
 
 use super::{
     ASKED_LINE_HEIGHT, BODY_LINE_HEIGHT, BODY_MIN_LINES, BUTTON_HEIGHT, CARD_PADDING, CardActions,
-    FeedbackField, MAX_HEIGHT_SHARE, PROPOSAL_ASKED, PROPOSAL_ASKED_TEXT, PROPOSAL_BUTTONS,
-    PROPOSAL_CARD, PROPOSAL_CONTENT, PROPOSAL_MORE, PROPOSAL_MORE_ASKED, PROPOSAL_MORE_BUTTONS,
-    PROPOSAL_THUMBNAILS, PROPOSAL_VIEW, render, sample_entry, sample_png,
+    FeedbackField, MAX_HEIGHT_SHARE, PROPOSAL_ASKED, PROPOSAL_ASKED_TEXT, PROPOSAL_BEFORE,
+    PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_CONTENT, PROPOSAL_MORE, PROPOSAL_MORE_ASKED,
+    PROPOSAL_MORE_BUTTONS, PROPOSAL_THUMBNAILS, PROPOSAL_VIEW, render, sample_entry, sample_png,
 };
 use crate::agent_api::{ProposalEntry, ProposalStatus};
-use crate::render::{CODE_LINES_TAG, TABLE_MORE_TAG, TABLE_SCROLL_TAG, TABLE_TAG};
+use crate::render::{
+    CODE_LINES_TAG, TABLE_BEFORE_TAG, TABLE_MORE_TAG, TABLE_SCROLL_TAG, TABLE_TAG,
+};
 use crate::views::proposal_parts::CardAction;
 
 const COMPOSER: &str = "test-composer";
@@ -211,7 +213,17 @@ impl Card<'_> {
         self.wheel_at(asked.center(), (0., 100_000.));
     }
 
-    /// The mark shows while content is hidden, and only then.
+    /// A line from one edge of the card to the other.
+    fn check_line(&mut self, selector: &'static str, case: &str) {
+        let (line, card) = (self.bounds(selector), self.bounds(PROPOSAL_CARD));
+        assert_eq!(
+            (line.left(), line.right(), line.size.height),
+            (card.left(), card.right(), px(1.)),
+            "{case}: {selector}"
+        );
+    }
+
+    /// Each line shows while content is hidden behind its edge, and only then.
     fn check_content(&mut self, case: &str) {
         let (view, start) = (self.bounds(PROPOSAL_VIEW), self.bounds(PROPOSAL_CONTENT));
         let buttons = self.bounds(PROPOSAL_BUTTONS);
@@ -219,7 +231,9 @@ impl Card<'_> {
         assert_eq!(self.shows(PROPOSAL_MORE), hidden, "{case}: the mark");
         if hidden {
             let mark = self.bounds(PROPOSAL_MORE);
-            assert!(view.contains(&mark.center()), "{case}: {mark:?} {view:?}");
+            assert_eq!(mark.bottom(), view.bottom(), "{case}: the lower line");
+            self.check_line(PROPOSAL_MORE, case);
+            assert!(!self.shows(PROPOSAL_BEFORE), "{case}: a line at the start");
             self.wheel(-1.);
             assert!(self.shows(PROPOSAL_MORE), "{case}: the mark after a bit");
         }
@@ -230,6 +244,16 @@ impl Card<'_> {
             "{case}: the content ends at {end}, hidden below {view:?}"
         );
         assert!(!self.shows(PROPOSAL_MORE), "{case}: the mark at the end");
+        assert_eq!(
+            self.shows(PROPOSAL_BEFORE),
+            hidden,
+            "{case}: the upper line"
+        );
+        if hidden {
+            let line = self.bounds(PROPOSAL_BEFORE);
+            assert_eq!(line.top(), view.top(), "{case}: the upper line");
+            self.check_line(PROPOSAL_BEFORE, case);
+        }
         assert_eq!(
             self.bounds(PROPOSAL_BUTTONS),
             buttons,
@@ -507,7 +531,9 @@ fn a_wide_table_marks_that_it_goes_on_until_its_last_column(cx: &mut TestAppCont
         card.show(sample_entry(&wide_table(), &[], &[]));
         let (mark, view) = (card.bounds(TABLE_MORE_TAG), card.bounds(PROPOSAL_VIEW));
         assert!(
-            view.contains(&mark.origin) && view.contains(&mark.bottom_right()),
+            view.contains(&mark.origin)
+                && mark.right() <= view.right()
+                && mark.bottom() <= view.bottom(),
             "{size:?}: {mark:?} in {view:?}"
         );
         let content = card.bounds(PROPOSAL_CONTENT);
@@ -515,6 +541,7 @@ fn a_wide_table_marks_that_it_goes_on_until_its_last_column(cx: &mut TestAppCont
         let (table, shown) = (card.bounds(TABLE_TAG), card.bounds(TABLE_SCROLL_TAG));
         assert!(table.right() <= shown.right() + ROUNDING, "{size:?}");
         assert!(!card.shows(TABLE_MORE_TAG), "{size:?}: at the last column");
+        assert!(card.shows(TABLE_BEFORE_TAG), "{size:?}: columns before it");
         assert_eq!(card.bounds(PROPOSAL_CONTENT), content, "{size:?}: moved");
         card.wheel_at(mark.center(), (100_000., 0.));
     }

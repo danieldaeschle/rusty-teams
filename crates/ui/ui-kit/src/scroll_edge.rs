@@ -1,14 +1,12 @@
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme;
-use crate::widgets::symbol;
 
 pub const EDGE_THICKNESS: f32 = 1.;
 const SCROLLED_THRESHOLD: f32 = 0.5;
-const MORE_MARK_SIZE: f32 = 18.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeRule {
@@ -67,28 +65,35 @@ pub fn with_top_edge(
         })
 }
 
-/// An area that scrolls up and down and marks its lower edge while there is more below.
+/// The names of the lines at the start and at the end of a scroll area.
+#[derive(Debug, Clone, Copy)]
+pub struct EdgeTags {
+    pub start: &'static str,
+    pub end: &'static str,
+}
+
+/// An area that scrolls up and down, with a line at each edge that hides content.
 #[derive(IntoElement)]
-pub struct ScrollToEnd {
+pub struct ScrollWithEdges {
     id: ElementId,
-    tag: &'static str,
+    tags: EdgeTags,
     content: AnyElement,
 }
 
-/// The scroll position belongs to `id`; `tag` names the mark.
-pub fn scroll_to_end(
+/// The scroll position belongs to `id`.
+pub fn scroll_with_edges(
     id: impl Into<ElementId>,
-    tag: &'static str,
+    tags: EdgeTags,
     content: impl IntoElement,
-) -> ScrollToEnd {
-    ScrollToEnd {
+) -> ScrollWithEdges {
+    ScrollWithEdges {
         id: id.into(),
-        tag,
+        tags,
         content: content.into_any_element(),
     }
 }
 
-impl RenderOnce for ScrollToEnd {
+impl RenderOnce for ScrollWithEdges {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let handle = window
             .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::default())
@@ -111,27 +116,44 @@ impl RenderOnce for ScrollToEnd {
                     .child(self.content),
             )
             .vertical_scrollbar(&handle)
-            .child(more_mark(&handle, Axis::Vertical, self.tag))
+            .child(edge_lines(&handle, Axis::Vertical, self.tags))
     }
 }
 
-/// Marks the edge behind which a scroll area hides the rest; gone at the end. Place it after the
-/// area: it is laid out later, so even the first frame knows how much there is to scroll.
-pub fn more_mark(handle: &ScrollHandle, axis: Axis, tag: &'static str) -> impl IntoElement {
+/// A line at each edge behind which a scroll area hides content. Place it after the area: it is
+/// laid out later, so even the first frame knows how much there is to scroll.
+pub fn edge_lines(handle: &ScrollHandle, axis: Axis, tags: EdgeTags) -> impl IntoElement {
     let handle = handle.clone();
     canvas(
         move |bounds, window, cx| {
             let shown = bounds.intersect(&window.content_mask().bounds);
-            if !content_hidden_after(&handle, axis) || shown.is_empty() {
+            let (before, after) = content_hidden(&handle, axis);
+            if !(before || after) || shown.is_empty() {
                 return None;
             }
-            let mut mark = edge_mark(axis, shown.size, tag).into_any_element();
-            mark.prepaint_as_root(shown.origin, shown.size.into(), window, cx);
-            Some(mark)
+            let mut lines = div()
+                .relative()
+                .w(shown.size.width)
+                .h(shown.size.height)
+                .when(before, |area| {
+                    area.child(match axis {
+                        Axis::Vertical => edge_divider(tags.start).absolute().top_0().left_0(),
+                        Axis::Horizontal => side_divider(tags.start).left_0(),
+                    })
+                })
+                .when(after, |area| {
+                    area.child(match axis {
+                        Axis::Vertical => edge_divider(tags.end).absolute().bottom_0().left_0(),
+                        Axis::Horizontal => side_divider(tags.end).right_0(),
+                    })
+                })
+                .into_any_element();
+            lines.prepaint_as_root(shown.origin, shown.size.into(), window, cx);
+            Some(lines)
         },
-        |_, mark, window, cx| {
-            if let Some(mut mark) = mark {
-                mark.paint(window, cx);
+        |_, lines, window, cx| {
+            if let Some(mut lines) = lines {
+                lines.paint(window, cx);
             }
         },
     )
@@ -139,34 +161,21 @@ pub fn more_mark(handle: &ScrollHandle, axis: Axis, tag: &'static str) -> impl I
     .inset_0()
 }
 
-fn content_hidden_after(handle: &ScrollHandle, axis: Axis) -> bool {
-    let (offset, max_offset) = (scroll_offset(handle), handle.max_offset());
-    f32::from(max_offset.along(axis) + offset.along(axis)) > SCROLLED_THRESHOLD
+fn side_divider(tag: &'static str) -> Div {
+    div()
+        .debug_selector(move || tag.into())
+        .absolute()
+        .top_0()
+        .h_full()
+        .w(px(EDGE_THICKNESS))
+        .bg(theme::border())
 }
 
-fn edge_mark(axis: Axis, size: Size<Pixels>, tag: &'static str) -> Div {
-    let (area, arrow, line) = match axis {
-        Axis::Vertical => (v_flex(), "keyboard_arrow_down", div().w_full().h(px(1.))),
-        Axis::Horizontal => (h_flex(), "chevron_right", div().h_full().w(px(1.))),
-    };
-    area.w(size.width)
-        .h(size.height)
-        .justify_end()
-        .items_center()
-        .child(
-            div()
-                .debug_selector(move || tag.into())
-                .block_mouse_except_scroll()
-                .size(px(MORE_MARK_SIZE))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(theme::accent())
-                .child(symbol(arrow, 14., theme::on_accent())),
-        )
-        .child(line.flex_none().bg(theme::accent()))
+/// Whether content is hidden before and after the visible part.
+fn content_hidden(handle: &ScrollHandle, axis: Axis) -> (bool, bool) {
+    let offset = scroll_offset(handle).along(axis);
+    let rest = f32::from(handle.max_offset().along(axis) + offset);
+    (content_hidden_above(offset), rest > SCROLLED_THRESHOLD)
 }
 
 #[cfg(test)]
