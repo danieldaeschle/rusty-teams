@@ -190,8 +190,9 @@ impl EffectsStage {
             && background_activation != self.last_background_activation
         {
             self.gpu.cancel_cooldown();
+            // Only here: a background turned on after `background()` was read counts at the next frame.
+            self.last_background_activation = background_activation;
         }
-        self.last_background_activation = background_activation;
         let blur = background != BackgroundMode::Off;
         let standout = self.settings.standout();
         let pending = background == BackgroundMode::Pending;

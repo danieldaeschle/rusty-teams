@@ -11,7 +11,7 @@ const WIDTH: usize = 648;
 const HEIGHT: usize = 362;
 
 /// Serializes GPU hardware tests in this module so sibling test threads do not contend on
-/// `Shared::compose_lock` and trigger `GpuError::Busy` against each other.
+/// `Shared::in_flight` and trigger `GpuError::Busy` against each other.
 static GPU_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct TestGpu {
@@ -303,12 +303,14 @@ fn transient_timeout_does_not_poison_device_and_recovers_on_next_frame() {
         .device
         .create_command_encoder(&Default::default());
     encoder.copy_buffer_to_buffer(&src, 0, &readback, 0, size as u64);
-    let timeout_res = effects.effects.gpu.finish_with_wait(
+    let shared = effects.gpu.clone();
+    let mut in_flight = shared.in_flight.lock().unwrap();
+    let timeout_res = shared.finish_with_wait(
         encoder,
         &readback,
         size,
         Duration::ZERO,
-        &mut effects.effects.in_flight,
+        &mut in_flight,
         |_| {},
     );
     if matches!(timeout_res, Err(GpuError::Timeout)) {
@@ -317,9 +319,10 @@ fn transient_timeout_does_not_poison_device_and_recovers_on_next_frame() {
             "transient timeout must not poison the shared GPU device"
         );
         assert!(
-            effects.in_flight.is_some(),
+            in_flight.is_some(),
             "timed-out submission must be retained for non-blocking polling"
         );
+        drop(in_flight);
         effects.pool.discard("cells readback");
         let deadline = Instant::now() + Duration::from_secs(5);
         while matches!(effects.poll_in_flight(), Ok(GpuPollStatus::Pending)) {
@@ -330,9 +333,11 @@ fn transient_timeout_does_not_poison_device_and_recovers_on_next_frame() {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(
-            effects.in_flight.is_none(),
+            shared.in_flight.lock().unwrap().is_none(),
             "completed submission must be cleared after poll_in_flight returns Ready"
         );
+    } else {
+        drop(in_flight);
     }
 
     let mut cpu = frame();
@@ -372,7 +377,7 @@ fn overlapping_compose_on_shared_device_returns_busy_without_touching_frame() {
 
     let guard = first
         .gpu
-        .compose_lock
+        .in_flight
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     let mut untouched = frame();
@@ -385,6 +390,31 @@ fn overlapping_compose_on_shared_device_returns_busy_without_touching_frame() {
     second
         .compose(&mut untouched, &mask(), None)
         .expect("compose succeeds once prior worker releases shared GPU lock");
+}
+
+#[test]
+fn a_new_camera_does_not_submit_behind_unfinished_work_of_the_last_one() {
+    let Some(first) = gpu() else {
+        return;
+    };
+    let shared = first.gpu.clone();
+    let mut second = GpuEffects::new().expect("second camera start");
+    let encoder = shared.device.create_command_encoder(&Default::default());
+    let submission = shared.queue.submit(std::iter::once(encoder.finish()));
+    *shared.in_flight.lock().unwrap() = Some(InFlight {
+        submission,
+        since: Instant::now(),
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut buffer = frame();
+    loop {
+        match second.compose(&mut buffer, &mask(), None) {
+            Ok(()) => break,
+            Err(error) => assert_eq!(error, GpuError::Busy),
+        }
+        assert!(Instant::now() < deadline, "the work never finished");
+    }
+    assert!(shared.in_flight.lock().unwrap().is_none());
 }
 
 #[test]

@@ -176,7 +176,7 @@ impl CompositorClock for SystemClock {
     }
 }
 
-const IN_FLIGHT_MAX_WAIT: Duration = Duration::from_secs(2);
+pub(crate) const IN_FLIGHT_MAX_WAIT: Duration = Duration::from_secs(2);
 const MAX_CONSECUTIVE_GPU_TIMEOUTS: u32 = 3;
 const COOLDOWN_TIERS: [Duration; 3] = [
     Duration::from_secs(15),
