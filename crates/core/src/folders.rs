@@ -1016,6 +1016,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_threads_channel_stays_one_on_its_way_to_the_store() {
+        let mut threads = channel(None, false);
+        threads.threaded = true;
+        let team = chatsvc::TeamLayout {
+            team_id: "t".into(),
+            group_id: None,
+            hidden: false,
+            rights: Default::default(),
+            channels: vec![threads, channel(None, false)],
+        };
+        let record = layout_record(team, &HashMap::new());
+        let flags: Vec<bool> = record.channels.iter().map(|c| c.threaded).collect();
+        assert_eq!(flags, [true, false]);
+    }
+
     fn level(level: ChannelNotificationLevel, include_replies: bool) -> ChannelNotifications {
         ChannelNotifications {
             level,

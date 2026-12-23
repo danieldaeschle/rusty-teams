@@ -2801,6 +2801,38 @@ fn migration_to_v45_adds_the_threads_flag_and_asks_for_the_team_layout_again() {
         let store = Store::open(&path).unwrap();
         store.set_meta("team_layout_refreshed_at", "1").unwrap();
         store.set_meta("kept", "{}").unwrap();
+        store
+            .upsert_teams(&[TeamRecord {
+                id: "a".into(),
+                name: "Team".into(),
+            }])
+            .unwrap();
+        store
+            .upsert_channels(&[ChannelRecord {
+                id: "c".into(),
+                team_id: "a".into(),
+                name: "Channel".into(),
+                membership_type: None,
+                last_message_at: None,
+                unread: false,
+            }])
+            .unwrap();
+        store
+            .replace_team_layout(&[TeamLayoutRecord {
+                team_id: "a".into(),
+                hidden: false,
+                rights: Default::default(),
+                channels: vec![ChannelLayoutRecord {
+                    channel_id: "c".into(),
+                    general: false,
+                    hidden: true,
+                    tabs: vec![],
+                    notifications: ChannelNotifications::default(),
+                    substrate_group_id: None,
+                    threaded: false,
+                }],
+            }])
+            .unwrap();
         drop(store);
         Connection::open(&path)
             .unwrap()
@@ -2813,7 +2845,9 @@ fn migration_to_v45_adds_the_threads_flag_and_asks_for_the_team_layout_again() {
     let store = Store::open(&path).unwrap();
     assert_eq!(store.meta("team_layout_refreshed_at").unwrap(), None);
     assert_eq!(store.meta("kept").unwrap().as_deref(), Some("{}"));
-    assert!(store.sidebar().unwrap().teams.is_empty());
+    let team = &store.sidebar().unwrap().teams[0];
+    assert_eq!(team.hidden_channel_ids, ["c"]);
+    assert!(team.threaded_channel_ids.is_empty());
 }
 
 #[test]

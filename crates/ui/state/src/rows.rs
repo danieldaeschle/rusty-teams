@@ -1105,22 +1105,10 @@ pub fn group_threads(records: &[MessageRecord]) -> Vec<Thread> {
     threads
 }
 
-/// `call_replies_count` says whether a call notice in the thread, such as a saved recording,
-/// moves the post. The post itself always counts, even when it is a meeting.
-fn last_activity(
-    thread: &Thread,
-    by_id: &BTreeMap<&str, &MessageRecord>,
-    call_replies_count: bool,
-) -> DateTime<Utc> {
+fn last_activity(thread: &Thread, by_id: &BTreeMap<&str, &MessageRecord>) -> DateTime<Utc> {
     thread
         .reply_ids
         .iter()
-        .filter(|id| {
-            call_replies_count
-                || by_id
-                    .get(id.as_str())
-                    .is_none_or(|record| record.call_event_json.is_none())
-        })
         .chain(std::iter::once(&thread.root_id))
         .filter_map(|id| by_id.get(id.as_str()))
         .map(|record| record.created_at)
@@ -1271,7 +1259,7 @@ pub fn thread_list_rows(
     has_older: bool,
     order: ChannelPostOrder,
 ) -> Vec<Row> {
-    feed_rows(records, context, has_older, order, true, post_row)
+    feed_rows(records, context, has_older, order, false, post_row)
 }
 
 /// A Threads channel: oldest at the top and the newest at the bottom, like a chat. A post keeps
@@ -1286,7 +1274,7 @@ pub fn thread_channel_rows(
         context,
         has_older,
         ChannelPostOrder::OldestFirst,
-        false,
+        true,
         thread_summary_row,
     )
 }
@@ -1296,7 +1284,7 @@ fn feed_rows(
     context: &RowContext,
     has_older: bool,
     order: ChannelPostOrder,
-    call_replies_count: bool,
+    by_post_time: bool,
     build: impl Fn(MessageRow, Vec<&MessageRecord>, &RowContext, &CallTimeline) -> PostRow,
 ) -> Vec<Row> {
     let events: Vec<Option<CallEvent>> = records.iter().map(call_event).collect();
@@ -1322,15 +1310,21 @@ fn feed_rows(
         .map(|(id, (record, _))| (*id, *record))
         .collect();
     let mut threads = group_threads(records);
+    // Threads keeps a post where it was written, so a reply does not move it.
+    let moment = |thread: &Thread| {
+        if by_post_time {
+            records_by_id
+                .get(thread.root_id.as_str())
+                .map_or_else(DateTime::default, |root| root.created_at)
+        } else {
+            last_activity(thread, &records_by_id)
+        }
+    };
     match order {
         ChannelPostOrder::NewestFirst => {
-            threads.sort_by_key(|thread| {
-                std::cmp::Reverse(last_activity(thread, &records_by_id, call_replies_count))
-            });
+            threads.sort_by_key(|thread| std::cmp::Reverse(moment(thread)))
         }
-        ChannelPostOrder::OldestFirst => {
-            threads.sort_by_key(|thread| last_activity(thread, &records_by_id, call_replies_count));
-        }
+        ChannelPostOrder::OldestFirst => threads.sort_by_key(moment),
     }
     let mut rows: Vec<Row> = threads
         .iter()
@@ -2123,7 +2117,7 @@ mod tests {
     }
 
     #[test]
-    fn a_threads_channel_lists_the_oldest_first_and_a_new_reply_moves_a_post_down() {
+    fn a_threads_channel_lists_the_posts_by_their_own_time_and_a_reply_does_not_move_one() {
         let records = vec![
             record("r1", None, 8, 6),
             record("r2", None, 9, 6),
@@ -2131,9 +2125,9 @@ mod tests {
             reply_by("x1", "r1", "Ada", 11),
         ];
         let rows = thread_channel_rows(&records, &context(), true);
-        assert_eq!(keys(&rows), ["load-older", "r2", "r3", "r1"]);
+        assert_eq!(keys(&rows), ["load-older", "r1", "r2", "r3"]);
         let rows = thread_channel_rows(&records, &context(), false);
-        assert_eq!(keys(&rows), ["r2", "r3", "r1"]);
+        assert_eq!(keys(&rows), ["r1", "r2", "r3"]);
     }
 
     #[test]
