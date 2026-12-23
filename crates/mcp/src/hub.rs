@@ -27,6 +27,8 @@ const MAX_PENDING_MEETINGS: usize = 5;
 pub const MIN_WAKEUP_DELAY: Duration = Duration::from_secs(60);
 pub const MAX_WAKEUP_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
 const FREE_WRITING_KEY: &str = "mcp.free_writing";
+/// The agent reads it.
+const SESSION_NOT_SAVED: &str = "rusty-teams could not save this session yet; try again shortly";
 const REVISIONS_KEY: &str = "mcp.revisions";
 const OUTCOMES_KEY: &str = "mcp.unseen_outcomes";
 pub(crate) const NOT_AN_APP_SESSION: &str = "schedule_wakeup only works in a run rusty-teams started and can resume (Answer, Build this or a send to a session), and passing the session_id of one does not help; anywhere else use your client's own scheduling";
@@ -462,6 +464,8 @@ struct HubState {
     /// The id a session goes on under, by the one it had ([`AgentHub::rename_session`]): a call
     /// that was being handled meanwhile still writes as the old one.
     renamed_sessions: HashMap<String, String>,
+    /// The new ids the app has not saved its runs with yet ([`AgentHub::rename_session`]).
+    unsaved_sessions: HashSet<String>,
     revisions: HashMap<String, Revision>,
     outcomes: Outcomes,
     /// Not all that was stored could be read at the start ([`AgentHub::restore_pending`]):
@@ -648,9 +652,16 @@ impl AgentHub {
     /// A CLI can name its session itself, also one it resumed. The session keeps its credential
     /// under the new id, and what it wrote: left under the old id, its own draft would refuse its
     /// next one as another agent's. [`AgentHub::store_session`] stores it.
-    pub fn rename_session(&self, from: &str, to: &str) {
+    ///
+    /// `saved` is false when the app could not save the run with the new id yet. Nothing is stored
+    /// under that id until [`AgentHub::runs_saved`]: a restart would not find whose it is.
+    pub fn rename_session(&self, from: &str, to: &str, saved: bool) {
         let mut guard = self.lock();
         let state = &mut *guard;
+        state.unsaved_sessions.remove(from);
+        if !saved {
+            state.unsaved_sessions.insert(to.to_owned());
+        }
         let ids = state.session_tokens.values_mut();
         for session in ids.chain(state.renamed_sessions.values_mut()) {
             if session == from {
@@ -702,8 +713,43 @@ impl AgentHub {
         state.outcomes.rename_writer(&old_writer, &new_writer);
     }
 
-    /// Stores what the app session `session_id` owns as its own, once it was renamed. False when
-    /// that failed: try it again.
+    /// A run has this session, or something it wrote still waits.
+    pub fn session_in_use(&self, session_id: &str) -> bool {
+        let state = &*self.lock();
+        let owned = format!("{SESSION_WRITER}{session_id}");
+        let drafts = state.pending.values().map(|draft| &draft.writer);
+        let changes = state
+            .pending_reactions
+            .values()
+            .map(|change| &change.writer);
+        let revisions = state.revisions.values().map(|revision| &revision.writer);
+        let grants = state.free_writing.values().map(|grant| &grant.holder);
+        let outcomes = state.outcomes.unseen().iter();
+        state.session_tokens.values().any(|id| id == session_id)
+            || state
+                .meeting_writers
+                .values()
+                .any(|writer| *writer == owned)
+            || drafts
+                .chain(changes)
+                .chain(revisions)
+                .chain(grants)
+                .chain(outcomes.map(|outcome| &outcome.writer))
+                .any(|writer| writer.as_ref() == Some(&owned))
+    }
+
+    /// The app saved its runs with the ids their sessions have now.
+    pub fn runs_saved(&self) {
+        self.lock().unsaved_sessions.clear();
+    }
+
+    /// False when [`AgentHub::store_session`] cannot succeed before the app starts again.
+    pub fn can_store_sessions(&self) -> bool {
+        !self.lock().restore_failed
+    }
+
+    /// Stores what the app session `session_id` owns as its own, once it was renamed and the app
+    /// saved its run so. False when that failed: try it again.
     pub fn store_session(&self, session_id: &str) -> bool {
         let state = &*self.lock();
         if state.restore_failed {
@@ -857,6 +903,9 @@ impl AgentHub {
     }
 
     fn save_free_writing(&self, state: &HubState) -> bool {
+        if !state.unsaved_sessions.is_empty() {
+            return false;
+        }
         let Ok(json) = serde_json::to_string(&state.free_writing) else {
             return false;
         };
@@ -868,6 +917,9 @@ impl AgentHub {
     }
 
     fn save_revisions(&self, state: &HubState) -> bool {
+        if !state.unsaved_sessions.is_empty() {
+            return false;
+        }
         let Ok(json) = serde_json::to_string(&state.revisions) else {
             return false;
         };
@@ -899,6 +951,9 @@ impl AgentHub {
     }
 
     fn save_outcomes(&self, state: &HubState) -> bool {
+        if !state.unsaved_sessions.is_empty() {
+            return false;
+        }
         let Ok(json) = serde_json::to_string(state.outcomes.unseen()) else {
             return false;
         };
@@ -1140,8 +1195,16 @@ impl AgentHub {
             direct,
         };
         // A run the app started replaces only its own session's draft and requested changes.
-        if session_refused_draft(&self.lock(), &proposal) {
-            return Err(OTHER_WRITERS_DRAFT.to_owned());
+        {
+            let state = self.lock();
+            if session_refused_draft(&state, &proposal) {
+                return Err(OTHER_WRITERS_DRAFT.to_owned());
+            }
+            session_saved(
+                &state,
+                proposal.writer.as_deref(),
+                proposal.session_id.as_deref(),
+            )?;
         }
         self.store_draft(&proposal)?;
         self.publish_draft(proposal)
@@ -1195,6 +1258,14 @@ impl AgentHub {
         if session_refused_draft(&state, &proposal) {
             self.store_outcome(&proposal.id, Outcome::Superseded);
             return Err(OTHER_WRITERS_DRAFT.to_owned());
+        }
+        if let Err(error) = session_saved(
+            &state,
+            proposal.writer.as_deref(),
+            proposal.session_id.as_deref(),
+        ) {
+            self.store_outcome(&proposal.id, Outcome::Superseded);
+            return Err(error);
         }
         let owned = if renamed
             && let Some(writer) = &proposal.writer
@@ -1600,6 +1671,11 @@ impl AgentHub {
         };
         let mut state = self.lock();
         follow_rename(&state, &mut reaction.writer, &mut reaction.session_id);
+        session_saved(
+            &state,
+            reaction.writer.as_deref(),
+            reaction.session_id.as_deref(),
+        )?;
         let key = reaction_key(&reaction);
         let previous = state.pending_reactions.get(&key);
         if previous.is_some_and(|previous| state.executing_reactions.contains(&previous.id)) {
@@ -1941,6 +2017,7 @@ impl AgentHub {
     ) -> Result<MeetingProposal, String> {
         let mut state = self.lock();
         follow_rename(&state, &mut writer, &mut session_id);
+        session_saved(&state, writer.as_deref(), session_id.as_deref())?;
         if state.pending_meetings.len() >= MAX_PENDING_MEETINGS {
             return Err(format!(
                 "{MAX_PENDING_MEETINGS} meetings already wait for the user's review; wait for meeting_resolved"
@@ -2211,6 +2288,25 @@ fn scoped_writer(
             .filter(|session_id| state.app_sessions.contains_key(*session_id))
             .map(|session_id| format!("{SESSION_WRITER}{session_id}"))
     })
+}
+
+/// Refuses what a session writes under an id the app has not saved its run with
+/// ([`AgentHub::rename_session`]).
+fn session_saved(
+    state: &HubState,
+    writer: Option<&str>,
+    session_id: Option<&str>,
+) -> Result<(), String> {
+    let owner = match writer {
+        Some(writer) => writer.strip_prefix(SESSION_WRITER),
+        None => session_id,
+    };
+    match owner {
+        Some(session_id) if state.unsaved_sessions.contains(session_id) => {
+            Err(SESSION_NOT_SAVED.to_owned())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Gives what a call writes as a session under its old id to the id the session has now
@@ -3939,7 +4035,7 @@ mod tests {
         let (hub, _receiver, _store) = hub_with(open_policy());
         let launched = hub.session_token("launched");
         let joined = hub.session_token("named-by-cli");
-        hub.rename_session("launched", "named-by-cli");
+        hub.rename_session("launched", "named-by-cli", true);
         assert!([&launched, &joined].contains(&&hub.session_token("named-by-cli")));
         for token in [&launched, &joined] {
             assert_eq!(
@@ -3950,6 +4046,29 @@ mod tests {
         hub.revoke_session_token("named-by-cli");
         assert_eq!(hub.authenticate_session(&launched), None);
         assert_eq!(hub.authenticate_session(&joined), None);
+    }
+
+    #[test]
+    fn nothing_is_stored_for_a_renamed_session_before_the_app_saved_its_run() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let asked = write_as(&hub, "c1", "session:launched");
+        hub.request_revision(&asked.id, "shorter").unwrap();
+        let before = store.meta(REVISIONS_KEY).unwrap();
+        hub.rename_session("launched", "named", false);
+        assert!(hub.session_in_use("named") && !hub.session_in_use("launched"));
+        hub.mark_revision_delivered("c1", &asked.id);
+        assert_eq!(store.meta(REVISIONS_KEY).unwrap(), before);
+        assert_eq!(
+            try_write_as(&hub, "c2", "session:named"),
+            Err(SESSION_NOT_SAVED.to_owned())
+        );
+        // Others go on.
+        write_as(&hub, "c3", "session:other");
+        hub.runs_saved();
+        assert!(hub.store_session("named"));
+        assert!(hub.revision("c1").unwrap().delivered);
+        assert_ne!(store.meta(REVISIONS_KEY).unwrap(), before);
+        write_as(&hub, "c2", "session:named");
     }
 
     #[test]
@@ -3973,7 +4092,7 @@ mod tests {
         let (own, new) = (late("c1", "late-1"), late("c5", "late-5"));
         hub.store_draft(&own).unwrap();
         hub.store_draft(&new).unwrap();
-        hub.rename_session("launched", "named-by-cli");
+        hub.rename_session("launched", "named-by-cli", true);
         let renamed = "session:named-by-cli";
         assert!(hub.writes_pending("named-by-cli", u64::MAX));
         drop(call);
@@ -4022,11 +4141,11 @@ mod tests {
         );
 
         // An app that ended before the rename was stored does it again at its next start.
-        hub.rename_session("named-by-cli", "again");
+        hub.rename_session("named-by-cli", "again", true);
         let writer_in = |hub: &AgentHub| hub.pending_proposal("c1").unwrap().writer.unwrap();
         let again = restart();
         assert_eq!(writer_in(&again), renamed);
-        again.rename_session("named-by-cli", "again");
+        again.rename_session("named-by-cli", "again", true);
         assert!(again.store_session("again"));
         assert_eq!(writer_in(&restart()), "session:again");
     }

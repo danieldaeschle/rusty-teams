@@ -5,6 +5,7 @@ use super::*;
 const WAKEUPS_KEY: &str = "agents.wakeups";
 const IN_TERMINAL_KEY: &str = "agents.in_terminal";
 const OPENING_KEY: &str = "agents.opening_in_terminal";
+const RUNS_NOT_SAVED: &str = "the agent runs could not be saved";
 /// The agent that asked for the wakeup reads these.
 const WAKEUP_AFTER_RUN: &str = "this run has ended or is being stopped; nothing is scheduled";
 const WAKEUP_NOT_RESUMABLE: &str = "rusty-teams cannot resume this session; nothing is scheduled";
@@ -180,6 +181,9 @@ impl AgentRuns {
         wakeup: mcp::Wakeup,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if self.rename_unsaved {
+            return Err(RUNS_NOT_SAVED.to_owned());
+        }
         // As the session is called now: its CLI may have named it after the call.
         let session_id = self
             .get(run_id)
@@ -808,6 +812,10 @@ impl AgentRuns {
     }
 
     pub(super) fn save_wakeups(&self, cx: &App) -> bool {
+        // Saved with the runs that know its session (`store_renames`).
+        if self.rename_unsaved {
+            return false;
+        }
         let saved = save(&self.app.read(cx).store, &self.wakeups);
         if let Err(error) = &saved {
             log::warn!("agents: could not save the wake-ups: {error}");
@@ -817,6 +825,9 @@ impl AgentRuns {
 
     /// Only the sessions still in a terminal, and with a run left to continue them.
     fn save_in_terminal(&self, cx: &App) -> Result<(), String> {
+        if self.rename_unsaved {
+            return Err(RUNS_NOT_SAVED.to_owned());
+        }
         let current: HashMap<&String, &u64> = self
             .in_terminal
             .iter()

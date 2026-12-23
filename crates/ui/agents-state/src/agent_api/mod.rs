@@ -326,10 +326,24 @@ pub fn configured_endpoint(cx: &App) -> Option<McpEndpoint> {
     })
 }
 
-pub fn rename_session(from: &str, to: &str, cx: &App) {
+pub fn rename_session(from: &str, to: &str, saved: bool, cx: &App) {
     if let Some(api) = handle(cx) {
-        api.read(cx).hub.rename_session(from, to);
+        api.read(cx).hub.rename_session(from, to, saved);
     }
+}
+
+pub fn session_in_use(session_id: &str, cx: &App) -> bool {
+    handle(cx).is_some_and(|api| api.read(cx).hub.session_in_use(session_id))
+}
+
+pub fn runs_saved(cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.runs_saved();
+    }
+}
+
+pub fn can_store_sessions(cx: &App) -> bool {
+    handle(cx).is_none_or(|api| api.read(cx).hub.can_store_sessions())
 }
 
 /// False when not all of what the renamed session wrote could be stored under its new id.

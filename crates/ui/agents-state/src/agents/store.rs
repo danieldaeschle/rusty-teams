@@ -1229,7 +1229,8 @@ pub fn load_runs(store: &Store) -> Vec<AgentRun> {
 /// Keeps the last [`RUNS_HISTORY_LIMIT`] finished runs. A run with something left to do
 /// ([`AgentRun::is_settled`]), and the runs `kept_apart`, stay whatever their number and take none
 /// of those places.
-pub fn save_runs(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) {
+/// False when the store refused.
+pub fn save_runs(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) -> bool {
     let counted = |run: &AgentRun| run.is_settled() && !kept_apart.contains(&run.id);
     let finished = runs.iter().filter(|&run| counted(run)).count();
     let mut skipped = finished.saturating_sub(RUNS_HISTORY_LIMIT);
@@ -1243,9 +1244,7 @@ pub fn save_runs(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) {
             true
         })
         .collect();
-    if let Ok(json) = serde_json::to_string(&kept) {
-        let _ = store.set_meta(RUNS_KEY, &json);
-    }
+    serde_json::to_string(&kept).is_ok_and(|json| store.set_meta(RUNS_KEY, &json).is_ok())
 }
 
 #[cfg(test)]

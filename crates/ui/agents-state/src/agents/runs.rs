@@ -157,7 +157,8 @@ pub struct AgentRun {
     #[serde(default)]
     pub launched_as: Option<LaunchedAs>,
     /// The id an ACP adapter gave the session, when it can load it again. `session_id` stays the
-    /// app's own: two adapters may pick the same id.
+    /// app's own: two adapters may pick the same id. For a command only when it named its session
+    /// by an id that is another session's here (`AgentRuns::rename_session`).
     #[serde(default)]
     pub native_session_id: Option<String>,
     /// The process may still run: its stop could not be confirmed. Nothing else is started on
@@ -261,7 +262,8 @@ impl AgentRun {
         if self.is_acp() {
             self.native_session_id.as_deref()
         } else {
-            Some(self.session_id.as_str()).filter(|session_id| !session_id.is_empty())
+            let native = self.native_session_id.as_deref();
+            Some(native.unwrap_or(&self.session_id)).filter(|session_id| !session_id.is_empty())
         }
     }
 
@@ -567,6 +569,10 @@ pub struct AgentRuns {
     /// last run at the handoff before, if it was in a terminal already (`mark_opening`). Left
     /// only by an app that ended before it saved what became of the terminal.
     opening: HashMap<String, Option<u64>>,
+    /// A session has an id the saved runs do not know yet (`rename_session`).
+    rename_unsaved: bool,
+    /// They know it, but not all of the session is stored under it (`store_renames`).
+    rename_unstored: bool,
     /// The store has not been told what became of a terminal (`save_terminals`).
     in_terminal_unsaved: bool,
     /// Sessions whose wakeup came due while they were in a terminal. It is kept, its timer is
@@ -607,7 +613,7 @@ impl AgentRuns {
                     wakeup.session_id.clone_from(to);
                 }
             }
-            mcp_bridge::rename_session(from, to, cx);
+            mcp_bridge::rename_session(from, to, true, cx);
         }
         let in_terminal = wakeups::load_in_terminal(&store);
         let opening = wakeups::load_opening(&store);
@@ -682,6 +688,8 @@ impl AgentRuns {
             wakeups,
             in_terminal,
             opening,
+            rename_unsaved: false,
+            rename_unstored: false,
             in_terminal_unsaved: false,
             held_wakeups: HashSet::new(),
             held_revisions: HashMap::new(),
@@ -1166,13 +1174,23 @@ impl AgentRuns {
         self.runs.iter_mut().find(|run| run.id == run_id)
     }
 
-    fn save_runs(&self, cx: &App) {
+    /// False when the store refused.
+    fn save_runs(&self, cx: &App) -> bool {
         let store = &self.app.read(cx).store;
-        run_store::save_runs(store, &self.runs, &self.wakeup_carriers());
+        run_store::save_runs(store, &self.runs, &self.wakeup_carriers())
+    }
+
+    /// Saves the runs with the ids their sessions have now, before anything else is stored under
+    /// those.
+    fn save_renamed_runs(&mut self, cx: &App) {
+        self.rename_unsaved = !self.save_runs(cx);
+        if !self.rename_unsaved {
+            mcp_bridge::runs_saved(cx);
+        }
     }
 
     /// Stores what a session that got another id has, its wakeup and its drafts, under that id.
-    /// Tried with every save of the runs until it is stored.
+    /// Tried with every save of the runs until it is stored, once they are saved with that id.
     fn store_renames(&mut self, cx: &App) {
         let renamed: HashSet<String> = self
             .runs
@@ -1180,8 +1198,11 @@ impl AgentRuns {
             .filter(|run| !run.renamed_from.is_empty())
             .map(|run| run.session_id.clone())
             .collect();
+        self.rename_unstored = false;
         for session_id in renamed {
-            if !self.save_wakeups(cx) || !mcp_bridge::store_session(&session_id, cx) {
+            let wakeups = self.save_wakeups(cx);
+            if !mcp_bridge::store_session(&session_id, cx) || !wakeups {
+                self.rename_unstored = mcp_bridge::can_store_sessions(cx);
                 continue;
             }
             for run in &mut self.runs {
@@ -1193,8 +1214,13 @@ impl AgentRuns {
     }
 
     fn persist(&mut self, cx: &App) {
-        self.store_renames(cx);
-        self.save_runs(cx);
+        if self.rename_unsaved {
+            self.save_renamed_runs(cx);
+        }
+        if !self.rename_unsaved {
+            self.store_renames(cx);
+            self.save_runs(cx);
+        }
         if self.in_terminal_unsaved {
             self.save_terminals(cx);
         }
@@ -2013,27 +2039,55 @@ impl AgentRuns {
                 self.persist(cx);
             }
             RunEvent::SessionId(session_id) if session_id != run.session_id => {
-                let previous = std::mem::replace(&mut run.session_id, session_id.clone());
-                // Also what an earlier run in the session still has to store under its id.
-                let mut from: Vec<String> = self
-                    .runs
-                    .iter_mut()
-                    .filter(|run| run.session_id == previous)
-                    .flat_map(|run| std::mem::take(&mut run.renamed_from))
-                    .collect();
-                from.push(previous.clone());
-                if let Some(run) = self.run_mut(run_id) {
-                    run.renamed_from.extend(from);
-                }
-                self.move_lane(&previous, &session_id, cx);
-                // First of all the runs, with what is left to store: the next start goes by it.
-                self.save_runs(cx);
-                mcp_bridge::rename_session(&previous, &session_id, cx);
-                self.persist(cx);
+                self.rename_session(run_id, &session_id, cx);
             }
             _ => return,
         }
         cx.notify();
+    }
+
+    /// The agent of `run_id` goes on with its session as `to`. The runs are saved first of all,
+    /// with what is left to store (`renamed_from`): the next start of the app finishes by that
+    /// what this one did not get to. While they cannot be saved, nothing else is stored under
+    /// the new id (`rename_unsaved`): a run saved under the old one would never find it.
+    ///
+    /// The session keeps its id when the new one is another session's: what waits for one would
+    /// be the other's, and each could write as the other. The run then only knows it as what its
+    /// CLI calls the session, as for ACP.
+    fn rename_session(&mut self, run_id: u64, to: &str, cx: &mut Context<Self>) {
+        let taken = self.wakeup_of(to).is_some()
+            || mcp_bridge::session_in_use(to, cx)
+            || self.runs.iter().any(|run| {
+                run.id != run_id
+                    && (run.session_id == to
+                        || run.launch_session_id.as_deref() == Some(to)
+                        || run.renamed_from.iter().any(|id| id == to))
+            });
+        let Some(run) = self.run_mut(run_id) else {
+            return;
+        };
+        if taken {
+            log::warn!("agents: a run reported the id of another session; it keeps its own");
+            run.native_session_id = Some(to.to_owned());
+            self.persist(cx);
+            return;
+        }
+        let from = std::mem::replace(&mut run.session_id, to.to_owned());
+        run.native_session_id = None;
+        let mut renamed_from = std::mem::take(&mut run.renamed_from);
+        for run in self.runs.iter_mut().filter(|run| run.session_id == from) {
+            // Also what an earlier run in the session still has to store under its id.
+            renamed_from.append(&mut run.renamed_from);
+        }
+        renamed_from.push(from.clone());
+        if let Some(run) = self.run_mut(run_id) {
+            run.renamed_from = renamed_from;
+        }
+        self.move_lane(&from, to, cx);
+        self.save_renamed_runs(cx);
+        mcp_bridge::rename_session(&from, to, !self.rename_unsaved, cx);
+        self.persist(cx);
+        self.ensure_ticking(cx);
     }
 
     fn move_lane(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
@@ -2047,6 +2101,7 @@ impl AgentRuns {
         for run_id in self.lanes.rename(from, to).into_iter().chain(kept) {
             if let Some(run) = self.run_mut(run_id) {
                 run.session_id = to.to_owned();
+                run.native_session_id = None;
                 if let Some(target) = run.sent_to.as_mut() {
                     target.session_id = to.to_owned();
                 }
@@ -2167,8 +2222,17 @@ impl AgentRuns {
         }
     }
 
+    /// A run is in progress, or something is still to be saved.
+    fn needs_ticks(&self) -> bool {
+        self.running_count() > 0 || self.saves_unfinished()
+    }
+
+    fn saves_unfinished(&self) -> bool {
+        self.in_terminal_unsaved || self.rename_unsaved || self.rename_unstored
+    }
+
     fn ensure_ticking(&mut self, cx: &mut Context<Self>) {
-        if self.ticking || (self.running_count() == 0 && !self.in_terminal_unsaved) {
+        if self.ticking || !self.needs_ticks() {
             return;
         }
         self.ticking = true;
@@ -2177,10 +2241,10 @@ impl AgentRuns {
                 cx.background_executor().timer(TICK).await;
                 let keep_going = this
                     .update(cx, |runs, cx| {
-                        if runs.progress_unsaved || runs.in_terminal_unsaved {
+                        if runs.progress_unsaved || runs.saves_unfinished() {
                             runs.persist_progress(cx);
                         }
-                        runs.ticking = runs.running_count() > 0 || runs.in_terminal_unsaved;
+                        runs.ticking = runs.needs_ticks();
                         if runs.ticking {
                             cx.notify();
                         }
@@ -2395,7 +2459,7 @@ pub(super) mod tests {
     use chrono::TimeZone;
     use store::{MessageRecord, Store};
 
-    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+    use gpui_kit::{AppContext as _, Context, Entity, TestAppContext};
 
     use super::super::fixtures::finished_run;
     use super::{
@@ -3632,6 +3696,118 @@ pub(super) mod tests {
         assert_eq!(store.meta("mcp.revisions").unwrap(), revisions);
         // The next start tries it again.
         assert_eq!(run_store::load_runs(&store)[0].renamed_from, ["launched"]);
+    }
+
+    fn names_its_session(runs: &mut AgentRuns, run_id: u64, id: &str, cx: &mut Context<AgentRuns>) {
+        let named = agents::RunEvent::SessionId(id.to_owned());
+        runs.apply_update(run_id, agents::RunUpdate::Event(named), cx);
+    }
+
+    #[gpui_kit::test]
+    fn nothing_is_stored_under_the_id_a_cli_names_before_its_run_is(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Arc::new(Store::open(&path).unwrap());
+        run_store::save_settings(&store, &fake_settings("true"));
+        save_revision_of(&store, "launched");
+        let runs = cx.update(|cx| {
+            crate::agent_api::init(store.clone(), false, cx);
+            let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+            cx.new(|cx| AgentRuns::new(app, cx))
+        });
+        let sql = |sql: &str| {
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            connection.execute_batch(sql).unwrap();
+        };
+        // It saves all but the runs.
+        sql(
+            "CREATE TRIGGER refuse_runs BEFORE INSERT ON meta WHEN NEW.key = 'agents.runs'
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        );
+        let live = |cx: &mut TestAppContext| {
+            let run = cx.update(|cx| runs.read(cx).get(1).unwrap().session_id.clone());
+            let revision = cx.update(|cx| crate::agent_api::revision("19:chat", cx).unwrap());
+            [run, revision.session_id.unwrap()]
+        };
+        let saved = || {
+            let saved = store.meta("mcp.revisions").unwrap().unwrap();
+            let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+            let revision = saved["19:chat"]["session_id"].as_str().unwrap().to_owned();
+            [revision, super::wakeups::load(&store)[0].session_id.clone()]
+        };
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs.push(AgentRun {
+                    session_id: "launched".to_owned(),
+                    ..finished_run(1)
+                });
+                runs.wakeups.push(PendingWakeup {
+                    due_at: Utc::now() + chrono::Duration::hours(1),
+                    ..wakeup_of("launched")
+                });
+                runs.save_wakeups(cx);
+                names_its_session(runs, 1, "named", cx);
+                // Nor is it stored by something else meanwhile.
+                assert!(!runs.save_wakeups(cx));
+                assert!(runs.mark_opening("named", cx).is_err());
+            });
+            crate::agent_api::mark_revision_delivered("19:chat", "p1", cx);
+        });
+        assert_eq!(live(cx), ["named"; 2]);
+        assert_eq!(saved(), ["launched"; 2]);
+        sql("DROP TRIGGER refuse_runs;");
+        cx.update(|cx| runs.update(cx, |runs, _| runs.progress_saved_at = None));
+        // The wakeups follow later than the runs.
+        sql(
+            "CREATE TRIGGER refuse_wakeups BEFORE INSERT ON meta WHEN NEW.key = 'agents.wakeups'
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        );
+        cx.executor().advance_clock(super::TICK);
+        cx.run_until_parked();
+        assert_eq!(saved(), ["named", "launched"]);
+        sql("DROP TRIGGER refuse_wakeups;");
+        cx.update(|cx| runs.update(cx, |runs, _| runs.progress_saved_at = None));
+        cx.executor().advance_clock(super::TICK);
+        cx.run_until_parked();
+        assert_eq!(live(cx), ["named"; 2]);
+        assert_eq!(saved(), ["named"; 2]);
+        assert_eq!(run_store::load_runs(&store)[0].session_id, "named");
+        cx.update(|cx| {
+            assert!(!runs.read(cx).rename_unsaved && !runs.read(cx).ticking);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_session_does_not_take_the_id_of_another(cx: &mut TestAppContext) {
+        let (app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            let store = app.read(cx).store.clone();
+            // Its run is gone from the history, but it still waits to change a draft.
+            save_revision_of(&store, "left");
+            crate::agent_api::init(store, false, cx);
+            runs.update(cx, |runs, cx| {
+                let run = |id: u64, session_id: &str| AgentRun {
+                    session_id: session_id.to_owned(),
+                    ..finished_run(id)
+                };
+                runs.runs = vec![
+                    run(1, "own"),
+                    AgentRun {
+                        launch_session_id: Some("launched".to_owned()),
+                        ..run(2, "other")
+                    },
+                ];
+                for taken in ["other", "launched", "left"] {
+                    names_its_session(runs, 1, taken, cx);
+                    assert_eq!(runs.get(1).unwrap().session_id, "own", "{taken}");
+                    // Only its CLI is told it.
+                    assert_eq!(runs.get(1).unwrap().agent_session_id(), Some(taken));
+                }
+                names_its_session(runs, 1, "new", cx);
+                assert_eq!(runs.get(1).unwrap().session_id, "new");
+                assert_eq!(runs.get(1).unwrap().agent_session_id(), Some("new"));
+            });
+        });
     }
 
     #[gpui_kit::test]

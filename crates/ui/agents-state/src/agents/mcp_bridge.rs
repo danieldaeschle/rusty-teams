@@ -53,8 +53,20 @@ pub fn allow_chat(conversation_id: &str, cx: &mut App) {
     crate::agent_api::allow_chat(conversation_id, cx);
 }
 
-pub fn rename_session(from: &str, to: &str, cx: &App) {
-    crate::agent_api::rename_session(from, to, cx);
+pub fn rename_session(from: &str, to: &str, saved: bool, cx: &App) {
+    crate::agent_api::rename_session(from, to, saved, cx);
+}
+
+pub fn session_in_use(session_id: &str, cx: &App) -> bool {
+    crate::agent_api::session_in_use(session_id, cx)
+}
+
+pub fn runs_saved(cx: &App) {
+    crate::agent_api::runs_saved(cx);
+}
+
+pub fn can_store_sessions(cx: &App) -> bool {
+    crate::agent_api::can_store_sessions(cx)
 }
 
 pub fn store_session(session_id: &str, cx: &App) -> bool {

@@ -48,7 +48,7 @@ const WSL_TRACKED_STOP_SCRIPT: &str = concat!(
 /// The environment variable that tags every process of one WSL agent launch.
 const WSL_RUN_MARKER: &str = "RUSTY_TEAMS_RUN";
 const SESSION_FLAG: &str = "--session-id {session_id}";
-const RESUME_FLAG: &str = "--resume {session_id}";
+const RESUME_FLAG: &str = "--resume";
 /// Runs `$2`... in the folder `$1`. A tagged launch also gets its `run_limit`, after the login
 /// profile, which may start programs the user shares (`ssh-agent`). Only the soft limit, and
 /// where it cannot be set the tag alone marks the launch.
@@ -681,8 +681,9 @@ pub fn supports_resume(profile: &AgentProfile) -> bool {
         && (profile.command.contains(SESSION_FLAG) || profile.output == OutputFormat::Acp)
 }
 
-/// `session_id` is the app's id of the session, which a CLI agent shares. An ACP adapter chooses
-/// its own: it is `native_session_id`, and only travels inside JSON-RPC.
+/// `session_id` is the app's id of the session, which a CLI agent shares unless the app has
+/// another session of that id: then `native_session_id` is what the CLI calls this one. An ACP
+/// adapter always chooses its own, which only travels inside JSON-RPC.
 pub fn resume_invocation(
     profile: &AgentProfile,
     action: &AgentAction,
@@ -713,11 +714,14 @@ pub fn resume_invocation(
         }
         return Ok(plan);
     }
-    if !is_plain_session_id(session_id) {
+    let resumed = native_session_id.unwrap_or(session_id);
+    if !is_plain_session_id(resumed) {
         return Err(InvocationError::InvalidSessionId);
     }
     let resuming_profile = AgentProfile {
-        command: profile.command.replace(SESSION_FLAG, RESUME_FLAG),
+        command: profile
+            .command
+            .replace(SESSION_FLAG, &format!("{RESUME_FLAG} {resumed}")),
         ..profile.clone()
     };
     build_invocation(
@@ -1904,6 +1908,12 @@ mod tests {
         let action = AgentAction::answer_this("claude");
         let plan =
             resume_invocation(&profile, &action, "go on", "sid-9", None, None, None).unwrap();
+        // The app has the session under another id than the command.
+        let named = Some("named");
+        let other = resume_invocation(&profile, &action, "go on", "sid-9", named, None, None);
+        let other = other.unwrap().run.args.join(" ");
+        assert!(other.contains("--resume named"), "{other}");
+        assert!(!other.contains("sid-9"), "{other}");
         let marker = plan.launch_marker.clone().expect("WSL launch marker");
         assert_ne!(marker, "sid-9");
         let run_tag = format!("RUSTY_TEAMS_RUN={marker}");
