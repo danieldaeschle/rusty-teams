@@ -1231,6 +1231,11 @@ agents:
     no_cli_found: "Немає CLI Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness чи Hermes Agent, які можна додати."
     agents_header: АГЕНТИ
     actions_header: ДІЇ — У ТАКОМУ ПОРЯДКУ В МЕНЮ
+    session_folders_header: "ПАПКИ СЕАНСІВ"
+    add_folder: "+ Додати папку"
+    session_folders_hint: "Запущені сеанси агентів зчитуються з ~/.claude і з цих папок. Поки що так реєструє свої сеанси лише Claude Code: додайте папку конфігурації кожного профілю Claude, який ви запускаєте з CLAUDE_CONFIG_DIR."
+    session_folder: "Папка сеансів"
+    session_folder_hint: "Папка конфігурації агента, наприклад ~/.claude-work для профілю Claude, запущеного з CLAUDE_CONFIG_DIR. ~ і відносні шляхи починаються від домашньої папки агента."
     write_with: Писати за допомогою
     rewrite_hint: Переписування в полі введення та на острівці помічника чату. Для Microsoft Copilot потрібна ліцензія.
     answer_with: "Відповісти за допомогою %{name}"

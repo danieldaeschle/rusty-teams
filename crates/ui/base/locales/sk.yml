@@ -1231,6 +1231,11 @@ agents:
     no_cli_found: "Nenašli sa žiadne rozhrania CLI Claude, Copilot, Codex, Cursor ani Antigravity, ktoré by bolo možné pridať."
     agents_header: AGENTI
     actions_header: AKCIE – V TOMTO PORADÍ V PONUKE
+    session_folders_header: "PRIEČINKY RELÁCIÍ"
+    add_folder: "+ Pridať priečinok"
+    session_folders_hint: "Spustené relácie agentov sa načítavajú z ~/.claude a z týchto priečinkov. Zatiaľ takto registruje svoje relácie iba Claude Code: pridajte konfiguračný priečinok každého profilu Claude, ktorý spúšťate s CLAUDE_CONFIG_DIR."
+    session_folder: "Priečinok relácií"
+    session_folder_hint: "Konfiguračný priečinok agenta, napríklad ~/.claude-work pre profil Claude spustený s CLAUDE_CONFIG_DIR. ~ a relatívne cesty začínajú v domovskom priečinku agenta."
     write_with: Písať pomocou
     rewrite_hint: Prepísať v editore správy a v paneli asistenta chatu. Microsoft Copilot vyžaduje licenciu.
     answer_with: "Odpovedať pomocou %{name}"

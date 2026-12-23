@@ -1231,6 +1231,11 @@ agents:
     no_cli_found: "Żadne CLI Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness ani Hermes Agent nie czeka na dodanie."
     agents_header: AGENCI
     actions_header: AKCJE - W TEJ KOLEJNOŚCI W MENU
+    session_folders_header: "FOLDERY SESJI"
+    add_folder: "+ Dodaj folder"
+    session_folders_hint: "Uruchomione sesje agentów są odczytywane z ~/.claude i z tych folderów. Na razie tylko Claude Code rejestruje tu swoje sesje: dodaj folder konfiguracji każdego profilu Claude, który uruchamiasz z CLAUDE_CONFIG_DIR."
+    session_folder: "Folder sesji"
+    session_folder_hint: "Folder konfiguracji agenta, na przykład ~/.claude-work dla profilu Claude uruchamianego z CLAUDE_CONFIG_DIR. ~ i ścieżki względne zaczynają się w folderze domowym agenta."
     write_with: Pisz za pomocą
     rewrite_hint: Przepisuje w polu tworzenia wiadomości i na wyspie asystenta czatu. Microsoft Copilot wymaga licencji.
     answer_with: "Odpowiedz za pomocą: %{name}"
