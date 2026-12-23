@@ -178,11 +178,11 @@ fn command_start(tokens: &[String]) -> Result<CommandStart, String> {
             && rest
                 .get(1)
                 .is_some_and(|token| !token.starts_with('-') && !is_placeholder(token));
-        // `ssh host "claude --yolo"`: the runner splits that word, and the option would pass.
+        // `ssh host "claude --yolo"`: the runner splits that word, and the option would pass. A
+        // dash alone is none (`OneDrive - Contoso`).
         let hides_option = words.iter().any(|word| {
             word.split_whitespace()
-                .skip(1)
-                .any(|part| part.starts_with('-'))
+                .any(|part| part.starts_with('-') && part.contains(char::is_alphanumeric))
         });
         if hides_option {
             return Err(format!(
@@ -1239,9 +1239,16 @@ mod tests {
     #[test]
     fn a_word_that_hides_options_is_refused() {
         let mut config = test_config(None);
-        config.profile.command = r#"ssh box "claude --mcp-config my.json" -p"#.to_owned();
-        let error = build_claude_panel_invocation(&config, "sid-1", false).err();
-        assert!(error.is_some_and(|error| error.contains("options inside")));
+        for (command, refused) in [
+            (r#"ssh box "claude --mcp-config my.json" -p"#, true),
+            (r#"ssh box claude " --yolo" -p"#, true),
+            (r#"python "/home/me/OneDrive - Contoso/w.py" -p"#, false),
+        ] {
+            config.profile.command = command.to_owned();
+            let error = build_claude_panel_invocation(&config, "sid-1", false).err();
+            let hidden = error.is_some_and(|error| error.contains("options inside"));
+            assert_eq!(hidden, refused, "{command}");
+        }
     }
 
     #[tokio::test]
