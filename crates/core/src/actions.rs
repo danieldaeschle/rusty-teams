@@ -935,6 +935,7 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn remove_chat_member(&self, chat_id: &str, user_id: &str) -> Result<()> {
         self.remote.remove_chat_member(chat_id, user_id).await?;
+        self.receipts.member_changes.note(chat_id);
         crate::native::forget_roster_member(&self.store, chat_id, user_id);
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.members
@@ -959,6 +960,7 @@ impl<R: Remote> SyncEngine<R> {
         self.remote
             .add_chat_members(chat_id, &user_ids, share)
             .await?;
+        self.receipts.member_changes.note(chat_id);
         if let Some(mut chat) = self.store.chat(chat_id)? {
             crate::roster_event::merge_members(&mut chat.members, people);
             self.store.upsert_chats(std::slice::from_ref(&chat))?;

@@ -9,6 +9,7 @@ use store::{MessageRecord, ReadHorizonRecord, is_bot_id};
 use crate::engine::{Conversation, MEETING_CHAT_KIND, META_USER_ID, SyncEngine};
 use crate::error::Result;
 use crate::events::CoreEvent;
+use crate::member_changes::MemberChanges;
 use crate::people::unlisted_ids;
 use crate::remote::Remote;
 
@@ -65,8 +66,9 @@ pub(crate) struct ReceiptCache {
     conversations: Mutex<HashMap<String, Option<ConversationReceipts>>>,
     pending: Mutex<HashSet<String>>,
     read_from_store: Mutex<HashSet<String>>,
-    /// Chats whose members changed after their read marks were fetched.
-    outdated: Mutex<HashSet<String>>,
+    pub(crate) member_changes: MemberChanges,
+    /// The number of the request each chat's read marks come from.
+    asked_after: Mutex<HashMap<String, u64>>,
     pub(crate) debounce: Duration,
 }
 
@@ -76,9 +78,19 @@ impl Default for ReceiptCache {
             conversations: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashSet::new()),
             read_from_store: Mutex::new(HashSet::new()),
-            outdated: Mutex::new(HashSet::new()),
+            member_changes: MemberChanges::default(),
+            asked_after: Mutex::new(HashMap::new()),
             debounce: DEFAULT_RECEIPT_DEBOUNCE,
         }
+    }
+}
+
+impl ReceiptCache {
+    /// The members changed after the read marks were asked for.
+    fn is_outdated(&self, conversation_id: &str) -> bool {
+        let asked = locked(&self.asked_after).get(conversation_id).copied();
+        self.member_changes
+            .changed_since(conversation_id, asked.unwrap_or_default())
     }
 }
 
@@ -318,8 +330,7 @@ impl<R: Remote> SyncEngine<R> {
 
     async fn fetch_receipts(&self, conversation_id: &str) -> Result<()> {
         self.my_user_id().await?;
-        // Marked during the fetch: this answer can be from before the change.
-        let was_outdated = locked(&self.receipts.outdated).contains(conversation_id);
+        let asked = self.receipts.member_changes.ask();
         let horizons: Vec<ReadHorizonRecord> = self
             .remote
             .consumption_horizons(conversation_id)
@@ -327,13 +338,30 @@ impl<R: Remote> SyncEngine<R> {
             .into_iter()
             .map(stored_horizon)
             .collect();
-        self.store.set_read_horizons(conversation_id, &horizons)?;
-        locked(&self.receipts.read_from_store).insert(conversation_id.to_owned());
-        if was_outdated {
-            locked(&self.receipts.outdated).remove(conversation_id);
+        if self.store_read_marks(conversation_id, &horizons, asked)? {
+            self.update_receipts(conversation_id)?;
         }
-        self.update_receipts(conversation_id)?;
         Ok(())
+    }
+
+    /// False when the stored marks were asked for later than these.
+    fn store_read_marks(
+        &self,
+        conversation_id: &str,
+        horizons: &[ReadHorizonRecord],
+        asked: u64,
+    ) -> Result<bool> {
+        let mut asked_after = locked(&self.receipts.asked_after);
+        if asked_after
+            .get(conversation_id)
+            .is_some_and(|stored| *stored > asked)
+        {
+            return Ok(false);
+        }
+        self.store.set_read_horizons(conversation_id, horizons)?;
+        locked(&self.receipts.read_from_store).insert(conversation_id.to_owned());
+        asked_after.insert(conversation_id.to_owned(), asked);
+        Ok(true)
     }
 
     /// True when the count changed.
@@ -354,9 +382,14 @@ impl<R: Remote> SyncEngine<R> {
         // Locked before the store is read, so an older count never replaces a newer one.
         let mut conversations = locked(&self.receipts.conversations);
         let fresh = count_receipts(&self.store, conversation_id, &my_user_id)?;
-        Ok(conversations
-            .insert(conversation_id.to_owned(), fresh.clone())
-            .is_none_or(|previous| previous != fresh))
+        let previous = conversations.insert(conversation_id.to_owned(), fresh.clone());
+        if let Some(Some(previous)) = &previous
+            && let Some(fresh) = &fresh
+            && previous.members != fresh.members
+        {
+            self.receipts.member_changes.note(conversation_id);
+        }
+        Ok(previous.is_none_or(|previous| previous != fresh))
     }
 
     /// Calls within the debounce window return at once, the first call does the single refresh.
@@ -398,7 +431,6 @@ impl<R: Remote> SyncEngine<R> {
     /// The stored members count at once, also when the fetch of the read marks fails.
     pub(crate) async fn refresh_receipts_for_new_members(&self, conversation_id: &str) {
         self.recount_opened_chat(conversation_id);
-        self.expect_other_read_marks(conversation_id);
         self.refresh_opened_receipts(conversation_id).await;
     }
 
@@ -412,17 +444,11 @@ impl<R: Remote> SyncEngine<R> {
     /// again, at every sync until an answer came.
     pub(crate) async fn refresh_receipts_of_changed_chats(&self) {
         for conversation_id in self.opened_conversations() {
-            if self.update_receipts(&conversation_id).unwrap_or(false) {
-                self.expect_other_read_marks(&conversation_id);
-            }
-            if locked(&self.receipts.outdated).contains(&conversation_id) {
+            let _ = self.update_receipts(&conversation_id);
+            if self.receipts.is_outdated(&conversation_id) {
                 let _ = self.refresh_listed_receipts(&conversation_id).await;
             }
         }
-    }
-
-    fn expect_other_read_marks(&self, conversation_id: &str) {
-        locked(&self.receipts.outdated).insert(conversation_id.to_owned());
     }
 
     /// Without the hidden and removed chats, whose members are no longer stored.

@@ -81,6 +81,7 @@ impl<R: Remote> SyncEngine<R> {
         let mut hidden_ids = Vec::new();
         let mut complete = false;
         let mut continuation = None;
+        let asked = self.receipts.member_changes.ask();
         // The first page does not depend on the other three, so fetch it alongside them.
         let (states, app_horizon_ms, mentions, first_page) = tokio::join!(
             self.refresh_chat_states(),
@@ -95,7 +96,7 @@ impl<R: Remote> SyncEngine<R> {
             self.resolve_bot_partners(&page.items, &my_user_id).await;
             refresh.pages += 1;
             refresh.fetched += page.items.len();
-            let (mut records, hidden) = self.split_page(&page, &my_user_id)?;
+            let (mut records, hidden) = self.split_page(&page, &my_user_id, asked)?;
             self.keep_set_pictures(&mut records);
             let any_changed = self.any_chat_changed(&records)?;
             self.store.upsert_chats(&records)?;
@@ -369,6 +370,7 @@ impl<R: Remote> SyncEngine<R> {
             return Ok(true);
         }
         let me = self.my_user_id().await?;
+        let asked = self.receipts.member_changes.ask();
         let mut requests = stream::iter(missing)
             .map(|id: String| async move {
                 let result = self.remote.chat(&id).await;
@@ -418,7 +420,7 @@ impl<R: Remote> SyncEngine<R> {
             if !page.items.is_empty() {
                 self.resolve_bot_partners(&page.items, &me).await;
                 self.store_external_people().await?;
-                self.store_older_page(&me, &page)?;
+                self.store_older_page(&me, &page, asked)?;
                 let _ = self.events.send(CoreEvent::SidebarChanged);
             }
             // A chat hidden in Teams is dropped on store; asking again gives the same answer.
@@ -500,8 +502,8 @@ impl<R: Remote> SyncEngine<R> {
             paging.finish(epoch, None);
             return Ok(());
         }
-        let result = fetched.and_then(|(user_id, page)| {
-            self.store_older_page(&user_id, &page)?;
+        let result = fetched.and_then(|(user_id, page, asked)| {
+            self.store_older_page(&user_id, &page, asked)?;
             paging.finish(epoch, page.next_link);
             let _ = self.events.send(CoreEvent::SidebarChanged);
             Ok(())
@@ -532,20 +534,25 @@ impl<R: Remote> SyncEngine<R> {
         loaded
     }
 
-    async fn fetch_older_chats(&self, link: &str) -> Result<(String, ChatsPage)> {
+    async fn fetch_older_chats(&self, link: &str) -> Result<(String, ChatsPage, u64)> {
         let my_user_id = self.my_user_id().await?;
         if self.chat_states.lock().unwrap().is_empty() {
             self.refresh_chat_states().await;
         }
+        let asked = self.receipts.member_changes.ask();
         let page = self.remote.chats_at(link).await?;
         self.resolve_bot_partners(&page.items, &my_user_id).await;
         self.store_external_people().await?;
-        Ok((my_user_id, page))
+        Ok((my_user_id, page, asked))
     }
 
-    fn apply_older_chats(&self, fetched: Result<(String, ChatsPage)>, epoch: u64) -> Result<usize> {
+    fn apply_older_chats(
+        &self,
+        fetched: Result<(String, ChatsPage, u64)>,
+        epoch: u64,
+    ) -> Result<usize> {
         let mut paging = self.chat_paging.lock().unwrap();
-        let (my_user_id, page) = match fetched {
+        let (my_user_id, page, asked) = match fetched {
             Ok(fetched) => fetched,
             Err(error) => {
                 paging.fail(epoch);
@@ -557,7 +564,7 @@ impl<R: Remote> SyncEngine<R> {
             paging.finish(epoch, None);
             return Ok(0);
         }
-        match self.store_older_page(&my_user_id, &page) {
+        match self.store_older_page(&my_user_id, &page, asked) {
             Ok(()) => {
                 paging.finish(epoch, page.next_link.clone());
                 store_chat_paging(&self.store, &paging)?;
@@ -598,8 +605,8 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
-    fn store_older_page(&self, my_user_id: &str, page: &ChatsPage) -> Result<()> {
-        let (records, hidden) = self.split_page(page, my_user_id)?;
+    fn store_older_page(&self, my_user_id: &str, page: &ChatsPage, asked: u64) -> Result<()> {
+        let (records, hidden) = self.split_page(page, my_user_id, asked)?;
         self.store.upsert_chats(&records)?;
         self.fill_kept_previews(&records)?;
         self.store.remove_chats(&hidden)?;
@@ -619,6 +626,7 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         page: &ChatsPage,
         my_user_id: &str,
+        asked: u64,
     ) -> Result<(Vec<ChatRecord>, Vec<String>)> {
         let now = Utc::now();
         let (mut records, hidden) = self.with_locally_hidden(|locally| {
@@ -633,7 +641,23 @@ impl<R: Remote> SyncEngine<R> {
         })?;
         self.name_departed_partners(&page.items, &mut records, my_user_id);
         self.keep_confirmed_reads(&mut records);
+        self.keep_changed_members(&mut records, asked)?;
         Ok((records, hidden))
+    }
+
+    /// A listing asked for before someone was added or removed does not know that yet.
+    fn keep_changed_members(&self, records: &mut [ChatRecord], asked: u64) -> Result<()> {
+        for record in records {
+            if self
+                .receipts
+                .member_changes
+                .changed_since(&record.id, asked)
+                && let Some(stored) = self.store.chat(&record.id)?
+            {
+                record.members = stored.members;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn keep_confirmed_reads(&self, records: &mut [ChatRecord]) {
