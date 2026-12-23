@@ -36,7 +36,7 @@ pub use calendar_accounts::{
     CalendarRef, GoogleAccount, GoogleCalendarInfo, GoogleTokenSet, IcsSubscription,
     OutlookCalendarInfo, delete_google_refresh_token, finish_google_token_cleanup,
     load_calendar_accounts, merge_caldav_metadata, merge_google_tokens, merge_outlook_calendars,
-    save_calendar_accounts, set_outlook_calendar_access,
+    save_calendar_accounts, set_outlook_calendar_access, update_calendar_accounts,
 };
 pub use calendar_cache::CachedCalendarEvent;
 pub use discarded_uploads::DiscardedUpload;
@@ -54,7 +54,7 @@ pub use models::{
     OutboxState, OutboxTarget, ReadHorizonRecord, RecentScope, SearchHit, Sidebar, SidebarTeam,
     SyncState, TeamLayoutRecord, TeamRecord, TeamRights, UNKNOWN_USER_NAME, is_bot_id,
 };
-pub use search::{HIGHLIGHT_END, HIGHLIGHT_START};
-pub use sidebar::{NameSortKey, name_sort_key};
+pub use search::{HIGHLIGHT_END, HIGHLIGHT_START, is_cjk};
+pub use sidebar::{NameSortKey, folded_name, name_sort_key};
 pub use store::{DATA_DIR_NAME, Store, default_database_path, report_slow_locks_to};
 pub use text::plain_text;

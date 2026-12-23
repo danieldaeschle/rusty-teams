@@ -221,7 +221,7 @@ pub(crate) mod frames {
         GROUP_PICTURE_BUTTON, GROUP_PICTURE_DIALOG, GROUP_PICTURE_PREVIEW, GROUP_PICTURE_SAVE,
         GROUP_PICTURE_UPLOAD,
     };
-    use crate::views::message_actions::MESSAGE_TOOLBAR_TAG;
+    use crate::views::message_actions::{MESSAGE_TOOLBAR_TAG, TOOLBAR_EDIT_TAG};
     use crate::views::message_row::{
         BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, TOOLBAR_RIGHT_INSET, bubble_padding_y,
         select_box_selector,
@@ -7210,6 +7210,19 @@ pub(crate) mod frames {
             comfy[0],
             comfy_timeline
         );
+        let edit = visual
+            .debug_bounds(TOOLBAR_EDIT_TAG)
+            .expect("own hover toolbar has Edit");
+        assert!(
+            edit.right() < comfy_toolbar.right() && edit.left() > comfy_toolbar.left(),
+            "Edit sits inside the toolbar: edit {edit:?} toolbar {comfy_toolbar:?}"
+        );
+        // Eight buttons, a divider and padding, however wide the message is.
+        assert!(
+            (px(250.)..px(290.)).contains(&comfy_toolbar.size.width),
+            "toolbar keeps its own width: toolbar {comfy_toolbar:?} bubble {:?}",
+            comfy[0]
+        );
 
         visual.update(|_, cx| {
             state.update(cx, |state, cx| {
@@ -7254,6 +7267,14 @@ pub(crate) mod frames {
             "compact own toolbar stays clamped inside timeline: toolbar {:?} timeline {:?}",
             compact_toolbar,
             timeline
+        );
+        assert!(
+            compact_toolbar.left() >= compact[0].left() - px(TOLERANCE)
+                && (f32::from(compact_toolbar.size.width) - f32::from(comfy_toolbar.size.width))
+                    .abs()
+                    <= TOLERANCE,
+            "compact toolbar keeps its width and leaves the avatar free: toolbar {compact_toolbar:?} bubble {:?}",
+            compact[0]
         );
         let found: Vec<String> = violations(&tags, window, &GUARDED)
             .into_iter()

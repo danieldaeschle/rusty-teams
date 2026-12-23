@@ -76,6 +76,6 @@ pub use stage_split::{
     GRID_PADDING, STRIP_GAP, SpeakerSplit, StripSplit, TILE_GAP, gallery_page, measured_stage,
     speaker_split, strip_split, video_wants,
 };
-pub use target::{is_echo_chat, plan_for_chat};
+pub use target::{has_group_room, is_echo_chat, plan_for_chat};
 pub use transcript::clock_label;
 pub use view_settings::{CallLayout, ViewSettings};

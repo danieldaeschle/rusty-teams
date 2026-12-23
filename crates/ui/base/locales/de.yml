@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Nach Zeitplan pausiert"
     end_manual: "Manuelle Pause beenden"
     schedule_error: "Die wöchentliche Pause konnte nicht gespeichert werden."
+    turn_off_all: Alle Benachrichtigungen ausschalten
+    turn_off_all_detail: "Keine Toasts, Desktop-Benachrichtigungen, Töne, Klingeln, Besprechungserinnerungen oder blinkende Taskleiste. Ungelesen-Markierungen bleiben"
     flash_taskbar: Taskleiste bei Benachrichtigungen blinken lassen
     flash_taskbar_detail: "Bei neuen Nachrichten, bis Sie das Fenster öffnen"
     play_sounds: Töne bei Benachrichtigungen abspielen
@@ -496,6 +498,7 @@ sign_out:
   title: "Abmelden?"
   body: "%{app} startet neu und entfernt dieses Konto von diesem Gerät: die Anmeldung, zwischengespeicherte Chats, Entwürfe und App-Einstellungen. Deine Chats bleiben in Teams."
   in_call: "Du bist noch in einem Anruf. Beim Abmelden legst du auf."
+  other_account: "Wenn du dich als %{typed} anmeldest, wird %{signed_in} zuerst von diesem Gerät abgemeldet."
   demo: "Abmelden ist im Demomodus nicht verfügbar."
   custom_session: "Abmelden ist nicht verfügbar, wenn die App mit --database oder --endpoint läuft."
   incomplete: "Die Abmeldung wurde nicht abgeschlossen. Starte die App neu, um es erneut zu versuchen."
@@ -785,7 +788,7 @@ calls:
     room_available: "Verfügbar"
     room_unavailable: "Nicht verfügbar"
     rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
-    rooms_not_booked: "Besprechung erstellt, aber die Räume sind möglicherweise nicht gebucht: Nur Outlook kann sie buchen. %{url}"
+    rooms_not_booked: "Besprechung erstellt, aber in keinem Outlook-Kalender gespeichert. Die Räume sind daher möglicherweise nicht gebucht. %{url}"
     teams_link_added: Teams-Besprechungslink wird hinzugefügt
     show_as: Anzeigen als
     show_as_free: Frei
@@ -823,12 +826,11 @@ calls:
     layout_speaker: "Sprecher"
     layout_content: "Auf Inhalt fokussieren"
     in_this_call: "In diesem Anruf"
+    in_this_meeting: "In dieser Besprechung"
     group_organizers: "Organisatoren"
     group_presenters: "Präsentatoren"
     group_attendees: "Teilnehmer"
     role_organizer: "Organisator"
-    role_presenter: "Präsentator"
-    role_attendee: "Teilnehmer"
     level_good: "Gut"
     level_poor: "Schwach"
     level_bad: "Schlecht"
@@ -1865,6 +1867,7 @@ composer:
     add_someone: "Jemanden zum Chat hinzufügen"
     channel: "Kanal"
     everyone: "Alle im Chat benachrichtigen"
+    not_in_chat: "Nicht in diesem Chat"
     suggestions: "Vorschläge"
     tag: "Tag"
     team: "Team"
@@ -2627,6 +2630,7 @@ switcher:
   message_in_conversation: "in %{conversation}"
   group_channels: "Kanäle"
   group_chat_subtitle: "Gruppenchat, %{count} Teilnehmende"
+  group_chat_with_member: "Gruppenchat mit %{name}, %{count} Teilnehmende"
   group_chats: "Chats"
   group_messages: "Nachrichten"
   group_people: "Personen"

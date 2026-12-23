@@ -468,6 +468,7 @@ sign_out:
   title: "サインアウトしますか?"
   body: "%{app} が再起動し、このデバイスからこのアカウント (サインイン情報、キャッシュされたチャット、下書き、アプリの設定) を削除します。チャットは Teams に残ります。"
   in_call: "まだ通話中です。サインアウトすると通話が切断されます。"
+  other_account: "%{typed} としてサインインすると、先に %{signed_in} がこのデバイスからサインアウトされます。"
   demo: "デモ モードではサインアウトできません。"
   custom_session: "--database または --endpoint を付けて実行している場合はサインアウトできません。"
   incomplete: "サインアウトが完了しませんでした。もう一度試すにはアプリを再起動してください。"
@@ -753,7 +754,7 @@ calls:
     room_available: "空き"
     room_unavailable: "空きなし"
     rooms_series_hint: "空き状況は最初の会議のものです。終了日のない定期的な会議は、会議室に辞退されることがあります。"
-    rooms_not_booked: "会議を作成しましたが、会議室は予約されていない可能性があります。予約できるのは Outlook だけです。%{url}"
+    rooms_not_booked: "会議を作成しましたが、Outlook の予定表には保存されていないため、会議室は予約されていない可能性があります。%{url}"
     teams_link_added: Teams 会議のリンクが追加されます
     show_as: 予定の公開方法
     show_as_free: 空き時間
@@ -789,12 +790,11 @@ calls:
     layout_speaker: "スピーカー"
     layout_content: "コンテンツにフォーカス"
     in_this_call: "この通話の参加者"
+    in_this_meeting: "この会議の参加者"
     group_organizers: "開催者"
     group_presenters: "発表者"
     group_attendees: "出席者"
     role_organizer: "開催者"
-    role_presenter: "発表者"
-    role_attendee: "出席者"
     level_good: "良好"
     level_poor: "やや悪い"
     level_bad: "悪い"
@@ -1751,6 +1751,7 @@ composer:
     add_someone: "チャットにユーザーを追加"
     channel: "チャネル"
     everyone: "チャットの全員に通知"
+    not_in_chat: "このチャットにいません"
     suggestions: "候補"
     tag: "タグ"
     team: "チーム"
@@ -2492,6 +2493,7 @@ shared_tab:
 switcher:
   group_channels: "チャネル"
   group_chat_subtitle: "グループ チャット、%{count} 人の参加者"
+  group_chat_with_member: "%{name} とのグループ チャット、%{count} 人の参加者"
   group_chats: "チャット"
   group_messages: "メッセージ"
   group_people: "ユーザー"

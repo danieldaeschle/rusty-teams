@@ -278,6 +278,8 @@ settings:
     scheduled_now: Pausa programmata attiva
     end_manual: Termina pausa manuale
     schedule_error: Impossibile salvare la pausa settimanale.
+    turn_off_all: Disattiva tutte le notifiche
+    turn_off_all_detail: "Nessun avviso, notifica del desktop, suono, squillo, promemoria di riunione né lampeggio della barra delle applicazioni. I contatori dei non letti restano"
     flash_taskbar: Fai lampeggiare la barra delle applicazioni quando si ricevono notifiche
     flash_taskbar_detail: "Ai nuovi messaggi, finché non apri la finestra"
     play_sounds: Riproduci suoni con le notifiche
@@ -496,6 +498,7 @@ sign_out:
   title: "Disconnettersi?"
   body: "%{app} si riavvia e rimuove questo account da questo dispositivo: l'accesso, le chat memorizzate nella cache, le bozze e le impostazioni dell'app. Le tue chat restano in Teams."
   in_call: Sei ancora in una chiamata. La disconnessione termina la chiamata.
+  other_account: "Se accedi come %{typed}, %{signed_in} viene prima disconnesso da questo dispositivo."
   demo: La disconnessione non è disponibile in modalità demo.
   custom_session: "La disconnessione non è disponibile quando l'app viene eseguita con --database o --endpoint."
   incomplete: "La disconnessione non è stata completata. Riavvia l'app per riprovare."
@@ -785,7 +788,7 @@ calls:
     room_available: "Disponibile"
     room_unavailable: "Non disponibile"
     rooms_series_hint: "La disponibilità vale per la prima riunione. Una sala può rifiutare una serie senza data di fine."
-    rooms_not_booked: "Riunione creata, ma le sale potrebbero non essere prenotate: solo Outlook può prenotarle. %{url}"
+    rooms_not_booked: "Riunione creata, ma nessun calendario di Outlook l'ha salvata: le sale potrebbero non essere prenotate. %{url}"
     teams_link_added: Il collegamento alla riunione di Teams è stato aggiunto
     show_as: Mostra come
     show_as_free: Disponibile
@@ -823,12 +826,11 @@ calls:
     layout_speaker: Relatore
     layout_content: Concentrati sul contenuto
     in_this_call: In questa chiamata
+    in_this_meeting: In questa riunione
     group_organizers: Organizzatori
     group_presenters: Relatori
     group_attendees: Partecipanti
     role_organizer: Organizzatore
-    role_presenter: Relatore
-    role_attendee: Partecipante
     level_good: Buona
     level_poor: Scarsa
     level_bad: Pessima
@@ -1865,6 +1867,7 @@ composer:
     add_someone: Aggiungi qualcuno alla chat
     channel: Canale
     everyone: Notifica tutti nella chat
+    not_in_chat: Non in questa chat
     suggestions: Suggerimenti
     tag: Tag
     team: Team
@@ -2627,6 +2630,7 @@ switcher:
   message_in_conversation: "in %{conversation}"
   group_channels: Canali
   group_chat_subtitle: "Chat di gruppo, %{count} partecipanti"
+  group_chat_with_member: "Chat di gruppo con %{name}, %{count} partecipanti"
   group_chats: Chat
   group_messages: Messaggi
   group_people: Persone

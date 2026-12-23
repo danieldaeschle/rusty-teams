@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Paused by schedule"
     end_manual: "End manual pause"
     schedule_error: "Could not save the weekly pause."
+    turn_off_all: Turn off all notifications
+    turn_off_all_detail: "No toasts, desktop notifications, sounds, ringing, meeting reminders, or taskbar flashing. Unread badges stay"
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"
     play_sounds: Play sounds with notifications
@@ -496,6 +498,7 @@ sign_out:
   title: "Sign out?"
   body: "%{app} restarts and removes this account from this device: the sign-in, cached chats, drafts and app settings. Your chats stay in Teams."
   in_call: "You are still in a call. Signing out hangs up."
+  other_account: "Signing in as %{typed} signs %{signed_in} out of this device first."
   demo: "Signing out is not available in demo mode."
   custom_session: "Signing out is not available when the app runs with --database or --endpoint."
   incomplete: "Signing out did not finish. Restart the app to try again."
@@ -785,7 +788,7 @@ calls:
     room_available: "Available"
     room_unavailable: "Unavailable"
     rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
-    rooms_not_booked: "Meeting created, but its rooms may not be booked: only Outlook can book them. %{url}"
+    rooms_not_booked: "Meeting created, but no Outlook calendar saved it, so its rooms may not be booked. %{url}"
     teams_link_added: Teams meeting link is added
     show_as: Show as
     show_as_free: Free
@@ -823,12 +826,11 @@ calls:
     layout_speaker: "Speaker"
     layout_content: "Focus on content"
     in_this_call: "In this call"
+    in_this_meeting: "In this meeting"
     group_organizers: "Organizers"
     group_presenters: "Presenters"
     group_attendees: "Attendees"
     role_organizer: "Organizer"
-    role_presenter: "Presenter"
-    role_attendee: "Attendee"
     level_good: "Good"
     level_poor: "Poor"
     level_bad: "Bad"
@@ -1865,6 +1867,7 @@ composer:
     add_someone: "Add someone to the chat"
     channel: "Channel"
     everyone: "Notify everyone in the chat"
+    not_in_chat: "Not in this chat"
     suggestions: "Suggestions"
     tag: "Tag"
     team: "Team"
@@ -2627,6 +2630,7 @@ switcher:
   message_in_conversation: "in %{conversation}"
   group_channels: "Channels"
   group_chat_subtitle: "Group chat, %{count} participants"
+  group_chat_with_member: "Group chat with %{name}, %{count} participants"
   group_chats: "Chats"
   group_messages: "Messages"
   group_people: "People"

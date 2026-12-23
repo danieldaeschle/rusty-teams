@@ -227,17 +227,27 @@ pub fn tr_with(key: &str, args: &[(&str, &str)]) -> String {
 /// Separator between an i18n key and a detail payload in `CallUpdate::Notice`.
 pub const NOTICE_DETAIL_SEP: char = '\u{1f}';
 
-/// Resolve a call/UI notice payload: bare key, or `key` + detail after [`NOTICE_DETAIL_SEP`].
+/// Resolve a call/UI notice payload: a bare key, or a key with up to two details (`%{detail}`,
+/// `%{detail2}`) after [`NOTICE_DETAIL_SEP`]. A detail that is itself a `calls.notice.` key is
+/// translated first.
 pub fn localize_notice(payload: &str) -> String {
-    if let Some((key, detail)) = payload.split_once(NOTICE_DETAIL_SEP) {
-        let mut args = HashMap::new();
-        args.insert("detail".to_owned(), detail.to_owned());
-        return tr_args(key, &args);
+    let mut parts = payload.split(NOTICE_DETAIL_SEP);
+    let key = parts.next().unwrap_or_default();
+    let details: Vec<String> = parts
+        .map(|detail| {
+            if detail.starts_with("calls.notice.") && !detail.contains(' ') {
+                tr(detail)
+            } else {
+                detail.to_owned()
+            }
+        })
+        .collect();
+    match details.as_slice() {
+        [] if payload.contains('.') && !payload.contains(char::is_whitespace) => tr(payload),
+        [] => payload.to_owned(),
+        [first] => tr_with(key, &[("detail", first)]),
+        [first, second, ..] => tr_with(key, &[("detail", first), ("detail2", second)]),
     }
-    if payload.contains('.') && !payload.contains(char::is_whitespace) {
-        return tr(payload);
-    }
-    payload.to_owned()
 }
 
 /// Held by a test that reads or sets the UI language. It serialises such tests (the language of
@@ -737,6 +747,27 @@ mod tests {
         apply_locale("de");
         let localized = localize_notice("calls.notice.on_hold");
         assert_eq!(localized, "Setzen Sie den Anruf zuerst fort");
+    }
+
+    #[test]
+    fn a_notice_with_two_details_names_both() {
+        let _guard = locale_test_lock();
+        apply_locale("en");
+        assert_eq!(
+            localize_notice(
+                "calls.notice.device_disconnected_using\u{1f}Headset\u{1f}Built-in Speakers"
+            ),
+            "Headset disconnected. Using Built-in Speakers."
+        );
+        assert_eq!(
+            localize_notice("calls.notice.device_disconnected\u{1f}Headset"),
+            "Headset disconnected."
+        );
+        assert_eq!(
+            localize_notice("calls.notice.sharing_start\u{1f}calls.notice.on_hold"),
+            format!("Sharing could not start: {}", tr("calls.notice.on_hold"))
+        );
+        assert_eq!(localize_notice("Plain text. Stays."), "Plain text. Stays.");
     }
 
     #[test]

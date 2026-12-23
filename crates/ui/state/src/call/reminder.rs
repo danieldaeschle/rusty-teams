@@ -47,6 +47,14 @@ fn event_key(event: &CalendarEvent) -> String {
     format!("{}@{}", event.object_id, event.start.timestamp())
 }
 
+/// Whether the meeting behind an `event_key` can still be in a reminder phase.
+fn may_still_remind(key: &str, now: DateTime<Utc>) -> bool {
+    key.rsplit_once('@')
+        .and_then(|(_, start)| start.parse().ok())
+        .and_then(|start| DateTime::from_timestamp(start, 0))
+        .is_some_and(|start| now < start + Duration::minutes(GRACE_MINUTES))
+}
+
 pub(super) fn is_eligible(event: &CalendarEvent) -> bool {
     event.online
         && !event.cancelled
@@ -263,10 +271,14 @@ impl MeetingToasts {
             })
         });
         let keys: HashSet<String> = events.iter().map(|event| event_key(event)).collect();
+        // A toast gone with its event can come back with it.
         self.fired.retain(|(key, _)| keys.contains(key));
-        self.snoozed.retain(|key| keys.contains(key));
-        self.dismissed.retain(|key, _| keys.contains(key));
-        self.chimed.retain(|key| keys.contains(key));
+        // A meeting missing from one list (a calendar that did not load) keeps the user's
+        // close, snooze and chime until it can no longer remind.
+        let kept = |key: &String| keys.contains(key) || may_still_remind(key, now);
+        self.snoozed.retain(kept);
+        self.dismissed.retain(|key, _| kept(key));
+        self.chimed.retain(kept);
         let mut chime = false;
         for &event in events {
             let Some(phase) = phase_at(event, now, is_live(event, live_threads)) else {
@@ -839,6 +851,46 @@ mod tests {
         let update = tick(&mut toasts, &events, at(9, 0, 0), true);
         assert!(!update.changed && !update.chime);
         assert!(toasts.is_empty());
+    }
+
+    #[test]
+    fn a_closed_toast_stays_closed_when_its_meeting_misses_one_calendar_load() {
+        let events = [event("a")];
+        let mut toasts = MeetingToasts::default();
+        tick(&mut toasts, &events, at(8, 55, 0), true);
+        let id = toasts.entries()[0].id;
+        toasts.dismiss(id);
+        tick(&mut toasts, &[], at(8, 57, 0), true);
+        let update = tick(&mut toasts, &events, at(8, 58, 0), true);
+        assert!(!update.changed && !update.chime);
+        let update = tick(&mut toasts, &events, at(9, 0, 0), true);
+        assert!(!update.changed && !update.chime);
+        assert!(toasts.is_empty());
+    }
+
+    #[test]
+    fn a_toast_gone_with_one_calendar_load_comes_back_without_a_second_chime() {
+        let events = [event("a")];
+        let mut toasts = MeetingToasts::default();
+        let started = tick(&mut toasts, &events, at(9, 0, 0), true);
+        assert!(started.chime);
+        let gap = tick(&mut toasts, &[], at(9, 1, 0), true);
+        assert!(gap.changed && toasts.is_empty());
+        let back = tick(&mut toasts, &events, at(9, 2, 0), true);
+        assert!(back.changed && !back.chime);
+        assert_eq!(toasts.entries()[0].phase, ReminderPhase::Started);
+    }
+
+    #[test]
+    fn a_snoozed_toast_stays_snoozed_when_its_meeting_misses_one_calendar_load() {
+        let events = [event("a")];
+        let mut toasts = MeetingToasts::default();
+        tick(&mut toasts, &events, at(8, 55, 0), true);
+        let id = toasts.entries()[0].id;
+        toasts.snooze(id);
+        tick(&mut toasts, &[], at(8, 56, 0), true);
+        let quiet = tick(&mut toasts, &events, at(8, 58, 0), true);
+        assert!(!quiet.changed && !quiet.chime);
     }
 
     #[test]

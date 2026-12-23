@@ -1,8 +1,10 @@
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub const DIAGNOSTICS_FILE: &str = "diagnostics.log";
 pub const DIAGNOSTICS_SETTING_KEY: &str = "diagnostics_enabled";
@@ -12,9 +14,13 @@ pub const DEBUG_LOG_FLAG: &str = "--debug-log";
 const MAX_BYTES: u64 = 1024 * 1024;
 const RING_SLOTS: u32 = 2;
 const MERGE_CAP_BYTES: u64 = 1024 * 1024;
-const SLOW_UI_HANDLER: std::time::Duration = std::time::Duration::from_millis(30);
+const SLOW_UI_HANDLER: Duration = Duration::from_millis(30);
+
+const REPEAT_AFTER: Duration = Duration::from_secs(60);
+const CLIPPING: &str = "Possible clipping detected";
 
 static PATH: OnceLock<PathBuf> = OnceLock::new();
+static REPEATS: LazyLock<Mutex<Repeats>> = LazyLock::new(Mutex::default);
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
 const OWN_CRATE_PREFIXES: [&str; 11] = [
@@ -75,7 +81,7 @@ pub fn path() -> Option<PathBuf> {
     PATH.get().cloned()
 }
 
-pub fn record_if_slow(label: &str, elapsed: std::time::Duration) {
+pub fn record_if_slow(label: &str, elapsed: Duration) {
     if elapsed >= SLOW_UI_HANDLER {
         record(format!(
             "slow ui handler: {label} took {} ms",
@@ -238,10 +244,17 @@ impl log::Log for DiagnosticsLog {
         }
         let target = entry.metadata().target();
         let text = entry.args().to_string();
+        // Sees every line: a device count is told by the call before it, which is not kept.
+        let fresh = REPEATS
+            .lock()
+            .map_or(true, |mut repeats| repeats.is_fresh(&text, Instant::now()));
         if target == "libwebrtc" {
-            if keeps_webrtc_line(entry.metadata().level(), &text) {
+            if fresh && keeps_webrtc_line(entry.metadata().level(), &text) {
                 record(format!("webrtc: {text}"));
             }
+            return;
+        }
+        if !fresh {
             return;
         }
         let level = entry.metadata().level().as_str().to_ascii_lowercase();
@@ -250,6 +263,49 @@ impl log::Log for DiagnosticsLog {
     }
 
     fn flush(&self) {}
+}
+
+/// Lines a call writes many times a minute: written again when the value changes, else once per
+/// `REPEAT_AFTER`, so they do not push the rest out of the ring.
+#[derive(Default)]
+struct Repeats {
+    written: HashMap<String, (String, Instant)>,
+    /// The last call was a device count of the `list_devices` poll, its result comes next.
+    counting: bool,
+}
+
+impl Repeats {
+    fn is_fresh(&mut self, text: &str, now: Instant) -> bool {
+        let Some((line, value)) = self.repeating_line(text) else {
+            return true;
+        };
+        if let Some((last, written)) = self.written.get(line)
+            && last == value
+            && now.duration_since(*written) < REPEAT_AFTER
+        {
+            return false;
+        }
+        self.written
+            .insert(line.to_owned(), (value.to_owned(), now));
+        true
+    }
+
+    /// The line and its value: a device count, or the noise filter's warning for every clipped
+    /// 10 ms frame, whose level does not matter. Other results of the audio device stay.
+    fn repeating_line<'a>(&mut self, text: &'a str) -> Option<(&'a str, &'a str)> {
+        if text.starts_with(CLIPPING) {
+            return Some((CLIPPING, ""));
+        }
+        let (line, message) = text
+            .split_once("): ")
+            .filter(|(line, _)| line.contains("audio_device_impl.cc:"))?;
+        let counts = matches!(
+            adm_function_name(message),
+            "PlayoutDevices" | "RecordingDevices"
+        );
+        let counted = std::mem::replace(&mut self.counting, counts);
+        (counted && message.starts_with("output: ")).then_some((line, message))
+    }
 }
 
 fn is_own_crate(target: &str) -> bool {
@@ -433,6 +489,40 @@ mod tests {
             log::Level::Warn,
             "(peer_connection.cc:55): ICE failed"
         ));
+    }
+
+    #[test]
+    fn a_repeated_line_is_written_on_change_and_once_a_minute() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut repeats = Repeats::default();
+        let mut poll = |call: &str, line: u32, devices: u32, seconds: u64| {
+            let call = format!("(audio_device_impl.cc:632): {call}");
+            assert!(repeats.is_fresh(&call, at(seconds)));
+            let count = format!("(audio_device_impl.cc:{line}): output: {devices}");
+            repeats.is_fresh(&count, at(seconds))
+        };
+        let windows = "virtual webrtc::AudioDeviceModuleImpl::RecordingDevices";
+        assert!(poll("PlayoutDevices", 635, 3, 0));
+        assert!(poll(windows, 697, 3, 0), "another line");
+        assert!(!poll("PlayoutDevices", 635, 3, 1));
+        assert!(!poll(windows, 697, 3, 1));
+        assert!(poll("PlayoutDevices", 635, 4, 2), "a new device");
+        assert!(poll("PlayoutDevices", 635, 3, 3), "it went again");
+        assert!(!poll("PlayoutDevices", 635, 3, 62));
+        assert!(poll("PlayoutDevices", 635, 3, 63));
+        for second in 64..66 {
+            assert!(poll("Playing", 850, 0, second), "the result of a call");
+        }
+
+        assert!(repeats.is_fresh("Possible clipping detected (1.000).", at(0)));
+        assert!(!repeats.is_fresh("Possible clipping detected (0.999).", at(1)));
+        assert!(repeats.is_fresh("Possible clipping detected (1.000).", at(60)));
+
+        for _ in 0..2 {
+            assert!(repeats.is_fresh("(audio_device_impl.cc:770): StopPlayout", at(0)));
+            assert!(repeats.is_fresh("live: Disconnected closed_by_server", at(0)));
+        }
     }
 
     #[test]

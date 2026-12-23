@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Zaplanowana przerwa trwa"
     end_manual: "Zakończ ręczną przerwę"
     schedule_error: "Nie udało się zapisać cotygodniowej przerwy."
+    turn_off_all: Wyłącz wszystkie powiadomienia
+    turn_off_all_detail: "Bez wyskakujących okienek, powiadomień pulpitu, dźwięków, dzwonienia, przypomnień o spotkaniach i migania paska zadań. Oznaczenia nieprzeczytanych zostają"
     flash_taskbar: Migaj paskiem zadań po otrzymaniu powiadomień
     flash_taskbar_detail: "Przy nowych wiadomościach, dopóki nie otworzysz okna"
     play_sounds: Odtwarzaj dźwięki z powiadomieniami
@@ -496,6 +498,7 @@ sign_out:
   title: "Wylogować się?"
   body: "%{app} uruchomi się ponownie i usunie to konto z tego urządzenia: logowanie, zapisane czaty, wersje robocze i ustawienia aplikacji. Twoje czaty zostają w Teams."
   in_call: "Nadal trwa połączenie. Wylogowanie je zakończy."
+  other_account: "Logowanie jako %{typed} najpierw wyloguje konto %{signed_in} z tego urządzenia."
   demo: "Wylogowanie nie jest dostępne w trybie demonstracyjnym."
   custom_session: "Wylogowanie nie jest dostępne, gdy aplikacja działa z --database lub --endpoint."
   incomplete: "Wylogowanie nie zostało dokończone. Uruchom aplikację ponownie, aby spróbować jeszcze raz."
@@ -785,7 +788,7 @@ calls:
     room_available: "Dostępna"
     room_unavailable: "Niedostępna"
     rooms_series_hint: "Dostępność dotyczy pierwszego spotkania. Sala może odrzucić serię bez daty zakończenia."
-    rooms_not_booked: "Utworzono spotkanie, ale sale mogą nie być zarezerwowane: może je zarezerwować tylko Outlook. %{url}"
+    rooms_not_booked: "Utworzono spotkanie, ale nie zapisano go w żadnym kalendarzu Outlook, więc sale mogą nie być zarezerwowane. %{url}"
     teams_link_added: Dodano link do spotkania w Teams
     show_as: Pokaż jako
     show_as_free: Wolny
@@ -823,12 +826,11 @@ calls:
     layout_speaker: "Prelegent"
     layout_content: "Skup się na zawartości"
     in_this_call: "W tym połączeniu"
+    in_this_meeting: "W tym spotkaniu"
     group_organizers: "Organizatorzy"
     group_presenters: "Prezenterzy"
     group_attendees: "Uczestnicy"
     role_organizer: "Organizator"
-    role_presenter: "Prezenter"
-    role_attendee: "Uczestnik"
     level_good: "Dobra"
     level_poor: "Słaba"
     level_bad: "Zła"
@@ -1865,6 +1867,7 @@ composer:
     add_someone: "Dodaj kogoś do czatu"
     channel: "Kanał"
     everyone: "Powiadom wszystkich na czacie"
+    not_in_chat: "Nie ma w tym czacie"
     suggestions: "Sugestie"
     tag: "Tag"
     team: "Zespół"
@@ -2627,6 +2630,7 @@ switcher:
   message_in_conversation: "w: %{conversation}"
   group_channels: "Kanały"
   group_chat_subtitle: "Czat grupowy, uczestnicy: %{count}"
+  group_chat_with_member: "Czat grupowy, w którym jest %{name}, uczestnicy: %{count}"
   group_chats: "Czaty"
   group_messages: "Wiadomości"
   group_people: "Osoby"

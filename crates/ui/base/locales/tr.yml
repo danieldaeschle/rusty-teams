@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Zamanlamaya göre duraklatıldı"
     end_manual: "Elle başlatılan duraklatmayı bitir"
     schedule_error: "Haftalık duraklatma kaydedilemedi."
+    turn_off_all: Tüm bildirimleri kapat
+    turn_off_all_detail: "Açılır bildirim, masaüstü bildirimi, ses, zil, toplantı hatırlatıcısı ve görev çubuğu yanıp sönmesi olmaz. Okunmamış rozetleri kalır"
     flash_taskbar: Bildirim geldiğinde görev çubuğunu yanıp söndür
     flash_taskbar_detail: Yeni iletilerde, pencereyi açana kadar
     play_sounds: Bildirimlerle birlikte ses çal
@@ -496,6 +498,7 @@ sign_out:
   title: Oturum kapatılsın mı?
   body: "%{app} yeniden başlar ve bu hesabı bu cihazdan kaldırır: oturum, önbelleğe alınmış sohbetler, taslaklar ve uygulama ayarları. Sohbetleriniz Teams'te kalır."
   in_call: Hâlâ bir aramadasınız. Oturumu kapatmak aramayı sonlandırır.
+  other_account: "%{typed} olarak oturum açınca önce %{signed_in} hesabının bu cihazdaki oturumu kapatılır."
   demo: Demo modunda oturum kapatılamaz.
   custom_session: Uygulama --database veya --endpoint ile çalışırken oturum kapatılamaz.
   incomplete: Oturum kapatma tamamlanmadı. Yeniden denemek için uygulamayı yeniden başlatın.
@@ -785,7 +788,7 @@ calls:
     room_available: "Uygun"
     room_unavailable: "Uygun değil"
     rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
-    rooms_not_booked: "Toplantı oluşturuldu, ancak odalar ayrılmamış olabilir: odaları yalnızca Outlook ayırabilir. %{url}"
+    rooms_not_booked: "Toplantı oluşturuldu, ancak hiçbir Outlook takvimine kaydedilmedi; bu yüzden odalar ayrılmamış olabilir. %{url}"
     teams_link_added: Teams toplantı bağlantısı eklendi
     show_as: Şöyle göster
     show_as_free: Boş
@@ -823,12 +826,11 @@ calls:
     layout_speaker: Konuşmacı
     layout_content: İçeriğe odaklan
     in_this_call: Bu aramada
+    in_this_meeting: Bu toplantıda
     group_organizers: Düzenleyenler
     group_presenters: Sunucular
     group_attendees: Katılımcılar
     role_organizer: Düzenleyen
-    role_presenter: Sunucu
-    role_attendee: Katılımcı
     level_good: İyi
     level_poor: Zayıf
     level_bad: Kötü
@@ -1865,6 +1867,7 @@ composer:
     add_someone: "Sohbete birini ekle"
     channel: Kanal
     everyone: "Sohbetteki herkese bildir"
+    not_in_chat: "Bu sohbette değil"
     suggestions: "Öneriler"
     tag: Etiket
     team: Ekip
@@ -2627,6 +2630,7 @@ switcher:
   message_in_conversation: "%{conversation} içinde"
   group_channels: Kanallar
   group_chat_subtitle: Grup sohbeti, %{count} katılımcı
+  group_chat_with_member: "%{name} ile grup sohbeti, %{count} katılımcı"
   group_chats: Sohbetler
   group_messages: İletiler
   group_people: Kişiler

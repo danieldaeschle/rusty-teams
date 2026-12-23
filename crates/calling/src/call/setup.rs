@@ -3,6 +3,7 @@ use std::sync::Arc;
 use super::mic_start::MicStart;
 use super::*;
 use crate::mic_warm::WarmMicrophone;
+use crate::roster::{snapshot_counts, snapshot_is_partial};
 
 pub(super) enum DriveStep {
     Stay,
@@ -31,7 +32,9 @@ pub(super) struct DriveState {
     pub(super) remote_audio_received: bool,
     pub(super) local_video: LocalVideo,
     pub(super) camera_choice: DeviceChoice,
-    pub(super) media_description_request: u32,
+    pub(super) media_description_request: DescriptionRequests,
+    pub(super) description_refusals: mpsc::UnboundedReceiver<Refusal>,
+    pub(super) description_resend: DescriptionResend,
     pub(super) current: PeerSession,
     pub(super) signaling: Arc<Signaling>,
     pub(super) media_leg_id: String,
@@ -114,6 +117,7 @@ pub(super) struct DriveState {
     pub(super) share_pending: Option<ShareSource>,
     pub(super) portal_pending: Option<ShareKind>,
     pub(super) glare_resend: Option<GlareResend>,
+    pub(super) share_stop_dispatch_retry: Option<Instant>,
     pub(super) share_carry: ShareCarry,
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
@@ -424,6 +428,9 @@ pub(super) async fn prepare(
     );
     local_video.attach_timeline(timeline.clone());
     local_video.attach_commands(control.command_sender());
+    if let Some(quality) = control.waiting_video_quality() {
+        local_video.set_video_quality(quality);
+    }
     let start_camera = options.start_camera;
     if inner.config.wait_for_background && (start_camera || accept_mode == AcceptMode::Video) {
         let background = control
@@ -445,7 +452,7 @@ pub(super) async fn prepare(
             Err(error) => timeline.record("camera preview failed", error.to_string()),
         }
     }
-    let mut media_description_request = 1u32;
+    let (mut media_description_request, description_refusals) = DescriptionRequests::new(1);
 
     let wants_data_channel =
         options.data_channel && spec.as_ref().is_some_and(CallSpec::is_meeting);
@@ -787,18 +794,29 @@ pub(super) async fn prepare(
     let mut next: Option<NextPeer> = None;
     let mut roster = Roster::for_self(own_mri.clone());
     let roster_report = RosterReport::default();
-    if let Some(snapshot) = &conversation.roster
-        && roster.apply_snapshot(snapshot)
-    {
-        let entries = roster.entries();
+    if let Some(snapshot) = &conversation.roster {
+        let (listed, total) = snapshot_counts(snapshot);
+        let total = total.map_or_else(|| "?".to_owned(), |total| total.to_string());
+        let partial = if snapshot_is_partial(snapshot) {
+            ", partial: later updates may add people"
+        } else {
+            ""
+        };
         timeline.record(
-            "roster",
-            format!(
-                "{} participant(s) from the conversation answer",
-                entries.len()
-            ),
+            "roster answer",
+            format!("{listed} active listed of {total} in the meeting{partial}"),
         );
-        control.send(CallUpdate::Roster(entries));
+        if roster.apply_snapshot(snapshot) {
+            let entries = roster.entries();
+            timeline.record(
+                "roster",
+                format!(
+                    "{} participant(s) from the conversation answer",
+                    entries.len()
+                ),
+            );
+            control.send(CallUpdate::Roster(entries));
+        }
     }
     let mut lobby = false;
     let mut capability = MeetingCapability::default();
@@ -927,6 +945,8 @@ pub(super) async fn prepare(
         local_video,
         camera_choice,
         media_description_request,
+        description_refusals,
+        description_resend: DescriptionResend::default(),
         current,
         signaling,
         media_leg_id,
@@ -1008,6 +1028,7 @@ pub(super) async fn prepare(
         share_pending,
         portal_pending,
         glare_resend,
+        share_stop_dispatch_retry: None,
         share_carry: ShareCarry::Idle,
         deferred_changes,
         remote_direct_share,

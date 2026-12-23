@@ -278,6 +278,8 @@ settings:
     scheduled_now: "依排程暫停中"
     end_manual: "結束手動暫停"
     schedule_error: "無法儲存每週暫停排程。"
+    turn_off_all: 關閉所有通知
+    turn_off_all_detail: "不顯示彈出通知、桌面通知，不播放音效、不響鈴，也沒有會議提醒或工作列閃爍。未讀標記會保留"
     flash_taskbar: 收到通知時閃爍工作列
     flash_taskbar_detail: "收到新訊息時持續提醒，直到開啟視窗"
     play_sounds: 收到通知時播放音效
@@ -496,6 +498,7 @@ sign_out:
   title: "確定要登出嗎？"
   body: "%{app} 將重新啟動並從這台裝置移除此帳戶，包括登入狀態、快取的聊天、草稿與應用程式設定。您的聊天內容仍會保留在 Teams 中。"
   in_call: "您仍在通話中，登出將會掛斷通話。"
+  other_account: "以 %{typed} 登入時，會先將 %{signed_in} 從這台裝置登出。"
   demo: "示範模式下無法登出。"
   custom_session: "使用 --database 或 --endpoint 參數啟動時無法登出。"
   incomplete: "登出未完成。請重新啟動應用程式後再試一次。"
@@ -785,7 +788,7 @@ calls:
     room_available: "可用"
     room_unavailable: "無法使用"
     rooms_series_hint: "可用性僅針對第一次會議。會議室可能會拒絕沒有結束日期的系列會議。"
-    rooms_not_booked: "會議已建立,但會議室可能未預訂:只有 Outlook 可以預訂。%{url}"
+    rooms_not_booked: "會議已建立,但未儲存到任何 Outlook 行事曆,因此會議室可能未預訂。%{url}"
     teams_link_added: 已加入 Teams 會議連結
     show_as: 顯示為
     show_as_free: 空閒
@@ -823,12 +826,11 @@ calls:
     layout_speaker: "演講者"
     layout_content: "專注於內容"
     in_this_call: "在通話中"
+    in_this_meeting: "在此會議中"
     group_organizers: "主辦人"
     group_presenters: "簡報者"
     group_attendees: "出席者"
     role_organizer: "主辦人"
-    role_presenter: "簡報者"
-    role_attendee: "出席者"
     level_good: "良好"
     level_poor: "欠佳"
     level_bad: "不良"
@@ -1865,6 +1867,7 @@ composer:
     add_someone: "將某人新增至聊天"
     channel: "頻道"
     everyone: "通知聊天中的所有人"
+    not_in_chat: "不在此聊天中"
     suggestions: "建議"
     tag: "標籤"
     team: "團隊"
@@ -2627,6 +2630,7 @@ switcher:
   message_in_conversation: "於 %{conversation}"
   group_channels: "頻道"
   group_chat_subtitle: "群組聊天，共 %{count} 位參與者"
+  group_chat_with_member: "包含 %{name} 的群組聊天，共 %{count} 位參與者"
   group_chats: "聊天"
   group_messages: "訊息"
   group_people: "人員"

@@ -85,11 +85,31 @@ impl CameraEffects {
     }
 }
 
+/// What the camera itself says about the person in a frame.
+#[derive(Default)]
+pub enum CameraMask {
+    /// This camera has no mask, our own model makes one.
+    #[default]
+    None,
+    /// The camera was asked for masks and this frame came without one.
+    Missing,
+    /// The mask of exactly this frame.
+    Ready(Mask),
+}
+
+/// Frames without a mask before our own model takes over from the camera.
+const MISSING_LIMIT: u32 = 15;
+/// Frames the last mask of the camera still fits.
+const STALE_LIMIT: u32 = 3;
+
 /// Runs on the effects thread: brightness, soft focus, background and auto framing share one mask per frame.
 pub struct EffectsStage {
     settings: Arc<BlurSettings>,
     blur: BlurStage,
     masks: Option<MaskSource>,
+    /// Frames in a row the camera left without its mask.
+    missing: u32,
+    camera_masks: bool,
     shown: Mask,
     outgoing_shown: Option<(Mask, f32)>,
     unavailable: bool,
@@ -176,6 +196,8 @@ impl EffectsStage {
             blur: BlurStage::new(settings.clone()),
             settings,
             masks: None,
+            missing: 0,
+            camera_masks: false,
             shown: Mask::default(),
             outgoing_shown: None,
             unavailable: false,
@@ -192,7 +214,11 @@ impl EffectsStage {
         }
     }
 
-    pub fn apply_i420(&mut self, mut buffer: I420Buffer) -> I420Buffer {
+    pub fn apply_i420(&mut self, buffer: I420Buffer) -> I420Buffer {
+        self.apply(buffer, CameraMask::None)
+    }
+
+    pub fn apply(&mut self, mut buffer: I420Buffer, camera_mask: CameraMask) -> I420Buffer {
         let effects = self.settings.effects();
         let background = self.settings.background();
         let blur = background != BackgroundMode::Off;
@@ -200,8 +226,11 @@ impl EffectsStage {
         let pending = background == BackgroundMode::Pending;
         // Only the screen-share cutout can use camera pixels under the cover.
         let needs_mask = standout || (!pending && (blur || effects.needs_mask()));
-        if !needs_mask && let Some(masks) = &mut self.masks {
-            masks.pause();
+        if !needs_mask {
+            if let Some(masks) = &mut self.masks {
+                masks.pause();
+            }
+            self.missing = 0;
             self.shown = Mask::default();
             self.outgoing_shown = None;
             self.subject = None;
@@ -231,9 +260,12 @@ impl EffectsStage {
             self.adjust_brightness(&mut buffer, width, height, elapsed);
         }
         let mut mask_time = Duration::ZERO;
-        if needs_mask && self.load_masks() {
-            let mask_started = Instant::now();
-            let fresh = self.refresh_mask(&buffer, effects.auto_framing && !pending);
+        let mask_started = Instant::now();
+        let track_subject = effects.auto_framing && !pending;
+        let fresh = needs_mask
+            .then(|| self.person_mask(&buffer, camera_mask, track_subject))
+            .flatten();
+        if let Some(fresh) = fresh {
             mask_time = mask_started.elapsed();
             if effects.soft_focus {
                 self.soften(&mut buffer, width, height, effects.soft_focus_strength);
@@ -243,7 +275,7 @@ impl EffectsStage {
             }
         }
         if blur {
-            if pending || self.unavailable || self.shown.is_empty() {
+            if pending || fresh.is_none() || self.shown.is_empty() {
                 // Segment the original frame above, but never deliver it while unprotected.
                 self.settings.set_composed_on_gpu(false);
                 self.blur.background_only(&mut buffer);
@@ -252,6 +284,9 @@ impl EffectsStage {
             buffer = self.compose_background(buffer, mask_time);
         }
         buffer = self.frame(buffer, effects.auto_framing, elapsed);
+        if let Some(masks) = &mut self.masks {
+            masks.note_rest(started.elapsed().saturating_sub(mask_time));
+        }
         self.record(started);
         buffer
     }
@@ -270,6 +305,41 @@ impl EffectsStage {
         if (self.gamma - GAMMA_NEUTRAL).abs() > GAMMA_VISIBLE {
             apply_table(plane, stride, width, height, &gamma_table(self.gamma));
         }
+    }
+
+    /// Brings `shown` up to date and answers whether it is new; `None` without any mask to use.
+    fn person_mask(
+        &mut self,
+        buffer: &I420Buffer,
+        camera_mask: CameraMask,
+        track_subject: bool,
+    ) -> Option<bool> {
+        match camera_mask {
+            CameraMask::Ready(mask) => {
+                self.missing = 0;
+                self.camera_masks = true;
+                if let Some(masks) = &mut self.masks {
+                    masks.pause();
+                }
+                self.shown = mask;
+                self.outgoing_shown = None;
+                if track_subject {
+                    self.subject =
+                        find_subject(&self.shown.values, self.shown.width, self.shown.height);
+                }
+                return Some(true);
+            }
+            CameraMask::Missing if self.missing < MISSING_LIMIT => {
+                self.missing += 1;
+                if self.missing > STALE_LIMIT {
+                    self.shown = Mask::default();
+                }
+                return Some(false);
+            }
+            CameraMask::Missing | CameraMask::None => self.camera_masks = false,
+        }
+        self.load_masks()
+            .then(|| self.refresh_mask(buffer, track_subject))
     }
 
     fn load_masks(&mut self) -> bool {
@@ -301,11 +371,18 @@ impl EffectsStage {
             self.subject = None;
             return fresh;
         }
-        let grid = LumaGrid::of(buffer);
-        self.shown = propagate(masks.mask(), masks.reference(), &grid);
-        self.outgoing_shown = masks
-            .outgoing()
-            .map(|(outgoing, weight)| (propagate(outgoing, masks.reference(), &grid), weight));
+        if masks.is_current() {
+            self.shown.clone_from(masks.mask());
+            self.outgoing_shown = masks
+                .outgoing()
+                .map(|(outgoing, weight)| (outgoing.clone(), weight));
+        } else {
+            let grid = LumaGrid::of(buffer);
+            self.shown = propagate(masks.mask(), masks.reference(), &grid);
+            self.outgoing_shown = masks
+                .outgoing()
+                .map(|(outgoing, weight)| (propagate(outgoing, masks.reference(), &grid), weight));
+        }
         if track_subject && fresh {
             self.subject = find_subject(&self.shown.values, self.shown.width, self.shown.height);
         }
@@ -470,7 +547,10 @@ impl EffectsStage {
         };
         self.processed += 1;
         self.settings.set_average_ms(self.average_ms);
-        if let Some(masks) = &self.masks {
+        if self.camera_masks {
+            self.settings.set_model("windows studio effects");
+            self.settings.set_inference(Duration::ZERO);
+        } else if let Some(masks) = &self.masks {
             self.settings.set_model(masks.model());
             self.settings.set_inference(masks.inference());
         }
@@ -489,7 +569,7 @@ fn fit_send_size(buffer: I420Buffer, max_fs: u32) -> I420Buffer {
 /// `submit` replace any unread frame; camera capture calls `skip_if_pending` before decoding so
 /// frames arriving while a previous frame is already queued are skipped instead of decoded and dropped.
 pub struct EffectsThread {
-    frames: Arc<Latest<I420Buffer>>,
+    frames: Arc<Latest<(I420Buffer, CameraMask)>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -504,8 +584,8 @@ impl EffectsThread {
             .name("camera effects".to_owned())
             .spawn(move || {
                 let mut stage = EffectsStage::new(settings);
-                while let Some(frame) = worker_frames.take() {
-                    deliver(stage.apply_i420(frame));
+                while let Some((frame, camera_mask)) = worker_frames.take() {
+                    deliver(stage.apply(frame, camera_mask));
                 }
             })?;
         Ok(EffectsThread {
@@ -515,7 +595,11 @@ impl EffectsThread {
     }
 
     pub fn submit(&self, frame: I420Buffer) {
-        self.frames.put(frame);
+        self.submit_with_mask(frame, CameraMask::None);
+    }
+
+    pub fn submit_with_mask(&self, frame: I420Buffer, camera_mask: CameraMask) {
+        self.frames.put((frame, camera_mask));
     }
 
     /// Returns `true` (counting a drop) when an unread frame is already waiting for the worker.
@@ -678,6 +762,71 @@ mod tests {
         let _block_inference = model.0.lock().unwrap();
         settings.set_enabled(true);
         assert_black(stage.apply_i420(camera_frame()));
+    }
+
+    #[test]
+    fn a_mask_from_the_camera_needs_no_model() {
+        let settings = Arc::new(BlurSettings::default());
+        settings.set_enabled(true);
+        let picture = crate::background::BackgroundPicture::from_rgb(vec![255; 12], 2, 2).unwrap();
+        settings.set_picture(Some(Arc::new(picture)));
+        let mut stage = EffectsStage::new(settings.clone());
+        #[cfg(target_os = "linux")]
+        {
+            stage.gpu = GpuState::Off;
+        }
+        let left_half = || Mask::from_fn(16, 9, |x, _| if x < 0.5 { 1. } else { 0. }).into_tight();
+
+        let covered = stage.apply(camera_frame(), CameraMask::Missing);
+        assert!(covered.data().0.iter().all(|&y| y > 220), "no mask yet");
+        let shown = stage.apply(camera_frame(), CameraMask::Ready(left_half()));
+        assert_eq!(shown.data().0[0], 77);
+        assert!(shown.data().0[63] > 220);
+        assert!(stage.masks.is_none(), "our own model stays unloaded");
+        assert_eq!(settings.model(), "windows studio effects");
+
+        for _ in 0..STALE_LIMIT {
+            let kept = stage.apply(camera_frame(), CameraMask::Missing);
+            assert_eq!(kept.data().0[0], 77, "one lost mask does not blink");
+        }
+        let covered = stage.apply(camera_frame(), CameraMask::Missing);
+        assert!(covered.data().0.iter().all(|&y| y > 220));
+    }
+
+    #[test]
+    fn our_model_takes_over_when_the_camera_stops_sending_masks() {
+        let settings = Arc::new(BlurSettings::default());
+        settings.set_enabled(true);
+        let model = TestSegmenter::default();
+        *model.0.lock().unwrap() = Some(Mask::filled(16, 9, 1.));
+        let mut stage = EffectsStage::new(settings);
+        #[cfg(target_os = "linux")]
+        {
+            stage.gpu = GpuState::Off;
+        }
+        stage.masks = Some(MaskSource::with_inference(model));
+        for _ in 0..MISSING_LIMIT {
+            assert_black(stage.apply(camera_frame(), CameraMask::Missing));
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while stage.shown.is_empty() {
+            assert!(Instant::now() < deadline, "the model did not take over");
+            stage.apply(camera_frame(), CameraMask::Missing);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_camera_mask_does_not_outlive_the_background() {
+        let settings = Arc::new(BlurSettings::default());
+        settings.set_enabled(true);
+        let mut stage = EffectsStage::new(settings.clone());
+        let whole = Mask::filled(16, 9, 1.).into_tight();
+        stage.apply(camera_frame(), CameraMask::Ready(whole));
+        settings.set_enabled(false);
+        stage.apply(camera_frame(), CameraMask::None);
+        settings.set_enabled(true);
+        assert_black(stage.apply(camera_frame(), CameraMask::Missing));
     }
 
     #[test]

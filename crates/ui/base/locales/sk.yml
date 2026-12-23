@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Pozastavené podľa plánu"
     end_manual: "Ukončiť manuálnu pauzu"
     schedule_error: "Týždennú pauzu sa nepodarilo uložiť."
+    turn_off_all: Vypnúť všetky upozornenia
+    turn_off_all_detail: "Žiadne vyskakovacie upozornenia, upozornenia na ploche, zvuky, zvonenie, pripomienky schôdzí ani blikanie panela úloh. Značky neprečítaných zostávajú"
     flash_taskbar: Pri prijatí upozornenia zabliká ikona na paneli úloh
     flash_taskbar_detail: "Pri nových správach, kým neotvoríte okno"
     play_sounds: Prehrávať zvuky pri upozorneniach
@@ -496,6 +498,7 @@ sign_out:
   title: "Odhlásiť sa?"
   body: "Aplikácia %{app} sa reštartuje a odstráni tento účet zo zariadenia vrátane prihlásenia, uložených chatov, konceptov a nastavení aplikácie. Vaše chaty zostanú v Teams."
   in_call: "Stále ste v hovore. Odhlásením sa hovor ukončí."
+  other_account: "Ak sa prihlásite ako %{typed}, %{signed_in} sa najprv odhlási z tohto zariadenia."
   demo: "V demo režime sa nemožno odhlásiť."
   custom_session: "Odhlásenie nie je dostupné, keď aplikácia beží s parametrom --database alebo --endpoint."
   incomplete: "Odhlásenie sa nedokončilo. Reštartujte aplikáciu a skúste to znova."
@@ -785,7 +788,7 @@ calls:
     room_available: "Dostupná"
     room_unavailable: "Nedostupná"
     rooms_series_hint: "Dostupnosť platí pre prvú schôdzu. Miestnosť môže odmietnuť sériu bez dátumu ukončenia."
-    rooms_not_booked: "Schôdza bola vytvorená, ale miestnosti nemusia byť rezervované: rezervovať ich môže iba Outlook. %{url}"
+    rooms_not_booked: "Schôdza bola vytvorená, ale neuložila sa do žiadneho kalendára Outlook, takže miestnosti nemusia byť rezervované. %{url}"
     teams_link_added: Odkaz na schôdzku Teams bol pridaný
     show_as: Zobraziť ako
     show_as_free: Voľný
@@ -823,12 +826,11 @@ calls:
     layout_speaker: "Rečník"
     layout_content: "Zamerať sa na obsah"
     in_this_call: "V tomto hovore"
+    in_this_meeting: "Na tejto schôdzi"
     group_organizers: "Organizátori"
     group_presenters: "Prezentujúci"
     group_attendees: "Účastníci"
     role_organizer: "Organizátor"
-    role_presenter: "Prezentujúci"
-    role_attendee: "Účastník"
     level_good: "Dobrá"
     level_poor: "Slabá"
     level_bad: "Zlá"
@@ -1865,6 +1867,7 @@ composer:
     add_someone: "Pridať niekoho do chatu"
     channel: "Kanál"
     everyone: "Upozorniť všetkých v chate"
+    not_in_chat: "Nie je v tomto chate"
     suggestions: "Návrhy"
     tag: "Značka"
     team: "Tím"
@@ -2627,6 +2630,7 @@ switcher:
   message_in_conversation: "v konverzácii %{conversation}"
   group_channels: "Kanály"
   group_chat_subtitle: "Skupinový chat, %{count} účastníkov"
+  group_chat_with_member: "Skupinový chat, v ktorom je %{name}, %{count} účastníkov"
   group_chats: "Chaty"
   group_messages: "Správy"
   group_people: "Ľudia"

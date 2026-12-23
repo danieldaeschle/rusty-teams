@@ -35,3 +35,4 @@ The broker gets one cookie request at a time. Requests for the same account wait
 - A broker the bus starts on demand gets 25 seconds to answer. While none answers, the app asks again after 2 seconds, doubling up to a minute.
 - The Flatpak may talk to `com.microsoft.identity.broker1`.
 - Firefox browsers are left out: BiDi interception would add every network event of the Teams page to the one shared BiDi session.
+- Since 2026-12-23 it is known that Teams Free passes a `login_hint` on. ADR 0031 says which account a personal start names.

@@ -31,6 +31,12 @@ pub fn plan_for_chat(chat: &ChatRecord, me: Option<&Person>) -> Option<CallPlan>
     Some(CallPlan { title, callees })
 }
 
+/// Whether the chat has a room of its own that Meet now opens. It invites nobody, so a group
+/// without anyone else to call has one too.
+pub fn has_group_room(chat: &ChatRecord) -> bool {
+    chat.kind.eq_ignore_ascii_case(GROUP_KIND) && !is_notes_chat(&chat.id)
+}
+
 /// Teams starts the Echo test call from the Echo chat's call buttons.
 pub fn is_echo_chat(chat: &ChatRecord) -> bool {
     let echo_id = calling::signaling::ECHO_BOT_MRI;
@@ -124,6 +130,8 @@ mod tests {
         assert!(plan_for_chat(&alone, Some(&me())).is_none());
         let unknown_ids = chat("group", "Guests", &[(None, "Guest")]);
         assert!(plan_for_chat(&unknown_ids, Some(&me())).is_none());
+        assert!(!has_group_room(&meeting) && !has_group_room(&alone));
+        assert!(has_group_room(&unknown_ids));
     }
 
     #[test]

@@ -44,6 +44,8 @@ pub struct Store {
     readers: Option<ReaderPool>,
     pub(crate) google_tokens: Mutex<HashMap<String, crate::calendar_accounts::CachedGoogleTokens>>,
     pub(crate) google_token_read_failures: Mutex<HashMap<String, Instant>>,
+    /// Held while the calendar accounts are saved, and from read to save in an update.
+    pub(crate) calendar_accounts_write: Mutex<()>,
     /// A guest org's cache keeps the app's settings in the home org's cache.
     pub(crate) app_settings: std::sync::OnceLock<std::sync::Arc<Store>>,
 }
@@ -170,6 +172,7 @@ impl Store {
             readers: None,
             google_tokens: Mutex::new(HashMap::new()),
             google_token_read_failures: Mutex::new(HashMap::new()),
+            calendar_accounts_write: Mutex::new(()),
             app_settings: std::sync::OnceLock::new(),
         })
     }

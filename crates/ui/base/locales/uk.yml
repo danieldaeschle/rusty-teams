@@ -278,6 +278,8 @@ settings:
     scheduled_now: "Призупинено за розкладом"
     end_manual: "Завершити ручну паузу"
     schedule_error: "Не вдалося зберегти щотижневу паузу."
+    turn_off_all: Вимкнути всі сповіщення
+    turn_off_all_detail: "Без спливаючих сповіщень, сповіщень робочого столу, звуків, дзвінка, нагадувань про наради та блимання панелі завдань. Позначки непрочитаного залишаються"
     flash_taskbar: Блимати на панелі завдань, коли надходять сповіщення
     flash_taskbar_detail: "Для нових повідомлень, поки ви не відкриєте вікно"
     play_sounds: Відтворювати звуки зі сповіщеннями
@@ -496,6 +498,7 @@ sign_out:
   title: "Вийти?"
   body: "%{app} перезапуститься й видалить цей обліковий запис із пристрою: дані входу, кешовані чати, чернетки й налаштування застосунку. Ваші чати залишаться в Teams."
   in_call: "Ви ще у виклику. Вихід завершить виклик."
+  other_account: "Якщо ви ввійдете як %{typed}, %{signed_in} спершу вийде з цього пристрою."
   demo: "Вихід недоступний у демо-режимі."
   custom_session: "Вихід недоступний, коли застосунок запущено з --database або --endpoint."
   incomplete: "Вихід не завершено. Перезапустіть застосунок, щоб спробувати ще раз."
@@ -785,7 +788,7 @@ calls:
     room_available: "Доступна"
     room_unavailable: "Недоступна"
     rooms_series_hint: "Доступність указано для першої наради. Кімната може відхилити серію без дати завершення."
-    rooms_not_booked: "Нараду створено, але кімнати можуть бути не заброньовані: це може зробити лише Outlook. %{url}"
+    rooms_not_booked: "Нараду створено, але її не збережено в жодному календарі Outlook, тому кімнати можуть бути не заброньовані. %{url}"
     teams_link_added: Посилання на нараду Teams додано
     show_as: Показувати як
     show_as_free: Вільно
@@ -823,12 +826,11 @@ calls:
     layout_speaker: "Мовець"
     layout_content: "Фокус на вмісті"
     in_this_call: "У цьому виклику"
+    in_this_meeting: "У цій нараді"
     group_organizers: "Організатори"
     group_presenters: "Доповідачі"
     group_attendees: "Учасники"
     role_organizer: "Організатор"
-    role_presenter: "Доповідач"
-    role_attendee: "Учасник"
     level_good: "Добра"
     level_poor: "Слабка"
     level_bad: "Погана"
@@ -1865,6 +1867,7 @@ composer:
     add_someone: "Додати когось до чату"
     channel: "Канал"
     everyone: "Сповістити всіх у чаті"
+    not_in_chat: "Не в цьому чаті"
     suggestions: "Пропозиції"
     tag: "Тег"
     team: "Команда"
@@ -2627,6 +2630,7 @@ switcher:
   message_in_conversation: "у %{conversation}"
   group_channels: "Канали"
   group_chat_subtitle: "Груповий чат, учасників: %{count}"
+  group_chat_with_member: "Груповий чат, у якому є %{name}, учасників: %{count}"
   group_chats: "Чати"
   group_messages: "Повідомлення"
   group_people: "Люди"
