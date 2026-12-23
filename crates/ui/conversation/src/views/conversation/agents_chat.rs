@@ -897,15 +897,10 @@ impl AgentsChatTurn {
 
     /// The copy a save stores, if the turn has an answer worth keeping.
     fn saved(&self) -> Option<SavedPanelTurn> {
-        let answer = match &self.answer {
-            AgentsAnswer::Ready { text, .. } => text.clone(),
-            AgentsAnswer::Stopped { partial, .. } if !partial.trim().is_empty() => partial.clone(),
-            _ => return None,
-        };
         Some(SavedPanelTurn {
             id: self.id.clone(),
             prompt: self.prompt.clone(),
-            answer,
+            answer: self.answer.settled_text()?.to_owned(),
         })
     }
 }
@@ -924,7 +919,12 @@ enum AgentsAnswer {
         blocks: Option<Arc<Vec<Block>>>,
         timed_out: bool,
     },
-    Failed(String),
+    Failed {
+        /// What the agent had said before it failed.
+        partial: String,
+        blocks: Option<Arc<Vec<Block>>>,
+        message: String,
+    },
 }
 
 impl AgentsAnswer {
@@ -939,6 +939,32 @@ impl AgentsAnswer {
             partial,
             blocks,
             timed_out,
+        }
+    }
+
+    /// The answer so far failed. The text it already showed stays, unless it is only the error:
+    /// some agents say that as their answer too.
+    fn failed(&self, message: String) -> Self {
+        let partial = match self {
+            Self::Streaming { text, .. } if !message.contains(text.trim()) => text.clone(),
+            _ => String::new(),
+        };
+        let blocks = (!partial.is_empty()).then(|| Arc::new(layout_markdown(&partial)));
+        Self::Failed {
+            partial,
+            blocks,
+            message,
+        }
+    }
+
+    /// What there is of an answer that is over, `None` without any text.
+    fn settled_text(&self) -> Option<&str> {
+        match self {
+            Self::Ready { text, .. } => Some(text),
+            Self::Stopped { partial, .. } | Self::Failed { partial, .. } => {
+                (!partial.trim().is_empty()).then_some(partial)
+            }
+            Self::Streaming { .. } => None,
         }
     }
 
@@ -4257,7 +4283,7 @@ impl ConversationView {
                     // Nor does a pane that opens now take it from what this one published.
                     self.forget_started_session(chat_id, agent_id, &previous, cx);
                     self.agents_chat.detached_session = Some(previous);
-                    // Saved now: the turn may still fail, and a failed turn saves nothing.
+                    // Saved now: the turn may still fail, and a turn that fails without text saves nothing.
                     self.persist_agents_chat_tracked(chat_id, agent_id, cx);
                 }
                 self.agents_chat.sent_initial_context = false;
@@ -4440,7 +4466,10 @@ impl ConversationView {
                 } else {
                     localize_agent_message(&message)
                 };
-                turn.answer = AgentsAnswer::Failed(format!("{failed_prefix} {text}"));
+                turn.answer = turn.answer.failed(format!("{failed_prefix} {text}"));
+                if turn.answer.settled_text().is_some() {
+                    self.persist_agents_chat_tracked(chat_id, agent_id, cx);
+                }
             }
         }
         self.publish_started_session(chat_id, agent_id, cx);
@@ -4552,7 +4581,7 @@ impl ConversationView {
         else {
             return;
         };
-        turn.answer = AgentsAnswer::Failed(error);
+        turn.answer = turn.answer.failed(error);
         scroll_to_bottom_if_at_bottom(&self.agents_chat.scroll);
         cx.notify();
     }
@@ -5062,18 +5091,11 @@ fn apply_api_model_override(
 fn chat_history(turns: &[AgentsChatTurn]) -> Vec<agents::ChatTurn> {
     turns
         .iter()
-        .filter_map(|turn| match &turn.answer {
-            AgentsAnswer::Ready { text, .. } => Some(agents::ChatTurn {
+        .filter_map(|turn| {
+            Some(agents::ChatTurn {
                 question: turn.prompt.clone(),
-                answer: text.clone(),
-            }),
-            AgentsAnswer::Stopped { partial, .. } if !partial.trim().is_empty() => {
-                Some(agents::ChatTurn {
-                    question: turn.prompt.clone(),
-                    answer: partial.clone(),
-                })
-            }
-            _ => None,
+                answer: turn.answer.settled_text()?.to_owned(),
+            })
         })
         .collect()
 }
@@ -5158,10 +5180,22 @@ fn answer_view(index: usize, answer: &AgentsAnswer, working: &str, cx: &App) -> 
                 )
                 .into_any_element()
         }
-        AgentsAnswer::Failed(error) => div()
-            .text_size(px(13.))
-            .text_color(theme::red())
-            .child(error.clone())
+        AgentsAnswer::Failed {
+            blocks, message, ..
+        } => v_flex()
+            .w_full()
+            .gap(px(4.))
+            .children(
+                blocks
+                    .as_ref()
+                    .map(|blocks| render_cached_blocks(index, blocks, cx)),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(theme::red())
+                    .child(message.clone()),
+            )
             .into_any_element(),
         AgentsAnswer::Ready { blocks, .. } => {
             render_cached_blocks(index, blocks, cx).into_any_element()
@@ -5297,10 +5331,16 @@ mod tests {
     }
 
     #[test]
-    fn history_keeps_completed_and_partial_stopped_turns_in_order() {
+    fn history_keeps_completed_and_partial_turns_in_order() {
+        let said = |text: &str| AgentsAnswer::Streaming {
+            text: text.to_owned(),
+            step: None,
+        };
         let turns = vec![
             turn("first", AgentsAnswer::ready("one".to_owned())),
-            turn("failed", AgentsAnswer::Failed("boom".to_owned())),
+            turn("failed", said("").failed("boom".to_owned())),
+            turn("only-error", said("boom\n").failed("Fake: boom".to_owned())),
+            turn("failed-late", said("most of it").failed("boom".to_owned())),
             turn(
                 "streaming",
                 AgentsAnswer::Streaming {
@@ -5316,11 +5356,19 @@ mod tests {
             turn("second", AgentsAnswer::ready("two".to_owned())),
         ];
         let history = chat_history(&turns);
-        assert_eq!(history.len(), 3);
-        assert_eq!(history[0].question, "first");
-        assert_eq!(history[1].question, "stopped-with-text");
-        assert_eq!(history[1].answer, "partial");
-        assert_eq!(history[2].question, "second");
+        let kept: Vec<(&str, &str)> = history
+            .iter()
+            .map(|turn| (turn.question.as_str(), turn.answer.as_str()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("first", "one"),
+                ("failed-late", "most of it"),
+                ("stopped-with-text", "partial"),
+                ("second", "two"),
+            ]
+        );
     }
 
     #[test]
@@ -5709,7 +5757,7 @@ mod tests {
                 // A failed turn (never saved) stays where it was asked, not after later turns.
                 this.agents_chat.turns = vec![
                     committed_turn("a"),
-                    turn("failed", AgentsAnswer::Failed("no".to_owned())),
+                    turn("failed", streaming().failed("no".to_owned())),
                     turn("b", AgentsAnswer::ready("b".to_owned())),
                 ];
                 this.reconcile_with_commit(record(1, None, &["a", "b"]));
@@ -6712,7 +6760,7 @@ mod tests {
                     },
                     // Its save is still queued, or failed.
                     turn("unsaved", AgentsAnswer::ready("old".to_owned())),
-                    turn("failed", AgentsAnswer::Failed("no".to_owned())),
+                    turn("failed", streaming().failed("no".to_owned())),
                     turn("running", streaming()),
                 ];
                 // The pop-out pressed New chat.
