@@ -227,6 +227,7 @@ pub struct AppState {
     custom_emoji_next_request: Option<Instant>,
     custom_emoji_task: Option<Task<()>>,
     custom_emoji_deferred: bool,
+    presence_refresh_task: Option<Task<()>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
     /// File cache for inline images downloaded on the personal path (no Graph SyncEngine).
@@ -554,6 +555,7 @@ impl AppState {
             custom_emoji_next_request: None,
             custom_emoji_task: None,
             custom_emoji_deferred: false,
+            presence_refresh_task: None,
             personal_session: None,
             personal_image_cache: None,
             personal_realtime_started: false,
@@ -1580,12 +1582,17 @@ impl AppState {
     }
 
     fn sync_presence(&mut self) -> Vec<String> {
+        let user_ids = self.directory.requested_presence_ids();
+        self.sync_presence_for(&user_ids, true)
+    }
+
+    fn sync_presence_for(&mut self, user_ids: &[String], stamp_fresh: bool) -> Vec<String> {
         let Some(engine) = self.engine.clone() else {
             return Vec::new();
         };
-        self.directory
-            .requested_presence_ids()
-            .into_iter()
+        user_ids
+            .iter()
+            .cloned()
             .filter(|user_id| {
                 let Some(kind) = data::presence_kind(&engine, user_id) else {
                     return false;
@@ -1594,7 +1601,19 @@ impl AppState {
                     .directory
                     .set_activity(user_id, data::presence_activity(&engine, user_id));
                 let previous = self.directory.presence_of(user_id);
-                let changed = self.directory.set_presence(user_id, kind);
+                // After a failed read, only a different value shows that the engine heard of them.
+                let unheard = self.directory.presence_retry.contains(user_id)
+                    && self
+                        .directory
+                        .presence
+                        .get(user_id)
+                        .map(|(known, _)| *known)
+                        == Some(kind);
+                let changed = if stamp_fresh && !unheard {
+                    self.directory.set_presence(user_id, kind)
+                } else {
+                    self.directory.set_presence_keeping_time(user_id, kind)
+                };
                 if changed {
                     self.note_followed_change(user_id, previous, kind);
                 }
@@ -1785,16 +1804,24 @@ impl AppState {
             self.directory.mark_presence_requested(&wanted, now);
             drop(data::watch_presence(&engine, wanted.clone()));
             let done = data::refresh_presence(&engine, wanted.clone());
-            self.on_done(done, cx, move |state, cx| {
-                let changed = state.sync_presence();
-                state.announce_followed_changes(cx);
-                state.directory.save_presence(&state.store, &changed);
-                let loading_cleared = state.directory.settle_presence(&wanted);
-                if loading_cleared || !changed.is_empty() {
-                    cx.emit(AppEvent::Directory);
-                    cx.notify();
-                }
-            });
+            let requested = wanted.clone();
+            cx.spawn(async move |this, cx| {
+                let failed = !matches!(done.await, Ok(Ok(())));
+                let _ = this.update(cx, |state, cx| {
+                    let changed = state.sync_presence_for(&requested, !failed);
+                    if failed {
+                        state.directory.presence_read_failed(&requested, now);
+                    }
+                    state.announce_followed_changes(cx);
+                    state.directory.save_presence(&state.store, &changed);
+                    let loading_cleared = state.directory.settle_presence(&requested);
+                    if loading_cleared || !changed.is_empty() {
+                        cx.emit(AppEvent::Directory);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         } else if let Some(session) = self.personal_session.clone() {
             // Personal Teams Free has no Graph engine, so presence is read through the same
             // page-fetch session the personal chats use.
@@ -1833,6 +1860,101 @@ impl AppState {
                 });
             })
             .detach();
+        }
+    }
+
+    /// Starts the single 45s background presence timer owned by this `AppState` so polling
+    /// continues while minimized or closed to the tray without accumulating timers on reopen.
+    pub fn ensure_presence_refresh_timer(&mut self, cx: &mut Context<Self>) {
+        if self.mode.demo || self.presence_refresh_task.is_some() {
+            return;
+        }
+        self.presence_refresh_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(45))
+                    .await;
+                let keep_going = this.update(cx, |state, cx| {
+                    if !state.mode.demo {
+                        state.refresh_requested_presence(cx);
+                    }
+                });
+                if keep_going.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Refreshes presence for contacts already shown in the app (including while minimized
+    /// or closed to tray, when GPUI stops rendering frames that would trigger `request_presence`).
+    pub fn refresh_requested_presence(&mut self, cx: &mut Context<Self>) {
+        if self.engine.is_none()
+            && !self
+                .personal_session
+                .as_ref()
+                .is_some_and(|session| !session.is_revoked())
+        {
+            return;
+        }
+        let mut seen = HashSet::new();
+        let mut ids = Vec::new();
+        for id in self.directory.requested_presence_ids() {
+            if seen.insert(id.clone()) {
+                ids.push(id);
+            }
+        }
+        for person in &self.followed_presence {
+            if seen.insert(person.user_id.clone()) {
+                ids.push(person.user_id.clone());
+            }
+        }
+        let stale =
+            self.directory
+                .stale_presence(ids, Instant::now(), self.live == LiveState::Live);
+        if stale.is_empty() {
+            return;
+        }
+        if self.engine.is_none()
+            && let Some(session) = self.personal_session.clone()
+        {
+            let expected = match self
+                .store
+                .meta(crate::personal_sync::PERSONAL_CACHE_ACCOUNT)
+            {
+                Ok(value) => value,
+                Err(_) => return,
+            };
+            if let Some(expected) = expected {
+                let generation = self.personal_realtime_generation;
+                cx.spawn(async move |this, cx| {
+                    let check = app_base::runtime::spawn(async move {
+                        crate::personal_sync::check_personal_session(&session, Some(&expected))
+                            .await
+                    })
+                    .await;
+                    if !matches!(check, Ok(session::PersonalAccountCheck::Match)) {
+                        return;
+                    }
+                    let _ = this.update(cx, |state, cx| {
+                        if state.personal_realtime_generation != generation {
+                            return;
+                        }
+                        for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
+                            state.request_presence(batch.to_vec(), cx);
+                        }
+                    });
+                })
+                .detach();
+                return;
+            }
+            for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS / 3) {
+                self.request_presence(batch.to_vec(), cx);
+            }
+            return;
+        }
+        for batch in stale.chunks(chatsvc::presence::MAX_PRESENCE_IDS) {
+            self.request_presence(batch.to_vec(), cx);
         }
     }
 
@@ -3437,6 +3559,38 @@ mod tests {
                 .presence_requested
                 .insert("alice".into(), expired);
             assert!(state.needs_presence_request("alice"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn news_about_one_contact_leaves_another_to_its_retry(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = super::test_engine(store.clone());
+        let hear = |availability: &str| {
+            engine.apply_presence(&[chatsvc::PresenceUpdate {
+                user_id: "alice".into(),
+                availability: availability.into(),
+                activity: None,
+            }]);
+        };
+        hear("Available");
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, _| {
+            state.engine = Some(engine.clone());
+            let ids = ["alice".to_owned()];
+            let asked = Instant::now();
+            state.directory.mark_presence_requested(&ids, asked);
+            state.sync_presence_for(&ids, false);
+            state.directory.presence_read_failed(&ids, asked);
+            let next = asked + std::time::Duration::from_secs(45);
+
+            state.sync_presence();
+            assert!(state.directory.needs_presence("alice", next, false));
+
+            hear("Busy");
+            state.sync_presence();
+            assert!(!state.directory.needs_presence("alice", next, false));
         });
     }
 
