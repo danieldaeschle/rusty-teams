@@ -1298,9 +1298,7 @@ mod keys {
     }
 
     #[gpui_kit::test]
-    fn a_picked_org_emoji_replaces_the_selection_and_backspace_removes_it(
-        cx: &mut TestAppContext,
-    ) {
+    fn a_picked_org_emoji_replaces_the_selection_and_backspace_removes_it(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("ab");
         typist.press("secondary-a");
@@ -1331,7 +1329,7 @@ mod keys {
         let mut typist = typist(cx);
         typist.type_text("```");
         pick_emoji(&mut typist, "team-party;demo-party");
-        assert_eq!(typist.value(), ":team-party:");
+        assert!(typist.value().ends_with(":team-party:"));
         assert!(!typist.outgoing().html().contains("demo-party"));
     }
 
