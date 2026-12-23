@@ -171,6 +171,7 @@ const RELAY_SETTLE: Duration = Duration::from_millis(200);
 const GATHERING_POLL: Duration = Duration::from_millis(50);
 const NEXT_PEER_LIMIT: Duration = Duration::from_secs(40);
 const GLARE_RESEND_LIMIT: Duration = Duration::from_secs(3);
+const SHARE_STOP_RETRY_DELAY: Duration = Duration::from_secs(1);
 const GLARE_CODE: i64 = 491;
 const RETARGET_WAIT: Duration = Duration::from_secs(20);
 const CAMERA_STREAM: &str = "camera";
@@ -648,6 +649,9 @@ async fn drive(
         }
         let next_peer_deadline = session.next.as_ref().and_then(|pending| pending.deadline);
         let glare_at = session.glare_resend.as_ref().map(|resend| resend.at);
+        let share_stop_retry_at = session
+            .share_stop_dispatch_retry
+            .filter(|deadline| *deadline > Instant::now());
         let remote_set = session.remote_set;
         let echo_add_pending = session.echo_add_pending;
         let device_deadline = session.device_debounce.deadline();
@@ -725,6 +729,9 @@ async fn drive(
             Some(event) = session.current.events.recv() => DriveWake::Peer(event),
             Some(event) = next_peer_event(&mut session.next) => DriveWake::NextPeer(event),
             command = control.recv() => DriveWake::Command(command),
+            _ = sleep_until(share_stop_retry_at.unwrap_or_else(far_future)), if share_stop_retry_at.is_some() => {
+                continue;
+            }
             opened = session.mic.opened() => DriveWake::MicrophoneOpened(opened),
             _ = session.stats_tick.tick(), if remote_set => DriveWake::Stats,
             Some(device_id) = session.device_changes.recv() => DriveWake::Device(device_id),

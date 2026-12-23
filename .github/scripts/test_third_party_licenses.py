@@ -7,6 +7,7 @@ from third_party_licenses import (
     check_pins,
     notice_files,
     render,
+    shipped_on_any,
     shipped_packages,
 )
 
@@ -39,15 +40,18 @@ class TemporaryFolder(unittest.TestCase):
         return file
 
 
+def metadata(dependencies):
+    names = {"app", "core", *dependencies, *(e["pkg"] for edges in dependencies.values() for e in edges)}
+    return {
+        "packages": [package(name) for name in names],
+        "workspace_members": ["app", "core"],
+        "resolve": {"nodes": [{"id": name, "deps": dependencies.get(name, [])} for name in names]},
+    }
+
+
 class ShippedPackagesTests(unittest.TestCase):
     def names(self, dependencies):
-        names = {"app", "core", *dependencies, *(e["pkg"] for edges in dependencies.values() for e in edges)}
-        metadata = {
-            "packages": [package(name) for name in names],
-            "workspace_members": ["app", "core"],
-            "resolve": {"nodes": [{"id": name, "deps": dependencies.get(name, [])} for name in names]},
-        }
-        return [found["name"] for found in shipped_packages(metadata)]
+        return [found["name"] for found in shipped_packages(metadata(dependencies))]
 
     def test_follows_dependencies_through_the_workspace(self):
         self.assertEqual(
@@ -63,6 +67,12 @@ class ShippedPackagesTests(unittest.TestCase):
 
     def test_keeps_a_crate_that_is_also_a_build_dependency(self):
         self.assertEqual(self.names({"app": [edge("serde", "build", None)]}), ["serde"])
+
+    def test_joins_the_targets_and_lists_a_crate_of_several_once(self):
+        linux = metadata({"app": [edge("zbus", None), edge("serde", None)]})
+        windows = metadata({"app": [edge("serde", None), edge("capture", None)], "cocoa": []})
+        shipped = shipped_on_any([linux, windows])
+        self.assertEqual([found["name"] for found in shipped], ["capture", "serde", "zbus"])
 
 
 class NoticeFilesTests(TemporaryFolder):

@@ -297,6 +297,12 @@ impl CallControl {
         }
     }
 
+    pub(crate) fn camera_start_waits(&mut self) -> bool {
+        self.take_waiting();
+        self.deferred.contains(&CallCommand::SetCamera(true))
+            || self.seen.contains(&CallCommand::SetCamera(true))
+    }
+
     /// Capture can start before the command loop. Apply only the latest background
     /// now, keeping the other setup commands in their original order.
     pub(crate) fn take_background(&mut self) -> Result<Option<BackgroundChoice>> {
@@ -576,6 +582,24 @@ mod tests {
         // Looking at the hangup must not hide it from a step that a hangup cancels.
         let step = control.until_hangup(std::future::pending::<()>()).await;
         assert!(matches!(step, Err(Error::Cancelled)));
+    }
+
+    #[test]
+    fn a_queued_camera_start_is_detected_without_reordering_the_commands() {
+        let (_handle, mut control) = call_channel();
+        let sender = control.command_sender();
+        sender.send(CallCommand::SetCamera(false)).unwrap();
+        sender.send(CallCommand::SetCamera(true)).unwrap();
+        assert!(control.camera_start_waits());
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCamera(false))
+        );
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCamera(true))
+        );
+        assert!(!control.camera_start_waits());
     }
 
     #[test]

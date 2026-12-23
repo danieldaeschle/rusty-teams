@@ -800,12 +800,20 @@ impl TextWrapper {
         if self.font_overrides.is_empty() {
             return;
         }
+        // Spans must stay disjoint, or runs outgrow the text and layout panics.
+        let mut covered = 0;
         self.font_overrides = self
             .font_overrides
             .iter()
             .filter_map(|(span, font_override)| {
-                let span = crate::input::decorations::adjust_range_for_edit(span, range, new_len);
-                (!span.is_empty()).then(|| (span, font_override.clone()))
+                let mut span =
+                    crate::input::decorations::adjust_range_for_edit(span, range, new_len);
+                span.start = span.start.max(covered);
+                if span.is_empty() {
+                    return None;
+                }
+                covered = span.end;
+                Some((span, font_override.clone()))
             })
             .collect();
     }
@@ -1904,6 +1912,37 @@ mod tests {
         wrapper.adjust_font_overrides(&(0..0), 1);
         wrapper.adjust_font_overrides(&(9..21), 0);
         assert_eq!(&*wrapper.font_overrides, [(3..5, mono)]);
+    }
+
+    #[test]
+    fn replacing_text_across_font_overrides_keeps_them_disjoint() {
+        let weight = |weight| FontOverride {
+            weight: Some(weight),
+            ..Default::default()
+        };
+        let (bold, light) = (weight(FontWeight::BOLD), weight(FontWeight::LIGHT));
+        let after_edit = |edit: Range<usize>, new_len: usize, text_len: usize| {
+            let mut wrapper = TextWrapper::new(test_font(), px(14.), None);
+            wrapper.font_overrides = Rc::from([(0..3, bold.clone()), (4..7, light.clone())]);
+            wrapper.adjust_font_overrides(&edit, new_len);
+            let run = TextRun {
+                len: text_len,
+                font: test_font(),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let runs = split_run_by_font_overrides(run, 0..text_len, &wrapper.font_overrides);
+            assert_eq!(runs.iter().map(|run| run.len).sum::<usize>(), text_len);
+            wrapper.font_overrides.to_vec()
+        };
+        assert_eq!(after_edit(0..7, 8, 9), [(0..8, bold.clone())]);
+        assert_eq!(
+            after_edit(2..5, 4, 9),
+            [(0..6, bold.clone()), (6..8, light.clone())]
+        );
+        assert_eq!(after_edit(0..7, 0, 1), []);
     }
 
     #[test]
