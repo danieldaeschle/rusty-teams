@@ -107,6 +107,31 @@ pub struct ChannelRecord {
     pub unread: bool,
 }
 
+/// A cached "Recording is ready" event: one finished recording of a meeting chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedRecording {
+    pub message_id: String,
+    /// When the recording became ready, about when it stopped.
+    pub created_at: DateTime<Utc>,
+    pub url: String,
+    pub name: Option<String>,
+    pub duration_seconds: Option<u64>,
+    /// When it began, from the cached start event of the same call.
+    pub began_at: Option<DateTime<Utc>>,
+}
+
+impl SavedRecording {
+    /// Without a start event: the ready time minus the length, or the ready time when Teams gave
+    /// no length. That is up to some minutes late, as Teams tells of it after the recording ended.
+    pub fn estimated_start(&self) -> DateTime<Utc> {
+        self.duration_seconds
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(chrono::Duration::try_seconds)
+            .and_then(|length| self.created_at.checked_sub_signed(length))
+            .unwrap_or(self.created_at)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MessageRecord {
     pub conversation_id: String,
