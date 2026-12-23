@@ -110,9 +110,29 @@ impl ClientInfo {
         )
     }
 
+    /// OS, architecture, desktop and session for the Help panel.
+    pub fn platform(&self) -> String {
+        [
+            Some(&self.os),
+            Some(&self.arch),
+            self.desktop.as_ref(),
+            Some(&self.session),
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" / ")
+    }
+
     pub fn one_line(&self) -> String {
+        let desktop = self
+            .desktop
+            .as_deref()
+            .map(|desktop| format!(" desktop=\"{desktop}\""))
+            .unwrap_or_default();
         format!(
-            "client version={} build={} os=\"{}\"/{} session={} locale={} tz={} signed_in={} call_reports={} debug_logging={} logs={}",
+            "client version={} build={} os=\"{}\"/{}{desktop} session={} locale={} tz={} signed_in={} call_reports={} debug_logging={} logs={}",
             self.version,
             self.build,
             self.os,
@@ -447,6 +467,23 @@ mod tests {
         assert!(text.contains("- Logs root: /tmp/ms-teams-linux"));
         assert!(text.contains("- Support bundles: /tmp/ms-teams-linux/support-bundles"));
         assert!(!text.contains('@'));
+    }
+
+    #[test]
+    fn help_and_the_log_line_name_the_system_and_the_desktop() {
+        let mut client = sample_client();
+        assert_eq!(
+            client.platform(),
+            "Linux (Fedora 43) / x86_64 / GNOME / wayland"
+        );
+        assert!(
+            client
+                .one_line()
+                .contains(" os=\"Linux (Fedora 43)\"/x86_64 desktop=\"GNOME\" session=wayland ")
+        );
+        client.desktop = None;
+        assert_eq!(client.platform(), "Linux (Fedora 43) / x86_64 / wayland");
+        assert!(client.one_line().contains("/x86_64 session=wayland "));
     }
 
     #[test]

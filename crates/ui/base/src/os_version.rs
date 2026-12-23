@@ -140,6 +140,8 @@ fn windows_label(installation: &str, product: &str, build: &str, release: &str) 
 
 #[cfg(any(target_os = "macos", test))]
 fn macos_label(major: isize, minor: isize, patch: isize) -> String {
+    // There is no macOS 16: a build made with an SDK before 26 is told 16 on macOS 26.
+    let major = if major == 16 { 26 } else { major };
     if patch > 0 {
         format!("macOS {major}.{minor}.{patch}")
     } else {
@@ -273,6 +275,8 @@ mod tests {
     fn macos_shows_a_patch_number_only_when_there_is_one() {
         assert_eq!(macos_label(26, 1, 0), "macOS 26.1");
         assert_eq!(macos_label(26, 7, 4), "macOS 26.7.4");
+        assert_eq!(macos_label(15, 7, 2), "macOS 15.7.2");
+        assert_eq!(macos_label(16, 1, 0), "macOS 26.1");
     }
 
     #[test]
