@@ -1740,16 +1740,24 @@ async fn list_meetings_sees_a_neighbour_that_began_before_the_read() {
 #[tokio::test]
 async fn list_meetings_sees_a_neighbour_that_starts_exactly_at_the_reach() {
     let harness = Harness::start_with(true, true, true).await;
+    let ready = recording_event_lasting(
+        MEETING_CHAT,
+        "b0",
+        Utc.with_ymd_and_hms(2026, 10, 16, 16, 10, 0).unwrap(),
+        600,
+    );
+    // Without its start event a recording this close to two meetings has no sure owner.
+    let mut began = ready.clone();
+    began.message_id = "b0-start".to_owned();
+    began.created_at = Utc.with_ymd_and_hms(2026, 10, 16, 16, 0, 0).unwrap();
+    began.call_event_json = began
+        .call_event_json
+        .map(|event| event.replace("RecordingSaved", "RecordingStarted"));
     store_recordings(
         &harness.store,
         // Began at 16:00: six hours after the first occurrence ended, thirty minutes before the
         // next one starts. Both bounds count, and the occurrence about to start wins.
-        &[recording_event_lasting(
-            MEETING_CHAT,
-            "b0",
-            Utc.with_ymd_and_hms(2026, 10, 16, 16, 10, 0).unwrap(),
-            600,
-        )],
+        &[began, ready],
     );
     let client = harness.client().await;
     let owner = |body: &str| {
