@@ -23,6 +23,8 @@ pub struct GoogleEventDraft {
     pub private: bool,
     /// `None` keeps the reminders of the Google calendar.
     pub reminder: Option<EventReminder>,
+    /// iCal UID of the copies in other calendars, for an event without a link to match them by.
+    pub shared_uid: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +34,9 @@ pub struct LocalTimes {
     pub iana_zone: String,
 }
 
+/// Private extended property with the `shared_uid`. It stays on the organizer's copy: as the
+/// event's `iCalUID`, the guests would get it from two organizers when Outlook invites them too.
+pub(super) const SHARED_UID_PROPERTY: &str = "rustyTeamsSharedUid";
 const TEAMS_HOST: &str = "teams.microsoft.com";
 const LOCAL_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 
@@ -60,6 +65,7 @@ impl From<&NewEvent> for GoogleEventDraft {
             transparent: event.show_as == ShowAs::Free,
             private: event.options.private,
             reminder: event.options.reminder,
+            shared_uid: None,
         }
     }
 }
@@ -195,6 +201,9 @@ pub fn google_event_body(draft: &GoogleEventDraft) -> Value {
         };
         body["reminders"] = json!({"useDefault": false, "overrides": overrides});
     }
+    if let Some(uid) = &draft.shared_uid {
+        body["extendedProperties"] = json!({"private": {SHARED_UID_PROPERTY: uid}});
+    }
     if let Some(rrule) = rrule_for_repeat(draft.repeat, series_start) {
         body["recurrence"] = json!([rrule]);
     }
@@ -240,7 +249,24 @@ mod tests {
             transparent: false,
             private: false,
             reminder: None,
+            shared_uid: None,
         }
+    }
+
+    #[test]
+    fn the_shared_uid_reads_back_and_is_not_sent_to_guests() {
+        let mut body = google_event_body(&GoogleEventDraft {
+            shared_uid: Some("outlook-uid".into()),
+            ..draft(Repeat::Never)
+        });
+        assert!(body.get("iCalUID").is_none());
+        body["id"] = json!("evt");
+        body["iCalUID"] = json!("evt@google.com");
+        let events =
+            crate::google_calendar::parse_google_events(&json!({"items": [body]}), None, None);
+        assert_eq!(events[0].ical_uid.as_deref(), Some("outlook-uid"));
+        let plain = google_event_body(&draft(Repeat::Never));
+        assert!(plain.get("extendedProperties").is_none());
     }
 
     #[test]

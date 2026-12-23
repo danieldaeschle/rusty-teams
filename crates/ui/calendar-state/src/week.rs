@@ -1072,7 +1072,8 @@ fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent])
         if event.series_master_id.is_none() {
             event.series_master_id = old.series_master_id.clone();
         }
-        if event.reminders.is_empty() {
+        // Google always sends the reminders: none means that they were turned off.
+        if event.reminders.is_empty() && event.source != CalendarSource::Google {
             event.reminders = old.reminders.clone();
         }
         if event.source_link.is_none() {
