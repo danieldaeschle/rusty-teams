@@ -383,6 +383,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-service-management",
+ "percent-encoding",
  "ring",
  "rust-i18n",
  "rust-i18n-support",

@@ -33,6 +33,7 @@ common:
   copied: Скопійовано
   open_link: Відкрити посилання
   copy_link: Копіювати посилання
+  open_in_app: "Відкрити в класичній програмі"
   preview: "Попередній перегляд"
   search: "Пошук"
   unknown: "Невідомо"
@@ -245,6 +246,9 @@ settings:
     confirm_quit_in_call_detail_macos: "Питає, перш ніж ⌘Q, вихід у рядку меню або закриття вікна завершить поточний виклик"
     ask_where_to_save: Завжди питати, куди зберігати файли
     ask_where_to_save_detail: Показує діалог збереження для кожного завантажуваного файлу. Якщо вимкнено, зберігає в папку «Завантаження»
+    away_after: "Показувати «Не на місці» через"
+    away_after_detail: "Скільки часу без клавіатури чи миші має минути, перш ніж статус зміниться на «Не на місці». «Ніколи» залишає статус «На місці», поки програма працює, навіть коли екран заблоковано"
+    away_after_never: "Ніколи"
     sign_in_browser: Браузер для сеансу Teams
     sign_in_browser_detail: "Teams працює в окремому профілі цього браузера, прихованому після входу. «Автоматично» бере ваш типовий браузер, якщо він на основі Chromium або Firefox. Зміна перезапускає застосунок."
     sign_in_browser_port_note: "Цей браузер залишає відкритим локальний порт налагодження, який інші програми на цьому комп’ютері можуть використовувати для керування сеансом Teams. Браузер на основі Chromium цього не робить."
@@ -925,16 +929,23 @@ calls:
     show_more_people: "Показати більше людей"
     show_speaker_only: "Показувати лише активного мовця"
   health:
+    bitrate: "Надісланий бітрейт"
     cpu_banner: "Комп’ютер перевантажено. Може допомогти вимкнення відеоефектів."
     encryption: "Шифрування"
+    frame_rate: "Надіслана частота кадрів"
+    limited_bandwidth: "Пропускна здатність"
+    limited_by: "Обмежено через"
     measuring: "Вимірювання..."
     network: "Мережа"
     network_banner: "Мережа нестабільна. Може допомогти вимкнення вхідного відео."
     quality: "Якість"
+    resolution: "Надіслана роздільна здатність"
+    screen_sharing: "Демонстрація екрана"
     secured: "Захищено шифруванням Teams"
     title: "Стан виклику"
     turn_off_effects: "Вимкнути ефекти"
     turn_off_incoming: "Вимкнути вхідне відео"
+    video: "Відео"
   hold:
     local_detail: "%{name} вас не чує, і ви не чуєте співрозмовника."
     remote_detail: "%{name}: виклик поставлено на утримання."
@@ -947,6 +958,7 @@ calls:
     without_video: "Без відео: %{count}"
   mini:
     back_to_call: "Повернутися до виклику"
+    hide: "Сховати"
   options:
     attendee_camera: "Дозволити камеру учасникам"
     attendee_mic: "Дозволити мікрофон учасникам"
@@ -1231,6 +1243,11 @@ agents:
     no_cli_found: "Немає CLI Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness чи Hermes Agent, які можна додати."
     agents_header: АГЕНТИ
     actions_header: ДІЇ — У ТАКОМУ ПОРЯДКУ В МЕНЮ
+    session_folders_header: "ПАПКИ СЕАНСІВ"
+    add_folder: "+ Додати папку"
+    session_folders_hint: "Запущені сеанси агентів зчитуються з ~/.claude і з цих папок. Поки що так реєструє свої сеанси лише Claude Code: додайте папку конфігурації кожного профілю Claude, який ви запускаєте з CLAUDE_CONFIG_DIR."
+    session_folder: "Папка сеансів"
+    session_folder_hint: "Папка конфігурації агента, наприклад ~/.claude-work для профілю Claude, запущеного з CLAUDE_CONFIG_DIR. ~ і відносні шляхи починаються від домашньої папки агента."
     write_with: Писати за допомогою
     rewrite_hint: Переписування в полі введення та на острівці помічника чату. Для Microsoft Copilot потрібна ліцензія.
     rewrite_hint_composer: "Переписування лише в полі введення. Для Microsoft Copilot потрібна ліцензія."
@@ -1418,6 +1435,9 @@ sidebar:
   rename_section: Перейменувати розділ
   move_up: Перемістити вгору
   move_down: Перемістити вниз
+  sort: "Сортувати"
+  sort_custom: "Власний порядок"
+  sort_most_recent: "Найновіші"
   delete_section: Видалити розділ
   delete_section_title: "Видалити розділ «%{name}»?"
   delete_section_detail: Чати з нього повернуться до розділу «Чати».

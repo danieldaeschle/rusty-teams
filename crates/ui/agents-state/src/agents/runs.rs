@@ -246,6 +246,15 @@ impl AgentRun {
             && !self.keeps_prompt()
     }
 
+    /// The inbox of a session found in a session folder of the settings: opening or resuming
+    /// that session would use the default Claude folder, where it does not exist.
+    pub fn session_folder_inbox(&self) -> Option<&InboxTarget> {
+        self.sent_to
+            .as_ref()
+            .and_then(|target| target.inbox.as_ref())
+            .filter(|inbox| inbox.in_session_folder)
+    }
+
     pub fn is_finished(&self) -> bool {
         !self.is_running()
     }
@@ -485,6 +494,10 @@ pub struct SessionTarget {
 pub struct InboxTarget {
     pub session: RunningSession,
     pub sessions_dir: PathBuf,
+    /// Found in a session folder of the settings: a resume from here would use the default
+    /// Claude folder, where this session does not exist.
+    #[serde(default)]
+    pub in_session_folder: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1073,7 +1086,8 @@ impl AgentRuns {
     /// started in another WSL distribution has no session in the one the agent uses now.
     pub fn can_open(&self, run: &AgentRun) -> bool {
         let started = self.started_run_of(run);
-        self.settings.can_open_session(&started.agent_id)
+        run.session_folder_inbox().is_none()
+            && self.settings.can_open_session(&started.agent_id)
             && started.agent_session_id().is_some_and(|session_id| {
                 (!started.is_acp() || agents::can_open_session_id(session_id))
                     && self.agent_unchanged(started)
@@ -1383,6 +1397,7 @@ impl AgentRuns {
             .name
             .clone()
             .unwrap_or_else(|| inbox.session.session_id.clone());
+        let resumable = !inbox.in_session_folder;
         cx.spawn(async move |this, cx| {
             let fallback_prompt = prompt.clone();
             let result = cx
@@ -1392,7 +1407,14 @@ impl AgentRuns {
                 })
                 .await;
             this.update(cx, |runs, cx| {
-                runs.finish_delivery(run_id, &session_name, fallback_prompt, result, cx)
+                runs.finish_delivery(
+                    run_id,
+                    &session_name,
+                    fallback_prompt,
+                    resumable,
+                    result,
+                    cx,
+                )
             })
             .ok();
         })
@@ -1404,6 +1426,7 @@ impl AgentRuns {
         run_id: u64,
         session_name: &str,
         prompt: String,
+        resumable: bool,
         result: Result<(), agents::DeliveryError>,
         cx: &mut Context<Self>,
     ) {
@@ -1411,7 +1434,7 @@ impl AgentRuns {
             Ok(()) => RunStatus::Completed {
                 final_text: delivered_text(),
             },
-            Err(agents::DeliveryError::SessionGone) => {
+            Err(agents::DeliveryError::SessionGone) if resumable => {
                 if let Some(run) = self.run_mut(run_id).filter(|run| run.is_running()) {
                     run.pending_prompt = Some(prompt);
                     run.push_step(resuming_step());
@@ -4035,6 +4058,7 @@ pub(super) mod tests {
             },
             // No key to read: the delivery fails at once.
             sessions_dir: temp.join("rusty-teams-no-such-sessions"),
+            in_session_folder: false,
         });
         let delivered = cx.update(|cx| {
             runs.update(cx, |runs, cx| {
@@ -5558,6 +5582,7 @@ pub(super) mod tests {
                     process_id: 42,
                 },
                 sessions_dir: sessions_dir.to_path_buf(),
+                in_session_folder: false,
             });
             options
         }
@@ -5628,6 +5653,34 @@ pub(super) mod tests {
                 assert!(run.steps.iter().any(|(_, step)| step.contains("resuming")));
                 assert!(run.launched);
                 assert_eq!(run.session_id, "live-session");
+            });
+        }
+
+        #[gpui_kit::test]
+        fn an_ended_session_of_a_session_folder_fails_instead_of_resuming(cx: &mut TestAppContext) {
+            let (_, runs) = setup(cx, SESSION_COMMAND);
+            let directory = tempfile::tempdir().unwrap();
+            std::fs::write(directory.path().join("42.ab.key"), r#"{"peerToken":"tok"}"#).unwrap();
+            let mut options = inbox_options(&directory.path().join("gone.sock"), directory.path());
+            if let Some(inbox) = options
+                .session
+                .as_mut()
+                .and_then(|session| session.inbox.as_mut())
+            {
+                inbox.in_session_folder = true;
+            }
+            let failed = cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    runs.start_with("ask", "19:chat", "m1", "hi", options, cx)
+                        .unwrap()
+                })
+            });
+            wait_until_finished(cx, &runs, failed);
+            cx.update(|cx| {
+                let run = runs.read(cx).get(failed).unwrap();
+                assert!(matches!(run.state, RunState::Failed { .. }));
+                assert!(!run.launched);
+                assert!(!runs.read(cx).can_open(run));
             });
         }
 

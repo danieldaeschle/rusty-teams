@@ -43,6 +43,9 @@ pub struct AgentSettings {
     /// Ids of deleted agents. A new agent never takes one, so it cannot inherit the saved panel
     /// transcripts and native sessions that are still stored under it.
     pub retired_agent_ids: Vec<String>,
+    /// Config folders besides `~/.claude` whose `sessions` folder lists running sessions, such
+    /// as the `CLAUDE_CONFIG_DIR` of a second Claude Code profile.
+    pub session_folders: Vec<String>,
 }
 
 impl Default for AgentSettings {
@@ -67,6 +70,7 @@ impl Default for AgentSettings {
             chat_agent_id: String::new(),
             chat_agent_models: HashMap::new(),
             retired_agent_ids: Vec::new(),
+            session_folders: Vec::new(),
         }
     }
 }

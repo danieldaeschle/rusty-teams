@@ -321,6 +321,11 @@ fn open_run_session(
     settings: &AgentSettings,
     cx: &mut App,
 ) -> bool {
+    // The open command would look for a session of a session folder in the default Claude folder.
+    if run.session_folder_inbox().is_some() {
+        raise_notice(tr("agent_run.not_from_app"), cx);
+        return false;
+    }
     spawn_open_session(
         &run.agent_id,
         &run.working_dir,

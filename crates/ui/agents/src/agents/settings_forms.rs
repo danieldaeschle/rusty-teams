@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use agents::{AgentBackend, Environment, OutputFormat};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::Disableable as _;
 use gpui_kit::component::{
     ActiveTheme as _,
     button::{Button, ButtonVariants as _},
@@ -647,6 +648,44 @@ impl AgentsSettings {
                             .child(tr("common.delete"))
                             .on_click(move |_, _, cx| {
                                 delete_this.update(cx, |this, cx| this.delete_action(cx))
+                            }),
+                    )
+                    .into_any_element(),
+            ]))
+    }
+
+    pub(super) fn folder_page(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Div {
+        let Some(form_state) = &self.folder_form else {
+            return div();
+        };
+        let adding = form_state.original.is_none();
+        let empty = form_state.path.read(cx).value().trim().is_empty();
+        let save_this = cx.entity();
+        v_flex()
+            .w_full()
+            .child(back_row(tr("agents.settings.session_folder"), cx))
+            .child(form([
+                field(
+                    tr("agents.settings.session_folder"),
+                    text_field(&form_state.path, true, false, cx),
+                    Some(hint(tr("agents.settings.session_folder_hint"))),
+                    None,
+                )
+                .into_any_element(),
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .child(
+                        Button::new("session-folder-save")
+                            .primary()
+                            .label(if adding {
+                                tr("common.add")
+                            } else {
+                                tr("common.save")
+                            })
+                            .disabled(empty)
+                            .on_click(move |_, _, cx| {
+                                save_this.update(cx, |this, cx| this.save_folder(cx))
                             }),
                     )
                     .into_any_element(),
