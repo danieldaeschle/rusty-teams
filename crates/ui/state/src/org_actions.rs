@@ -155,7 +155,7 @@ impl AppState {
     }
 
     /// Marks this state as the one the window shows, and remembers its org for the next start.
-    pub fn set_shown(&mut self, shown: bool) {
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
         if shown {
             // Another org may have changed these shared settings while this one was hidden.
@@ -164,6 +164,9 @@ impl AppState {
             self.call_output = crate::call::load_output(&self.store);
             self.second_ringer = crate::call::second_ringer::load_second_ringer(&self.store);
             self.save_orgs(&self.orgs);
+            if std::mem::take(&mut self.pending_attachment_not_shared) {
+                self.raise_notice(app_base::ui_locale::tr("attachments.not_shared"), None, cx);
+            }
         }
     }
 

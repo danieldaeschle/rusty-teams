@@ -2283,6 +2283,7 @@ state:
     today_time: "Today %{time}"
   outbox:
     unreadable: "The saved message could not be read"
+    check_cloud_send: "Check whether the message was sent before retrying. Retrying may grant file access again."
   org:
     not_saved: "%{file} not saved"
   share:

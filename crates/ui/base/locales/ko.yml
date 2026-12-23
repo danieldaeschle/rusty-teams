@@ -2283,6 +2283,7 @@ state:
     today_time: "오늘 %{time}"
   outbox:
     unreadable: "저장된 메시지를 읽을 수 없습니다"
+    check_cloud_send: "다시 시도하기 전에 메시지가 전송되었는지 확인하세요. 다시 시도하면 파일 액세스 권한이 다시 부여될 수 있습니다."
   org:
     not_saved: "%{file} 저장되지 않음"
   share:

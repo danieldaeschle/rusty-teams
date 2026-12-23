@@ -2283,6 +2283,7 @@ state:
     today_time: "今天 %{time}"
   outbox:
     unreadable: "无法读取待发送的消息"
+    check_cloud_send: "重试前请确认消息是否已发送。重试可能会再次授予文件访问权限。"
   org:
     not_saved: "未保存 %{file}"
   share:

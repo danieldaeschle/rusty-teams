@@ -2283,6 +2283,7 @@ state:
     today_time: Bugün %{time}
   outbox:
     unreadable: Kaydedilen ileti okunamadı
+    check_cloud_send: "Yeniden denemeden önce iletinin gönderilip gönderilmediğini kontrol edin. Yeniden denemek dosyaya tekrar erişim verebilir."
   org:
     not_saved: "%{file} kaydedilmedi"
   share:

@@ -310,11 +310,26 @@ async fn resend(
 
 async fn resend_record(engine: &Arc<Engine>, mut record: OutboxRecord) -> String {
     let store = engine.store();
-    let outcome = match outgoing_of(&record) {
-        Some(outgoing) => resend(engine, &mut record, &outgoing).await,
-        None => Err(app_base::ui_locale::tr("state.outbox.unreadable")),
+    let outcome = match outgoing_for_replay(&record) {
+        Ok(outgoing) => resend(engine, &mut record, &outgoing).await,
+        Err(error) => Err(error),
     };
     settle_resend(store, record, outcome)
+}
+
+fn outgoing_for_replay(record: &OutboxRecord) -> Result<Outgoing, String> {
+    let outgoing =
+        outgoing_of(record).ok_or_else(|| app_base::ui_locale::tr("state.outbox.unreadable"))?;
+    // A crash leaves both the grant and the message outcome unknown. A text match cannot
+    // prove the grant happened, and retrying it could undo a later access revocation.
+    if outgoing
+        .files
+        .iter()
+        .any(|file| file.share_on_send.is_some())
+    {
+        return Err(app_base::ui_locale::tr("state.outbox.check_cloud_send"));
+    }
+    Ok(outgoing)
 }
 
 fn settle_resend(store: &Store, record: OutboxRecord, outcome: Result<(), String>) -> String {
@@ -988,6 +1003,61 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "failed");
         assert_eq!(rows[0].state, OutboxState::Failed);
+    }
+
+    #[test]
+    fn interrupted_cloud_shares_remain_failed_for_explicit_retry() {
+        let store = Store::open_in_memory().unwrap();
+        let mut outgoing = reply_with_images();
+        outgoing.files.push(OutgoingFile {
+            name: "plan.pdf".to_owned(),
+            size: 1,
+            kind: teams_core::FileKind::Pdf,
+            reference: teams_core::FileReference {
+                attachment_id: "a".to_owned(),
+                content_url: "https://example.test/plan.pdf".to_owned(),
+                name: "plan.pdf".to_owned(),
+            },
+            uploaded: None,
+            share_on_send: Some(teams_core::UploadedFile {
+                drive_id: "drive".into(),
+                item_id: "item".into(),
+                name: "plan.pdf".into(),
+                web_url: "https://example.test/plan.pdf".into(),
+                web_dav_url: None,
+                etag: "etag".into(),
+                home_drive: false,
+            }),
+        });
+        let record = outbox_record(
+            "cloud",
+            "chat",
+            OutboxTarget::Flat,
+            None,
+            &outgoing,
+            sent_at(1),
+        )
+        .unwrap();
+        store.put_outbox(&record).unwrap();
+        let error = outgoing_for_replay(&record).unwrap_err();
+        settle_resend(&store, record, Err(error.clone()));
+        let rows = store.outbox_for_conversation("chat").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].state, OutboxState::Failed);
+        assert_eq!(rows[0].last_error.as_deref(), Some(error.as_str()));
+        assert_eq!(outgoing_of(&rows[0]).unwrap().files, outgoing.files);
+
+        outgoing.files[0].share_on_send = None;
+        let ordinary = outbox_record(
+            "ordinary",
+            "chat",
+            OutboxTarget::Flat,
+            None,
+            &outgoing,
+            sent_at(1),
+        )
+        .unwrap();
+        assert!(outgoing_for_replay(&ordinary).is_ok());
     }
 
     #[test]
