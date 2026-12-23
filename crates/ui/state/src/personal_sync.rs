@@ -48,6 +48,9 @@ pub(crate) const PERSONAL_CACHE_ACCOUNT_LIVE: &str = "personal.account.live";
 pub(crate) const PERSONAL_CACHE_USER: &str = "personal.user";
 /// Teams user id the current personal session reported.
 pub(crate) const PERSONAL_CACHE_USER_LIVE: &str = "personal.user.live";
+/// The account the next start names to Microsoft, and the Teams user it was seen with.
+const PERSONAL_LOGIN_HINT: &str = "personal.login_hint";
+const PERSONAL_LOGIN_HINT_USER: &str = "personal.login_hint.user";
 const META_DISPLAY_NAME: &str = "me_display_name";
 // "me_tenant_id" could hold another member tenant than the home one, before the home tenant
 // was told apart from them.
@@ -1641,6 +1644,7 @@ async fn remember_personal_cache_account(store: &Store, session: &Session, expec
         // later writes using stale identity metadata.
         let _ = store.set_meta(PERSONAL_CACHE_USER_LIVE, "");
     }
+    remember_login_hint(store, live_account, live_user.as_deref());
     bind_personal_cache_identity(store, live_account, live_user.as_deref());
 }
 
@@ -1716,11 +1720,36 @@ pub fn login_hint(store: &Store, context: &AccountContext) -> Option<String> {
     if let Some(account) = handoff.filter(|account| account.contains('@')) {
         return Some(account.to_owned());
     }
-    match meta_text(store, PERSONAL_CACHE_ACCOUNT_LIVE) {
-        Some(live) => live.contains('@').then_some(live),
-        None if meta_text(store, META_USER_ID).is_some() => None,
-        None => context.typed_email().map(str::to_owned),
+    if let Some(account) = meta_text(store, PERSONAL_LOGIN_HINT) {
+        return account.contains('@').then_some(account);
     }
+    let signed_in_before = [
+        PERSONAL_CACHE_ACCOUNT_LIVE,
+        PERSONAL_CACHE_USER_LIVE,
+        PERSONAL_LOGIN_HINT_USER,
+        META_USER_ID,
+    ]
+    .iter()
+    .any(|key| meta_text(store, key).is_some());
+    (!signed_in_before)
+        .then(|| context.typed_email().map(str::to_owned))
+        .flatten()
+}
+
+/// Keeps the name for the next start. A page that names nobody keeps the earlier name only for
+/// the same Teams user, and a page where nobody is signed in changes nothing.
+fn remember_login_hint(store: &Store, live_account: Option<&str>, live_user: Option<&str>) {
+    let account = match (live_account, live_user) {
+        (Some(account), _) => account,
+        (None, Some(user))
+            if meta_text(store, PERSONAL_LOGIN_HINT_USER).as_deref() != Some(user) =>
+        {
+            ""
+        }
+        (None, _) => return,
+    };
+    let _ = store.set_meta(PERSONAL_LOGIN_HINT, account);
+    let _ = store.set_meta(PERSONAL_LOGIN_HINT_USER, live_user.unwrap_or_default());
 }
 
 /// Binds the cache to the session that owns it. A cache that already names another user keeps
@@ -2202,11 +2231,12 @@ mod tests {
         let hint = |context: &AccountContext| login_hint(&store, context);
         assert_eq!(hint(&context).as_deref(), Some("grace@example.test"));
 
-        store.set_meta(META_USER_ID, "user-1").unwrap();
+        remember_login_hint(&store, None, None);
+        assert_eq!(hint(&context).as_deref(), Some("grace@example.test"));
+
+        store.set_meta(META_USER_ID, "user-ada").unwrap();
         assert_eq!(hint(&context), None);
-        store
-            .set_meta(PERSONAL_CACHE_ACCOUNT_LIVE, "ada@example.test")
-            .unwrap();
+        remember_login_hint(&store, Some("ada@example.test"), Some("user-ada"));
         assert_eq!(hint(&context).as_deref(), Some("ada@example.test"));
 
         context.personal_account = Some(" joan@example.test ".to_owned());
@@ -2214,6 +2244,28 @@ mod tests {
 
         context.context = TeamsContext::Work;
         assert_eq!(hint(&context), None);
+    }
+
+    #[test]
+    fn a_page_that_names_nobody_keeps_the_name_only_for_the_same_user() {
+        let store = Store::open_in_memory().unwrap();
+        let context = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: "grace@example.test".to_owned(),
+            personal_account: None,
+        };
+        remember_login_hint(&store, Some("ada@example.test"), Some("user-ada"));
+        remember_login_hint(&store, None, Some("user-ada"));
+        remember_login_hint(&store, None, None);
+        assert_eq!(
+            login_hint(&store, &context).as_deref(),
+            Some("ada@example.test")
+        );
+
+        remember_login_hint(&store, None, Some("user-grace"));
+        assert_eq!(login_hint(&store, &context), None);
+        remember_login_hint(&store, None, None);
+        assert_eq!(login_hint(&store, &context), None);
     }
 
     #[test]
