@@ -274,6 +274,28 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn another_preference_does_not_keep_an_unsaved_show_this_only(cx: &mut TestAppContext) {
+        use crate::call::calendar_prefs::load_calendar_prefs;
+        let (_app, calendar) = demo_calendar(cx);
+        calendar.update(cx, |state, cx| {
+            state.show_only_person_calendar("demo-mara", cx);
+            // The demo has no account that answers, so the choice stays on its way.
+            state.update_calendar_behaviour(|prefs| prefs.merge_people = true, cx);
+            assert!(state.calendar_prefs.own_hidden);
+            let kept = load_calendar_prefs(&state.store);
+            assert!(kept.merge_people && !kept.own_hidden);
+            // Saved: from now on it counts for the next start too.
+            assert!(!state.people_calendars.only_ended(1, false));
+            state.save_prefs();
+            assert!(load_calendar_prefs(&state.store).own_hidden);
+            // The X hides them for good.
+            state.show_own_calendars(cx);
+            state.hide_own_calendars(cx);
+            assert!(load_calendar_prefs(&state.store).own_hidden);
+        });
+    }
+
+    #[gpui_kit::test]
     fn an_org_keeps_one_calendar(cx: &mut TestAppContext) {
         let (app, first) = demo_calendar(cx);
         let second = cx.update(|cx| calendar(&app, cx));
