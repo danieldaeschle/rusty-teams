@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _};
@@ -49,6 +49,8 @@ pub enum GpuError {
     Timeout,
     #[error("frame layout the GPU path does not handle")]
     Layout,
+    #[error("GPU compositor is busy on another camera worker")]
+    Busy,
 }
 
 /// Whether the shaders can read `buffer`: they take rows in whole 4-byte words.
@@ -146,6 +148,8 @@ struct Shared {
     queue: wgpu::Queue,
     adapter_name: String,
     failed: Arc<AtomicBool>,
+    /// Non-blocking guard serializing GPU compose execution across overlapping camera workers.
+    compose_lock: Mutex<()>,
     matte: wgpu::ComputePipeline,
     cells: wgpu::ComputePipeline,
     prep: wgpu::ComputePipeline,
@@ -159,18 +163,26 @@ struct Shared {
 /// stays cached; a device that failed is made again on the next camera start.
 static SHARED: Mutex<Option<Result<Arc<Shared>, GpuError>>> = Mutex::new(None);
 
-fn shared() -> Result<Arc<Shared>, GpuError> {
-    let mut slot = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+fn open_or_reuse_shared<T>(
+    slot: &mut Option<Result<Arc<T>, GpuError>>,
+    is_healthy: impl Fn(&T) -> bool,
+    open: impl FnOnce() -> Result<T, GpuError>,
+) -> Result<(Arc<T>, bool), GpuError> {
     match slot.as_ref() {
-        Some(Ok(shared)) if shared.check().is_ok() => return Ok(shared.clone()),
+        Some(Ok(shared)) if is_healthy(shared) => return Ok((shared.clone(), true)),
         Some(Err(error @ (GpuError::Disabled | GpuError::NoAdapter(_)))) => {
             return Err(error.clone());
         }
         _ => {}
     }
-    let opened = Shared::open().map(Arc::new);
+    let opened = open().map(Arc::new);
     *slot = Some(opened.clone());
-    opened
+    opened.map(|shared| (shared, false))
+}
+
+fn shared() -> Result<(Arc<Shared>, bool), GpuError> {
+    let mut slot = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    open_or_reuse_shared(&mut slot, |shared| shared.check().is_ok(), Shared::open)
 }
 
 impl From<GpuError> for GpuComposeError {
@@ -181,7 +193,16 @@ impl From<GpuError> for GpuComposeError {
             GpuError::Device(message) => GpuComposeError::Device(message),
             GpuError::Timeout => GpuComposeError::Timeout,
             GpuError::Layout => GpuComposeError::Layout,
+            GpuError::Busy => GpuComposeError::Busy,
         }
+    }
+}
+
+fn try_lock_compose(lock: &Mutex<()>) -> Result<MutexGuard<'_, ()>, GpuError> {
+    match lock.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(TryLockError::WouldBlock) => Err(GpuError::Busy),
+        Err(TryLockError::Poisoned(poison)) => Ok(poison.into_inner()),
     }
 }
 
@@ -415,6 +436,7 @@ impl Shared {
             device,
             queue,
             failed,
+            compose_lock: Mutex::new(()),
         };
         shared.check()?;
         Ok(shared)
@@ -492,10 +514,10 @@ impl Shared {
 
 impl GpuEffects {
     pub fn new() -> Result<GpuEffects, GpuError> {
-        let gpu = shared()?;
+        let (gpu, reused) = shared()?;
         let open_info = GpuOpenInfo {
             adapter_name: gpu.adapter_name.clone(),
-            reused: false,
+            reused,
         };
         Ok(GpuEffects {
             gpu,
@@ -508,6 +530,10 @@ impl GpuEffects {
 
     pub fn adapter_name(&self) -> &str {
         &self.open_info.adapter_name
+    }
+
+    pub fn reused(&self) -> bool {
+        self.open_info.reused
     }
 
     pub fn mark_failed(&self) {
@@ -626,6 +652,11 @@ impl GpuEffects {
         }) {
             return Err(GpuError::Layout);
         }
+
+        // Prevent an overlapping camera worker (e.g. after a detached EffectsThread::drop)
+        // from submitting concurrently onto the same shared wgpu::Queue.
+        let shared = self.gpu.clone();
+        let _compose_guard = try_lock_compose(&shared.compose_lock)?;
 
         // The matte and the cell means it and the planes have on the background grid.
         let settings = RefineSettings::default();

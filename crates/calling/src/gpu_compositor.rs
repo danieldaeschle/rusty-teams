@@ -278,7 +278,7 @@ impl GpuCompositorController {
     fn finish_open(&mut self, result: Result<Box<dyn GpuCompositor>, GpuComposeError>) {
         self.state = match result {
             Ok(gpu) => {
-                eprintln!("camera effects: composing on {}", gpu.adapter_name());
+                eprintln!("{}", activation_message(gpu.open_info()));
                 ControllerState::Ready(gpu)
             }
             Err(error) => {
@@ -286,6 +286,17 @@ impl GpuCompositorController {
                 ControllerState::Off
             }
         };
+    }
+}
+
+fn activation_message(info: &GpuOpenInfo) -> String {
+    if info.reused {
+        format!(
+            "camera effects: composing on {} (reused)",
+            info.adapter_name
+        )
+    } else {
+        format!("camera effects: composing on {}", info.adapter_name)
     }
 }
 
@@ -389,5 +400,25 @@ mod tests {
         }
         assert_eq!(opens.load(Ordering::SeqCst), 1);
         assert_eq!(composed.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn activation_message_distinguishes_fresh_open_from_reused_context() {
+        let fresh = GpuOpenInfo {
+            adapter_name: "Intel Arc".into(),
+            reused: false,
+        };
+        let reused = GpuOpenInfo {
+            adapter_name: "Intel Arc".into(),
+            reused: true,
+        };
+        assert_eq!(
+            activation_message(&fresh),
+            "camera effects: composing on Intel Arc"
+        );
+        assert_eq!(
+            activation_message(&reused),
+            "camera effects: composing on Intel Arc (reused)"
+        );
     }
 }

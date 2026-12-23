@@ -10,9 +10,36 @@ use crate::matte::refine;
 const WIDTH: usize = 648;
 const HEIGHT: usize = 362;
 
-fn gpu() -> Option<GpuEffects> {
+/// Serializes GPU hardware tests in this module so sibling test threads do not contend on
+/// `Shared::compose_lock` and trigger `GpuError::Busy` against each other.
+static GPU_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+struct TestGpu {
+    effects: GpuEffects,
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl std::ops::Deref for TestGpu {
+    type Target = GpuEffects;
+
+    fn deref(&self) -> &Self::Target {
+        &self.effects
+    }
+}
+
+impl std::ops::DerefMut for TestGpu {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.effects
+    }
+}
+
+fn gpu() -> Option<TestGpu> {
+    let lock = GPU_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     match GpuEffects::new() {
-        Ok(gpu) => Some(gpu),
+        Ok(effects) => Some(TestGpu {
+            effects,
+            _lock: lock,
+        }),
         Err(error) => {
             assert!(
                 std::env::var("CALLING_GPU_REQUIRED").ok().as_deref() != Some("1"),
@@ -265,9 +292,12 @@ fn transient_timeout_does_not_poison_device_and_recovers_on_next_frame() {
         &vec![0x5Au8; size],
         UPLOAD.union(wgpu::BufferUsages::COPY_SRC),
     );
-    let readback = effects
-        .pool
-        .get(&effects.gpu.device, "cells readback", size, READBACK);
+    let readback = effects.effects.pool.get(
+        &effects.effects.gpu.device,
+        "cells readback",
+        size,
+        READBACK,
+    );
     let mut encoder = effects
         .gpu
         .device
@@ -294,4 +324,108 @@ fn transient_timeout_does_not_poison_device_and_recovers_on_next_frame() {
         .compose(&mut gpu_buf, &mask(), None)
         .expect("GPU compose recovers after transient timeout");
     assert_close(&cpu, &gpu_buf);
+}
+
+#[test]
+fn compose_lock_contention_returns_busy_without_blocking() {
+    let lock = Arc::new(Mutex::new(()));
+    let guard = try_lock_compose(&lock).expect("unlocked compose lock succeeds");
+
+    let contender_lock = lock.clone();
+    let result = std::thread::spawn(move || try_lock_compose(&contender_lock).map(|_| ()))
+        .join()
+        .expect("contender thread finished");
+    assert!(matches!(result, Err(GpuError::Busy)));
+    assert_eq!(GpuComposeError::from(GpuError::Busy), GpuComposeError::Busy);
+
+    drop(guard);
+    assert!(try_lock_compose(&lock).is_ok());
+}
+
+#[test]
+fn overlapping_compose_on_shared_device_returns_busy_without_touching_frame() {
+    let Some(first) = gpu() else {
+        return;
+    };
+    let mut second = GpuEffects::new().expect("second camera start");
+    assert!(Arc::ptr_eq(&first.gpu, &second.gpu));
+
+    let guard = first
+        .gpu
+        .compose_lock
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let mut untouched = frame();
+    let before = untouched.data().0.to_vec();
+    let busy = second.compose(&mut untouched, &mask(), None);
+    assert!(matches!(busy, Err(GpuError::Busy)));
+    assert_eq!(untouched.data().0, before.as_slice());
+
+    drop(guard);
+    second
+        .compose(&mut untouched, &mask(), None)
+        .expect("compose succeeds once prior worker releases shared GPU lock");
+}
+
+#[test]
+fn shared_slot_reports_fresh_open_then_reuse_and_fresh_after_failure() {
+    let mut slot: Option<Result<Arc<AtomicBool>, GpuError>> = None;
+    let mut opens = 0usize;
+
+    let (first, first_reused) = open_or_reuse_shared(
+        &mut slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            opens += 1;
+            Ok(AtomicBool::new(true))
+        },
+    )
+    .expect("first open succeeds");
+    assert!(!first_reused);
+    assert_eq!(opens, 1);
+
+    let (second, second_reused) = open_or_reuse_shared(
+        &mut slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            opens += 1;
+            Ok(AtomicBool::new(true))
+        },
+    )
+    .expect("second open reuses healthy slot");
+    assert!(second_reused);
+    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(opens, 1);
+
+    // Simulate device fault on the shared context; next open must rebuild and report reused = false.
+    first.store(false, Ordering::Relaxed);
+    let (third, third_reused) = open_or_reuse_shared(
+        &mut slot,
+        |healthy| healthy.load(Ordering::Relaxed),
+        || {
+            opens += 1;
+            Ok(AtomicBool::new(true))
+        },
+    )
+    .expect("third open rebuilds after failure");
+    assert!(!third_reused);
+    assert!(!Arc::ptr_eq(&first, &third));
+    assert_eq!(opens, 2);
+}
+
+#[test]
+fn linux_factory_reports_reused_on_subsequent_open() {
+    let Some(first) = gpu() else {
+        return;
+    };
+    let second = GpuEffects::new().expect("second camera start");
+    assert!(second.reused());
+    assert_eq!(second.open_info().adapter_name, first.adapter_name());
+    assert!(second.open_info().reused);
+
+    let via_factory = LinuxGpuCompositorFactory
+        .open()
+        .expect("factory open reuses shared GPU context");
+    assert!(via_factory.open_info().reused);
+    assert_eq!(via_factory.open_info().adapter_name, first.adapter_name());
 }

@@ -1110,6 +1110,49 @@ mod tests {
     }
 
     #[test]
+    fn busy_error_falls_back_to_cpu_without_counting_toward_timeouts_or_disabling_gpu() {
+        use crate::gpu_compositor::GpuComposeError;
+
+        let settings = Arc::new(BlurSettings::default());
+        let picture = crate::background::BackgroundPicture::from_rgb(vec![255; 12], 2, 2).unwrap();
+        settings.set_background(true, Some(Arc::new(picture)));
+        let factory = Arc::new(FakeGpuFactory::default());
+        {
+            let mut state = factory.state.lock().unwrap();
+            // 4 timeouts followed by 7 consecutive Busy frames (>5) must NOT disable GPU or mark failed.
+            for _ in 0..4 {
+                state
+                    .compose_results
+                    .push_back(Err(GpuComposeError::Timeout));
+            }
+            for _ in 0..7 {
+                state.compose_results.push_back(Err(GpuComposeError::Busy));
+            }
+            // Subsequent GPU frame still composes on GPU.
+            state.compose_results.push_back(Ok(200));
+        }
+        let clock = Arc::new(FakeClock::new());
+        let mut stage = EffectsStage::with_gpu_compositor(settings.clone(), factory.clone(), clock);
+        let left_half = || Mask::from_fn(16, 9, |x, _| if x < 0.5 { 1. } else { 0. }).into_tight();
+
+        for _ in 0..11 {
+            let fallback = stage.apply(camera_frame(), CameraMask::Ready(left_half()));
+            assert!(!settings.composed_on_gpu());
+            assert_eq!(fallback.data().0[0], 77);
+            assert!(fallback.data().0[63] > 220);
+        }
+
+        let recovered = stage.apply(camera_frame(), CameraMask::Ready(left_half()));
+        assert!(settings.composed_on_gpu());
+        assert!(recovered.data().0.iter().all(|&y| y == 200));
+
+        let state = factory.state.lock().unwrap();
+        assert_eq!(state.open_calls, 1);
+        assert_eq!(state.compose_calls, 12);
+        assert_eq!(state.mark_failed_calls, 0);
+    }
+
+    #[test]
     fn disabled_gpu_compositor_stays_permanently_on_cpu() {
         use crate::gpu_compositor::GpuComposeError;
 
