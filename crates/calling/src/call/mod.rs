@@ -1,6 +1,7 @@
 mod audio_switch;
 mod bots;
 mod commands;
+mod description_resend;
 mod escalation;
 mod media_ticks;
 mod mic_start;
@@ -25,6 +26,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use self::description_resend::{
+    DescriptionRequests, DescriptionResend, Refusal, on_refusal, resend_refused_descriptions,
+};
 use self::share_carry::{
     ShareCarry, carry_share_to_own_line, share_carry_failed, stop_carried_share,
 };
@@ -49,7 +53,9 @@ use crate::audio_io::{AudioMode, AudioSetup};
 use crate::background::{BackgroundChoice, BackgroundPicture};
 use crate::breakout::{self, RoomWatcher};
 use crate::callee_gate::{CalleeGate, EchoWatch, roster_has_callee};
-use crate::camera::{CameraDevice, list_cameras};
+use crate::camera::{
+    CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraDevice, CameraHotplug, list_cameras,
+};
 use crate::candidates::{SdpKind, is_udp_relay, negotiated_setup, with_candidates};
 use crate::captions::{
     BotAction, CAPTIONS_DATA_ID, CaptionEntry, CaptionFlow, CaptionState, CaptionStep,
@@ -68,7 +74,7 @@ use crate::health::{
 };
 use crate::hold::{
     HoldState, INACTIVE, MediaLine, accepted_modalities, direction_of, is_hold, keep_media_running,
-    offer_modalities, offer_sends_video, rewrite_directions, stop_sending_on,
+    offer_modalities, offer_sends_video, reject_line, rewrite_directions, stop_sending_on,
 };
 use crate::meeting_options::{self, OptionWrite};
 use crate::mic_processing::MicSettings;
@@ -109,9 +115,10 @@ use crate::sdp::{
 };
 use crate::send_control::{BitrateGovernor, RequestFilter, parse_request};
 use crate::signaling::{
-    Answer, Attached, Callee, Conversation, Invitation, InviteTarget, LeaveReason, MeetingTarget,
-    NegotiationFailure, Participant, Signaling, TenantRouting, chat_thread_id,
-    ensure_echo_bot_thread, escalation_answer_body, one_to_one_thread, renegotiation_body,
+    Answer, Attached, Callee, Conversation, DescriptionsAnswer, Invitation, InviteTarget,
+    LeaveReason, MeetingTarget, NegotiationFailure, Participant, Signaling, TenantRouting,
+    chat_thread_id, ensure_echo_bot_thread, escalation_answer_body, one_to_one_thread,
+    renegotiation_body,
 };
 use crate::software_audio::{SoftwareAudio, SoftwareAudioPlan};
 use crate::state::{CallSignal, CallState};
@@ -291,8 +298,11 @@ impl CallSpec {
         matches!(self, CallSpec::Meeting(_))
     }
 
+    /// A call that rings someone. `People` without callees is a group chat's own room: it
+    /// opens the room without inviting anyone, so there is no ringback and no unanswered
+    /// timeout, like a meeting.
     fn is_people(&self) -> bool {
-        matches!(self, CallSpec::People { .. })
+        matches!(self, CallSpec::People { callees, .. } if !callees.is_empty())
     }
 
     fn callee_count(&self) -> usize {
@@ -662,6 +672,7 @@ async fn drive(
         let outgoing_deadline = session.outgoing_deadline;
         let keep_alive_at = session.keep_alive_at;
         let share_carry_at = session.share_carry.deadline();
+        let description_resend_at = session.description_resend.deadline();
         let restart_at = media_probe.restart_at(
             session.restart_requested,
             session.restart_attempted,
@@ -711,6 +722,7 @@ async fn drive(
                 DriveWake::Callback(Incoming::Snapshot(snapshot))
             }
             Some(result) = session.echo_add_rx.recv(), if echo_add_pending => DriveWake::EchoAdd(result),
+            Some(refusal) = session.description_refusals.recv() => DriveWake::DescriptionRefused(refusal),
             Some(event) = session.current.events.recv() => DriveWake::Peer(event),
             Some(event) = next_peer_event(&mut session.next) => DriveWake::NextPeer(event),
             command = control.recv() => DriveWake::Command(command),
@@ -750,6 +762,9 @@ async fn drive(
             }
             _ = sleep_until(share_carry_at.unwrap_or_else(far_future)), if share_carry_at.is_some() => {
                 DriveWake::ShareCarry
+            }
+            _ = sleep_until(description_resend_at.unwrap_or_else(far_future)), if description_resend_at.is_some() => {
+                DriveWake::DescriptionResend
             }
         };
         let step = match wake {
@@ -1019,6 +1034,14 @@ async fn drive(
                 carry_share_to_own_line(&mut session, options, live, control, timeline).await;
                 setup::DriveStep::Stay
             }
+            DriveWake::DescriptionRefused(refusal) => {
+                on_refusal(&mut session, refusal, timeline);
+                setup::DriveStep::Stay
+            }
+            DriveWake::DescriptionResend => {
+                resend_refused_descriptions(&mut session, timeline);
+                setup::DriveStep::Stay
+            }
         };
         match step {
             setup::DriveStep::Stop => break,
@@ -1060,6 +1083,8 @@ enum DriveWake {
     OutgoingTimeout,
     KeepAlive,
     ShareCarry,
+    DescriptionRefused(Refusal),
+    DescriptionResend,
 }
 
 fn far_future() -> Instant {
@@ -2150,6 +2175,21 @@ mod tests {
         assert!(meeting.is_meeting() && !meeting.is_people());
     }
 
+    #[test]
+    fn a_group_room_without_callees_rings_nobody() {
+        let room = CallSpec::People {
+            callees: Vec::new(),
+            thread_id: "19:t@thread.v2".into(),
+        };
+        assert!(!room.is_people());
+        assert_eq!(room.callee_count(), 0);
+        let InviteTarget::People { callees, thread_id } = room.target() else {
+            panic!("a room keeps the chat thread");
+        };
+        assert!(callees.is_empty());
+        assert_eq!(thread_id, "19:t@thread.v2");
+    }
+
     #[tokio::test]
     async fn a_camera_switch_that_fails_at_once_stops_the_camera_and_reports_it() {
         let (mut handle, control) = crate::control::call_channel();
@@ -2317,6 +2357,7 @@ mod tests {
         CameraDevice {
             key: key.into(),
             name: "Camera".into(),
+            dshow_alias: None,
         }
     }
 

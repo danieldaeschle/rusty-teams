@@ -79,9 +79,10 @@ mod teams_quote;
 mod time_zone;
 mod translate_sync;
 mod translation;
+mod user_writes;
 mod youtube;
 
-pub use actions::OpenedPost;
+pub use actions::{OpenedPost, RecoveredChat, SentMessage};
 pub use activity_sync::stored_activity_feed;
 pub use adaptive_card::{
     ActionSplit, AdaptiveCard, CARD_THEME, CardAction, CardActionIcon, CardActionKind, CardColumn,
@@ -202,6 +203,7 @@ pub use preview::{
     LOOP_PREVIEW, PreviewEmoji, RECORDING_READY_PREVIEW, RECORDING_STARTED_PREVIEW,
     RECORDING_STOPPED_PREVIEW, TRANSCRIPT_PREVIEW, TextPreview, USER_ADDED_PREVIEW,
     USER_JOINED_PREVIEW, VIDEO_PREVIEW, is_event_preview, preview_text, preview_with_emoji,
+    search_message_preview,
 };
 pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};
@@ -220,7 +222,7 @@ pub use stored::{
     edit_preserved, editable_mention_inputs, files, files_from_attachments, images,
     linked_message_spans, linked_message_spans_with, mentions, mentions_whole_chat, message_quote,
     message_spans, preview_language, quote_html, quotes, reaction_summaries, reactions,
-    readable_text, translated_spans,
+    readable_text, set_quote_time_formatter, translated_spans,
 };
 pub use table::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
 pub use team_admin::{MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH};

@@ -4,11 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use app_base::account_context::{AccountContext, TeamsContext};
 use app_base::orgs::Orgs;
-use app_base::presence_link;
 use app_base::user_activity;
 use gpui_kit::*;
+use state::presence_link;
+use state::{account_context::AccountContext, account_context::TeamsContext};
 use store::Store;
 use store::account::Account;
 use tokio::sync::mpsc;
@@ -78,14 +78,14 @@ impl AccountSession {
                 personal_account: None,
             }
         } else if arguments.personal {
-            app_base::account_context::adopt_personal(&account, "")
+            state::account_context::adopt_personal(&account, "")
         } else if arguments.endpoint.is_some() {
             // `--endpoint` drives a browser the app does not manage, so there is no profile of
             // ours to migrate from: assume work rather than ask for an email an upgrade cannot
             // answer (ADR 0031).
-            app_base::account_context::load_or_assume_work_for_external_endpoint(&account)
+            state::account_context::load_or_assume_work_for_external_endpoint(&account)
         } else {
-            match app_base::account_context::load_or_detect_existing(&account) {
+            match state::account_context::load_or_detect_existing(&account) {
                 Some(account_context) => account_context,
                 None => {
                     needs_email_prompt = true;
@@ -104,14 +104,14 @@ impl AccountSession {
         #[cfg(windows)]
         let os_sso = arguments.demo
             || context == TeamsContext::Personal
-            || !app_base::account_context::os_sso_refused(&account);
+            || !state::account_context::os_sso_refused(&account);
         #[cfg(windows)]
         if !arguments.demo
             && arguments.database.is_none()
             && arguments.endpoint.is_none()
             && !os_sso
             && context == TeamsContext::Work
-            && !app_base::account_context::os_sso_profile_dropped(&account)
+            && !state::account_context::os_sso_profile_dropped(&account)
         {
             drop_work_profile(&account);
         }
@@ -137,7 +137,8 @@ impl AccountSession {
                 .map(|path| Orgs::load(&path))
                 .unwrap_or_default()
         };
-        let start_org = orgs.active_guest().cloned();
+        // The email prompt compares the typed email with the account of the home org's cache.
+        let start_org = orgs.active_guest().cloned().filter(|_| !needs_email_prompt);
         orgs.active = None;
         let store = if arguments.demo {
             let store = Store::open_in_memory().expect("in-memory store");
@@ -447,7 +448,7 @@ fn drop_work_profile(account: &Account) {
         app_base::diagnostics::record("os sso: the work profile could not be removed");
     } else {
         // Keep OS SSO off, but do not drop a fresh sign-in on every later start.
-        app_base::account_context::mark_os_sso_profile_dropped(account);
+        state::account_context::mark_os_sso_profile_dropped(account);
     }
 }
 
