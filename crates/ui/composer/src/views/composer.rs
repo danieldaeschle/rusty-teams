@@ -1474,10 +1474,12 @@ impl Composer {
             };
         match chatsvc::custom_emoji(glyph) {
             Some(_) if !into_code => {
-                self.pending_style = None;
+                let style = self.pending_style.take();
                 let before = self.draft.clone();
                 let end = self.draft.replace_with_custom_emoji(range, glyph);
                 self.finish_conversion(before, end, window, cx);
+                // The format switched on at the caret goes on after the emoji.
+                self.pending_style = style.map(|style| TypingStyle { at: end, ..style });
                 // Backspace removes the emoji, there is no typed text to bring back.
                 self.conversion = None;
                 self.schedule_draft_save(cx);
