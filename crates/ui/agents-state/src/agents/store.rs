@@ -1226,12 +1226,11 @@ pub fn load_runs(store: &Store) -> Vec<AgentRun> {
         .unwrap_or_default()
 }
 
-/// Keeps the last [`RUNS_HISTORY_LIMIT`] finished runs. A run whose stop is not confirmed, and
-/// the runs `kept_apart`, stay whatever their number and take none of those places.
+/// Keeps the last [`RUNS_HISTORY_LIMIT`] finished runs. A run with something left to do
+/// ([`AgentRun::is_settled`]), and the runs `kept_apart`, stay whatever their number and take none
+/// of those places.
 pub fn save_runs(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) {
-    let counted = |run: &AgentRun| {
-        run.is_finished() && !run.unconfirmed_stop && !kept_apart.contains(&run.id)
-    };
+    let counted = |run: &AgentRun| run.is_settled() && !kept_apart.contains(&run.id);
     let finished = runs.iter().filter(|&run| counted(run)).count();
     let mut skipped = finished.saturating_sub(RUNS_HISTORY_LIMIT);
     let kept: Vec<&AgentRun> = runs
@@ -1289,13 +1288,18 @@ mod tests {
     #[test]
     fn runs_kept_apart_take_no_place_in_the_history() {
         let store = Store::open_in_memory().unwrap();
-        // More stops not confirmed than the history holds, then a run kept apart and others.
-        let mut runs: Vec<AgentRun> = (0..60)
-            .map(|id| AgentRun {
-                unconfirmed_stop: true,
-                ..finished_run(id)
-            })
-            .collect();
+        // More runs with something left to do than the history holds, then a run kept apart and
+        // others.
+        let mut runs: Vec<AgentRun> = (0..60).map(finished_run).collect();
+        for unsettled in runs.chunks_mut(3) {
+            unsettled[0].unconfirmed_stop = true;
+            unsettled[1].renamed_from = vec!["launched".to_owned()];
+            unsettled[2].pending_prompt = Some("not sent".to_owned());
+            unsettled[2].state = crate::agents::runs::RunState::Failed {
+                message: "not sent".to_owned(),
+                log: Vec::new(),
+            };
+        }
         runs.extend((60..120).map(finished_run));
         save_runs(&store, &runs, &HashSet::from([60]));
         let loaded: Vec<u64> = load_runs(&store).iter().map(|run| run.id).collect();

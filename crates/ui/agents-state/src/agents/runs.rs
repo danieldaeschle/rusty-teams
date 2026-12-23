@@ -236,6 +236,15 @@ impl AgentRun {
         self.pending_prompt.is_some() && (self.is_running() || failed)
     }
 
+    /// It is over, and only history: not one whose stop is not confirmed, whose session is not
+    /// all stored under its new id (`renamed_from`), or that keeps what it was to send for Retry.
+    pub(super) fn is_settled(&self) -> bool {
+        self.is_finished()
+            && !self.unconfirmed_stop
+            && self.renamed_from.is_empty()
+            && !self.keeps_prompt()
+    }
+
     pub fn is_finished(&self) -> bool {
         !self.is_running()
     }
@@ -2136,14 +2145,12 @@ impl AgentRuns {
     }
 
     /// Keeps the last [`run_store::RUNS_HISTORY_LIMIT`] finished runs, as `save_runs` does. A run
-    /// whose stop is not confirmed stays, and so does one that keeps a saved wakeup for Retry,
-    /// and neither takes a place: without its run that wakeup would have to run again by
-    /// itself, and fail again while no one asked for it.
+    /// with something left to do stays (`AgentRun::is_settled`), and so does one that keeps a
+    /// saved wakeup for Retry, and neither takes a place: without its run that wakeup would have
+    /// to run again by itself, and fail again while no one asked for it.
     fn prune_finished(&mut self) {
         let carriers = self.wakeup_carriers();
-        let counted = |run: &AgentRun| {
-            run.is_finished() && !run.unconfirmed_stop && !carriers.contains(&run.id)
-        };
+        let counted = |run: &AgentRun| run.is_settled() && !carriers.contains(&run.id);
         let finished = self.runs.iter().filter(|&run| counted(run)).count();
         let mut excess = finished.saturating_sub(run_store::RUNS_HISTORY_LIMIT);
         let mut pruned = Vec::new();
@@ -3972,6 +3979,9 @@ pub(super) mod tests {
                     unconfirmed_stop: true,
                     ..finished_run(id)
                 }));
+                // Nor does one whose session is not all stored under its new id.
+                runs.runs[1].unconfirmed_stop = false;
+                runs.runs[1].renamed_from = vec!["launched".to_owned()];
                 // The run that asked for the wakeup, and the one it woke, which fails because
                 // that stop is still not confirmed.
                 runs.runs.push(AgentRun {
