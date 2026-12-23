@@ -537,6 +537,14 @@ impl CallEngine {
         });
     }
 
+    /// Gets a meeting join ready while the user still looks at the preview. It does not hold up
+    /// other calls, and nobody in the meeting sees it before the click.
+    pub fn prepare_meeting(&self, target: MeetingTarget) -> crate::PreparedCall {
+        let (prepared, control) = crate::PreparedCall::new();
+        self.start_call_on(CallSpec::Meeting(target), true, false, control);
+        prepared
+    }
+
     pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {
         let commands = self
             .inner
