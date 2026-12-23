@@ -136,7 +136,8 @@ struct PanelSessionRegistry {
     /// The store of the org each actor of `actors`, `recovering` and `left_unmarked` runs for:
     /// its processes are kept there, where the next start of that org looks.
     homes: HashMap<String, Arc<store::Store>>,
-    /// The session each live actor of any pane runs (one entry per actor), so a handoff can stop
+    /// The sessions each live actor of any pane ran, one entry each: a resumed session may go on
+    /// under another id, and the actor counts as holding the first one too. A handoff can stop
     /// every process that holds the session.
     live: Vec<(String, String, agents::PanelInterruptHandle)>,
     /// Native sessions currently executing an in-flight turn, mapped to `(owning pane, turn token)`
@@ -423,10 +424,13 @@ impl PanelSessionRegistry {
         session_id: &str,
         handle: agents::PanelInterruptHandle,
     ) {
-        self.live
-            .retain(|(_, _, known)| !known.same_session(&handle));
-        self.live
-            .push((agent_id.to_owned(), session_id.to_owned(), handle));
+        let known = self.live.iter().any(|(agent, session, known)| {
+            agent == agent_id && session == session_id && known.same_session(&handle)
+        });
+        if !known {
+            self.live
+                .push((agent_id.to_owned(), session_id.to_owned(), handle));
+        }
     }
 
     /// New chat starts. Other panes learn it once it is stored.
@@ -5963,6 +5967,12 @@ mod tests {
         registry.register_live("agent", "sid", other_pane.interrupt_handle());
         registry.register_live("agent", "sid", this_pane.interrupt_handle());
         let own = this_pane.interrupt_handle();
+
+        // The sibling's session went on under another id. It still holds the first one, and is
+        // registered once for each however often its turns name them.
+        registry.register_live("agent", "sid-2", other_pane.interrupt_handle());
+        registry.register_live("agent", "sid-2", other_pane.interrupt_handle());
+        assert_eq!(registry.live_handles("agent", "sid-2").len(), 1);
 
         // Even while the sibling actor is idle (not yet retiring), claiming the session shuts it
         // down immediately and returns it so the caller waits for it before resuming.
