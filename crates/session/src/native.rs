@@ -261,6 +261,11 @@ impl NativeHttp {
                 Ok((app, token))
             }
             Err(error) => {
+                // A forced lookup means the held token was refused. Without a fresh one, the next
+                // caller looks in the app cache again: Teams may have renewed the token itself.
+                if force_refresh {
+                    self.forget(scope);
+                }
                 let detail = describe_error(&error);
                 self.failed.lock().expect("failure lock").insert(
                     TokenKey::of(scope),
@@ -852,7 +857,8 @@ mod tests {
         server.await.unwrap();
         assert_eq!(answer.status, 0);
         assert!(!again, "{:?}", answer.body);
-        // nobody listens there anymore, so nothing was sent
+        // nobody listens there, so nothing was sent
+        let (_unused, address) = unused_port();
         let (answer, again) = post_to(address).await;
         assert_eq!(answer.status, 0);
         assert!(again, "{:?}", answer.body);
@@ -862,9 +868,7 @@ mod tests {
     async fn a_write_that_was_answered_with_a_redirect_is_not_sent_again() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let gone = closed.local_addr().unwrap();
-        drop(closed);
+        let (_unused, gone) = unused_port();
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut bytes = [0u8; 1024];
@@ -929,6 +933,25 @@ mod tests {
         )
     }
 
+    #[tokio::test]
+    async fn a_failed_forced_lookup_drops_the_refused_token() {
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("User.Read");
+        let in_an_hour = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let refused = token_expiring_at(in_an_hour);
+        native.keep(&scope, App::Teams, &refused, Duration::ZERO, false);
+        let lookup = || async { Err("no refresh token") };
+        let answer = native
+            .single_flight(&scope, true, Duration::ZERO, lookup, |_| None, |_| "shared")
+            .await;
+        assert_eq!(answer, Err("no refresh token"));
+        assert!(native.held(&scope, None).is_none());
+    }
+
     #[test]
     fn a_token_is_used_until_the_margin_before_it_expires() {
         let now = SystemTime::now()
@@ -967,6 +990,15 @@ mod tests {
             .unwrap();
         assert_eq!(answer.status, 200);
         assert!(server.await.unwrap().contains("content-length: 0"));
+    }
+
+    /// A port that refuses connections while the socket lives. A port that was only given back can
+    /// go to the listener of a test that runs at the same time.
+    fn unused_port() -> (tokio::net::TcpSocket, std::net::SocketAddr) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = socket.local_addr().unwrap();
+        (socket, address)
     }
 
     async fn read_request(socket: &mut tokio::net::TcpStream) -> String {
@@ -1048,9 +1080,7 @@ mod tests {
     #[tokio::test]
     async fn a_write_that_got_a_redirect_is_not_sent_again_when_the_next_hop_fails() {
         use tokio::io::AsyncWriteExt;
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let nowhere = closed.local_addr().unwrap();
-        drop(closed);
+        let (_unused, nowhere) = unused_port();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!(
             "http://{}/api/chatsvc/emea/v1/messages",
@@ -1076,9 +1106,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_host_that_can_not_be_reached_leaves_the_other_hosts_direct() {
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let blocked = format!("http://{}/presence", closed.local_addr().unwrap());
-        drop(closed);
+        let (_unused, address) = unused_port();
+        let blocked = format!("http://{address}/presence");
         let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
         let request = Request::get(&blocked);
         let answer = http

@@ -456,6 +456,15 @@ pub(crate) fn moves_the_chat(record: &MessageRecord) -> bool {
     roster_event(record).is_none_or(|roster| roster.change == RosterChange::Added)
 }
 
+/// [`moves_the_chat`] for the last message the chat listing names.
+pub(crate) fn listed_message_moves_the_chat(message: &Message) -> bool {
+    message
+        .event_detail
+        .as_ref()
+        .and_then(|detail| crate::roster_event::RosterEvent::from_graph(detail, None))
+        .is_none_or(|roster| roster.change == RosterChange::Added)
+}
+
 /// The line of an "added" event: someone who added only themselves joined the chat. The chat
 /// listing and the stored event both read it from the [`RosterEvent`], so they give the same line.
 /// A member named without an id is someone else, as a guest can be.

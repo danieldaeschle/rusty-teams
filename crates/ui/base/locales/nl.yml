@@ -275,6 +275,10 @@ settings:
     separate: "Gescheiden"
     density: Berichtdichtheid
     read_receipts: Leesbevestigingen
+    status_icons: "Statuspictogrammen voor berichten"
+    status_icons_detail: "Hoe je eigen berichten laten zien dat ze zijn verzonden en gezien"
+    status_icons_teams: "Teams (cirkel en oog)"
+    status_icons_ticks: "Vinkjes"
     message_actions: Berichtacties tonen bij rechtsklikken
     muted_section: Gedempte items in een eigen sectie tonen
     enter_to: Als je een bericht schrijft, druk op Enter om
@@ -329,6 +333,7 @@ sign_out:
   title: "Afmelden?"
   body: "%{app} wordt opnieuw gestart en verwijdert dit account van dit apparaat: de aanmelding, chats in de cache, concepten en app-instellingen. Je chats blijven in Teams."
   in_call: "Je bent nog in een gesprek. Als je je afmeldt, wordt het gesprek beëindigd."
+  other_account: "Als je je aanmeldt als %{typed}, wordt %{signed_in} eerst afgemeld op dit apparaat."
   demo: "Afmelden is niet beschikbaar in de demomodus."
   custom_session: "Afmelden is niet beschikbaar wanneer de app wordt uitgevoerd met --database of --endpoint."
   incomplete: "Afmelden is niet voltooid. Start de app opnieuw om het nog eens te proberen."
@@ -394,6 +399,7 @@ install:
 calls:
   notice:
     not_connected: Nog niet verbonden met Teams
+    already_in_call: "Je bent al in een gesprek"
     call_elsewhere: "Je bent al in een gesprek in een andere organisatie"
     read_only: Gesprekken staan uit in de alleen-lezenmodus
     not_callable: Dit chatgesprek kan niet worden gebeld
@@ -570,8 +576,7 @@ calls:
     room_available: "Beschikbaar"
     room_unavailable: "Niet beschikbaar"
     rooms_series_hint: "De beschikbaarheid geldt voor de eerste vergadering. Een ruimte kan een reeks zonder einddatum weigeren."
-    rooms_not_booked: "Vergadering gemaakt, maar de ruimten zijn mogelijk niet gereserveerd: alleen Outlook kan ze reserveren. %{url}"
-    teams_link_added: De koppeling naar de Teams-vergadering is toegevoegd
+    rooms_not_booked: "Vergadering gemaakt, maar in geen enkele Outlook-agenda opgeslagen. De ruimten zijn daarom mogelijk niet gereserveerd. %{url}"
 calendar:
   peek:
     all_day: Hele dag
@@ -634,6 +639,32 @@ calendar:
     add_calendar: Agenda toevoegen
     my_calendars: "Mijn agenda's"
     outlook_groups: Groepen
+    people_calendars: "Agenda's van personen"
+    show_this_only: "Alleen deze weergeven"
+    hide_calendar: "Deze agenda verbergen"
+    people_not_saved: "De wijziging is niet opgeslagen in je account."
+    person_not_loaded: "Deze agenda kan niet worden geladen."
+    color: "Kleur"
+    color_automatic: "Automatisch"
+    color_custom: "Aangepast"
+    color_hue: "Tint"
+    color_saturation: "Verzadiging"
+    color_brightness: "Helderheid"
+    move_up: "Omhoog"
+    move_down: "Omlaag"
+    move_to: "Verplaatsen naar"
+    rename_group: "Naam wijzigen"
+    delete_group: "Verwijderen"
+    delete_group_text: "De groep %{name} wordt verwijderd."
+    new_group: "Nieuwe agendagroep"
+    group_name: "Groepsnaam"
+    arrange_by_name: "Op naam rangschikken"
+    add_from_directory: "Toevoegen uit adreslijst"
+    add_from_directory_hint: "Selecteer personen uit je organisatie om hun agenda's te zien."
+    add_other_calendar: "Andere agenda's"
+    merge: "Samenvoegen"
+    merge_tip: "Alle geselecteerde agenda's in één weergave tonen"
+    split_tip: "Agenda's naast elkaar tonen"
     outlook_no_access: Geen toegang
     show_all: Alles tonen
     show_fewer: Minder tonen
@@ -696,7 +727,7 @@ agents:
     note: Agents krijgen het bericht, de afzender en maximaal 20 eerdere berichten. Er gaat niets naar Teams zonder jou.
     on_this_computer: OP DEZE COMPUTER
     scan_again: Opnieuw zoeken
-    no_cli_found: Er wacht geen Claude-, Copilot-, Codex-, Cursor- of Antigravity-CLI om te worden toegevoegd.
+    no_cli_found: Er wacht geen Claude-, Copilot-, Codex-, Cursor-, Antigravity-, DeepSeek Harness- of Hermes Agent-CLI om te worden toegevoegd.
     agents_header: AGENTS
     actions_header: ACTIES, IN DEZE VOLGORDE IN HET MENU
     write_with: Schrijven met
@@ -722,7 +753,7 @@ auth:
     loading_chats: Je chats laden
     syncing: Nieuwe berichten synchroniseren
     opening: "%{title} openen"
-    cannot_reach: Teams is niet bereikbaar, opnieuw proberen
+    cannot_reach: Teams is niet bereikbaar, er wordt opnieuw geprobeerd
     personal_account_unsupported: Persoonlijke Microsoft-accounts worden nog niet ondersteund. Meld je aan met een werk- of schoolaccount. De app controleert dit eens per minuut opnieuw.
   banner:
     connecting: Verbinden...
@@ -780,6 +811,9 @@ sidebar:
   rename_section: Sectie hernoemen
   move_up: Omhoog verplaatsen
   move_down: Omlaag verplaatsen
+  sort: Sorteren
+  sort_custom: Aangepast
+  sort_most_recent: Meest recent
   delete_section: Sectie verwijderen
   delete_section_title: "Sectie «%{name}» verwijderen?"
   delete_section_detail: Chats erin gaan terug naar Chats.

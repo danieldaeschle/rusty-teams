@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
 use super::mic_start::MicStart;
+use super::prepared::wait_for_click;
 use super::*;
+use crate::camera::CameraStart;
 use crate::mic_warm::WarmMicrophone;
+use crate::roster::{snapshot_counts, snapshot_is_partial};
 
 pub(super) enum DriveStep {
     Stay,
@@ -31,7 +34,9 @@ pub(super) struct DriveState {
     pub(super) remote_audio_received: bool,
     pub(super) local_video: LocalVideo,
     pub(super) camera_choice: DeviceChoice,
-    pub(super) media_description_request: u32,
+    pub(super) media_description_request: DescriptionRequests,
+    pub(super) description_refusals: mpsc::UnboundedReceiver<Refusal>,
+    pub(super) description_resend: DescriptionResend,
     pub(super) current: PeerSession,
     pub(super) signaling: Arc<Signaling>,
     pub(super) media_leg_id: String,
@@ -72,6 +77,7 @@ pub(super) struct DriveState {
     pub(super) capability: MeetingCapability,
     pub(super) previous_packets: u64,
     pub(super) ticks: u32,
+    pub(super) follow_streams_from_tick: u32,
     pub(super) host_cpu: std::collections::HashMap<u64, u64>,
     pub(super) segmentation_model: Option<&'static str>,
     pub(super) health_sampler: HealthSampler,
@@ -114,6 +120,7 @@ pub(super) struct DriveState {
     pub(super) share_pending: Option<ShareSource>,
     pub(super) portal_pending: Option<ShareKind>,
     pub(super) glare_resend: Option<GlareResend>,
+    pub(super) share_stop_dispatch_retry: Option<Instant>,
     pub(super) share_carry: ShareCarry,
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
@@ -265,6 +272,49 @@ impl DriveState {
     }
 }
 
+/// Opens the camera with its background, or goes on with the one from the join preview. Returns
+/// the choice the call keeps using.
+fn open_camera(
+    inner: &Inner,
+    options: &CallOptions,
+    start_camera: bool,
+    accept_mode: AcceptMode,
+    local_video: &mut LocalVideo,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) -> Result<DeviceChoice> {
+    let running_camera = control.running_camera.take().filter(|_| start_camera);
+    let shown_background =
+        running_camera.and_then(|camera| local_video.take_over_camera(camera, &options.camera));
+    if inner.config.wait_for_background && (start_camera || accept_mode == AcceptMode::Video) {
+        let background = control
+            .take_background()?
+            .unwrap_or(BackgroundChoice::Pending);
+        // Loading the same picture again would cover the camera for a moment.
+        if !matches!(&background, BackgroundChoice::Image(path) if shown_background.as_ref() == Some(path))
+        {
+            apply_background(background, local_video, control, timeline);
+        }
+    }
+    let camera_choice = match control.preview_camera.take() {
+        Some(binding) => {
+            let choice = DeviceChoice::Device(binding.key.clone());
+            local_video.bind_preview_camera(binding);
+            choice
+        }
+        _ => options.camera.clone(),
+    };
+    if local_video.camera_previewing() {
+        control.send(CallUpdate::Camera(true));
+    } else if start_camera {
+        match local_video.preview_camera(&camera_choice) {
+            Ok(()) => control.send(CallUpdate::Camera(true)),
+            Err(error) => timeline.record("camera preview failed", error.to_string()),
+        }
+    }
+    Ok(camera_choice)
+}
+
 #[allow(clippy::too_many_arguments, unused_mut)]
 pub(super) async fn prepare(
     inner: &Inner,
@@ -274,7 +324,7 @@ pub(super) async fn prepare(
     live: &mut Live,
     control: &mut CallControl,
 ) -> Result<DriveState> {
-    let own_mri = format!("8:orgid:{}", inner.identity.object_id);
+    let own_mri = inner.own_mri();
     control.send(CallUpdate::OwnIdentity {
         mri: own_mri.clone(),
     });
@@ -338,7 +388,7 @@ pub(super) async fn prepare(
     let (grant, selection) = control
         .until_hangup(async {
             tokio::join!(
-                inner.relay.grant(&inner.session),
+                inner.relay.grant_for(&inner.session, inner.config.personal),
                 inner.relay.resolve_host(&options.relay_host),
             )
         })
@@ -365,7 +415,7 @@ pub(super) async fn prepare(
         options.mic,
     );
     audio.set_track_enabled(false);
-    let mic = match warm_microphone {
+    let mut mic = match warm_microphone {
         _ if !audio.microphone_pending => MicStart::settled(),
         Some(warm) => MicStart::opening(warm),
         // The unmute of the join dialog can arrive during the requests above.
@@ -424,28 +474,25 @@ pub(super) async fn prepare(
     );
     local_video.attach_timeline(timeline.clone());
     local_video.attach_commands(control.command_sender());
-    let start_camera = options.start_camera;
-    if inner.config.wait_for_background && (start_camera || accept_mode == AcceptMode::Video) {
-        let background = control
-            .take_background()?
-            .unwrap_or(BackgroundChoice::Pending);
-        apply_background(background, &local_video, control, timeline);
+    if let Some(quality) = control.waiting_video_quality() {
+        local_video.set_video_quality(quality);
     }
-    let camera_choice = match control.preview_camera.take() {
-        Some(binding) => {
-            let choice = DeviceChoice::Device(binding.key.clone());
-            local_video.bind_preview_camera(binding);
-            choice
-        }
-        _ => options.camera.clone(),
-    };
-    if start_camera {
-        match local_video.preview_camera(&camera_choice) {
-            Ok(()) => control.send(CallUpdate::Camera(true)),
-            Err(error) => timeline.record("camera preview failed", error.to_string()),
-        }
+    let clicked = control.clicked.take();
+    let prepared = clicked.is_some();
+    let mut start_camera = options.start_camera;
+    let mut camera_choice = options.camera.clone();
+    if !prepared {
+        camera_choice = open_camera(
+            inner,
+            options,
+            start_camera,
+            accept_mode,
+            &mut local_video,
+            control,
+            timeline,
+        )?;
     }
-    let mut media_description_request = 1u32;
+    let (mut media_description_request, description_refusals) = DescriptionRequests::new(1);
 
     let wants_data_channel =
         options.data_channel && spec.as_ref().is_some_and(CallSpec::is_meeting);
@@ -553,7 +600,15 @@ pub(super) async fn prepare(
                     let subscribed = control
                         .until_hangup(signaling.subscribe_meeting(&participant, &links, meeting))
                         .await??;
-                    setup_step(control, signaling.join_meeting(&subscribed, &invitation)).await?
+                    let join = Box::pin(signaling.join_meeting(&subscribed, &invitation, prepared));
+                    if prepared {
+                        // A join cut off half way would stay in the meeting: finish it, then leave.
+                        timeout(SETUP_STEP_TIMEOUT, join).await.map_err(|_| {
+                            Error::Signaling("Teams did not answer in time".into())
+                        })??
+                    } else {
+                        setup_step(control, join).await?
+                    }
                 }
                 _ => setup_step(control, signaling.create_conversation(&invitation)).await?,
             };
@@ -561,7 +616,7 @@ pub(super) async fn prepare(
             if spec.is_people() || matches!(spec, CallSpec::Echo) {
                 control.send(CallUpdate::Progress(Progress::Calling));
             }
-            if let Some(audio) = live.audio.as_ref() {
+            if let Some(audio) = live.audio.as_ref().filter(|_| !prepared) {
                 audio.open_playout();
             }
             if spec.is_people() {
@@ -734,6 +789,34 @@ pub(super) async fn prepare(
         }
     };
     let remote = live.remote.clone().expect("remote call set above");
+    if let Some(clicked) = clicked {
+        let now = Box::pin(wait_for_click(control, &mut callbacks, clicked, timeline)).await?;
+        start_camera = now.camera != CameraStart::Off;
+        options.camera = now.choice;
+        match now.camera {
+            CameraStart::Running(camera) => control.hand_over_camera(camera),
+            CameraStart::Preview(binding) => control.bind_preview_camera(binding),
+            CameraStart::Off | CameraStart::Saved => {}
+        }
+        if let Some(quality) = control.waiting_video_quality() {
+            local_video.set_video_quality(quality);
+        }
+        camera_choice = open_camera(
+            inner,
+            options,
+            start_camera,
+            accept_mode,
+            &mut local_video,
+            control,
+            timeline,
+        )?;
+        if mic.pending() && control.unmute_waits() {
+            mic = MicStart::opening(WarmMicrophone::start(&options.input));
+        }
+        if let Some(audio) = live.audio.as_ref() {
+            audio.open_playout();
+        }
+    }
     live.broker_running.store(true, Ordering::SeqCst);
     live.broker = Some(tokio::spawn(poll_broker(
         signaling.clone(),
@@ -757,15 +840,23 @@ pub(super) async fn prepare(
     if muted {
         control.send(CallUpdate::Muted(true));
     }
-    match setup_step(
-        control,
-        signaling.update_endpoint_state(&conversation, &participant, initial.endpoint_is_muted),
-    )
-    .await
-    {
-        Err(Error::Cancelled) => return Err(Error::Cancelled),
-        Err(error) => timeline.record("updateEndpointState failed", error.to_string()),
-        Ok(()) => {}
+    if prepared {
+        setup_step(
+            control,
+            signaling.enter_prepared(&conversation, &participant, initial.endpoint_is_muted),
+        )
+        .await?;
+    } else {
+        match setup_step(
+            control,
+            signaling.update_endpoint_state(&conversation, &participant, initial.endpoint_is_muted),
+        )
+        .await
+        {
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(error) => timeline.record("updateEndpointState failed", error.to_string()),
+            Ok(()) => {}
+        }
     }
 
     // Only the menus need these lists, so they wait until the voice is signaled.
@@ -787,18 +878,29 @@ pub(super) async fn prepare(
     let mut next: Option<NextPeer> = None;
     let mut roster = Roster::for_self(own_mri.clone());
     let roster_report = RosterReport::default();
-    if let Some(snapshot) = &conversation.roster
-        && roster.apply_snapshot(snapshot)
-    {
-        let entries = roster.entries();
+    if let Some(snapshot) = &conversation.roster {
+        let (listed, total) = snapshot_counts(snapshot);
+        let total = total.map_or_else(|| "?".to_owned(), |total| total.to_string());
+        let partial = if snapshot_is_partial(snapshot) {
+            ", partial: later updates may add people"
+        } else {
+            ""
+        };
         timeline.record(
-            "roster",
-            format!(
-                "{} participant(s) from the conversation answer",
-                entries.len()
-            ),
+            "roster answer",
+            format!("{listed} active listed of {total} in the meeting{partial}"),
         );
-        control.send(CallUpdate::Roster(entries));
+        if roster.apply_snapshot(snapshot) {
+            let entries = roster.entries();
+            timeline.record(
+                "roster",
+                format!(
+                    "{} participant(s) from the conversation answer",
+                    entries.len()
+                ),
+            );
+            control.send(CallUpdate::Roster(entries));
+        }
     }
     let mut lobby = false;
     let mut capability = MeetingCapability::default();
@@ -927,6 +1029,8 @@ pub(super) async fn prepare(
         local_video,
         camera_choice,
         media_description_request,
+        description_refusals,
+        description_resend: DescriptionResend::default(),
         current,
         signaling,
         media_leg_id,
@@ -966,6 +1070,7 @@ pub(super) async fn prepare(
         capability,
         previous_packets,
         ticks,
+        follow_streams_from_tick: 0,
         host_cpu,
         segmentation_model,
         health_sampler,
@@ -1008,6 +1113,7 @@ pub(super) async fn prepare(
         share_pending,
         portal_pending,
         glare_resend,
+        share_stop_dispatch_retry: None,
         share_carry: ShareCarry::Idle,
         deferred_changes,
         remote_direct_share,

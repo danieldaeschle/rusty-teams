@@ -669,6 +669,10 @@ impl Display for CameraInfo {
     }
 }
 
+// rusty-teams patch: `KnownCameraControl::Other` id that asks the system for a person mask per frame
+// (`ControlValueSetter::Boolean`). Setting it fails on cameras without one.
+pub const PERSON_MASK_CONTROL: u128 = 0x7275_7374_7974_6561_6d73_6d61_736b;
+
 /// The list of known camera controls to the library. <br>
 /// These can control the picture brightness, etc. <br>
 /// Note that not all backends/devices support all these. Run [`supported_camera_controls()`](crate::traits::CaptureBackendTrait::camera_controls) to see which ones can be set.

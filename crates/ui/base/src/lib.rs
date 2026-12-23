@@ -26,6 +26,7 @@ mod locale_catalogs;
 pub mod native_dumps;
 pub mod open_link;
 pub mod orgs;
+pub mod os_version;
 pub mod regional;
 pub mod release_feed;
 pub mod release_signature;
@@ -38,6 +39,7 @@ pub mod ui_locale;
 pub mod updater;
 pub mod user_activity;
 pub mod version;
+pub mod wake;
 pub mod window_focus;
 
 pub const APP_NAME: &str = "Rusty Teams";

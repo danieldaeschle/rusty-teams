@@ -17,17 +17,21 @@ pub enum MessageScroll {
 }
 
 impl ConversationView {
+    /// False while a tab, the new-chat page or the empty notes page takes the place of the rows.
+    pub(super) fn shows_messages(&self) -> bool {
+        self.current.is_some()
+            && !self.draft_active
+            && !self.shared_active()
+            && !self.recap_active()
+            && self.notes_space().is_none()
+    }
+
     /// Scrolls the open message, thread or post list as the wheel would: an open
     /// reaction list closes, and reaching the loading row at either end loads more.
     /// Top is the top of the loaded rows, so one Home in a long chat shows the
     /// loading row and older history comes in from there.
     pub fn scroll_messages(&mut self, scroll: MessageScroll, cx: &mut Context<Self>) {
-        if self.current.is_none()
-            || self.draft_active
-            || self.shared_active()
-            || self.recap_active()
-            || self.notes_space().is_some()
-        {
+        if !self.shows_messages() {
             return;
         }
         self.close_reaction_details(cx);

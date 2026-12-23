@@ -384,6 +384,50 @@ fn sections(version: i64, custom: &[(&str, &[&str])], pinned: &[&str]) -> Value 
 }
 
 #[tokio::test]
+async fn a_412_body_missing_a_folder_falls_back_to_a_fresh_read() {
+    // Seen on write answers: a state left with only the target section, without the partial flag.
+    let mock = Mock::new(vec![
+        (200, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (412, sections(15, &[("t~u~B", &[])], &[])),
+        (200, sections(20, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (200, sections(21, &[("t~u~A", &[]), ("t~u~B", &["c"])], &[])),
+    ]);
+    pins(&mock)
+        .move_to_folder("c", "t~u~B", None)
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests[2].0, "GET");
+    let retry = requests[3].2.as_ref().unwrap();
+    assert_eq!(retry["folderHierarchyVersion"], 20);
+    let actions: Vec<&str> = retry["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|action| action["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["AddItem", "RemoveItem"]);
+
+    // A conflict answer no newer than the state the write used cannot settle it either.
+    let mock = Mock::new(vec![
+        (200, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (412, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (200, sections(20, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (200, sections(21, &[("t~u~A", &[]), ("t~u~B", &["c"])], &[])),
+    ]);
+    pins(&mock)
+        .move_to_folder("c", "t~u~B", None)
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests[2].0, "GET");
+    assert_eq!(
+        requests[3].2.as_ref().unwrap()["folderHierarchyVersion"],
+        20
+    );
+}
+
+#[tokio::test]
 async fn move_to_folder_adds_then_removes_from_the_current_folder_in_one_request() {
     let mock = Mock::new(vec![
         (200, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
@@ -639,6 +683,22 @@ async fn folder_move_rereads_an_answer_that_lacks_other_folders() {
 }
 
 #[tokio::test]
+async fn folder_move_rereads_an_answer_that_drops_a_folder_sort() {
+    let mut before = sections(10, &[("t~u~A", &[])], &[]);
+    before["conversationFolders"][0]["sortType"] = json!("MostRecent");
+    let mut reread = sections(11, &[("t~u~A", &[])], &["c"]);
+    reread["conversationFolders"][0]["sortType"] = json!("MostRecent");
+    let mock = Mock::new(vec![
+        (200, before),
+        (200, sections(11, &[("t~u~A", &[])], &["c"])),
+        (200, reread),
+    ]);
+    let state = pins(&mock).move_to_folder("c", FOLDER, None).await.unwrap();
+    assert_eq!(sent(&mock).len(), 3);
+    assert_eq!(state.folders[0].sort_type.as_deref(), Some("MostRecent"));
+}
+
+#[tokio::test]
 async fn folder_move_rereads_a_partial_412_body_before_the_retry() {
     let full = |version| sections(version, &[("t~u~A", &[]), ("t~u~B", &[])], &[]);
     let mut partial = sections(11, &[("t~u~B", &[])], &[]);
@@ -687,6 +747,61 @@ async fn rename_or_delete_of_a_system_folder_sends_nothing() {
     assert!(matches!(rename, Error::SystemFolder(_)));
     assert!(matches!(delete, Error::SystemFolder(_)));
     assert_eq!(sent(&mock).len(), 2);
+}
+
+#[tokio::test]
+async fn folder_sort_puts_only_the_sort_type_and_the_lock_on_the_folder_url() {
+    let mut sorted = sections(11, &[], &[]);
+    sorted["conversationFolders"][0]["sortType"] = json!("MostRecent");
+    let mock = Mock::new(vec![
+        (200, sections(10, &[], &[])),
+        (200, json!({})),
+        (200, sorted),
+    ]);
+    let state = pins(&mock)
+        .set_folder_sort(FOLDER, "MostRecent")
+        .await
+        .unwrap();
+    assert_eq!(state.folders[0].sort_type.as_deref(), Some("MostRecent"));
+    let requests = sent(&mock);
+    assert_eq!(requests[1].0, "PUT");
+    assert_eq!(
+        requests[1].1,
+        format!("{FOLDER_URL}/{FOLDER}{FOLDER_QUERY}")
+    );
+    assert_eq!(
+        requests[1].2,
+        Some(json!({
+            "folderHierarchyVersion": 10,
+            "supportsAdditionalSystemGeneratedFolders": true,
+            "supportsSliceItems": true,
+            "sortType": "MostRecent",
+        }))
+    );
+    assert_eq!(requests[2].0, "GET");
+}
+
+#[tokio::test]
+async fn folder_sort_of_the_chats_section_sends_nothing() {
+    let mock = Mock::new(vec![(200, folders(10, &[]))]);
+    let error = pins(&mock)
+        .set_folder_sort("t~u~Recent", "MostRecent")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::SystemFolder(_)));
+    assert_eq!(sent(&mock).len(), 1);
+}
+
+#[tokio::test]
+async fn folder_sort_already_set_sends_nothing() {
+    let mut sorted = sections(10, &[("t~u~A", &[])], &[]);
+    sorted["conversationFolders"][1]["sortType"] = json!("UserDefinedCustomOrder");
+    let mock = Mock::new(vec![(200, sorted)]);
+    pins(&mock)
+        .set_folder_sort("t~u~A", "UserDefinedCustomOrder")
+        .await
+        .unwrap();
+    assert_eq!(sent(&mock).len(), 1);
 }
 
 #[tokio::test]

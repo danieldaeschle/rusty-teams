@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 from code_changed import needs_tests
 
@@ -22,8 +23,19 @@ MACOS_JOBS = ("macOS check",)
 MAX_FILES = 300
 
 
-def gh_api(path: str):
-    return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
+API_TRIES = 4
+
+
+def gh_api(path: str, run=subprocess.run, sleep=time.sleep):
+    """The API answers a request with an error now and then; that alone must not turn main red."""
+    for attempt in range(1, API_TRIES + 1):
+        try:
+            return json.loads(run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
+        except subprocess.CalledProcessError as error:
+            print(f"gh api {path}: {error.stderr}", file=sys.stderr)
+            if attempt == API_TRIES:
+                raise
+            sleep(5 * attempt)
 
 
 def tested_commits(runs: list[dict], run_id: int, jobs_of) -> tuple[str | None, str | None]:

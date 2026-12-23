@@ -135,6 +135,9 @@ impl Composer {
                 if composer.draft_writes.issued == sequence {
                     composer.saved_images = fingerprint.filter(|_| saved);
                 }
+                if saved && composer.draft_writes.issued == sequence {
+                    composer.draft_save = None;
+                }
                 if DraftWrites::latest(&check, sequence) {
                     composer
                         .app
@@ -213,6 +216,9 @@ impl Composer {
         };
         let saved = self.write_draft_now(write, cx);
         self.saved_images = fingerprint.filter(|_| saved);
+        if saved {
+            self.draft_save = None;
+        }
         saved
     }
 
@@ -275,7 +281,8 @@ impl Composer {
 
     /// Reloads the stored draft for the current conversation if an external writer changed it.
     pub fn reload_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.draft_save.is_some() {
+        // A stored draft has no files: loading it would take the attached ones away.
+        if self.draft_save.is_some() || self.tray.has_chips() {
             return;
         }
         let Some(key) = self.draft_key() else {

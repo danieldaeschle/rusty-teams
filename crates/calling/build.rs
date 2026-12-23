@@ -3,14 +3,24 @@ use std::io::Write as _;
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(embedded_onnxruntime)");
     println!("cargo::rerun-if-env-changed=CALLING_ONNXRUNTIME_DLL");
-    let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
-    let Some(library) = std::env::var_os("CALLING_ONNXRUNTIME_DLL").filter(|_| windows) else {
+    println!("cargo::rerun-if-env-changed=CALLING_ONNXRUNTIME_SO");
+    let (env_var, output_name) = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("windows") => ("CALLING_ONNXRUNTIME_DLL", "onnxruntime.dll.deflate"),
+        Ok("linux") => ("CALLING_ONNXRUNTIME_SO", "libonnxruntime.so.deflate"),
+        _ => return,
+    };
+    let Some(library) = std::env::var_os(env_var).filter(|path| !path.is_empty()) else {
         return;
     };
     println!("cargo::rerun-if-changed={}", library.to_string_lossy());
-    let bytes = std::fs::read(&library).expect("CALLING_ONNXRUNTIME_DLL is readable");
-    let output = std::path::Path::new(&std::env::var("OUT_DIR").expect("out dir"))
-        .join("onnxruntime.dll.deflate");
+    let bytes = std::fs::read(&library).unwrap_or_else(|error| {
+        panic!(
+            "{env_var} ({}) is unreadable: {error}",
+            library.to_string_lossy()
+        )
+    });
+    let output =
+        std::path::Path::new(&std::env::var("OUT_DIR").expect("out dir")).join(output_name);
     let mut encoder = flate2::write::DeflateEncoder::new(
         std::fs::File::create(&output).expect("deflate output"),
         flate2::Compression::best(),

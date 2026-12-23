@@ -12,8 +12,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::ChatRecord;
-use teams_core::MentionCandidate;
 use teams_core::substrate_search::{SearchPerson, SearchSession};
+use teams_core::{MentionCandidate, PersonCandidate};
 
 use super::avatar::person_avatar;
 use super::switcher::clamp_highlight;
@@ -380,7 +380,7 @@ fn chip_already_chosen(
 
 fn demo_pick_for_address(address: &str) -> Option<Pick> {
     let user_id = crate::demo::user_id_for_address(address)?;
-    crate::demo::mention_candidates("", "")
+    crate::demo::mention_candidates("", "", None)
         .into_iter()
         .find_map(|candidate| {
             let pick = pick_from_candidate(candidate)?;
@@ -412,7 +412,12 @@ pub fn email_invite_pick(
     {
         return None;
     }
-    Some(Pick {
+    email_pick(email)
+}
+
+/// Somebody to invite by address alone, `None` when it is not one.
+pub fn email_pick(email: &str) -> Option<Pick> {
+    is_invite_address(email).then(|| Pick {
         user_id: format!("{EMAIL_INVITE_PREFIX}{email}"),
         name: email.to_owned(),
         mail: Some(email.to_owned()),
@@ -528,14 +533,18 @@ pub fn merge_remote(suggestions: Vec<Pick>, directory: Vec<Pick>) -> Vec<Pick> {
 
 fn pick_from_candidate(candidate: MentionCandidate) -> Option<Pick> {
     match candidate {
-        MentionCandidate::Person(person) => Some(Pick {
-            user_id: person.user_id,
-            name: person.display_name,
-            mail: person.mail,
-            aliases: Vec::new(),
-            organization: None,
-        }),
+        MentionCandidate::Person(person) => Some(pick_from_person(person)),
         _ => None,
+    }
+}
+
+pub(super) fn pick_from_person(person: PersonCandidate) -> Pick {
+    Pick {
+        user_id: person.user_id,
+        name: person.display_name,
+        mail: person.mail,
+        aliases: Vec::new(),
+        organization: None,
     }
 }
 
@@ -547,6 +556,8 @@ pub struct NewChatDraft {
     excluded: Vec<String>,
     form_field: bool,
     floating: bool,
+    /// Its people are being saved: nobody can be added or removed.
+    locked: bool,
     results_scroll: ScrollHandle,
     /// Where the field was drawn, for the floating list.
     bounds: Bounds<Pixels>,
@@ -588,6 +599,7 @@ impl NewChatDraft {
             excluded: Vec::new(),
             form_field: false,
             floating: false,
+            locked: false,
             results_scroll: ScrollHandle::new(),
             bounds: Bounds::default(),
             allow_email_invite: false,
@@ -634,6 +646,11 @@ impl NewChatDraft {
     pub fn excluding(mut self, user_ids: Vec<String>) -> Self {
         self.excluded = user_ids;
         self
+    }
+
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.locked = locked;
+        cx.notify();
     }
 
     pub fn chips(&self) -> &[Pick] {
@@ -820,7 +837,7 @@ impl NewChatDraft {
         if !query.is_empty() {
             if demo {
                 self.directory_ok = true;
-                self.remote = crate::demo::mention_candidates("", &query)
+                self.remote = crate::demo::mention_candidates("", &query, None)
                     .into_iter()
                     .filter_map(pick_from_candidate)
                     .collect();
@@ -990,6 +1007,9 @@ impl NewChatDraft {
     }
 
     fn add(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
         let demo = self.app.read(cx).mode.demo;
         let mut pick = pick;
         fill_pick_from_lookup(&mut pick, &self.remote, demo);
@@ -1015,7 +1035,7 @@ impl NewChatDraft {
     }
 
     fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.chips.len() {
+        if index < self.chips.len() && !self.locked {
             self.chips.remove(index);
             self.highlighted = 0;
             cx.emit(NewChatEvent::Changed);

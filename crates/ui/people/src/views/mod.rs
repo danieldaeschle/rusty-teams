@@ -4,9 +4,12 @@ pub mod channel_menu;
 pub mod chat_menu;
 pub mod new_chat;
 pub mod new_meeting_dialog;
+pub mod out_of_office_dialog;
 pub mod profile_card;
 pub mod room_field;
 pub mod switcher;
+mod switcher_people;
+mod switcher_rows;
 pub mod switcher_server;
 
 pub(crate) use app_ui_kit::widgets;

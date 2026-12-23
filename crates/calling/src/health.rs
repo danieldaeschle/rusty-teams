@@ -46,6 +46,10 @@ pub struct HealthSample {
     pub jitter_ms: f64,
     pub sent_kbps: f64,
     pub received_kbps: f64,
+    pub video_sent_kbps: f64,
+    pub video_fps: f64,
+    pub video_width: u32,
+    pub video_height: u32,
     pub limitation: Limitation,
 }
 
@@ -185,6 +189,10 @@ pub struct HealthCounters {
     pub packets_lost: u64,
     pub bytes_sent: u64,
     pub bytes_received: u64,
+    pub video_bytes_sent: u64,
+    pub video_frames_encoded: u64,
+    pub video_width: u32,
+    pub video_height: u32,
     pub jitter_ms: f64,
     pub round_trip_ms: f64,
     pub outbound_loss_percent: f64,
@@ -220,6 +228,13 @@ impl HealthSampler {
             jitter_ms: counters.jitter_ms,
             sent_kbps: kbps(counters.bytes_sent, before.bytes_sent),
             received_kbps: kbps(counters.bytes_received, before.bytes_received),
+            video_sent_kbps: kbps(counters.video_bytes_sent, before.video_bytes_sent),
+            video_fps: counters
+                .video_frames_encoded
+                .saturating_sub(before.video_frames_encoded) as f64
+                / seconds,
+            video_width: counters.video_width,
+            video_height: counters.video_height,
             limitation: counters.limitation,
         })
     }
@@ -252,6 +267,11 @@ pub fn health_from_stats(stats: &[RtcStats]) -> (HealthCounters, TransportDetail
             RtcStats::OutboundRtp(outbound) => {
                 counters.bytes_sent += outbound.sent.bytes_sent;
                 if outbound.stream.kind == "video" && outbound.outbound.active {
+                    counters.video_bytes_sent += outbound.sent.bytes_sent;
+                    counters.video_frames_encoded += u64::from(outbound.outbound.frames_encoded);
+                    counters.video_width = counters.video_width.max(outbound.outbound.frame_width);
+                    counters.video_height =
+                        counters.video_height.max(outbound.outbound.frame_height);
                     let limitation = limitation_of(outbound.outbound.quality_limitation_reason);
                     counters.limitation = counters.limitation.max_with(limitation);
                 }

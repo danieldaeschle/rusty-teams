@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{Row, params};
+use rusqlite::{Row, TransactionBehavior, params};
 
 use crate::error::Result;
 use crate::models::{ChatPreview, ChatRecord, MemberRecord};
@@ -27,19 +27,41 @@ const KEEPS_STORED_LINE: &str = "(excluded.preview_at < chats.preview_at
 
 impl Store {
     pub fn upsert_chats(&self, chats: &[ChatRecord]) -> Result<()> {
+        self.write_chats(chats, false).map(|_| ())
+    }
+
+    /// Like [`Store::upsert_chats`], and says whether [`Store::chat`] now reads any of the chats
+    /// differently. Bookkeeping it does not read, such as a listed departure, is not compared.
+    /// Each row is read right before and after its write in the write transaction, so a write
+    /// the app made meanwhile (a chat marked unread) cannot hide a change.
+    pub fn upsert_chats_changed(&self, chats: &[ChatRecord]) -> Result<bool> {
+        self.write_chats(chats, true)
+    }
+
+    fn write_chats(&self, chats: &[ChatRecord], compare: bool) -> Result<bool> {
         let mut connection = self.lock()?;
-        let transaction = connection.transaction()?;
+        // A comparing write reads first, so it reserves the writer before that read, as the
+        // message writes do.
+        let behavior = if compare {
+            TransactionBehavior::Immediate
+        } else {
+            TransactionBehavior::Deferred
+        };
+        let transaction = connection.transaction_with_behavior(behavior)?;
+        let mut changed = false;
         {
             let sql = format!(
                 "INSERT INTO chats (id, kind, title, member_summary, last_message_at, last_read_at, unread,
-                    last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, preview_at, picture_url)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14, ?16)
+                    last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, preview_at, picture_url,
+                    listed_departure_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14, ?16, CASE WHEN ?19 THEN ?5 END)
                  ON CONFLICT (id) DO UPDATE SET
                     kind = excluded.kind,
                     title = CASE WHEN excluded.title IN ('(only you)', 'Unknown User') AND chats.title NOT IN ('', '?', '(only you)', 'Unknown User')
                         THEN chats.title ELSE excluded.title END,
                     member_summary = excluded.member_summary,
-                    last_message_at = CASE WHEN ?15 THEN COALESCE((
+                    last_message_at = CASE WHEN ?19 THEN COALESCE(chats.last_message_at, excluded.last_message_at)
+                        WHEN ?15 THEN COALESCE((
                         SELECT MAX(created_at) FROM messages
                         WHERE conversation_id = excluded.id
                           AND (call_event_json IS NULL OR NOT json_valid(call_event_json)
@@ -51,8 +73,7 @@ impl Store {
                     last_read_at = CASE WHEN ?18 AND NOT COALESCE({older_listing}, FALSE) THEN excluded.last_read_at
                          ELSE COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
                          END,
-                    unread = CASE WHEN ?12 THEN chats.unread
-                        WHEN {older_listing} THEN chats.unread AND (
+                    unread = CASE WHEN ?12 OR {older_listing} THEN chats.unread AND (
                             chats.last_message_at IS NULL
                             OR COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at) IS NULL
                             OR chats.last_message_at > COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
@@ -68,7 +89,11 @@ impl Store {
                     last_message_sender_name = CASE WHEN ?13 OR {keeps_line} THEN chats.last_message_sender_name ELSE excluded.last_message_sender_name END,
                     last_message_deleted = CASE WHEN ?13 OR {keeps_line} THEN chats.last_message_deleted ELSE excluded.last_message_deleted END,
                     preview_at = CASE WHEN ?13 OR {keeps_line} THEN chats.preview_at ELSE excluded.preview_at END,
-                    picture_url = CASE WHEN ?17 THEN excluded.picture_url ELSE chats.picture_url END",
+                    picture_url = CASE WHEN ?17 THEN excluded.picture_url ELSE chats.picture_url END,
+                    listed_departure_at = CASE WHEN ?19
+                        THEN COALESCE(MAX(excluded.listed_departure_at, chats.listed_departure_at), chats.listed_departure_at, excluded.listed_departure_at)
+                        WHEN excluded.last_message_at >= chats.listed_departure_at THEN NULL
+                        ELSE chats.listed_departure_at END",
                 older_listing = OLDER_LISTING,
                 keeps_line = KEEPS_STORED_LINE,
             );
@@ -79,6 +104,11 @@ impl Store {
                 "INSERT INTO chat_members (chat_id, position, user_id, display_name) VALUES (?1, ?2, ?3, ?4)",
             )?;
             for chat in chats {
+                let before = if compare {
+                    read_chat(&transaction, &chat.id)?
+                } else {
+                    None
+                };
                 upsert.execute(params![
                     chat.id,
                     chat.kind,
@@ -98,6 +128,7 @@ impl Store {
                     chat.picture_url,
                     chat.picture_known,
                     chat.read_from_server,
+                    chat.keeps_stored_time,
                 ])?;
                 clear_members.execute([&chat.id])?;
                 for (position, member) in chat.members.iter().enumerate() {
@@ -108,9 +139,13 @@ impl Store {
                         member.display_name
                     ])?;
                 }
+                if compare {
+                    changed |= read_chat(&transaction, &chat.id)? != before;
+                }
             }
         }
-        Ok(transaction.commit()?)
+        transaction.commit()?;
+        Ok(changed)
     }
 
     pub fn chat_last_message_times(
@@ -128,6 +163,69 @@ impl Store {
             Ok((row.get::<_, String>(0)?, optional_from_millis(row.get(1)?)))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A chat's newest listed event: its time, or a departure or rename listed after it, which
+    /// keeps the chat at its time. Read, hidden or cleared up to here, the same listing does not
+    /// count the chat unread or bring it back.
+    pub fn newest_listed_at(&self, chat_id: &str) -> Result<Option<DateTime<Utc>>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT last_message_at, listed_departure_at FROM chats WHERE id = ?1",
+        )?;
+        let mut rows = statement.query_map([chat_id], |row| {
+            Ok(optional_from_millis(row.get(0)?).max(optional_from_millis(row.get(1)?)))
+        })?;
+        Ok(rows.next().transpose()?.flatten())
+    }
+
+    /// Per chat, the listed departure or rename it keeps its stored time for, or none.
+    pub fn chat_listed_departures(
+        &self,
+        chat_ids: &[String],
+    ) -> Result<HashMap<String, Option<DateTime<Utc>>>> {
+        if chat_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT id, listed_departure_at FROM chats WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let rows = statement.query_map([json_ids(chat_ids)], |row| {
+            Ok((row.get::<_, String>(0)?, optional_from_millis(row.get(1)?)))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Chats listed with a departure or rename newer than their time whose check for a message
+    /// sent before it is not done, with that listed time: newest first, at most `limit`.
+    pub fn chats_with_unchecked_departure(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(String, DateTime<Utc>)>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT id, listed_departure_at FROM chats
+             WHERE listed_departure_at > last_message_at
+               AND (departure_checked_at IS NULL OR departure_checked_at < listed_departure_at)
+             ORDER BY listed_departure_at DESC, id LIMIT ?1",
+        )?;
+        let chats = statement
+            .query_map([limit as i64], |row| {
+                Ok((row.get(0)?, from_millis(row.get(1)?)))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(chats)
+    }
+
+    /// The check for the departure listed at `listed_at` is done, or given up.
+    pub fn set_departure_checked(&self, chat_id: &str, listed_at: DateTime<Utc>) -> Result<()> {
+        let connection = self.lock()?;
+        connection.execute(
+            "UPDATE chats SET departure_checked_at = ?2 WHERE id = ?1",
+            params![chat_id, to_millis(listed_at)],
+        )?;
+        Ok(())
     }
 
     pub fn existing_chat_ids(&self, chat_ids: &[String]) -> Result<HashSet<String>> {
@@ -338,14 +436,18 @@ impl Store {
 
     pub fn chat(&self, chat_id: &str) -> Result<Option<ChatRecord>> {
         let connection = self.read()?;
-        let mut statement = connection
-            .prepare_cached(&format!("SELECT {CHAT_COLUMNS} FROM chats WHERE id = ?1"))?;
-        let mut chats = statement
-            .query_map([chat_id], chat_from_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        load_members(&connection, &mut chats)?;
-        Ok(chats.pop())
+        read_chat(&connection, chat_id)
     }
+}
+
+fn read_chat(connection: &rusqlite::Connection, chat_id: &str) -> Result<Option<ChatRecord>> {
+    let mut statement =
+        connection.prepare_cached(&format!("SELECT {CHAT_COLUMNS} FROM chats WHERE id = ?1"))?;
+    let mut chats = statement
+        .query_map([chat_id], chat_from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    load_members(connection, &mut chats)?;
+    Ok(chats.pop())
 }
 
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
@@ -370,6 +472,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
         last_event_system: false,
         keeps_stored_preview: false,
         without_last_message: false,
+        keeps_stored_time: false,
     })
 }
 

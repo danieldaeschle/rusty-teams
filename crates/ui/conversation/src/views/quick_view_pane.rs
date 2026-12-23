@@ -234,19 +234,13 @@ impl QuickViewPane {
                 }
                 let state = app.read(cx);
                 if state.quick_view != Some(QuickView::Saved) {
-                    this.selected_saved = None;
-                    if let Some(detail) = this.detail_conversation.take() {
-                        detail.update(cx, |view, cx| view.save_draft_now(cx));
-                    }
+                    this.hide_detail(cx);
                 } else if let Some((conversation_id, message_id)) = &this.selected_saved {
                     let still_saved = state.saved.items().iter().any(|item| {
                         &item.conversation_id == conversation_id && &item.message_id == message_id
                     });
                     if !still_saved {
-                        this.selected_saved = None;
-                        if let Some(detail) = this.detail_conversation.take() {
-                            detail.update(cx, |view, cx| view.save_draft_now(cx));
-                        }
+                        this.hide_detail(cx);
                     }
                 }
                 cx.notify();
@@ -270,13 +264,20 @@ impl QuickViewPane {
             return;
         }
         self.covered = covered;
+        self.cover_detail(cx);
+    }
+
+    /// The view stays: a reply begun under a channel post is stored nowhere else.
+    fn hide_detail(&mut self, cx: &mut Context<Self>) {
+        self.selected_saved = None;
+        self.cover_detail(cx);
+    }
+
+    /// A detail nobody sees must not mark its chat read, and hands its draft over.
+    fn cover_detail(&self, cx: &mut Context<Self>) {
+        let covered = self.covered || self.selected_saved.is_none();
         if let Some(detail) = &self.detail_conversation {
-            detail.update(cx, |view, cx| {
-                if covered {
-                    view.save_draft_now(cx);
-                }
-                view.set_covered(covered, cx);
-            });
+            detail.update(cx, |view, cx| view.set_covered(covered, cx));
         }
     }
 
@@ -351,6 +352,7 @@ impl QuickViewPane {
                 entity
             }
         };
+        self.cover_detail(cx);
         detail.update(cx, |view, cx| {
             view.show_saved_message(selection, message_id, root_id, window, cx);
         });

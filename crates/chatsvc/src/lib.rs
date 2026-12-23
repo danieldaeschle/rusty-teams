@@ -35,6 +35,7 @@ pub mod members;
 pub mod messages;
 pub mod messaging_policy;
 pub mod outlook_cloud_settings;
+pub mod outlook_people_calendars;
 pub mod personal;
 pub mod pins;
 pub mod post_follow;
@@ -72,11 +73,13 @@ pub use caldav::{
 };
 pub use calendar::{
     Attendee, AttendeeResponseCounts, BusyTime, Calendar, CalendarEvent, CalendarSource,
-    CreatedEvent, DialIn, EventAttendee, HomeCalendar, NewEvent, OtherCalendar, PersonSchedule,
-    Reminder, Repeat, Reply, ResponseType, ShowAs, apply_event_details, join_info_text,
-    meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
-    new_event_body_with_join, normalize_join_url, parse_calendar_events, parse_created_event,
-    parse_graph_events, same_meeting, strip_html, truncate_preview,
+    CreatedEvent, DialIn, EventAttendee, EventChange, EventOptions, EventReminder, HomeCalendar,
+    NewEvent, OtherCalendar, PersonSchedule, ProposedTime, Reminder, Repeat, Reply, ResponseType,
+    ScheduleItem, ShowAs, all_day_zone, apply_event_details, apply_event_schedule,
+    event_update_body, join_info_text, meet_now_join_url, merge_calendar_events,
+    missing_permission, new_event_body, new_event_body_with_join, normalize_join_url,
+    parse_calendar_events, parse_created_event, parse_graph_events, same_meeting, split_event_body,
+    strip_html, truncate_preview,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{
@@ -163,7 +166,7 @@ pub use team_admin::{
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
-pub use transcripts::{MeetingTranscript, TranscriptError, TranscriptTurn, Transcripts};
+pub use transcripts::{MeetingTranscript, Recording, TranscriptError, TranscriptTurn, Transcripts};
 pub use translate::{
     Language, MAX_TRANSLATE_BATCH, MessageLanguage, TranslateRequest, Translation,
     TranslationStatus, TranslationTrigger, Translator, language_code,

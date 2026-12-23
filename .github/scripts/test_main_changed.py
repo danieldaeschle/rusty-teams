@@ -1,7 +1,9 @@
+import subprocess
 import unittest
+from types import SimpleNamespace
 
 from code_changed import needs_tests
-from main_changed import MAX_FILES, changed_files, tested_commits
+from main_changed import API_TRIES, MAX_FILES, changed_files, gh_api, tested_commits
 
 
 def run(number, **jobs):
@@ -41,6 +43,26 @@ class TestedCommitsTests(unittest.TestCase):
 
     def test_nothing_tested_yet(self):
         self.assertEqual(tested(run(1, linux="failure")), (None, None))
+
+
+class ApiTests(unittest.TestCase):
+    def ask(self, failures):
+        calls = []
+
+        def run(command, **_):
+            calls.append(command)
+            if len(calls) <= failures:
+                raise subprocess.CalledProcessError(1, command, stderr="HTTP 502")
+            return SimpleNamespace(stdout='{"jobs": []}')
+
+        return gh_api("path", run=run, sleep=lambda _: None), len(calls)
+
+    def test_a_short_outage_is_tried_again(self):
+        self.assertEqual(self.ask(API_TRIES - 1), ({"jobs": []}, API_TRIES))
+
+    def test_a_lasting_error_still_fails(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.ask(API_TRIES)
 
 
 class ChangedFilesTests(unittest.TestCase):

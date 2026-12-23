@@ -98,6 +98,20 @@ struct MenuContext {
     summary: StateSummary,
 }
 
+fn out_of_office_line(status: &PresenceStatus) -> Option<String> {
+    status.out_of_office.then(|| {
+        match status
+            .out_of_office_note
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            Some(text) => text.to_owned(),
+            None => app_base::ui_locale::tr("state.presence.out_of_office"),
+        }
+    })
+}
+
 pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
     let person = state.directory.me.clone()?;
     let presence = state.directory.presence_of(&person.user_id);
@@ -242,6 +256,10 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                         .child(tr("status_menu.view_account"))
                         .child(menu_icon(IconName::ExternalLink).size(px(12.)))
                         .on_click(|_, _, cx| app_base::open_link::open_url(cx, VIEW_ACCOUNT_URL)),
+                )
+                .children(
+                    out_of_office_line(&state.own_status)
+                        .map(|text| line(text, theme::out_of_office())),
                 )
                 .children(
                     context
