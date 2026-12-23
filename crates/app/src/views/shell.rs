@@ -655,12 +655,14 @@ impl AppShell {
                 if matches!(event, AppEvent::Selection) {
                     this.drop_outdated_open_request(cx);
                     this.save_view_soon(cx);
+                    this.show_org_office(None, window, cx);
                     this.reopen_restored_thread(window, cx);
                     // After the thread of the last run is queued to reopen: one place, with it.
                     this.note_place_soon(cx);
                 }
                 if matches!(event, AppEvent::ShowConversation) {
                     this.leave_covering_page(cx);
+                    this.show_org_office(None, window, cx);
                 }
                 if matches!(event, AppEvent::Forward) {
                     this.open_forward_dialog(window, cx);
@@ -1456,6 +1458,13 @@ impl AppShell {
         if opens_conversation && covers_conversation(self.sidebar.read(cx).tab()) {
             self.show_selected_conversation(cx);
         }
+        // A person's chat closes the office itself, once it is found.
+        if !matches!(
+            event,
+            SwitcherEvent::PickPerson { .. } | SwitcherEvent::OpenLink(_) | SwitcherEvent::Close
+        ) {
+            self.show_org_office(None, window, cx);
+        }
         self.switcher = None;
         self.restore_focus(window, cx);
         if matches!(event, SwitcherEvent::FindInConversation) {
@@ -1674,6 +1683,10 @@ impl AppShell {
             }
             return;
         };
+        // The card can sit in a chat window of its own.
+        if !window.is_window_active() {
+            window.activate_window();
+        }
         if let Some(office) = &self.org_office {
             office.update(cx, |office, cx| office.show(person, cx));
             return;
@@ -2247,6 +2260,7 @@ impl Render for AppShell {
                 this.toggle_switcher("", Goal::FirstResult, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NewChat, window, cx| {
+                this.show_org_office(None, window, cx);
                 this.close_lightbox(window, cx);
                 this.state.update(cx, |state, cx| state.start_new_chat(cx));
             }))
@@ -2485,6 +2499,7 @@ impl Render for AppShell {
                     )),
             )
             .children(splash)
+            .children(self.org_office.clone())
             .children(self.email_prompt.clone())
             .children(self.lightbox.clone())
             .children(self.switcher.clone())
@@ -2495,7 +2510,6 @@ impl Render for AppShell {
             .children(self.shortcuts_dialog.clone())
             .children(self.agent_dialog.clone())
             .children(self.settings_dialog.clone())
-            .children(self.org_office.clone())
             .children(self.profile_card.clone())
             .child(self.in_app_notifications.clone())
             .child(crate::frame_log::probe("last"))

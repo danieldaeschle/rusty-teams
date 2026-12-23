@@ -1713,7 +1713,7 @@ pub(crate) mod frames {
 
     #[gpui_kit::test]
     fn the_org_office_seats_a_crowded_team_and_walks_between_rooms(cx: &mut TestAppContext) {
-        use crate::views::org_office::{DIALOG_TAG, DOOR_TAG, HEAD_TAG, desk_tag};
+        use crate::views::org_office::{DESKS_TAG, DIALOG_TAG, DOOR_TAG, HEAD_TAG, desk_tag};
         const LEA: &str = "demo-lea";
         const OMAR: &str = "demo-omar";
         const PRIYA: &str = "demo-priya";
@@ -1734,7 +1734,9 @@ pub(crate) mod frames {
         let desk = |visual: &mut VisualTestContext, index: usize| {
             visual.debug_bounds(Box::leak(desk_tag(index).into_boxed_str()))
         };
-        let team = app.read_with(&visual, |state, _| state.team_size(OMAR));
+        let team = app.read_with(&visual, |state, _| {
+            state.team_size(OMAR).map_or(0, |size| size.count)
+        });
         assert!(team > 40);
         collect(&mut visual, None);
         let lea = app.read_with(&visual, |state, _| match state.org_office_of(LEA) {
@@ -1746,14 +1748,20 @@ pub(crate) mod frames {
         let seat = desk(&mut visual, lea.expect("Lea in her team")).expect("Lea's desk");
         let dialog = visual.debug_bounds(DIALOG_TAG).expect("office drawn");
         assert!(seat.bottom() <= dialog.bottom(), "opens with Lea in view");
-        for (width, height) in [(640., 480.), (900., 700.), (1280., 800.)] {
+        for (width, height) in [(640., 320.), (640., 480.), (900., 700.), (1280., 800.)] {
             visual.simulate_resize(size(px(width), px(height)));
             collect(&mut visual, None);
             let dialog = visual.debug_bounds(DIALOG_TAG).expect("office drawn");
             assert!(dialog.left() >= px(0.) && dialog.right() <= px(width));
             assert!(dialog.top() >= px(0.) && dialog.bottom() <= px(height));
             let head = visual.debug_bounds(HEAD_TAG).expect("the manager's desk");
-            assert!(head.top() >= dialog.top() && head.bottom() <= dialog.bottom());
+            let head_scrolls = height < 440.;
+            assert!(head_scrolls || head.top() >= dialog.top() && head.bottom() <= dialog.bottom());
+            let floor = visual.debug_bounds(DESKS_TAG).expect("the desks");
+            assert!(
+                floor.size.height > px(100.),
+                "no room for desks at {height}"
+            );
             let desks: Vec<_> = (0..team)
                 .map(|index| desk(&mut visual, index).expect("a desk"))
                 .collect();
@@ -1777,6 +1785,18 @@ pub(crate) mod frames {
         visual.simulate_click(priya.center(), Default::default());
         collect(&mut visual, None);
         assert!(visual.debug_bounds(DOOR_TAG).is_some(), "back in her room");
+
+        // What opens later lies above the office and gives the focus back to it.
+        visual.update(|window, cx| {
+            window.dispatch_action(Box::new(crate::views::actions::OpenSwitcher), cx)
+        });
+        collect(&mut visual, None);
+        visual.simulate_keystrokes("escape");
+        collect(&mut visual, None);
+        assert!(
+            visual.debug_bounds(DIALOG_TAG).is_some(),
+            "only the switcher closed"
+        );
 
         visual.simulate_keystrokes("escape");
         collect(&mut visual, None);

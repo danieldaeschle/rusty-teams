@@ -62,6 +62,14 @@ pub fn user_direct_reports(user_id: &str) -> String {
     )
 }
 
+/// Enough to count a team.
+pub fn user_direct_report_ids(user_id: &str) -> String {
+    format!(
+        "{GRAPH}/v1.0/users/{}/directReports?$select=id",
+        segment(user_id)
+    )
+}
+
 pub fn places_rooms() -> String {
     format!("{GRAPH}/v1.0/places/microsoft.graph.room?$top=100")
 }

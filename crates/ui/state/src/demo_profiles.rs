@@ -49,6 +49,7 @@ fn base(id: &str, name: &str, title: &str, department: &str) -> PersonProfile {
         mobile_phone: Some("+49 151 5550 2000".to_owned()),
         manager: None,
         direct_reports: Vec::new(),
+        reports_extent: Default::default(),
         time_zone: Some("W. Europe Standard Time".to_owned()),
         availability: Some(Availability::Available),
         status_message: None,

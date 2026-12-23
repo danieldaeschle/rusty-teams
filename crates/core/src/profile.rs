@@ -1,7 +1,7 @@
 use chatsvc::{PresenceService, PresenceStatus, WorkLocation};
 use graph::{Graph, ProfileDetails};
 
-pub use graph::OrgPerson;
+pub use graph::{OrgPerson, ReportCount, ReportsExtent};
 
 use crate::engine::SyncEngine;
 use crate::error::Result;
@@ -23,6 +23,7 @@ pub struct PersonProfile {
     pub mobile_phone: Option<String>,
     pub manager: Option<OrgPerson>,
     pub direct_reports: Vec<OrgPerson>,
+    pub reports_extent: ReportsExtent,
     pub time_zone: Option<String>,
     pub availability: Option<Availability>,
     pub status_message: Option<String>,
@@ -40,6 +41,7 @@ impl PersonProfile {
             user,
             manager,
             direct_reports,
+            reports_extent,
         } = details;
         let user_principal_name =
             distinct_principal_name(user.mail.as_deref(), user.user_principal_name.as_deref());
@@ -57,6 +59,7 @@ impl PersonProfile {
             mobile_phone: user.mobile_phone,
             manager,
             direct_reports,
+            reports_extent,
             time_zone,
             availability: presence
                 .as_ref()
@@ -94,6 +97,7 @@ pub(crate) async fn load_profile(graph: &Graph, user_id: &str) -> Result<PersonP
             },
             manager: None,
             direct_reports: Vec::new(),
+            reports_extent: ReportsExtent::All,
         },
         Err(error) => return Err(error.into()),
     };
@@ -122,7 +126,14 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.person_profile(user_id).await
     }
 
-    pub async fn direct_report_counts(&self, user_ids: &[String]) -> Result<Vec<Option<usize>>> {
+    pub async fn direct_reports(&self, user_id: &str) -> Result<Vec<OrgPerson>> {
+        self.remote.direct_reports(user_id).await
+    }
+
+    pub async fn direct_report_counts(
+        &self,
+        user_ids: &[String],
+    ) -> Result<Vec<Option<ReportCount>>> {
         self.remote.direct_report_counts(user_ids).await
     }
 }
@@ -139,6 +150,7 @@ mod tests {
             user,
             manager: None,
             direct_reports: Vec::new(),
+            reports_extent: ReportsExtent::All,
         }
     }
 

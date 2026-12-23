@@ -3,12 +3,15 @@
 use std::sync::Arc;
 
 use gpui_kit::Context;
-use teams_core::OrgPerson;
+use teams_core::{OrgPerson, PersonProfile, ReportCount, ReportsExtent};
 
 use crate::app_state::{AppEvent, AppState};
 use crate::data::{Presence, PresenceKind, presence_kind_of};
 use crate::demo_profiles;
-use crate::profile_state::ProfileCache;
+use crate::profile_state::{ProfileCache, TeamLoad};
+
+/// Team sizes asked for at a time.
+const COUNT_GROUP: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrgRoom {
@@ -16,13 +19,15 @@ pub struct OrgRoom {
     /// The head's own manager, behind the door.
     pub above: Option<OrgPerson>,
     pub team: Vec<OrgPerson>,
+    /// The team goes on, only its first people are here.
+    pub more: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrgOffice {
     Loading,
-    /// The profile of this person could not be loaded.
-    Failed(String),
+    /// Who sits here could not be loaded.
+    Failed,
     /// The directory names neither a manager nor a team.
     Alone,
     Room(OrgRoom),
@@ -57,43 +62,65 @@ fn seated(mut team: Vec<OrgPerson>, me: Option<&str>) -> Vec<OrgPerson> {
 }
 
 pub fn org_office(focus: &str, profiles: &ProfileCache, me: Option<&str>) -> OrgOffice {
-    let entry = profiles.get(focus);
-    let Some(own) = entry.and_then(|entry| entry.profile.as_deref()) else {
-        return match entry {
-            Some(entry) if entry.failed && !entry.fetching => OrgOffice::Failed(focus.to_owned()),
-            _ => OrgOffice::Loading,
-        };
-    };
-    let as_person = |profile: &teams_core::PersonProfile| OrgPerson {
-        id: profile.user_id.clone(),
-        display_name: profile.display_name.clone(),
-        job_title: profile.job_title.clone(),
+    let own = match known(focus, profiles) {
+        Ok(own) => own,
+        Err(office) => return office,
     };
     if !own.direct_reports.is_empty() {
         return OrgOffice::Room(OrgRoom {
             head: as_person(own),
             above: own.manager.clone(),
             team: seated(own.direct_reports.clone(), me),
+            more: own.reports_extent != ReportsExtent::All,
         });
     }
-    let Some(manager) = own.manager.clone() else {
+    let Some(manager) = &own.manager else {
         return OrgOffice::Alone;
     };
-    let entry = profiles.get(&manager.id);
-    let (above, mut team) = match entry.and_then(|entry| entry.profile.as_deref()) {
-        Some(profile) => (profile.manager.clone(), profile.direct_reports.clone()),
-        // The manager is known by name, which is enough for a room of two.
-        None if entry.is_some_and(|entry| entry.failed && !entry.fetching) => (None, Vec::new()),
-        None => return OrgOffice::Loading,
+    let boss = match known(&manager.id, profiles) {
+        Ok(boss) => boss,
+        Err(office) => return office,
     };
+    let mut team = boss.direct_reports.clone();
     if !team.iter().any(|person| person.id == focus) {
         team.push(as_person(own));
     }
     OrgOffice::Room(OrgRoom {
-        head: manager,
-        above,
+        head: manager.clone(),
+        above: boss.manager.clone(),
         team: seated(team, me),
+        more: boss.reports_extent != ReportsExtent::All,
     })
+}
+
+fn as_person(profile: &PersonProfile) -> OrgPerson {
+    OrgPerson {
+        id: profile.user_id.clone(),
+        display_name: profile.display_name.clone(),
+        job_title: profile.job_title.clone(),
+    }
+}
+
+/// The profile once it says who is on the team, else what to show instead.
+fn known<'a>(user_id: &str, profiles: &'a ProfileCache) -> Result<&'a PersonProfile, OrgOffice> {
+    let Some(entry) = profiles.get(user_id) else {
+        return Err(OrgOffice::Loading);
+    };
+    let failed = match entry.profile.as_deref() {
+        Some(profile) if profile.reports_extent != ReportsExtent::Unknown => return Ok(profile),
+        Some(_) => entry.team == TeamLoad::Failed,
+        None => entry.failed && !entry.fetching,
+    };
+    Err(if failed {
+        OrgOffice::Failed
+    } else {
+        OrgOffice::Loading
+    })
+}
+
+/// "100+" when only the first people were counted.
+pub fn count_label(count: usize, more: bool) -> String {
+    format!("{count}{}", if more { "+" } else { "" })
 }
 
 impl AppState {
@@ -107,18 +134,41 @@ impl AppState {
         org_office(focus, &self.profiles, me)
     }
 
+    /// Forgets what failed around `focus`, so that walking in asks for it again.
+    pub fn retry_org_office(&mut self, focus: &str, cx: &mut Context<Self>) {
+        let manager = self.manager_of(focus);
+        let team = match self.org_office_of(focus) {
+            OrgOffice::Room(room) => room.team.into_iter().map(|person| person.id).collect(),
+            _ => Vec::new(),
+        };
+        for user_id in std::iter::once(focus.to_owned()).chain(manager).chain(team) {
+            let Some(entry) = self.profiles.get_mut(&user_id) else {
+                continue;
+            };
+            entry.failed = false;
+            if entry.team == TeamLoad::Failed {
+                entry.team = TeamLoad::Idle;
+            }
+            if entry.reports.is_none() {
+                entry.reports_asked = false;
+            }
+        }
+        self.load_org_office(focus, cx);
+    }
+
+    fn manager_of(&self, user_id: &str) -> Option<String> {
+        let profile = self.profiles.get(user_id)?.profile.as_ref()?;
+        Some(profile.manager.as_ref()?.id.clone())
+    }
+
     /// Asks for whatever the office of `focus` still lacks. Safe to call on every change:
-    /// nothing is asked twice, and a failed profile waits for a retry by hand.
+    /// nothing is asked twice, and what failed waits for `retry_org_office`.
     pub fn load_org_office(&mut self, focus: &str, cx: &mut Context<Self>) {
-        self.load_missing_profile(focus, cx);
-        let manager = self
-            .profiles
-            .get(focus)
-            .and_then(|entry| entry.profile.as_ref())
-            .filter(|profile| profile.direct_reports.is_empty())
-            .and_then(|profile| Some(profile.manager.as_ref()?.id.clone()));
-        if let Some(manager) = manager {
-            self.load_missing_profile(&manager, cx);
+        self.load_missing_team(focus, cx);
+        let has_no_team =
+            known(focus, &self.profiles).is_ok_and(|profile| profile.direct_reports.is_empty());
+        if has_no_team && let Some(manager) = self.manager_of(focus) {
+            self.load_missing_team(&manager, cx);
         }
         let OrgOffice::Room(room) = self.org_office_of(focus) else {
             return;
@@ -128,14 +178,46 @@ impl AppState {
         self.request_report_counts(room.team.into_iter().map(|person| person.id), cx);
     }
 
-    fn load_missing_profile(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        let untouched = self
-            .profiles
-            .get(user_id)
-            .is_none_or(|entry| entry.profile.is_none() && !entry.fetching && !entry.failed);
-        if untouched {
-            self.request_profile(user_id, false, cx);
+    fn load_missing_team(&mut self, user_id: &str, cx: &mut Context<Self>) {
+        let entry = self.profiles.entry(user_id.to_owned()).or_default();
+        let Some(profile) = &entry.profile else {
+            if !entry.fetching && !entry.failed {
+                self.request_profile(user_id, false, cx);
+            }
+            return;
+        };
+        if profile.reports_extent == ReportsExtent::All || entry.team != TeamLoad::Idle {
+            return;
         }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        entry.team = TeamLoad::Fetching;
+        let user_id = user_id.to_owned();
+        let asked = user_id.clone();
+        let answer = crate::runtime::spawn(async move { engine.direct_reports(&asked).await });
+        cx.spawn(async move |this, cx| {
+            let team = answer.await.ok().and_then(Result::ok);
+            this.update(cx, |state, cx| state.finish_team(&user_id, team, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn finish_team(&mut self, user_id: &str, team: Option<Vec<OrgPerson>>, cx: &mut Context<Self>) {
+        let entry = self.profiles.entry(user_id.to_owned()).or_default();
+        let (Some(team), Some(profile)) = (team, entry.profile.as_mut()) else {
+            entry.team = TeamLoad::Failed;
+            self.changed(cx);
+            return;
+        };
+        entry.team = TeamLoad::Idle;
+        let people = team.iter().map(|person| person.id.clone()).collect();
+        let profile = Arc::make_mut(profile);
+        profile.direct_reports = team;
+        profile.reports_extent = ReportsExtent::All;
+        self.request_avatars(people, cx);
+        self.changed(cx);
     }
 
     fn request_report_counts(
@@ -154,7 +236,10 @@ impl AppState {
         }
         if self.mode.demo {
             for user_id in wanted {
-                let count = demo_profiles::profile(&user_id).map(|it| it.direct_reports.len());
+                let count = demo_profiles::profile(&user_id).map(|profile| ReportCount {
+                    count: profile.direct_reports.len(),
+                    more: false,
+                });
                 let crowd = demo_profiles::support_profile(&user_id).map(Arc::new);
                 let entry = self.profiles.entry(user_id).or_default();
                 entry.reports = count;
@@ -166,34 +251,41 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        let ids = wanted.clone();
-        let answer = crate::runtime::spawn(async move { engine.direct_report_counts(&ids).await });
         cx.spawn(async move |this, cx| {
-            // Without the counts a team is still found by opening the person.
-            let Ok(Ok(counts)) = answer.await else {
-                return;
-            };
-            this.update(cx, |state, cx| {
-                for (user_id, count) in wanted.into_iter().zip(counts) {
-                    state.profiles.entry(user_id).or_default().reports = count;
+            // One group after the other, so a large team does not hold up the chats. Without a
+            // count a team is still found by opening the person.
+            for group in wanted.chunks(COUNT_GROUP) {
+                let (engine, ids) = (engine.clone(), group.to_vec());
+                let answer =
+                    crate::runtime::spawn(async move { engine.direct_report_counts(&ids).await });
+                let Ok(Ok(counts)) = answer.await else {
+                    continue;
+                };
+                let shown = this.update(cx, |state, cx| {
+                    for (user_id, count) in group.iter().zip(counts) {
+                        state.profiles.entry(user_id.clone()).or_default().reports = count;
+                    }
+                    state.changed(cx);
+                });
+                if shown.is_err() {
+                    return;
                 }
-                state.changed(cx);
-            })
-            .ok();
+            }
         })
         .detach();
     }
 
-    /// How many people report to this person, 0 while unknown.
-    pub fn team_size(&self, user_id: &str) -> usize {
-        self.profiles.get(user_id).map_or(0, |entry| {
-            entry
-                .profile
-                .as_ref()
-                .map(|profile| profile.direct_reports.len())
-                .or(entry.reports)
-                .unwrap_or(0)
-        })
+    /// How many people report to this person. `None` for nobody and while unknown.
+    pub fn team_size(&self, user_id: &str) -> Option<ReportCount> {
+        let entry = self.profiles.get(user_id)?;
+        let size = match &entry.profile {
+            Some(profile) => ReportCount {
+                count: profile.direct_reports.len(),
+                more: profile.reports_extent != ReportsExtent::All,
+            },
+            None => entry.reports?,
+        };
+        (size.count > 0).then_some(size)
     }
 
     /// The live presence, or what the profile said while there is none.
@@ -278,15 +370,36 @@ mod tests {
     }
 
     #[test]
-    fn failures_leave_a_room_of_two_or_a_retry() {
+    fn a_failure_is_never_shown_as_a_small_team() {
         let mut profiles = cache(&[DEMO_USER_ID]);
         profiles.extend([failed(PRIYA_ID)]);
-        let room = room(org_office(DEMO_USER_ID, &profiles, None));
-        assert_eq!((room.head.id.as_str(), room.team.len()), (PRIYA_ID, 1));
-        assert_eq!(
-            org_office(PRIYA_ID, &profiles, None),
-            OrgOffice::Failed(PRIYA_ID.to_owned())
-        );
+        assert_eq!(org_office(DEMO_USER_ID, &profiles, None), OrgOffice::Failed);
+        assert_eq!(org_office(PRIYA_ID, &profiles, None), OrgOffice::Failed);
+
+        let mut priya = demo_profiles::profile(PRIYA_ID).unwrap();
+        priya.direct_reports.clear();
+        priya.reports_extent = ReportsExtent::Unknown;
+        let entry = profiles.get_mut(PRIYA_ID).unwrap();
+        entry.failed = false;
+        entry.profile = Some(Arc::new(priya));
+        assert_eq!(org_office(PRIYA_ID, &profiles, None), OrgOffice::Loading);
+        profiles.get_mut(PRIYA_ID).unwrap().team = TeamLoad::Failed;
+        assert_eq!(org_office(PRIYA_ID, &profiles, None), OrgOffice::Failed);
+    }
+
+    #[test]
+    fn a_first_page_is_marked_as_part_of_the_team() {
+        let mut profiles = cache(&[PRIYA_ID]);
+        let profile = profiles
+            .get_mut(PRIYA_ID)
+            .unwrap()
+            .profile
+            .as_mut()
+            .unwrap();
+        Arc::make_mut(profile).reports_extent = ReportsExtent::FirstPage;
+        let room = room(org_office(PRIYA_ID, &profiles, None));
+        assert!(room.more);
+        assert_eq!(count_label(room.team.len(), room.more), "4+");
     }
 
     #[test]

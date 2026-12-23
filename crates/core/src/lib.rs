@@ -224,7 +224,7 @@ pub use preview::{
     TRANSCRIPT_PREVIEW, TextPreview, USER_ADDED_PREVIEW, USER_JOINED_PREVIEW, VIDEO_PREVIEW,
     is_event_preview, preview_text, preview_with_emoji, search_message_preview,
 };
-pub use profile::{OrgPerson, PersonProfile};
+pub use profile::{OrgPerson, PersonProfile, ReportCount, ReportsExtent};
 pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};
 pub use scheduled::NOTES_CHAT_ID;

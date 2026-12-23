@@ -16,7 +16,7 @@ use super::widgets::{icon, symbol};
 use crate::app_state::AppState;
 use crate::data::PresenceKind;
 use crate::i18n::{tr, tr_with};
-use crate::org_office::{OrgOffice, OrgRoom};
+use crate::org_office::{OrgOffice, OrgRoom, count_label};
 use crate::theme::{self, ElevatedSurface as _};
 
 const DIALOG_WIDTH: f32 = 980.;
@@ -39,12 +39,19 @@ const SELECTED_OPACITY: f32 = 0.22;
 const DESK_AVATAR: f32 = 40.;
 const HEAD_AVATAR: f32 = 52.;
 const DOOR_AVATAR: f32 = 28.;
+/// Frames to wait for the desks to be laid out before giving up on scrolling to one.
+const REVEAL_FRAMES: u8 = 10;
+/// Below this window height (a small window or a high zoom) the desks get the room of the
+/// margin and the legend, and the head's desk scrolls with them.
+const SHORT_WINDOW: f32 = 440.;
+const SHORT_MARGIN: f32 = 8.;
 const COFFEE: u32 = 0x6b4226;
 const GONE_OPACITY: f32 = 0.5;
 const ENTER_TIME: Duration = Duration::from_millis(180);
 
 pub const DIALOG_TAG: &str = "org-office";
 pub const DOOR_TAG: &str = "org-office-door";
+pub const DESKS_TAG: &str = "org-office-desks";
 pub const HEAD_TAG: &str = "org-office-head";
 
 pub fn desk_tag(index: usize) -> String {
@@ -84,6 +91,8 @@ pub struct OrgOfficeView {
     revealed: Option<String>,
     /// The desk still to scroll into view.
     reveal: Option<usize>,
+    reveal_frames: u8,
+    short: bool,
     focus_handle: FocusHandle,
     _observation: Subscription,
 }
@@ -114,11 +123,21 @@ impl OrgOfficeView {
             scroll: ScrollHandle::new(),
             revealed: None,
             reveal: None,
+            reveal_frames: 0,
+            short: false,
             focus_handle,
             _observation: observation,
         };
-        view.sync(cx);
+        view.arrive(cx);
         view
+    }
+
+    /// Walking in asks again for what failed before.
+    fn arrive(&mut self, cx: &mut Context<Self>) {
+        let focus = self.focus.clone();
+        self.app
+            .update(cx, |state, cx| state.retry_org_office(&focus, cx));
+        self.sync(cx);
     }
 
     /// Asks for what the room lacks and keeps the room when it is complete.
@@ -135,6 +154,7 @@ impl OrgOfficeView {
                 self.scroll.set_offset(Default::default());
             }
             if self.revealed.as_ref() != Some(&focus) {
+                self.reveal_frames = 0;
                 self.reveal = room.team.iter().position(|person| person.id == focus);
                 self.revealed = Some(focus);
             }
@@ -149,13 +169,13 @@ impl OrgOfficeView {
         }
         let previous = std::mem::replace(&mut self.focus, user_id);
         self.history.push(previous);
-        self.sync(cx);
+        self.arrive(cx);
     }
 
     fn go_back(&mut self, cx: &mut Context<Self>) {
         if let Some(previous) = self.history.pop() {
             self.focus = previous;
-            self.sync(cx);
+            self.arrive(cx);
         }
     }
 
@@ -264,6 +284,7 @@ impl OrgOfficeView {
                     .rounded_full()
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::popup_hover()))
+                    .tooltip(|window, cx| Tooltip::new(tr("common.close")).build(window, cx))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(OrgOfficeEvent::Close)))
                     .child(symbol("close", 16., theme::text_muted())),
             )
@@ -305,10 +326,10 @@ impl OrgOfficeView {
                 .on_click(cx.listener(move |this, _, _, cx| this.show(target.clone(), cx)))
         });
         let count = match room.team.len() {
-            1 => tr("profile_card.one_direct_report"),
+            1 if !room.more => tr("profile_card.one_direct_report"),
             count => tr_with(
                 "profile_card.direct_reports",
-                &[("count", &count.to_string())],
+                &[("count", &count_label(count, room.more))],
             ),
         };
         h_flex()
@@ -353,7 +374,7 @@ impl OrgOfficeView {
         };
         let name = name_of(person);
         let selected = person.id == self.focus;
-        let team = seat.map_or(0, |_| state.team_size(&person.id));
+        let team = seat.and_then(|_| state.team_size(&person.id));
         let details = [
             Some(name.clone()),
             person.job_title.clone(),
@@ -394,7 +415,7 @@ impl OrgOfficeView {
             ))
             .debug_selector(move || tag)
             .w(px(if seat.is_some() { DESK_CELL } else { HEAD_CELL }))
-            .min_h(px(DESK_CELL_HEIGHT))
+            .when(seat.is_some(), |desk| desk.min_h(px(DESK_CELL_HEIGHT)))
             .px(px(4.))
             .py(px(8.))
             .gap(px(4.))
@@ -443,7 +464,7 @@ impl OrgOfficeView {
                     .child(name),
             )
             .children(head_title.map(|title| muted(title).max_w_full()))
-            .when(team > 0, |desk| {
+            .when_some(team, |desk, team| {
                 desk.child(
                     div()
                         .flex_none()
@@ -454,7 +475,7 @@ impl OrgOfficeView {
                         .text_color(theme::text_soft())
                         .child(tr_with(
                             "org_office.team_of",
-                            &[("count", &team.to_string())],
+                            &[("count", &count_label(team.count, team.more))],
                         )),
                 )
             })
@@ -469,6 +490,13 @@ impl OrgOfficeView {
             .enumerate()
             .map(|(index, person)| self.desk(person, Some(index), cx))
             .collect();
+        let front = self.front(room, cx);
+        // In a short window the manager scrolls away with the team.
+        let (front, scrolled_front) = if self.short {
+            (None, Some(front))
+        } else {
+            (Some(front), None)
+        };
         let floor = v_flex()
             .flex_1()
             .min_h_0()
@@ -477,7 +505,7 @@ impl OrgOfficeView {
             .p(px(12.))
             .rounded(px(10.))
             .bg(theme::surface())
-            .child(self.front(room, cx))
+            .children(front)
             .child(
                 div()
                     .relative()
@@ -487,6 +515,7 @@ impl OrgOfficeView {
                     .child(
                         h_flex()
                             .id("org-office-desks")
+                            .debug_selector(|| DESKS_TAG.into())
                             .size_full()
                             .flex_wrap()
                             .items_start()
@@ -495,6 +524,7 @@ impl OrgOfficeView {
                             .gap(px(8.))
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
+                            .children(scrolled_front)
                             .children(desks),
                     )
                     .vertical_scrollbar(&self.scroll),
@@ -523,14 +553,10 @@ impl OrgOfficeView {
         match self.app.read(cx).org_office_of(&self.focus) {
             OrgOffice::Room(room) => self.floor(&room, cx),
             OrgOffice::Alone => message(tr("org_office.alone")).into_any_element(),
-            OrgOffice::Failed(user_id) => message(tr("profile_card.load_failed"))
+            OrgOffice::Failed => message(tr("profile_card.load_failed"))
                 .child(
-                    button("org-office-retry", Some(tr("common.retry")), None).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.app
-                                .update(cx, |state, cx| state.request_profile(&user_id, true, cx))
-                        }),
-                    ),
+                    button("org-office-retry", Some(tr("common.retry")), None)
+                        .on_click(cx.listener(|this, _, _, cx| this.arrive(cx))),
                 )
                 .into_any_element(),
             OrgOffice::Loading => match self.room.clone().filter(|room| room.holds(&self.focus)) {
@@ -543,12 +569,15 @@ impl OrgOfficeView {
 
 impl Render for OrgOfficeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let short = window.viewport_size().height < px(SHORT_WINDOW);
+        self.short = short;
         if let Some(seat) = self.reveal {
             // A list that was never laid out drops the request, so wait for its first frame.
             if self.scroll.bounds().size.height > px(0.) {
-                self.scroll.scroll_to_item(seat);
+                self.scroll.scroll_to_item(seat + usize::from(self.short));
                 self.reveal = None;
-            } else {
+            } else if self.reveal_frames < REVEAL_FRAMES {
+                self.reveal_frames += 1;
                 window.request_animation_frame();
             }
         }
@@ -560,7 +589,7 @@ impl Render for OrgOfficeView {
             .top_0()
             .left_0()
             .size_full()
-            .p(px(DIALOG_MARGIN))
+            .p(px(if short { SHORT_MARGIN } else { DIALOG_MARGIN }))
             .flex()
             .items_center()
             .justify_center()
@@ -593,7 +622,9 @@ impl Render for OrgOfficeView {
                     .on_key_down(cx.listener(Self::on_key_down))
                     .child(header)
                     .child(body)
-                    .child(muted(tr("org_office.legend")).flex_none()),
+                    .when(!short, |dialog| {
+                        dialog.child(muted(tr("org_office.legend")).flex_none())
+                    }),
             )
     }
 }

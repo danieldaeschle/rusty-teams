@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use session::{ApiResponse, Method, Request, Scope};
 
-use crate::client::{BATCH_SIZE, Graph};
+use crate::client::Graph;
 use crate::error::Result;
 use crate::page::Page;
 use crate::urls;
@@ -34,11 +34,30 @@ pub struct OrgPerson {
     pub job_title: Option<String>,
 }
 
+/// How much of a team the listed direct reports are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReportsExtent {
+    #[default]
+    All,
+    /// The first page of a longer list.
+    FirstPage,
+    /// The request failed, so an empty list does not mean an empty team.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReportCount {
+    pub count: usize,
+    /// There are more people than were counted.
+    pub more: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileDetails {
     pub user: UserProfile,
     pub manager: Option<OrgPerson>,
     pub direct_reports: Vec<OrgPerson>,
+    pub reports_extent: ReportsExtent,
 }
 
 impl Graph {
@@ -58,44 +77,50 @@ impl Graph {
         else {
             return Err(session::Error::api(0, &requests[0].url, Value::Null).into());
         };
-        let reports = self.all_reports(reports).await;
         parse_profile_details(&requests[0].url, profile, manager, reports)
     }
 
-    /// The answer holds the first 100 people; larger teams go on behind next links. A page that
-    /// fails leaves the people found so far.
-    async fn all_reports(&self, answer: ApiResponse) -> Vec<OrgPerson> {
-        let Some(mut page) = reports_page(answer) else {
-            return Vec::new();
+    /// Everyone who reports to this person, however many pages that takes.
+    pub async fn direct_reports(&self, user_id: &str) -> Result<Vec<OrgPerson>> {
+        let request = Request::get(urls::user_direct_reports(user_id));
+        let scope = Scope::graph(PROFILE_SCOPE);
+        let answer = self
+            .session()
+            .batch(std::slice::from_ref(&request), &scope)
+            .await?
+            .pop();
+        let Some(answer) = answer else {
+            return Err(session::Error::api(0, &request.url, Value::Null).into());
         };
+        if is_withheld(answer.status) {
+            return Ok(Vec::new());
+        }
+        if !answer.is_success() {
+            return Err(session::Error::api(answer.status, &request.url, answer.body).into());
+        }
+        let mut page: Page<OrgPerson> = Page::parse(answer.body, scope)?;
         let mut reports = std::mem::take(&mut page.items);
-        while let Ok(Some(mut next)) = self.next_page(&page).await {
+        while let Some(mut next) = self.next_page(&page).await? {
             reports.append(&mut next.items);
             page = next;
         }
-        reports
+        Ok(reports)
     }
 
-    /// How many people report to each user, in the order asked. `None` where the directory
-    /// does not say. Counts stop at one page, 100 people.
-    pub async fn direct_report_counts(&self, user_ids: &[String]) -> Result<Vec<Option<usize>>> {
-        let mut counts = Vec::with_capacity(user_ids.len());
-        for chunk in user_ids.chunks(BATCH_SIZE) {
-            let requests: Vec<Request> = chunk
-                .iter()
-                .map(|user_id| Request::get(urls::user_direct_reports(user_id)))
-                .collect();
-            let answers = self
-                .session()
-                .batch(&requests, &Scope::graph(PROFILE_SCOPE))
-                .await?;
-            counts.extend(
-                answers
-                    .into_iter()
-                    .map(|answer| reports_page(answer).map(|page| page.items.len())),
-            );
-        }
-        Ok(counts)
+    /// How many people report to each user, in the order asked. `None` where there is no answer.
+    pub async fn direct_report_counts(
+        &self,
+        user_ids: &[String],
+    ) -> Result<Vec<Option<ReportCount>>> {
+        let requests: Vec<Request> = user_ids
+            .iter()
+            .map(|user_id| Request::get(urls::user_direct_report_ids(user_id)))
+            .collect();
+        let answers = self
+            .session()
+            .batch(&requests, &Scope::graph(PROFILE_SCOPE))
+            .await?;
+        Ok(answers.into_iter().map(count_reports).collect())
     }
 
     pub async fn user_mail(&self, user_id: &str) -> Result<Option<String>> {
@@ -122,7 +147,7 @@ fn parse_profile_details(
     url: &str,
     profile: ApiResponse,
     manager: ApiResponse,
-    direct_reports: Vec<OrgPerson>,
+    reports: ApiResponse,
 ) -> Result<ProfileDetails> {
     if !profile.is_success() {
         return Err(session::Error::api(profile.status, url, profile.body).into());
@@ -131,18 +156,40 @@ fn parse_profile_details(
         .is_success()
         .then(|| serde_json::from_value(manager.body).ok())
         .flatten();
+    let (direct_reports, reports_extent) = first_reports(reports);
     Ok(ProfileDetails {
         user: serde_json::from_value(profile.body)?,
         manager,
         direct_reports,
+        reports_extent,
     })
 }
 
-fn reports_page(answer: ApiResponse) -> Option<Page<OrgPerson>> {
-    if !answer.is_success() {
-        return None;
+/// The directory has no list for this person or keeps it to itself. Asking again does not help.
+fn is_withheld(status: u16) -> bool {
+    matches!(status, 403 | 404)
+}
+
+fn first_reports(answer: ApiResponse) -> (Vec<OrgPerson>, ReportsExtent) {
+    if is_withheld(answer.status) {
+        return (Vec::new(), ReportsExtent::All);
     }
-    Page::parse(answer.body, Scope::graph(PROFILE_SCOPE)).ok()
+    if !answer.is_success() {
+        return (Vec::new(), ReportsExtent::Unknown);
+    }
+    match Page::<OrgPerson>::parse(answer.body, Scope::graph(PROFILE_SCOPE)) {
+        Ok(page) if page.next_link.is_some() => (page.items, ReportsExtent::FirstPage),
+        Ok(page) => (page.items, ReportsExtent::All),
+        Err(_) => (Vec::new(), ReportsExtent::Unknown),
+    }
+}
+
+fn count_reports(answer: ApiResponse) -> Option<ReportCount> {
+    let (people, extent) = first_reports(answer);
+    (extent != ReportsExtent::Unknown).then(|| ReportCount {
+        count: people.len(),
+        more: extent == ReportsExtent::FirstPage,
+    })
 }
 
 fn schedule_body(mail: &str, now: DateTime<Utc>) -> Value {
@@ -227,7 +274,7 @@ mod tests {
             "u",
             answer(200, profile),
             answer(200, manager),
-            reports_page(answer(200, reports)).unwrap().items,
+            answer(200, reports),
         )
         .unwrap();
         assert_eq!(details.user.display_name.as_deref(), Some("Ada Lovelace"));
@@ -246,26 +293,31 @@ mod tests {
             "u",
             answer(200, json!({"id": "u1"})),
             answer(404, json!({})),
-            Vec::new(),
+            answer(503, json!({})),
         )
         .unwrap();
         assert!(details.manager.is_none());
         assert!(details.direct_reports.is_empty());
+        assert_eq!(details.reports_extent, ReportsExtent::Unknown);
     }
 
     #[test]
-    fn a_reports_page_keeps_its_next_link_and_a_refusal_is_no_page() {
-        let page = reports_page(answer(
-            200,
-            json!({
-                "value": [{"id": "r1"}, {"id": "r2"}],
-                "@odata.nextLink": "https://graph.microsoft.com/v1.0/next-page",
-            }),
-        ))
-        .unwrap();
-        assert_eq!(page.items.len(), 2);
-        assert!(page.next_link.is_some());
-        assert!(reports_page(answer(403, json!({}))).is_none());
+    fn a_long_team_a_refusal_and_a_failure_are_told_apart() {
+        let long = json!({
+            "value": [{"id": "r1"}, {"id": "r2"}],
+            "@odata.nextLink": "https://graph.microsoft.com/v1.0/next-page",
+        });
+        let (people, extent) = first_reports(answer(200, long.clone()));
+        assert_eq!((people.len(), extent), (2, ReportsExtent::FirstPage));
+        assert_eq!(
+            count_reports(answer(200, long)),
+            Some(ReportCount {
+                count: 2,
+                more: true
+            })
+        );
+        assert_eq!(first_reports(answer(403, json!({}))).1, ReportsExtent::All);
+        assert_eq!(count_reports(answer(429, json!({}))), None);
     }
 
     #[test]
@@ -274,7 +326,7 @@ mod tests {
             "u",
             answer(404, json!({})),
             answer(200, json!({"id": "m"})),
-            Vec::new(),
+            answer(503, json!({})),
         );
         assert!(failed.is_err());
     }

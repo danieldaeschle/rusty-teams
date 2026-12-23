@@ -8,7 +8,9 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{OrgPerson, PROFILE_LINK_PREFIX, PersonProfile, WorkLocationKind};
+use teams_core::{OrgPerson, PROFILE_LINK_PREFIX, PersonProfile, ReportsExtent, WorkLocationKind};
+
+use crate::org_office::count_label;
 
 use super::avatar::{person_avatar, with_presence};
 use super::new_chat::Pick;
@@ -682,12 +684,13 @@ impl ProfileCard {
             ));
         }
         let count = profile.direct_reports.len();
+        let more = profile.reports_extent != ReportsExtent::All;
         if count > 0 {
             let label = match count {
-                1 => tr("profile_card.one_direct_report"),
+                1 if !more => tr("profile_card.one_direct_report"),
                 count => tr_with(
                     "profile_card.direct_reports",
-                    &[("count", &count.to_string())],
+                    &[("count", &count_label(count, more))],
                 ),
             };
             let reports_open = self.reports_open;

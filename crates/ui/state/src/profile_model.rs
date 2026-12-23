@@ -146,6 +146,7 @@ mod tests {
             mobile_phone: None,
             manager: None,
             direct_reports: Vec::new(),
+            reports_extent: Default::default(),
             time_zone: None,
             availability: None,
             status_message: None,

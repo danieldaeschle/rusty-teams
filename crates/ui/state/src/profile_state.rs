@@ -3,13 +3,22 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::*;
-use teams_core::PersonProfile;
+use teams_core::{PersonProfile, ReportCount, ReportsExtent};
 
 use crate::app_state::{AppEvent, AppState, Selection};
 use crate::data::existing_one_on_one;
 use crate::demo_profiles;
 use crate::notice::short_error;
 use crate::profile_model::is_stale;
+
+/// The list of everyone on a team, asked for when the profile does not hold it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum TeamLoad {
+    #[default]
+    Idle,
+    Fetching,
+    Failed,
+}
 
 #[derive(Default)]
 pub struct ProfileEntry {
@@ -18,8 +27,9 @@ pub struct ProfileEntry {
     pub failed: bool,
     pub(crate) fetched_at: Option<Instant>,
     /// How many people report to this person, known before their profile is.
-    pub(crate) reports: Option<usize>,
+    pub(crate) reports: Option<ReportCount>,
     pub(crate) reports_asked: bool,
+    pub(crate) team: TeamLoad,
 }
 
 impl ProfileEntry {
@@ -102,6 +112,7 @@ impl AppState {
                 mobile_phone: None,
                 manager: None,
                 direct_reports: Vec::new(),
+                reports_extent: Default::default(),
                 time_zone: None,
                 availability: None,
                 status_message: None,
@@ -151,6 +162,7 @@ impl AppState {
                                         mobile_phone: None,
                                         manager: None,
                                         direct_reports: Vec::new(),
+                                        reports_extent: Default::default(),
                                         time_zone: None,
                                         availability: None,
                                         status_message: None,
@@ -198,7 +210,15 @@ impl AppState {
         let entry = self.profiles.entry(user_id.to_owned()).or_default();
         entry.fetching = false;
         match result {
-            Ok(profile) => {
+            Ok(mut profile) => {
+                // A refresh reads one page again. The longer list stays until it is read anew.
+                if profile.reports_extent != ReportsExtent::All
+                    && let Some(old) = &entry.profile
+                    && old.direct_reports.len() > profile.direct_reports.len()
+                {
+                    profile.direct_reports = old.direct_reports.clone();
+                    profile.reports_extent = ReportsExtent::FirstPage;
+                }
                 let related: Vec<String> = profile
                     .manager
                     .iter()
@@ -225,9 +245,9 @@ impl AppState {
     }
 
     pub fn open_chat_with(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        cx.emit(AppEvent::OrgOffice(None));
         let times_left = self.times_left;
         self.with_one_on_one(user_id, cx, move |state, chat_id, cx| {
+            cx.emit(AppEvent::OrgOffice(None));
             state.show_started_chat(Selection::Chat(chat_id.to_owned()), times_left, cx)
         });
     }
