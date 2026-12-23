@@ -602,6 +602,34 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub async fn change_calendar_event(
+        &self,
+        event_id: &str,
+        ical_uid: Option<&str>,
+        change: &chatsvc::EventChange,
+    ) -> Result<(), String> {
+        let session = self.ready_engine().await?.session();
+        chatsvc::Calendar::new(&session)
+            .change_event(event_id, ical_uid, change)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn propose_new_time(
+        &self,
+        event_id: &str,
+        ical_uid: Option<&str>,
+        reply: chatsvc::Reply,
+        time: chatsvc::ProposedTime,
+        comment: &str,
+    ) -> Result<(), String> {
+        let session = self.ready_engine().await?.session();
+        chatsvc::Calendar::new(&session)
+            .propose_new_time(event_id, ical_uid, reply, time, comment)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn calendar_event_details(
         &self,
         event_id: &str,

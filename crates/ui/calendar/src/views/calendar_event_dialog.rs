@@ -1,3 +1,5 @@
+mod actions;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -740,11 +742,15 @@ impl EventPeek {
         // The card has no "Email organizer" box, so its menu shows that setting.
         let send_response = (!self.expanded).then(|| self.calendar.read(cx).rsvp_send_response);
         let peek = cx.entity();
+        // Beside Accept and Decline, Teams has only an arrow for the other answers.
+        let button = Button::new("calendar-peek-rsvp");
+        let button = if self.expanded && self.has_quick_replies() {
+            button.ghost().icon(IconName::ChevronDown).tooltip(label)
+        } else {
+            button.outline().label(label).dropdown_caret(true)
+        };
         Some(
-            Button::new("calendar-peek-rsvp")
-                .outline()
-                .label(label)
-                .dropdown_caret(true)
+            button
                 .dropdown_menu(move |menu, _, _| {
                     let mut menu = menu;
                     if series {
@@ -919,9 +925,8 @@ impl EventPeek {
             .py(px(8.))
             .gap(px(8.))
             .items_center()
-            .children(self.rsvp_menu(cx))
-            // Read-only calendars have nothing to delete.
-            .children((!self.event.source.is_read_only()).then(|| self.more_button(cx)))
+            .flex_wrap()
+            .children(self.toolbar_actions(cx))
             .child(div().flex_1())
             .children(self.google_action_buttons())
             .children(self.join_chat_buttons(cx))
@@ -1170,63 +1175,6 @@ impl EventPeek {
             controls.push(Input::new(&self.message).into_any_element());
         }
         controls
-    }
-
-    /// The overflow menu with Forward (occurrence and series, as Teams) and Delete.
-    fn more_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let peek = cx.entity();
-        let delete_state = self.calendar.clone();
-        let delete_key = self.event.object_id.clone();
-        let forwards: Vec<(&'static str, bool)> = if !crate::call::can_forward(&self.event) {
-            Vec::new()
-        } else if self.event.series_master_id.is_some() {
-            vec![
-                ("calendar.peek.forward_occurrence", false),
-                ("calendar.peek.forward_series", true),
-            ]
-        } else {
-            vec![("calendar.peek.forward", false)]
-        };
-        let forward_state = self.state.clone();
-        let forward_event = self.event.clone();
-        Button::new("calendar-peek-more")
-            .ghost()
-            .icon(IconName::Ellipsis)
-            .dropdown_menu(move |menu, _, _| {
-                let delete_state = delete_state.clone();
-                let delete_key = delete_key.clone();
-                let delete_peek = peek.clone();
-                let menu = forwards.iter().fold(menu, |menu, (label, series)| {
-                    let (state, event, series) =
-                        (forward_state.clone(), forward_event.clone(), *series);
-                    let forward_peek = peek.clone();
-                    menu.item(
-                        PopupMenuItem::new(tr(label))
-                            .icon(IconName::Forward)
-                            .on_click(move |_, window, cx| {
-                                forward_peek.update(cx, |peek, cx| peek.close(cx));
-                                super::forward_meeting_dialog::open_forward_meeting(
-                                    state.clone(),
-                                    event.clone(),
-                                    series,
-                                    window,
-                                    cx,
-                                );
-                            }),
-                    )
-                });
-                menu.item(
-                    PopupMenuItem::new(tr("common.delete"))
-                        .icon(IconName::Trash)
-                        .on_click(move |_, _, cx| {
-                            delete_state.update(cx, |state, cx| {
-                                state.delete_calendar_event(&delete_key, cx)
-                            });
-                            delete_peek.update(cx, |peek, cx| peek.close(cx));
-                        }),
-                )
-            })
-            .into_any_element()
     }
 }
 

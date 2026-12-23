@@ -1224,6 +1224,20 @@ calendar:
     m12: 十二月
   dialog:
     request_cancelled: "要求已取消。"
+  actions:
+    reminder: "提醒"
+    reminder_off: "不要提醒我"
+    propose_time: "提議新時間"
+    categorize: "分類"
+    clear_categories: "清除所有類別"
+    tentative_and_propose: "暫訂並提議新時間"
+    decline_and_propose: "拒絕並提議新時間"
+    delete_title: "刪除\"%{title}\"?"
+    duplicate: "複製會議"
+    err_read_only: "唯讀模式：未變更會議"
+    err_failed: "無法變更會議"
+    note: "附上備註回覆"
+    week_before: "1 週前"
   forward:
     title: 轉寄會議
     series_title: 轉寄週期性事件

@@ -1224,6 +1224,20 @@ calendar:
     m12: Décembre
   dialog:
     request_cancelled: "La demande a été annulée."
+  actions:
+    reminder: "Rappel"
+    reminder_off: "Ne pas me le rappeler"
+    propose_time: "Proposer un nouvel horaire"
+    categorize: "Classer"
+    clear_categories: "Effacer toutes les catégories"
+    tentative_and_propose: "Provisoire et proposer un nouvel horaire"
+    decline_and_propose: "Refuser et proposer un nouvel horaire"
+    delete_title: "Supprimer \"%{title}\" ?"
+    duplicate: "Dupliquer"
+    err_read_only: "Mode lecture seule : réunion non modifiée"
+    err_failed: "Impossible de modifier la réunion"
+    note: "Répondre avec une note"
+    week_before: "1 semaine avant"
   forward:
     title: Transférer la réunion
     series_title: Transférer la série

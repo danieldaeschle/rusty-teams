@@ -1224,6 +1224,20 @@ calendar:
     m12: December
   dialog:
     request_cancelled: "The request was cancelled."
+  actions:
+    reminder: "Reminder"
+    reminder_off: "Don't remind me"
+    propose_time: "Propose new time"
+    categorize: "Categorize"
+    clear_categories: "Clear all categories"
+    tentative_and_propose: "Tentative and propose new time"
+    decline_and_propose: "Decline and propose new time"
+    delete_title: "Delete \"%{title}\"?"
+    duplicate: "Duplicate"
+    err_read_only: "Read-only mode: meeting not changed"
+    err_failed: "Could not change the meeting"
+    note: "Respond with a note"
+    week_before: "1 week before"
   forward:
     title: Forward meeting
     series_title: Forward series

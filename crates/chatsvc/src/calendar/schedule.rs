@@ -8,11 +8,11 @@ use crate::error::{Error, Result};
 use crate::messages::encode;
 
 pub(super) const CALENDARS_SCOPE: &str = "Calendars.ReadWrite";
-const GRAPH_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+pub(super) const GRAPH_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 const GRAPH_DATE_FORMAT: &str = "%Y-%m-%d";
-const TIME_ZONE: &str = "UTC";
+pub(super) const TIME_ZONE: &str = "UTC";
 const ONLINE_PROVIDER: &str = "teamsForBusiness";
-const NOT_FOUND: u16 = 404;
+pub(super) const NOT_FOUND: u16 = 404;
 const WORK_WEEK: [Weekday; 5] = [
     Weekday::Mon,
     Weekday::Tue,
@@ -292,13 +292,13 @@ fn events_url() -> String {
     format!("{GRAPH}/v1.0/me/events")
 }
 
-fn event_item_url(event_id: &str) -> String {
+pub(super) fn event_item_url(event_id: &str) -> String {
     format!("{}/{}", events_url(), encode(event_id))
 }
 
 // Include `body` — series occurrences often have an empty bodyPreview while the
 // full HTML agenda lives in body.content (body_preview_text already falls back).
-const EVENT_DETAIL_SELECT: &str = "id,subject,body,bodyPreview,location,attendees,type,seriesMasterId,isOnlineMeeting,onlineMeeting,organizer,isAllDay,isCancelled";
+const EVENT_DETAIL_SELECT: &str = "id,subject,body,bodyPreview,location,attendees,type,seriesMasterId,isOnlineMeeting,onlineMeeting,organizer,isAllDay,isCancelled,showAs,isReminderOn,reminderMinutesBeforeStart,categories,allowNewTimeProposals";
 
 fn event_details_url(event_id: &str) -> String {
     format!(
@@ -308,7 +308,7 @@ fn event_details_url(event_id: &str) -> String {
     )
 }
 
-fn reply_url(event_id: &str, reply: Reply) -> String {
+pub(super) fn reply_url(event_id: &str, reply: Reply) -> String {
     format!("{}/{}", event_item_url(event_id), reply.action())
 }
 
@@ -324,7 +324,7 @@ fn lookup_url(ical_uid: &str) -> String {
     )
 }
 
-fn api_error(answer: session::ApiResponse, url: &str) -> Error {
+pub(super) fn api_error(answer: session::ApiResponse, url: &str) -> Error {
     Error::Session(session::Error::api(answer.status, url, answer.body))
 }
 
@@ -561,7 +561,7 @@ impl<T: CardTransport> Calendar<T> {
             .await
     }
 
-    async fn graph_event_id(&self, ical_uid: &str) -> Result<String> {
+    pub(super) async fn graph_event_id(&self, ical_uid: &str) -> Result<String> {
         let url = lookup_url(ical_uid);
         let answer = self
             .transport

@@ -4,7 +4,7 @@
 //! [`CalendarRequest`] events, so the two never update each other at the same time. Do not call
 //! a `CalendarState` from inside an `AppState` update: its methods update `AppState` themselves.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use chatsvc::CalendarEvent;
@@ -13,6 +13,7 @@ use store::Store;
 use store::account::Account;
 
 pub mod accounts;
+pub mod event_change;
 pub mod events;
 pub mod ics_sync;
 pub mod outlook_calendar_sync;
@@ -74,6 +75,11 @@ pub struct CalendarState {
     pub shorten_events: chatsvc::outlook_cloud_settings::ShortenEvents,
     /// Outlook category name to color preset, from the mailbox's master categories.
     pub category_presets: HashMap<String, u8>,
+    /// Events with a change of Show as, reminder or categories on its way to Outlook: one at a
+    /// time per event, so answers cannot cross.
+    pub calendar_changes_in_flight: HashSet<String>,
+    /// How many of those changes have ended, per event: details asked for before are older.
+    calendar_changes_ended: HashMap<String, u64>,
     /// A mailbox setting (work hours, shorten events, categories) failed to load; read them again once online.
     mailbox_settings_failed: bool,
     /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
@@ -132,6 +138,8 @@ impl CalendarState {
             } else {
                 HashMap::new()
             },
+            calendar_changes_in_flight: HashSet::new(),
+            calendar_changes_ended: HashMap::new(),
             mailbox_settings_failed: false,
             calendar_scroll_to_now: 0,
             _requests: requests,
