@@ -20,9 +20,9 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::background::BackgroundPicture;
 use crate::blur::BlurSettings;
 use crate::camera::{
-    CameraBinding, CameraCaptureStats, CameraCheck, CameraDevice, CameraSelection,
-    MISSING_CAMERA_DETAIL, camera_present_or_default, camera_restart_needed,
-    missing_camera_changed, start_camera,
+    CameraBinding, CameraCaptureStats, CameraCheck, CameraDevice, CameraInventory, CameraSelection,
+    MISSING_CAMERA_DETAIL, default_camera_key_for_inventory, missing_camera_changed,
+    resolved_choice_for_inventory, start_camera,
 };
 use crate::capture::Capture;
 use crate::control::{CallCommand, CallUpdate};
@@ -30,6 +30,7 @@ use crate::devices::DeviceChoice;
 use crate::effects::CameraEffects;
 use crate::error::{Error, Result};
 use crate::notices::{CAMERA_STOPPED_NOTICE, SCREEN_SHARE_STOPPED_NOTICE, notice_with_detail};
+use crate::running_camera::RunningCamera;
 use crate::screen::{
     PortalFollowUp, ScreenFrame, ShareKind, ShareSource, start_portal_capture_frames,
     start_screen_capture_frames,
@@ -353,6 +354,19 @@ impl LocalVideo {
         self.quality = quality;
     }
 
+    /// Reopens a running camera only for another quality: opening it takes seconds.
+    pub fn change_video_quality(
+        &mut self,
+        quality: VideoQuality,
+        choice: &DeviceChoice,
+    ) -> Result<()> {
+        if self.quality == quality {
+            return Ok(());
+        }
+        self.quality = quality;
+        self.refresh_camera_capture(choice)
+    }
+
     pub fn set_motion(&mut self, motion: bool) {
         self.share_fps.store(
             if motion {
@@ -644,6 +658,10 @@ impl LocalVideo {
         self.blur.take_unavailable()
     }
 
+    pub fn drain_compositor_events(&self) -> Vec<String> {
+        self.blur.drain_compositor_events()
+    }
+
     pub fn blur_average_ms(&self) -> Option<f32> {
         (self.camera_on() && self.blur.active()).then(|| self.blur.average_ms())
     }
@@ -770,6 +788,16 @@ impl LocalVideo {
             lines.share = None;
             self.share_parameters_pending = false;
         }
+    }
+
+    /// Permanently stops the current sharing transceiver so the next offer
+    /// rejects that m-line (`m=video 0`), matching how Teams ends direct 1:1 shares.
+    pub fn stop_share_line(&mut self) -> Option<String> {
+        let share = self.share_line()?;
+        let mid = share.mid();
+        let _ = share.stop();
+        self.forget_stopped_share_line();
+        mid
     }
 
     pub fn share_sending(&self) -> bool {
@@ -1106,6 +1134,42 @@ impl LocalVideo {
         Ok(())
     }
 
+    /// Goes on with the join preview's camera, effects included. Returns the background picture
+    /// it already shows. A camera that failed meanwhile or runs in another quality is closed.
+    pub(crate) fn take_over_camera(
+        &mut self,
+        camera: RunningCamera,
+        choice: &DeviceChoice,
+    ) -> Option<std::path::PathBuf> {
+        if self.mode != VideoMode::Platform || camera.quality != self.quality || camera.failed() {
+            return None;
+        }
+        let own_blur = std::mem::replace(&mut self.blur, camera.blur.clone());
+        let own_stats = std::mem::replace(&mut self.camera_stats, camera.stats.clone());
+        let background = camera.background.clone();
+        self.hub.reset_camera_key();
+        self.camera_target = Arc::default();
+        let mut sink = self.camera_sink();
+        let failed = self.camera_failure();
+        let Some(taken) = camera.take_over(move |buffer| sink.push(buffer), failed) else {
+            self.blur = own_blur;
+            self.camera_stats = own_stats;
+            return None;
+        };
+        if let Some(check) = taken.check {
+            self.camera_checked(choice.clone(), self.camera_target.clone())(check);
+        }
+        if let Some(timeline) = &self.timeline {
+            timeline.record(
+                "camera capture",
+                format!("from the preview, {}", taken.label),
+            );
+        }
+        self.camera.capture = Some(taken.capture);
+        self.camera_preview = true;
+        background
+    }
+
     pub fn start_camera(&mut self, choice: &DeviceChoice) -> Result<()> {
         if self.lines.is_none() {
             return Err(Error::Webrtc("no video line negotiated".into()));
@@ -1132,6 +1196,12 @@ impl LocalVideo {
         let mut line = self.camera_stats.summary()?;
         if let Some(steps) = self.blur.take_steps_summary() {
             line.push_str(&steps);
+        } else if self.blur.enabled() {
+            line.push_str(if self.blur.composed_on_gpu() {
+                " effects compose=gpu"
+            } else {
+                " effects compose=cpu"
+            });
         }
         Some(line)
     }
@@ -1156,12 +1226,24 @@ impl LocalVideo {
         self.camera_target = Arc::new(std::sync::Mutex::new(Some(target)));
     }
 
+    fn running_dshow_default_key(&self) -> Option<String> {
+        if self.running_camera() != Some(DeviceChoice::SystemDefault) {
+            return None;
+        }
+        self.hub
+            .camera_key()
+            .filter(|key| crate::camera_dshow::is_dshow_key(key))
+    }
+
     /// Whether `keeps_camera_for` needs the camera list to decide on a
     /// pick of `wanted`: a camera other than the default while a camera
-    /// runs. Listing opens every /dev/video* node on Linux, so the caller
-    /// lists off its own thread.
+    /// runs, or the default when it fell back to a DirectShow source so a
+    /// newly available Media Foundation camera can take over. Listing opens
+    /// every /dev/video* node on Linux, so the caller lists off its own thread.
     pub fn camera_list_needed_for(&self, wanted: &DeviceChoice) -> bool {
-        matches!(wanted, DeviceChoice::Device(_)) && self.running_camera().is_some()
+        (matches!(wanted, DeviceChoice::Device(_)) && self.running_camera().is_some())
+            || (matches!(wanted, DeviceChoice::SystemDefault)
+                && self.running_dshow_default_key().is_some())
     }
 
     /// Whether picking `wanted` can leave the running camera alone: it
@@ -1170,11 +1252,37 @@ impl LocalVideo {
     /// `camera_list_needed_for` asked for it, else empty. The pick is then
     /// reported as if the capture had restarted.
     pub fn keeps_camera_for(&self, wanted: &DeviceChoice, cameras: Vec<CameraDevice>) -> bool {
-        let running = self.running_camera();
-        if running.is_none() || camera_restart_needed(&cameras, running.as_ref(), wanted) {
+        self.keeps_camera_for_inventory(wanted, CameraInventory::from_cameras(cameras))
+    }
+
+    /// Status-aware counterpart to [`keeps_camera_for`] so partial discovery
+    /// failures neither mark a saved camera missing nor restart a running
+    /// DirectShow default without an established replacement.
+    pub fn keeps_camera_for_inventory(
+        &self,
+        wanted: &DeviceChoice,
+        inventory: CameraInventory,
+    ) -> bool {
+        let Some(running) = self.running_camera() else {
+            return false;
+        };
+        let resolved = resolved_choice_for_inventory(&inventory, wanted);
+        if running != resolved {
             return false;
         }
-        let saved_missing = camera_present_or_default(&cameras, wanted) != *wanted;
+        if resolved == DeviceChoice::SystemDefault
+            && let Some(running_key) = self.running_dshow_default_key()
+            && let Some(replacement_key) = default_camera_key_for_inventory(&inventory)
+            && !replacement_key.eq_ignore_ascii_case(&running_key)
+        {
+            return false;
+        }
+        let saved_missing = resolved != *wanted;
+        let cameras = if inventory.media_foundation_ok && inventory.directshow_ok {
+            inventory.cameras
+        } else {
+            Vec::new()
+        };
         self.camera_checked(wanted.clone(), Arc::default())(CameraCheck {
             capture_key: None,
             saved_missing,
@@ -1545,6 +1653,7 @@ mod tests {
         let cameras = vec![crate::camera::CameraDevice {
             key: "0x8020000005ac8514".into(),
             name: "Camera".into(),
+            dshow_alias: None,
         }];
         let target = Arc::default();
         video.camera_checked(gone.clone(), Arc::clone(&target))(CameraCheck {
@@ -1794,6 +1903,92 @@ mod tests {
         );
     }
 
+    fn platform_video(hub: &Arc<VideoHub>) -> LocalVideo {
+        let (sender, _) = tokio::sync::mpsc::unbounded_channel();
+        LocalVideo::new(
+            &crate::devices::shared_factory(),
+            VideoMode::Platform,
+            hub.clone(),
+            sender,
+        )
+    }
+
+    #[tokio::test]
+    async fn the_call_goes_on_with_the_previews_open_camera_and_switches_it_off() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let hub = VideoHub::new(sender);
+        let mut video = platform_video(&hub);
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let note = closed.clone();
+        let previewed = Arc::new(AtomicU64::new(0));
+        let count = previewed.clone();
+        let (device, mut camera) = crate::running_camera::FakeCamera::open(
+            move || note.store(true, Ordering::SeqCst),
+            move |_| {
+                count.fetch_add(1, Ordering::SeqCst);
+            },
+        );
+        device.push();
+        camera.detach();
+        device.push();
+        camera.background = Some("office.png".into());
+        let shown = video.take_over_camera(camera, &DeviceChoice::SystemDefault);
+        assert_eq!(shown, Some("office.png".into()));
+        assert!(video.camera_previewing() && !closed.load(Ordering::SeqCst));
+        device.push();
+        assert_eq!(previewed.load(Ordering::SeqCst), 1);
+        assert_eq!(hub.drain()[0].0, VideoKey::LocalCamera);
+        video.stop_camera();
+        assert!(closed.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_failed_camera_or_another_quality_closes_the_previews_camera() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let hub = VideoHub::new(sender);
+        for other_quality in [false, true] {
+            let mut video = platform_video(&hub);
+            let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let note = closed.clone();
+            let (device, camera) = crate::running_camera::FakeCamera::open(
+                move || note.store(true, Ordering::SeqCst),
+                |_| {},
+            );
+            if other_quality {
+                video.set_video_quality(VideoQuality::P1080);
+            } else {
+                device.fail();
+            }
+            video.take_over_camera(camera, &DeviceChoice::SystemDefault);
+            assert!(!video.camera_previewing() && closed.load(Ordering::SeqCst));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_running_camera_reopens_only_for_another_quality() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let hub = VideoHub::new(sender.clone());
+        let mut video = LocalVideo::new(
+            &crate::devices::shared_factory(),
+            VideoMode::Pattern,
+            hub.clone(),
+            sender,
+        );
+        let choice = DeviceChoice::SystemDefault;
+        video.set_video_quality(VideoQuality::P1080);
+        video.preview_camera(&choice).unwrap();
+        let opened = hub.camera_generation();
+        video
+            .change_video_quality(VideoQuality::P1080, &choice)
+            .unwrap();
+        assert_eq!(hub.camera_generation(), opened);
+        video
+            .change_video_quality(VideoQuality::P720, &choice)
+            .unwrap();
+        assert_ne!(hub.camera_generation(), opened);
+        assert!(video.camera_previewing());
+    }
+
     #[tokio::test]
     async fn a_retired_sink_cannot_repopulate_the_replacement_self_view() {
         let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -1829,6 +2024,7 @@ mod tests {
             cameras: vec![CameraDevice {
                 key: key.into(),
                 name: "Camera".into(),
+                dshow_alias: None,
             }],
         };
         video.preview_camera(&choice).unwrap();
@@ -1850,6 +2046,110 @@ mod tests {
             })
             .collect();
         assert_eq!(menus, ["new"]);
+    }
+
+    #[tokio::test]
+    async fn picking_default_restarts_when_directshow_fallback_can_move_to_media_foundation() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let hub = VideoHub::new(sender.clone());
+        let mut video = LocalVideo::new(&factory, VideoMode::Platform, hub.clone(), sender);
+        let dshow_key = "dshow:@device:sw:nvidia-broadcast";
+        video.fake_running_camera(DeviceChoice::SystemDefault);
+        let target = Arc::clone(&video.camera_target);
+        video.camera_checked(DeviceChoice::SystemDefault, target)(CameraCheck {
+            capture_key: Some(dshow_key.into()),
+            saved_missing: false,
+            cameras: vec![CameraDevice {
+                key: dshow_key.into(),
+                name: "Camera (NVIDIA Broadcast)".into(),
+                dshow_alias: None,
+            }],
+        });
+
+        assert!(video.camera_list_needed_for(&DeviceChoice::SystemDefault));
+        // Still only the same DirectShow camera: keep running without restarting.
+        assert!(video.keeps_camera_for(
+            &DeviceChoice::SystemDefault,
+            vec![CameraDevice {
+                key: dshow_key.into(),
+                name: "Camera (NVIDIA Broadcast)".into(),
+                dshow_alias: None
+            }],
+        ));
+        // A Media Foundation camera appeared first: restart so MF takes over Default.
+        assert!(!video.keeps_camera_for(
+            &DeviceChoice::SystemDefault,
+            vec![
+                CameraDevice {
+                    key: r"\\?\usb#vid_0bda#{e5323777}\global".into(),
+                    name: "USB Video Device".into(),
+                    dshow_alias: None
+                },
+                CameraDevice {
+                    key: dshow_key.into(),
+                    name: "Camera (NVIDIA Broadcast)".into(),
+                    dshow_alias: None
+                },
+            ],
+        ));
+        // If Media Foundation enumeration failed while DirectShow returned a
+        // different camera first, keep the running DirectShow capture rather
+        // than restarting without an established replacement default.
+        assert!(video.keeps_camera_for_inventory(
+            &DeviceChoice::SystemDefault,
+            CameraInventory {
+                cameras: vec![
+                    CameraDevice {
+                        key: "dshow:@device:sw:other-virtual".into(),
+                        name: "Other Virtual Camera".into(),
+                        dshow_alias: None
+                    },
+                    CameraDevice {
+                        key: dshow_key.into(),
+                        name: "Camera (NVIDIA Broadcast)".into(),
+                        dshow_alias: None
+                    },
+                ],
+                media_foundation_ok: false,
+                directshow_ok: true,
+            },
+        ));
+        // When both backends enumerate cleanly and another DirectShow camera is
+        // now the default (MF confirmed empty), restart onto the new default.
+        assert!(!video.keeps_camera_for_inventory(
+            &DeviceChoice::SystemDefault,
+            CameraInventory {
+                cameras: vec![
+                    CameraDevice {
+                        key: "dshow:@device:sw:other-virtual".into(),
+                        name: "Other Virtual Camera".into(),
+                        dshow_alias: None
+                    },
+                    CameraDevice {
+                        key: dshow_key.into(),
+                        name: "Camera (NVIDIA Broadcast)".into(),
+                        dshow_alias: None
+                    },
+                ],
+                media_foundation_ok: true,
+                directshow_ok: true,
+            },
+        ));
+        // Applying a saved Media Foundation choice while MF enumeration failed
+        // must restart to attempt that choice instead of keeping DirectShow.
+        assert!(!video.keeps_camera_for_inventory(
+            &DeviceChoice::Device(r"\\?\usb#vid_0bda#{e5323777}\global".into()),
+            CameraInventory {
+                cameras: vec![CameraDevice {
+                    key: dshow_key.into(),
+                    name: "Camera (NVIDIA Broadcast)".into(),
+                    dshow_alias: None
+                }],
+                media_foundation_ok: false,
+                directshow_ok: true,
+            },
+        ));
     }
 
     #[tokio::test]
@@ -1973,9 +2273,8 @@ mod tests {
                 libwebrtc::media_stream_track::MediaStreamTrack::Video(video.camera_track()),
             ))
             .expect("attach");
-        // Do not call sender.track() afterwards: the FFI track() wrapper crashes on a null
-        // webrtc track (get_or_create_media_stream_track).
         sender.set_track(None).expect("detach must accept nullptr");
+        assert!(sender.track().is_none());
         peer.close();
     }
 
@@ -2197,7 +2496,8 @@ mod tests {
 
         drop(video);
 
-        // Do not call sender.track() after set_track(None): the FFI wrapper crashes on nullptr.
+        assert!(camera.sender().track().is_none());
+        assert!(share.sender().track().is_none());
         assert!(!camera.sender().parameters().encodings[0].active);
         assert!(!share.sender().parameters().encodings[0].active);
         peer.close();
@@ -2306,5 +2606,104 @@ mod tests {
 
         video.stop_camera();
         peer.close();
+    }
+
+    #[tokio::test]
+    async fn camera_capture_summary_reports_gpu_and_cpu_compose_backend_and_timing() {
+        use std::time::Duration;
+
+        let factory = PeerConnectionFactory::default();
+        let (updates, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video.camera_stats.set_format("1280x720 MJPG 30fps");
+
+        // Without background effects, no compose backend is emitted.
+        let plain = video
+            .camera_capture_summary()
+            .expect("camera summary present");
+        assert!(
+            !plain.contains("compose="),
+            "unexpected compose backend when effects off: {plain}"
+        );
+
+        // Background enabled, GPU composed with step timing.
+        video.set_background(true, None);
+        video.blur.set_composed_on_gpu(true);
+        video
+            .blur
+            .note_gpu_steps(Duration::from_millis(1), Duration::from_millis(4));
+        video.blur.set_inference(Duration::from_millis(3));
+        let gpu_line = video.camera_capture_summary().expect("gpu summary present");
+        assert!(
+            gpu_line.contains("compose=gpu"),
+            "expected compose=gpu: {gpu_line}"
+        );
+        assert!(
+            gpu_line.contains("gpu=4.0ms"),
+            "expected gpu timing: {gpu_line}"
+        );
+
+        // Background enabled, CPU fallback with step timing.
+        video.blur.set_composed_on_gpu(false);
+        video.blur.note_steps(
+            Duration::from_millis(1),
+            Duration::from_millis(2),
+            Duration::from_millis(6),
+        );
+        let cpu_line = video.camera_capture_summary().expect("cpu summary present");
+        assert!(
+            cpu_line.contains("compose=cpu"),
+            "expected compose=cpu: {cpu_line}"
+        );
+        assert!(
+            cpu_line.contains("matte=2.0ms") && cpu_line.contains("background=6.0ms"),
+            "expected CPU step timings: {cpu_line}"
+        );
+
+        // Background enabled with no new frames in this second still reports compose backend.
+        let idle_cpu = video
+            .camera_capture_summary()
+            .expect("idle summary present");
+        assert!(
+            idle_cpu.contains("compose=cpu"),
+            "expected compose=cpu when background active: {idle_cpu}"
+        );
+    }
+
+    #[tokio::test]
+    async fn compositor_events_drain_from_local_video_into_timeline() {
+        let factory = PeerConnectionFactory::default();
+        let (updates, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video
+            .blur
+            .push_compositor_event("active on Intel Arc (opened)");
+        video
+            .blur
+            .push_compositor_event("cooldown 15s (3 consecutive timeouts)");
+
+        let timeline = crate::timeline::Timeline::new(false);
+        crate::call::media_ticks::record_compositor_events(&video, &timeline);
+
+        let entries = timeline.entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].label, "camera compositor");
+        assert_eq!(entries[0].detail, "active on Intel Arc (opened)");
+        assert_eq!(entries[1].label, "camera compositor");
+        assert_eq!(entries[1].detail, "cooldown 15s (3 consecutive timeouts)");
+
+        // Subsequent drain records nothing new.
+        crate::call::media_ticks::record_compositor_events(&video, &timeline);
+        assert_eq!(timeline.entries().len(), 2);
     }
 }

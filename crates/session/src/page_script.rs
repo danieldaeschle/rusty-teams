@@ -37,12 +37,21 @@ impl Session {
 
     /// Opens a dedicated CDP connection to the app tab. Events of the tab arrive on the stream.
     pub async fn subscribe(&self, app: App) -> Result<(TabControl, TabEvents)> {
-        let (control, events) = self
-            .transport
-            .open(app, true)
-            .await?
-            .ok_or(Error::NoAppTab)?;
+        let Some((control, events)) = self.transport.open(app, true).await? else {
+            return Err(self.no_app_tab().await);
+        };
         Ok((control, events.expect("opened with events")))
+    }
+
+    /// No app tab. When the browser stands on the microsoft sign-in the session ran out
+    /// (the daily timeout), that is a sign-in and not a missing tab.
+    pub(crate) async fn no_app_tab(&self) -> Error {
+        match self.transport.diagnose(self.config.apps).await {
+            Ok(diagnosis) if diagnosis.login_pending => {
+                Error::LoginRequired("sign in in the browser window".into())
+            }
+            _ => Error::NoAppTab,
+        }
     }
 
     /// Runs `body` inside the app tab after the token lookup of the fetch script.
@@ -109,8 +118,10 @@ impl Session {
                     .await
             }
             outcome => outcome,
-        }?
-        .ok_or(Error::NoAppTab)?;
+        }?;
+        let Some(outcome) = outcome else {
+            return Err(self.no_app_tab().await);
+        };
         if outcome.get("noToken").and_then(Value::as_bool) == Some(true) {
             let outcome: Outcome = serde_json::from_value(outcome)
                 .map_err(|error| Error::Cdp(format!("unexpected page answer: {error}")))?;
@@ -341,6 +352,19 @@ mod tests {
             "{second:?}"
         );
         assert_eq!(tab.expressions().len(), 1);
+    }
+
+    #[test]
+    fn the_dummy_user_never_counts_as_a_dead_login() {
+        // the shared sign-in check skips the dummy user in its own way
+        let script = crate::session::FETCH_SCRIPT.replace(crate::ASKS_FOR_SIGN_IN_SCRIPT, "");
+        let checks = script.matches(r"/^tmp\.auth\.v1\.").count();
+        // the proxy refusal asks the shared check, which only counts the active account
+        assert!(script.contains(r#"teamsAsksForSignIn(/"InteractionRequired"/)"#));
+        assert_eq!(
+            checks,
+            script.matches(r"/^tmp\.auth\.v1\.(?!dummy-user)").count()
+        );
     }
 
     #[test]

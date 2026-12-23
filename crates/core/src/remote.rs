@@ -196,7 +196,10 @@ pub trait Remote {
     ) -> Result<()>;
     async fn soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
     async fn undo_soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
+    /// Open an existing chat or a local draft without creating a server thread.
     async fn create_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat>;
+    /// Provision a missing thread only when sending or resending a message.
+    async fn ensure_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat>;
     async fn create_group(
         &self,
         my_user_id: &str,
@@ -1081,23 +1084,18 @@ impl Remote for Graph {
         }
     }
 
-    /// Teams names a 1:1 chat after its two members; the chat service creates it with the first message.
     async fn create_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat> {
-        let mut pair = [my_user_id.to_owned(), user_id.to_owned()];
-        pair.sort();
-        let sorted_id = format!("19:{}_{}@unq.gbl.spaces", pair[0], pair[1]);
-        let reversed_id = format!("19:{}_{}@unq.gbl.spaces", pair[1], pair[0]);
-        let listing = chatsvc::ChatListing::new(self.session());
-        let chat_id = if listing.conversation(&sorted_id).await.is_err()
-            && listing.conversation(&reversed_id).await.is_ok()
-        {
-            reversed_id
-        } else {
-            sorted_id
-        };
-        NativeChats::new(self.session())
-            .created_chat(&chat_id, "oneOnOne", None, &pair)
-            .await
+        let chat_id = ThreadMembers::new(self.session())
+            .one_to_one_id(my_user_id, user_id)
+            .await?;
+        one_on_one_chat(self, &chat_id, my_user_id, user_id).await
+    }
+
+    async fn ensure_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat> {
+        let chat_id = ThreadMembers::new(self.session())
+            .ensure_one_to_one(my_user_id, user_id)
+            .await?;
+        one_on_one_chat(self, &chat_id, my_user_id, user_id).await
     }
 
     async fn create_group(
@@ -1800,6 +1798,19 @@ impl Remote for Graph {
             .cancel(draft_id)
             .await?)
     }
+}
+
+async fn one_on_one_chat(
+    graph: &Graph,
+    chat_id: &str,
+    my_user_id: &str,
+    user_id: &str,
+) -> Result<Chat> {
+    let mut pair = [my_user_id.to_owned(), user_id.to_owned()];
+    pair.sort();
+    NativeChats::new(graph.session())
+        .created_chat(chat_id, "oneOnOne", None, &pair)
+        .await
 }
 
 fn chatsvc_conversation(target: &MessageTarget) -> Option<ConversationRef> {

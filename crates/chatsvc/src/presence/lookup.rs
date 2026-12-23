@@ -1,6 +1,5 @@
 use serde_json::{Value, json};
 use session::{Method, Request, Scope, Session};
-use uuid::Uuid;
 
 use super::base;
 use crate::error::Result;
@@ -8,7 +7,6 @@ use crate::error::Result;
 pub const MAX_PRESENCE_IDS: usize = 650;
 pub const MAX_SUBSCRIBE_IDS: usize = 200;
 const PRESENCE_SERVICE_SCOPE: &str = "user_impersonation";
-const PRESENCE_CLIENT_VERSION: &str = "1415/26091712213";
 const ORGID_PREFIX: &str = "8:orgid:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,22 +47,42 @@ impl PresenceLookup {
 
     /// Graph `Presence.Read.All` is not in the web app tokens.
     pub async fn presences(&self, user_ids: &[String]) -> Result<Vec<UserPresence>> {
-        let endpoint = base::resolve(&self.session).await;
-        let scope = Scope::new(endpoint.resource, PRESENCE_SERVICE_SCOPE);
-        let url = format!("{}/presence/getpresence/", endpoint.base);
+        let mut endpoint = base::resolve(&self.session).await;
         let mut presences = Vec::with_capacity(user_ids.len());
         for chunk in user_ids.chunks(MAX_PRESENCE_IDS) {
-            let body: Vec<Value> = chunk
-                .iter()
-                .map(|user_id| json!({"mri": format!("{ORGID_PREFIX}{user_id}")}))
-                .collect();
-            let answer = self
-                .session
-                .request(Method::Post, &url, &scope, Some(Value::Array(body)))
-                .await?;
+            let answer = match self.read(&endpoint, chunk).await {
+                Err(error @ session::Error::Api { status: 401, .. }) => {
+                    let Some(direct) = base::direct_after_refusal(&endpoint) else {
+                        return Err(error.into());
+                    };
+                    let answer = self.read(&direct, chunk).await?;
+                    base::keep_direct(&self.session, &endpoint, direct.clone()).await;
+                    endpoint = direct;
+                    answer
+                }
+                answer => answer?,
+            };
             presences.extend(parse_service_presences(&answer.body));
         }
         Ok(presences)
+    }
+
+    async fn read(
+        &self,
+        endpoint: &base::PresenceEndpoint,
+        chunk: &[String],
+    ) -> std::result::Result<session::ApiResponse, session::Error> {
+        let body: Vec<Value> = chunk
+            .iter()
+            .map(|user_id| json!({"mri": format!("{ORGID_PREFIX}{user_id}")}))
+            .collect();
+        let url = format!("{}/presence/getpresence/", endpoint.base);
+        let request = Request {
+            headers: client_headers(),
+            ..Request::with_body(Method::Post, &url, Value::Array(body))
+        };
+        let scope = Scope::new(endpoint.resource.clone(), PRESENCE_SERVICE_SCOPE);
+        self.session.send(request, &scope).await
     }
 
     pub async fn subscribe(
@@ -93,15 +111,16 @@ impl PresenceLookup {
     }
 }
 
+fn client_headers() -> Vec<(String, String)> {
+    super::service_headers(super::WEB_USER_AGENT)
+}
+
 // The service answers 400 naming each of the three x-ms-* client headers when one is missing.
 fn subscribe_headers(endpoint_id: &str) -> Vec<(String, String)> {
-    vec![
-        ("x-ms-client-user-agent".into(), "Teams-V2-Web".into()),
-        ("x-ms-correlation-id".into(), Uuid::new_v4().to_string()),
-        ("x-ms-client-version".into(), PRESENCE_CLIENT_VERSION.into()),
-        ("x-ms-endpoint-id".into(), endpoint_id.into()),
-        ("x-ms-client-type".into(), "cdlworker".into()),
-    ]
+    let mut headers = client_headers();
+    headers.push(("x-ms-endpoint-id".into(), endpoint_id.into()));
+    headers.push(("x-ms-client-type".into(), "cdlworker".into()));
+    headers
 }
 
 fn subscribe_body(trouter_uri: &str, user_ids: &[String], purge: bool) -> Value {

@@ -133,6 +133,8 @@ pub struct Session {
     tenant: Option<Arc<str>>,
     /// Set when a personal account mismatch withdraws this session. Clones share the flag.
     revoked: Arc<AtomicBool>,
+    /// How many calls hold the tab, over all clones.
+    holds: Arc<AtomicUsize>,
 }
 
 impl Session {
@@ -142,6 +144,10 @@ impl Session {
 
     pub async fn connect_with(endpoint: &str, config: SessionConfig) -> Result<Self> {
         Self::with_transport(Arc::new(CdpTransport::new(endpoint)), config).await
+    }
+
+    pub fn transport(&self) -> Arc<dyn Transport> {
+        self.transport.clone()
     }
 
     pub async fn with_transport(
@@ -161,6 +167,7 @@ impl Session {
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
             revoked: Arc::new(AtomicBool::new(false)),
+            holds: Arc::default(),
         })
     }
 
@@ -349,17 +356,30 @@ impl Session {
                     .zip(&answers)
                     .any(|(&index, answer)| !requests[index].anonymous && answer.status == 401);
             if unauthorized_first_try {
+                let reload = reload_helps(scope);
+                log::info!(
+                    "session: 401 from {} ({}), {}",
+                    unauthorized_places(&batch, &answers),
+                    if path == Path::Page { "page" } else { "native" },
+                    if reload {
+                        "reloading the tabs"
+                    } else {
+                        "new token only"
+                    }
+                );
                 // A CAE-revoked token stays unexpired in the app cache, so only a refresh-token grant replaces it.
                 forced.arm();
-                if let Some(trace) = trace {
-                    trace.record(format!(
-                        "401: reload + {} s",
-                        seconds(self.config.unauthorized_reload_wait)
-                    ));
+                if reload {
+                    if let Some(trace) = trace {
+                        trace.record(format!(
+                            "401: reload + {} s",
+                            seconds(self.config.unauthorized_reload_wait)
+                        ));
+                    }
+                    self.reload_all().await;
+                    sleep(self.config.unauthorized_reload_wait).await;
+                    self.drop_all().await;
                 }
-                self.reload_all().await;
-                sleep(self.config.unauthorized_reload_wait).await;
-                self.drop_all().await;
             }
             let mut retry = Vec::new();
             let mut throttled_any = false;
@@ -436,10 +456,12 @@ impl Session {
 
     /// Keeps the app tab where it is until the guard drops, e.g. for the length of a call.
     pub fn hold_tab(&self, app: App) -> TabHold {
+        self.holds.fetch_add(1, Ordering::SeqCst);
         self.transport.hold(app, true);
         TabHold {
             transport: self.transport.clone(),
             app,
+            holds: self.holds.clone(),
         }
     }
 
@@ -473,7 +495,8 @@ impl Session {
         scope: &Scope,
     ) -> Result<(Vec<ApiResponse>, Path)> {
         if let Some(native) = &self.native
-            && let Some(results) = native
+            && !requests.iter().any(|request| native.is_down(&request.url))
+            && let Some(mut results) = native
                 .run(
                     self,
                     requests,
@@ -482,7 +505,26 @@ impl Session {
                 )
                 .await
         {
-            return Ok((results, Path::Native));
+            let failed: Vec<usize> = (0..results.len())
+                .filter(|&i| crate::native::page_may_retry(requests[i], &results[i]))
+                .collect();
+            if failed.is_empty() {
+                return Ok((results, Path::Native));
+            }
+            // direct did not get trough (a page in a other network can, behind a proxy), so the page sends it again
+            let again: Vec<&Request> = failed.iter().map(|&i| requests[i]).collect();
+            let mut search = TokenSearch::default();
+            match self.run_in_any_tab(&again, scope, &mut search).await {
+                Ok(Some(answers)) => {
+                    for (index, answer) in failed.into_iter().zip(answers) {
+                        results[index] = answer;
+                    }
+                    return Ok((results, Path::Page));
+                }
+                // the page may have sent the write before its tab was lost, the caller must know
+                Err(error @ Error::WriteInterrupted(_)) => return Err(error),
+                Ok(None) | Err(_) => return Ok((results, Path::Native)),
+            }
         }
         if let Some(trace) = trace::current() {
             trace.set_phase(Phase::Page);
@@ -605,7 +647,7 @@ impl Session {
         }
         let diagnosis = self.transport.diagnose(self.config.apps).await?;
         if diagnosis.login_pending {
-            return Err(Error::LoginRequired("sign in in the browser window".into()));
+            return Err(Error::LoginRequired(crate::error::SIGN_IN_PENDING.into()));
         }
         if !diagnosis.app_tab_open {
             return Err(Error::NoAppTab);
@@ -763,6 +805,20 @@ impl Session {
         Ok(false)
     }
 
+    /// Removes a login that Teams web says is dead and loads Teams again, so the page itself
+    /// goes to the Microsoft sign-in. For a browser without a sign-in window of its own to open.
+    pub async fn forget_dead_sign_in(&self) -> Result<bool> {
+        // the page goes away with it, and a call still needs it
+        if self.holds.load(Ordering::SeqCst) > 0 {
+            return Ok(false);
+        }
+        let script = crate::forget_sign_in_script(crate::AfterForget::Teams);
+        let answer = self
+            .evaluate_in_allowing(App::Teams, &script, Duration::ZERO, true)
+            .await?;
+        Ok(answer == Some(Value::Bool(true)))
+    }
+
     pub(crate) async fn evaluate_in_allowing(
         &self,
         app: App,
@@ -862,6 +918,33 @@ impl Session {
     }
 }
 
+/// A 401 of presence says nothing about the teams page: its proxy refused even teams own
+/// token there. So a new token is enough, a reload of all tabs would only disturb the rest.
+fn reload_helps(scope: &Scope) -> bool {
+    !crate::trusted_url::is_presence_host(&scope.resource)
+}
+
+/// Host and first two path parts of the requests that got a 401, for the log. Not the
+/// rest: ids of chats and people stay out of the diagnostics.
+fn unauthorized_places(batch: &[&Request], answers: &[ApiResponse]) -> String {
+    let mut places: Vec<String> = batch
+        .iter()
+        .zip(answers)
+        .filter(|(_, answer)| answer.status == 401)
+        .map(|(request, _)| {
+            let rest = request
+                .url
+                .split_once("://")
+                .map_or(request.url.as_str(), |(_, rest)| rest);
+            let rest = rest.split(['?', '#']).next().unwrap_or_default();
+            rest.split('/').take(3).collect::<Vec<_>>().join("/")
+        })
+        .collect();
+    places.sort();
+    places.dedup();
+    places.join(", ")
+}
+
 /// Which way an attempt went out: from Rust or through the app page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Path {
@@ -905,10 +988,12 @@ impl Drop for ForcedRefresh<'_> {
 pub struct TabHold {
     transport: Arc<dyn Transport>,
     app: App,
+    holds: Arc<AtomicUsize>,
 }
 
 impl Drop for TabHold {
     fn drop(&mut self) {
+        self.holds.fetch_sub(1, Ordering::SeqCst);
         self.transport.hold(self.app, false);
     }
 }
@@ -973,6 +1058,7 @@ mod tests {
     struct HoldRecorder {
         fail_open: bool,
         holds: StdMutex<Vec<(App, bool)>>,
+        on_sign_in: bool,
     }
 
     impl Transport for HoldRecorder {
@@ -994,7 +1080,13 @@ mod tests {
         }
 
         fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
-            Box::pin(async { Ok(Diagnosis::default()) })
+            let login_pending = self.on_sign_in;
+            Box::pin(async move {
+                Ok(Diagnosis {
+                    login_pending,
+                    ..Diagnosis::default()
+                })
+            })
         }
 
         fn hold(&self, app: App, held: bool) {
@@ -1033,6 +1125,26 @@ mod tests {
         assert!(matches!(write(&before).await, Error::Cdp(_)));
         assert!(matches!(write(&after).await, Error::WriteInterrupted(_)));
         assert_eq!(stalled.expressions().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_browser_on_the_sign_in_asks_a_sign_in_not_a_tab() {
+        for (on_sign_in, wants_sign_in) in [(true, true), (false, false)] {
+            let transport = HoldRecorder {
+                on_sign_in,
+                ..HoldRecorder::default()
+            };
+            let session = Session::with_transport(Arc::new(transport), SessionConfig::default())
+                .await
+                .unwrap();
+            let error = session.subscribe(App::Teams).await.err().unwrap();
+            assert_eq!(
+                matches!(error, Error::LoginRequired(_)),
+                wants_sign_in,
+                "{error}"
+            );
+            assert_eq!(matches!(error, Error::NoAppTab), !wants_sign_in, "{error}");
+        }
     }
 
     #[tokio::test]
@@ -1493,6 +1605,65 @@ mod tests {
         let expressions = tab.expressions();
         assert_eq!(expressions.len(), 2);
         assert!(!forced_in(&expressions[1]), "the next request still forces");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_presence_401_gets_a_new_token_without_reloading_the_tabs() {
+        let tab = ScriptedTab::answering(vec![page_result(401, None), page_result(200, None)]);
+        let config = SessionConfig {
+            unauthorized_reload_wait: Duration::from_secs(30),
+            ..SessionConfig::default()
+        };
+        let session = Session::with_transport(tab.clone(), config).await.unwrap();
+        let request =
+            Request::get("https://teams.cloud.microsoft/ups/emea/v1/presence/getpresence/");
+        let scope = Scope::new("https://presence.teams.microsoft.com", "user_impersonation");
+        // the reload path waits 30 s, so it would not be done in 10
+        let answers = tokio::time::timeout(
+            Duration::from_secs(10),
+            session.batch(std::slice::from_ref(&request), &scope),
+        )
+        .await
+        .expect("no reload wait for presence")
+        .unwrap();
+        assert_eq!(answers[0].status, 200);
+        let expressions = tab.expressions();
+        assert_eq!(expressions.len(), 2);
+        assert!(
+            forced_in(&expressions[1]),
+            "the retry still takes a new token"
+        );
+    }
+
+    #[test]
+    fn only_presence_skips_the_reload() {
+        assert!(!reload_helps(&Scope::new(
+            "https://presence.teams.microsoft.com",
+            "user_impersonation"
+        )));
+        assert!(!reload_helps(&Scope::new(
+            "https://noam.presence.teams.microsoft.com",
+            "user_impersonation"
+        )));
+        for gov in [
+            "https://presence.gcc.teams.microsoft.com",
+            "https://presence.gov.teams.microsoft.us",
+            "https://presence.dod.teams.microsoft.us",
+        ] {
+            assert!(
+                !reload_helps(&Scope::new(gov, "user_impersonation")),
+                "{gov}"
+            );
+        }
+        assert!(reload_helps(&Scope::new(
+            "https://presence.teams.microsoft.com.evil.example",
+            "user_impersonation"
+        )));
+        assert!(reload_helps(&Scope::graph("User.Read")));
+        assert!(reload_helps(&Scope::new(
+            "https://api.spaces.skype.com",
+            "user_impersonation"
+        )));
     }
 
     #[tokio::test(start_paused = true)]

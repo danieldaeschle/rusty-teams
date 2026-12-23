@@ -18,7 +18,7 @@ Chromium on Linux and macOS starts with `--remote-debugging-pipe`. The app holds
 
 The port stays where a pipe is not possible, and the setting says so:
 
-- Firefox-family browsers: WebDriver BiDi has no pipe transport.
+- Firefox-family browsers: WebDriver BiDi has no pipe transport. Firefox allows one session and refuses every other client while the app holds it, so only the moment between browser start and that session is open. The app picks a random port per start to make that moment harder to hit; a program that scans the ports can still find it.
 - WSL, which starts a Windows browser that cannot inherit Unix descriptors.
 - `TEAMS_DEBUG_PORT=1` (or a port number): developer tools that attach to the port (`scripts/*.mjs`). Every account and context then gets the same port, so a second browser fails with `PortTaken`. That is expected for this opt-in.
 

@@ -8,6 +8,7 @@ from pr_gate import LABEL_ACCEPTED, LABEL_NO_VISUAL, ChangedFile, PullRequest, c
 GOOD_BODY = """## Summary
 
 A sent image no longer blinks after sending.
+Affects: all
 
 ## Problem
 
@@ -22,7 +23,7 @@ Claude Code, Opus 5.5
 ## Tests
 
 Ran: `cargo test -p app image_cache`.
-Tested: 0.6.1 on Linux.
+Tested: 0.6.1 on Linux (Fedora 43).
 Not run: Windows.
 
 ## Review
@@ -32,7 +33,7 @@ Not run: Windows.
 """
 
 BACKEND_FILE = ChangedFile("crates/chatsvc/src/window.rs", 20, 5)
-UI_FILE = ChangedFile("crates/app-conversation/src/views/conversation.rs", 10, 2)
+UI_FILE = ChangedFile("crates/ui/conversation/src/views/conversation.rs", 10, 2)
 
 
 def make(title="fix(chat): a sent image no longer blinks", body=GOOD_BODY, files=None, labels=None, issue_labels=None):
@@ -142,13 +143,13 @@ class GateTests(unittest.TestCase):
 
     def test_agent_forms_toasts_and_ui_kit_count_as_ui_code(self):
         for path in (
-            "crates/app-agents/src/agents/settings_forms.rs",
-            "crates/app-notify/src/notify/toast.rs",
-            "crates/app-ui-kit/src/channel_tabs.rs",
-            "crates/app-cards/src/views/adaptive_card.rs",
-            "crates/app-viewers/src/views/image_viewer.rs",
-            "crates/app-widgets/src/views/avatar.rs",
-            "crates/app-settings/src/settings/general.rs",
+            "crates/ui/agents/src/agents/settings_forms.rs",
+            "crates/ui/notify/src/notify/toast.rs",
+            "crates/ui/ui-kit/src/channel_tabs.rs",
+            "crates/ui/cards/src/views/adaptive_card.rs",
+            "crates/ui/viewers/src/views/image_viewer.rs",
+            "crates/ui/widgets/src/views/avatar.rs",
+            "crates/ui/settings/src/settings/general.rs",
             "crates/app/src/views/shell.rs",
         ):
             self.assertIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
@@ -156,8 +157,8 @@ class GateTests(unittest.TestCase):
     def test_engine_code_needs_no_screenshot(self):
         for path in (
             "crates/core/src/engine.rs",
-            "crates/app-state/src/agents/runs/wakeups.rs",
-            "crates/app-notify/src/notify/center.rs",
+            "crates/ui/agents-state/src/agents/runs/wakeups.rs",
+            "crates/ui/notify/src/notify/center.rs",
         ):
             self.assertNotIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
 
@@ -167,19 +168,37 @@ class GateTests(unittest.TestCase):
         self.assertEqual(check(make(files=[UI_FILE], labels=[LABEL_NO_VISUAL])), [])
 
     def test_tests_need_app_version_and_os(self):
-        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux.\n", "")
+        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).\n", "")
         self.assertIn("Tests", missing_keys(make(body=body)))
         self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1", "0.6.1-joe.11"))), [])
-        self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1 on Linux", "nightly on macOS"))), [])
-        self.assertIn("Tests", missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux.", "Not run: Windows."))))
+        self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1 on Linux (Fedora 43)", "nightly on macOS 26"))), [])
+        self.assertIn("Tests", missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).", "Not run: Windows."))))
 
     def gate_on(self, where):
-        return check(make(body=GOOD_BODY.replace("0.6.1 on Linux", f"0.6.1 on {where}")))
+        return check(make(body=GOOD_BODY.replace("0.6.1 on Linux (Fedora 43)", f"0.6.1 on {where}")))
 
     def test_tested_line_accepts_a_distribution_name(self):
         for system in ("Ubuntu 24.04", "Fedora 41", "Arch Linux", "Manjaro", "openSUSE Tumbleweed", "mac  OS 15"):
             self.assertEqual(self.gate_on(system), [], system)
         self.assertTrue(any(item.startswith("**Tests**") for item in self.gate_on("my laptop")))
+
+    def test_tested_line_accepts_the_app_name_and_a_note_after_the_version(self):
+        def gate(line):
+            return missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).", line)))
+
+        for line in (
+            "Tested: 0.11.0 (main at 4b62ce13 plus this fix) on Linux (Fedora 43)",
+            "Tested: Rusty Teams 0.11.0 on Windows 11 x64",
+            "Tested: Rusty Teams 0.11.0 Windows 11 AMD64",
+        ):
+            self.assertNotIn("Tests", gate(line), line)
+        for line in (
+            "Tested: 0.11.0 (on Linux)",
+            "Tested: 0.11.0, not on Windows",
+            "Tested: Rusty Teams on Linux",
+            "Tested: 0.11.0\n\nLinux: not run",
+        ):
+            self.assertIn("Tests", gate(line), line)
 
     def test_tested_line_does_not_read_an_architecture_as_a_system(self):
         # Without a distribution name, "arch" on its own is the CPU architecture.
@@ -187,13 +206,62 @@ class GateTests(unittest.TestCase):
             complaints = [item for item in self.gate_on(excuse) if item.startswith("**Tests**")]
             self.assertEqual(len(complaints), 1, f"{excuse}: {self.gate_on(excuse)}")
 
+    def test_the_system_needs_its_version(self):
+        for system in ("Linux (Fedora 43)", "Kubuntu 25.10", "Windows 11", "macOS 26", "**Fedora 43**"):
+            self.assertEqual(self.gate_on(system), [], system)
+        for system in ("Linux", "Windows x64", "macOS", "Linux\n\nFedora 43 was not tested", "macOS\n\n12 tests passed"):
+            self.assertTrue(any(item.startswith("**Tests**") for item in self.gate_on(system)), system)
+
+    def test_marks_around_the_tested_line_do_not_matter(self):
+        for line in ("**Tested:** 0.6.1 on Fedora 43", "Tested: `nightly` on `Linux (Fedora 43)`"):
+            self.assertEqual(check(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).", line))), [], line)
+        self.assertIn("Tests", missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1", "Not tested: 0.6.1"))))
+
+    def test_prs_opened_before_the_system_version_rule_keep_the_old_one(self):
+        pull_request = make(body=GOOD_BODY.replace("Linux (Fedora 43)", "Linux"))
+        pull_request.created_at = "2026-12-23T12:00:00Z"
+        self.assertEqual(check(pull_request), [])
+        pull_request.created_at = "2026-12-24T00:00:00Z"
+        self.assertIn("Tests", missing_keys(pull_request))
+
+    def test_the_untouched_template_line_does_not_count(self):
+        template = (Path(__file__).parents[1] / "pull_request_template.md").read_text(encoding="utf-8")
+        self.assertIn(f"\n{pr_gate.TESTED_PLACEHOLDER}\n", template)
+        self.assertEqual(parse_sections(template)["tests"], "")
+        self.assertIn(f"\n{pr_gate.AFFECTS_PLACEHOLDER}\n", template)
+        self.assertNotIn("Affects", parse_sections(template)["summary"])
+        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).", pr_gate.TESTED_PLACEHOLDER)
+        self.assertIn("Tests", missing_keys(make(body=body)))
+
+    def test_an_app_change_says_which_systems_it_affects(self):
+        for line in ("", "Affects: PLATFORMS", "Affects: not Linux", "<!-- Affects: all -->"):
+            body = GOOD_BODY.replace("Affects: all", line)
+            self.assertIn("Affects", missing_keys(make(body=body)), line)
+            self.assertEqual(check(make(body=body, files=[ChangedFile("CONTRIBUTING.md", 1, 1)])), [], line)
+        old = make(body=GOOD_BODY.replace("Affects: all", ""))
+        old.created_at = "2026-12-23T12:00:00Z"
+        self.assertEqual(check(old), [])
+
+    def test_a_refactor_may_affect_no_system(self):
+        self.assertEqual(check(make(body=GOOD_BODY.replace("Affects: all", "Affects: none"))), [])
+
+    def test_the_affects_line_is_no_summary(self):
+        for line in ("Affects: all", "**Affects:** Linux"):
+            body = GOOD_BODY.replace("A sent image no longer blinks after sending.\nAffects: all", line)
+            self.assertEqual(missing_keys(make(body=body)), ["Summary"], line)
+
+    def test_older_prs_read_their_own_rule_in_the_comment(self):
+        old = make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).", ""))
+        old.created_at = "2026-12-10T12:00:00Z"
+        self.assertNotIn("distribution", " ".join(check(old)))
+
     def test_docs_and_ci_skip_the_tested_line(self):
-        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux.\n", "")
+        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).\n", "")
         for path in ("docs/macos-smoke.md", ".github/scripts/pr_gate.py", "CONTRIBUTING.md"):
             self.assertEqual(check(make(body=body, files=[ChangedFile(path, 1, 1)])), [], path)
 
     def test_prs_opened_before_the_cutoff_skip_the_tested_line(self):
-        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux.\n", "")
+        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux (Fedora 43).\n", "")
         old = make(body=body)
         old.created_at = "2026-11-29T12:00:00Z"
         self.assertEqual(check(old), [])
@@ -331,10 +399,11 @@ class DocumentationTests(unittest.TestCase):
             *(f"{directory}/`" for directory in pr_gate.UI_DIRECTORIES),
             *(f"`## {name}`" for name in pr_gate.REQUIRED_SECTIONS),
             pr_gate.TESTED_EXAMPLE,
+            pr_gate.AFFECTS_EXAMPLE,
         )
 
     def test_contributing_matches_gate(self):
-        self.assert_mentions("CONTRIBUTING.md", *self.shared_values(), pr_gate.TESTED_EXAMPLE)
+        self.assert_mentions("CONTRIBUTING.md", *self.shared_values(), pr_gate.TESTED_EXAMPLE, pr_gate.AFFECTS_EXAMPLE)
 
 
 
@@ -421,6 +490,21 @@ class RerunTests(unittest.TestCase):
         )
         pr_gate.rerun_failed_gate(github, self.PULL)
         self.assertEqual(len(github.calls), 1)
+
+
+class DraftTests(unittest.TestCase):
+    def convert(self, response):
+        with patch("builtins.print") as output:
+            pr_gate.convert_to_draft(FakeGitHub({"https://api.github.com/graphql": response}), "PR_1")
+        return output
+
+    def test_a_refused_conversion_is_reported(self):
+        self.convert({"errors": [{"message": "Resource not accessible by integration"}]}).assert_called_once_with(
+            "::warning::could not convert to draft: Resource not accessible by integration"
+        )
+
+    def test_a_successful_conversion_is_silent(self):
+        self.convert({"data": {"convertPullRequestToDraft": {"clientMutationId": None}}}).assert_not_called()
 
 
 class CommentTests(unittest.TestCase):

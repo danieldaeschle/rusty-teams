@@ -447,7 +447,7 @@ pub(super) fn tell_bound_camera(
     remote: &RemoteCall,
     links: &BTreeMap<String, String>,
     local_video: &LocalVideo,
-    request_id: &mut u32,
+    requests: &mut DescriptionRequests,
     timeline: &Timeline,
 ) {
     let mid = local_video
@@ -457,7 +457,7 @@ pub(super) fn tell_bound_camera(
         remote,
         links,
         MediaDescription::camera_line(mid, local_video.camera_on()),
-        request_id,
+        requests,
         timeline,
     );
 }
@@ -466,13 +466,13 @@ pub(super) fn tell_bound_share(
     remote: &RemoteCall,
     links: &BTreeMap<String, String>,
     local_video: &LocalVideo,
-    request_id: &mut u32,
+    requests: &mut DescriptionRequests,
     timeline: &Timeline,
 ) {
     if !local_video.share_live() {
         return;
     }
-    tell_share_update(remote, links, local_video, request_id, timeline);
+    tell_share_update(remote, links, local_video, requests, timeline);
 }
 
 /// Only a line we send on: Teams ends the call for a receive-only one.
@@ -480,12 +480,12 @@ pub(super) fn tell_share_update(
     remote: &RemoteCall,
     links: &BTreeMap<String, String>,
     local_video: &LocalVideo,
-    request_id: &mut u32,
+    requests: &mut DescriptionRequests,
     timeline: &Timeline,
 ) {
     match mixer_share_update(local_video) {
         Some(description) => {
-            tell_media_descriptions(remote, links, description, request_id, timeline)
+            tell_media_descriptions(remote, links, description, requests, timeline)
         }
         None => timeline.record(
             "updateMediaDescriptions skipped",
@@ -510,6 +510,7 @@ pub(super) async fn camera_devices(mode: VideoMode) -> Vec<CameraDevice> {
         VideoMode::Pattern => vec![CameraDevice {
             key: "pattern".into(),
             name: "Test pattern".into(),
+            dshow_alias: None,
         }],
         VideoMode::Off => Vec::new(),
         VideoMode::Platform => tokio::task::spawn_blocking(list_cameras)
@@ -523,19 +524,55 @@ pub(super) fn refresh_cameras(
     mode: VideoMode,
     timeline: Timeline,
 ) {
-    tokio::spawn(async move {
-        let started = Instant::now();
-        let cameras = camera_devices(mode).await;
-        timeline.record(
-            "camera list",
-            format!(
-                "{} camera(s) in {} ms",
-                cameras.len(),
-                started.elapsed().as_millis()
-            ),
-        );
-        let _ = updates.send(CallUpdate::Cameras(cameras));
-    });
+    tokio::spawn(async move { send_cameras(&updates, mode, &timeline).await });
+}
+
+async fn send_cameras(
+    updates: &mpsc::UnboundedSender<CallUpdate>,
+    mode: VideoMode,
+    timeline: &Timeline,
+) {
+    let started = Instant::now();
+    let cameras = camera_devices(mode).await;
+    timeline.record(
+        "camera list",
+        format!(
+            "{} camera(s) in {} ms",
+            cameras.len(),
+            started.elapsed().as_millis()
+        ),
+    );
+    let _ = updates.send(CallUpdate::Cameras(cameras));
+}
+
+/// Lists the cameras again when one is plugged in or out during the call.
+/// Teardown aborts the task with the other video tasks.
+pub(super) fn watch_cameras(
+    updates: mpsc::UnboundedSender<CallUpdate>,
+    mode: VideoMode,
+    timeline: Timeline,
+) -> Option<JoinHandle<()>> {
+    if mode != VideoMode::Platform {
+        return None;
+    }
+    let mut hotplug = CameraHotplug::new()?;
+    Some(tokio::spawn(async move {
+        while !updates.is_closed() {
+            tokio::time::sleep(CAMERA_WATCH_PERIOD).await;
+            if !hotplug.poll() {
+                continue;
+            }
+            timeline.record("camera list", "a camera was plugged in or out");
+            // Each listing finishes before the next starts, so an older list
+            // never replaces a newer one. Another change restarts the waits.
+            let mut step = 0;
+            while let Some(wait) = CAMERA_SETTLE.get(step) {
+                tokio::time::sleep(*wait).await;
+                step = if hotplug.poll() { 0 } else { step + 1 };
+                send_cameras(&updates, mode, &timeline).await;
+            }
+        }
+    }))
 }
 
 pub(super) const SHARE_THUMBNAIL_WINDOWS: usize = 12;
@@ -632,27 +669,52 @@ pub(super) fn tell_media_descriptions(
     remote: &RemoteCall,
     links: &BTreeMap<String, String>,
     description: MediaDescription,
-    request_id: &mut u32,
+    requests: &mut DescriptionRequests,
+    timeline: &Timeline,
+) {
+    send_media_descriptions(remote, links, description, 0, requests, timeline);
+}
+
+pub(super) fn send_media_descriptions(
+    remote: &RemoteCall,
+    links: &BTreeMap<String, String>,
+    description: MediaDescription,
+    resends: u8,
+    requests: &mut DescriptionRequests,
     timeline: &Timeline,
 ) {
     let Some(url) = links.get("updateMediaDescriptions").cloned() else {
         timeline.record("updateMediaDescriptions skipped", "no link from the mixer");
         return;
     };
-    *request_id += 1;
-    let request_id = *request_id;
+    let request_id = requests.next_for(&description.mid);
+    let retargets_before = requests.retargets();
+    let refusals = requests.refusals();
     let signaling = remote.signaling.clone();
     let timeline = timeline.clone();
     tokio::spawn(async move {
-        let sent = format!(
-            "{} {} request {request_id}",
-            description.mid, description.direction
-        );
-        if let Err(error) = signaling
+        let mid = description.mid.clone();
+        let sent = format!("{mid} {} request {request_id}", description.direction);
+        match signaling
             .update_media_descriptions(&url, &[description], request_id)
             .await
         {
-            timeline.record("updateMediaDescriptions failed", format!("{sent}: {error}"));
+            Ok(DescriptionsAnswer::Accepted) => {}
+            Ok(DescriptionsAnswer::EscalationInProgress) => {
+                timeline.record(
+                    "updateMediaDescriptions failed",
+                    format!("{sent}: 491 escalation in progress"),
+                );
+                let _ = refusals.send(Refusal {
+                    mid,
+                    request_id,
+                    resends,
+                    retargets_before,
+                });
+            }
+            Err(error) => {
+                timeline.record("updateMediaDescriptions failed", format!("{sent}: {error}"))
+            }
         }
     });
 }
@@ -767,7 +829,7 @@ pub(super) fn defer_to_new_peer(
             control.send(CallUpdate::Camera(true));
             deferred.push(change);
         }
-        Change::Share(true) => deferred.push(change),
+        Change::Share(_) => deferred.push(change),
         change => undo_change(change, local_video, control),
     }
 }
@@ -783,11 +845,20 @@ pub(super) fn settle_failed_escalation(
 ) {
     if server {
         negotiator.server_escalation_failed();
-        for change in deferred.drain(..) {
-            undo_change(change, local_video, control);
-        }
-    } else if layout == Layout::OneToOne {
+        undo_deferred_changes(deferred, local_video, control);
+    } else if layout == Layout::OneToOne && negotiator.path() != MediaPath::Direct {
         drop_local_media(local_video, control);
+    }
+}
+
+pub(super) fn undo_deferred_changes(
+    deferred: &mut Vec<Change>,
+    local_video: &mut LocalVideo,
+    control: &CallControl,
+) {
+    // The direct peer still needs the explicit share stop after a failed upgrade.
+    for change in deferred.extract_if(.., |change| *change != Change::Share(false)) {
+        undo_change(change, local_video, control);
     }
 }
 
@@ -814,12 +885,12 @@ pub(super) fn drop_camera_preview(local_video: &mut LocalVideo, control: &CallCo
 /// the capture. The call loop waits that long at most.
 pub(super) const CAMERA_PICK_LIST_LIMIT: Duration = Duration::from_secs(1);
 
-/// The camera list from `list`, run off the call loop's thread. `None` if
+/// The camera inventory from `list`, run off the call loop's thread. `None` if
 /// it takes longer than `limit`, as with a driver that hangs, or fails.
-pub(super) async fn cameras_within(
-    list: impl FnOnce() -> Vec<CameraDevice> + Send + 'static,
+async fn camera_inventory_within(
+    list: impl FnOnce() -> crate::camera::CameraInventory + Send + 'static,
     limit: Duration,
-) -> Option<Vec<CameraDevice>> {
+) -> Option<crate::camera::CameraInventory> {
     timeout(limit, tokio::task::spawn_blocking(list))
         .await
         .ok()?
@@ -827,23 +898,39 @@ pub(super) async fn cameras_within(
 }
 
 /// Whether a pick of `choice` keeps the running camera. Without a camera
-/// list in time it does not: the capture restarts, which lists the cameras
+/// inventory in time it does not: the capture restarts, which lists the cameras
 /// on its own thread.
+pub(super) async fn camera_kept_for_inventory(
+    local_video: &LocalVideo,
+    choice: &DeviceChoice,
+    list: impl FnOnce() -> crate::camera::CameraInventory + Send + 'static,
+    limit: Duration,
+) -> bool {
+    let inventory = if local_video.camera_list_needed_for(choice) {
+        match camera_inventory_within(list, limit).await {
+            Some(inventory) => inventory,
+            None => return false,
+        }
+    } else {
+        crate::camera::CameraInventory::from_cameras(Vec::new())
+    };
+    local_video.keeps_camera_for_inventory(choice, inventory)
+}
+
+#[cfg(test)]
 pub(super) async fn camera_kept_for(
     local_video: &LocalVideo,
     choice: &DeviceChoice,
     list: impl FnOnce() -> Vec<CameraDevice> + Send + 'static,
     limit: Duration,
 ) -> bool {
-    let cameras = if local_video.camera_list_needed_for(choice) {
-        match cameras_within(list, limit).await {
-            Some(cameras) => cameras,
-            None => return false,
-        }
-    } else {
-        Vec::new()
-    };
-    local_video.keeps_camera_for(choice, cameras)
+    camera_kept_for_inventory(
+        local_video,
+        choice,
+        move || crate::camera::CameraInventory::from_cameras(list()),
+        limit,
+    )
+    .await
 }
 
 /// Switch a running camera or preview to `choice`. If that fails at once,
@@ -853,7 +940,14 @@ pub(super) async fn select_camera(
     choice: &DeviceChoice,
     control: &CallControl,
 ) {
-    if camera_kept_for(local_video, choice, list_cameras, CAMERA_PICK_LIST_LIMIT).await {
+    if camera_kept_for_inventory(
+        local_video,
+        choice,
+        crate::camera::list_camera_inventory,
+        CAMERA_PICK_LIST_LIMIT,
+    )
+    .await
+    {
         return;
     }
     let was_sending = local_video.camera_on();

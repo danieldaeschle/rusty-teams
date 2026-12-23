@@ -45,6 +45,22 @@ pub fn messages_url(conversation_id: &str) -> String {
     )
 }
 
+/// First page of messages for a personal conversation (newest first).
+pub fn messages_page_url(conversation_id: &str, page_size: usize) -> String {
+    format!(
+        "{}?{CHATSVC_VIEW}&pageSize={page_size}",
+        messages_url(conversation_id)
+    )
+}
+
+/// Rewrites a chatsvc message `_metadata.backwardLink` onto `teams.live.com` so pagination stays
+/// on the personal origin even when the server echoes an internal chatsvc host.
+pub fn messages_backward_url(conversation_id: &str, backward_link: &str) -> Option<String> {
+    let parsed = url::Url::parse(backward_link).ok()?;
+    let query = parsed.query().filter(|query| !query.is_empty())?;
+    Some(format!("{}?{query}", messages_url(conversation_id)))
+}
+
 pub fn conversation_properties_url(conversation_id: &str) -> String {
     format!(
         "{}/{}/properties",

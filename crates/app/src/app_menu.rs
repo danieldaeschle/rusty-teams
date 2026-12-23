@@ -5,14 +5,17 @@
 //! Window actions have global or main-window handlers, the Edit actions only while a
 //! text field has focus.
 //!
-//! The menu titles stay English. GPUI registers the menu named exactly "Window" as the
-//! macOS windows menu (window list, tiling items), and macOS adds its own items
-//! (Dictation, Emoji, Help search) in English, since the bundle has no localizations.
+//! The menu titles follow the UI language. The Window menu is registered here as the
+//! macOS windows menu (window list, tiling items). The items macOS adds itself (Dictation,
+//! Emoji, Help search) do not follow the UI language: the bundle has no localizations.
 
 use app_base::APP_NAME;
 use app_base::ui_locale::{tr, tr_with};
 use gpui_kit::component::input::{Copy, Cut, Delete, Paste, Redo, SelectAll, Undo};
 use gpui_kit::*;
+use objc2::MainThreadMarker;
+use objc2_app_kit::NSApplication;
+use objc2_foundation::NSString;
 
 use crate::active_locale::ActiveLocale;
 use crate::app_state::AppState;
@@ -104,6 +107,29 @@ fn register_window_actions(cx: &mut App) {
 
 fn set_menus(cx: &mut App) {
     cx.set_menus(menus(crate::linux_update::checks_releases()));
+    register_window_menu(&tr("app_menu.menu_window"));
+}
+
+/// GPUI registers only a menu named exactly "Window" as the macOS windows menu, and every
+/// `set_menus` builds a new menu bar, so the translated one is registered after each call.
+fn register_window_menu(name: &str) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let menu = app
+        .mainMenu()
+        .and_then(|bar| bar.itemWithTitle(&NSString::from_str(name)))
+        .and_then(|item| item.submenu());
+    // An untranslated "Window" is registered already; macOS can add its items twice when
+    // the same menu is set again.
+    if let Some(menu) = menu
+        && app
+            .windowsMenu()
+            .is_none_or(|current| !std::ptr::eq(&*current, &*menu))
+    {
+        app.setWindowsMenu(Some(&menu));
+    }
 }
 
 struct MenuState(Entity<AppState>);

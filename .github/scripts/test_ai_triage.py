@@ -187,8 +187,16 @@ class MergeTests(unittest.TestCase):
 
     def test_no_model_request_on_a_maintainer_issue(self):
         decision = triage.Decision()
-        triage.merge_suggestion(decision, Suggestion("m", "Bug", missing=["steps"]), [], None, KNOWN, maintainer=True)
+        triage.merge_suggestion(decision, Suggestion("m", "Bug", missing=["steps"]), [], None, KNOWN, needs_no_info=True)
         self.assertEqual((decision.missing, decision.add), ([], []))
+
+    def test_no_model_request_on_a_code_finding(self):
+        body = "The list is cut in `crates/core/src/people.rs`."
+        raw = {"number": 1, "title": "Bug: x", "body": body, "labels": [], "type": {"name": "Bug"}, "state": "open"}
+        with mock.patch.object(ai_triage, "suggest", return_value=Suggestion("m", "Bug", missing=["logs"])):
+            _, decision, _ = triage.with_suggestion(fake_github(raw), raw, [], triage.Decision())
+        self.assertEqual(decision.missing, [])
+        self.assertNotIn(triage.LABEL_NEEDS_INFO, decision.add)
 
     def test_issue_closed_while_the_model_ran_gets_nothing_from_it(self):
         raw = {"number": 1, "title": "Something", "body": "text", "labels": [], "type": None, "state": "open"}

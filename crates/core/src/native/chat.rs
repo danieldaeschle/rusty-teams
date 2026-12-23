@@ -45,6 +45,14 @@ pub fn one_on_one_ids(chat_id: &str) -> Option<[String; 2]> {
         .strip_prefix("19:")?
         .strip_suffix(ONE_ON_ONE_SUFFIX)?;
     let (first, second) = pair.split_once('_')?;
+    if first.is_empty()
+        || second.is_empty()
+        || second.contains('_')
+        || first.contains(':')
+        || second.contains(':')
+    {
+        return None;
+    }
     Some([first.to_owned(), second.to_owned()])
 }
 
@@ -499,5 +507,10 @@ mod tests {
             Some(["ann".to_owned(), "bob".to_owned()])
         );
         assert_eq!(one_on_one_ids("19:a@thread.v2"), None);
+        assert_eq!(one_on_one_ids("19:_bob@unq.gbl.spaces"), None);
+        assert_eq!(one_on_one_ids("19:ann_@unq.gbl.spaces"), None);
+        assert_eq!(one_on_one_ids("19:a_b_c@unq.gbl.spaces"), None);
+        assert_eq!(one_on_one_ids("19:28:bot_ann@unq.gbl.spaces"), None);
+        assert_eq!(one_on_one_ids("19:ann_8:orgid:bob@unq.gbl.spaces"), None);
     }
 }

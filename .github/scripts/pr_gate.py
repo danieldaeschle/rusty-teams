@@ -20,16 +20,21 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+# CI runs this with -I, which leaves the script's own folder out of the path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import os_version  # noqa: E402
+
 TITLE_PATTERN = re.compile(r"^(feat|fix|perf|refactor|docs|test|chore|ci|build)(\([a-z0-9-]+\))?!?: \S")
 UI_DIRECTORIES = ("views", "settings", "agents")
 # notify/ holds both: these draw toasts and call cards, center.rs and the rest are logic only.
 UI_NOTIFY_FILES = ("toast", "agent_toast", "ring_view", "meeting_view")
 # Every app crate draws, except these; app-ui-kit counts as a whole below.
-LOGIC_CRATES = ("base", "call-model", "state")
+LOGIC_CRATES = ("agents-state", "base", "calendar-state", "call-model", "demo", "desktop", "state")
 UI_PATH_PATTERN = re.compile(
-    rf"^crates/app(?!-({'|'.join(LOGIC_CRATES)})/)(-[a-z-]+)?/src/({'|'.join(UI_DIRECTORIES)})/"
-    rf"|^crates/app-notify/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
-    r"|^crates/app/src/[^/]+_view\.rs$|^crates/app-ui-kit/src/|/locales/"
+    rf"^crates/(app|ui/(?!({'|'.join(LOGIC_CRATES)})/)[a-z-]+)/src/({'|'.join(UI_DIRECTORIES)})/"
+    rf"|^crates/ui/notify/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
+    r"|^crates/app/src/[^/]+_view\.rs$|^crates/ui/ui-kit/src/|/locales/"
 )
 IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\(|<img\s|<video\s|github\.com/user-attachments/|\.(png|jpe?g|gif|webp|mp4|webm)\b", re.IGNORECASE)
 ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rusty-teams/issues/|(?<![\w/&])#)(\d+)\b")
@@ -47,33 +52,19 @@ PLATFORM_LITERAL = re.compile(r'"[a-zA-Z0-9_-]+"')
 MAX_CFG_DEPTH = 32
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
 # "Not run: Windows" does not count: the line has to say where this build was tested.
-TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
-# The three families, and the distributions the `distro:` issue labels use, because a Linux report
-# usually names its distribution rather than "Linux". Spelled "arch linux" rather than "arch": on
-# its own that word also means the CPU architecture, and "on arch arm64 only" would then pass.
-TESTED_SYSTEMS = (
-    "mac os",
-    "macos",
-    "linux",
-    "windows",
-    "arch linux",
-    "archlinux",
-    "cachyos",
-    "debian",
-    "fedora",
-    "manjaro",
-    "mint",
-    "nixos",
-    "omarchy",
-    "opensuse",
-    "ubuntu",
-    "zorin",
-)
-# Spaced names are matched across any run of whitespace, so "mac  os" counts.
-TESTED_NAMES = "|".join(re.escape(name).replace(r"\ ", r"\s+") for name in TESTED_SYSTEMS)
+TESTED_EXAMPLE = "Tested: 0.6.1 on Linux (Fedora 43)"
+# The rest of the line names the system; os_version reads it.
 TESTED_ON_PATTERN = re.compile(
-    rf"(?i)\btested:\s*(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)\s+on\s+(?:{TESTED_NAMES})\b"
+    r"(?i)(?<!not )\btested:\s*(?:rusty\s+teams\s+)?(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)"
+    r"(?:[ \t]*\([^()\n]*\))?(?:[ \t]+on)?[ \t]+(?P<system>[^\n]+)"
 )
+# Open pull requests from before this instant may name the system without its version.
+SYSTEM_VERSION_SINCE = datetime(2026, 12, 24, tzinfo=timezone.utc)
+# The line the PR template starts with. Left as it is, it says nothing, so it does not fill the section.
+TESTED_PLACEHOLDER = "Tested: APP_VERSION on OS_AND_VERSION"
+# The triage bot sets the `platform:` labels from this line.
+AFFECTS_EXAMPLE = "Affects: Linux, macOS"
+AFFECTS_PLACEHOLDER = "Affects: PLATFORMS"
 # Open pull requests from before this instant keep the old Tests rule.
 TESTED_ON_SINCE = datetime(2026, 11, 30, tzinfo=timezone.utc)
 
@@ -131,6 +122,9 @@ def parse_sections(body: str) -> dict[str, str]:
     current_heading = None
     current_lines: list[str] = []
     for line in strip_comments(body).splitlines():
+        # The Affects line sits in the Summary, which has to say more than that.
+        if line.strip() == TESTED_PLACEHOLDER or os_version.AFFECTS_PATTERN.match(re.sub(r"[*`]", "", line)):
+            continue
         heading = SECTION_HEADING_PATTERN.match(line)
         if heading:
             if current_heading is not None:
@@ -164,13 +158,16 @@ def non_empty_lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if line.strip()]
 
 
+def changes_app(pull_request: PullRequest) -> bool:
+    return any(changed.path.startswith(("crates/", "vendor/")) for changed in pull_request.files)
+
+
 def needs_tested_line(pull_request: PullRequest) -> bool:
     """App and vendor diffs opened on or after TESTED_ON_SINCE name the version and OS."""
-    app_change = any(
-        path.startswith("crates/") or path.startswith("vendor/") for path in (changed.path for changed in pull_request.files)
-    )
-    if not app_change:
-        return False
+    return changes_app(pull_request) and opened_since(pull_request, TESTED_ON_SINCE)
+
+
+def opened_since(pull_request: PullRequest, instant: datetime) -> bool:
     if not pull_request.created_at:
         return True
     try:
@@ -179,8 +176,13 @@ def needs_tested_line(pull_request: PullRequest) -> bool:
         return True
     if opened.tzinfo is None:
         opened = opened.replace(tzinfo=timezone.utc)
-    return opened >= TESTED_ON_SINCE
+    return opened >= instant
 
+
+def names_tested_system(tests: str, with_version: bool) -> bool:
+    accepts = os_version.starts_with_versioned_system if with_version else os_version.starts_with_system
+    # Bold or code marks around a part of the line change nothing.
+    return any(accepts(line["system"]) for line in TESTED_ON_PATTERN.finditer(re.sub(r"[*`]", "", tests)))
 
 
 def platform_predicate(tokens: list[str]) -> str | None:
@@ -371,10 +373,20 @@ def check(pull_request: PullRequest) -> list[str]:
             )
 
     tests = find_section(sections, "Tests") or ""
-    if tests and needs_tested_line(pull_request) and not TESTED_ON_PATTERN.search(tests):
+    with_version = opened_since(pull_request, SYSTEM_VERSION_SINCE)
+    if tests and needs_tested_line(pull_request) and not names_tested_system(tests, with_version):
         missing.append(
-            f"**Tests**: name the app version and where you tested, for example `{TESTED_EXAMPLE}`. "
-            "A distribution name counts as well, for example `Tested: 0.6.1 on Ubuntu 24.04`."
+            f"**Tests**: name the app version and the OS with its version, for example `{TESTED_EXAMPLE}`, "
+            "`Tested: 0.6.1 on Windows 11` or `Tested: 0.6.1 on macOS 26`. "
+            "`on Linux` alone is not enough: name the distribution and its version."
+            if with_version
+            else "**Tests**: name the app version and where you tested, for example `Tested: 0.6.1 on Linux`."
+        )
+    if with_version and changes_app(pull_request) and os_version.affected_platforms(pull_request.body) is None:
+        missing.append(
+            f"**Affects**: say on which systems the app changes, for example `Affects: all` or `{AFFECTS_EXAMPLE}`. "
+            "Write only `all`, `none` (a refactor or test nobody notices) or the names Linux, Windows and macOS on the line. "
+            "The `platform:` labels come from it."
         )
     touches_windows = any(patch_touches_windows(changed.patch, changed.path) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
     if tests and touches_windows and "windows" not in tests.lower():
@@ -507,9 +519,13 @@ def update_labels(github: GitHub, number: int, labels: list[str], ready: bool) -
 def convert_to_draft(github: GitHub, node_id: str) -> None:
     query = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId } }"
     try:
-        github.request("POST", "https://api.github.com/graphql", {"query": query, "variables": {"id": node_id}})
+        response = github.request("POST", "https://api.github.com/graphql", {"query": query, "variables": {"id": node_id}})
     except urllib.error.HTTPError as error:
         print(f"::warning::could not convert to draft: {error}")
+        return
+    # GraphQL reports a refused mutation with status 200 and an "errors" list.
+    for error in (response or {}).get("errors") or []:
+        print(f"::warning::could not convert to draft: {error.get('message')}")
 
 
 def run_gate(github: GitHub, number: int, enforce: bool) -> bool:

@@ -1,8 +1,11 @@
+#[cfg(test)]
+mod chat_list_menu_tests;
 pub mod cold_start_email;
 pub mod connection_banner;
 pub mod manage_team_page;
 #[cfg(test)]
 mod message_context_menu_tests;
+pub mod notice_toast;
 #[cfg(test)]
 mod popup_tooltip_tests;
 pub mod shell;
@@ -21,25 +24,21 @@ pub(crate) use app_cards::views::dialog_overlay;
 pub(crate) use app_composer::views::composer;
 #[cfg(test)]
 pub(crate) use app_conversation::views::{
-    call_controls, find_panel, message_actions, message_context_menu, message_row, pin_banner,
-    post_card, proposal_card, recap_tab,
+    call_controls, find_panel, group_name, group_picture, message_actions, message_context_menu,
+    message_row, pin_banner, post_card, proposal_card, recap_tab,
 };
 pub(crate) use app_conversation::views::{
     chat_pop_out, conversation, forward_dialog, quick_view_pane,
 };
 #[cfg(test)]
-pub(crate) use app_people::views::{group_name, group_picture, new_chat};
+pub(crate) use app_people::views::new_chat;
 pub(crate) use app_people::views::{profile_card, switcher};
 pub(crate) use app_sidebar::views::{
     activity_panel, downloads_dialog, rail, sidebar, status_menu, status_message_dialog,
     window_zoom,
 };
-#[cfg(test)]
-pub(crate) use app_ui_kit::reaction_proposal_pill;
 pub(crate) use app_ui_kit::widgets;
-pub(crate) use app_viewers::views::{image_viewer, lightbox, text_viewer};
 #[cfg(test)]
-pub(crate) use app_widgets::views::settings_rows;
-pub(crate) use app_widgets::views::{
-    actions, app_hooks, avatar, notice_toast, shortcuts, title_bar,
-};
+pub(crate) use app_ui_kit::{reaction_proposal_pill, settings_rows};
+pub(crate) use app_viewers::views::{image_viewer, lightbox, text_viewer};
+pub(crate) use app_widgets::views::{actions, app_hooks, avatar, shortcuts, title_bar};

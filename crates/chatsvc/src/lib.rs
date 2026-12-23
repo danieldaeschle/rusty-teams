@@ -26,6 +26,7 @@ pub mod google_calendar;
 pub mod graph_events;
 pub mod ical;
 mod json_id;
+pub use authz::forget_skype_tokens;
 pub use json_id::id_text;
 pub mod language_settings;
 pub mod links;
@@ -34,6 +35,7 @@ pub mod members;
 pub mod messages;
 pub mod messaging_policy;
 pub mod outlook_cloud_settings;
+pub mod outlook_people_calendars;
 pub mod personal;
 pub mod pins;
 pub mod post_follow;
@@ -72,8 +74,8 @@ pub use caldav::{
 pub use calendar::{
     Attendee, AttendeeResponseCounts, BusyTime, Calendar, CalendarEvent, CalendarSource,
     CreatedEvent, DialIn, EventAttendee, HomeCalendar, NewEvent, OtherCalendar, PersonSchedule,
-    Reminder, Repeat, Reply, ResponseType, ShowAs, apply_event_details, join_info_text,
-    meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
+    Reminder, Repeat, Reply, ResponseType, ScheduleItem, ShowAs, apply_event_details,
+    join_info_text, meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
     new_event_body_with_join, normalize_join_url, parse_calendar_events, parse_created_event,
     parse_graph_events, same_meeting, strip_html, truncate_preview,
 };

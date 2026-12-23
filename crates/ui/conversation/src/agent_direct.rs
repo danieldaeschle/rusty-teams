@@ -1,0 +1,479 @@
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+
+mod files;
+
+use chrono::Utc;
+use gpui_kit::*;
+use mcp::{MessageAction, Outcome, ProposalMention, ReactionOutcome, ReactionProposal};
+use store::{MessageRecord, OutboxTarget};
+
+use crate::agent_api::{self, ProposalEntry};
+use crate::app_state::AppState;
+use crate::backend::Engine;
+use crate::i18n::tr;
+use crate::notice::short_error;
+use crate::outbox::{deliver, new_outbox_id, outbox_record};
+use crate::rows::{api_reaction, own_reaction_glyph, reaction_glyph, reply_excerpt};
+use crate::runtime;
+use crate::views::attachment_tray::Destination;
+use crate::views::composer::{Outgoing, ReplyPreview};
+use crate::views::proposal_card::{needs_upload, outgoing_for};
+
+pub fn install(state: Entity<AppState>, cx: &mut App) {
+    let Some(api) = agent_api::handle(cx) else {
+        return;
+    };
+    let reacting: Rc<RefCell<HashSet<String>>> = Rc::default();
+    cx.observe(&api, move |_, cx| {
+        for entry in agent_api::direct_messages(cx) {
+            send_message(&state, entry, cx);
+        }
+        for reaction in agent_api::direct_reactions(cx) {
+            if reacting.borrow_mut().insert(reaction.id.clone()) {
+                apply_change(&state, reaction, reacting.clone(), cx);
+            }
+        }
+    })
+    .detach();
+}
+
+fn live_engine(
+    state: &Entity<AppState>,
+    cx: &App,
+) -> Option<std::sync::Arc<crate::backend::Engine>> {
+    let state = state.read(cx);
+    state
+        .engine
+        .clone()
+        .filter(|_| !state.mode.read_only && !state.mode.demo)
+}
+
+fn message(
+    state: &Entity<AppState>,
+    conversation_id: &str,
+    message_id: &str,
+    cx: &App,
+) -> Option<MessageRecord> {
+    state
+        .read(cx)
+        .store
+        .messages_by_id(conversation_id, &[message_id.to_owned()])
+        .ok()
+        .and_then(|mut found| found.remove(message_id))
+        .filter(|record| !record.deleted)
+}
+
+#[derive(Debug, PartialEq)]
+struct Route {
+    target: OutboxTarget,
+    thread_root_id: Option<String>,
+    quoted: Option<MessageRecord>,
+}
+
+fn route(in_channel: bool, target_message: Option<MessageRecord>) -> Route {
+    match (in_channel, target_message) {
+        (true, Some(record)) => Route {
+            target: OutboxTarget::Thread,
+            thread_root_id: Some(
+                record
+                    .reply_to_id
+                    .clone()
+                    .unwrap_or_else(|| record.message_id.clone()),
+            ),
+            quoted: record.reply_to_id.is_some().then_some(record),
+        },
+        (true, None) => Route {
+            target: OutboxTarget::Post,
+            thread_root_id: None,
+            quoted: None,
+        },
+        (false, quoted) => Route {
+            target: OutboxTarget::Flat,
+            thread_root_id: None,
+            quoted,
+        },
+    }
+}
+
+pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
+    let conversation_id = entry.proposal.conversation_id.clone();
+    let destination = Destination::of(Some(&conversation_id), &state.read(cx).store);
+    let Some(engine) = live_engine(state, cx).filter(|_| !needs_upload(&entry, destination)) else {
+        agent_api::hold_for_review(&conversation_id, cx);
+        return;
+    };
+    if let Some(reason) = files_refusal(state.read(cx), &entry) {
+        agent_api::hold_for_review(&conversation_id, cx);
+        agent_api::fail_proposal(&conversation_id, reason, cx);
+        return;
+    }
+    let in_channel = destination == Destination::Channel;
+    let target_message = entry
+        .proposal
+        .reply_to_message_id
+        .as_deref()
+        .and_then(|message_id| message(state, &conversation_id, message_id, cx));
+    if !entry.proposal.files.is_empty()
+        && entry.proposal.reply_to_message_id.is_some()
+        && target_message.is_none()
+    {
+        agent_api::hold_for_review(&conversation_id, cx);
+        agent_api::fail_proposal(&conversation_id, tr("agent_run.message_gone"), cx);
+        return;
+    }
+    let Route {
+        target,
+        thread_root_id,
+        quoted,
+    } = route(in_channel, target_message);
+    let quote = quoted.map(|record| ReplyPreview {
+        message_id: record.message_id.clone(),
+        author: record
+            .sender_name
+            .clone()
+            .unwrap_or_else(|| tr("common.unknown")),
+        excerpt: reply_excerpt(&record),
+    });
+    let delivery = Delivery {
+        id: new_outbox_id(),
+        conversation_id,
+        target,
+        thread_root_id,
+        outgoing: outgoing_for(&entry, quote, destination),
+    };
+    if !entry.proposal.files.is_empty() {
+        files::send(state, engine, entry.proposal, delivery, cx);
+        return;
+    }
+    if let Some(record) = delivery.record() {
+        state.read(cx).store.put_outbox(&record).ok();
+    }
+    agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
+    deliver_queued(state, engine, delivery, cx);
+}
+
+/// Why the draft's files cannot go to this conversation: the composer refuses them there too.
+fn files_refusal(state: &AppState, entry: &ProposalEntry) -> Option<String> {
+    let refused = !entry.proposal.files.is_empty()
+        && state.chat_has_external_member(&entry.proposal.conversation_id);
+    refused.then(|| tr("attachments.files_external"))
+}
+
+struct Delivery {
+    id: String,
+    conversation_id: String,
+    target: OutboxTarget,
+    thread_root_id: Option<String>,
+    outgoing: Outgoing,
+}
+
+impl Delivery {
+    fn record(&self) -> Option<store::OutboxRecord> {
+        outbox_record(
+            &self.id,
+            &self.conversation_id,
+            self.target,
+            self.thread_root_id.as_deref(),
+            &self.outgoing,
+            Utc::now(),
+        )
+    }
+}
+
+fn deliver_queued(state: &Entity<AppState>, engine: Arc<Engine>, delivery: Delivery, cx: &mut App) {
+    let Delivery {
+        id: outbox_id,
+        conversation_id,
+        target,
+        thread_root_id,
+        outgoing,
+    } = delivery;
+    let store = engine.store().clone();
+    state.update(cx, |state, cx| {
+        state.outbox_changed(conversation_id.clone(), cx)
+    });
+    let receiver = runtime::spawn({
+        let conversation_id = conversation_id.clone();
+        async move {
+            deliver(
+                &engine,
+                &conversation_id,
+                target,
+                thread_root_id.as_deref(),
+                &outgoing,
+            )
+            .await
+        }
+    });
+    let state = state.downgrade();
+    cx.spawn(async move |cx| {
+        let failure = match receiver.await {
+            Ok(Ok(_)) => None,
+            Ok(Err(error)) => Some(short_error(&error)),
+            Err(error) => Some(short_error(&error)),
+        };
+        let conversation_id = store
+            .outbox_conversation(&outbox_id)
+            .ok()
+            .flatten()
+            .unwrap_or(conversation_id);
+        match failure {
+            None => store.delete_outbox(&outbox_id).ok(),
+            Some(error) => store.mark_outbox_failed(&outbox_id, &error).ok(),
+        };
+        state
+            .update(cx, |state, cx| state.outbox_changed(conversation_id, cx))
+            .ok();
+    })
+    .detach();
+}
+
+fn apply_change(
+    state: &Entity<AppState>,
+    reaction: ReactionProposal,
+    reacting: Rc<RefCell<HashSet<String>>>,
+    cx: &mut App,
+) {
+    let (conversation_id, message_id) = (
+        reaction.conversation_id.clone(),
+        reaction.message_id.clone(),
+    );
+    let Some(engine) = live_engine(state, cx) else {
+        agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
+    };
+    let store = state.read(cx).store.clone();
+    let Ok(mut records) = store.messages_by_id(&conversation_id, std::slice::from_ref(&message_id))
+    else {
+        agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
+    };
+    let record = records.remove(&message_id);
+    let Some(record) =
+        record.filter(|record| !record.deleted || matches!(reaction.action, MessageAction::Delete))
+    else {
+        agent_api::resolve_reaction_proposal(
+            &conversation_id,
+            &message_id,
+            &reaction.id,
+            ReactionOutcome::Stale,
+            cx,
+        );
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
+    };
+    if record.deleted {
+        agent_api::resolve_reaction_proposal(
+            &conversation_id,
+            &message_id,
+            &reaction.id,
+            ReactionOutcome::Accepted,
+            cx,
+        );
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
+    }
+    let removal = if let MessageAction::Unreact { emoji } = &reaction.action {
+        let Some(me) = crate::data::me(&store) else {
+            agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+            reacting.borrow_mut().remove(&reaction.id);
+            return;
+        };
+        own_reaction_glyph(&teams_core::reactions(&record), emoji, Some(&me.user_id))
+    } else {
+        None
+    };
+    if !agent_api::begin_direct_reaction_execution(&reaction.id, cx) {
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
+    }
+    let is_delete = matches!(reaction.action, MessageAction::Delete);
+    if is_delete
+        && !state.update(cx, |state, _| {
+            state
+                .restorable_deletes
+                .begin(&conversation_id, &message_id)
+        })
+    {
+        agent_api::release_reaction_execution(&reaction.id, cx);
+        agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
+    }
+    let receiver = runtime::spawn({
+        let (conversation_id, message_id) = (conversation_id.clone(), message_id.clone());
+        let action = reaction.action.clone();
+        async move {
+            match action {
+                MessageAction::React { emoji } => {
+                    engine
+                        .set_reaction(
+                            &conversation_id,
+                            &message_id,
+                            &api_reaction(&reaction_glyph(&emoji)),
+                        )
+                        .await
+                }
+                MessageAction::Unreact { .. } => match removal {
+                    Some(glyph) => {
+                        engine
+                            .unset_reaction(&conversation_id, &message_id, &api_reaction(&glyph))
+                            .await
+                    }
+                    None => Ok(()),
+                },
+                MessageAction::Delete => {
+                    engine
+                        .soft_delete_confirmed(&conversation_id, &message_id)
+                        .await
+                }
+                MessageAction::Edit { text, mentions } => {
+                    let (html, mentions) = direct_edit(&text, &mentions);
+                    engine
+                        .edit_post_confirmed(&conversation_id, &message_id, &html, &mentions, None)
+                        .await
+                }
+            }
+        }
+    });
+    let state = state.downgrade();
+    cx.spawn(async move |cx| {
+        let done = matches!(receiver.await, Ok(Ok(())));
+        cx.update(|cx| {
+            if is_delete {
+                state
+                    .update(cx, |state, _| {
+                        state
+                            .restorable_deletes
+                            .finish(&conversation_id, &message_id, done);
+                    })
+                    .ok();
+            }
+            if done {
+                agent_api::resolve_reaction_proposal(
+                    &conversation_id,
+                    &message_id,
+                    &reaction.id,
+                    ReactionOutcome::Accepted,
+                    cx,
+                );
+            } else {
+                agent_api::release_reaction_execution(&reaction.id, cx);
+                agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+            }
+            reacting.borrow_mut().remove(&reaction.id);
+        });
+    })
+    .detach();
+}
+
+fn direct_edit(
+    text: &str,
+    mentions: &[ProposalMention],
+) -> (String, Vec<teams_core::MentionInput>) {
+    let mentions: Vec<teams_core::MentionInput> = mentions
+        .iter()
+        .map(|mention| teams_core::MentionInput::user(&mention.user_id, &mention.name))
+        .collect();
+    let html = Outgoing {
+        banner: None,
+        draft: teams_core::Draft::from_markdown(text),
+        subject: None,
+        mentions: mentions.clone(),
+        reply: None,
+        edit: None,
+        images: Vec::new(),
+        files: Vec::new(),
+        link_preview: None,
+        importance: Default::default(),
+    }
+    .html();
+    (html, mentions)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use store::{ChatRecord, MemberRecord, MessageRecord, OutboxTarget, Store};
+
+    use super::{Route, files_refusal, route};
+    use crate::app_state::{AppState, Mode};
+    use crate::views::proposal_parts::sample_entry;
+
+    fn record(message_id: &str, reply_to_id: Option<&str>) -> MessageRecord {
+        MessageRecord {
+            message_id: message_id.to_owned(),
+            reply_to_id: reply_to_id.map(str::to_owned),
+            ..MessageRecord::default()
+        }
+    }
+
+    #[test]
+    fn chats_quote_and_channels_answer_in_the_thread() {
+        let chat = route(false, Some(record("m1", None)));
+        assert_eq!(
+            (chat.target, chat.quoted.map(|quoted| quoted.message_id)),
+            (OutboxTarget::Flat, Some("m1".to_owned()))
+        );
+        assert_eq!(
+            route(true, None),
+            Route {
+                target: OutboxTarget::Post,
+                thread_root_id: None,
+                quoted: None
+            }
+        );
+        let to_post = route(true, Some(record("root", None)));
+        assert_eq!(
+            (
+                to_post.target,
+                to_post.thread_root_id.as_deref(),
+                to_post.quoted
+            ),
+            (OutboxTarget::Thread, Some("root"), None)
+        );
+        let to_reply = route(true, Some(record("r2", Some("root"))));
+        assert_eq!(to_reply.thread_root_id.as_deref(), Some("root"));
+        assert_eq!(
+            to_reply.quoted.map(|quoted| quoted.message_id).as_deref(),
+            Some("r2")
+        );
+    }
+
+    #[test]
+    fn files_are_refused_in_a_chat_with_an_outsider() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, Mode::default());
+        state.sidebar.chats = vec![ChatRecord {
+            id: "mixed".into(),
+            kind: "meeting".into(),
+            members: vec![MemberRecord {
+                user_id: Some("ann".into()),
+                display_name: "Ann".into(),
+            }],
+            ..Default::default()
+        }];
+        state.directory.external.insert("ann".into(), None);
+
+        let mut entry = sample_entry("report", &[], &[]);
+        entry.proposal.conversation_id = "mixed".into();
+        assert_eq!(files_refusal(&state, &entry), None);
+        entry.proposal.files = vec![mcp::ProposalFile {
+            name: "report.pdf".into(),
+            path: None,
+            bytes: Arc::new(b"%PDF".to_vec()),
+        }];
+        assert_eq!(
+            files_refusal(&state, &entry),
+            Some(crate::i18n::tr("attachments.files_external"))
+        );
+        entry.proposal.conversation_id = "own".into();
+        assert_eq!(files_refusal(&state, &entry), None);
+    }
+}

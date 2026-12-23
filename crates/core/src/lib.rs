@@ -52,6 +52,7 @@ mod mapping;
 mod markdown;
 mod markdown_preview;
 mod meeting_join;
+mod member_changes;
 mod mentions;
 mod message_actions;
 mod message_link;
@@ -79,9 +80,10 @@ mod teams_quote;
 mod time_zone;
 mod translate_sync;
 mod translation;
+mod user_writes;
 mod youtube;
 
-pub use actions::OpenedPost;
+pub use actions::{OpenedPost, RecoveredChat, SentMessage};
 pub use activity_sync::stored_activity_feed;
 pub use adaptive_card::{
     ActionSplit, AdaptiveCard, CARD_THEME, CardAction, CardActionIcon, CardActionKind, CardColumn,
@@ -163,7 +165,7 @@ pub use error::{Error, Result};
 pub use events::CoreEvent;
 pub use external_image::external_image_url;
 pub use folders::{
-    BoxFuture, ChatFolder, ChatsvcFolderSource, FolderChange, FolderKind, FolderSource,
+    BoxFuture, ChatFolder, ChatsvcFolderSource, FolderChange, FolderKind, FolderSort, FolderSource,
     store_section_settings, stored_section_settings,
 };
 pub use forwarded::{
@@ -221,7 +223,7 @@ pub use stored::{
     edit_preserved, editable_mention_inputs, files, files_from_attachments, images,
     linked_message_spans, linked_message_spans_with, mentions, mentions_whole_chat, message_quote,
     message_spans, preview_language, quote_html, quotes, reaction_summaries, reactions,
-    readable_text, translated_spans,
+    readable_text, rename_quoted_senders, set_quote_time_formatter, translated_spans,
 };
 pub use table::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
 pub use team_admin::{MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH};

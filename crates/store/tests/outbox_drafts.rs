@@ -40,6 +40,28 @@ fn draft(conversation_id: &str, preview: &str) -> DraftRecord {
 }
 
 #[test]
+fn rekey_moves_pending_work_and_keeps_an_existing_target_draft() {
+    let store = Store::open_in_memory().unwrap();
+    store.put_outbox(&outbox("queued", "old", 1)).unwrap();
+    store.save_draft(&draft("old", "follow up")).unwrap();
+    assert!(!store.rekey_chat("old", "new").unwrap());
+    let queued = store.outbox_for_conversation("new").unwrap();
+    assert_eq!(queued[0].images, outbox("queued", "old", 1).images);
+    assert!(store.draft("old").unwrap().is_none());
+    let moved = store.draft("new").unwrap().unwrap();
+    assert_eq!(moved.preview, "follow up");
+    assert_eq!(moved.images, vec![image("pasted.png")]);
+
+    let mut stale = draft("old", "stale");
+    stale.images.clear();
+    store.save_draft(&stale).unwrap();
+    assert!(store.rekey_chat("old", "new").unwrap());
+    let kept = store.draft("new").unwrap().unwrap();
+    assert_eq!(kept.preview, moved.preview);
+    assert_eq!(kept.images, moved.images);
+}
+
+#[test]
 fn outbox_rows_round_trip_with_images_oldest_first() {
     let store = Store::open_in_memory().unwrap();
     let mut thread = outbox("late", "chat-1", 30);

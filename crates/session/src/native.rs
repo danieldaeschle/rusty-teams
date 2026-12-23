@@ -89,6 +89,39 @@ pub(crate) struct NativeHttp {
     failed: Mutex<HashMap<TokenKey, FailedLookup>>,
     max_bytes: u64,
     timeout: Duration,
+    /// Hosts a direct request did not reach: the page sends to them until then.
+    down_until: Mutex<HashMap<String, Instant>>,
+}
+
+/// How long the page path sends alone after a direct request could not connect.
+const DIRECT_DOWN_FOR: Duration = Duration::from_secs(180);
+/// A TLS handshake that stalls must not hold a request for the whole timeout.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const BAD_BASE64: &str = "request body is no valid base64";
+/// Start of the reason when there was no connection at all, so nothing was sent.
+const NOT_CONNECTED: &str = "not connected";
+
+/// True when the page may send this request again: the direct one never reached the server,
+/// or it is a GET that is safe to repeat. A write that timed out or lost its connection may
+/// have arrived, sending it again could post a message twice.
+pub(crate) fn page_may_retry(request: &Request, answer: &ApiResponse) -> bool {
+    if answer.status != 0 {
+        return false;
+    }
+    let Some(reason) = answer.body.as_str() else {
+        return false;
+    };
+    if reason == BAD_BASE64 {
+        return false;
+    }
+    matches!(request.method, Method::Get) || reason.starts_with(NOT_CONNECTED)
+}
+
+fn host_of(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 impl NativeHttp {
@@ -96,6 +129,7 @@ impl NativeHttp {
         ensure_crypto_provider();
         let client = reqwest::Client::builder()
             .timeout(timeout)
+            .connect_timeout(CONNECT_TIMEOUT.min(timeout))
             .dns_resolver(std::sync::Arc::new(TimedResolver))
             .connector_layer(TimedConnectLayer)
             // Redirects are followed in `exchange`, which keeps the method and body of a
@@ -110,7 +144,35 @@ impl NativeHttp {
             failed: Mutex::new(HashMap::new()),
             max_bytes,
             timeout,
+            down_until: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// The direct route to this host failed to connect short ago, so the page sends for now.
+    pub(crate) fn is_down(&self, url: &str) -> bool {
+        let host = host_of(url);
+        let mut down = self.down_until.lock().unwrap_or_else(|p| p.into_inner());
+        match down.get(&host) {
+            Some(until) if Instant::now() < *until => true,
+            Some(_) => {
+                down.remove(&host);
+                log::info!("session: trying direct requests to {host} again");
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn mark_down(&self, url: &str) {
+        let host = host_of(url);
+        let mut down = self.down_until.lock().unwrap_or_else(|p| p.into_inner());
+        if !down.contains_key(&host) {
+            log::warn!(
+                "session: direct requests do not reach {host}, the page sends for {} s",
+                DIRECT_DOWN_FOR.as_secs()
+            );
+        }
+        down.insert(host, Instant::now() + DIRECT_DOWN_FOR);
     }
 
     pub(crate) fn forget(&self, scope: &Scope) {
@@ -199,6 +261,11 @@ impl NativeHttp {
                 Ok((app, token))
             }
             Err(error) => {
+                // A forced lookup means the held token was refused. Without a fresh one, the next
+                // caller looks in the app cache again: Teams may have renewed the token itself.
+                if force_refresh {
+                    self.forget(scope);
+                }
                 let detail = describe_error(&error);
                 self.failed.lock().expect("failure lock").insert(
                     TokenKey::of(scope),
@@ -346,19 +413,57 @@ impl NativeHttp {
     }
 
     async fn execute(&self, request: &Request, credential: Option<&(App, String)>) -> ApiResponse {
-        let timeout = self.timeout + upload_timeout(request);
-        match tokio::time::timeout(timeout, self.exchange(request, credential)).await {
-            Ok(Ok(response)) => response,
-            Ok(Err(error)) => ApiResponse {
+        // a body that is no base64 went out empty before, and a 200 then looked like success
+        if let Some(encoded) = &request.body_base64
+            && STANDARD.decode(encoded).is_err()
+        {
+            return ApiResponse {
                 status: 0,
-                body: Value::String(error.without_url().to_string()),
+                body: Value::String(BAD_BASE64.into()),
                 retry_after: None,
-            },
-            Err(_) => ApiResponse {
+            };
+        }
+        // each hop has its own timeout, this caps the whole chain of redirects
+        let total = self.timeout * 2 + upload_timeout(request);
+        let mut answered = false;
+        let exchange = self.exchange(request, credential, &mut answered);
+        let Ok(exchanged) = tokio::time::timeout(total, exchange).await else {
+            return ApiResponse {
                 status: 0,
-                body: Value::String("operation timed out".to_owned()),
+                body: Value::String(format!("no answer within {} s", total.as_secs())),
                 retry_after: None,
-            },
+            };
+        };
+        match exchanged {
+            Ok(response) => response,
+            Err(error) => {
+                // only no connection says the direct route is down, a slow host or a
+                // big upload that times out does not
+                let never_sent = error.is_connect() && !answered;
+                if never_sent {
+                    self.mark_down(&request.url);
+                }
+                // the source chain says what failed (reset, timeout, tls), the top line only "error sending request"
+                let error = error.without_url();
+                let mut reason = if never_sent {
+                    format!("{NOT_CONNECTED}: {error}")
+                } else {
+                    error.to_string()
+                };
+                let mut source = std::error::Error::source(&error);
+                while let Some(inner) = source {
+                    reason.push_str(": ");
+                    reason.push_str(&inner.to_string());
+                    source = inner.source();
+                }
+                let host = host_of(&request.url);
+                log::warn!("session: direct request to {host} failed: {reason}");
+                ApiResponse {
+                    status: 0,
+                    body: Value::String(reason),
+                    retry_after: None,
+                }
+            }
         }
     }
 
@@ -366,6 +471,7 @@ impl NativeHttp {
         &self,
         request: &Request,
         credential: Option<&(App, String)>,
+        answered: &mut bool,
     ) -> reqwest::Result<ApiResponse> {
         let timeout = self.timeout + upload_timeout(request);
         let mut url = request.url.clone();
@@ -392,6 +498,7 @@ impl NativeHttp {
                     },
                 )
                 .await?;
+            *answered = true;
             let status = response.status().as_u16();
             if is_redirect(status)
                 && redirects < MAX_REDIRECTS
@@ -513,7 +620,9 @@ impl NativeHttp {
             builder = builder.bearer_auth(token).header("Origin", origin);
         }
         if let Some(encoded) = send.body_base64 {
-            builder = builder.body(STANDARD.decode(encoded).unwrap_or_default());
+            // checked in execute, so the decode does not fail here
+            let body = STANDARD.decode(encoded).unwrap_or_default();
+            builder = builder.body(body);
         } else if let Some(body) = send.body {
             if !has_content_type {
                 builder = builder.header("Content-Type", "application/json");
@@ -723,6 +832,74 @@ fn usable_until(token: &str, margin: Duration) -> Option<Instant> {
 mod tests {
     use super::*;
 
+    /// What a POST answers when the server is at `address`, and if the page may send it again.
+    async fn post_to(address: std::net::SocketAddr) -> (ApiResponse, bool) {
+        // Windows takes about 2 s to refuse a connection to a closed port.
+        let http = NativeHttp::new(Duration::from_secs(10), 1024).unwrap();
+        let mut request = Request::get(format!("http://{address}/"));
+        request.method = Method::Post;
+        let answer = http.execute(&request, None).await;
+        let again = page_may_retry(&request, &answer);
+        (answer, again)
+    }
+
+    #[tokio::test]
+    async fn a_write_is_only_sent_again_when_it_never_left() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        // the server takes the request and closes without an answer: it can have arrived
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut bytes).await;
+        });
+        let (answer, again) = post_to(address).await;
+        server.await.unwrap();
+        assert_eq!(answer.status, 0);
+        assert!(!again, "{:?}", answer.body);
+        // nobody listens there, so nothing was sent
+        let (_unused, address) = unused_port();
+        let (answer, again) = post_to(address).await;
+        assert_eq!(answer.status, 0);
+        assert!(again, "{:?}", answer.body);
+    }
+
+    #[tokio::test]
+    async fn a_write_that_was_answered_with_a_redirect_is_not_sent_again() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (_unused, gone) = unused_port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut bytes).await;
+            let answer = format!(
+                "HTTP/1.1 303 See Other\r\nLocation: http://{gone}/\r\nContent-Length: 0\r\n\r\n"
+            );
+            tokio::io::AsyncWriteExt::write_all(&mut socket, answer.as_bytes())
+                .await
+                .unwrap();
+        });
+        let (answer, again) = post_to(address).await;
+        server.await.unwrap();
+        assert_eq!(answer.status, 0);
+        assert!(!again, "{:?}", answer.body);
+    }
+
+    #[test]
+    fn a_redirect_to_the_presence_region_is_followed_with_the_token() {
+        let from = "https://presence.teams.microsoft.com/v1/presence/getpresence/";
+        assert!(redirect_carries_credentials(
+            from,
+            "https://noam.presence.teams.microsoft.com/v1/presence/getpresence/?redirect=1"
+        ));
+        // a other host never gets the token
+        assert!(!redirect_carries_credentials(
+            from,
+            "https://evil.example/x"
+        ));
+    }
+
     #[tokio::test]
     async fn a_token_without_a_readable_expiry_is_not_held_or_shared_as_a_failure() {
         use crate::session::SessionConfig;
@@ -754,6 +931,25 @@ mod tests {
             "e30.{}.sig",
             URL_SAFE_NO_PAD.encode(format!("{{\"exp\":{exp}}}"))
         )
+    }
+
+    #[tokio::test]
+    async fn a_failed_forced_lookup_drops_the_refused_token() {
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("User.Read");
+        let in_an_hour = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let refused = token_expiring_at(in_an_hour);
+        native.keep(&scope, App::Teams, &refused, Duration::ZERO, false);
+        let lookup = || async { Err("no refresh token") };
+        let answer = native
+            .single_flight(&scope, true, Duration::ZERO, lookup, |_| None, |_| "shared")
+            .await;
+        assert_eq!(answer, Err("no refresh token"));
+        assert!(native.held(&scope, None).is_none());
     }
 
     #[test]
@@ -788,9 +984,21 @@ mod tests {
             String::from_utf8_lossy(&head[..read]).to_lowercase()
         });
         let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
-        let answer = http.exchange(&Request::delete(&url), None).await.unwrap();
+        let answer = http
+            .exchange(&Request::delete(&url), None, &mut false)
+            .await
+            .unwrap();
         assert_eq!(answer.status, 200);
         assert!(server.await.unwrap().contains("content-length: 0"));
+    }
+
+    /// A port that refuses connections while the socket lives. A port that was only given back can
+    /// go to the listener of a test that runs at the same time.
+    fn unused_port() -> (tokio::net::TcpSocket, std::net::SocketAddr) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = socket.local_addr().unwrap();
+        (socket, address)
     }
 
     async fn read_request(socket: &mut tokio::net::TcpStream) -> String {
@@ -845,7 +1053,10 @@ mod tests {
         let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
         let request = Request::with_body(Method::Post, &url, json!({"content": "<p>hi</p>"}));
         let credential = (App::Teams, "secret-token".to_owned());
-        let answer = http.exchange(&request, Some(&credential)).await.unwrap();
+        let answer = http
+            .exchange(&request, Some(&credential), &mut false)
+            .await
+            .unwrap();
         assert_eq!(answer.status, 201);
         assert_eq!(answer.body["OriginalArrivalTime"], json!(1727203440000u64));
         let (first_request, second_request) = server.await.unwrap();
@@ -864,6 +1075,47 @@ mod tests {
             "{second_request}"
         );
         assert!(second_request.contains(r#"{"content":"<p>hi</p>"}"#));
+    }
+
+    #[tokio::test]
+    async fn a_write_that_got_a_redirect_is_not_sent_again_when_the_next_hop_fails() {
+        use tokio::io::AsyncWriteExt;
+        let (_unused, nowhere) = unused_port();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/api/chatsvc/emea/v1/messages",
+            listener.local_addr().unwrap()
+        );
+        tokio::spawn(async move {
+            let (mut first, _) = listener.accept().await.unwrap();
+            let _ = read_request(&mut first).await;
+            let answer = format!(
+                "HTTP/1.1 303 See Other\r\nLocation: http://{nowhere}/result\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            first.write_all(answer.as_bytes()).await.unwrap();
+        });
+        let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
+        let request = Request::with_body(Method::Post, &url, json!({"content": "hi"}));
+        let answer = http
+            .execute(&request, Some(&(App::Teams, "token".to_owned())))
+            .await;
+        assert_eq!(answer.status, 0);
+        assert!(!page_may_retry(&request, &answer), "{:?}", answer.body);
+        assert!(!http.is_down(&url), "the first host did answer");
+    }
+
+    #[tokio::test]
+    async fn a_host_that_can_not_be_reached_leaves_the_other_hosts_direct() {
+        let (_unused, address) = unused_port();
+        let blocked = format!("http://{address}/presence");
+        let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
+        let request = Request::get(&blocked);
+        let answer = http
+            .execute(&request, Some(&(App::Teams, "token".to_owned())))
+            .await;
+        assert!(page_may_retry(&request, &answer), "{:?}", answer.body);
+        assert!(http.is_down(&blocked));
+        assert!(!http.is_down("https://teams.cloud.microsoft/api/chatsvc/emea/v1/messages"));
     }
 
     #[tokio::test]
@@ -897,7 +1149,11 @@ mod tests {
             .headers
             .push(("Content-Range".into(), "bytes 0-1/2".into()));
         let answer = http
-            .exchange(&request, Some(&(App::Teams, "token".to_owned())))
+            .exchange(
+                &request,
+                Some(&(App::Teams, "token".to_owned())),
+                &mut false,
+            )
             .await
             .unwrap();
         assert_eq!(answer.status, 200);
@@ -940,7 +1196,11 @@ mod tests {
             .headers
             .push(("Authorization".into(), "Bearer header-token".into()));
         let answer = http
-            .exchange(&request, Some(&(App::Teams, "secret-token".to_owned())))
+            .exchange(
+                &request,
+                Some(&(App::Teams, "secret-token".to_owned())),
+                &mut false,
+            )
             .await
             .unwrap();
         assert_eq!(answer.status, 200);
@@ -972,7 +1232,11 @@ mod tests {
         let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
         let request = Request::with_body(Method::Post, &url, json!({"content": "secret"}));
         let answer = http
-            .exchange(&request, Some(&(App::Teams, "token".to_owned())))
+            .exchange(
+                &request,
+                Some(&(App::Teams, "token".to_owned())),
+                &mut false,
+            )
             .await
             .unwrap();
         assert_eq!(answer.status, 307);
@@ -1019,7 +1283,11 @@ mod tests {
             .headers
             .push(("x-skypetoken".into(), "secret-skype".into()));
         let answer = http
-            .exchange(&request, Some(&(App::Teams, "bearer-secret".into())))
+            .exchange(
+                &request,
+                Some(&(App::Teams, "bearer-secret".into())),
+                &mut false,
+            )
             .await
             .unwrap();
         assert_eq!(answer.status, 200);
@@ -1126,7 +1394,7 @@ mod tests {
         });
         let http = NativeHttp::new(Duration::from_secs(2), 64).unwrap();
         let answer = http
-            .exchange(&Request::binary_get(&url), None)
+            .exchange(&Request::binary_get(&url), None, &mut false)
             .await
             .unwrap();
         assert_eq!(answer.status, 413);
@@ -1161,7 +1429,7 @@ mod tests {
         });
         let http = NativeHttp::new(Duration::from_secs(2), 64).unwrap();
         let answer = http
-            .exchange(&Request::binary_get(&url), None)
+            .exchange(&Request::binary_get(&url), None, &mut false)
             .await
             .unwrap();
         assert_eq!(answer.status, 413);

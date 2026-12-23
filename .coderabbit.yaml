@@ -34,9 +34,6 @@ reviews:
   suggested_reviewers: false
   in_progress_fortune: false
   poem: false
-  path_filters:
-    # Throwaway experiments, not shipped.
-    - "!spikes/**"
   path_instructions:
     - path: "**/*"
       instructions: |
@@ -59,7 +56,7 @@ reviews:
         Never change a migration that is already on main; add a new one. Each migration number
         must be unique, and migrations run per org store when it opens. Say what cached or user
         data a migration deletes.
-    - path: "crates/app-base/locales/**"
+    - path: "crates/ui/base/locales/**"
       instructions: |
         Every key must keep the placeholders of en.yml. Texts that Teams also shows should use
         Teams' wording in that language. Do not comment on style choices that are not wrong.
