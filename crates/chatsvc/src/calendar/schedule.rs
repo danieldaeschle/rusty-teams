@@ -186,13 +186,17 @@ fn day_name(weekday: Weekday) -> &'static str {
     }
 }
 
+/// The mailbox zone an all-day event is written in. `None` when the mailbox has none that Graph
+/// takes: the computer's zone is used then.
+pub fn all_day_zone(mailbox_zone: Option<&str>) -> Option<&str> {
+    mailbox_zone.filter(|name| *name != UNNAMED_TIME_ZONE)
+}
+
 fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Value {
     if event.options.all_day {
         // Graph wants midnights. In a zone other than the mailbox's the day would be moved.
-        let time_zone = event
-            .time_zone_name
-            .clone()
-            .filter(|name| name != UNNAMED_TIME_ZONE)
+        let time_zone = all_day_zone(event.time_zone_name.as_deref())
+            .map(str::to_owned)
             .or_else(|| iana_time_zone::get_timezone().ok())
             .unwrap_or_else(|| TIME_ZONE.to_owned());
         return json!({

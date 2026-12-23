@@ -1,5 +1,5 @@
 use chatsvc::{EventOptions, EventReminder, Repeat, ShowAs};
-use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::date_picker::DatePicker;
@@ -16,7 +16,10 @@ use gpui_kit::*;
 use super::new_chat::{NewChatDraft, NewChatEvent, Pick};
 use super::room_field::RoomField;
 use crate::app_state::AppState;
-use crate::call::{FormValues, Invitee, day_window, default_window, draft_from_form, form_window};
+use crate::call::{
+    FormValues, Invitee, all_day_window, default_window, draft_from_form, form_window,
+    only_optional,
+};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 
@@ -128,8 +131,11 @@ impl MeetingForm {
             }),
             // A picked room turns Save into Send.
             cx.observe(&room, |_, _, cx| cx.notify()),
-            // The categories may load after the form opened.
-            cx.observe(&state, |_, _, cx| cx.notify()),
+            // The categories and the mailbox time zone may load after the form opened.
+            cx.observe(&state, |form: &mut Self, _, cx| {
+                form.check_rooms(cx);
+                cx.notify();
+            }),
         ];
         let form = MeetingForm {
             state,
@@ -154,16 +160,23 @@ impl MeetingForm {
         form
     }
 
+    /// The time the rooms would be booked for.
+    fn room_window(&self, cx: &App) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+        let date = self.date.read(cx).date().start()?;
+        if self.options.all_day {
+            let mailbox_zone = self.state.read(cx).own_time_zone.as_deref();
+            return all_day_window(date, mailbox_zone, &Local);
+        }
+        let (start, end) = (self.start.read(cx).time(), self.end.read(cx).time());
+        form_window(date, start, end, &Local)
+    }
+
     /// Tells the room field the time and the number of people the form has now.
     fn check_rooms(&self, cx: &mut Context<Self>) {
-        let window = self.date.read(cx).date().start().and_then(|date| {
-            if self.options.all_day {
-                return day_window(date, &Local);
-            }
-            let (start, end) = (self.start.read(cx).time(), self.end.read(cx).time());
-            form_window(date, start, end, &Local)
-        });
-        let people = self.people.read(cx).chips().len() + self.optional.read(cx).chips().len() + 1;
+        let window = self.room_window(cx);
+        let required = invitees(self.people.read(cx));
+        let optional = only_optional(invitees(self.optional.read(cx)), &required);
+        let people = required.len() + optional.len() + 1;
         self.room.update(cx, |room, cx| {
             room.set_people(people, cx);
             room.set_window(window, cx);
@@ -690,10 +703,14 @@ mod tests {
             demo: true,
             ..Default::default()
         };
+        let noon = chrono::NaiveDate::from_ymd_opt(2026, 12, 23)
+            .and_then(|date| date.and_hms_opt(12, 0, 0))
+            .unwrap();
+        let when = (noon, noon + chrono::Duration::minutes(30));
         let (handle, form) = cx.update(|cx| {
             let app = cx.new(|_| AppState::new(store, mode));
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| MeetingForm::new(app, None, window, cx))
+                cx.new(|cx| MeetingForm::new(app, Some(when), window, cx))
             })
             .unwrap()
         });
@@ -735,6 +752,27 @@ mod tests {
         assert!(form.read_with(&visual, |form, _| form.options.all_day));
         click(&mut visual, ALL_DAY_TAG);
         assert!(!form.read_with(&visual, |form, _| form.options.all_day));
+    }
+
+    #[gpui_kit::test]
+    fn all_day_checks_the_rooms_for_the_day_of_the_mailbox(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        let app = form.read_with(&visual, |form, _| form.state.clone());
+        app.update(&mut visual, |state, _| {
+            state.own_time_zone = Some("Tokyo Standard Time".into())
+        });
+        let window = |visual: &VisualTestContext| {
+            form.read_with(visual, |form, cx| {
+                let (start, end) = form.room_window(cx).unwrap();
+                (
+                    start.format("%H:%M").to_string(),
+                    (end - start).num_minutes(),
+                )
+            })
+        };
+        assert_eq!(window(&visual).1, 30);
+        click(&mut visual, ALL_DAY_TAG);
+        assert_eq!(window(&visual), ("15:00".to_owned(), 24 * 60));
     }
 
     #[gpui_kit::test]

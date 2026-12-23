@@ -1,5 +1,7 @@
 use chatsvc::{Attendee, CalendarEvent, EventOptions, Repeat, Reply, ResponseType, ShowAs};
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc};
+use chrono::{
+    DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, Offset as _, TimeZone, Timelike, Utc,
+};
 use gpui_kit::Context;
 use graph::MeetingRoom;
 use tokio::sync::oneshot;
@@ -86,8 +88,36 @@ pub fn form_window(
     (window.1 > window.0).then_some(window)
 }
 
+/// The moments an all-day event of `date` runs from and to: the day of the mailbox zone, as the
+/// event is written. `None` for a zone we cannot place, where any answer could be wrong.
+pub fn all_day_window(
+    date: NaiveDate,
+    mailbox_zone: Option<&str>,
+    computer_zone: &impl TimeZone,
+) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let Some(name) = chatsvc::all_day_zone(mailbox_zone) else {
+        return day_window(date, computer_zone);
+    };
+    if let Some(zone) = chatsvc::ical::resolve_tzid(name) {
+        return day_window(date, &zone);
+    }
+    let midnight = |date: NaiveDate| {
+        let naive = date.and_time(NaiveTime::MIN);
+        // The offset depends on the moment and the moment on the offset, so the first is a guess.
+        let guess = naive
+            - teams_core::local_time(name, naive.and_utc())?
+                .offset()
+                .fix();
+        let offset = teams_core::local_time(name, guess.and_utc())?
+            .offset()
+            .fix();
+        Some((naive - offset).and_utc())
+    };
+    Some((midnight(date)?, midnight(date.succ_opt()?)?))
+}
+
 /// The whole day, as the moments its midnights stand for in `zone`.
-pub fn day_window(date: NaiveDate, zone: &impl TimeZone) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+fn day_window(date: NaiveDate, zone: &impl TimeZone) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let midnight = NaiveTime::MIN;
     Some((
         utc_of(zone, date, midnight)?,
@@ -157,6 +187,12 @@ fn timed(
     })
 }
 
+/// The optional people who are not in the required field too: nobody is invited twice.
+pub fn only_optional(mut optional: Vec<Invitee>, required: &[Invitee]) -> Vec<Invitee> {
+    optional.retain(|person| !required.iter().any(|other| same_person(person, other)));
+    optional
+}
+
 pub fn draft_from_form(
     values: FormValues,
     zone: &impl TimeZone,
@@ -174,8 +210,7 @@ pub fn draft_from_form(
     } else {
         timed(&values, date, zone, time_zone_name.as_deref())?
     };
-    let mut optional_people = values.optional_people;
-    optional_people.retain(|person| !values.people.iter().any(|other| same_person(person, other)));
+    let optional_people = only_optional(values.optional_people, &values.people);
     Ok(MeetingDraft {
         subject: subject.to_owned(),
         start: times.start,
@@ -289,9 +324,10 @@ impl AppState {
         let looked_up = runtime::spawn(async move { launcher.time_zone_name(&mail).await });
         cx.spawn(async move |this, cx| {
             let time_zone_name = looked_up.await.ok().flatten();
-            this.update(cx, |state, _| {
+            this.update(cx, |state, cx| {
                 state.own_time_zone_requested = time_zone_name.is_some();
                 state.own_time_zone = time_zone_name;
+                cx.notify();
             })
             .ok();
         })
@@ -555,6 +591,35 @@ mod tests {
         let (start, end) = day_window(day().unwrap(), &plus_two()).unwrap();
         assert_eq!(start.to_string(), "2026-10-13 22:00:00 UTC");
         assert_eq!(end.to_string(), "2026-10-14 22:00:00 UTC");
+    }
+
+    #[test]
+    fn an_all_day_window_is_the_day_of_the_mailbox() {
+        let winter = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+        let window = |date, zone| {
+            all_day_window(date, zone, &Utc)
+                .map(|(start, end)| (start.to_string(), end.to_string()))
+        };
+        let day = |start: &str, end: &str| Some((start.to_owned(), end.to_owned()));
+        assert_eq!(
+            window(winter, Some("Pacific Standard Time")),
+            day("2026-12-23 08:00:00 UTC", "2026-12-24 08:00:00 UTC")
+        );
+        // Only the table of Windows zones knows this one. The clocks change on this day.
+        assert_eq!(
+            window(
+                NaiveDate::from_ymd_opt(2026, 10, 4).unwrap(),
+                Some("Cen. Australia Standard Time")
+            ),
+            day("2026-10-03 14:30:00 UTC", "2026-10-04 13:30:00 UTC")
+        );
+        for computer in [None, Some("Customized Time Zone")] {
+            assert_eq!(
+                window(winter, computer),
+                day("2026-12-23 00:00:00 UTC", "2026-12-24 00:00:00 UTC")
+            );
+        }
+        assert_eq!(window(winter, Some("Somewhere Standard Time")), None);
     }
 
     #[test]

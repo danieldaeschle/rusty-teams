@@ -24,11 +24,25 @@ pub fn create_targets(accounts: &CalendarAccounts) -> Vec<CalendarRef> {
 pub fn nothing_saved_notice(join_url: Option<&str>, failed: &[String]) -> String {
     match join_url {
         Some(join_url) => partial_create_notice(join_url, failed),
-        None => app_base::ui_locale::tr_with(
-            "calls.meeting.err_calendars",
-            &[("calendars", failed.join(", ").as_str())],
-        ),
+        None => not_saved_notice(failed),
     }
+}
+
+fn not_saved_notice(failed: &[String]) -> String {
+    app_base::ui_locale::tr_with(
+        "calls.meeting.err_calendars",
+        &[("calendars", failed.join(", ").as_str())],
+    )
+}
+
+/// What to tell the user about an event that some calendar saved: which ones did not, as they
+/// may be the only ones with its category or guests, and what is wrong with the invitations.
+pub fn saved_warning(failed: &[String], invitations: Option<String>) -> Option<String> {
+    let not_saved = (!failed.is_empty()).then(|| not_saved_notice(failed));
+    not_saved
+        .into_iter()
+        .chain(invitations)
+        .reduce(|all, notice| format!("{all} {notice}"))
 }
 
 /// Format a partial-failure notice when the join link exists but a target failed.
@@ -149,11 +163,12 @@ pub async fn create_across_targets(
         }
     }
     let invitations = event.attendees.len() + event.optional_attendees.len() + event.rooms.len();
-    let warning = create_warning(&reference, invitations, invited, caldav_save_only)
+    let invitations_warning = create_warning(&reference, invitations, invited, caldav_save_only)
         .or_else(|| rooms_warning(&reference, event.rooms.len(), outlook_written));
-    if warning.is_some() {
+    if invitations_warning.is_some() {
         crate::diagnostics::record("meeting created without sending invitations");
     }
+    let warning = saved_warning(&failed, invitations_warning);
     Ok(CreatedAcrossTargets {
         event: CreatedEvent {
             id: if first_id.is_empty() {
@@ -344,6 +359,20 @@ mod tests {
         assert!(!notice.contains("link"));
         let url = "https://teams.microsoft.com/l/meetup-join/x";
         assert!(nothing_saved_notice(Some(url), &failed).contains(url));
+    }
+
+    #[test]
+    fn a_calendar_that_did_not_save_the_event_is_named() {
+        let failed = ["outlook (rejected)".to_owned()];
+        let alone = saved_warning(&failed, None).unwrap();
+        assert!(alone.contains("outlook (rejected)"));
+        let both = saved_warning(&failed, Some("No invitations.".into())).unwrap();
+        assert_eq!(both, format!("{alone} No invitations."));
+        assert_eq!(
+            saved_warning(&[], Some("No invitations.".into())).as_deref(),
+            Some("No invitations.")
+        );
+        assert_eq!(saved_warning(&[], None), None);
     }
 
     #[test]
