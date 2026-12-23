@@ -3,6 +3,10 @@ mod bots;
 mod commands;
 mod description_resend;
 mod escalation;
+mod followed_streams;
+#[cfg(test)]
+#[path = "tests/followed_streams_loopback.rs"]
+mod followed_streams_loopback;
 mod media_ticks;
 mod mic_start;
 mod peer_sdp;
