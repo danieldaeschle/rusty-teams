@@ -68,7 +68,7 @@ impl AppState {
                 } else {
                     calling::camera::CameraStart::Off
                 };
-                self.connect_meeting(join, &options, None, camera, cx)
+                self.connect_meeting(join, &options, None, camera, None, cx)
             }
         }
     }

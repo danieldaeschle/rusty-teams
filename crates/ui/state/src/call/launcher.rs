@@ -9,7 +9,7 @@ use calling::camera::CameraStart;
 use calling::{
     AcceptMode, BackgroundCache, CallControl, CallEngine, CallHandle, CallSpec, CallState,
     CallUpdate, DefaultBackground, DeviceChoice, EndReason, EngineConfig, EngineEvent,
-    MeetingTarget, MicSettings, call_channel,
+    MeetingTarget, MicSettings, PreparedCall, call_channel,
 };
 use session::{Session, SessionConfig, Transport};
 
@@ -203,6 +203,11 @@ impl CallLauncher {
             .await
         });
         handle
+    }
+
+    /// `None` until the calling engine runs; the click then joins the normal way.
+    pub(super) fn prepare_meeting(&self, target: MeetingTarget) -> Option<PreparedCall> {
+        Some(self.engine()?.prepare_meeting(target))
     }
 
     pub fn set_default_camera(&self, camera: DeviceChoice) {
