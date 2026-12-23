@@ -1358,8 +1358,9 @@ async fn chat_members_are_found_by_directory_id_and_alias_without_not_in_chat_ma
     engine.store().upsert_chats(&[chat]).unwrap();
 
     // Alias match where neither displayName nor mail contains the query ("li") ranks member
-    // before a non-member directory hit and keeps PersonSource::Member.
-    *fake.directory_users.lock().unwrap() = vec![member_with_alias.clone(), outsider];
+    // before a non-member directory hit even when the outsider arrives first, and keeps
+    // PersonSource::Member.
+    *fake.directory_users.lock().unwrap() = vec![outsider, member_with_alias.clone()];
     let by_alias = engine.mention_candidates(CHAT, "@li", 10).await.unwrap();
     let names: Vec<&str> = by_alias
         .iter()
@@ -1372,8 +1373,16 @@ async fn chat_members_are_found_by_directory_id_and_alias_without_not_in_chat_ma
     assert!(!by_alias[0].is_not_in_chat());
     assert!(by_alias[1].is_not_in_chat());
 
-    // Member with no mail address still matches by query because they belong to the chat.
-    *fake.directory_users.lock().unwrap() = vec![member_without_mail];
+    // Member with no mail address still matches by query because they belong to the chat,
+    // while an outsider without mail is still filtered out.
+    let outsider_without_mail: User = serde_json::from_value(json!({
+        "id": "user-outsider-nomail",
+        "displayName": "An Outsider",
+        "mail": null,
+        "userPrincipalName": "an-outsider@example.test",
+    }))
+    .unwrap();
+    *fake.directory_users.lock().unwrap() = vec![outsider_without_mail, member_without_mail];
     let without_mail = engine.mention_candidates(CHAT, "@an", 10).await.unwrap();
     assert_eq!(without_mail.len(), 1);
     assert_eq!(without_mail[0].display_name(), "陳安");
@@ -1422,12 +1431,23 @@ async fn chat_member_found_by_alias_stays_above_everyone() {
         ] if person.user_id == "user-every-member" && person.source == PersonSource::Member
     ));
 
-    // When limit is 1, Everyone keeps its reserved slot.
+    // When limit is 1, Everyone keeps its reserved slot without an extra directory search.
+    let before = fake
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("search "))
+        .count();
     let limited = engine.mention_candidates(CHAT, "@every", 1).await.unwrap();
     assert!(matches!(
         limited.as_slice(),
         [MentionCandidate::Everyone { .. }]
     ));
+    let after = fake
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("search "))
+        .count();
+    assert_eq!(after, before);
 }
 fn confirm_team_thread(engine: &SyncEngine<Handle>) {
     engine

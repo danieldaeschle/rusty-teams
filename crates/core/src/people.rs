@@ -367,7 +367,7 @@ impl<R: Remote> SyncEngine<R> {
         let apps = self.mentionable_apps(conversation_id).await;
         let everyone = ranked(self.everyone_entry(conversation_id)?.into_iter(), &query);
         let mut local_seen: HashSet<String> = HashSet::from([my_user_id.clone()]);
-        let mut local_member_ids: HashSet<String> = HashSet::new();
+        let mut local_member_names: HashMap<String, String> = HashMap::new();
         let mut bot_member_ids: HashSet<String> = HashSet::new();
         let mut local_candidates = Vec::new();
         // A bot member, such as the partner of a 1:1 bot chat, is mentioned only as a bot. Its app
@@ -377,7 +377,7 @@ impl<R: Remote> SyncEngine<R> {
                 continue;
             }
             if !is_bot_id(&person.user_id) {
-                local_member_ids.insert(person.user_id.clone());
+                local_member_names.insert(person.user_id.clone(), person.display_name.clone());
                 local_candidates.push(MentionCandidate::Person(person));
             } else {
                 bot_member_ids.insert(person.user_id.clone());
@@ -408,13 +408,14 @@ impl<R: Remote> SyncEngine<R> {
             }
         }
         // Below the members, like Teams, and never cut off by a long member list.
-        candidates.truncate(limit.saturating_sub(everyone.len()));
+        let people_limit = limit.saturating_sub(everyone.len());
+        candidates.truncate(people_limit);
         let local_people = candidates
             .iter()
             .filter(|candidate| matches!(candidate, MentionCandidate::Person(_)))
             .count();
         if query.chars().count() >= DIRECTORY_MIN_QUERY_CHARS
-            && local_people < limit
+            && local_people < people_limit
             && let Ok(users) = self.search_people(&query).await
         {
             // A list without me is only the people added since, not the whole chat.
@@ -425,19 +426,31 @@ impl<R: Remote> SyncEngine<R> {
                         .any(|member| member.user_id.as_deref() == Some(my_user_id.as_str()))
                 });
             // A member without a known name is on the roster only.
-            let roster = crate::native::roster_user_ids(conversation_id);
+            let roster: HashSet<String> = crate::native::roster_user_ids(conversation_id)
+                .into_iter()
+                .collect();
+            let is_member = |user_id: &str| {
+                local_member_names.contains_key(user_id)
+                    || (members_known && roster.contains(user_id))
+            };
             let directory = users
                 .into_iter()
                 // A typed address names one account, and chat members stay even without mail.
-                .filter(|user| {
-                    query.contains('@')
-                        || has_mail_address(user)
-                        || local_member_ids.contains(&user.id)
-                })
+                .filter(|user| query.contains('@') || has_mail_address(user) || is_member(&user.id))
                 .filter(|user| seen.insert(user.id.clone()))
-                .map(directory_person)
-                .map(|mut person| {
-                    if members_known && !roster.contains(&person.user_id) {
+                .map(|mut user| {
+                    if user
+                        .display_name
+                        .as_deref()
+                        .is_none_or(|name| name.trim().is_empty())
+                        && let Some(local_name) = local_member_names
+                            .get(&user.id)
+                            .filter(|name| !name.trim().is_empty())
+                    {
+                        user.display_name = Some(local_name.clone());
+                    }
+                    let mut person = directory_person(user);
+                    if members_known && !is_member(&person.user_id) {
                         person.source = PersonSource::NotInChat;
                     }
                     MentionCandidate::Person(person)
@@ -445,12 +458,7 @@ impl<R: Remote> SyncEngine<R> {
             let (mut member_hits, other_hits): (Vec<_>, Vec<_>) = ranked(directory, &query)
                 .into_iter()
                 .partition(|candidate| {
-                    matches!(
-                        candidate,
-                        MentionCandidate::Person(person)
-                            if local_member_ids.contains(&person.user_id)
-                                || (members_known && roster.contains(&person.user_id))
-                    )
+                    matches!(candidate, MentionCandidate::Person(person) if is_member(&person.user_id))
                 });
             for candidate in &mut member_hits {
                 if let MentionCandidate::Person(person) = candidate {
@@ -458,7 +466,7 @@ impl<R: Remote> SyncEngine<R> {
                 }
             }
             candidates.extend(member_hits);
-            candidates.truncate(limit.saturating_sub(everyone.len()));
+            candidates.truncate(people_limit);
             candidates.extend(everyone);
             candidates.extend(other_hits);
         } else {
