@@ -611,7 +611,7 @@ impl AgentRuns {
         let store = app.read(cx).store.clone();
         let settings = run_store::load_settings(&store);
         let mut runs = run_store::load_runs(&store);
-        let mut wakeups = wakeups::load(&store);
+        let mut wakeups = wakeups::load(&store, &runs);
         // The app ended before all of a renamed session was stored under its new id.
         let renamed: Vec<(String, String)> = runs
             .iter()
@@ -3163,7 +3163,7 @@ pub(super) mod tests {
                 .unwrap()
         };
         let saved = || -> Vec<(String, String)> {
-            super::wakeups::load(&store)
+            super::wakeups::load(&store, &[])
                 .into_iter()
                 .map(|wakeup| (wakeup.session_id, wakeup.prompt))
                 .collect()
@@ -3688,7 +3688,7 @@ pub(super) mod tests {
             assert!(runs.read(cx).wakeup_of(&session_id).is_some());
             runs
         });
-        assert_eq!(super::wakeups::load(&store)[0].session_id, session_id);
+        assert_eq!(super::wakeups::load(&store, &[])[0].session_id, session_id);
         assert!(
             run_store::load_runs(&store)
                 .iter()
@@ -3767,7 +3767,10 @@ pub(super) mod tests {
             let saved = store.meta("mcp.revisions").unwrap().unwrap();
             let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
             let revision = saved["19:chat"]["session_id"].as_str().unwrap().to_owned();
-            [revision, super::wakeups::load(&store)[0].session_id.clone()]
+            [
+                revision,
+                super::wakeups::load(&store, &[])[0].session_id.clone(),
+            ]
         };
         cx.update(|cx| {
             runs.update(cx, |runs, cx| {
@@ -4042,7 +4045,32 @@ pub(super) mod tests {
                 &serde_json::to_string(&[newer.clone()]).unwrap(),
             )
             .unwrap();
-        assert_eq!(super::wakeups::load(&store), [newer]);
+        assert_eq!(super::wakeups::load(&store, &[]), [newer]);
+
+        // It was spent there, by a run that knows nothing of the terminals. The held one is out
+        // of date then, and does not come back.
+        store.set_meta("agents.wakeups", "[]").unwrap();
+        let mut runs = run_store::load_runs(&store);
+        let sessions = |runs: &[AgentRun]| {
+            let wakeups = super::wakeups::load(&store, runs).into_iter();
+            wakeups.map(|wakeup| wakeup.session_id).collect::<Vec<_>>()
+        };
+        assert_eq!(sessions(&runs), ["session-1"]);
+        runs.push(AgentRun {
+            session_id: "session-1".to_owned(),
+            launched_as: None,
+            ..finished_run(3)
+        });
+        assert!(sessions(&runs).is_empty());
+        // One this version started, which the app ended before it had the wakeup, spends nothing.
+        runs.last_mut().unwrap().launched_as = Some(LaunchedAs {
+            environment: agents::Environment::Host,
+            acp: false,
+            teams_mcp: false,
+            destination: None,
+            launch_marker: None,
+        });
+        assert_eq!(sessions(&runs), ["session-1"]);
     }
 
     fn wakeup_of(session_id: &str) -> PendingWakeup {
@@ -4180,7 +4208,7 @@ pub(super) mod tests {
         wait_until_finished(cx, &runs, delivered);
         cx.update(|cx| {
             let store = app.read(cx).store.clone();
-            assert_eq!(super::wakeups::load(&store), [wakeup.clone()]);
+            assert_eq!(super::wakeups::load(&store, &[]), [wakeup.clone()]);
         });
         // The app ran the session since: Retry wakes the agent again.
         let retried = cx.update(|cx| {
@@ -4355,7 +4383,7 @@ pub(super) mod tests {
         });
         cx.update(|cx| {
             let store = app.read(cx).store.clone();
-            assert_eq!(super::wakeups::load(&store), [wakeup.clone()]);
+            assert_eq!(super::wakeups::load(&store, &[]), [wakeup.clone()]);
         });
         // A run the app starts in the session takes it back, and the wakeup runs.
         cx.update(|cx| {
@@ -4565,8 +4593,9 @@ pub(super) mod tests {
                     .collect::<Vec<_>>()
             })
         };
-        let saved_wakeups =
-            |cx: &mut TestAppContext| cx.update(|cx| super::wakeups::load(&app.read(cx).store));
+        let saved_wakeups = |cx: &mut TestAppContext| {
+            cx.update(|cx| super::wakeups::load(&app.read(cx).store, &[]))
+        };
         // A continuation of the session over ACP, with the Teams tools.
         let continuation = |id: u64| AgentRun {
             session_id: session_id.clone(),
@@ -5211,7 +5240,7 @@ pub(super) mod tests {
             wait_until_agent_ended(cx, &runs, first);
             let answered = cx.update(|cx| crate::agent_api::schedule_wakeup(write, cx));
             wait_until_finished(cx, &runs, first);
-            assert_eq!(super::super::wakeups::load(&store).len(), 1);
+            assert_eq!(super::super::wakeups::load(&store, &[]).len(), 1);
             let steps = cx.update(|cx| runs.read(cx).get(first).unwrap().steps.clone());
             let says_when = |(_, step): &(_, String)| step.starts_with("Wakes up at ");
             assert!(steps.iter().any(says_when), "{steps:?}");
@@ -6088,7 +6117,7 @@ pub(super) mod tests {
             wait_until_finished(cx, &runs, first);
             let session_id = cx.update(|cx| runs.read(cx).get(first).unwrap().session_id.clone());
             let saved = |cx: &mut TestAppContext| {
-                cx.update(|cx| super::super::wakeups::load(&app.read(cx).store).len())
+                cx.update(|cx| super::super::wakeups::load(&app.read(cx).store, &[]).len())
             };
             // Only the protocol of the profile changed: the session is no longer one it continues.
             let output = cx.update(|cx| {

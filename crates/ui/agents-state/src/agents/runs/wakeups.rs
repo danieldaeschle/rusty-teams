@@ -73,9 +73,17 @@ fn load_meta<T: serde::de::DeserializeOwned + Default>(store: &store::Store, key
         .unwrap_or_default()
 }
 
-pub(super) fn load(store: &store::Store) -> Vec<PendingWakeup> {
+/// The saved wakeups. `runs` are the saved runs: they tell which held ones are out of date.
+pub(super) fn load(store: &store::Store, runs: &[AgentRun]) -> Vec<PendingWakeup> {
     let mut wakeups: Vec<PendingWakeup> = load_meta(store, WAKEUPS_KEY);
-    let held: Vec<PendingWakeup> = load_meta(store, HELD_WAKEUPS_KEY);
+    let mut held: Vec<PendingWakeup> = load_meta(store, HELD_WAKEUPS_KEY);
+    if !held.is_empty() {
+        let in_terminal = load_in_terminal(store);
+        held.retain(|wakeup| {
+            let last = in_terminal.get(&wakeup.session_id);
+            last.is_none_or(|&last| !continued_by_earlier_version(runs, &wakeup.session_id, last))
+        });
+    }
     for wakeup in held {
         // One its session asked an earlier version for since has replaced it.
         let replaced = wakeups
@@ -86,6 +94,15 @@ pub(super) fn load(store: &store::Store) -> Vec<PendingWakeup> {
         }
     }
     wakeups
+}
+
+/// An earlier version of the app went on with the session after its last handoff, at the run
+/// `last`. It knew nothing of the wakeup held for it: the session may have asked for another one
+/// since, which is spent, or has none on purpose. A run of this version tells how it was launched.
+fn continued_by_earlier_version(runs: &[AgentRun], session_id: &str, last: u64) -> bool {
+    runs.iter().any(|run| {
+        run.session_id == session_id && run.id > last && run.launched && run.launched_as.is_none()
+    })
 }
 
 /// The values of `WAKEUPS_KEY` and `HELD_WAKEUPS_KEY`. Both are always saved together: a wakeup is
