@@ -552,12 +552,22 @@ pub(crate) fn kill_listener(platform: Platform, port: u16) -> Result<(), Browser
 fn browser_listener_pid(platform: Platform, port: u16) -> Result<String, BrowserError> {
     let pid = listener_pid(platform, port)?.to_string();
     let image_name = process_image_name(platform, &pid)?;
-    if !is_chrome_image(&image_name) && !is_firefox_image(&image_name) {
+    if !is_browser_image(&image_name) {
         return Err(BrowserError::Cdp(format!(
             "port {port} is held by a process that is no known browser, not killing it"
         )));
     }
     Ok(pid)
+}
+
+/// A known browser process image, including a renamed binary inside a browser app bundle.
+fn is_browser_image(image_name: &str) -> bool {
+    is_chrome_image(image_name)
+        || is_firefox_image(image_name)
+        || {
+            let trimmed = image_name.trim().trim_matches('"');
+            crate::config::Engine::classify(Path::new(trimmed)).is_some()
+        }
 }
 
 pub(crate) fn kill_pid(platform: Platform, pid: &str) -> Result<(), BrowserError> {
@@ -641,6 +651,16 @@ mod tests {
         assert!(is_firefox_image("librewolf"));
         assert!(!is_firefox_image("/usr/bin/chromium"));
         assert!(!is_firefox_image(""));
+    }
+
+    #[test]
+    fn known_browser_images_are_accepted_and_others_are_not() {
+        assert!(is_browser_image("Google Chrome"));
+        assert!(is_browser_image("zen-browser\n"));
+        assert!(is_browser_image("google-chrome-stable"));
+        assert!(!is_browser_image("Safari"));
+        assert!(!is_browser_image("python3"));
+        assert!(!is_browser_image(""));
     }
 
     #[test]
