@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
 
 use crate::sdp::{self, Attribute};
 
-/// Teams rejected answers with 64 candidates (406/4122 FinalAnswerError) and accepted 6. The exact
-/// limit is unknown. This keeps two or three networks.
+/// Teams rejected answers with 64 candidates (406/4122 FinalAnswerError) and accepted 12. The
+/// exact limit is unknown. How the 12 are chosen: docs/decisions/0080.
 const MAX_CANDIDATES: usize = 12;
 
 pub fn teams_candidate(browser: &str) -> Option<String> {
@@ -93,8 +94,9 @@ pub fn default_route_addresses() -> Vec<IpAddr> {
 }
 
 /// Every container bridge or virtual adapter is a network of its own with a full set of
-/// candidates. Over the limit, the networks of the default route stay first, then those that
-/// reached a UDP relay.
+/// candidates. Over the limit, a relay of each kind stays first, because without one a call can
+/// connect without media. Then come the direct paths of the default route, one direct UDP path
+/// of each other network in turn, and last the TCP paths and the other relays.
 fn within_limit<'a>(
     candidates: Vec<&'a String>,
     default_route: impl FnOnce() -> Vec<IpAddr>,
@@ -104,26 +106,70 @@ fn within_limit<'a>(
     }
     let default_route = default_route();
     let network = |candidate: &'a str| candidate_field(candidate, "network-id");
-    let networks_where = |wanted: &dyn Fn(&str) -> bool| -> Vec<&'a str> {
-        candidates
-            .iter()
-            .filter(|candidate| wanted(candidate))
-            .filter_map(|candidate| network(candidate))
-            .collect()
-    };
-    let on_default_route = networks_where(&|candidate| {
-        host_address(candidate).is_some_and(|address| default_route.contains(&address))
-    });
-    let with_relay = networks_where(&is_udp_relay);
-    let mut ranked = candidates.clone();
+    let default_networks: Vec<&str> = candidates
+        .iter()
+        .filter(|candidate| {
+            host_address(candidate).is_some_and(|address| default_route.contains(&address))
+        })
+        .filter_map(|candidate| network(candidate))
+        .collect();
+    let on_default_route =
+        |candidate: &'a str| network(candidate).is_some_and(|id| default_networks.contains(&id));
+
+    // Best first; the sort keeps the gathered order within a network.
+    let mut ranked = candidates;
     ranked.sort_by_key(|candidate| {
-        let id = network(candidate);
-        let is_in = |networks: &[&str]| id.is_some_and(|id| networks.contains(&id));
-        let number = id.and_then(|id| id.parse::<u32>().ok());
-        (!is_in(&on_default_route), !is_in(&with_relay), number)
+        let number = network(candidate).and_then(|id| id.parse::<u32>().ok());
+        (!on_default_route(candidate), number.unwrap_or(u32::MAX))
     });
-    ranked.truncate(MAX_CANDIDATES);
-    ranked
+    let first_relay = |wanted: &dyn Fn(u32) -> bool| {
+        ranked
+            .iter()
+            .position(|candidate| relay_preference(candidate).is_some_and(wanted))
+    };
+    let kept_relays = [
+        first_relay(&|preference| preference == UDP_RELAY_PREFERENCE),
+        first_relay(&|preference| preference < UDP_RELAY_PREFERENCE),
+    ];
+    let mut turns: HashMap<Option<&str>, usize> = HashMap::new();
+    let mut slots: Vec<((u8, usize), &String)> = ranked
+        .into_iter()
+        .enumerate()
+        .map(|(index, candidate)| {
+            let direct_udp = relay_preference(candidate).is_none() && is_udp(candidate);
+            let slot = if kept_relays.contains(&Some(index)) {
+                (0, 0)
+            } else if direct_udp && on_default_route(candidate) {
+                (1, 0)
+            } else if direct_udp {
+                let turn = turns.entry(network(candidate)).or_default();
+                *turn += 1;
+                (2, *turn)
+            } else {
+                (3, 0)
+            };
+            (slot, candidate)
+        })
+        .collect();
+    slots.sort_by_key(|(slot, _)| *slot);
+    slots.truncate(MAX_CANDIDATES);
+    slots.into_iter().map(|(_, candidate)| candidate).collect()
+}
+
+fn is_udp(browser: &str) -> bool {
+    browser.to_ascii_lowercase().contains(" udp ")
+}
+
+/// WebRTC names a relay `udp` whichever way it is reached. The type preference, the top byte of
+/// the priority, tells them apart: 2 over UDP, 1 over TCP and 0 over TLS.
+const UDP_RELAY_PREFERENCE: u32 = 2;
+
+fn relay_preference(browser: &str) -> Option<u32> {
+    let tokens: Vec<&str> = browser.split_whitespace().collect();
+    (tokens.get(7) == Some(&"relay"))
+        .then(|| tokens.get(3)?.parse::<u32>().ok())
+        .flatten()
+        .map(|priority| priority >> 24)
 }
 
 pub fn is_udp_relay(browser: &str) -> bool {
@@ -371,8 +417,11 @@ mod tests {
         let default_route = || vec!["192.0.2.9".parse().unwrap()];
         let text = with_candidates(ANSWER, &gathered, SdpKind::Answer, default_route).unwrap();
         assert_eq!(text.matches("a=candidate:").count(), MAX_CANDIDATES);
-        for number in 1..=5 {
+        for number in [1, 3, 4, 5] {
             assert!(text.contains(&format!("a=candidate:9{number} ")));
+        }
+        for id in (1..=12).filter(|id| *id != 9).take(8) {
+            assert!(text.contains(&format!("a=candidate:{id}1 1 UDP")), "{id}");
         }
         assert!(text.contains("c=IN IP4 198.51.100.9\r\n"));
     }
@@ -388,6 +437,38 @@ mod tests {
         let text = with_candidates(ANSWER, &gathered, SdpKind::Answer, Vec::new).unwrap();
         assert_eq!(text.matches("a=candidate:").count(), MAX_CANDIDATES);
         assert!(text.contains("a=candidate:994 1 UDP"));
+    }
+
+    #[test]
+    fn a_lan_beside_a_vpn_keeps_its_direct_path_over_the_limit() {
+        let gathered: Vec<String> = [(1, "10.8.0.2"), (2, "192.168.1.20"), (3, "172.17.0.1")]
+            .into_iter()
+            .flat_map(|(id, address)| network_candidates(id, address))
+            .collect();
+        let vpn = || vec!["10.8.0.2".parse().unwrap()];
+        let text = with_candidates(ANSWER, &gathered, SdpKind::Answer, vpn).unwrap();
+        assert_eq!(text.matches("a=candidate:").count(), MAX_CANDIDATES);
+        assert!(text.contains(" 10.8.0.2 50000 typ host"));
+        assert!(text.contains(" 192.168.1.20 50000 typ host"));
+    }
+
+    #[test]
+    fn the_only_relays_are_sent_even_when_they_were_gathered_last() {
+        let mut gathered: Vec<String> = (1..=30)
+            .map(|id| {
+                format!("candidate:{id} 1 udp 2122260223 192.0.2.{id} 50000 typ host generation 0 network-id {id}")
+            })
+            .collect();
+        // Over UDP and over TCP.
+        for (number, priority) in [(91, 41885439), (92, 25108223)] {
+            gathered.push(format!(
+                "candidate:{number} 1 udp {priority} 198.51.100.9 3480 typ relay raddr 203.0.113.7 rport 9000 generation 0 network-id 30"
+            ));
+        }
+        let text = with_candidates(ANSWER, &gathered, SdpKind::Answer, Vec::new).unwrap();
+        assert_eq!(text.matches("a=candidate:").count(), MAX_CANDIDATES);
+        assert!(text.contains("a=candidate:91 1 UDP"));
+        assert!(text.contains("a=candidate:92 1 UDP"));
     }
 
     #[test]
