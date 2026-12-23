@@ -141,6 +141,7 @@ settings:
     diagnostics: "诊断"
     install: "安装"
     meetings_and_calls: "会议和通话"
+    out_of_office: "外出"
     people: "人员"
     ringtones: "铃声"
     server: "服务器"
@@ -255,6 +256,17 @@ settings:
     sign_in_browser_detail: "Teams 使用此浏览器的独立配置文件运行，登录后浏览器会隐藏。选择“自动”时，如果默认浏览器基于 Chromium 或 Firefox，就会使用该浏览器。更改此设置将重启应用。"
     sign_in_browser_port_note: "此浏览器会持续开放本地调试端口，此计算机上的其他程序可通过该端口控制你的 Teams 会话。使用基于 Chromium 的浏览器可避免这一情况。"
     sign_in_browser_automatic: 自动
+    sign_in_browser_other: "其他浏览器…"
+    sign_in_browser_path: "浏览器路径"
+    sign_in_browser_path_detail: "Firefox 或 Chromium 系浏览器可执行文件或 macOS .app 捆绑包的路径。用于位于其他驱动器或扫描文件夹之外的浏览器。"
+    sign_in_browser_path_placeholder: "浏览器可执行文件或 .app 捆绑包的路径"
+    sign_in_browser_path_use: "使用此浏览器"
+    sign_in_browser_path_empty: "请输入浏览器路径。"
+    sign_in_browser_path_not_found: "此路径下未找到浏览器。"
+    sign_in_browser_path_not_executable: "此路径下的文件无法运行。"
+    sign_in_browser_path_unsupported: "这不是受支持的 Chromium 或 Firefox 系浏览器。"
+    sign_in_browser_path_save_failed: "无法保存浏览器选择。"
+    sign_in_browser_restart_failed: "无法重启应用以使用新的浏览器。"
     external_browser: 用于打开链接和登录 Google 的浏览器
     external_browser_detail: 不会更改 Teams 会话浏览器。
     external_browser_system: 系统默认
@@ -268,6 +280,11 @@ settings:
     behavior_auto: 自动翻译所有消息
     behavior_never: 从不翻译
     never_translate: 从不翻译以下语言的消息
+    out_of_office: "外出"
+    out_of_office_detail: "设置自动回复和外出消息"
+    out_of_office_on: "自动回复已开启"
+    out_of_office_scheduled: "已安排：%{start} – %{end}"
+    schedule: "安排"
     spellcheck: 拼写检查
     spellcheck_detail: 在撰写框中为拼写错误的单词添加下划线
     spellcheck_languages: 语言
@@ -1400,6 +1417,7 @@ status:
   clear_after: 在以下时间后清除状态消息
   show_when_messaged: 在他人向我发送消息时显示
   clear_message: 清除消息
+  schedule_out_of_office: "安排外出"
 downloads:
   title: "下载"
   empty: "你从聊天和频道下载的文件会显示在这里。"
@@ -2905,3 +2923,26 @@ errors:
     devtools: "DevTools：%{error}"
     parse: "响应异常：%{error}"
     launch: "启动失败：%{error}"
+out_of_office:
+  title: "外出"
+  turn_on: "开启自动回复"
+  intro: "设置消息，让其他人知道你正在休假或无法回复。你的外出状态也会同步到 Outlook 日历。"
+  message_label: "外出消息"
+  message_info: "当人们在 Teams 中联系你或打开你的个人资料时，此消息会显示。它也会在 Outlook 中作为自动回复发送。"
+  message_placeholder: "在此输入外出消息"
+  outside_org: "向我的组织外发送回复"
+  contacts_only: "仅发送给我的联系人"
+  all_outside: "所有外部发件人"
+  external_placeholder: "输入给组织外人员的外出消息"
+  time_period: "仅在一段时间内发送回复"
+  start: "开始"
+  end: "结束"
+  err_empty_message: "请输入自动回复消息"
+  err_order: "结束时间应晚于开始时间"
+  err_date: "请选择开始和结束日期"
+  err_time: "请输入有效的开始和结束时间"
+  loading: "正在加载外出设置..."
+  load_failed: "无法加载外出设置"
+  saving: "正在保存..."
+  save_failed: "无法保存外出设置"
+  conflict: "外出设置已在 Outlook 中更改。已重新加载最新设置。"

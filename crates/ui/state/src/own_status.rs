@@ -227,8 +227,43 @@ impl AppState {
         self.changed(cx);
     }
 
-    pub fn apply_own_status(&mut self, status: PresenceStatus, cx: &mut Context<Self>) {
+    pub fn apply_own_status(&mut self, mut status: PresenceStatus, cx: &mut Context<Self>) {
+        let now = Utc::now();
+        let new_server = (status.out_of_office, status.out_of_office_note.clone());
+        let can_refresh =
+            !self.mode.demo && self.engine.is_some() && self.mode.capabilities().work_presence;
+        let (server_changed, cache_conflicts) = if self.out_of_office_saving {
+            (false, false)
+        } else {
+            crate::out_of_office::should_invalidate_mailbox_on_server_change(
+                self.server_out_of_office.as_ref(),
+                &new_server,
+                self.out_of_office.as_ref(),
+                now,
+            )
+        };
+        self.server_out_of_office = Some(new_server.clone());
+        if cache_conflicts {
+            self.out_of_office = None;
+            self.out_of_office_snapshot = None;
+            self.out_of_office_timer_target = None;
+            self.out_of_office_timer = None;
+            self.out_of_office_applied_seq = self.out_of_office_read_seq;
+        }
+        crate::out_of_office::apply_effective_out_of_office(
+            &mut status,
+            self.out_of_office.as_ref(),
+            &new_server,
+            now,
+        );
+        let oof_changed = self.own_status.out_of_office != status.out_of_office;
         self.own_status = status;
+        if oof_changed {
+            self.sync_own_presence_after_out_of_office();
+        }
+        if server_changed && can_refresh {
+            drop(self.refresh_out_of_office(cx));
+        }
         cx.emit(AppEvent::Directory);
         cx.notify();
     }

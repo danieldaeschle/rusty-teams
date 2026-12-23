@@ -141,6 +141,7 @@ settings:
     diagnostics: "DIAGNOSTYKA"
     install: "INSTALACJA"
     meetings_and_calls: "SPOTKANIA I POŁĄCZENIA"
+    out_of_office: "POZA BIUREM"
     people: "OSOBY"
     ringtones: "DZWONKI"
     server: "SERWER"
@@ -255,6 +256,17 @@ settings:
     sign_in_browser_detail: "Teams działa we własnym profilu tej przeglądarki, ukrytym po zalogowaniu. Automatycznie wybiera domyślną przeglądarkę, jeśli opiera się na Chromium lub Firefoksie. Zmiana uruchamia aplikację ponownie."
     sign_in_browser_port_note: "Ta przeglądarka utrzymuje otwarty lokalny port debugowania, przez który inne programy na tym komputerze mogą sterować Twoją sesją Teams. Przeglądarka oparta na Chromium tego unika."
     sign_in_browser_automatic: Automatycznie
+    sign_in_browser_other: Inna przeglądarka…
+    sign_in_browser_path: Ścieżka przeglądarki
+    sign_in_browser_path_detail: "Ścieżka do pliku wykonywalnego przeglądarki opartej na Firefoksie lub Chromium albo do pakietu .app macOS. Użyj jej dla przeglądarki na innym dysku lub poza skanowanymi folderami."
+    sign_in_browser_path_placeholder: Ścieżka do pliku wykonywalnego przeglądarki lub pakietu .app
+    sign_in_browser_path_use: Użyj tej przeglądarki
+    sign_in_browser_path_empty: Wpisz ścieżkę przeglądarki.
+    sign_in_browser_path_not_found: Nie znaleziono przeglądarki pod tą ścieżką.
+    sign_in_browser_path_not_executable: Pliku pod tą ścieżką nie można uruchomić.
+    sign_in_browser_path_unsupported: To nie jest obsługiwana przeglądarka oparta na Chromium lub Firefoksie.
+    sign_in_browser_path_save_failed: Nie udało się zapisać wyboru przeglądarki.
+    sign_in_browser_restart_failed: Nie udało się ponownie uruchomić aplikacji, aby użyć nowej przeglądarki.
     external_browser: Przeglądarka dla linków i logowania Google
     external_browser_detail: Nie zmienia przeglądarki sesji Teams.
     external_browser_system: Domyślna systemowa
@@ -268,6 +280,11 @@ settings:
     behavior_auto: Automatycznie tłumacz wszystkie wiadomości
     behavior_never: Nigdy nie tłumacz
     never_translate: Nigdy nie tłumacz wiadomości w tych językach
+    out_of_office: "Poza biurem"
+    out_of_office_detail: "Ustaw odpowiedzi automatyczne i wiadomość o nieobecności"
+    out_of_office_on: "Odpowiedzi automatyczne są włączone"
+    out_of_office_scheduled: "Zaplanowano: %{start} – %{end}"
+    schedule: "Zaplanuj"
     spellcheck: Sprawdzanie pisowni
     spellcheck_detail: Podkreślaj błędnie napisane słowa w polu tworzenia wiadomości
     spellcheck_languages: Języki
@@ -1400,6 +1417,7 @@ status:
   clear_after: Wyczyść komunikat o stanie po
   show_when_messaged: Pokazuj, gdy ktoś do mnie pisze
   clear_message: Wyczyść komunikat
+  schedule_out_of_office: "Zaplanuj nieobecność"
 downloads:
   title: "Pobrane"
   empty: "Pliki z czatów i kanałów, które pobierzesz, pojawią się tutaj."
@@ -2905,3 +2923,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "nieoczekiwana odpowiedź: %{error}"
     launch: "uruchomienie nie powiodło się: %{error}"
+out_of_office:
+  title: "Poza biurem"
+  turn_on: "Włącz odpowiedzi automatyczne"
+  intro: "Ustaw wiadomość, aby poinformować innych, że jesteś na urlopie lub nie możesz odpowiedzieć. Twój status poza biurem będzie też synchronizowany z kalendarzem Outlook."
+  message_label: "Wiadomość o nieobecności"
+  message_info: "Twoja wiadomość pojawi się, gdy ktoś skontaktuje się z Tobą w Teams lub otworzy Twój profil. Zostanie też wysłana jako automatyczna odpowiedź w Outlooku."
+  message_placeholder: "Wpisz tutaj wiadomość o nieobecności"
+  outside_org: "Wysyłaj odpowiedzi poza moją organizację"
+  contacts_only: "Tylko do moich kontaktów"
+  all_outside: "Wszyscy zewnętrzni nadawcy"
+  external_placeholder: "Wpisz wiadomość o nieobecności dla osób spoza organizacji"
+  time_period: "Wysyłaj odpowiedzi tylko w określonym przedziale czasu"
+  start: "Początek"
+  end: "Koniec"
+  err_empty_message: "Wpisz wiadomość odpowiedzi automatycznej"
+  err_order: "Godzina zakończenia powinna być późniejsza niż godzina rozpoczęcia"
+  err_date: "Wybierz datę rozpoczęcia i zakończenia"
+  err_time: "Wpisz prawidłową godzinę rozpoczęcia i zakończenia"
+  loading: "Ładowanie ustawień nieobecności..."
+  load_failed: "Nie udało się wczytać ustawień nieobecności"
+  saving: "Zapisywanie..."
+  save_failed: "Nie udało się zapisać ustawień nieobecności"
+  conflict: "Ustawienia nieobecności zmieniono w programie Outlook. Wczytano najnowsze ustawienia."
