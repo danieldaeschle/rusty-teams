@@ -322,6 +322,7 @@ pub(super) fn video_lines_from_answer(
     Some(VideoLines { camera, share })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn send_media_answer(
     session: &mut PeerSession,
     remote: &RemoteCall,
@@ -329,7 +330,8 @@ pub(super) async fn send_media_answer(
     reply_links: &BTreeMap<String, String>,
     answered: &AnsweredMedia,
     media_leg_id: &str,
-    sharing: bool,
+    sharing: ShareModality,
+    direct_share: Option<String>,
 ) -> Result<(BTreeMap<String, String>, String)> {
     let url = reply_links
         .get("mediaAnswer")
@@ -348,7 +350,7 @@ pub(super) async fn send_media_answer(
         .signaling
         .post_json_body("POST mediaAnswer", url, body)
         .await;
-    session.note_answer(tag, &response);
+    session.note_answer(tag, direct_share, &response);
     let response = response?;
     Ok((nested_links(&response), object_keys(&response)))
 }
@@ -997,12 +999,60 @@ pub(super) fn camera_switch_failed(
 pub(super) fn stop_unanswered_share(local_video: &mut LocalVideo) {
     local_video.stop_share();
     local_video.forget_stopped_share_line();
+    local_video.align_non_sending_share_line();
 }
 
 pub(super) fn stop_removed_share(video: &mut LocalVideo) -> Option<String> {
     if video.share_live() && !video.has_share_line() {
         stop_unanswered_share(video);
         return Some(SHARE_REFUSED_NOTICE.into());
+    }
+    None
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum DirectShareStop {
+    /// Peer took over presentation or put the call on hold: stop without an error banner.
+    Quiet,
+    /// Peer stopped or rejected the share line: stop and inform the user.
+    Notice(String),
+}
+
+impl DirectShareStop {
+    pub(super) fn into_notice(self) -> Option<String> {
+        match self {
+            Self::Quiet => None,
+            Self::Notice(notice) => Some(notice),
+        }
+    }
+}
+
+/// Stops a direct 1:1 local share when a remote re-offer stops the share line
+/// (`port 0`) or flips an active sending share line to `recvonly`/`inactive`.
+pub(super) fn stop_direct_share_after_offer(
+    video: &mut LocalVideo,
+    was_sending: bool,
+    remote_took_over: bool,
+    remote_held: bool,
+) -> Option<DirectShareStop> {
+    if !video.share_live() {
+        return None;
+    }
+    if !video.has_share_line() {
+        stop_unanswered_share(video);
+        return Some(if (was_sending && remote_took_over) || remote_held {
+            DirectShareStop::Quiet
+        } else {
+            DirectShareStop::Notice(SHARE_REFUSED_NOTICE.into())
+        });
+    }
+    if was_sending && !video.share_sending() {
+        stop_unanswered_share(video);
+        return Some(if remote_took_over || remote_held {
+            DirectShareStop::Quiet
+        } else {
+            DirectShareStop::Notice(SHARE_REFUSED_NOTICE.into())
+        });
     }
     None
 }
@@ -1042,10 +1092,7 @@ pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control:
         Change::Share(true) => {
             stop_unanswered_share(local_video);
             clear_share(control);
-            control.send(CallUpdate::Notice(notice_with_detail(
-                SHARING_START_NOTICE,
-                "",
-            )));
+            control.send(CallUpdate::Notice(SHARE_REFUSED_NOTICE.into()));
         }
         Change::Share(false) | Change::IceRestart => {}
         Change::Hold { .. } | Change::Resume => {

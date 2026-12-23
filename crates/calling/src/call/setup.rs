@@ -323,7 +323,7 @@ pub(super) async fn prepare(
     plan: Plan,
     live: &mut Live,
     control: &mut CallControl,
-) -> Result<DriveState> {
+) -> Result<Box<DriveState>> {
     let own_mri = inner.own_mri();
     control.send(CallUpdate::OwnIdentity {
         mri: own_mri.clone(),
@@ -1007,7 +1007,7 @@ pub(super) async fn prepare(
     let (echo_add_tx, mut echo_add_rx) = mpsc::unbounded_channel::<Result<()>>();
     let mut echo_add_pending = false;
 
-    let mut drive_state = DriveState {
+    let mut drive_state = Box::new(DriveState {
         _device_watcher,
         own_mri,
         links,
@@ -1122,7 +1122,7 @@ pub(super) async fn prepare(
         echo_add_tx,
         echo_add_rx,
         echo_add_pending,
-    };
+    });
     if let Some(meeting_state) = conversation.meeting_state.as_ref() {
         super::signaling_loop::apply_conversation_update(
             &mut drive_state,

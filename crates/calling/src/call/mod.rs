@@ -79,8 +79,9 @@ use crate::health::{
     CallHealth, HealthCounters, HealthSampler, QualityTracker, TransportDetails, health_from_stats,
 };
 use crate::hold::{
-    HoldState, INACTIVE, MediaLine, accepted_modalities, direction_of, is_hold, keep_media_running,
-    offer_modalities, offer_sends_video, reject_line, rewrite_directions, stop_sending_on,
+    HoldState, INACTIVE, MediaLine, ShareModality, accepted_modalities, direction_of, is_hold,
+    keep_media_running, offer_modalities, offer_sends_video, reject_line, rewrite_directions,
+    stop_sending_on,
 };
 use crate::meeting_options::{self, OptionWrite};
 use crate::mic_processing::MicSettings;
@@ -480,19 +481,21 @@ impl CallEngine {
         advance(&mut state, CallSignal::Dial, &control);
         let mut live = Live::default();
         let recording = Arc::new(Mutex::new(Recording::default()));
-        let outcome = drive(
-            inner,
-            &options,
-            &timeline,
-            &recording,
-            plan,
-            &mut live,
-            &mut control,
-            &mut state,
-            &mut report,
-            #[cfg(test)]
-            |_, _| {},
-        )
+        let outcome = on_heap(|| {
+            drive(
+                inner,
+                &options,
+                &timeline,
+                &recording,
+                plan,
+                &mut live,
+                &mut control,
+                &mut state,
+                &mut report,
+                #[cfg(test)]
+                |_, _| {},
+            )
+        })
         .await;
         // Leaving can take seconds, and a call that failed early never used this camera.
         control.running_camera = None;
@@ -593,7 +596,7 @@ where
 /// of `drive` on the stack at once, about 2 MB, all a thread has. `step` runs in a function of its
 /// own, because even building the future costs its whole size there.
 #[inline(never)]
-fn on_heap<F: Future>(step: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+pub(super) fn on_heap<F: Future>(step: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
     Box::pin(step())
 }
 
@@ -2121,6 +2124,24 @@ mod tests {
                 RemoteSends {
                     camera: true,
                     share: false,
+                },
+                BROWSER_OFFER
+            )),
+            vec!["sendrecv", "recvonly", "sendonly"]
+        );
+        // Taking over an active remote screen share offers sendonly on the
+        // share line (matching Teams desktop) while keeping the remote camera.
+        assert_eq!(
+            directions(&directions_for(
+                Layout::OneToOne,
+                false,
+                false,
+                true,
+                CAMERA_MID,
+                Some(ONE_TO_ONE_SHARE_MID),
+                RemoteSends {
+                    camera: true,
+                    share: true,
                 },
                 BROWSER_OFFER
             )),
