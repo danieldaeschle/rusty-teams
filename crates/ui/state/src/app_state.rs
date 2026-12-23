@@ -266,6 +266,8 @@ pub struct AppState {
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
     pub mode: Mode,
+    /// Copilot answered that this account may not write with it.
+    pub copilot_refused: bool,
     pub directory: Directory,
     pub collapsed: HashSet<String>,
     pub expanded_lists: HashSet<String>,
@@ -608,6 +610,7 @@ impl AppState {
             live: LiveState::Off,
             last_sync: None,
             mode,
+            copilot_refused: false,
             directory: Directory::default(),
             collapsed: HashSet::new(),
             expanded_lists: HashSet::new(),
