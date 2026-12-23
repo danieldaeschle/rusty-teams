@@ -41,11 +41,101 @@ fn default_wsl_distro() -> Option<String> {
     None
 }
 
+/// Where WSL lists the distributions of the user, one key each.
+#[cfg(all(windows, not(test)))]
+const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+
 #[cfg(all(windows, not(test)))]
 fn default_wsl_distro() -> Option<String> {
-    const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
     let id = user_registry_string(LXSS, "DefaultDistribution")?;
     user_registry_string(&format!(r"{LXSS}\{id}"), "DistributionName")
+}
+
+/// Whether WSL has `distro` (`None`: its default one) for this user. A distribution that is not
+/// there runs nothing, so a stop inside it that failed has nothing left to stop. True when the
+/// list cannot be read.
+pub(crate) fn wsl_distro_registered(distro: Option<&str>) -> bool {
+    distro_among(
+        registered_wsl_distros().as_deref(),
+        distro
+            .map(str::to_owned)
+            .or_else(default_wsl_distro)
+            .as_deref(),
+    )
+}
+
+/// `names`: the registered distributions, `None` when they could not be read. `distro`: the one
+/// asked for, `None` when no default could be found either.
+fn distro_among(names: Option<&[String]>, distro: Option<&str>) -> bool {
+    let Some(names) = names else {
+        return true;
+    };
+    match distro {
+        Some(distro) => names.iter().any(|name| name.eq_ignore_ascii_case(distro)),
+        // Without a default WSL has no distribution, unless one is listed all the same.
+        None => !names.is_empty(),
+    }
+}
+
+/// The unit tests must not depend on the computer: every distribution may be there.
+#[cfg(any(not(windows), test))]
+fn registered_wsl_distros() -> Option<Vec<String>> {
+    None
+}
+
+#[cfg(all(windows, not(test)))]
+fn registered_wsl_distros() -> Option<Vec<String>> {
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegEnumKeyW, RegOpenKeyExW,
+    };
+    use windows::core::HSTRING;
+
+    let mut key = HKEY(std::ptr::null_mut());
+    // SAFETY: `key` receives the opened key, which is closed below.
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(LXSS),
+            None,
+            KEY_READ,
+            &mut key,
+        )
+    };
+    if opened == ERROR_FILE_NOT_FOUND {
+        // WSL has never had a distribution for this user.
+        return Some(Vec::new());
+    }
+    if opened != ERROR_SUCCESS {
+        return None;
+    }
+    let mut names = Some(Vec::new());
+    for index in 0_u32.. {
+        let mut id = [0_u16; 256];
+        // SAFETY: `id` outlives the call, which is given its length.
+        let read = unsafe { RegEnumKeyW(key, index, Some(&mut id[..])) };
+        if read == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        let name = (read == ERROR_SUCCESS)
+            .then(|| {
+                String::from_utf16(&id[..id.iter().position(|unit| *unit == 0).unwrap_or(id.len())])
+                    .ok()
+            })
+            .flatten()
+            .and_then(|id| user_registry_string(&format!(r"{LXSS}\{id}"), "DistributionName"));
+        match (name, names.as_mut()) {
+            (Some(name), Some(names)) => names.push(name),
+            // One that cannot be read may be the one asked for.
+            _ => {
+                names = None;
+                break;
+            }
+        }
+    }
+    // SAFETY: `key` was opened above and is not used after this.
+    let _ = unsafe { RegCloseKey(key) };
+    names
 }
 
 #[cfg(all(windows, not(test)))]
@@ -417,6 +507,22 @@ mod tests {
             destination_revision,
             ..AgentProfile::default()
         }
+    }
+
+    #[test]
+    fn a_wsl_distribution_counts_as_gone_only_when_the_list_says_so() {
+        let names = ["Ubuntu".to_owned(), "Debian".to_owned()];
+        // A stop in a distribution WSL does not have confirms; one it has, or might have, does not.
+        assert!(distro_among(Some(&names), Some("debian")));
+        assert!(!distro_among(Some(&names), Some("Arch")));
+        assert!(!distro_among(Some(&[]), Some("Ubuntu")));
+        assert!(distro_among(None, Some("Arch")));
+        // No default: WSL has no distribution, unless the list names one all the same.
+        assert!(!distro_among(Some(&[]), None));
+        assert!(distro_among(Some(&names), None));
+        assert!(distro_among(None, None));
+        // The tests never read the computer's WSL.
+        assert!(wsl_distro_registered(Some("Arch")));
     }
 
     #[test]

@@ -131,19 +131,30 @@ pub(crate) async fn end_tree(tree: Option<&ProcessTree>, sessions: &[&str]) -> b
 
 /// Runs the in-distro stop of a WSL agent (`wsl_tracked_stop`) after its launcher is gone, also
 /// when the launcher exited by itself: the Linux agent can outlive the Windows `wsl.exe`. Returns
-/// false when it cannot be confirmed (the helper failed twice), and then records `sessions`, the
-/// native sessions the agent may still hold, so they are not reopened. Without a stop (a host
-/// agent) there is nothing to confirm here: [`end_tree`] does that.
+/// false when it cannot be confirmed (the helper failed twice and WSL still has the distribution),
+/// and then records `sessions`, the native sessions the agent may still hold, so they are not
+/// reopened. Without a stop (a host agent) there is nothing to confirm here: [`end_tree`] does
+/// that.
 pub(crate) async fn stop_in_distro(stop: Option<&Invocation>, sessions: &[&str]) -> bool {
     let Some(stop) = stop else {
         return true;
     };
     let confirmed = run_stop_invocation(stop).await
-        || run_stop_invocation_within(stop, STOP_RETRY_TIMEOUT).await;
+        || run_stop_invocation_within(stop, STOP_RETRY_TIMEOUT).await
+        // WSL without that distribution (none installed, or removed since) runs nothing in it.
+        || !crate::profile::wsl_distro_registered(stop_distro(stop));
     if !confirmed {
         note_stop_unconfirmed(sessions);
     }
     confirmed
+}
+
+/// The distribution a stop built by `tracked_stop_invocation` runs in, `None` for the default one.
+fn stop_distro(stop: &Invocation) -> Option<&str> {
+    match stop.args.as_slice() {
+        [flag, distro, ..] if flag == "-d" => Some(distro),
+        _ => None,
+    }
 }
 
 /// The session that may be resumed or reported for resuming. One whose process could not be
