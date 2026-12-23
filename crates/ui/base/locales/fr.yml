@@ -141,6 +141,7 @@ settings:
     diagnostics: "DIAGNOSTICS"
     install: "INSTALLATION"
     meetings_and_calls: "RÉUNIONS ET APPELS"
+    out_of_office: "ABSENT DU BUREAU"
     people: "PERSONNES"
     ringtones: "SONNERIES"
     server: "SERVEUR"
@@ -268,6 +269,11 @@ settings:
     behavior_auto: Traduire automatiquement tous les messages
     behavior_never: Ne jamais traduire
     never_translate: Ne jamais traduire les messages dans ces langues
+    out_of_office: "Absent du bureau"
+    out_of_office_detail: "Définir vos réponses automatiques et votre message d'absence"
+    out_of_office_on: "Les réponses automatiques sont activées"
+    out_of_office_scheduled: "Planifié : %{start} – %{end}"
+    schedule: "Planifier"
     spellcheck: "Correction orthographique"
     spellcheck_detail: "Souligner les mots mal orthographiés dans la zone de rédaction"
     spellcheck_languages: "Langues"
@@ -1377,6 +1383,7 @@ status:
   clear_after: "Effacer le message d'état après"
   show_when_messaged: Afficher quand des personnes m'écrivent
   clear_message: Effacer le message
+  schedule_out_of_office: "Planifier une absence"
 downloads:
   title: "Téléchargements"
   empty: "Les fichiers des chats et des canaux que vous téléchargez apparaissent ici."
@@ -2882,3 +2889,27 @@ errors:
     devtools: "devtools : %{error}"
     parse: "réponse inattendue : %{error}"
     launch: "échec du lancement : %{error}"
+
+out_of_office:
+  title: "Absent du bureau"
+  turn_on: "Activer les réponses automatiques"
+  intro: "Configurez un message pour informer les autres que vous êtes en congé ou indisponible. Votre statut d'absence sera également synchronisé avec votre calendrier Outlook."
+  message_label: "Message d'absence"
+  message_info: "Votre message s'affichera lorsque quelqu'un vous contactera dans Teams ou ouvrira votre profil. Il sera également envoyé en réponse automatique dans Outlook."
+  message_placeholder: "Saisissez votre message d'absence ici"
+  outside_org: "Envoyer des réponses en dehors de mon organisation"
+  contacts_only: "Uniquement à mes contacts"
+  all_outside: "Tous les expéditeurs externes"
+  external_placeholder: "Saisissez votre message d'absence pour les personnes extérieures à votre organisation"
+  time_period: "Envoyer des réponses uniquement pendant une plage horaire"
+  start: "Début"
+  end: "Fin"
+  err_empty_message: "Saisissez un message de réponse automatique"
+  err_order: "L'heure de fin devrait être postérieure à l'heure de début"
+  err_date: "Choisissez une date de début et une date de fin"
+  err_time: "Saisissez une heure de début et une heure de fin valides"
+  loading: "Chargement des paramètres d'absence…"
+  load_failed: "Impossible de charger les paramètres d'absence"
+  saving: "Enregistrement…"
+  save_failed: "Impossible d'enregistrer les paramètres d'absence"
+  conflict: "Les paramètres d'absence ont été modifiés dans Outlook. Les derniers paramètres ont été rechargés."

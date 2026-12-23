@@ -73,6 +73,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.translate_into"),
             tr("settings.general.behavior_title"),
             tr("settings.general.never_translate"),
+            tr("settings.general.out_of_office"),
         ],
         SettingsSection::Notifications => vec![
             tr("settings.notifications.weekly_pause"),
@@ -488,6 +489,7 @@ mod tests {
                 "settings.general.translate_into",
                 "settings.general.behavior_title",
                 "settings.general.never_translate",
+                "settings.general.out_of_office",
             ],
             SettingsSection::Notifications => &[
                 "settings.notifications.weekly_pause",

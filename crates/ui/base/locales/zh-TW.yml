@@ -141,6 +141,7 @@ settings:
     diagnostics: "診斷"
     install: "安裝"
     meetings_and_calls: "會議與通話"
+    out_of_office: "不在辦公室"
     people: "人員"
     ringtones: "鈴聲"
     server: "伺服器"
@@ -268,6 +269,11 @@ settings:
     behavior_auto: 自動翻譯所有訊息
     behavior_never: 永不翻譯
     never_translate: 永不翻譯這些語言的訊息
+    out_of_office: "不在辦公室"
+    out_of_office_detail: "設定自動回覆與不在辦公室訊息"
+    out_of_office_on: "自動回覆已開啟"
+    out_of_office_scheduled: "已排程：%{start} – %{end}"
+    schedule: "排程"
     spellcheck: 拼字檢查
     spellcheck_detail: 在撰寫方塊中為拼錯的單字加上底線
     spellcheck_languages: 語言
@@ -1377,6 +1383,7 @@ status:
   clear_after: 在此時間後清除狀態訊息
   show_when_messaged: 當有人傳送訊息給我時顯示
   clear_message: 清除訊息
+  schedule_out_of_office: "排程不在辦公室"
 downloads:
   title: "下載項目"
   empty: "您從聊天和頻道下載的檔案會顯示在這裡。"
@@ -2882,3 +2889,26 @@ errors:
     devtools: "DevTools：%{error}"
     parse: "非預期的回應：%{error}"
     launch: "啟動失敗：%{error}"
+out_of_office:
+  title: "不在辦公室"
+  turn_on: "開啟自動回覆"
+  intro: "設置訊息，以讓別人知道您正在度假或無法回覆。您的外出狀態將會一併同步至您的 Outlook 行事曆。"
+  message_label: "[不在辦公室] 訊息"
+  message_info: "當人們在 Teams 與您聯絡或開啟您的設定檔時，您的訊息就會顯示。它也會在 Outlook 中作為自動回覆傳送。"
+  message_placeholder: "在此輸入不在辦公室訊息"
+  outside_org: "傳送回覆至我的組織外"
+  contacts_only: "僅傳送給我的連絡人"
+  all_outside: "所有外部寄件者"
+  external_placeholder: "輸入給組織外人員的不在辦公室訊息"
+  time_period: "僅在一段時間內傳送回覆"
+  start: "開始"
+  end: "結束"
+  err_empty_message: "請輸入自動回覆訊息"
+  err_order: "結束時間應晚於開始時間"
+  err_date: "請選擇開始與結束日期"
+  err_time: "請輸入有效的開始與結束時間"
+  loading: "正在載入不在辦公室設定..."
+  load_failed: "無法載入不在辦公室設定"
+  saving: "正在儲存..."
+  save_failed: "無法儲存不在辦公室設定"
+  conflict: "不在辦公室設定已在 Outlook 中變更。已重新載入最新設定。"

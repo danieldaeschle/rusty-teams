@@ -141,6 +141,7 @@ settings:
     diagnostics: "DIAGNÓSTICO"
     install: "INSTALAR"
     meetings_and_calls: "REUNIÕES E CHAMADAS"
+    out_of_office: "AUSÊNCIA TEMPORÁRIA"
     people: "PESSOAS"
     ringtones: "TOQUES"
     server: "SERVIDOR"
@@ -268,6 +269,11 @@ settings:
     behavior_auto: Traduzir todas as mensagens automaticamente
     behavior_never: Nunca traduzir
     never_translate: Nunca traduzir mensagens nestes idiomas
+    out_of_office: Ausência temporária
+    out_of_office_detail: Configure suas respostas automáticas e a mensagem de ausência temporária
+    out_of_office_on: As respostas automáticas estão ativadas
+    out_of_office_scheduled: "Agendado: %{start} – %{end}"
+    schedule: Agendar
     spellcheck: "Verificação ortográfica"
     spellcheck_detail: "Sublinhar palavras com erros ortográficos na caixa de composição"
     spellcheck_languages: "Idiomas"
@@ -1377,6 +1383,7 @@ status:
   clear_after: "Limpar mensagem de status após"
   show_when_messaged: "Mostrar quando as pessoas me enviarem uma mensagem"
   clear_message: "Limpar mensagem"
+  schedule_out_of_office: Agendar ausência temporária
 downloads:
   title: "Downloads"
   empty: "Os arquivos de chats e canais que você baixar aparecem aqui."
@@ -2882,3 +2889,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "resposta inesperada: %{error}"
     launch: "falha ao iniciar: %{error}"
+out_of_office:
+  title: Ausência temporária
+  turn_on: Ativar respostas automáticas
+  intro: "Configure uma mensagem para avisar que você está de férias ou indisponível para responder. Seu status de ausência temporária também será sincronizado com seu calendário do Outlook."
+  message_label: "Mensagem de ausência temporária"
+  message_info: "Sua mensagem aparecerá quando as pessoas entrarem em contato com você no Teams ou abrirem seu perfil. Ela também será enviada como resposta automática no Outlook."
+  message_placeholder: Digite aqui sua mensagem de ausência temporária
+  outside_org: Enviar respostas para fora da minha organização
+  contacts_only: "Somente para meus contatos"
+  all_outside: "Todos os remetentes externos"
+  external_placeholder: Digite sua mensagem de ausência temporária para pessoas fora da sua organização
+  time_period: Enviar respostas somente durante um período
+  start: Início
+  end: Término
+  err_empty_message: Insira uma mensagem de resposta automática
+  err_order: "O horário de término deve ser posterior ao horário de início"
+  err_date: Escolha uma data de início e de término
+  err_time: Insira um horário de início e de término válido
+  loading: "Carregando configurações de ausência temporária..."
+  load_failed: "Não foi possível carregar as configurações de ausência temporária"
+  saving: "Salvando..."
+  save_failed: "Não foi possível salvar as configurações de ausência temporária"
+  conflict: "As configurações de ausência temporária foram alteradas no Outlook. As configurações mais recentes foram recarregadas."

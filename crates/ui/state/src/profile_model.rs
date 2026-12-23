@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use teams_core::{PersonProfile, WorkLocation, local_time};
+use teams_core::{PersonProfile, PresenceStatus, WorkLocation, local_time};
 
 pub const PROFILE_MAX_AGE: Duration = Duration::from_secs(10 * 60);
 
@@ -64,6 +64,32 @@ pub fn status_box(profile: &PersonProfile) -> Option<StatusBox> {
         text,
         out_of_office: false,
     })
+}
+
+/// Overlays the signed-in user's live `PresenceStatus` onto a cached profile so
+/// active status messages, out-of-office notes, and work location edits appear at once.
+pub fn overlay_own_status(profile: &PersonProfile, status: &PresenceStatus) -> PersonProfile {
+    overlay_own_status_at(profile, status, chrono::Utc::now())
+}
+
+pub fn overlay_own_status_at(
+    profile: &PersonProfile,
+    status: &PresenceStatus,
+    now: chrono::DateTime<chrono::Utc>,
+) -> PersonProfile {
+    let note = status
+        .note
+        .as_ref()
+        .filter(|note| note.expires_at.is_none_or(|expires| expires > now))
+        .map(|note| note.text.clone());
+    PersonProfile {
+        status_message: note,
+        out_of_office: status
+            .out_of_office
+            .then(|| status.out_of_office_note.clone().unwrap_or_default()),
+        work_location: status.work_location,
+        ..profile.clone()
+    }
 }
 
 pub fn contact_rows(profile: &PersonProfile) -> Vec<ContactRow> {
@@ -196,6 +222,56 @@ mod tests {
         );
         person.out_of_office = Some(" ".into());
         assert_eq!(status_box(&person).unwrap().text, "Out of office");
+    }
+
+    #[test]
+    fn overlay_own_status_applies_note_and_out_of_office() {
+        use teams_core::{StatusNote, WorkLocationKind, WorkLocationSource};
+
+        let base = profile();
+        let status = PresenceStatus {
+            availability: "Available".into(),
+            forced: None,
+            note: Some(StatusNote {
+                text: "Focusing".into(),
+                expires_at: None,
+                show_when_messaged: false,
+            }),
+            out_of_office: true,
+            out_of_office_note: Some("Back Monday".into()),
+            work_location: Some(WorkLocation {
+                kind: WorkLocationKind::Remote,
+                source: WorkLocationSource::Set,
+            }),
+            ..PresenceStatus::default()
+        };
+        let merged = overlay_own_status(&base, &status);
+        assert_eq!(merged.status_message.as_deref(), Some("Focusing"));
+        assert_eq!(merged.out_of_office.as_deref(), Some("Back Monday"));
+        assert_eq!(merged.work_location, status.work_location);
+        assert_eq!(status_box(&merged).unwrap().text, "Back Monday");
+        assert!(status_box(&merged).unwrap().out_of_office);
+
+        let cleared = PresenceStatus {
+            out_of_office: false,
+            out_of_office_note: None,
+            ..status
+        };
+        let merged = overlay_own_status(&base, &cleared);
+        assert_eq!(status_box(&merged).unwrap().text, "Focusing");
+        assert!(!status_box(&merged).unwrap().out_of_office);
+
+        let now = chrono::Utc.with_ymd_and_hms(2026, 7, 1, 12, 0, 0).unwrap();
+        let expired = PresenceStatus {
+            note: Some(StatusNote {
+                text: "Old note".into(),
+                expires_at: Some(now - chrono::Duration::seconds(1)),
+                show_when_messaged: false,
+            }),
+            ..cleared
+        };
+        let merged = overlay_own_status_at(&base, &expired, now);
+        assert_eq!(merged.status_message, None);
     }
 
     #[test]
