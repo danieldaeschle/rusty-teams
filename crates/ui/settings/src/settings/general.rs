@@ -466,6 +466,12 @@ fn update_rows(cx: &App) -> Vec<AnyElement> {
         "install.updates_detail_dev"
     };
     let automatic = crate::linux_update::enabled(cx);
+    let nightly = crate::linux_update::nightly(cx);
+    let nightly_detail = if !nightly && crate::linux_update::running_prerelease() {
+        tr("install.nightly_updates_stay_detail")
+    } else {
+        tr("install.nightly_updates_detail")
+    };
     vec![
         toggle_row(
             "settings-auto-updates",
@@ -475,6 +481,15 @@ fn update_rows(cx: &App) -> Vec<AnyElement> {
             automatic,
         )
         .on_click(move |_, _, cx| crate::linux_update::set_enabled(!automatic, cx))
+        .into_any_element(),
+        toggle_row(
+            "settings-nightly-updates",
+            tr("install.nightly_updates"),
+            nightly_detail,
+            theme::text_muted(),
+            nightly,
+        )
+        .on_click(move |_, _, cx| crate::linux_update::set_nightly(!nightly, cx))
         .into_any_element(),
         control_row(
             tr("install.updates_title"),

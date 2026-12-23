@@ -88,6 +88,7 @@ fn serialize(policy: &AgentPolicy) -> String {
         ("write", policy.write.to_string()),
         ("review", policy.review.to_string()),
         ("calendar", policy.calendar.to_string()),
+        ("calendar_details", policy.calendar_details.to_string()),
         ("transcripts", policy.transcripts.to_string()),
         ("meetings", policy.meetings.to_string()),
     ]
@@ -112,10 +113,14 @@ fn parse(text: &str) -> AgentPolicy {
             "write" | "propose" => policy.write = flag,
             "review" => policy.review = flag,
             "calendar" => policy.calendar = flag,
+            "calendar_details" => policy.calendar_details = flag,
             "transcripts" => policy.transcripts = flag,
             "meetings" => policy.meetings = flag,
             _ => {}
         }
+    }
+    if !policy.calendar {
+        policy.calendar_details = false;
     }
     policy
 }
@@ -139,11 +144,19 @@ mod tests {
             write: true,
             review: false,
             calendar: true,
+            calendar_details: true,
             transcripts: true,
             meetings: true,
             granted: BTreeSet::new(),
         };
         assert_eq!(parse(&serialize(&policy)), policy);
+    }
+
+    #[test]
+    fn calendar_details_cannot_stay_on_without_calendar_access() {
+        let policy = parse("calendar=false\ncalendar_details=true");
+        assert!(!policy.calendar);
+        assert!(!policy.calendar_details);
     }
 
     #[test]

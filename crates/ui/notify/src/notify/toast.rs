@@ -37,6 +37,8 @@ pub struct ToastView {
     input: Entity<TextareaState>,
     focus_handle: FocusHandle,
     last_title: String,
+    /// Drawn inside the main window: no window title or activation of its own.
+    embedded: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -72,8 +74,14 @@ impl ToastView {
             input,
             focus_handle: cx.focus_handle(),
             last_title: String::new(),
+            embedded: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub fn embedded(mut self) -> Self {
+        self.embedded = true;
+        self
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -93,7 +101,9 @@ impl ToastView {
         let draft = self
             .center
             .update(cx, |center, cx| center.open_reply(id, cx));
-        if let Some(native) = platform::native_handle(window) {
+        if !self.embedded
+            && let Some(native) = platform::native_handle(window)
+        {
             platform::set_activatable(native, true);
         }
         let input = self.input.clone();
@@ -561,7 +571,9 @@ impl Render for ToastView {
             .as_ref()
             .map_or_else(|| text.narration(), |agent| agent.title.clone());
         if narration != self.last_title {
-            window.set_window_title(&narration);
+            if !self.embedded {
+                window.set_window_title(&narration);
+            }
             self.last_title = narration;
         }
         let mention = model.mentions_me;

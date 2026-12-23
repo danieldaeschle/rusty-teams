@@ -144,7 +144,6 @@ pub struct CreatedEvent {
     pub id: String,
     pub ical_uid: Option<String>,
     pub join_url: Option<String>,
-    pub ical_uid: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -717,10 +716,6 @@ pub fn parse_created_event(body: &Value) -> Option<CreatedEvent> {
             .pointer("/onlineMeeting/joinUrl")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        ical_uid: body
-            .get("iCalUId")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
     })
 }
 
@@ -734,7 +729,7 @@ pub(super) fn event_item_url(event_id: &str) -> String {
 
 // Include `body` — series occurrences often have an empty bodyPreview while the
 // full HTML agenda lives in body.content (body_preview_text already falls back).
-const EVENT_DETAIL_SELECT: &str = "id,subject,start,end,body,bodyPreview,location,attendees,type,seriesMasterId,isOnlineMeeting,onlineMeeting,organizer,isAllDay,isCancelled,showAs,isReminderOn,reminderMinutesBeforeStart,categories,allowNewTimeProposals";
+const EVENT_DETAIL_SELECT: &str = "id,subject,body,bodyPreview,location,attendees,type,seriesMasterId,isOnlineMeeting,onlineMeeting,organizer,isAllDay,isCancelled,iCalUId,lastModifiedDateTime,originalStartTimeZone,sensitivity,showAs,isReminderOn,reminderMinutesBeforeStart,categories,allowNewTimeProposals,start,end";
 
 fn event_details_url(event_id: &str) -> String {
     format!(

@@ -303,6 +303,8 @@ settings:
     schedule_error: "Die wöchentliche Pause konnte nicht gespeichert werden."
     turn_off_all: Alle Benachrichtigungen ausschalten
     turn_off_all_detail: "Keine Toasts, Desktop-Benachrichtigungen, Töne, Klingeln, Besprechungserinnerungen oder blinkende Taskleiste. Ungelesen-Markierungen bleiben"
+    in_app_only: Benachrichtigungen nur in Rusty Teams anzeigen
+    in_app_only_detail: "Karten erscheinen in der Ecke des Hauptfensters, ohne eigene Fenster und ohne Desktop-Benachrichtigungen. Nur sichtbar, solange das Fenster zu sehen ist"
     flash_taskbar: Taskleiste bei Benachrichtigungen blinken lassen
     flash_taskbar_detail: "Bei neuen Nachrichten, bis Sie das Fenster öffnen"
     play_sounds: Töne bei Benachrichtigungen abspielen
@@ -424,6 +426,9 @@ settings:
     all_chats: "Alle Chats"
     calendar: "Kalender und Besprechungen"
     calendar_detail: "Zeiten, Titel, Organisatoren, Beitrittslinks"
+    calendar_details: "Kalenderdetails"
+    calendar_details_detail: "Beschreibungen, Teilnehmende, Orte und iCal-UIDs; von anderen geschriebener Text ist nicht vertrauenswürdig"
+    calendar_details_needs_calendar: "Schalten Sie zuerst Kalender und Besprechungen ein"
     channels: "Kanäle"
     channels_selected: "%{count} ausgewählt"
     chats: "Chats"
@@ -592,6 +597,9 @@ install:
   update_checking: Suche nach Updates...
   auto_updates: Updates
   auto_updates_detail: "Nach neuen Releases suchen. Eine Installation aktualisiert sich, sonst öffnet sich die Release-Seite"
+  nightly_updates: "Nightly-Builds erhalten"
+  nightly_updates_detail: "Auch Nightly- und Vorabversionen anbieten"
+  nightly_updates_stay_detail: "Bleibt auf dieser Version, bis ein neueres stabiles Release erscheint"
   update_available_title: Update verfügbar
   update_available_body: "Rusty Teams %{version} ist verfügbar. Installiert ist %{current}."
   update_now: Aktualisieren

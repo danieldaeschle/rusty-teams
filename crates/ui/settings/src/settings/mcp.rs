@@ -19,7 +19,7 @@ use crate::data::is_one_on_one;
 use crate::fuzzy;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
-use crate::views::settings_rows::{ROW_INSET, caption, control_row, toggle_row};
+use crate::views::settings_rows::{ROW_INSET, caption, control_row, locked_toggle_row, toggle_row};
 use crate::views::switcher::{Candidate, candidate_avatar, candidates_from};
 use crate::views::widgets::icon;
 
@@ -33,6 +33,7 @@ const PICKER_MAX_ROWS: usize = 6;
 const PICKER_RESULTS: usize = 40;
 const TOKEN_TAIL: usize = 4;
 const CHIP_MAX_WIDTH: f32 = 180.;
+const DISABLED_OPACITY: f32 = 0.4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
@@ -896,7 +897,7 @@ impl McpView {
             Hsla,
             bool,
             fn(&mut AgentPolicy),
-        ); 5] = [
+        ); 6] = [
             (
                 "mcp-write",
                 tr("settings.mcp.write"),
@@ -927,7 +928,20 @@ impl McpView {
                 tr("settings.mcp.calendar_detail"),
                 theme::text_muted(),
                 policy.calendar,
-                |policy| policy.calendar = !policy.calendar,
+                |policy| {
+                    policy.calendar = !policy.calendar;
+                    if !policy.calendar {
+                        policy.calendar_details = false;
+                    }
+                },
+            ),
+            (
+                "mcp-calendar-details",
+                tr("settings.mcp.calendar_details"),
+                tr("settings.mcp.calendar_details_detail"),
+                theme::amber(),
+                policy.calendar_details,
+                |policy| policy.calendar_details = !policy.calendar_details,
             ),
             (
                 "mcp-meetings",
@@ -959,8 +973,20 @@ impl McpView {
             .child(self.scope_block(Scope::Chats, &policy, &titles, cx))
             .child(self.scope_block(Scope::Channels, &policy, &titles, cx))
             .children(toggles.map(|(id, title, detail, color, on, flip)| {
+                if id == "mcp-calendar-details" && !policy.calendar {
+                    return locked_toggle_row(
+                        id,
+                        title,
+                        tr("settings.mcp.calendar_details_needs_calendar"),
+                        color,
+                        false,
+                    )
+                    .opacity(DISABLED_OPACITY)
+                    .into_any_element();
+                }
                 toggle_row(id, title, detail, color, on)
                     .on_click(cx.listener(move |_, _, _, cx| agent_api::update_policy(cx, flip)))
+                    .into_any_element()
             }))
             .child(note_box(
                 if policy.review {

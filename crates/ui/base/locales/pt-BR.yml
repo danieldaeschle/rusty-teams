@@ -325,6 +325,8 @@ settings:
     show_preview: Mostrar prévia da mensagem
     channel_mentions: "@Menções ao canal"
     everyone_mentions: "@Menções a todos no chat"
+    in_app_only: "Mostrar notificações somente no Rusty Teams"
+    in_app_only_detail: "Os cartões aparecem no canto da janela principal, sem janelas próprias e sem notificações da área de trabalho. Visíveis somente enquanto a janela está na tela"
     personal_mentions: "@Menções pessoais"
     show_preview_detail: "Desativado: apenas \"Nova mensagem\""
     team_mentions: "@Menções à equipe"
@@ -417,6 +419,9 @@ settings:
     up_stay: "Permanecer na caixa de composição"
   mcp:
     add_channel: "+ Adicionar canal"
+    calendar_details: "Detalhes do calendário"
+    calendar_details_detail: "Descrições, participantes, locais e UIDs do iCal; textos de outras pessoas não são confiáveis"
+    calendar_details_needs_calendar: "Ative Calendário e reuniões primeiro"
     add_chat: "+ Adicionar chat"
     added: "Adicionado"
     all: "Todos"
@@ -605,6 +610,9 @@ install:
   up_to_date: O Rusty Teams está atualizado
   update_failed: "Falha ao verificar atualizações: %{detail}"
   download_failed: "Falha ao baixar a atualização: %{detail}"
+  nightly_updates: "Receber versões nightly"
+  nightly_updates_detail: "Oferecer também versões nightly e de pré-lançamento"
+  nightly_updates_stay_detail: "Permanece nesta versão até sair uma versão estável mais recente"
 calls:
   notice:
     not_connected: Ainda não conectado ao Teams

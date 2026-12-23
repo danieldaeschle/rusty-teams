@@ -325,6 +325,8 @@ settings:
     show_preview: 显示消息预览
     channel_mentions: "@提及频道"
     everyone_mentions: "@提及聊天中的所有人"
+    in_app_only: "仅在 Rusty Teams 内显示通知"
+    in_app_only_detail: "卡片显示在主窗口的角落，不会打开单独的窗口，也没有桌面通知。仅当窗口显示在屏幕上时才能看到"
     personal_mentions: "@提及我"
     show_preview_detail: "关闭后仅显示“新消息”"
     team_mentions: "@提及团队"
@@ -424,6 +426,9 @@ settings:
     all_chats: "所有聊天"
     calendar: "日历和会议"
     calendar_detail: "时间、标题、组织者、加入链接"
+    calendar_details: "日历详细信息"
+    calendar_details_detail: "说明、参与者、地点和 iCal UID；他人编写的文本不可信"
+    calendar_details_needs_calendar: "请先开启日历和会议"
     channels: "频道"
     channels_selected: "已选择 %{count} 个"
     chats: "聊天"
@@ -592,6 +597,9 @@ install:
   update_checking: 正在检查更新…
   auto_updates: 更新
   auto_updates_detail: 检查是否有新版本。已安装的副本可自行更新，其他副本会打开发布页面
+  nightly_updates: "接收 Nightly 版本"
+  nightly_updates_detail: "同时提供 Nightly 版本和预发布版本"
+  nightly_updates_stay_detail: "在更新的稳定版本发布前保持当前版本"
   update_available_title: 有可用更新
   update_available_body: "Rusty Teams %{version} 现已推出。你当前使用的是 %{current}。"
   update_now: 更新

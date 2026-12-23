@@ -166,7 +166,7 @@ pub use team_admin::{
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
-pub use transcripts::{MeetingTranscript, TranscriptError, TranscriptTurn, Transcripts};
+pub use transcripts::{MeetingTranscript, Recording, TranscriptError, TranscriptTurn, Transcripts};
 pub use translate::{
     Language, MAX_TRANSLATE_BATCH, MessageLanguage, TranslateRequest, Translation,
     TranslationStatus, TranslationTrigger, Translator, language_code,

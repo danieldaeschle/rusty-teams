@@ -105,6 +105,15 @@ fn parse_event(
             .pointer("/extendedProperties/private")
             .and_then(|properties| text(properties, SHARED_UID_PROPERTY))
             .or_else(|| text(entry, "iCalUID")),
+        event_type: None,
+        is_series_master: false,
+        last_modified: None,
+        time_zone: entry
+            .pointer("/start/timeZone")
+            .and_then(Value::as_str)
+            .filter(|zone| !zone.is_empty())
+            .map(str::to_owned),
+        sensitivity: None,
         response: response_status(entry),
         show_as: ShowAs::Busy,
         dial_in: None,
