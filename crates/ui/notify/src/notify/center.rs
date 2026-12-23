@@ -667,19 +667,23 @@ impl NotificationCenter {
         self.refresh_badge(cx);
     }
 
+    /// My user ids in the other loaded orgs, read again on every look: an org can load meanwhile.
+    fn own_elsewhere(&self, source: &Entity<AppState>, cx: &App) -> Vec<String> {
+        self.sources
+            .iter()
+            .filter(|known| known.state != *source)
+            .filter_map(|known| known.state.read(cx).directory.me.as_ref())
+            .map(|me| me.user_id.clone())
+            .collect()
+    }
+
     fn on_messages(
         &mut self,
         source: &Entity<AppState>,
         conversation_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let own_elsewhere = self
-            .sources
-            .iter()
-            .filter(|known| known.state != *source)
-            .filter_map(|known| known.state.read(cx).directory.me.as_ref())
-            .map(|me| me.user_id.clone())
-            .collect();
+        let own_elsewhere = self.own_elsewhere(source, cx);
         let Some(tracker) = self
             .sources
             .iter_mut()
@@ -707,6 +711,7 @@ impl NotificationCenter {
     /// Messages that came before their chat was in the chat list, the first messages of a new
     /// chat, count once the reloaded list has it.
     fn on_listed_chats(&mut self, source: &Entity<AppState>, cx: &mut Context<Self>) {
+        let own_elsewhere = self.own_elsewhere(source, cx);
         let Some(tracker) = self
             .sources
             .iter_mut()
@@ -716,6 +721,7 @@ impl NotificationCenter {
         else {
             return;
         };
+        tracker.set_own_elsewhere(own_elsewhere);
         let state = source.read(cx);
         let my_user_id = state.directory.me.as_ref().map(|me| me.user_id.clone());
         let found = tracker.collect_unlisted(

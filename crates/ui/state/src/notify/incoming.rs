@@ -84,23 +84,30 @@ impl IncomingTracker {
                 .or_insert(now);
             return Vec::new();
         }
-        let waited_since = self.unlisted.remove(conversation_id).map(|since| {
+        let waited_until = self.unlisted.get(conversation_id).map(|since| {
             let seen = self
                 .watermarks
-                .entry(conversation_id.to_owned())
-                .or_insert(self.started);
-            *seen = (*seen).max(since - UNLISTED_GRACE).max(now - UNLISTED_KEPT);
-            (*seen).max(self.started)
+                .get(conversation_id)
+                .copied()
+                .unwrap_or(self.started);
+            seen.max(*since - UNLISTED_GRACE)
+                .max(now - UNLISTED_KEPT)
+                .max(self.started)
         });
         // A chat that waited can hold more new messages than one look reads, so it reads all of
-        // them: at most the last 30 minutes, and its first message is not cut off.
-        let records = match waited_since {
+        // them: at most the last 30 minutes, and its first message is not cut off. It stops
+        // waiting only once that read worked; a failed one is tried again on the next look.
+        let records = match waited_until {
             Some(seen) => store.messages_between(conversation_id, seen, DateTime::<Utc>::MAX_UTC),
             None => store.messages(conversation_id, None, RECENT_WINDOW),
         };
         let Ok(records) = records else {
             return Vec::new();
         };
+        if let Some(seen) = waited_until {
+            self.unlisted.remove(conversation_id);
+            self.watermarks.insert(conversation_id.to_owned(), seen);
+        }
         let records = records
             .into_iter()
             .filter(|record| !late_arrivals.contains(&record.conversation_id, &record.message_id))
