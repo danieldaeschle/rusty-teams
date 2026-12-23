@@ -394,6 +394,9 @@ settings:
     up_stay: "البقاء في مربع الكتابة"
   mcp:
     add_channel: "+ إضافة قناة"
+    calendar_details: "تفاصيل التقويم"
+    calendar_details_detail: "الأوصاف والحضور والمواقع ومعرّفات iCal؛ النصوص التي كتبها آخرون غير موثوقة"
+    calendar_details_needs_calendar: "شغّل التقويم والاجتماعات أولاً"
     add_chat: "+ إضافة دردشة"
     added: "تمت الإضافة"
     all: "الكل"

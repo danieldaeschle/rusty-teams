@@ -394,6 +394,9 @@ settings:
     up_stay: "Permanecer na caixa de composição"
   mcp:
     add_channel: "+ Adicionar canal"
+    calendar_details: "Detalhes do calendário"
+    calendar_details_detail: "Descrições, participantes, locais e UIDs do iCal; textos de outras pessoas não são confiáveis"
+    calendar_details_needs_calendar: "Ative Calendário e reuniões primeiro"
     add_chat: "+ Adicionar chat"
     added: "Adicionado"
     all: "Todos"
