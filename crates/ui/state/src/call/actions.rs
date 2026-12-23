@@ -2024,10 +2024,11 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let handle = receiver.await.ok().flatten();
             this.update(cx, |state, cx| {
-                let still_current = state
-                    .call_launcher
-                    .as_ref()
-                    .is_some_and(|current| std::sync::Arc::ptr_eq(current, &expected_launcher))
+                let still_current = state.call.is_none()
+                    && state
+                        .call_launcher
+                        .as_ref()
+                        .is_some_and(|current| std::sync::Arc::ptr_eq(current, &expected_launcher))
                     && personal_generation
                         .is_none_or(|generation| state.personal_realtime_generation == generation);
                 if !still_current {

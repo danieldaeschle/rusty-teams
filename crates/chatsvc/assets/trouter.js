@@ -344,6 +344,8 @@
     resendActivity: () => transmitActivity(false),
     reply: (id, status, body) => answer(id, status, body),
     stop: async () => {
+      const ownsGlobal = window[GLOBAL_NAME] === api;
+      shutdown();
       let unregistered = null;
       if (state.token) {
         try {
@@ -355,8 +357,6 @@
           unregistered = response.status;
         } catch (error) {}
       }
-      const ownsGlobal = window[GLOBAL_NAME] === api;
-      shutdown();
       if (ownsGlobal) {
         try { sessionStorage.removeItem(EPID_KEY); } catch (error) {}
       }

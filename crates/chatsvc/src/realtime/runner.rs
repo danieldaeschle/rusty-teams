@@ -160,16 +160,20 @@ pub(super) async fn attach(
 impl Attached {
     pub(super) async fn shutdown(mut self) {
         self.cleaned = true;
-        let _ = tokio::time::timeout(
-            STOP_STEP_TIMEOUT,
-            self.control.evaluate(&self.stop_expression),
-        )
-        .await;
-        let _ = tokio::time::timeout(
-            STOP_STEP_TIMEOUT,
-            self.control.remove_injected_script(&self.script_identifier),
-        )
-        .await;
+        let control = self.control.clone();
+        let stop_expression = self.stop_expression.clone();
+        let script_identifier = self.script_identifier.clone();
+        let task = tokio::spawn(async move {
+            let _ = tokio::time::timeout(STOP_STEP_TIMEOUT, control.evaluate(&stop_expression))
+                .await;
+            let _ = tokio::time::timeout(
+                STOP_STEP_TIMEOUT,
+                control.remove_injected_script(&script_identifier),
+            )
+            .await;
+        });
+        track_pending_cleanup(task);
+        wait_pending_cleanup().await;
     }
 }
 
