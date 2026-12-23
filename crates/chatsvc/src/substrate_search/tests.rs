@@ -198,6 +198,25 @@ fn suggestions_fixture_parses_every_group() {
 }
 
 #[test]
+fn best_matches_lead_their_group_and_the_rest_keeps_its_order() {
+    let named = |id: &str| json!({"DisplayName": id, "ReferenceId": id});
+    let mut suggestions = parse_suggestions(&json!({
+        "Groups": [{"Type": "People", "Suggestions": [named("a"), named("b"), named("c"), {"DisplayName": "d"}]}],
+        "LayoutHints": {"BestMatchSuggestions": [
+            {"Group": "People", "ReferenceId": "c"},
+            {"Group": "Chat", "ReferenceId": "b"},
+        ]},
+    }));
+    suggestions.put_best_matches_first();
+    let names: Vec<&str> = suggestions
+        .people
+        .iter()
+        .map(|person| person.display_name.as_str())
+        .collect();
+    assert_eq!(names, ["c", "a", "b", "d"]);
+}
+
+#[test]
 fn a_person_without_a_directory_id_uses_the_orgid_mri() {
     let suggestions = parse_suggestions(&json!({"Groups": [{"Type": "People", "Suggestions": [{
         "DisplayName": "Ada Lovelace",

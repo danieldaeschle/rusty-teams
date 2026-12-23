@@ -377,6 +377,11 @@ impl CallWindows {
         self.app.update(cx, |state, cx| state.show_call(true, cx));
     }
 
+    fn take_raise_request(&self, cx: &mut Context<Self>) -> bool {
+        self.app
+            .update(cx, |state, _| std::mem::take(&mut state.raise_call_window))
+    }
+
     fn raise_stage(&mut self, cx: &mut Context<Self>) {
         if let Some(native) = self.stage_native {
             platform::restore_and_raise(native);
@@ -529,12 +534,19 @@ impl CallWindows {
     }
 
     fn sync_viewing(&mut self, cx: &mut Context<Self>) {
+        // Taken first, so that a request never outlives its call.
+        let raise = self.take_raise_request(cx);
         let Some(viewing) = self.app.read(cx).call.as_ref().map(|call| call.viewing) else {
             return;
         };
         let Some(stage) = self.stage else {
             return;
         };
+        if raise {
+            self.seen_viewing = Some(viewing);
+            self.raise_stage(cx);
+            return;
+        }
         match self.seen_viewing {
             Some(seen) if seen == viewing => {
                 if self.stage_native.is_some() && viewing == self.minimized {

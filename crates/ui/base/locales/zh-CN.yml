@@ -278,6 +278,8 @@ settings:
     scheduled_now: "已按计划暂停"
     end_manual: "结束手动暂停"
     schedule_error: "无法保存每周暂停计划。"
+    turn_off_all: 关闭所有通知
+    turn_off_all_detail: "不显示弹出通知和桌面通知，不播放声音，不响铃，也没有会议提醒或任务栏闪烁。未读标记会保留"
     flash_taskbar: 收到通知时闪烁任务栏图标
     flash_taskbar_detail: "有新消息时闪烁，直到你打开窗口"
     play_sounds: 播放通知声音
@@ -349,6 +351,10 @@ settings:
     channel_posts_detail: "频道中帖子的排列顺序"
     density: 消息密度
     read_receipts: 已读回执
+    status_icons: "消息状态图标"
+    status_icons_detail: "你自己的消息如何显示已发送和已读"
+    status_icons_teams: "Teams（圆圈对勾和眼睛）"
+    status_icons_ticks: "对勾"
     message_actions: 右键单击时显示消息操作
     muted_section: 在单独的分区中显示已静音的项目
     enter_to: "撰写消息时，按 Enter 键可"
@@ -579,6 +585,7 @@ install:
 calls:
   notice:
     not_connected: 尚未连接到 Teams
+    already_in_call: "你已在通话中"
     call_elsewhere: "你已在另一个组织中通话"
     read_only: 只读模式下无法通话
     not_callable: 无法在此聊天中发起通话
@@ -1126,6 +1133,32 @@ calendar:
     add_calendar: 添加日历
     my_calendars: 我的日历
     outlook_groups: 组
+    people_calendars: "人员日历"
+    show_this_only: "仅显示此日历"
+    hide_calendar: "隐藏此日历"
+    people_not_saved: "更改未保存到你的帐户。"
+    person_not_loaded: "无法加载此日历。"
+    color: "颜色"
+    color_automatic: "自动"
+    color_custom: "自定义"
+    color_hue: "色调"
+    color_saturation: "饱和度"
+    color_brightness: "亮度"
+    move_up: "上移"
+    move_down: "下移"
+    move_to: "移动到"
+    rename_group: "重命名"
+    delete_group: "删除"
+    delete_group_text: "将删除组 %{name}。"
+    new_group: "新建日历组"
+    group_name: "组名称"
+    arrange_by_name: "按名称排列"
+    add_from_directory: "从目录添加"
+    add_from_directory_hint: "选择组织中的人员以查看其日历。"
+    add_other_calendar: "其他日历"
+    merge: "合并"
+    merge_tip: "在一个视图中显示所有选定的日历"
+    split_tip: "并排显示日历"
     outlook_no_access: 无权访问
     show_all: 全部显示
     show_fewer: 显示更少
@@ -2627,6 +2660,7 @@ switcher:
   message_in_conversation: "在 %{conversation} 中"
   group_channels: "频道"
   group_chat_subtitle: "群聊，%{count} 名参与者"
+  group_chat_with_member: "包含 %{name} 的群聊，%{count} 名参与者"
   group_chats: "聊天"
   group_messages: "消息"
   group_people: "人员"

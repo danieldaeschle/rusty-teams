@@ -30,6 +30,7 @@ use crate::devices::DeviceChoice;
 use crate::effects::CameraEffects;
 use crate::error::{Error, Result};
 use crate::notices::{CAMERA_STOPPED_NOTICE, SCREEN_SHARE_STOPPED_NOTICE, notice_with_detail};
+use crate::running_camera::RunningCamera;
 use crate::screen::{
     PortalFollowUp, ScreenFrame, ShareKind, ShareSource, start_portal_capture_frames,
     start_screen_capture_frames,
@@ -351,6 +352,19 @@ impl LocalVideo {
 
     pub fn set_video_quality(&mut self, quality: VideoQuality) {
         self.quality = quality;
+    }
+
+    /// Reopens a running camera only for another quality: opening it takes seconds.
+    pub fn change_video_quality(
+        &mut self,
+        quality: VideoQuality,
+        choice: &DeviceChoice,
+    ) -> Result<()> {
+        if self.quality == quality {
+            return Ok(());
+        }
+        self.quality = quality;
+        self.refresh_camera_capture(choice)
     }
 
     pub fn set_motion(&mut self, motion: bool) {
@@ -1116,6 +1130,42 @@ impl LocalVideo {
         Ok(())
     }
 
+    /// Goes on with the join preview's camera, effects included. Returns the background picture
+    /// it already shows. A camera that failed meanwhile or runs in another quality is closed.
+    pub(crate) fn take_over_camera(
+        &mut self,
+        camera: RunningCamera,
+        choice: &DeviceChoice,
+    ) -> Option<std::path::PathBuf> {
+        if self.mode != VideoMode::Platform || camera.quality != self.quality || camera.failed() {
+            return None;
+        }
+        let own_blur = std::mem::replace(&mut self.blur, camera.blur.clone());
+        let own_stats = std::mem::replace(&mut self.camera_stats, camera.stats.clone());
+        let background = camera.background.clone();
+        self.hub.reset_camera_key();
+        self.camera_target = Arc::default();
+        let mut sink = self.camera_sink();
+        let failed = self.camera_failure();
+        let Some(taken) = camera.take_over(move |buffer| sink.push(buffer), failed) else {
+            self.blur = own_blur;
+            self.camera_stats = own_stats;
+            return None;
+        };
+        if let Some(check) = taken.check {
+            self.camera_checked(choice.clone(), self.camera_target.clone())(check);
+        }
+        if let Some(timeline) = &self.timeline {
+            timeline.record(
+                "camera capture",
+                format!("from the preview, {}", taken.label),
+            );
+        }
+        self.camera.capture = Some(taken.capture);
+        self.camera_preview = true;
+        background
+    }
+
     pub fn start_camera(&mut self, choice: &DeviceChoice) -> Result<()> {
         if self.lines.is_none() {
             return Err(Error::Webrtc("no video line negotiated".into()));
@@ -1843,6 +1893,92 @@ mod tests {
         );
     }
 
+    fn platform_video(hub: &Arc<VideoHub>) -> LocalVideo {
+        let (sender, _) = tokio::sync::mpsc::unbounded_channel();
+        LocalVideo::new(
+            &crate::devices::shared_factory(),
+            VideoMode::Platform,
+            hub.clone(),
+            sender,
+        )
+    }
+
+    #[tokio::test]
+    async fn the_call_goes_on_with_the_previews_open_camera_and_switches_it_off() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let hub = VideoHub::new(sender);
+        let mut video = platform_video(&hub);
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let note = closed.clone();
+        let previewed = Arc::new(AtomicU64::new(0));
+        let count = previewed.clone();
+        let (device, mut camera) = crate::running_camera::FakeCamera::open(
+            move || note.store(true, Ordering::SeqCst),
+            move |_| {
+                count.fetch_add(1, Ordering::SeqCst);
+            },
+        );
+        device.push();
+        camera.detach();
+        device.push();
+        camera.background = Some("office.png".into());
+        let shown = video.take_over_camera(camera, &DeviceChoice::SystemDefault);
+        assert_eq!(shown, Some("office.png".into()));
+        assert!(video.camera_previewing() && !closed.load(Ordering::SeqCst));
+        device.push();
+        assert_eq!(previewed.load(Ordering::SeqCst), 1);
+        assert_eq!(hub.drain()[0].0, VideoKey::LocalCamera);
+        video.stop_camera();
+        assert!(closed.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_failed_camera_or_another_quality_closes_the_previews_camera() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let hub = VideoHub::new(sender);
+        for other_quality in [false, true] {
+            let mut video = platform_video(&hub);
+            let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let note = closed.clone();
+            let (device, camera) = crate::running_camera::FakeCamera::open(
+                move || note.store(true, Ordering::SeqCst),
+                |_| {},
+            );
+            if other_quality {
+                video.set_video_quality(VideoQuality::P1080);
+            } else {
+                device.fail();
+            }
+            video.take_over_camera(camera, &DeviceChoice::SystemDefault);
+            assert!(!video.camera_previewing() && closed.load(Ordering::SeqCst));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_running_camera_reopens_only_for_another_quality() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let hub = VideoHub::new(sender.clone());
+        let mut video = LocalVideo::new(
+            &crate::devices::shared_factory(),
+            VideoMode::Pattern,
+            hub.clone(),
+            sender,
+        );
+        let choice = DeviceChoice::SystemDefault;
+        video.set_video_quality(VideoQuality::P1080);
+        video.preview_camera(&choice).unwrap();
+        let opened = hub.camera_generation();
+        video
+            .change_video_quality(VideoQuality::P1080, &choice)
+            .unwrap();
+        assert_eq!(hub.camera_generation(), opened);
+        video
+            .change_video_quality(VideoQuality::P720, &choice)
+            .unwrap();
+        assert_ne!(hub.camera_generation(), opened);
+        assert!(video.camera_previewing());
+    }
+
     #[tokio::test]
     async fn a_retired_sink_cannot_repopulate_the_replacement_self_view() {
         let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -2127,9 +2263,8 @@ mod tests {
                 libwebrtc::media_stream_track::MediaStreamTrack::Video(video.camera_track()),
             ))
             .expect("attach");
-        // Do not call sender.track() afterwards: the FFI track() wrapper crashes on a null
-        // webrtc track (get_or_create_media_stream_track).
         sender.set_track(None).expect("detach must accept nullptr");
+        assert!(sender.track().is_none());
         peer.close();
     }
 
@@ -2351,7 +2486,8 @@ mod tests {
 
         drop(video);
 
-        // Do not call sender.track() after set_track(None): the FFI wrapper crashes on nullptr.
+        assert!(camera.sender().track().is_none());
+        assert!(share.sender().track().is_none());
         assert!(!camera.sender().parameters().encodings[0].active);
         assert!(!share.sender().parameters().encodings[0].active);
         peer.close();

@@ -829,7 +829,7 @@ pub(super) fn defer_to_new_peer(
             control.send(CallUpdate::Camera(true));
             deferred.push(change);
         }
-        Change::Share(true) => deferred.push(change),
+        Change::Share(_) => deferred.push(change),
         change => undo_change(change, local_video, control),
     }
 }
@@ -845,11 +845,20 @@ pub(super) fn settle_failed_escalation(
 ) {
     if server {
         negotiator.server_escalation_failed();
-        for change in deferred.drain(..) {
-            undo_change(change, local_video, control);
-        }
-    } else if layout == Layout::OneToOne {
+        undo_deferred_changes(deferred, local_video, control);
+    } else if layout == Layout::OneToOne && negotiator.path() != MediaPath::Direct {
         drop_local_media(local_video, control);
+    }
+}
+
+pub(super) fn undo_deferred_changes(
+    deferred: &mut Vec<Change>,
+    local_video: &mut LocalVideo,
+    control: &CallControl,
+) {
+    // The direct peer still needs the explicit share stop after a failed upgrade.
+    for change in deferred.extract_if(.., |change| *change != Change::Share(false)) {
+        undo_change(change, local_video, control);
     }
 }
 
