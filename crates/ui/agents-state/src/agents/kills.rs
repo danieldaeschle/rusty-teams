@@ -37,8 +37,10 @@ pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<Invocatio
             // line as before.
             None => agents::ProcessMark::SessionId(launch_id),
         };
+        // Set before each launch, so nothing the process started is older.
+        let since = Some(run.started_at.into());
         run.process_id
-            .and_then(|process_id| agents::kill_process_invocation(process_id, mark))
+            .and_then(|process_id| agents::kill_process_started_since(process_id, mark, since))
     })
 }
 
@@ -71,8 +73,9 @@ mod tests {
             ..AgentSettings::default()
         };
         let stop_of = |run: &AgentRun| launch_stop(&settings, run);
-        let expected = |mark| agents::kill_process_invocation(42, mark);
         let mut run = finished_run(1);
+        let since = Some(run.started_at.into());
+        let expected = |mark| agents::kill_process_started_since(42, mark, since);
         assert_eq!(stop_of(&run), None);
         run.process_id = Some(42);
         // A CLI run saved before the start was recorded: its command line names the session.
