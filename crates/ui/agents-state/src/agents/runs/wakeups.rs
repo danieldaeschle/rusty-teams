@@ -104,8 +104,11 @@ fn load_held(store: &store::Store, runs: &[AgentRun]) -> (Vec<PendingWakeup>, bo
 }
 
 /// Deletes the held wakeups that no longer count, before the runs are saved: that ends what tells
-/// them apart. False when the store refused.
+/// them apart. Not without runs, which may only not have been read. False when the store refused.
 pub(super) fn drop_outdated(store: &store::Store, runs: &[AgentRun]) -> bool {
+    if runs.is_empty() {
+        return true;
+    }
     let (held, outdated) = load_held(store, runs);
     !outdated
         || serde_json::to_string(&held)
@@ -186,8 +189,9 @@ type InTerminal = (HashMap<String, u64>, HashMap<String, Option<u64>>);
 /// offered to it again then.
 ///
 /// When what is saved cannot be read, every session of the `runs` may be in a terminal, and none
-/// is known to be: nothing starts in one by itself until the user takes it back. The second value
-/// is true then: that is not saved yet.
+/// is known to be: nothing starts in one by itself until the user takes it back. One whose agent
+/// ran in the app when that ended had been taken back with that run. The second value is true
+/// then: that is not saved yet.
 pub(super) fn load_terminals(store: &store::Store, runs: &[AgentRun]) -> (InTerminal, bool) {
     let in_terminal = run_store::read_meta(store, IN_TERMINAL_KEY);
     let opening = run_store::read_meta(store, OPENING_KEY);
@@ -204,6 +208,9 @@ pub(super) fn load_terminals(store: &store::Store, runs: &[AgentRun]) -> (InTerm
             for run in runs {
                 let last = last_runs.entry(run.session_id.clone()).or_insert(run.id);
                 *last = run.id.max(*last);
+            }
+            for run in runs.iter().filter(|run| run.is_running() && run.launched) {
+                last_runs.insert(run.session_id.clone(), run.id.saturating_sub(1));
             }
             let opening = last_runs.keys().map(|id| (id.clone(), None)).collect();
             ((last_runs, opening), true)

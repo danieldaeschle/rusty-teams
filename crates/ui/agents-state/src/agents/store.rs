@@ -13,6 +13,9 @@ const RUNS_KEY: &str = "agents.runs";
 /// [`SavedRuns`] of the last save. An earlier version of the app does not know the key, and
 /// leaves it as it is.
 const SAVED_RUNS_KEY: &str = "agents.saved_runs";
+/// [`AgentSettings::acp_agents`]. Not in the settings: an earlier version drops what it does not
+/// know of them.
+const ACP_AGENTS_KEY: &str = "agents.acp_agents";
 const PANEL_SESSIONS_KEY: &str = "agents.panel_sessions";
 const UNCONFIRMED_PANEL_SESSIONS_KEY: &str = "agents.panel_unconfirmed_sessions";
 const PANEL_PROCESSES_KEY: &str = "agents.panel_processes";
@@ -1214,11 +1217,20 @@ pub fn load_settings(store: &Store) -> AgentSettings {
         .ok()
         .flatten()
         .and_then(|json| AgentSettings::from_json(&json).ok())
+        .map(|mut settings| {
+            if let Ok(Some(acp)) = read_meta(store, ACP_AGENTS_KEY) {
+                settings.restore_acp(&acp);
+            }
+            settings
+        })
         .unwrap_or_default()
 }
 
 pub fn save_settings(store: &Store, settings: &AgentSettings) {
-    let _ = store.set_meta(SETTINGS_KEY, &settings.to_json());
+    let Ok(acp) = serde_json::to_string(&settings.acp_agents()) else {
+        return;
+    };
+    let _ = store.set_metas(&[(SETTINGS_KEY, &settings.to_json()), (ACP_AGENTS_KEY, &acp)]);
 }
 
 pub fn load_runs(store: &Store) -> Vec<AgentRun> {
@@ -1344,6 +1356,8 @@ mod tests {
         let mut settings = AgentSettings::default();
         settings.actions.push(AgentAction::build_this("copilot"));
         settings.actions[0].label = "Ask".to_owned();
+        settings.agents[0].output = agents::OutputFormat::Acp;
+        settings.agents[0].acp_teams_tools = Some(false);
         save_settings(&store, &settings);
         assert_eq!(load_settings(&store), settings);
     }

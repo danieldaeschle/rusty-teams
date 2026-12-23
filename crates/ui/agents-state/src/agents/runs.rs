@@ -722,7 +722,7 @@ impl AgentRuns {
             woke_for: HashMap::new(),
         };
         agent_runs.end_waiting_runs(cx);
-        if !renamed.is_empty() || in_terminal_unsaved {
+        if !renamed.is_empty() || (in_terminal_unsaved && !agent_runs.runs.is_empty()) {
             agent_runs.persist(cx);
         }
         mcp_bridge::set_app_sessions(agent_runs.app_sessions(), cx);
@@ -4224,6 +4224,28 @@ pub(super) mod tests {
                 });
                 assert_ne!(store.meta(key).unwrap().as_deref(), Some("?"));
             }
+            // A run that was in progress goes on, and has the session. A message that waited
+            // behind it does too, one that waited in another session does not.
+            store.set_meta(key, "?").unwrap();
+            let running = |id: u64, session_id: &str, launched: bool| AgentRun {
+                session_id: session_id.to_owned(),
+                state: RunState::Running,
+                launched,
+                pending_prompt: (!launched).then(|| "more".to_owned()),
+                ..finished_run(id)
+            };
+            let mut saved = vec![
+                running(2, "session-2", true),
+                running(3, "session-2", false),
+                running(4, "session-3", false),
+            ];
+            let ((in_terminal, opening), unread) = super::wakeups::load_terminals(&store, &saved);
+            assert!(unread);
+            assert_eq!(in_terminal["session-2"], 1);
+            super::wakeups::end_handed_off(&mut saved, &in_terminal, &opening);
+            let goes_on = saved.iter().map(AgentRun::is_running).collect::<Vec<_>>();
+            assert_eq!(goes_on, [true, true, false]);
+            assert!(saved[2].keeps_prompt(), "Retry sends it");
         }
     }
 

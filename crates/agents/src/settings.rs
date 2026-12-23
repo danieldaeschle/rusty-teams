@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -109,8 +109,12 @@ fn check_placeholders(item_id: &str, texts: &[&str], problems: &mut Vec<Settings
     }
 }
 
-/// Set in the saved profile of an agent that speaks ACP ([`AgentSettings::to_json`]).
-const SAVED_ACP: &str = "acp";
+/// See [`AgentSettings::acp_agents`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcpAgent {
+    pub command: String,
+    pub teams_tools: Option<bool>,
+}
 
 fn saved_agents(
     settings: &mut serde_json::Value,
@@ -161,27 +165,51 @@ impl AgentSettings {
             .is_some_and(|agent| !agent.open_session_command.trim().is_empty())
     }
 
-    /// An agent that speaks ACP is saved as one with `Text` output and [`SAVED_ACP`]: a version of
-    /// the app from before ACP cannot read a settings file that names an output it does not know,
-    /// and would save its defaults over everything in it.
+    /// An agent that speaks ACP is saved as one with `Text` output, and apart from the settings as
+    /// one of the [`AgentSettings::acp_agents`]: a version of the app from before ACP cannot read
+    /// settings that name an output it does not know, and would save its defaults over all of
+    /// them. What it does not know in them is gone once it saves them.
     pub fn to_json(&self) -> String {
         let mut json = serde_json::to_value(self).unwrap_or_else(|_| serde_json::json!({}));
         for agent in saved_agents(&mut json) {
             if agent.get("output") == Some(&serde_json::json!(OutputFormat::Acp)) {
                 agent.insert("output".to_owned(), serde_json::json!(OutputFormat::Text));
-                agent.insert(SAVED_ACP.to_owned(), serde_json::json!(true));
             }
         }
         json.to_string()
     }
 
-    pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        let mut raw: serde_json::Value = serde_json::from_str(json)?;
-        for agent in saved_agents(&mut raw) {
-            if agent.remove(SAVED_ACP) == Some(serde_json::json!(true)) {
-                agent.insert("output".to_owned(), serde_json::json!(OutputFormat::Acp));
+    /// What [`AgentSettings::to_json`] does not save of the agents that speak ACP, by their id.
+    pub fn acp_agents(&self) -> BTreeMap<String, AcpAgent> {
+        let agents = self.agents.iter();
+        agents
+            .filter(|agent| agent.output == OutputFormat::Acp)
+            .map(|agent| {
+                let saved = AcpAgent {
+                    command: agent.command.clone(),
+                    teams_tools: agent.acp_teams_tools,
+                };
+                (agent.id.clone(), saved)
+            })
+            .collect()
+    }
+
+    /// An agent that got another command or another output in an earlier version is not the one
+    /// that spoke ACP any more.
+    pub fn restore_acp(&mut self, saved: &BTreeMap<String, AcpAgent>) {
+        for agent in &mut self.agents {
+            if let Some(acp) = saved.get(&agent.id)
+                && agent.output == OutputFormat::Text
+                && agent.command == acp.command
+            {
+                agent.output = OutputFormat::Acp;
+                agent.acp_teams_tools = acp.teams_tools;
             }
         }
+    }
+
+    pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
+        let raw: serde_json::Value = serde_json::from_str(json)?;
         // Installs that already picked an API chat profile for «Write with» get the Agents
         // panel with that profile. A missing field marks settings saved before the switch existed.
         let had_switch = raw.get("show_agents_instead_of_copilot").is_some();
@@ -686,6 +714,7 @@ mod tests {
     fn an_acp_agent_is_saved_so_that_an_earlier_version_reads_the_settings() {
         let mut settings = AgentSettings::default();
         settings.agents[0].output = OutputFormat::Acp;
+        settings.agents[0].acp_teams_tools = Some(false);
         let others: Vec<_> = settings.agents[1..].iter().map(|it| it.output).collect();
         let json = settings.to_json();
         // Before ACP there were these outputs, and any other one failed the whole file.
@@ -694,8 +723,15 @@ mod tests {
             let output = agent["output"].as_str().unwrap();
             assert!(["ClaudeStreamJson", "CopilotJsonl", "Text"].contains(&output));
         }
-        let loaded = AgentSettings::from_json(&json).unwrap();
-        assert_eq!(loaded.agents[0].output, OutputFormat::Acp);
+        let mut loaded = AgentSettings::from_json(&json).unwrap();
+        // The earlier version saves them without what it does not know.
+        loaded.agents[0].acp_teams_tools = None;
+        let mut edited = loaded.clone();
+        loaded.restore_acp(&settings.acp_agents());
+        assert_eq!(loaded.agents[0], settings.agents[0]);
+        edited.agents[0].command = "other {prompt}".to_owned();
+        edited.restore_acp(&settings.acp_agents());
+        assert_eq!(edited.agents[0].output, OutputFormat::Text);
         let loaded_others: Vec<_> = loaded.agents[1..].iter().map(|it| it.output).collect();
         assert_eq!(loaded_others, others);
         // Settings saved with the output's own name are still read.
