@@ -1,6 +1,5 @@
 use std::collections::HashSet;
-use std::ffi::OsStr;
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Component, Path, PathBuf};
 
 use agents::{DesktopSession, Environment, RunningSession};
 use app_base::ui_locale::{tr, tr_with};
@@ -202,8 +201,7 @@ fn registry_dirs(
         .filter(|folder| !folder.is_empty());
     for folder in folders {
         // Delivery goes through the agent's distro, so its folders have to be in there.
-        if matches!(environment, Environment::Wsl { .. }) && leaves_distro(Path::new(folder), home)
-        {
+        if matches!(environment, Environment::Wsl { .. }) && leaves_distro(folder, home) {
             continue;
         }
         let folder = match folder.strip_prefix('~') {
@@ -221,27 +219,14 @@ fn registry_dirs(
 }
 
 /// Whether `folder` is a Windows path to anywhere but the WSL distro that `home` is in.
-fn leaves_distro(folder: &Path, home: &Path) -> bool {
-    matches!(folder.components().next(), Some(Component::Prefix(_)))
-        && !wsl_distro(folder)
-            .zip(wsl_distro(home))
-            .is_some_and(|(folder, home)| folder.eq_ignore_ascii_case(home))
-}
-
-/// The distro of a `\\wsl.localhost\<distro>\…` path, or of the older `\\wsl$\<distro>\…`.
-fn wsl_distro(path: &Path) -> Option<&OsStr> {
-    let Component::Prefix(prefix) = path.components().next()? else {
-        return None;
-    };
-    match prefix.kind() {
-        Prefix::UNC(server, distro)
-            if server.eq_ignore_ascii_case("wsl.localhost")
-                || server.eq_ignore_ascii_case("wsl$") =>
-        {
-            Some(distro)
-        }
-        _ => None,
-    }
+fn leaves_distro(folder: &str, home: &Path) -> bool {
+    let own_distro = home.to_str().and_then(agents::wsl_unc_distro);
+    matches!(
+        Path::new(folder).components().next(),
+        Some(Component::Prefix(_))
+    ) && !agents::wsl_unc_distro(folder)
+        .zip(own_distro)
+        .is_some_and(|(distro, own)| distro.eq_ignore_ascii_case(own))
 }
 
 fn desktop_dir() -> Option<PathBuf> {
