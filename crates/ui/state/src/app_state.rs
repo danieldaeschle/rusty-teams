@@ -330,6 +330,9 @@ pub struct AppState {
     pub call_history: Vec<teams_core::CallLogEntry>,
     /// The agenda of the next days: the backend loop fills it for calls, reminders and the recap.
     pub calendar_events: Vec<chatsvc::CalendarEvent>,
+    /// Counts the agenda loads, so a meeting reply under way knows the server's copies replaced
+    /// the ones it answered.
+    pub calendar_loads: u64,
     /// What the calendar grid shows, for reminders of events the agenda lacks.
     pub grid_events: crate::call::calendar::GridEvents,
     /// The calendar of this org: a `CalendarState` of the crate above, which looks it up here.
@@ -634,6 +637,7 @@ impl AppState {
             download_requests: HashMap::new(),
             call_history: Vec::new(),
             calendar_events: Vec::new(),
+            calendar_loads: 0,
             grid_events: Default::default(),
             calendar: None,
             mailbox_locale,

@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+use std::sync::Mutex;
 use std::time::Instant;
 
 use chatsvc::{Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs};
@@ -152,7 +154,7 @@ pub struct CalendarWeek {
     /// A load was asked for before the session existed; run it once it does.
     pending: bool,
     request: u64,
-    range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    pub(crate) range: Option<(DateTime<Utc>, DateTime<Utc>)>,
     pub(crate) from_cache: bool,
     /// An event opened from Activity: its card opens once the grid has it.
     peek_target: Option<PeekTarget>,
@@ -508,6 +510,9 @@ impl CalendarState {
         if self.calendar_week.range != Some((from, to)) {
             self.calendar_week.range = Some((from, to));
             let (sources, restored) = cached_source_events(&self.store, from, to);
+            // The cache holds no answer under way: a failed reply leaves these copies.
+            self.forget_grid_answers(&sources);
+            self.forget_grid_answers(&restored);
             let accounts = store::load_calendar_accounts(&self.store);
             self.calendar_week.events =
                 merge_fresh_and_restored(&sources, &restored, home_calendar(&accounts.home));
@@ -697,6 +702,7 @@ impl CalendarState {
                     failed_source_events(&previous_sources, &fresh, &failures, &failed_google);
                 let mut events = merge_fresh_and_restored(&fresh, &restored, home_calendar(&home));
                 retain_peek_details(&previous, &mut events);
+                state.forget_grid_answers(&fresh);
                 state.calendar_week.source_events = fresh;
                 state.calendar_week.restored_events = restored;
                 state.calendar_week.events = events;
@@ -724,6 +730,10 @@ struct CachedSourceEvent {
     // Legacy calendar rows are still readable as fresh, without a migration.
     #[serde(default)]
     restored: bool,
+    /// The row's series master id is its own source's. Rows saved before may carry one that a
+    /// merge lent from another event, which a series reply or forward would answer: read without.
+    #[serde(default)]
+    own_master: bool,
 }
 
 fn cached_source_events(
@@ -740,10 +750,13 @@ fn cached_source_events(
     };
     let mut fresh = Vec::new();
     let mut restored = Vec::new();
-    for row in payloads
+    for mut row in payloads
         .iter()
         .filter_map(|payload| serde_json::from_str::<CachedSourceEvent>(payload).ok())
     {
+        if !row.own_master {
+            row.event.series_master_id = None;
+        }
         if row.restored {
             restored.push(row.event);
         } else {
@@ -780,17 +793,69 @@ impl CalendarState {
             return;
         }
         let store = self.store.clone();
-        let events = self.calendar_week.source_events.clone();
-        let restored = self.calendar_week.restored_events.clone();
+        // A copy with a reply under way is saved with the answer from before it.
+        let confirmed = |events: &[CalendarEvent]| -> Vec<CalendarEvent> {
+            events
+                .iter()
+                .map(|event| CalendarEvent {
+                    response: self.confirmed_answer(event).unwrap_or(event.response),
+                    ..event.clone()
+                })
+                .collect()
+        };
+        let events = confirmed(&self.calendar_week.source_events);
+        let restored = confirmed(&self.calendar_week.restored_events);
+        let writer = self.cache_writer.clone();
+        writer.queue(CacheSave {
+            from,
+            to,
+            events,
+            restored,
+        });
         drop(crate::runtime::spawn(async move {
-            save_cached_events(&store, from, to, &events, &restored);
+            writer.write_next(&store);
         }));
     }
 
     pub(crate) fn forget_calendar_cache(&mut self) {
-        if let Err(error) = self.store.clear_calendar_events() {
+        if let Err(error) = self.cache_writer.clear(&self.store) {
             log::warn!("calendar cache not cleared: {error}");
         }
+    }
+}
+
+struct CacheSave {
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    events: Vec<CalendarEvent>,
+    restored: Vec<CalendarEvent>,
+}
+
+/// Writes the saves of the cache in the order they were made, whichever task runs first.
+#[derive(Default)]
+pub(crate) struct CacheWriter {
+    waiting: Mutex<VecDeque<CacheSave>>,
+    writing: Mutex<()>,
+}
+
+impl CacheWriter {
+    fn queue(&self, save: CacheSave) {
+        self.waiting.lock().unwrap().push_back(save);
+    }
+
+    fn write_next(&self, store: &store::Store) {
+        let _writing = self.writing.lock().unwrap();
+        let next = self.waiting.lock().unwrap().pop_front();
+        if let Some(save) = next {
+            save_cached_events(store, save.from, save.to, &save.events, &save.restored);
+        }
+    }
+
+    /// Empties the cache; saves made before do not come back.
+    fn clear(&self, store: &store::Store) -> store::Result<()> {
+        self.waiting.lock().unwrap().clear();
+        let _writing = self.writing.lock().unwrap();
+        store.clear_calendar_events()
     }
 }
 
@@ -813,6 +878,7 @@ fn save_cached_events(
                 payload: serde_json::to_string(&CachedSourceEvent {
                     event: event.clone(),
                     restored,
+                    own_master: true,
                 })
                 .ok()?,
             })
@@ -879,11 +945,14 @@ fn merge_fresh_and_restored(
 ) -> Vec<CalendarEvent> {
     let mut events = chatsvc::merge_calendar_events(fresh.to_vec(), home);
     let restored = chatsvc::merge_calendar_events(restored.to_vec(), home);
+    // Against the fresh copies too: a merged meeting keeps one copy's iCal UID, and a kept copy
+    // may carry another's.
     let restored: Vec<_> = restored
         .into_iter()
         .filter(|old| {
             !events
                 .iter()
+                .chain(fresh)
                 .any(|current| chatsvc::same_meeting(current, old))
         })
         .collect();
@@ -1662,6 +1731,30 @@ mod tests {
         assert_eq!(cached_events(&store, from, to), vec![google]);
     }
 
+    #[test]
+    fn cache_saves_are_written_in_the_order_they_were_made() {
+        let store = Store::open_in_memory().unwrap();
+        let from = Utc.with_ymd_and_hms(2026, 11, 16, 0, 0, 0).unwrap();
+        let to = from + chrono::Duration::days(7);
+        let save = |hour| super::CacheSave {
+            from,
+            to,
+            events: vec![event("outlook", CalendarSource::Outlook, hour)],
+            restored: Vec::new(),
+        };
+        let writer = super::CacheWriter::default();
+        writer.queue(save(9));
+        writer.queue(save(10));
+        writer.write_next(&store);
+        writer.write_next(&store);
+        assert_eq!(cached_events(&store, from, to), save(10).events);
+
+        writer.queue(save(11));
+        writer.clear(&store).unwrap();
+        writer.write_next(&store);
+        assert!(cached_events(&store, from, to).is_empty());
+    }
+
     #[gpui_kit::test]
     fn a_guest_org_neither_opens_nor_loads_the_calendar(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
@@ -1884,6 +1977,79 @@ mod tests {
         assert_eq!(visible[0].object_id, "b");
         let visible = super::merge_fresh_and_restored(&[], &restored, Some(home));
         assert_eq!(visible, [a]);
+    }
+
+    #[test]
+    fn a_row_cached_before_keeps_no_series_master() {
+        let store = Store::open_in_memory().unwrap();
+        let from = Utc.with_ymd_and_hms(2026, 11, 16, 0, 0, 0).unwrap();
+        let to = from + chrono::Duration::days(7);
+        let saved = CalendarEvent {
+            series_master_id: Some("master".into()),
+            ..event("saved", CalendarSource::Outlook, 9)
+        };
+        save_cached_events(&store, from, to, std::slice::from_ref(&saved), &[]);
+        assert_eq!(cached_events(&store, from, to), vec![saved.clone()]);
+        // Saved before rows said their master is their own: a merge may have lent it.
+        let legacy = CalendarEvent {
+            object_id: "legacy".into(),
+            ..saved
+        };
+        let row = store::CachedCalendarEvent {
+            key: super::cache_key(&legacy),
+            start: legacy.start,
+            end: legacy.end,
+            payload: serde_json::to_string(&legacy).unwrap(),
+        };
+        let keep = (
+            from - chrono::Duration::days(400),
+            to + chrono::Duration::days(400),
+        );
+        store
+            .replace_calendar_events(from, to, &[row], keep)
+            .unwrap();
+        let read = cached_events(&store, from, to);
+        assert_eq!(read[0].object_id, "legacy");
+        assert_eq!(read[0].series_master_id, None);
+    }
+
+    #[test]
+    fn a_kept_copy_matches_a_merged_meeting_by_any_of_its_uids() {
+        let join = Some("https://teams.microsoft.com/l/meetup-join/x".to_owned());
+        let copy =
+            |id: &str, source, calendar: &str, uid: &str, join: Option<String>| CalendarEvent {
+                calendar_id: Some(calendar.into()),
+                ical_uid: Some(uid.into()),
+                join_url: join,
+                ..event(id, source, 9)
+            };
+        let fresh = [
+            copy(
+                "g1",
+                CalendarSource::Google,
+                "work",
+                "google-uid",
+                join.clone(),
+            ),
+            copy(
+                "o1",
+                CalendarSource::Outlook,
+                "outlook",
+                "outlook-uid",
+                join,
+            ),
+        ];
+        // Another Google calendar failed: its copy of the meeting has no join link.
+        let kept = [copy(
+            "g2",
+            CalendarSource::Google,
+            "team",
+            "google-uid",
+            None,
+        )];
+        let merged = super::merge_fresh_and_restored(&fresh, &kept, None);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].object_id, "o1");
     }
 
     #[test]
