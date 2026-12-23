@@ -347,6 +347,28 @@ pub fn build_invocation(
     mcp: Option<&McpEndpoint>,
     mcp_config_directory: Option<&Path>,
 ) -> Result<RunPlan, InvocationError> {
+    plan_launch(
+        profile,
+        action,
+        prompt,
+        session_id,
+        None,
+        mcp,
+        mcp_config_directory,
+    )
+}
+
+/// `resumed` is the session a CLI agent goes on with: its command then resumes that one where it
+/// would start one named `{session_id}`.
+fn plan_launch(
+    profile: &AgentProfile,
+    action: &AgentAction,
+    prompt: &str,
+    session_id: &str,
+    resumed: Option<&str>,
+    mcp: Option<&McpEndpoint>,
+    mcp_config_directory: Option<&Path>,
+) -> Result<RunPlan, InvocationError> {
     if !is_plain_session_id(session_id) {
         return Err(InvocationError::InvalidSessionId);
     }
@@ -369,7 +391,11 @@ pub fn build_invocation(
     // An ACP prompt goes over JSON-RPC only: a token that would render it (`{prompt}`, also
     // inside a token such as `--msg={prompt}`, in the command or in the action's extra
     // arguments) is dropped, so Teams content never lands in the process arguments.
-    let command_tokens = action.command_tokens(profile);
+    let mut command_tokens = action.command_tokens(profile);
+    if let Some(resumed) = resumed {
+        // Only now: the panel leaves out the sessions a command names other than `{session_id}`.
+        command_tokens = resuming(command_tokens, resumed);
+    }
     let extra_tokens = split_command(action.extra_args_for(profile));
     let raw_tokens: Vec<String> = if is_acp {
         let mut kept = without_protocol_values(command_tokens, |token| {
@@ -718,20 +744,32 @@ pub fn resume_invocation(
     if !is_plain_session_id(resumed) {
         return Err(InvocationError::InvalidSessionId);
     }
-    let resuming_profile = AgentProfile {
-        command: profile
-            .command
-            .replace(SESSION_FLAG, &format!("{RESUME_FLAG} {resumed}")),
-        ..profile.clone()
-    };
-    build_invocation(
-        &resuming_profile,
+    plan_launch(
+        profile,
         action,
         prompt,
         session_id,
+        Some(resumed),
         mcp,
         mcp_config_directory,
     )
+}
+
+/// `tokens` with [`SESSION_FLAG`] made to resume the session `resumed`: as two words, or inside
+/// the one a shell gets (`sh -lc "agent --session-id {session_id}"`).
+fn resuming(tokens: Vec<String>, resumed: &str) -> Vec<String> {
+    let (flag, value) = SESSION_FLAG.split_once(' ').expect("a flag and its value");
+    let inside = format!("{RESUME_FLAG} {resumed}");
+    let mut kept = Vec::with_capacity(tokens.len());
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        if token == flag && tokens.next_if(|next| next == value).is_some() {
+            kept.extend([RESUME_FLAG.to_owned(), resumed.to_owned()]);
+        } else {
+            kept.push(token.replace(SESSION_FLAG, &inside));
+        }
+    }
+    kept
 }
 
 /// A session id a terminal can be opened on: [`open_session_invocation`] accepts only plain ids,
@@ -1955,6 +1993,37 @@ mod tests {
                 marker.as_str()
             ]
             .map(String::from)
+        );
+    }
+
+    #[test]
+    fn a_later_question_of_the_panel_resumes_the_chats_session_only() {
+        let resumed = |command: &str, native: Option<&str>| {
+            let profile = AgentProfile {
+                command: command.to_owned(),
+                output: OutputFormat::Text,
+                ..AgentProfile::default()
+            };
+            let action = AgentAction::ask_chat("x");
+            let plan =
+                resume_invocation(&profile, &action, "and?", "sid-4", native, None, None).unwrap();
+            plan.run.args
+        };
+        assert_eq!(
+            resumed("qwen --session-id {session_id} -p {prompt}", None),
+            ["--resume", "sid-4", "-p", "and?"]
+        );
+        // Another one the command names is left out.
+        assert_eq!(
+            resumed(
+                "qwen --resume other --session-id {session_id} -p {prompt}",
+                Some("named-by-cli")
+            ),
+            ["--resume", "named-by-cli", "-p", "and?"]
+        );
+        assert_eq!(
+            resumed(r#"sh -lc "mine --session-id {session_id}""#, None),
+            ["-lc", "mine --resume sid-4"]
         );
     }
 
