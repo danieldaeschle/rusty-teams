@@ -54,7 +54,8 @@ struct MeetingForm {
     room: Entity<RoomField>,
     details: Entity<TextareaState>,
     repeat: Repeat,
-    show_as: ShowAs,
+    /// `None` until the user picks one.
+    show_as: Option<ShowAs>,
     options: EventOptions,
     /// Only Outlook has categories.
     saves_to_outlook: bool,
@@ -149,7 +150,7 @@ impl MeetingForm {
             room,
             details,
             repeat: Repeat::Never,
-            show_as: ShowAs::Busy,
+            show_as: None,
             options: EventOptions::default(),
             saves_to_outlook,
             error: None,
@@ -191,8 +192,16 @@ impl MeetingForm {
     }
 
     fn set_show_as(&mut self, show_as: ShowAs, cx: &mut Context<Self>) {
-        self.show_as = show_as;
+        self.show_as = Some(show_as);
         cx.notify();
+    }
+
+    /// An all-day event shows the time as free unless the user picks something else, like Teams.
+    fn show_as(&self) -> ShowAs {
+        self.show_as.unwrap_or(match self.options.all_day {
+            true => ShowAs::Free,
+            false => ShowAs::Busy,
+        })
     }
 
     fn set_all_day(&mut self, all_day: bool, cx: &mut Context<Self>) {
@@ -250,7 +259,7 @@ impl MeetingForm {
             end: self.end.read(cx).time(),
             repeat: self.repeat,
             details: self.details.read(cx).value().to_string(),
-            show_as: self.show_as,
+            show_as: self.show_as(),
             people: invitees(self.people.read(cx)),
             optional_people: invitees(self.optional.read(cx)),
             rooms: self.room.read(cx).picked().to_vec(),
@@ -388,7 +397,7 @@ impl Render for MeetingForm {
                 })
             })
             .listbox();
-        let current_show_as = self.show_as;
+        let current_show_as = self.show_as();
         let show_as_button = Button::new("meeting-show-as")
             .outline()
             .w(px(OPTION_WIDTH))
@@ -684,7 +693,7 @@ fn open_meeting_form(
 mod tests {
     use std::sync::Arc;
 
-    use chatsvc::EventReminder;
+    use chatsvc::{EventReminder, ShowAs};
     use gpui_kit::{
         AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, WindowOptions,
     };
@@ -752,6 +761,22 @@ mod tests {
         assert!(form.read_with(&visual, |form, _| form.options.all_day));
         click(&mut visual, ALL_DAY_TAG);
         assert!(!form.read_with(&visual, |form, _| form.options.all_day));
+    }
+
+    #[gpui_kit::test]
+    fn all_day_shows_the_time_as_free_until_the_user_picks(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        let show_as = |visual: &VisualTestContext| form.read_with(visual, |form, _| form.show_as());
+        assert_eq!(show_as(&visual), ShowAs::Busy);
+        click(&mut visual, ALL_DAY_TAG);
+        assert_eq!(show_as(&visual), ShowAs::Free);
+        click(&mut visual, ALL_DAY_TAG);
+        assert_eq!(show_as(&visual), ShowAs::Busy);
+        form.update(&mut visual, |form, cx| {
+            form.set_show_as(ShowAs::OutOfOffice, cx)
+        });
+        click(&mut visual, ALL_DAY_TAG);
+        assert_eq!(show_as(&visual), ShowAs::OutOfOffice);
     }
 
     #[gpui_kit::test]
