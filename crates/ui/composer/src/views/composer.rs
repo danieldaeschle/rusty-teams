@@ -1287,10 +1287,15 @@ impl Composer {
     /// The draft's images follow the user into this chat; any other switch clears the tray.
 
     pub fn set_reply(&mut self, reply: Option<ReplyPreview>, cx: &mut Context<Self>) {
+        if reply.is_some() && self.voice_recording.is_some() {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(crate::i18n::tr("composer.voice_recording_active"), None, cx);
+            });
+            return;
+        }
         self.reply = reply;
         if self.reply.is_some() {
             self.editing = None;
-            self.voice_recording = None;
         }
         self.schedule_draft_save(cx);
         cx.notify();
@@ -1313,10 +1318,20 @@ impl Composer {
             });
             return;
         }
-        self.begin_edit(draft, window, cx);
+        self.begin_edit_inner(draft, false, window, cx);
     }
 
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_edit_inner(draft, true, window, cx);
+    }
+
+    fn begin_edit_inner(
+        &mut self,
+        draft: Outgoing,
+        prefer_queued: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.voice_recording.is_some() {
             let already_queued = draft.edit.as_ref().is_some_and(|edit| {
                 self.pending_restores
@@ -1344,8 +1359,14 @@ impl Composer {
             let loading = self.pending_anchors.clone();
             self.draft_before_edit = Some((self.compose(cx), image_ids, loading));
         }
-        if let Some(edit) = draft.edit.as_ref() {
-            self.drop_pending_edits_for_current(&edit.message_id);
+        let mut draft = draft;
+        if let Some(message_id) = draft.edit.as_ref().map(|edit| edit.message_id.clone()) {
+            if prefer_queued
+                && let Some(queued) = self.take_latest_pending_edit_for_current(&message_id)
+            {
+                draft = queued;
+            }
+            self.drop_pending_edits_for_current(&message_id);
         }
         self.restore(&draft, window, cx);
         if draft.edit.as_ref().is_some_and(|edit| edit.post) {
@@ -1706,6 +1727,22 @@ impl Composer {
         self.next_restore_seq
     }
 
+    fn take_latest_pending_edit_for_current(&mut self, message_id: &str) -> Option<Outgoing> {
+        let key = self.conversation_id.clone();
+        let queue = self.pending_restores.get_mut(&key)?;
+        let index = queue.iter().rposition(|(_, pending)| {
+            pending
+                .edit
+                .as_ref()
+                .is_some_and(|edit| edit.message_id == message_id)
+        })?;
+        let (_, pending) = queue.remove(index)?;
+        if queue.is_empty() {
+            self.pending_restores.remove(&key);
+        }
+        Some(pending)
+    }
+
     fn drop_pending_edits_for_current(&mut self, message_id: &str) {
         if let Some(conversation_id) = self.conversation_id.clone() {
             self.drop_pending_edits_for(&conversation_id, message_id, u64::MAX);
@@ -1802,7 +1839,6 @@ impl Composer {
         }
         if pending.edit.is_some() {
             self.draft_before_edit = None;
-            self.stashed_history = None;
         }
         self.restore(&pending, window, cx);
         if pending.edit.as_ref().is_some_and(|edit| edit.post) {
