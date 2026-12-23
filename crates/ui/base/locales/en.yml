@@ -256,6 +256,17 @@ settings:
     sign_in_browser_detail: "Teams runs in its own profile of this browser, hidden after sign-in. Automatic takes your default browser if it is Chromium- or Firefox-based. Changing it restarts the app."
     sign_in_browser_port_note: "This browser keeps a local debugging port open, which other programs on this computer can use to control your Teams session. A Chromium-based browser avoids that."
     sign_in_browser_automatic: Automatic
+    sign_in_browser_other: Other browser…
+    sign_in_browser_path: Browser path
+    sign_in_browser_path_detail: "Path to a Firefox- or Chromium-based browser executable, or a macOS .app bundle. Use this for a browser on another drive or outside the scanned folders."
+    sign_in_browser_path_placeholder: Path to the browser executable or .app bundle
+    sign_in_browser_path_use: Use this browser
+    sign_in_browser_path_empty: Enter a browser path.
+    sign_in_browser_path_not_found: No browser found at this path.
+    sign_in_browser_path_not_executable: The file at this path cannot be run.
+    sign_in_browser_path_unsupported: This is not a supported Chromium- or Firefox-based browser.
+    sign_in_browser_path_save_failed: Could not save the browser choice.
+    sign_in_browser_restart_failed: Could not restart the app to use the new browser.
     external_browser: Open links and Google sign-in with
     external_browser_detail: Does not change the Teams session browser.
     external_browser_system: System default

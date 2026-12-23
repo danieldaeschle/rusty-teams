@@ -256,6 +256,17 @@ settings:
     sign_in_browser_detail: "Teams s'exécute dans son propre profil de ce navigateur, masqué après la connexion. Automatique prend votre navigateur par défaut s'il est basé sur Chromium ou Firefox. Le modifier redémarre l'application."
     sign_in_browser_port_note: "Ce navigateur garde ouvert un port de débogage local que d'autres programmes de cet ordinateur peuvent utiliser pour contrôler ta session Teams. Un navigateur basé sur Chromium évite cela."
     sign_in_browser_automatic: Automatique
+    sign_in_browser_other: Autre navigateur…
+    sign_in_browser_path: Chemin du navigateur
+    sign_in_browser_path_detail: "Chemin vers un exécutable de navigateur basé sur Firefox ou Chromium, ou vers un paquet .app macOS. À utiliser pour un navigateur situé sur un autre disque ou hors des dossiers analysés."
+    sign_in_browser_path_placeholder: Chemin vers l'exécutable du navigateur ou le paquet .app
+    sign_in_browser_path_use: Utiliser ce navigateur
+    sign_in_browser_path_empty: Saisissez un chemin de navigateur.
+    sign_in_browser_path_not_found: Aucun navigateur trouvé à ce chemin.
+    sign_in_browser_path_not_executable: Le fichier à ce chemin ne peut pas être exécuté.
+    sign_in_browser_path_unsupported: Ce n'est pas un navigateur basé sur Chromium ou Firefox pris en charge.
+    sign_in_browser_path_save_failed: Impossible d'enregistrer le choix du navigateur.
+    sign_in_browser_restart_failed: Impossible de redémarrer l'application pour utiliser le nouveau navigateur.
     external_browser: Ouvrir les liens et la connexion Google avec
     external_browser_detail: Ne change pas le navigateur de la session Teams.
     external_browser_system: Valeur par défaut du système

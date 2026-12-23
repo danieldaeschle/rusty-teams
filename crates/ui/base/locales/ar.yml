@@ -256,6 +256,17 @@ settings:
     sign_in_browser_detail: "يعمل Teams في ملف خاص به في هذا المتصفح، مخفي بعد تسجيل الدخول. التلقائي يأخذ متصفحك الافتراضي إذا كان مبنيًا على Chromium أو Firefox. تغييره يعيد تشغيل التطبيق."
     sign_in_browser_port_note: "يحافظ هذا المتصفح على منفذ تصحيح محلي مفتوح، يمكن لبرامج أخرى على هذا الحاسوب استخدامه للتحكم في جلسة Teams الخاصة بك. متصفح مبني على Chromium يتجنب ذلك."
     sign_in_browser_automatic: تلقائي
+    sign_in_browser_other: متصفح آخر…
+    sign_in_browser_path: مسار المتصفح
+    sign_in_browser_path_detail: "مسار ملف تنفيذي لمتصفح مبني على Firefox أو Chromium، أو حزمة ‎.app‎ على macOS. استخدمه لمتصفح على قرص آخر أو خارج المجلدات المفحوصة."
+    sign_in_browser_path_placeholder: مسار ملف المتصفح التنفيذي أو حزمة ‎.app‎
+    sign_in_browser_path_use: استخدم هذا المتصفح
+    sign_in_browser_path_empty: أدخل مسار متصفح.
+    sign_in_browser_path_not_found: لم يُعثر على متصفح في هذا المسار.
+    sign_in_browser_path_not_executable: لا يمكن تشغيل الملف في هذا المسار.
+    sign_in_browser_path_unsupported: هذا ليس متصفحًا مدعومًا مبنيًا على Chromium أو Firefox.
+    sign_in_browser_path_save_failed: تعذّر حفظ اختيار المتصفح.
+    sign_in_browser_restart_failed: تعذّرت إعادة تشغيل التطبيق لاستخدام المتصفح الجديد.
     external_browser: افتح الروابط وتسجيل الدخول لجوجل بـ
     external_browser_detail: لا يغيّر متصفح جلسة Teams.
     external_browser_system: الافتراضي للنظام

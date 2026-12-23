@@ -256,6 +256,17 @@ settings:
     sign_in_browser_detail: "Teams 會在這個瀏覽器的獨立設定檔中執行，登入後會隱藏。選「自動」會使用您的預設瀏覽器（需為 Chromium 或 Firefox 核心）。變更後會重新啟動應用程式。"
     sign_in_browser_port_note: "此瀏覽器會保留本機偵錯連接埠開啟，這台電腦上的其他程式可能藉此控制您的 Teams 工作階段。改用 Chromium 核心瀏覽器可避免此情況。"
     sign_in_browser_automatic: 自動
+    sign_in_browser_other: 其他瀏覽器…
+    sign_in_browser_path: 瀏覽器路徑
+    sign_in_browser_path_detail: "Firefox 或 Chromium 瀏覽器執行檔或 macOS .app 套件的路徑。用於位於其他磁碟或掃描資料夾之外的瀏覽器。"
+    sign_in_browser_path_placeholder: 瀏覽器執行檔或 .app 套件的路徑
+    sign_in_browser_path_use: 使用此瀏覽器
+    sign_in_browser_path_empty: 請輸入瀏覽器路徑。
+    sign_in_browser_path_not_found: 此路徑找不到瀏覽器。
+    sign_in_browser_path_not_executable: 此路徑的檔案無法執行。
+    sign_in_browser_path_unsupported: 這不是支援的 Chromium 或 Firefox 瀏覽器。
+    sign_in_browser_path_save_failed: 無法儲存瀏覽器選擇。
+    sign_in_browser_restart_failed: 無法重新啟動應用程式以使用新瀏覽器。
     external_browser: 開啟連結與 Google 登入的瀏覽器
     external_browser_detail: 不會影響 Teams 工作階段瀏覽器。
     external_browser_system: 系統預設
@@ -703,6 +714,7 @@ calls:
     open_chat: "開啟聊天"
     remove_speed_dial: "從快速撥號移除"
   chrome:
+    no_share_sources: "沒有可分享的螢幕或視窗"
     video_call: 視訊通話
     audio_call: 語音通話
     call_options: 通話選項
@@ -725,7 +737,6 @@ calls:
     audio_off_meeting: 此會議已關閉音訊
     no_camera: 找不到攝影機
     sharing_when_connected: 連線後即會開始分享
-    no_share_sources: 沒有可分享的螢幕或視窗
     no_windows: 找不到視窗
     lobby_waiting: 正在大廳等候...
     include_computer_sound: 包含電腦音效
@@ -2491,6 +2502,7 @@ channel_dialog:
   private: "私人：僅限特定團隊成員存取"
   standard: "標準：團隊中的所有人皆可存取"
 chat_menu:
+  move_failed: "無法變更區段。"
   all_new_messages: "所有新訊息"
   desktop_match: "符合所有聊天的設定"
   desktop_off: "不要接收桌面通知"
@@ -2508,7 +2520,6 @@ chat_menu:
   manage_notifications: "管理通知"
   mark_read: "標示為已讀"
   mark_unread: "標示為未讀"
-  move_failed: "無法變更區段。"
   move_to_section: "移至區段"
   mute: "靜音"
   notification_mode: "聊天通知模式"

@@ -256,6 +256,17 @@ settings:
     sign_in_browser_detail: "Teams používa vlastný profil tohto prehliadača, ktorý sa po prihlásení skryje. Automatická možnosť použije predvolený prehliadač, ak je založený na Chromium alebo Firefox. Zmena tejto možnosti reštartuje aplikáciu."
     sign_in_browser_port_note: "Tento prehliadač ponecháva otvorený lokálny ladiaci port, ktorý môžu iné programy v tomto počítači použiť na ovládanie vašej relácie Teams. Prehliadač založený na Chromium tomuto riziku predchádza."
     sign_in_browser_automatic: Automaticky
+    sign_in_browser_other: "Iný prehliadač…"
+    sign_in_browser_path: "Cesta k prehliadaču"
+    sign_in_browser_path_detail: "Cesta k spustiteľnému súboru prehliadača Firefox alebo Chromium alebo k balíku macOS .app. Použite to pre prehliadač na inom disku alebo mimo prehľadávaných priečinkov."
+    sign_in_browser_path_placeholder: "Cesta k spustiteľnému súboru prehliadača alebo balíku .app"
+    sign_in_browser_path_use: "Použiť tento prehliadač"
+    sign_in_browser_path_empty: "Zadajte cestu k prehliadaču."
+    sign_in_browser_path_not_found: "Na tejto ceste sa nenašiel žiadny prehliadač."
+    sign_in_browser_path_not_executable: "Súbor na tejto ceste sa nedá spustiť."
+    sign_in_browser_path_unsupported: "Toto nie je podporovaný prehliadač založený na Chromium alebo Firefox."
+    sign_in_browser_path_save_failed: "Výber prehliadača sa nepodarilo uložiť."
+    sign_in_browser_restart_failed: "Aplikáciu sa nepodarilo reštartovať, aby použila nový prehliadač."
     external_browser: Otvárať odkazy a prihlasovanie cez Google pomocou
     external_browser_detail: Nemení prehliadač relácie Teams.
     external_browser_system: Predvolené nastavenie systému

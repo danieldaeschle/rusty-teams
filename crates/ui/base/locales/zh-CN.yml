@@ -256,6 +256,17 @@ settings:
     sign_in_browser_detail: "Teams 使用此浏览器的独立配置文件运行，登录后浏览器会隐藏。选择“自动”时，如果默认浏览器基于 Chromium 或 Firefox，就会使用该浏览器。更改此设置将重启应用。"
     sign_in_browser_port_note: "此浏览器会持续开放本地调试端口，此计算机上的其他程序可通过该端口控制你的 Teams 会话。使用基于 Chromium 的浏览器可避免这一情况。"
     sign_in_browser_automatic: 自动
+    sign_in_browser_other: "其他浏览器…"
+    sign_in_browser_path: "浏览器路径"
+    sign_in_browser_path_detail: "Firefox 或 Chromium 系浏览器可执行文件或 macOS .app 捆绑包的路径。用于位于其他驱动器或扫描文件夹之外的浏览器。"
+    sign_in_browser_path_placeholder: "浏览器可执行文件或 .app 捆绑包的路径"
+    sign_in_browser_path_use: "使用此浏览器"
+    sign_in_browser_path_empty: "请输入浏览器路径。"
+    sign_in_browser_path_not_found: "此路径下未找到浏览器。"
+    sign_in_browser_path_not_executable: "此路径下的文件无法运行。"
+    sign_in_browser_path_unsupported: "这不是受支持的 Chromium 或 Firefox 系浏览器。"
+    sign_in_browser_path_save_failed: "无法保存浏览器选择。"
+    sign_in_browser_restart_failed: "无法重启应用以使用新的浏览器。"
     external_browser: 用于打开链接和登录 Google 的浏览器
     external_browser_detail: 不会更改 Teams 会话浏览器。
     external_browser_system: 系统默认
