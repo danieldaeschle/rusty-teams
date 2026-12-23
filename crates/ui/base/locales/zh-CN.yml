@@ -362,6 +362,10 @@ settings:
     channel_posts_detail: "频道中帖子的排列顺序"
     density: 消息密度
     read_receipts: 已读回执
+    status_icons: "消息状态图标"
+    status_icons_detail: "你自己的消息如何显示已发送和已读"
+    status_icons_teams: "Teams（圆圈对勾和眼睛）"
+    status_icons_ticks: "对勾"
     message_actions: 右键单击时显示消息操作
     muted_section: 在单独的分区中显示已静音的项目
     enter_to: "撰写消息时，按 Enter 键可"
@@ -592,6 +596,7 @@ install:
 calls:
   notice:
     not_connected: 尚未连接到 Teams
+    already_in_call: "你已在通话中"
     call_elsewhere: "你已在另一个组织中通话"
     read_only: 只读模式下无法通话
     not_callable: 无法在此聊天中发起通话

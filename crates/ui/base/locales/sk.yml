@@ -362,6 +362,10 @@ settings:
     channel_posts_detail: "Poradie príspevkov v kanáli"
     density: Hustota správ
     read_receipts: Potvrdenia o prečítaní
+    status_icons: "Ikony stavu správ"
+    status_icons_detail: "Ako vaše vlastné správy ukazujú, že boli odoslané a videné"
+    status_icons_teams: "Teams (krúžok a oko)"
+    status_icons_ticks: "Začiarknutia"
     message_actions: Zobraziť akcie správy po kliknutí pravým tlačidlom
     muted_section: Zobrazovať stíšené položky v samostatnej sekcii
     enter_to: "Pri písaní správy stlačením klávesu Enter"
@@ -592,6 +596,7 @@ install:
 calls:
   notice:
     not_connected: Zatiaľ nie ste pripojení k Teams
+    already_in_call: "Už ste v hovore"
     call_elsewhere: "Už ste v hovore v inej organizácii"
     read_only: Hovory sú v režime iba na čítanie vypnuté
     not_callable: Z tohto chatu nemožno uskutočniť hovor

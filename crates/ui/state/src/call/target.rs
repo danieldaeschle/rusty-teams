@@ -18,10 +18,36 @@ pub fn plan_for_chat(chat: &ChatRecord, me: Option<&Person>) -> Option<CallPlan>
     {
         return None;
     }
+    let fallback_title =
+        Some(chat.title.trim()).filter(|title| !title.is_empty() && *title != "Unknown User");
     let callees: Vec<(String, String)> = others(chat, me)
         .into_iter()
         .filter(|(user_id, _)| !user_id.as_deref().is_some_and(is_bot_id))
-        .filter_map(|(user_id, name)| Some((format!("{ORGID_PREFIX}{}", user_id?), name)))
+        .filter_map(|(user_id, name)| {
+            let id = user_id?;
+            let mri = if id.starts_with("8:") {
+                id
+            } else if id.starts_with("live:") {
+                format!("8:{id}")
+            } else if id.starts_with(".cid.")
+                || (chat.id.starts_with("19:uni01_")
+                    && !id.contains(':')
+                    && uuid::Uuid::try_parse(&id).is_err())
+            {
+                chatsvc::personal::mri_for_user_id(&id)
+            } else {
+                format!("{ORGID_PREFIX}{id}")
+            };
+            let display = if is_one_on_one(chat)
+                && (name.trim().is_empty() || name.trim() == "Unknown User")
+                && let Some(title) = fallback_title
+            {
+                title.to_owned()
+            } else {
+                name
+            };
+            Some((mri, display))
+        })
         .collect();
     let title = match callees.as_slice() {
         [] => return None,

@@ -146,7 +146,7 @@ pub fn receipt_label(state: &teams_core::ReceiptState) -> Option<String> {
             readers,
             total_others,
         } if *total_others > 1 => {
-            if readers.len() >= *total_others {
+            if state.read_by_everyone() {
                 Some(app_base::ui_locale::tr("state.receipt.seen_by_everyone"))
             } else {
                 let names: Vec<&str> = readers.iter().map(|reader| reader.name.as_str()).collect();

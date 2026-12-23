@@ -89,7 +89,7 @@ pub mod webview_sign_in;
 pub mod work_sign_out;
 
 use app_base::{
-    avatar_image, diagnostics, downloads, format, regional, runtime, schedule_time, support,
+    avatar_image, diagnostics, downloads, format, regional, runtime, schedule_time, support, wake,
 };
 use app_demo::{demo_cards, demo_chart_cards, demo_clip, demo_gifs, demo_input_cards, demo_recap};
 #[cfg(windows)]

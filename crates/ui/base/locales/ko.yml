@@ -362,6 +362,10 @@ settings:
     channel_posts_detail: "채널 게시물 피드에서 게시물을 표시하는 순서"
     density: "메시지 밀도"
     read_receipts: "읽음 확인"
+    status_icons: "메시지 상태 아이콘"
+    status_icons_detail: "내 메시지가 전송되고 읽혔음을 표시하는 방법"
+    status_icons_teams: "Teams(원형 확인 표시 및 눈)"
+    status_icons_ticks: "확인 표시"
     message_actions: "마우스 오른쪽 단추를 클릭할 때 메시지 작업 표시"
     muted_section: "음소거된 항목을 자신의 섹션에 표시"
     enter_to: "메시지를 작성할 때 Enter 키를 눌러"
@@ -592,6 +596,7 @@ install:
 calls:
   notice:
     not_connected: "아직 Teams에 연결되지 않았습니다"
+    already_in_call: "이미 통화 중입니다"
     call_elsewhere: "이미 다른 조직에서 통화 중입니다"
     read_only: "읽기 전용 모드에서는 통화를 사용할 수 없습니다"
     not_callable: "이 채팅으로는 통화할 수 없습니다"
@@ -1234,7 +1239,7 @@ agents:
     note: "에이전트는 메시지와 보낸 사람, 그리고 이전 메시지를 최대 20개까지 받습니다. 승인하지 않으면 Teams에 아무것도 보내지 않습니다."
     on_this_computer: "이 컴퓨터"
     scan_again: "다시 검사"
-    no_cli_found: "추가할 수 있는 Claude, Copilot, Codex, Cursor 또는 Antigravity CLI가 없습니다."
+    no_cli_found: "추가할 수 있는 Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness 또는 Hermes Agent CLI가 없습니다."
     agents_header: "에이전트"
     actions_header: "작업 - 메뉴에 이 순서대로 표시"
     write_with: "작성 도구"

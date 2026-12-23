@@ -166,7 +166,7 @@ impl AppState {
             return;
         }
         if self.call.is_some() && !self.can_join_target(&join.target) {
-            self.show_call(true, cx);
+            self.keep_call_instead_of(&join.target, cx);
             return;
         }
         let prepared = self
@@ -239,7 +239,7 @@ impl AppState {
             if self.can_join_target(&pending.join.target) {
                 self.hold_for_meeting(pending, options, cx);
             } else {
-                self.show_call(true, cx);
+                self.keep_call_instead_of(&pending.join.target, cx);
             }
         } else {
             self.connect_pending(pending, &options, running, cx);

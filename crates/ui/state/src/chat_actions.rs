@@ -547,6 +547,9 @@ impl AppState {
 
     fn restore_chat_locally(&mut self, chat: &ChatRecord, cx: &mut Context<Self>) {
         let _ = restore_chat(&self.store, chat);
+        if let Some(engine) = &self.engine {
+            engine.recount_opened_chat(&chat.id);
+        }
         self.reload_sidebar(cx);
     }
 
