@@ -238,7 +238,7 @@ pub struct AppState {
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
     /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
-    personal_realtime_generation: u64,
+    pub(crate) personal_realtime_generation: u64,
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
     work_read_marks: crate::read_receipt::WorkReadMarks,
@@ -372,6 +372,8 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    /// Teardown task for a withdrawn/replaced personal launcher so the next launch waits for it.
+    personal_call_stop: Option<tokio::task::JoinHandle<()>>,
     #[cfg(test)]
     pub(crate) next_demo_call: Option<calling::CallHandle>,
     pub(crate) call_presence: Option<crate::call::actions::CallPresenceHandle>,
@@ -674,6 +676,7 @@ impl AppState {
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            personal_call_stop: None,
             #[cfg(test)]
             next_demo_call: None,
             call_presence: None,
@@ -1713,6 +1716,86 @@ impl AppState {
         }
     }
 
+    fn should_replace_personal_call_launcher(&self, old_session_revoked: bool) -> bool {
+        let call_active = self.call.is_some() || self.held_call.is_some();
+        old_session_revoked && !call_active
+    }
+
+    fn refresh_personal_call_launcher(
+        &mut self,
+        old_session_revoked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.should_replace_personal_call_launcher(old_session_revoked) {
+            if let Some(launcher) = self.call_launcher.take() {
+                self.personal_call_stop = launcher.shutdown();
+            }
+            let had_rings = !self.rings.is_empty();
+            self.rings = Rings::default();
+            if had_rings {
+                cx.emit(AppEvent::Ring);
+            }
+        }
+        self.ensure_personal_call_launcher(cx);
+    }
+
+    fn ensure_personal_call_launcher(&mut self, cx: &mut Context<Self>) {
+        if self.call_launcher.is_some() || self.mode.read_only {
+            return;
+        }
+        let Some(session) = self.personal_session.clone() else {
+            return;
+        };
+        let Some(me) = self.directory.me.as_ref() else {
+            return;
+        };
+        if me.user_id.is_empty() {
+            return;
+        }
+        let identity = calling::signaling::SelfIdentity {
+            object_id: chatsvc::personal::mri_for_user_id(&me.user_id),
+            display_name: me.display_name.clone(),
+        };
+        let (ring_tx, mut ring_rx) = tokio::sync::mpsc::unbounded_channel::<calling::EngineEvent>();
+        let after = self.personal_call_stop.take();
+        let launcher = crate::call::launcher::CallLauncher::start_personal_from_session_after(
+            session,
+            !self.mode.read_only,
+            identity,
+            after,
+            move |event| {
+                let _ = ring_tx.send(event);
+            },
+        );
+        launcher.set_default_camera(self.call_camera.clone());
+        launcher.set_default_mic(self.call_mic);
+        let generation = self.personal_realtime_generation;
+        let expected_launcher = launcher.clone();
+        self.call_launcher = Some(launcher);
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = ring_rx.recv().await {
+                let updated = this.update(cx, |state, cx| {
+                    if state.personal_session.is_none()
+                        || state.personal_realtime_generation != generation
+                        || !state
+                            .call_launcher
+                            .as_ref()
+                            .is_some_and(|current| Arc::ptr_eq(current, &expected_launcher))
+                    {
+                        return false;
+                    }
+                    state.on_engine_event(event, cx);
+                    cx.notify();
+                    true
+                });
+                if !matches!(updated, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn start_personal_realtime(&mut self, session: session::Session, cx: &mut Context<Self>) {
         if self.personal_realtime_started {
             return;
@@ -2641,6 +2724,7 @@ impl AppState {
         let mut presence_changed = false;
         if !self.mode.demo {
             presence_changed = self.reload_directory_without_unread();
+            self.ensure_personal_call_launcher(cx);
             self.directory.unread_counts = loaded.unread.counts;
             self.directory.unread_importance = loaded.unread.importance;
             self.load_own_time_zone(cx);
@@ -2662,6 +2746,14 @@ impl AppState {
                     // realtime receiver share this revoke.
                     if let Some(session) = self.personal_session.take() {
                         session.revoke();
+                        if let Some(launcher) = self.call_launcher.take() {
+                            self.personal_call_stop = launcher.shutdown();
+                        }
+                        let had_rings = !self.rings.is_empty();
+                        self.rings = Rings::default();
+                        if had_rings {
+                            cx.emit(AppEvent::Ring);
+                        }
                     }
                     self.personal_realtime_started = false;
                     self.personal_realtime_generation =
@@ -2983,6 +3075,10 @@ impl AppState {
                 self.relaunch_once(cx, "os sso refused", true, false);
             }
             BackendEvent::PersonalSession(session) => {
+                let old_session_revoked = self
+                    .personal_session
+                    .as_ref()
+                    .is_some_and(session::Session::is_revoked);
                 self.personal_session = Some(session.clone());
                 let waiting = self.directory.waiting_presence_ids();
                 // One request per batch: a failed one must not discard what the others found. An id
@@ -2995,7 +3091,8 @@ impl AppState {
                     cx.emit(AppEvent::CustomEmoji);
                 }
                 self.resend_pending_receipts(&session);
-                self.start_personal_realtime(session, cx);
+                self.start_personal_realtime(session.clone(), cx);
+                self.refresh_personal_call_launcher(old_session_revoked, cx);
                 self.resend_outbox(cx);
                 cx.emit(AppEvent::Directory);
             }
@@ -3676,6 +3773,22 @@ mod tests {
             assert_eq!(state.quick_view, None);
             assert!(state.pending_jump.is_some());
         });
+    }
+
+    #[test]
+    fn repeated_personal_session_events_keep_live_launcher() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let first_session = super::test_engine(store.clone()).remote().session().clone();
+        let state = AppState::new(store, Mode::default());
+        assert!(
+            !state.should_replace_personal_call_launcher(first_session.is_revoked()),
+            "reconnect PersonalSession with live session must keep the launcher"
+        );
+        first_session.revoke();
+        assert!(
+            state.should_replace_personal_call_launcher(first_session.is_revoked()),
+            "revoked PersonalSession with no active call must replace the launcher"
+        );
     }
 
     #[gpui_kit::test]

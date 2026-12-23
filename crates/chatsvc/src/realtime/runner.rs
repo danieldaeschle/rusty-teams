@@ -8,7 +8,7 @@ use tokio::time::{MissedTickBehavior, interval, sleep};
 
 use super::RealtimeConfig;
 use super::callback::{CallbackReply, TrouterCallback, decode_callback, reply_expression};
-use super::event::{RealtimeEvent, StatusEvent, StatusKind, decode_payload};
+use super::event::{RealtimeEvent, StatusEvent, StatusKind, decode_payload_for};
 use super::host::ic3_scope;
 
 pub(super) const DEFAULT_GLOBAL_NAME: &str = "__chatsvcTrouter";
@@ -140,9 +140,10 @@ pub(super) struct CallbackPipes {
 
 pub(super) struct Attached {
     control: TabControl,
-    events: TabEvents,
+    events: Option<TabEvents>,
     script_identifier: String,
     stop_expression: String,
+    cleaned: bool,
 }
 
 pub(super) async fn attach(
@@ -156,24 +157,83 @@ pub(super) async fn attach(
     let script_identifier = control.inject_script(&script.worker_source).await?;
     Ok(Attached {
         control,
-        events,
+        events: Some(events),
         script_identifier,
         stop_expression: script.stop_expression(),
+        cleaned: false,
     })
 }
 
 impl Attached {
-    pub(super) async fn shutdown(self) {
-        let _ = tokio::time::timeout(
-            STOP_STEP_TIMEOUT,
-            self.control.evaluate(&self.stop_expression),
-        )
-        .await;
-        let _ = tokio::time::timeout(
-            STOP_STEP_TIMEOUT,
-            self.control.remove_injected_script(&self.script_identifier),
-        )
-        .await;
+    pub(super) async fn shutdown(mut self) {
+        self.cleaned = true;
+        let control = self.control.clone();
+        let events = self.events.take();
+        let stop_expression = self.stop_expression.clone();
+        let script_identifier = self.script_identifier.clone();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _ =
+                tokio::time::timeout(STOP_STEP_TIMEOUT, control.evaluate(&stop_expression)).await;
+            let _ = tokio::time::timeout(
+                STOP_STEP_TIMEOUT,
+                control.remove_injected_script(&script_identifier),
+            )
+            .await;
+            drop(events);
+            let _ = done_tx.send(());
+        });
+        track_pending_cleanup(task);
+        let _ = done_rx.await;
+    }
+}
+
+static PENDING_CLEANUPS: std::sync::LazyLock<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Registers a cleanup task (from `Attached::drop` or a dropped page-runner `Realtime`) so
+/// `wait_pending_cleanup()` can await it before a replacement attaches to the same page global.
+pub(super) fn track_pending_cleanup(handle: tokio::task::JoinHandle<()>) {
+    let mut guard = PENDING_CLEANUPS.lock().expect("pending cleanups lock");
+    guard.retain(|existing| !existing.is_finished());
+    guard.push(handle);
+}
+
+/// Awaits any page-runner cleanup tasks registered by dropping an `Attached` guard or an
+/// unstopped page-runner `Realtime`.
+pub async fn wait_pending_cleanup() {
+    let pending: Vec<_> = {
+        let mut guard = PENDING_CLEANUPS.lock().expect("pending cleanups lock");
+        std::mem::take(&mut *guard)
+    };
+    for handle in pending {
+        let _ = handle.await;
+    }
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        if self.cleaned {
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let control = self.control.clone();
+        let events = self.events.take();
+        let stop_expression = self.stop_expression.clone();
+        let script_identifier = self.script_identifier.clone();
+        let cleanup = handle.spawn(async move {
+            let _ =
+                tokio::time::timeout(STOP_STEP_TIMEOUT, control.evaluate(&stop_expression)).await;
+            let _ = tokio::time::timeout(
+                STOP_STEP_TIMEOUT,
+                control.remove_injected_script(&script_identifier),
+            )
+            .await;
+            drop(events);
+        });
+        track_pending_cleanup(cleanup);
     }
 }
 
@@ -320,7 +380,7 @@ impl Runner {
         let retry_signal = self.config.retry.clone();
         loop {
             tokio::select! {
-                event = attached.events.recv() => {
+                event = attached.events.as_mut().expect("events present while driving").recv() => {
                     let Some(event) = event else { return DriveEnd::TabLost };
                     if let Some(payload) = event.binding_payload(&self.script.binding_name) {
                         self.forward_payload(payload);
@@ -371,7 +431,8 @@ impl Runner {
             let _ = self.callbacks.output.send(callback);
             return;
         }
-        let Ok(event) = decode_payload(payload) else {
+        let personal = self.config.app == session::App::Personal;
+        let Ok(event) = decode_payload_for(payload, personal) else {
             return;
         };
         if let RealtimeEvent::Status(status) = &event
@@ -522,14 +583,14 @@ mod tests {
         let script = PageScript::new(&RealtimeConfig::personal());
         assert!(script.worker_source.contains(PERSONAL_REGISTRAR));
         assert!(!script.worker_source.contains(WORK_REGISTRAR));
-        assert_eq!(script.worker_source.matches(SKYPE_HEADER).count(), 3);
+        assert_eq!(script.worker_source.matches(SKYPE_HEADER).count(), 5);
         assert!(!script.worker_source.contains(BEARER_HEADER));
         // The replacement lands inside an object literal, so the header name stays quoted.
         // Unquoted it reads `{X-Skypetoken: ...}`, which is a SyntaxError in the page.
         assert!(
             script
                 .worker_source
-                .contains("headers: {'X-Skypetoken': state.token")
+                .contains("? {'X-Skypetoken': state.token}")
         );
         assert!(!script.worker_source.contains("{X-Skypetoken"));
         assert!(!script.worker_source.contains(", X-Skypetoken"));
@@ -580,7 +641,7 @@ mod tests {
             assert!(
                 script
                     .worker_source
-                    .contains("RINGABLE ? {productContext: ''} : {}")
+                    .contains("RINGABLE ? {productContext: IS_PERSONAL ? 'TFL' : ''} : {}")
             );
         }
     }

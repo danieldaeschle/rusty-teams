@@ -418,6 +418,7 @@ pub async fn run_test_call(
 ) -> Result<CallReport> {
     let config = EngineConfig {
         ringable: false,
+        personal: false,
         wait_for_background: false,
         routing: options.routing.clone(),
         relay_host: options.relay_host.clone(),

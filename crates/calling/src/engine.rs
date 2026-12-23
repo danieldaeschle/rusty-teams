@@ -77,6 +77,17 @@ pub fn calling_realtime_config(ringable: bool, instance: InstanceNames) -> Realt
     }
 }
 
+pub fn personal_calling_realtime_config(ringable: bool, instance: InstanceNames) -> RealtimeConfig {
+    RealtimeConfig {
+        instance,
+        forward_callbacks: true,
+        ringable,
+        host: Some(chatsvc::realtime::PERSONAL_TROUTER_HOST.to_owned()),
+        default_host: chatsvc::realtime::PERSONAL_TROUTER_HOST.to_owned(),
+        ..RealtimeConfig::personal()
+    }
+}
+
 pub(crate) fn callback_base(trouter_uri: &str) -> String {
     let trimmed = trouter_uri
         .strip_suffix(PRESENCE_SUFFIX)
@@ -88,6 +99,9 @@ pub(crate) fn callback_base(trouter_uri: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     pub ringable: bool,
+    /// When true, use personal Teams Free calling (`cpconv`, `edge.skype.com/trap/tokens`,
+    /// `X-Skypetoken` via `PersonalCookieTransport`).
+    pub personal: bool,
     /// The app sends an explicit background choice, even when effects are off.
     pub wait_for_background: bool,
     pub routing: TenantRouting,
@@ -125,6 +139,7 @@ impl Default for EngineConfig {
     fn default() -> Self {
         EngineConfig {
             ringable: true,
+            personal: false,
             wait_for_background: false,
             routing: TenantRouting::default(),
             relay_host: DEFAULT_RELAY_HOST.to_owned(),
@@ -293,9 +308,23 @@ impl Inner {
         links
     }
 
+    pub(crate) fn own_mri(&self) -> String {
+        if self.config.personal {
+            if self.identity.object_id.starts_with("8:") {
+                self.identity.object_id.clone()
+            } else if let Some(rest) = self.identity.object_id.strip_prefix("live:") {
+                format!("8:live:{rest}")
+            } else {
+                format!("8:live:{}", self.identity.object_id)
+            }
+        } else {
+            format!("8:orgid:{}", self.identity.object_id)
+        }
+    }
+
     pub(crate) fn participant(&self, participant_id: &str) -> Participant {
         Participant {
-            mri: format!("8:orgid:{}", self.identity.object_id),
+            mri: self.own_mri(),
             display_name: self.identity.display_name.clone(),
             endpoint_id: self.endpoint().endpoint_id,
             participant_id: participant_id.to_owned(),
@@ -308,13 +337,22 @@ impl Inner {
     }
 
     pub(crate) fn signaling(&self, timeline: Timeline) -> Signaling {
-        Signaling::with_epconv(
-            self.session.clone(),
-            self.poll_session.clone(),
-            self.config.routing.clone(),
-            timeline,
-            self.conversation_service_url.clone(),
-        )
+        if self.config.personal {
+            Signaling::with_personal(
+                self.session.clone(),
+                self.poll_session.clone(),
+                self.config.routing.clone(),
+                timeline,
+            )
+        } else {
+            Signaling::with_epconv(
+                self.session.clone(),
+                self.poll_session.clone(),
+                self.config.routing.clone(),
+                timeline,
+                self.conversation_service_url.clone(),
+            )
+        }
     }
 
     pub(crate) fn call_options(&self) -> CallOptions {
@@ -396,8 +434,7 @@ impl CallEngine {
         let endpoints = chatsvc::endpoints::resolve(&session).await;
         log_calling_endpoints(&endpoints);
         let realtime_retry = Arc::new(tokio::sync::Notify::new());
-        let mut realtime_config =
-            calling_realtime_config(config.ringable, config.instance.clone());
+        let mut realtime_config = calling_realtime_config(config.ringable, config.instance.clone());
         realtime_config.retry = Some(realtime_retry.clone());
         let mut realtime = Realtime::start_with(&session, realtime_config).await?;
         let callbacks = realtime
@@ -448,6 +485,76 @@ impl CallEngine {
             realtime.liveness(),
             Some(realtime_retry),
             endpoints.conversation_service_url,
+        );
+        let inner = &engine.inner;
+        let pump = tokio::spawn(pump_realtime(realtime, inner.clone(), stop_receiver));
+        let router = tokio::spawn(route_callbacks(callbacks, engine.clone(), replier));
+        let relay = prefetch_relay(inner.clone());
+        inner
+            .tasks
+            .lock()
+            .expect("tasks lock")
+            .extend([pump, router, relay]);
+        Ok((engine, event_receiver))
+    }
+
+    /// Starts the calling engine for a personal Teams Free (`teams.live.com`) account.
+    /// Reuses the exact same WebRTC, audio, camera, mute, screenshare, and callback pipeline
+    /// while routing signaling through `cpconv` / `/api/v2/cp/` and relay tokens through
+    /// `edge.skype.com/trap/tokens` using `X-Skypetoken` inside the personal tab (ADR 0031).
+    pub async fn start_personal(
+        session: Session,
+        poll_session: Session,
+        mut config: EngineConfig,
+        identity: SelfIdentity,
+    ) -> Result<(CallEngine, mpsc::UnboundedReceiver<EngineEvent>)> {
+        config.personal = true;
+        let realtime_retry = Arc::new(tokio::sync::Notify::new());
+        let mut realtime_config =
+            personal_calling_realtime_config(config.ringable, config.instance.clone());
+        realtime_config.retry = Some(realtime_retry.clone());
+        let mut realtime = Realtime::start_with(&session, realtime_config).await?;
+        let callbacks = realtime
+            .take_callbacks()
+            .ok_or_else(|| Error::Callback("callback stream already taken".into()))?;
+        let replier = realtime.callback_replier();
+        let mut last_status = None;
+        let trouter_host = realtime.host().to_owned();
+        let registrar_host = chatsvc::endpoints::registrar_host(realtime.registrar());
+        let endpoint = timeout(ENDPOINT_WAIT, async {
+            while let Some(event) = realtime.recv().await {
+                match event {
+                    RealtimeEvent::Endpoint(endpoint) => return Some(endpoint),
+                    RealtimeEvent::Status(status) => {
+                        last_status = Some(format!("{:?} {}", status.kind, status.detail))
+                    }
+                    _ => {}
+                }
+            }
+            None
+        })
+        .await
+        .ok()
+        .flatten();
+        let Some(endpoint) = endpoint else {
+            realtime.stop().await;
+            let seen = last_status.map_or_else(
+                || "no status".to_owned(),
+                |status| format!("last status: {status}"),
+            );
+            return Err(Error::Callback(format!(
+                "Personal Trouter socket never announced its endpoint ({seen}; host {trouter_host}; registrar {registrar_host})"
+            )));
+        };
+        let (engine, event_receiver, stop_receiver) = Self::with_endpoint(
+            session,
+            poll_session,
+            config,
+            identity,
+            endpoint,
+            realtime.liveness(),
+            Some(realtime_retry),
+            crate::signaling::PERSONAL_CPCONV_URL,
         );
         let inner = &engine.inner;
         let pump = tokio::spawn(pump_realtime(realtime, inner.clone(), stop_receiver));
@@ -749,7 +856,7 @@ impl CallEngine {
 fn prefetch_relay(inner: Arc<Inner>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let (_grant, _selection) = tokio::join!(
-            inner.relay.grant(&inner.session),
+            inner.relay.grant_for(&inner.session, inner.config.personal),
             inner.relay.resolve_host(&inner.config.relay_host),
         );
     })

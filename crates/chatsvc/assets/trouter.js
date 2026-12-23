@@ -3,7 +3,10 @@
   const GLOBAL_NAME = '__chatsvcTrouter';
   const BINDING_NAME = '__chatsvcRealtime';
   const EPID_KEY = '__chatsvcEpid';
-  const REGISTRAR = location.origin + '/registrar/prod/V2/registrations';
+  const IS_PERSONAL = location.origin === 'https://teams.live.com';
+  const REGISTRAR = IS_PERSONAL
+    ? 'https://edge.skype.com/registrar/prod/v2/registrations'
+    : location.origin + '/registrar/prod/V2/registrations';
   const UI_VERSION = '1415/26091712213';
   const WORKER_REGISTRATION = {appId: 'TeamsCDLWebWorker', templateKey: 'TeamsCDLWebWorker_2.6'};
   const CALLING_REGISTRATION = {appId: 'SkypeSpacesWeb', templateKey: 'SkypeSpacesWeb_2.6'};
@@ -182,14 +185,17 @@
     const body = {
       clientDescription: {appId: registration.appId, aesKey: '', languageId: 'en-US', platform: 'chrome',
         templateKey: registration.templateKey, platformUIVersion: UI_VERSION,
-        ...(RINGABLE ? {productContext: ''} : {})},
+        ...(RINGABLE ? {productContext: IS_PERSONAL ? 'TFL' : ''} : {})},
       registrationId: state.epid, nodeId: '',
       transports: {TROUTER: [{context: '', path: state.surl, ttl: 3600}]},
     };
+    const headers = IS_PERSONAL
+      ? {'X-Skypetoken': state.token, 'Content-Type': 'application/json', Accept: 'application/json, text/javascript'}
+      : {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True',
+          'Content-Type': 'application/json', Accept: 'application/json, text/javascript'};
     const response = await fetch(state.registrar, {
       method: 'POST', body: JSON.stringify(body),
-      headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True',
-        'Content-Type': 'application/json', Accept: 'application/json, text/javascript'},
+      headers,
     });
     if (!response.ok) throw new Error('registrar_http_' + response.status);
   };
@@ -370,7 +376,9 @@
       if (config.registrar) {
         try {
           const discovered = new URL(config.registrar, location.origin);
-          if (discovered.origin === location.origin) state.registrar = discovered.href.replace(/\/$/, '');
+          if (discovered.origin === location.origin || (IS_PERSONAL && discovered.origin === 'https://edge.skype.com')) {
+            state.registrar = discovered.href.replace(/\/$/, '');
+          }
         } catch (error) {}
       }
       setActivity(config.activity);
@@ -388,16 +396,19 @@
     confirmAlive,
     reply: (id, status, body) => answer(id, status, body),
     stop: async () => {
+      const ownsGlobal = window[GLOBAL_NAME] === api;
+      shutdown();
       let unregistered = null;
       if (state.token) {
         try {
+          const deleteHeaders = IS_PERSONAL
+            ? {'X-Skypetoken': state.token}
+            : {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'};
           const response = await fetch(`${state.registrar}/${state.epid}`, {
-            method: 'DELETE', headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'}});
+            method: 'DELETE', headers: deleteHeaders});
           unregistered = response.status;
         } catch (error) {}
       }
-      const ownsGlobal = window[GLOBAL_NAME] === api;
-      shutdown();
       if (ownsGlobal) {
         try { sessionStorage.removeItem(EPID_KEY); } catch (error) {}
       }
