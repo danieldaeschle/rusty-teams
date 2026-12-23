@@ -218,10 +218,14 @@ impl Composer {
             let saved_history = std::mem::take(&mut self.history);
             let saved_index = self.history_index;
             let flushed = self.flush_pending_restore(window, cx);
-            self.history = saved_history;
-            self.history_index = saved_index;
-            if flushed {
-                self.record(StepKind::Other, cx);
+            // A restored edit must keep its own history so Undo cannot pull a normal draft
+            // into edit mode targeting the edited message.
+            if !flushed || self.editing.is_none() {
+                self.history = saved_history;
+                self.history_index = saved_index;
+                if flushed {
+                    self.record(StepKind::Other, cx);
+                }
             }
         }
         self.schedule_draft_save(cx);
