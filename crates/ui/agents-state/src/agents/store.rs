@@ -10,6 +10,9 @@ use store::Store;
 use super::runs::AgentRun;
 
 const RUNS_KEY: &str = "agents.runs";
+/// The last run this version of the app saved. An earlier version does not know the key: runs
+/// with a higher id are its own ([`load_last_run`]).
+const LAST_RUN_KEY: &str = "agents.last_run";
 const PANEL_SESSIONS_KEY: &str = "agents.panel_sessions";
 const UNCONFIRMED_PANEL_SESSIONS_KEY: &str = "agents.panel_unconfirmed_sessions";
 const PANEL_PROCESSES_KEY: &str = "agents.panel_processes";
@@ -1232,6 +1235,25 @@ pub fn load_runs(store: &Store) -> Vec<AgentRun> {
 /// of those places.
 /// False when the store refused.
 pub fn save_runs(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) -> bool {
+    let last = runs.iter().map(|run| run.id).max().unwrap_or(0).to_string();
+    kept_runs(runs, kept_apart).is_some_and(|json| {
+        store
+            .set_metas(&[(RUNS_KEY, &json), (LAST_RUN_KEY, &last)])
+            .is_ok()
+    })
+}
+
+/// As [`save_runs`], but the runs an earlier version of the app started can still be told apart.
+pub fn save_runs_only(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) -> bool {
+    kept_runs(runs, kept_apart).is_some_and(|json| store.set_meta(RUNS_KEY, &json).is_ok())
+}
+
+/// `None` when this version saved no runs yet.
+pub fn load_last_run(store: &Store) -> Option<u64> {
+    store.meta(LAST_RUN_KEY).ok().flatten()?.parse().ok()
+}
+
+fn kept_runs(runs: &[AgentRun], kept_apart: &HashSet<u64>) -> Option<String> {
     let counted = |run: &AgentRun| run.is_settled() && !kept_apart.contains(&run.id);
     let finished = runs.iter().filter(|&run| counted(run)).count();
     let mut skipped = finished.saturating_sub(RUNS_HISTORY_LIMIT);
@@ -1245,7 +1267,7 @@ pub fn save_runs(store: &Store, runs: &[AgentRun], kept_apart: &HashSet<u64>) ->
             true
         })
         .collect();
-    serde_json::to_string(&kept).is_ok_and(|json| store.set_meta(RUNS_KEY, &json).is_ok())
+    serde_json::to_string(&kept).ok()
 }
 
 #[cfg(test)]

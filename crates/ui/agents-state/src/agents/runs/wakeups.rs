@@ -78,14 +78,7 @@ fn load_meta<T: serde::de::DeserializeOwned + Default>(store: &store::Store, key
 /// The saved wakeups. `runs` are the saved runs: they tell which held ones are out of date.
 pub(super) fn load(store: &store::Store, runs: &[AgentRun]) -> Vec<PendingWakeup> {
     let mut wakeups: Vec<PendingWakeup> = load_meta(store, WAKEUPS_KEY);
-    let mut held: Vec<PendingWakeup> = load_meta(store, HELD_WAKEUPS_KEY);
-    if !held.is_empty() {
-        let in_terminal = load_in_terminal(store);
-        held.retain(|wakeup| {
-            let last = in_terminal.get(&wakeup.session_id);
-            last.is_none_or(|&last| !continued_by_earlier_version(runs, &wakeup.session_id, last))
-        });
-    }
+    let (held, _) = load_held(store, runs);
     for wakeup in held {
         // One its session asked an earlier version for since has replaced it.
         let replaced = wakeups
@@ -98,12 +91,40 @@ pub(super) fn load(store: &store::Store, runs: &[AgentRun]) -> Vec<PendingWakeup
     wakeups
 }
 
-/// An earlier version of the app went on with the session after its last handoff, at the run
-/// `last`. It knew nothing of the wakeup held for it: the session may have asked for another one
-/// since, which is spent, or has none on purpose. A run of this version tells how it was launched.
+/// The held wakeups that still count, and whether the store has others.
+fn load_held(store: &store::Store, runs: &[AgentRun]) -> (Vec<PendingWakeup>, bool) {
+    let mut held: Vec<PendingWakeup> = load_meta(store, HELD_WAKEUPS_KEY);
+    let saved = held.len();
+    if let Some(last) = run_store::load_last_run(store) {
+        held.retain(|wakeup| !continued_by_earlier_version(runs, &wakeup.session_id, last));
+    }
+    let outdated = held.len() != saved;
+    (held, outdated)
+}
+
+/// Deletes the held wakeups that no longer count, before the runs are saved: that ends what tells
+/// them apart. False when the store refused.
+pub(super) fn drop_outdated(store: &store::Store, runs: &[AgentRun]) -> bool {
+    let (held, outdated) = load_held(store, runs);
+    !outdated
+        || serde_json::to_string(&held)
+            .is_ok_and(|json| store.set_meta(HELD_WAKEUPS_KEY, &json).is_ok())
+}
+
+/// An earlier version of the app went on with the session, or may have. It knew nothing of the
+/// wakeup held for it: the session may have asked for another one since, which is spent, or has
+/// none on purpose. The runs after `last`, the last one this version saved, are that version's.
+/// It numbers them without gaps, so a missing one has left its history: nobody knows its session.
 fn continued_by_earlier_version(runs: &[AgentRun], session_id: &str, last: u64) -> bool {
-    runs.iter().any(|run| {
-        run.session_id == session_id && run.id > last && run.launched && run.launched_as.is_none()
+    let since = || runs.iter().filter(|run| run.id > last);
+    let newest = since().map(|run| run.id).max().unwrap_or(last);
+    if since().count() as u64 != newest - last {
+        return true;
+    }
+    since().any(|run| {
+        let ran_in = |id: &str| id == session_id;
+        run.launched
+            && (ran_in(&run.session_id) || run.launch_session_id.as_deref().is_some_and(ran_in))
     })
 }
 

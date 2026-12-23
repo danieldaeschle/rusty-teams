@@ -591,6 +591,8 @@ pub struct AgentRuns {
     /// Sessions whose wakeup came due while they were in a terminal. It is kept, its timer is
     /// spent, and it runs once a run the app starts in the session has the session again.
     held_wakeups: HashSet<String>,
+    /// The store still has held wakeups that no longer count (`wakeups::drop_outdated`).
+    held_outdated: bool,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
     /// The Teams tools token the agent of each run in progress was given, taken back when the
     /// agent ends, or before when the agent is deleted: an ACP run's own, or the session's token
@@ -612,6 +614,11 @@ impl AgentRuns {
         let settings = run_store::load_settings(&store);
         let mut runs = run_store::load_runs(&store);
         let mut wakeups = wakeups::load(&store, &runs);
+        let held_outdated = !wakeups::drop_outdated(&store, &runs);
+        let save_runs = match held_outdated {
+            true => run_store::save_runs_only,
+            false => run_store::save_runs,
+        };
         // The app ended before all of a renamed session was stored under its new id.
         let renamed: Vec<(String, String)> = runs
             .iter()
@@ -671,7 +678,7 @@ impl AgentRuns {
         );
         if interrupted {
             // No run carries a wakeup yet (`arm_wakeups`).
-            run_store::save_runs(&store, &runs, &HashSet::new());
+            save_runs(&store, &runs, &HashSet::new());
         }
         if runs.is_empty() && app.read(cx).mode.demo {
             runs = demo::runs(app.read(cx));
@@ -705,6 +712,7 @@ impl AgentRuns {
             rename_unstored: false,
             in_terminal_unsaved: false,
             held_wakeups: HashSet::new(),
+            held_outdated,
             held_revisions: HashMap::new(),
             run_tokens: HashMap::new(),
             resuming_revisions,
@@ -1191,7 +1199,11 @@ impl AgentRuns {
     /// False when the store refused.
     fn save_runs(&self, cx: &App) -> bool {
         let store = &self.app.read(cx).store;
-        run_store::save_runs(store, &self.runs, &self.wakeup_carriers())
+        let carriers = self.wakeup_carriers();
+        if self.held_outdated {
+            return run_store::save_runs_only(store, &self.runs, &carriers);
+        }
+        run_store::save_runs(store, &self.runs, &carriers)
     }
 
     /// Saves the runs with the ids their sessions have now, before anything else is stored under
@@ -1233,6 +1245,9 @@ impl AgentRuns {
         }
         if !self.rename_unsaved {
             self.store_renames(cx);
+            if self.held_outdated {
+                self.held_outdated = !self.save_wakeups(cx);
+            }
             self.save_runs(cx);
         }
         if self.in_terminal_unsaved {
@@ -2262,7 +2277,10 @@ impl AgentRuns {
     }
 
     fn saves_unfinished(&self) -> bool {
-        self.in_terminal_unsaved || self.rename_unsaved || self.rename_unstored
+        self.in_terminal_unsaved
+            || self.rename_unsaved
+            || self.rename_unstored
+            || self.held_outdated
     }
 
     fn ensure_ticking(&mut self, cx: &mut Context<Self>) {
@@ -2470,17 +2488,30 @@ impl AgentRuns {
                 cx,
             )
             .map_err(could_not_start)?;
-        self.dismiss(run_id, cx);
+        // The new run goes on with the session, or may fail before it does: the wakeup of the
+        // session is not this card's to cancel. A question asked anew leaves the old session.
+        if run.sent_to.is_none() {
+            self.cancel_wakeup(&run.session_id, cx);
+        }
+        self.dismiss_card(run_id, cx);
         Ok(started)
     }
 
+    /// The user is done with the run: its session does not wake up either.
     pub fn dismiss(&mut self, run_id: u64, cx: &mut Context<Self>) {
+        let Some(run) = self.get(run_id).filter(|run| run.is_finished()) else {
+            return;
+        };
+        let session_id = run.session_id.clone();
+        self.cancel_wakeup(&session_id, cx);
+        self.dismiss_card(run_id, cx);
+    }
+
+    fn dismiss_card(&mut self, run_id: u64, cx: &mut Context<Self>) {
         let Some(run) = self.run_mut(run_id).filter(|run| run.is_finished()) else {
             return;
         };
         run.dismissed = true;
-        let session_id = run.session_id.clone();
-        self.cancel_wakeup(&session_id, cx);
         self.woke_for.remove(&run_id);
         self.resuming_revisions.remove(&run_id);
         self.persist(cx);
@@ -4059,30 +4090,92 @@ pub(super) mod tests {
             .unwrap();
         assert_eq!(super::wakeups::load(&store, &[]), [newer]);
 
-        // It was spent there, by a run that knows nothing of the terminals. The held one is out
-        // of date then, and does not come back.
+        // It was spent there. The held one is out of date then, and does not come back. That
+        // version saves the runs without what it does not know.
         store.set_meta("agents.wakeups", "[]").unwrap();
-        let mut runs = run_store::load_runs(&store);
-        let sessions = |runs: &[AgentRun]| {
-            let wakeups = super::wakeups::load(&store, runs).into_iter();
+        let saved_there = |runs: &[AgentRun]| {
+            let mut runs = runs.to_vec();
+            for run in &mut runs {
+                run.launched_as = None;
+            }
+            assert!(run_store::save_runs_only(
+                &store,
+                &runs,
+                &Default::default()
+            ));
+            let wakeups = super::wakeups::load(&store, &runs).into_iter();
             wakeups.map(|wakeup| wakeup.session_id).collect::<Vec<_>>()
         };
-        assert_eq!(sessions(&runs), ["session-1"]);
-        runs.push(AgentRun {
+        let runs = run_store::load_runs(&store);
+        let with = |more: Vec<AgentRun>| [runs.clone(), more].concat();
+        let session_run = |id: u64| AgentRun {
             session_id: "session-1".to_owned(),
-            launched_as: None,
+            ..finished_run(id)
+        };
+        // It ran nothing, or something else, or a message to the session that did not start.
+        assert_eq!(saved_there(&runs), ["session-1"]);
+        assert_eq!(saved_there(&with(vec![finished_run(3)])), ["session-1"]);
+        let not_started = AgentRun {
+            launched: false,
+            ..session_run(4)
+        };
+        let others = with(vec![finished_run(3), not_started.clone()]);
+        assert_eq!(saved_there(&others), ["session-1"]);
+        // It went on with the session, which got another id with that or not.
+        assert!(saved_there(&with(vec![session_run(3)])).is_empty());
+        let renamed = AgentRun {
+            session_id: "session-named".to_owned(),
+            launch_session_id: Some("session-1".to_owned()),
             ..finished_run(3)
+        };
+        assert!(saved_there(&with(vec![renamed])).is_empty());
+        // Or it may have: run 3 has left the history.
+        assert!(saved_there(&with(vec![not_started])).is_empty());
+
+        // The next start deletes it, before it saves the runs as its own.
+        cx.update(|cx| {
+            let reloaded = cx.new(|cx| AgentRuns::new(app.clone(), cx));
+            assert!(held().is_empty());
+            reloaded.update(cx, |runs, cx| {
+                assert!(runs.wakeup_of("session-1").is_none());
+                runs.persist(cx);
+            });
+            assert_eq!(run_store::load_last_run(&store), Some(4));
+            let again = cx.new(|cx| AgentRuns::new(app.clone(), cx));
+            assert!(again.read(cx).wakeup_of("session-1").is_none());
         });
-        assert!(sessions(&runs).is_empty());
-        // One this version started, which the app ended before it had the wakeup, spends nothing.
-        runs.last_mut().unwrap().launched_as = Some(LaunchedAs {
-            environment: agents::Environment::Host,
-            acp: false,
-            teams_mcp: false,
-            destination: None,
-            launch_marker: None,
+    }
+
+    #[gpui_kit::test]
+    fn retry_of_a_message_to_a_session_keeps_the_wakeup_held_for_it(cx: &mut TestAppContext) {
+        let (_app, runs) = setup(cx, "definitely-not-a-program --session-id {session_id}");
+        let wakeup = wakeup_of("session-1");
+        let retried = cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs.push(AgentRun {
+                    agent_id: "fake".to_owned(),
+                    ..finished_run(1)
+                });
+                runs.wakeups.push(wakeup.clone());
+                runs.mark_in_terminal("session-1", cx);
+                // The user sent it after the handoff, and it failed before its command started.
+                runs.runs.push(failed_continuation(2, "session-1"));
+                runs.next_id = 3;
+                runs.retry(2, cx).unwrap()
+            })
         });
-        assert_eq!(sessions(&runs), ["session-1"]);
+        wait_until_finished(cx, &runs, retried);
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                // The card is gone. The new run did not start either: the wakeup still waits.
+                assert!(runs.get(2).unwrap().dismissed);
+                assert!(!runs.get(retried).unwrap().launched);
+                assert!(runs.is_in_terminal("session-1"));
+                assert_eq!(runs.wakeup_of("session-1"), Some(&wakeup));
+                runs.dismiss(retried, cx);
+                assert_eq!(runs.wakeup_of("session-1"), None);
+            })
+        });
     }
 
     fn wakeup_of(session_id: &str) -> PendingWakeup {
