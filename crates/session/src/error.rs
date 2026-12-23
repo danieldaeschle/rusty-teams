@@ -106,6 +106,21 @@ const TEAMS_RENEWS_ITSELF: &str = "Teams web renews its tokens itself";
 /// Detail of `LoginRequired` while a tab shows the sign-in page.
 pub(crate) const SIGN_IN_PENDING: &str = "sign in in the browser window";
 
+/// [`Error::teams_asks_for_sign_in`] for an error that only kept its text.
+pub fn text_asks_for_sign_in(text: &str) -> bool {
+    text.contains("no fresh token for ") && text.contains(TEAMS_ASKS_TO_SIGN_IN)
+}
+
+/// [`Error::sign_in_pending`] for an error that only kept its text.
+pub fn text_sign_in_pending(text: &str) -> bool {
+    text.contains(&Error::LoginRequired(SIGN_IN_PENDING.into()).to_string())
+}
+
+/// Whether the text of an error says that the request never got through the network.
+pub fn text_network_failed(text: &str) -> bool {
+    text.contains("HTTP 0:") || text.contains("Failed to fetch")
+}
+
 pub(crate) fn is_refusal(reason: &str) -> bool {
     reason.contains("invalid_grant") || reason.contains("interaction_required")
 }
@@ -201,6 +216,18 @@ mod tests {
         assert!(!Error::LoginRequired("x".into()).refresh_refused());
         assert!(!Error::LoginRequired("x".into()).sign_in_pending());
         assert!(Error::LoginRequired(SIGN_IN_PENDING.into()).sign_in_pending());
+        assert!(text_sign_in_pending(
+            &Error::LoginRequired(SIGN_IN_PENDING.into()).to_string()
+        ));
+        assert!(!text_sign_in_pending(
+            &Error::LoginRequired("other".into()).to_string()
+        ));
+        assert!(text_network_failed(
+            &Error::api(0, "csa", json!("error sending request")).to_string()
+        ));
+        assert!(!text_network_failed(
+            &Error::api(503, "csa", json!("busy")).to_string()
+        ));
     }
 
     #[test]

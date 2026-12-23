@@ -52,6 +52,7 @@ mod mapping;
 mod markdown;
 mod markdown_preview;
 mod meeting_join;
+mod member_changes;
 mod mentions;
 mod message_actions;
 mod message_link;

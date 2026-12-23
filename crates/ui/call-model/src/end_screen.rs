@@ -3,8 +3,6 @@ use chatsvc::sounds::CallTone;
 
 use super::model::{ActiveCall, CallKind};
 
-const ORGID_PREFIX: &str = "8:orgid:";
-
 pub fn dismiss_label() -> &'static str {
     crate::i18n::tr_static("calls.model.dismiss")
 }
@@ -66,7 +64,7 @@ impl CallEndScreen {
                 user_id: tile
                     .user_id
                     .clone()
-                    .or_else(|| tile.mri.strip_prefix(ORGID_PREFIX).map(str::to_owned)),
+                    .or_else(|| crate::model::user_id_from_mri(&tile.mri)),
                 name: tile.name.clone(),
             });
         Some(CallEndScreen {

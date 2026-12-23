@@ -357,6 +357,10 @@ settings:
     channel_posts_detail: "Ordem das postagens no feed Postagens de um canal"
     density: Densidade das mensagens
     read_receipts: Confirmações de leitura
+    status_icons: "Ícones de status da mensagem"
+    status_icons_detail: "Como suas próprias mensagens mostram que foram enviadas e vistas"
+    status_icons_teams: "Teams (círculo e olho)"
+    status_icons_ticks: "Marcas de seleção"
     message_actions: Mostrar ações da mensagem ao clicar com o botão direito
     muted_section: Mostrar itens silenciados em uma seção própria
     enter_to: "Ao escrever uma mensagem, pressionar Enter para"
@@ -587,6 +591,7 @@ install:
 calls:
   notice:
     not_connected: Ainda não conectado ao Teams
+    already_in_call: "Você já está em uma chamada"
     call_elsewhere: "Você já está em uma chamada em outra organização"
     read_only: Chamadas desativadas no modo somente leitura
     not_callable: Não é possível ligar para este chat
@@ -1229,7 +1234,7 @@ agents:
     note: "Os agentes recebem a mensagem, o remetente e até 20 mensagens anteriores. Nada é enviado ao Teams sem você."
     on_this_computer: NESTE COMPUTADOR
     scan_again: Verificar novamente
-    no_cli_found: "Nenhum CLI do Claude, Copilot, Codex, Cursor ou Antigravity está aguardando para ser adicionado."
+    no_cli_found: "Nenhum CLI do Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness ou Hermes Agent está aguardando para ser adicionado."
     agents_header: AGENTES
     actions_header: AÇÕES - NESTA ORDEM NO MENU
     write_with: Escrever com

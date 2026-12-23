@@ -357,6 +357,10 @@ settings:
     channel_posts_detail: "頻道「貼文」動態中的貼文排序方式"
     density: 訊息密度
     read_receipts: 已讀回條
+    status_icons: "訊息狀態圖示"
+    status_icons_detail: "您自己的訊息如何顯示已傳送和已讀"
+    status_icons_teams: "Teams (圓圈勾號和眼睛)"
+    status_icons_ticks: "勾號"
     message_actions: 按右鍵時顯示訊息動作
     muted_section: 在獨立區段顯示已靜音的項目
     enter_to: "撰寫訊息時，按下 Enter 鍵"
@@ -587,6 +591,7 @@ install:
 calls:
   notice:
     not_connected: 尚未連線至 Teams
+    already_in_call: "您已在通話中"
     call_elsewhere: "您已在另一個組織的通話中"
     read_only: 唯讀模式下無法使用通話功能
     not_callable: 此聊天無法撥打通話
